@@ -10,18 +10,20 @@ Public API (fixed by ``docs/ARCHITECTURE.md``)::
     extract_document(pdf_path, out_dir, render_dpi=150, thumb_width=480, progress=None)
         -> list[PageData]
     extract_page(page, index) -> PageData            # geometry only, no rendering
+    open_pdf(pdf_path) -> PdfFile                    # pages for extract_page (UI-friendly errors)
     load_page(out_dir, index) -> PageData            # read the page cache
     render_page(pdf_path, index, out_path, dpi)      # (re-)render one sheet PNG
 
 Coordinate convention
 ---------------------
-PyMuPDF reports drawings, text and image placements in *unrotated* page space
-(origin at the top-left of the CropBox, y down). Everything this module returns is in
-*display* space -- the page as shown, after ``/Rotate`` -- obtained by multiplying every
-point with ``page.rotation_matrix``. Display space is exactly the space of
-``page.get_pixmap()`` scaled by ``72 / dpi``, so overlays line up with the rendered PNG.
-All coordinates are rounded to 1/1000 pt, which keeps the JSON cache compact and makes
-``load_page`` return values identical to what ``extract_document`` returned.
+The PDF engine (:mod:`app.pipeline.pdf_engine`, PDFium + pikepdf) reports drawings,
+text and image placements in *unrotated* page space (origin at the top-left of the
+visible page box -- CropBox clipped to MediaBox -- y down). Everything this module
+returns is in *display* space -- the page as shown, after ``/Rotate`` -- obtained by
+multiplying every point with ``page.rotation_matrix``. Display space is exactly the
+space of the rendered sheet image scaled by ``72 / dpi``, so overlays line up with the
+PNG. All coordinates are rounded to 1/1000 pt, which keeps the JSON cache compact and
+makes ``load_page`` return values identical to what ``extract_document`` returned.
 
 Segments
 --------
@@ -30,8 +32,10 @@ Segments
   :data:`BEZIER_TOLERANCE_PT`) into short segments flagged ``curve=True``.
 * Linework is clipped to the bbox of its active clip path ("scissor"), so model-space
   geometry hidden outside a CAD viewport / crop region does not leak into detection
-  (non-rectangular clips are approximated by their bbox). Text gets the same treatment
-  from MuPDF itself (``TEXT_CLIP``: glyphs outside the active clip are dropped).
+  (non-rectangular clips are approximated by their bbox). Text gets the same treatment:
+  glyphs entirely outside their clip box (or the page) are dropped.
+* Content on optional-content layers that are off in the default view is not extracted
+  (it is not rendered either).
 * Zero-length segments, non-finite coordinates and segments lying entirely outside the
   visible page are dropped.
 * Exact and reversed duplicates *within one path* are removed (``closePath`` on a single
@@ -52,7 +56,10 @@ Style keys (format relied on by every downstream module)
 
 Text
 ----
-Spans come from ``rawdict`` extraction with ligatures expanded and whitespace preserved.
+Spans are runs of characters with the same font, size and paint on one text line (the
+engine groups characters into lines, inserts a space where glyphs are a little apart, and
+starts a new line where they are far apart or off the baseline; whitespace is preserved).
+Each character box spans the font's ascender..descender over the glyph's advance.
 Nothing is merged (``labels.py`` does that), but a span is split where CAD padded separate
 labels into one string: at a run of :data:`TEXT_SPLIT_MIN_SPACES` or more blanks, or where
 the gap between two glyphs exceeds :data:`TEXT_SPLIT_GAP_EM` x font size (the same padding
@@ -82,9 +89,9 @@ geometry) and a rendered or placeholder image, so a single bad sheet never fails
 
 Threading
 ---------
-MuPDF is not thread-safe. Every PyMuPDF call in this module runs under
-:data:`MUPDF_LOCK` (re-entrant); other modules that use PyMuPDF from worker threads
-should take the same lock.
+PDFium is not thread-safe. Every PDF engine call in this module runs under
+:data:`PDF_LOCK` (re-entrant); other modules that open PDFs from worker threads must
+take the same lock.
 """
 from __future__ import annotations
 
@@ -103,16 +110,14 @@ from typing import Any, Callable, Iterable, NamedTuple, Optional, Sequence
 
 import cv2
 import numpy as np
-import pymupdf
 
+from . import pdf_engine as eng
+from .pdf_engine import PDF_LOCK
 from .types import BBox, PageData, Segment, Style, TextSpan, VPath, page_from_json
 
 log = logging.getLogger(__name__)
 
 ProgressFn = Callable[[float, str], None]
-
-#: Re-entrant lock serializing all PyMuPDF use (MuPDF contexts are not thread-safe).
-MUPDF_LOCK = threading.RLock()
 
 # ----------------------------------------------------------------------------- tunables
 
@@ -131,6 +136,10 @@ WIDTH_STEP = 0.05
 OFFPAGE_MARGIN_PT = 2.0
 #: Clip rectangles are grown by this much (pt) so edge-aligned linework survives float noise.
 CLIP_EPS_PT = 0.01
+#: Clip and path coordinates reach unrotated space through different float32
+#: transforms, so linework exactly on a clip edge can land this far (pt) outside it; it
+#: still counts as inside for trimming.
+CLIP_NOISE_PT = 1e-4
 #: Minimum stroked line elements for a page to count as vector linework.
 VECTOR_MIN_LINEWORK = 150
 #: A path whose bbox spans this fraction of both page dimensions and has at most
@@ -145,14 +154,6 @@ _COVERAGE_GRID = 512
 TEXT_SPLIT_MIN_SPACES = 3
 #: ... or where the gap between two glyphs exceeds this many font sizes.
 TEXT_SPLIT_GAP_EM = 1.5
-#: rawdict flags: keep whitespace (needed to see padding runs); drop glyphs outside the
-#: page and outside the active clip path (TEXT_CLIP, same bit as TEXT_MEDIABOX_CLIP);
-#: expand ligatures (no TEXT_PRESERVE_LIGATURES); skip image blocks (no TEXT_PRESERVE_IMAGES).
-TEXT_FLAGS = (
-    pymupdf.TEXT_PRESERVE_WHITESPACE
-    | getattr(pymupdf, "TEXT_CLIP", pymupdf.TEXT_MEDIABOX_CLIP)
-    | getattr(pymupdf, "TEXT_CID_FOR_UNKNOWN_UNICODE", 0)
-)
 #: Rendering limits: huge sheets are rendered at a lower DPI (recorded in PageData.image_dpi).
 MAX_RENDER_PIXELS = 64_000_000
 MAX_RENDER_SIDE = 12_000
@@ -223,23 +224,26 @@ def extract_document(
     render_dpi = max(1, int(render_dpi))
     thumb_width = max(1, int(thumb_width))
 
-    with MUPDF_LOCK:
-        doc = _open_pdf(pdf_path)
+    with PDF_LOCK:
+        doc = open_pdf(pdf_path)
     try:
         n_pages = doc.page_count
         _report(progress, 0.0, f"Opened PDF ({n_pages} page{'s' if n_pages != 1 else ''})")
         pages: list[PageData] = []
         for i in range(n_pages):
-            with MUPDF_LOCK:
+            with PDF_LOCK:
                 page = _load_page_safely(doc, i)
-                data = _extract_page_safely(page, i)
-                image_rel = f"pages/page_{i:03d}.png"
-                thumb_rel = f"pages/thumb_{i:03d}.png"
-                data.image, data.thumb = image_rel, thumb_rel
-                data.image_dpi = _render_outputs(
-                    page, data, out / image_rel, out / thumb_rel, render_dpi, thumb_width
-                )
-                _drain_mupdf_warnings(i)
+                try:
+                    data = _extract_page_safely(page, i)
+                    image_rel = f"pages/page_{i:03d}.png"
+                    thumb_rel = f"pages/thumb_{i:03d}.png"
+                    data.image, data.thumb = image_rel, thumb_rel
+                    data.image_dpi = _render_outputs(
+                        page, data, out / image_rel, out / thumb_rel, render_dpi, thumb_width
+                    )
+                finally:
+                    if page is not None:
+                        page.close()
             _write_atomic(_cache_path(out, i), gzip.compress(_page_to_json(data).encode("utf-8"), _CACHE_GZ_LEVEL))
             kind = _page_kind(data)
             pages.append(data if keep_geometry else page_stub(data))
@@ -247,32 +251,34 @@ def extract_document(
             _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} ({kind})")
         return pages
     finally:
-        with MUPDF_LOCK:
+        with PDF_LOCK:
             doc.close()
 
 
-def extract_page(page: pymupdf.Page, index: int) -> PageData:
+def extract_page(page: eng.Page, index: int) -> PageData:
     """Extract display-space geometry and text of one page (no rendering).
 
-    ``image`` / ``thumb`` are left empty and ``image_dpi`` is 0; ``extract_document``
-    fills them. Failures of the drawing, text or image sub-steps are logged and leave
-    the corresponding part empty instead of raising.
+    ``page`` comes from :func:`open_pdf` (or ``pdf_engine.PdfFile``). ``image`` /
+    ``thumb`` are left empty and ``image_dpi`` is 0; ``extract_document`` fills them.
+    Failures of the drawing, text or image sub-steps are logged and leave the
+    corresponding part empty instead of raising.
     """
     warnings: list[str] = []
-    with MUPDF_LOCK:
+    with PDF_LOCK:
         width, height, rotation = _page_size(page)
-        matrix = _rotation_matrix(page)
+        matrix = page.rotation_matrix
 
         try:
-            drawings = _get_drawings(page)
-            if len(drawings) > MAX_DRAWINGS_PER_PAGE:
-                log.warning("page %d: %d drawing items; too complex for automatic detection", index, len(drawings))
-                del drawings
+            art = eng.line_art(page, max_drawings=MAX_DRAWINGS_PER_PAGE)
+            if art.n_drawings > MAX_DRAWINGS_PER_PAGE:
+                log.warning("page %d: more than %d drawing items; too complex for automatic detection", index,
+                            MAX_DRAWINGS_PER_PAGE)
+                del art
                 geometry = _Geometry()
                 warnings.append(WARN_TOO_COMPLEX)
             else:
-                geometry = _build_geometry(drawings, matrix, width, height)
-                del drawings
+                geometry = _geometry_from_line_art(art, matrix, width, height)
+                del art
                 if len(geometry.segments) > MAX_SEGMENTS_PER_PAGE:
                     log.warning("page %d: %d segments; too complex for automatic detection", index,
                                 len(geometry.segments))
@@ -359,15 +365,18 @@ def render_page(pdf_path: str, index: int, out_path: str, dpi: int) -> int:
         FileNotFoundError / ValueError: as :func:`extract_document`.
         IndexError: ``index`` is not a page of the document.
     """
-    with MUPDF_LOCK:
-        doc = _open_pdf(pdf_path)
+    with PDF_LOCK:
+        doc = open_pdf(pdf_path)
         try:
             if not 0 <= index < doc.page_count:
                 raise IndexError(f"page index {index} out of range (document has {doc.page_count} pages)")
             page = doc.load_page(index)
-            pix, used_dpi = _render_pixmap(page, max(1, int(dpi)))
+            try:
+                img, used_dpi = _render_image(page, max(1, int(dpi)))
+            finally:
+                page.close()
             Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-            _write_atomic(Path(out_path), pix.tobytes("png"))
+            _write_atomic(Path(out_path), _png_bytes(img))
             return used_dpi
         finally:
             doc.close()
@@ -491,6 +500,12 @@ def _resolve_style(d: dict, cache: dict[tuple, Optional[_PathStyle]]) -> Optiona
         d.get("stroke_opacity"),
         d.get("fill_opacity"),
     )
+    return _resolve_style_raw(raw, cache)
+
+
+def _resolve_style_raw(raw: tuple, cache: dict[tuple, Optional[_PathStyle]]) -> Optional[_PathStyle]:
+    """``_resolve_style`` for a ``(type, width, color, dashes, layer, fill, stroke_opacity,
+    fill_opacity)`` tuple."""
     try:
         return cache[raw]
     except KeyError:
@@ -553,20 +568,6 @@ class _PathInfo(NamedTuple):
 _ClipStack = list[tuple[int, Optional[BBox]]]  # (nesting level, effective clip bbox)
 
 
-def _get_drawings(page: pymupdf.Page) -> list[dict]:
-    """Raw drawings incl. clip/group entries (``extended=True``).
-
-    Uses ``get_cdrawings`` (plain tuples, ~2x faster) when available.
-    """
-    fast = getattr(page, "get_cdrawings", None)
-    if fast is not None:
-        try:
-            return fast(extended=True)
-        except Exception:  # noqa: BLE001 - fall back to the documented API
-            log.debug("get_cdrawings failed; falling back to get_drawings", exc_info=True)
-    return page.get_drawings(extended=True)
-
-
 def _update_clip_stack(d: dict, stack: _ClipStack) -> bool:
     """Track clip nesting from an extended drawing entry; True if ``d`` is not a path.
 
@@ -611,7 +612,8 @@ def clip_segments(segs: np.ndarray, rects: np.ndarray, eps: float = CLIP_EPS_PT)
     """Clip segments ``(n, 4)`` to per-segment rectangles ``(n, 4)`` (Liang-Barsky).
 
     Visibility is decided against the rectangles grown by ``eps`` (linework drawn exactly
-    on a viewport edge must survive float noise); trimming uses the exact rectangles.
+    on a viewport edge must survive float noise); trimming uses the rectangles grown by
+    only :data:`CLIP_NOISE_PT`.
     Unbounded sides may be +-inf. Returns ``(clipped, visible)``: endpoints of untouched
     segments are bit-identical to the input; segments with no part inside their
     rectangle have ``visible == False``.
@@ -634,7 +636,7 @@ def clip_segments(segs: np.ndarray, rects: np.ndarray, eps: float = CLIP_EPS_PT)
         return t0, t1, ok & (t0 <= t1)
 
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        t0, t1, exact_ok = parameters(0.0)
+        t0, t1, exact_ok = parameters(CLIP_NOISE_PT)
         t0_eps, t1_eps, visible = parameters(eps)
         # visible only thanks to eps (edge-aligned, float noise): trim with the grown rect
         t0 = np.where(exact_ok, t0, t0_eps)
@@ -654,10 +656,13 @@ def _build_geometry(
     width: float,
     height: float,
 ) -> _Geometry:
-    """Convert raw drawings (unrotated space) to display-space segments and paths.
+    """Convert drawing dicts (unrotated space) to display-space segments and paths.
 
-    ``matrix`` is ``page.rotation_matrix`` as ``(a, b, c, d, e, f)``. Works with both
-    ``get_cdrawings`` (tuples) and ``get_drawings`` (Point/Rect/Quad objects) output.
+    ``drawings`` use PyMuPDF's ``get_drawings(extended=True)`` vocabulary (paths with
+    ``l`` / ``re`` / ``qu`` / ``c`` items, plus ``clip`` / ``group`` entries carrying
+    nesting levels); points may be tuples or objects with ``x`` / ``y``. ``matrix``
+    is the page's rotation matrix ``(a, b, c, d, e, f)``. The PDF engine itself feeds
+    :func:`_geometry_from_line_art`; this entry point serves tests and tooling.
     """
     # ---- 1. walk the drawings once, collecting primitives in flat lists ---------------
     line_xy: list[float] = []  # x1, y1, x2, y2 per straight segment
@@ -690,7 +695,7 @@ def _build_geometry(
             for it in items:
                 op = it[0]
                 if op == "l":
-                    p, q = it[1], it[2]
+                    p, q = _xy(it[1]), _xy(it[2])
                     line_xy += (p[0], p[1], q[0], q[1])
                     lp_append(pidx)
                     lo_append(order)
@@ -698,13 +703,13 @@ def _build_geometry(
                     rect_only = False
                 elif op == "re":
                     r = it[1]
-                    x0, y0, x1, y1 = r[0], r[1], r[2], r[3]
+                    x0, y0, x1, y1 = (r.x0, r.y0, r.x1, r.y1) if hasattr(r, "x0") else (r[0], r[1], r[2], r[3])
                     line_xy += (x0, y0, x1, y0, x1, y0, x1, y1, x1, y1, x0, y1, x0, y1, x0, y0)
                     line_path += (pidx, pidx, pidx, pidx)
                     line_order += (order, order + 1, order + 2, order + 3)
                     order += 4
                 elif op == "qu":
-                    ul, ur, ll, lr = _quad_points(it[1])
+                    ul, ur, ll, lr = (_xy(p) for p in _quad_points(it[1]))
                     line_xy += (
                         ul[0], ul[1], ur[0], ur[1],
                         ur[0], ur[1], lr[0], lr[1],
@@ -715,7 +720,7 @@ def _build_geometry(
                     line_order += (order, order + 1, order + 2, order + 3)
                     order += 4
                 elif op == "c":
-                    p0, p1, p2, p3 = it[1], it[2], it[3], it[4]
+                    p0, p1, p2, p3 = _xy(it[1]), _xy(it[2]), _xy(it[3]), _xy(it[4])
                     curve_xy += (p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1])
                     cp_append(pidx)
                     co_append(order)
@@ -739,20 +744,66 @@ def _build_geometry(
         log.warning("skipped %d malformed drawing(s)", n_bad)
     if not infos:
         return _Geometry()
+    return _geometry_from_primitives(
+        np.asarray(line_xy, dtype=np.float64).reshape(-1, 4),
+        np.asarray(line_path, dtype=np.int64),
+        np.asarray(line_order, dtype=np.int64),
+        np.asarray(curve_xy, dtype=np.float64).reshape(-1, 8),
+        np.asarray(curve_path, dtype=np.int64),
+        np.asarray(curve_order, dtype=np.int64),
+        infos,
+        matrix,
+        width,
+        height,
+    )
 
+
+def _xy(p: Any) -> tuple[float, float]:
+    return (p.x, p.y) if hasattr(p, "x") else (p[0], p[1])
+
+
+def _geometry_from_line_art(art: eng.LineArt, matrix: Sequence[float], width: float, height: float) -> _Geometry:
+    """Display-space geometry from the engine's line art (invisible paints dropped)."""
+    if art.n_bad:
+        log.warning("skipped %d unreadable path(s)", art.n_bad)
+    style_cache: dict[tuple, Optional[_PathStyle]] = {}
+    styles = [_resolve_style_raw(p.style_raw, style_cache) for p in art.paths]
+    keep = np.fromiter((st is not None for st in styles), dtype=bool, count=len(styles))
+    if not keep.any():
+        return _Geometry()
+    infos = [_PathInfo(st, p.close_path, p.n_curves, p.seqno, p.rect_only, p.scissor)
+             for st, p in zip(styles, art.paths) if st is not None]
+    new_index = np.cumsum(keep) - 1
+    lk = keep[art.line_path] if len(art.line_path) else np.zeros(0, dtype=bool)
+    ck = keep[art.curve_path] if len(art.curve_path) else np.zeros(0, dtype=bool)
+    return _geometry_from_primitives(
+        art.lines[lk], new_index[art.line_path[lk]], art.line_order[lk],
+        art.curves[ck], new_index[art.curve_path[ck]], art.curve_order[ck],
+        infos, matrix, width, height,
+    )
+
+
+def _geometry_from_primitives(
+    lines: np.ndarray,
+    seg_path: np.ndarray,
+    seg_major: np.ndarray,
+    curves: np.ndarray,
+    curve_path: np.ndarray,
+    curve_order: np.ndarray,
+    infos: list[_PathInfo],
+    matrix: Sequence[float],
+    width: float,
+    height: float,
+) -> _Geometry:
+    """Steps 2-5 of the geometry build: flatten, clip, transform, dedupe, group."""
     # ---- 2. numpy: flatten curves, merge with lines in drawing order -----------------
-    lines = np.asarray(line_xy, dtype=np.float64).reshape(-1, 4)
-    seg_path = np.asarray(line_path, dtype=np.int64)
-    seg_major = np.asarray(line_order, dtype=np.int64)
     seg_minor = np.zeros(len(lines), dtype=np.int64)
     seg_curve = np.zeros(len(lines), dtype=bool)
-    if curve_path:
-        csegs, cidx, piece = flatten_beziers(
-            np.asarray(curve_xy, dtype=np.float64).reshape(-1, 8), BEZIER_TOLERANCE_PT, BEZIER_MAX_PIECES
-        )
+    if len(curve_path):
+        csegs, cidx, piece = flatten_beziers(curves, BEZIER_TOLERANCE_PT, BEZIER_MAX_PIECES)
         lines = np.vstack([lines, csegs])
-        seg_path = np.concatenate([seg_path, np.asarray(curve_path, dtype=np.int64)[cidx]])
-        seg_major = np.concatenate([seg_major, np.asarray(curve_order, dtype=np.int64)[cidx]])
+        seg_path = np.concatenate([seg_path, curve_path[cidx]])
+        seg_major = np.concatenate([seg_major, curve_order[cidx]])
         seg_minor = np.concatenate([seg_minor, piece])
         seg_curve = np.concatenate([seg_curve, np.ones(len(csegs), dtype=bool)])
         sort = np.lexsort((seg_minor, seg_major))
@@ -959,20 +1010,16 @@ def _truncate_from_path(pidx: int, xy: list[float], paths: list[int], orders: li
 # ============================================================================== text
 
 
-def _extract_texts(page: pymupdf.Page, matrix: Sequence[float], width: float, height: float) -> list[TextSpan]:
-    raw = page.get_text("rawdict", flags=TEXT_FLAGS, sort=False)
+def _extract_texts(page: eng.Page, matrix: Sequence[float], width: float, height: float) -> list[TextSpan]:
     a, b, c, d, e, f = (float(v) for v in matrix)
     out: list[TextSpan] = []
     n_bad = 0
-    for block in raw.get("blocks", ()):
-        if block.get("type", 0) != 0:
-            continue
-        for line in block.get("lines", ()):
-            for span in line.get("spans", ()):
-                try:
-                    _append_span_pieces(out, line, span, (a, b, c, d, e, f), width, height)
-                except Exception:  # noqa: BLE001 - one odd span must not cost the page its text
-                    n_bad += 1
+    for line in eng.text_lines(page):
+        for span in line.get("spans", ()):
+            try:
+                _append_span_pieces(out, line, span, (a, b, c, d, e, f), width, height)
+            except Exception:  # noqa: BLE001 - one odd span must not cost the page its text
+                n_bad += 1
     if n_bad:
         log.warning("skipped %d malformed text span(s)", n_bad)
     return out
@@ -986,7 +1033,7 @@ def _append_span_pieces(
     width: float,
     height: float,
 ) -> None:
-    """Split one rawdict span into labels and append them to ``out`` (display space)."""
+    """Split one engine span into labels and append them to ``out`` (display space)."""
     chars = span.get("chars") or ()
     if not chars:
         return
@@ -1007,46 +1054,43 @@ def _append_span_pieces(
 
 
 def _shx_annotation_texts(
-    page: pymupdf.Page, matrix: Sequence[float], width: float, height: float, existing: Sequence[TextSpan]
+    page: eng.Page, matrix: Sequence[float], width: float, height: float, existing: Sequence[TextSpan]
 ) -> list[TextSpan]:
     """Text spans for AutoCAD "SHX Text" comment annotations (see module docstring).
 
-    Reads the annotation dictionaries by xref: ``page.annots()`` is quadratic in the
-    number of annotations and SHX sheets carry thousands of them.
+    Reads the annotation dictionaries directly (SHX sheets carry thousands of them).
     """
-    entries = page.annot_xrefs()
+    entries = eng.annotations(page.file, page.index)
     if not entries:
         return []
-    doc = page.parent
     a, b, c, d, e, f = (float(v) for v in matrix)
-    # PDF user space -> unrotated page space (origin top-left of the CropBox, y down)
-    ox, oy = float(page.cropbox.x0), float(page.mediabox.y1 - page.cropbox.y0)
+    # PDF user space -> unrotated page space (origin top-left of the visible box, y down)
+    pa, pb, pc, pd, ox, oy = page.page_matrix
     real: dict[str, list[BBox]] = {}
     for t in existing:
         real.setdefault(" ".join(t.text.upper().split()), []).append(t.bbox)
     out: list[TextSpan] = []
-    for entry in entries:
+    for annot in entries:
         try:
-            xref = int(entry[0])
-            tag = f"{_pdf_string(doc, xref, 'T')} {_pdf_string(doc, xref, 'Subj')}".upper()
+            tag = f"{eng.pdf_text(annot.get('/T'))} {eng.pdf_text(annot.get('/Subj'))}".upper()
             if "SHX" not in tag:
                 continue
-            text = " ".join(_pdf_string(doc, xref, "Contents").split())
+            text = " ".join(eng.pdf_text(annot.get("/Contents")).split())
             if not text:
                 continue
-            verts = _pdf_numbers(doc, xref, "Vertices")
+            verts = eng.pdf_numbers(annot.get("/Vertices"))
             if len(verts) >= 4 and len(verts) % 2 == 0:
-                xs = [v - ox for v in verts[0::2]]
+                xs = [v + ox for v in verts[0::2]]
                 ys = [oy - v for v in verts[1::2]]
                 bbox: BBox = (min(xs), min(ys), max(xs), max(ys))
                 ux, uy = xs[1] - xs[0], ys[1] - ys[0]  # first edge = baseline direction
             else:
-                r = _pdf_numbers(doc, xref, "Rect")
+                r = eng.pdf_numbers(annot.get("/Rect"))
                 if len(r) != 4:
                     continue
-                x0, x1 = sorted((r[0] - ox, r[2] - ox))
+                x0, x1 = sorted((r[0] + ox, r[2] + ox))
                 y0, y1 = sorted((oy - r[1], oy - r[3]))
-                left, top, right, bottom = _annot_insets(doc, xref)
+                left, top, right, bottom = _annot_insets(annot)
                 if x1 - x0 > left + right and y1 - y0 > top + bottom:
                     x0, y0, x1, y1 = x0 + left, y0 + top, x1 - right, y1 - bottom
                 bbox = (x0, y0, x1, y1)
@@ -1065,31 +1109,22 @@ def _shx_annotation_texts(
                 TextSpan(id=len(existing) + len(out), text=text, bbox=dbox, size=round(size, 2), angle=angle, font="SHX")
             )
         except Exception:  # noqa: BLE001 - one odd annotation must not cost the others
-            log.debug("skipping unreadable annotation %r", entry, exc_info=True)
+            log.debug("skipping unreadable annotation", exc_info=True)
     return out
 
 
-def _pdf_string(doc: pymupdf.Document, xref: int, key: str) -> str:
-    kind, value = doc.xref_get_key(xref, key)
-    return value if kind == "string" else ""
-
-
-def _pdf_numbers(doc: pymupdf.Document, xref: int, key: str) -> list[float]:
-    kind, value = doc.xref_get_key(xref, key)
-    if kind not in ("array", "int", "real"):
-        return []
-    return [float(v) for v in _NUMBER_RE.findall(value)]
-
-
-def _annot_insets(doc: pymupdf.Document, xref: int) -> tuple[float, float, float, float]:
+def _annot_insets(annot: Any) -> tuple[float, float, float, float]:
     """(left, top, right, bottom) distance from an annotation's /Rect to its drawn box.
 
     Uses /RD (rectangle differences) when present, else half the border width.
     """
-    rd = _pdf_numbers(doc, xref, "RD")
+    rd = eng.pdf_numbers(annot.get("/RD"))
     if len(rd) == 4 and all(math.isfinite(v) and v >= 0 for v in rd):
         return rd[0], rd[1], rd[2], rd[3]
-    w = _pdf_numbers(doc, xref, "BS/W") or _pdf_numbers(doc, xref, "Border")[2:3]
+    bs = annot.get("/BS")
+    w = eng.pdf_numbers(bs.get("/W")) if hasattr(bs, "get") else []
+    if not w:
+        w = eng.pdf_numbers(annot.get("/Border"))[2:3]
     half = max(0.0, w[0]) / 2 if w and math.isfinite(w[0]) else 0.0
     return half, half, half, half
 
@@ -1183,15 +1218,14 @@ def _r(v: float) -> float:
 # ============================================================================ images
 
 
-def _image_coverage(page: pymupdf.Page, matrix: Sequence[float], width: float, height: float) -> float:
+def _image_coverage(page: eng.Page, matrix: Sequence[float], width: float, height: float) -> float:
     """Fraction of the visible page covered by the union of placed images."""
     if width <= 0 or height <= 0:
         return 0.0
     a, b, c, d, e, f = (float(v) for v in matrix)
     boxes: list[BBox] = []
-    for info in page.get_image_info():
-        bb = info.get("bbox")
-        if not bb or not all(math.isfinite(float(v)) for v in bb):
+    for bb in eng.image_boxes(page):
+        if not all(math.isfinite(float(v)) for v in bb):
             continue
         x0, y0, x1, y1 = _transform_bbox(bb, a, b, c, d, e, f)
         x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(width, x1), min(height, y1)
@@ -1225,16 +1259,27 @@ def _render_dpi_for(width: float, height: float, dpi: int) -> int:
     return int(max(MIN_RENDER_DPI, min(dpi, math.floor(limit))))
 
 
-def _render_pixmap(page: pymupdf.Page, dpi: int) -> tuple[pymupdf.Pixmap, int]:
+def _render_image(page: eng.Page, dpi: int) -> tuple[np.ndarray, int]:
+    """Render ``page`` as RGB at ``dpi`` (lower for huge sheets); returns (image, DPI used)."""
     width, height, _ = _page_size(page)
     used = _render_dpi_for(width, height, dpi)
     if used < dpi:
-        log.info("page %d is %.0fx%.0f pt; rendering at %d dpi instead of %d", page.number, width, height, used, dpi)
-    return page.get_pixmap(dpi=used, alpha=False), used
+        log.info("page %d is %.0fx%.0f pt; rendering at %d dpi instead of %d", page.index, width, height, used, dpi)
+    return page.render(used), used
+
+
+def _png_bytes(img: np.ndarray) -> bytes:
+    """PNG encoding of an RGB (h, w, 3) or gray (h, w) uint8 image."""
+    if img.ndim == 3:
+        img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+    ok, buf = cv2.imencode(".png", img)
+    if not ok:
+        raise RuntimeError("PNG encoding failed")
+    return buf.tobytes()
 
 
 def _render_outputs(
-    page: Optional[pymupdf.Page],
+    page: Optional[eng.Page],
     data: PageData,
     image_path: Path,
     thumb_path: Path,
@@ -1242,65 +1287,60 @@ def _render_outputs(
     thumb_width: int,
 ) -> int:
     """Render the sheet PNG + thumbnail; on failure write white placeholders. Returns DPI."""
-    pix: Optional[pymupdf.Pixmap] = None
+    img: Optional[np.ndarray] = None
     used = _render_dpi_for(data.width, data.height, dpi)
     if page is not None:
         try:
-            pix, used = _render_pixmap(page, dpi)
-            _write_atomic(image_path, pix.tobytes("png"))
+            img, used = _render_image(page, dpi)
+            _write_atomic(image_path, _png_bytes(img))
         except Exception:  # noqa: BLE001
             log.warning("page %d: rendering failed; writing a blank placeholder", data.index, exc_info=True)
-            pix = None
+            img = None
             if WARN_RENDER_FAILED not in data.warnings:
                 data.warnings.append(WARN_RENDER_FAILED)
-    if pix is None:
+    if img is None:
         w = max(1, round(data.width * used / 72.0))
         h = max(1, round(data.height * used / 72.0))
-        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h), False)
-        pix.clear_with(255)
-        _write_atomic(image_path, pix.tobytes("png"))
-    _save_thumbnail(pix, thumb_path, thumb_width)
+        img = np.full((h, w, 3), 255, dtype=np.uint8)
+        _write_atomic(image_path, _png_bytes(img))
+    _save_thumbnail(img, thumb_path, thumb_width)
     return used
 
 
-def _save_thumbnail(pix: pymupdf.Pixmap, path: Path, thumb_width: int) -> None:
-    """Area-averaged downscale of ``pix`` to exactly ``thumb_width`` pixels wide."""
-    n = pix.n
-    arr = np.frombuffer(pix.samples_mv, dtype=np.uint8).reshape(pix.h, pix.stride)[:, : pix.w * n]
-    arr = arr.reshape(pix.h, pix.w, n)
-    th = max(1, round(pix.h * thumb_width / pix.w))
-    interp = cv2.INTER_AREA if thumb_width < pix.w else cv2.INTER_LINEAR
-    small = cv2.resize(arr, (thumb_width, th), interpolation=interp)
-    if n == 3:
-        small = cv2.cvtColor(small, cv2.COLOR_RGB2BGR)
-    elif n == 4:
-        small = cv2.cvtColor(small, cv2.COLOR_RGBA2BGRA)
-    ok, buf = cv2.imencode(".png", small)
-    if not ok:
-        raise RuntimeError(f"PNG encoding of thumbnail {path} failed")
-    _write_atomic(path, buf.tobytes())
+def _save_thumbnail(img: np.ndarray, path: Path, thumb_width: int) -> None:
+    """Area-averaged downscale of an RGB image to exactly ``thumb_width`` pixels wide."""
+    h, w = img.shape[:2]
+    th = max(1, round(h * thumb_width / w))
+    interp = cv2.INTER_AREA if thumb_width < w else cv2.INTER_LINEAR
+    small = cv2.resize(img, (thumb_width, th), interpolation=interp)
+    _write_atomic(path, _png_bytes(small))
 
 
 # ========================================================================== helpers
 
 
-def _open_pdf(pdf_path: str) -> pymupdf.Document:
-    """Open a PDF for reading, with UI-friendly errors (caller holds MUPDF_LOCK)."""
+def open_pdf(pdf_path: str) -> eng.PdfFile:
+    """Open a PDF for reading, with UI-friendly errors (caller holds PDF_LOCK).
+
+    Raises:
+        FileNotFoundError: ``pdf_path`` does not exist.
+        ValueError: not a PDF, unreadable, password protected or without pages.
+    """
     path = Path(pdf_path)
     if not path.is_file():
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
     name = path.name
     try:
-        doc = pymupdf.open(str(path))
-    except Exception as exc:  # EmptyFileError, FileDataError, RuntimeError, ...
-        log.warning("%s: MuPDF could not open the file: %s", name, exc)
+        doc = eng.PdfFile(path)
+    except eng.PdfPasswordError as exc:
+        raise ValueError("This PDF is password protected. Remove the password and upload it again.") from exc
+    except Exception as exc:  # PdfOpenError, OSError, ...
+        log.warning("%s: PDFium could not open the file: %s", name, exc)
+        if not _looks_like_pdf(path):
+            raise ValueError("This file is not a PDF. Upload the drawing set as a PDF.") from exc
         raise ValueError("The PDF could not be read (the file may be empty or damaged). "
                          "Export it again and upload the new copy.") from exc
     try:
-        if not doc.is_pdf:
-            raise ValueError("This file is not a PDF. Upload the drawing set as a PDF.")
-        if doc.needs_pass and not doc.authenticate(""):
-            raise ValueError("This PDF is password protected. Remove the password and upload it again.")
         if doc.page_count < 1:
             raise ValueError("This PDF has no pages.")
     except ValueError:
@@ -1314,7 +1354,17 @@ def _open_pdf(pdf_path: str) -> pymupdf.Document:
     return doc
 
 
-def _load_page_safely(doc: pymupdf.Document, index: int) -> Optional[pymupdf.Page]:
+def _looks_like_pdf(path: Path) -> bool:
+    """True if the file has a PDF header near its start (or is empty / unreadable)."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(1024)
+    except OSError:
+        return True
+    return not head or b"%PDF" in head
+
+
+def _load_page_safely(doc: eng.PdfFile, index: int) -> Optional[eng.Page]:
     try:
         return doc.load_page(index)
     except Exception:  # noqa: BLE001
@@ -1322,7 +1372,7 @@ def _load_page_safely(doc: pymupdf.Document, index: int) -> Optional[pymupdf.Pag
         return None
 
 
-def _extract_page_safely(page: Optional[pymupdf.Page], index: int) -> PageData:
+def _extract_page_safely(page: Optional[eng.Page], index: int) -> PageData:
     if page is not None:
         try:
             return extract_page(page, index)
@@ -1348,22 +1398,12 @@ def _extract_page_safely(page: Optional[pymupdf.Page], index: int) -> PageData:
     )
 
 
-def _page_size(page: pymupdf.Page) -> tuple[float, float, int]:
+def _page_size(page: eng.Page) -> tuple[float, float, int]:
     """Display-space (width, height) in pt and the /Rotate value; letter size if degenerate."""
-    rect = page.rect
-    width, height = float(rect.width), float(rect.height)
+    width, height = float(page.width), float(page.height)
     if not (math.isfinite(width) and math.isfinite(height)) or width <= 0 or height <= 0:
         width, height = _FALLBACK_SIZE
-    try:
-        rotation = int(page.rotation) % 360
-    except Exception:  # noqa: BLE001
-        rotation = 0
-    return _r(width), _r(height), rotation
-
-
-def _rotation_matrix(page: pymupdf.Page) -> tuple[float, float, float, float, float, float]:
-    m = page.rotation_matrix
-    return (float(m.a), float(m.b), float(m.c), float(m.d), float(m.e), float(m.f))
+    return _r(width), _r(height), int(page.rotation) % 360
 
 
 def _page_kind(data: PageData) -> str:
@@ -1377,16 +1417,6 @@ def _page_kind(data: PageData) -> str:
 def _report(progress: Optional[ProgressFn], fraction: float, message: str) -> None:
     if progress is not None:
         progress(min(1.0, max(0.0, fraction)), message)
-
-
-def _drain_mupdf_warnings(index: int) -> None:
-    """Move MuPDF's accumulated warnings (broken streams etc.) into our log."""
-    try:
-        text = pymupdf.TOOLS.mupdf_warnings(reset=True)
-    except Exception:  # noqa: BLE001
-        return
-    if text:
-        log.debug("page %d: MuPDF warnings:\n%s", index, text)
 
 
 def _page_to_json(data: PageData) -> str:
