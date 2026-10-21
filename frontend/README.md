@@ -27,6 +27,10 @@ overlay), `viewer-review.png` (stepping through items that need review) and `tak
 taken from the synthetic `set_basic.pdf` only. Regenerate them against a running app with
 `node scripts/screenshots.js ../docs/screenshots http://localhost:5173 <projectId> <sheetId>`
 (headless Chrome; set `CHROME` if it isn't installed in the default macOS location).
+`docs/screenshots/guide/` holds the user guide, admin guide and training screenshots:
+`node scripts/screenshots.js --guide ../docs/screenshots/guide <baseUrl> <projectId> <sheetId>`
+against a throwaway install (it turns on accounts and approves the takeoff; see the comment at
+the top of the script).
 
 ## Folder structure
 
