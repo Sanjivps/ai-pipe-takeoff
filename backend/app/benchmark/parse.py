@@ -39,7 +39,7 @@ from typing import Iterable, Optional, Sequence
 from app.benchmark import vocab
 from app.pipeline.labels import normalize_label_text, parse_pipe_label, parse_size, snap_to_nominal
 from app.schemas_benchmark import ManualLine, WorksheetMapping, WorksheetPreview
-from app.systems import FIXTURE_TYPES, size_label
+from app.systems import size_label
 
 Cell = Optional[str | float]
 
@@ -1092,10 +1092,3 @@ def rows_read(grids: Sequence[Grid], mappings: Sequence[WorksheetMapping]) -> in
             continue
         n += sum(1 for row in g.rows[(m.header_row or 0):] if any(v is not None for v in row))
     return n
-
-
-def fixture_name(code: Optional[str]) -> Optional[str]:
-    if not code:
-        return None
-    f = FIXTURE_TYPES.get(code)
-    return f.name if f else code.replace("_", " ").title()
