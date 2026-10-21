@@ -11397,6 +11397,60 @@
        "CW": 0.75,
        "HW": 0.75
       }
+     },
+     {
+      "tag": "ET",
+      "fixture_type": "expansion_tank",
+      "description": "EXPANSION TANK - 2 GALLON, PRE-CHARGED DIAPHRAGM",
+      "connections": {
+       "CW": 0.75
+      }
+     },
+     {
+      "tag": "CO",
+      "fixture_type": "cleanout",
+      "description": "CLEANOUT - LINE SIZE, CAST IRON BODY",
+      "connections": {
+       "SAN": 4.0
+      }
+     },
+     {
+      "tag": "WCO",
+      "fixture_type": "cleanout",
+      "description": "WALL CLEANOUT - STAINLESS STEEL ACCESS COVER",
+      "connections": {
+       "SAN": 4.0
+      }
+     },
+     {
+      "tag": "HB",
+      "fixture_type": "hose_bibb",
+      "description": "HOSE BIBB - FREEZE RESISTANT, VACUUM BREAKER",
+      "connections": {
+       "CW": 0.75
+      }
+     },
+     {
+      "tag": "RD",
+      "fixture_type": "roof_drain",
+      "description": "ROOF DRAIN - CAST IRON, 15\" DOME, 4\" OUTLET TO STORM",
+      "connections": {}
+     },
+     {
+      "tag": "RP",
+      "fixture_type": "backflow_preventer",
+      "description": "REDUCED PRESSURE BACKFLOW PREVENTER - LEAD FREE",
+      "connections": {
+       "CW": 2.0
+      }
+     },
+     {
+      "tag": "TP",
+      "fixture_type": "trap_primer",
+      "description": "TRAP PRIMER VALVE - PRESSURE DROP ACTIVATED",
+      "connections": {
+       "CW": 0.5
+      }
      }
     ]
    },

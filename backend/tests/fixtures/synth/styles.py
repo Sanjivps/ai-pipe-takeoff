@@ -62,6 +62,7 @@ LAYERS: dict[str, str] = {
     "wall": "A-WALL",
     "door": "A-DOOR",
     "grid": "A-GRID",
+    "gridtag": "A-GRID",
     "dim": "A-ANNO-DIMS",
     "room": "A-ANNO-TEXT",
     "arch": "A-FLOR-EVTR",
@@ -104,6 +105,7 @@ _ROLE_PENS: dict[str, Pen] = {
     "wall": Pen(0.50, GRAY),
     "door": Pen(0.30, GRAY),
     "grid": Pen(0.30, GRAY, GRID_DASH),
+    "gridtag": Pen(0.40, GRAY),  # grid bubbles are solid circles
     "dim": Pen(0.25, GRAY),
     "room": Pen(0.30, GRAY),
     "arch": Pen(0.30, GRAY),
@@ -116,7 +118,7 @@ _ROLE_PENS: dict[str, Pen] = {
     "legend": Pen(0.45, BLACK),
 }
 
-TEXT_COLORS: dict[str, RGB] = {"room": GRAY, "dim": GRAY, "grid": GRAY}
+TEXT_COLORS: dict[str, RGB] = {"room": GRAY, "dim": GRAY, "grid": GRAY, "gridtag": GRAY}
 
 
 @dataclass(frozen=True)

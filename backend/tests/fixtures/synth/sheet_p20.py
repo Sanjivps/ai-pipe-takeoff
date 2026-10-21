@@ -37,6 +37,13 @@ SCHEDULE: list[tuple[str, str, str, dict[str, float]]] = [
     ("SINK", "sink", "SINK - DOUBLE COMPARTMENT STAINLESS STEEL, BREAK ROOM",
      {"CW": 0.5, "HW": 0.5, "SAN": 2.0, "VENT": 1.5}),
     ("WH", "water_heater", "WATER HEATER - GAS FIRED, 50 GALLON, 76,000 BTUH", {"CW": 0.75, "HW": 0.75}),
+    ("ET", "expansion_tank", "EXPANSION TANK - 2 GALLON, PRE-CHARGED DIAPHRAGM", {"CW": 0.75}),
+    ("CO", "cleanout", "CLEANOUT - LINE SIZE, CAST IRON BODY", {"SAN": 4.0}),
+    ("WCO", "cleanout", "WALL CLEANOUT - STAINLESS STEEL ACCESS COVER", {"SAN": 4.0}),
+    ("HB", "hose_bibb", "HOSE BIBB - FREEZE RESISTANT, VACUUM BREAKER", {"CW": 0.75}),
+    ("RD", "roof_drain", "ROOF DRAIN - CAST IRON, 15\" DOME, 4\" OUTLET TO STORM", {}),
+    ("RP", "backflow_preventer", "REDUCED PRESSURE BACKFLOW PREVENTER - LEAD FREE", {"CW": 2.0}),
+    ("TP", "trap_primer", "TRAP PRIMER VALVE - PRESSURE DROP ACTIVATED", {"CW": 0.5}),
 ]
 _COLS = [("TAG", 54.0, "c"), ("DESCRIPTION", 330.0, "l"), ("CW", 50.0, "c"), ("HW", 50.0, "c"), ("W", 50.0, "c"),
          ("V", 50.0, "c")]

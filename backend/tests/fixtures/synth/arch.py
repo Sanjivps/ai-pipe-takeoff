@@ -91,13 +91,13 @@ def grid(vc: "ViewContext", xs: Sequence[tuple[str, float]], ys: Sequence[tuple[
         top = (x, y_range[0] - over)
         vc.mline(top, (x, y_range[1] + over * 0.5), "grid", obstacle=SOFT)
         c = vc.P((x, y_range[0] - over - gap))
-        vc.circle(c, GRID_BUBBLE_R, "grid", obstacle=HARD)
+        vc.circle(c, GRID_BUBBLE_R, "gridtag", obstacle=HARD)
         vc.text(c, name, 9.0, anchor="c", valign="mid", role="grid")
     for name, y in ys:
         left = (x_range[0] - over, y)
         vc.mline(left, (x_range[1] + over * 0.5, y), "grid", obstacle=SOFT)
         c = vc.P((x_range[0] - over - gap, y))
-        vc.circle(c, GRID_BUBBLE_R, "grid", obstacle=HARD)
+        vc.circle(c, GRID_BUBBLE_R, "gridtag", obstacle=HARD)
         vc.text(c, name, 9.0, anchor="c", valign="mid", role="grid")
 
 
