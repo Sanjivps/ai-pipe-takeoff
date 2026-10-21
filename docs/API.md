@@ -21,6 +21,10 @@ while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
   sign-in/setup request, gets 403 when its `Origin` (or `Referer`) is another site: it must
   match the request's `Host` (or `X-Forwarded-Host`), an entry of `CORS_ORIGINS`, or be
   loopback-to-loopback. Requests with neither header (scripts) are allowed.
+- **Temporary password:** a signed-in account with `must_change_password` (new account, or
+  reset by an admin) gets 403 `{"detail":"Choose your own password before continuing."}` for
+  every `/api` route (reads included) except `/health` and `/auth/status|me|password|logout|login`,
+  until it has set its own password with `POST /auth/password`.
 - **Roles:** `viewer` accounts get 403 `{"detail":"View-only accounts can't make changes."}`
   for every non-GET/HEAD/OPTIONS request except `/auth/logout` and `/auth/password`;
   `/users` needs `admin` (403 *"Only admins can do this."*).
@@ -47,6 +51,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | POST | `/auth/setup` | `{"email", "name", "password"}` | `AuthUserOut` (201) + session cookie: creates the first account (an admin). 409 once any account exists |
 | GET | `/users` | | `UserOut[]` `{id, email, name, role, active, must_change_password, locked_until, created_at, last_login_at}` (admins) |
 | POST | `/users` | `{"email", "name", "role"="estimator", "password"?}` | `UserResult` `{"user": UserOut, "temporary_password": str\|null}` (201). Without `password` a temporary one is generated and returned once; the user must choose their own at first sign-in. 409 email taken |
+| GET | `/users/history` | `limit` (1–200, default 50), `before` (event id) | `AuditEventOut[]` (admins), newest first: account changes (`entity_type` `user`, `project_id` null; actions `create`, `update` (name, role, password reset), `deactivate`, `reactivate`). Never holds a password. A database created before install-wide events cannot hold them until upgraded (`audit_events.project_id` NOT NULL): they are then skipped and logged |
 | GET | `/users/{uid}` | | `UserOut` |
 | PATCH | `/users/{uid}` | `{"name"?, "role"?, "active"?, "reset_password"?: bool, "password"?}` | `UserResult`. A reset (generated or given password) unlocks the account and signs it out everywhere. Admins can't demote, deactivate or reset themselves (403); the last active admin can't be removed (409) |
 | DELETE | `/users/{uid}` | | 204 — deactivates (signs out everywhere, blocks sign-in; the account is kept for history). `PATCH {"active": true}` restores it |
@@ -114,7 +119,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 ## History & approval
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/projects/{pid}/history` | `sheet_id`, `entity_id`, `entity_type` (comma list of `pipe fitting fixture sheet scale project settings document approval`), `actor` (id or name), `limit` (1–200, default 50), `before` (event id) | `AuditEventOut[]`, newest first; page with `before` = the last id received. `sheet_id` / `entity_id` also match bulk and count-by-example events that touched items there |
+| GET | `/projects/{pid}/history` | `sheet_id`, `entity_id`, `entity_type` (comma list of `pipe fitting fixture sheet scale project settings document approval benchmark`), `actor` (id or name), `limit` (1–200, default 50), `before` (event id) | `AuditEventOut[]`, newest first; page with `before` = the last id received. `sheet_id` / `entity_id` also match bulk and count-by-example events that touched items there |
 | GET | `/projects/{pid}/history/people` | | `HistoryPerson[]` (everyone who changed the project, most active first) |
 | GET | `/sheets/{sid}/history` | `entity_id`, `limit`, `before` | `AuditEventOut[]` for the sheet (or one item on it) |
 | POST | `/projects/{pid}/approve` | `ApproveRequest` (`note?`) | `ApproveResult` (`approval`, `warnings`: sheets not marked reviewed, items still flagged — approving is allowed anyway). Replaces an earlier approval. 403 when the signed-in user is not an `admin` or `estimator` |
@@ -214,7 +219,12 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   count-by-example event touched (`item_ids`, `item_count`) and who did it (`actor_name` from
   the signed-in user; `Unknown user` without accounts, `System` for automatic analysis; a
   re-analysis is attributed to whoever asked for it). Recording never blocks the change. History
-  outlives deleted sheets and items; deleting the project deletes it.
+  outlives deleted sheets and items; deleting the project deletes it. Besides drawing items,
+  sheets, scales, files, settings and approvals it records the Excel template (`settings`:
+  `upload` new or replaced, `update` remap, `delete`) and manual takeoffs on the Compare tab
+  (`benchmark`: `upload`, `update` name / column mapping / tolerances, `delete`), one event per
+  request (`app/services/history_admin.py`). Account administration is install-wide
+  (`project_id` null) and listed only by `GET /users/history`.
 * **Approval** (`ProjectOut.approval`, `Takeoff.approval`; `null` = not approved): who
   approved, when, the note and a SHA-256 fingerprint of the project's default takeoff (every
   sheet, the project's include-existing setting): lines, quantities with waste, sticks and

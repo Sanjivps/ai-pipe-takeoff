@@ -41,6 +41,11 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
    (drawing characteristics, discrepancies, limitations and a proposed acceptance checklist —
    see [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).
 
+Step by step, with screenshots: the [user guide](docs/USER_GUIDE.md) for estimators, the
+[administrator guide](docs/ADMIN_GUIDE.md) (users and roles, backups, updates, AI spend,
+DWG, troubleshooting) and a 60–90 minute [training session](docs/TRAINING.md) with hands-on
+exercises on the demo set and a competency checklist.
+
 ## Screenshots
 
 Taken on the synthetic test set (no client data).
@@ -218,7 +223,7 @@ backend/                FastAPI service (Python 3.12)
   tests/                unit, API and end-to-end tests; synthetic drawing generator (fixtures/synth)
   scripts/              evaluate.py (accuracy report), eval_pipes.py, eval_llm_models.py
 frontend/               React + TypeScript web app (Vite, Tailwind, TanStack Query)
-docs/                   ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md, ACCEPTANCE.md
+docs/                   USER_GUIDE.md, ADMIN_GUIDE.md, TRAINING.md, ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md, ACCEPTANCE.md
 Dockerfile, docker-compose.yml, Makefile
 ```
 
