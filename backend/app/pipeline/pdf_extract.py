@@ -29,8 +29,9 @@ Segments
   ``c`` cubic beziers -> adaptively flattened (max chord deviation
   :data:`BEZIER_TOLERANCE_PT`) into short segments flagged ``curve=True``.
 * Linework is clipped to the bbox of its active clip path ("scissor"), so model-space
-  geometry hidden outside a CAD viewport / crop region does not leak into detection.
-  (Non-rectangular clips are approximated by their bbox; text is not clipped.)
+  geometry hidden outside a CAD viewport / crop region does not leak into detection
+  (non-rectangular clips are approximated by their bbox). Text gets the same treatment
+  from MuPDF itself (``TEXT_CLIP``: glyphs outside the active clip are dropped).
 * Zero-length segments, non-finite coordinates and segments lying entirely outside the
   visible page are dropped.
 * Exact and reversed duplicates *within one path* are removed (``closePath`` on a single
@@ -88,6 +89,7 @@ import math
 import os
 import re
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Optional, Sequence
@@ -134,13 +136,14 @@ RASTER_MIN_COVERAGE = 0.70
 _COVERAGE_GRID = 512
 #: Split a span at a run of at least this many blanks ...
 TEXT_SPLIT_MIN_SPACES = 3
-#: ... or at a blank gap wider than this many font sizes.
+#: ... or where the gap between two glyphs exceeds this many font sizes.
 TEXT_SPLIT_GAP_EM = 1.5
-#: rawdict flags: keep whitespace (needed to see padding runs), clip to the MediaBox,
-#: expand ligatures (no TEXT_PRESERVE_LIGATURES), skip image blocks (no TEXT_PRESERVE_IMAGES).
+#: rawdict flags: keep whitespace (needed to see padding runs); drop glyphs outside the
+#: page and outside the active clip path (TEXT_CLIP, same bit as TEXT_MEDIABOX_CLIP);
+#: expand ligatures (no TEXT_PRESERVE_LIGATURES); skip image blocks (no TEXT_PRESERVE_IMAGES).
 TEXT_FLAGS = (
     pymupdf.TEXT_PRESERVE_WHITESPACE
-    | pymupdf.TEXT_MEDIABOX_CLIP
+    | getattr(pymupdf, "TEXT_CLIP", pymupdf.TEXT_MEDIABOX_CLIP)
     | getattr(pymupdf, "TEXT_CID_FOR_UNKNOWN_UNICODE", 0)
 )
 #: Rendering limits: huge sheets are rendered at a lower DPI (recorded in PageData.image_dpi).
@@ -201,7 +204,7 @@ def extract_document(
                     page, data, out / image_rel, out / thumb_rel, render_dpi, thumb_width
                 )
                 _drain_mupdf_warnings(i)
-            _write_text_atomic(out / "cache" / f"page_{i:03d}.json", _page_to_json(data))
+            _write_atomic(out / "cache" / f"page_{i:03d}.json", _page_to_json(data).encode("utf-8"))
             pages.append(data)
             _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} ({_page_kind(data)})")
         return pages
@@ -286,7 +289,7 @@ def render_page(pdf_path: str, index: int, out_path: str, dpi: int) -> int:
             page = doc.load_page(index)
             pix, used_dpi = _render_pixmap(page, max(1, int(dpi)))
             Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-            pix.save(str(out_path))
+            _write_atomic(Path(out_path), pix.tobytes("png"))
             return used_dpi
         finally:
             doc.close()
@@ -862,14 +865,17 @@ def _quad_points(quad: Any) -> tuple[Any, Any, Any, Any]:
 
 
 def _truncate_from_path(pidx: int, xy: list[float], paths: list[int], orders: list[int], width: int) -> None:
-    """Remove trailing primitives belonging to path ``pidx`` (rollback of a bad drawing)."""
-    n = len(paths)
+    """Roll back the primitives of path ``pidx`` (and any later ones) after a bad drawing.
+
+    The three parallel lists are cut to the same primitive count, which also repairs a
+    primitive whose fields were only partially appended when the error struck.
+    """
+    n = min(len(paths), len(orders), len(xy) // width)
     while n and paths[n - 1] >= pidx:
         n -= 1
     del paths[n:]
     del orders[n:]
     del xy[n * width :]
-    # a partially appended tuple may leave xy longer than n*width; the slice above fixes it
 
 
 # ============================================================================== text
@@ -879,32 +885,52 @@ def _extract_texts(page: pymupdf.Page, matrix: Sequence[float], width: float, he
     raw = page.get_text("rawdict", flags=TEXT_FLAGS, sort=False)
     a, b, c, d, e, f = (float(v) for v in matrix)
     out: list[TextSpan] = []
+    n_bad = 0
     for block in raw.get("blocks", ()):
         if block.get("type", 0) != 0:
             continue
         for line in block.get("lines", ()):
-            ux, uy = line.get("dir", (1.0, 0.0))
-            angle = _display_angle(ux, uy, (a, b, c, d))
             for span in line.get("spans", ()):
-                chars = span.get("chars") or ()
-                if not chars:
-                    continue
-                size = float(span.get("size") or 0.0)
-                font = str(span.get("font") or "")
-                for i0, i1 in split_span_chars(chars, ux, uy, size):
-                    text = "".join(ch.get("c", "") for ch in chars[i0 : i1 + 1]).strip()
-                    if not text:
-                        continue
-                    bbox = _chars_bbox(chars, i0, i1)
-                    if bbox is None:
-                        continue
-                    dbox = _transform_bbox(bbox, a, b, c, d, e, f)
-                    if dbox[2] < 0 or dbox[3] < 0 or dbox[0] > width or dbox[1] > height:
-                        continue  # outside the visible (cropped) page
-                    out.append(
-                        TextSpan(id=len(out), text=text, bbox=dbox, size=round(size, 2), angle=angle, font=font)
-                    )
+                try:
+                    _append_span_pieces(out, line, span, (a, b, c, d, e, f), width, height)
+                except Exception:  # noqa: BLE001 - one odd span must not cost the page its text
+                    n_bad += 1
+    if n_bad:
+        log.warning("skipped %d malformed text span(s)", n_bad)
     return out
+
+
+def _append_span_pieces(
+    out: list[TextSpan],
+    line: dict,
+    span: dict,
+    matrix: tuple[float, float, float, float, float, float],
+    width: float,
+    height: float,
+) -> None:
+    """Split one rawdict span into labels and append them to ``out`` (display space)."""
+    chars = span.get("chars") or ()
+    if not chars:
+        return
+    a, b, c, d, e, f = matrix
+    ux, uy = (float(v) for v in line.get("dir") or (1.0, 0.0))
+    angle = _display_angle(ux, uy, (a, b, c, d))
+    size = float(span.get("size") or 0.0)
+    font = str(span.get("font") or "")
+    for i0, i1 in split_span_chars(chars, ux, uy, size):
+        text = "".join(" " if _is_blank(ch.get("c", "")) else ch["c"] for ch in chars[i0 : i1 + 1])
+        bbox = _chars_bbox(chars, i0, i1)
+        if bbox is None:
+            continue
+        dbox = _transform_bbox(bbox, a, b, c, d, e, f)
+        if dbox[2] < 0 or dbox[3] < 0 or dbox[0] > width or dbox[1] > height:
+            continue  # outside the visible (cropped) page
+        out.append(TextSpan(id=len(out), text=text, bbox=dbox, size=round(size, 2), angle=angle, font=font))
+
+
+def _is_blank(c: str) -> bool:
+    """Whitespace, an empty glyph, or a control character (e.g. CID 3 used as space)."""
+    return not c or c.isspace() or unicodedata.category(c[0]) == "Cc"
 
 
 def split_span_chars(chars: Sequence[dict], ux: float, uy: float, size: float) -> list[tuple[int, int]]:
@@ -921,8 +947,7 @@ def split_span_chars(chars: Sequence[dict], ux: float, uy: float, size: float) -
     prev_end = 0.0
     blanks = 0
     for i, ch in enumerate(chars):
-        cstr = ch.get("c", "")
-        if not cstr or cstr.isspace():
+        if _is_blank(ch.get("c", "")):
             blanks += 1
             continue
         lo, hi = _project(ch.get("bbox"), ux, uy)
@@ -951,9 +976,8 @@ def _chars_bbox(chars: Sequence[dict], i0: int, i1: int) -> Optional[BBox]:
     x0 = y0 = math.inf
     x1 = y1 = -math.inf
     for ch in chars[i0 : i1 + 1]:
-        cstr = ch.get("c", "")
         bb = ch.get("bbox")
-        if not bb or not cstr or cstr.isspace():
+        if not bb or _is_blank(ch.get("c", "")):
             continue
         x0, y0 = min(x0, bb[0]), min(y0, bb[1])
         x1, y1 = max(x1, bb[2]), max(y1, bb[3])
@@ -1053,7 +1077,7 @@ def _render_outputs(
     if page is not None:
         try:
             pix, used = _render_pixmap(page, dpi)
-            pix.save(str(image_path))
+            _write_atomic(image_path, pix.tobytes("png"))
         except Exception:  # noqa: BLE001
             log.warning("page %d: rendering failed; writing a blank placeholder", data.index, exc_info=True)
             pix = None
@@ -1062,7 +1086,7 @@ def _render_outputs(
         h = max(1, round(data.height * used / 72.0))
         pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h), False)
         pix.clear_with(255)
-        pix.save(str(image_path))
+        _write_atomic(image_path, pix.tobytes("png"))
     _save_thumbnail(pix, thumb_path, thumb_width)
     return used
 
@@ -1082,7 +1106,7 @@ def _save_thumbnail(pix: pymupdf.Pixmap, path: Path, thumb_width: int) -> None:
     ok, buf = cv2.imencode(".png", small)
     if not ok:
         raise RuntimeError(f"PNG encoding of thumbnail {path} failed")
-    path.write_bytes(buf.tobytes())
+    _write_atomic(path, buf.tobytes())
 
 
 # ========================================================================== helpers
@@ -1201,10 +1225,14 @@ def _page_to_json(data: PageData) -> str:
     return json.dumps(d, separators=(",", ":"))
 
 
-def _write_text_atomic(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def _write_atomic(path: Path, data: bytes) -> None:
+    """Write via a unique temp file + rename, so readers never see a partial file."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # ============================================================================== CLI

@@ -643,6 +643,17 @@ def test_text_split_on_glyph_gap():
     assert "".join(texts[2:]).replace(" ", "") == '1/2"CW'
 
 
+def test_text_outside_clip_paths_is_dropped():
+    content = (
+        "q 100 100 200 200 re W n "
+        "BT /F1 10 Tf 1 0 0 1 150 150 Tm (2\"V) Tj ET "  # inside the viewport
+        "BT /F1 10 Tf 1 0 0 1 20 20 Tm (4\"S) Tj ET "  # outside: hidden
+        "Q BT /F1 10 Tf 1 0 0 1 20 40 Tm (TITLE) Tj ET"  # unclipped
+    )
+    data = pe.extract_page(raw_page_doc(content, font=True)[0], 0)
+    assert [t.text for t in data.texts] == ['2"V', "TITLE"]
+
+
 def test_split_span_chars_unit():
     def chars(spec):
         out, x = [], 0.0
@@ -666,6 +677,40 @@ def test_split_span_chars_unit():
     # overlapping glyphs (fake bold) never split
     over = [{"c": "A", "bbox": (0, 0, 5, 10)}, {"c": "A", "bbox": (0.3, 0, 5.3, 10)}]
     assert pe.split_span_chars(over, 1, 0, 10) == [(0, 1)]
+
+
+def _chars(text: str, x0: float = 0.0, adv: float = 5.0, y0: float = 0.0, h: float = 10.0) -> list[dict]:
+    return [{"c": ch, "bbox": (x0 + i * adv, y0, x0 + (i + 1) * adv, y0 + h)} for i, ch in enumerate(text)]
+
+
+def test_control_characters_count_as_blanks():
+    # CID fonts without ToUnicode often surface CID 3 (space) as "\x03"
+    assert pe.split_span_chars(_chars("A\x03\x03\x03B"), 1, 0, 10) == [(0, 0), (4, 4)]
+    out: list = []
+    line = {"dir": (1.0, 0.0)}
+    pe._append_span_pieces(out, line, {"chars": _chars('2"\x03V'), "size": 10, "font": "F"},
+                           (1, 0, 0, 1, 0, 0), 600, 400)
+    assert [t.text for t in out] == ['2" V']
+
+
+def test_text_extraction_isolates_malformed_spans():
+    class FakePage:
+        def get_text(self, *args, **kwargs):
+            good = {"chars": _chars("4\"S", x0=10, y0=20), "size": 8, "font": "Helv"}
+            bad = {"chars": [{"c": "X", "bbox": ("a", "b")}], "size": 8}
+            rotated = {"chars": [{"c": "U", "bbox": (100, 90, 110, 100)}, {"c": "P", "bbox": (100, 80, 110, 90)}],
+                       "size": 9}
+            return {"blocks": [
+                {"type": 1},  # image block
+                {"type": 0, "lines": [{"dir": (1, 0), "spans": [bad, good]},
+                                      {"dir": (0, -1), "spans": [rotated]}]},
+            ]}
+
+    texts = pe._extract_texts(FakePage(), (0, 1, -1, 0, 400, 0), 400, 600)  # /Rotate 90
+    assert [(t.text, t.angle, t.size, t.font) for t in texts] == [('4"S', -90.0, 8.0, "Helv"), ("UP", 0.0, 9.0, "")]
+    # (10..25, 20..30) unrotated -> x' = 400 - y, y' = x
+    assert texts[0].bbox == (370.0, 10.0, 380.0, 25.0)
+    assert [t.id for t in texts] == [0, 1]
 
 
 # ------------------------------------------------------------- page classification
@@ -767,7 +812,7 @@ def test_extract_document_outputs_and_cache(tmp_path):
     fractions = [f for f, _ in calls]
     assert fractions[0] == 0.0 and fractions[-1] == 1.0 and fractions == sorted(fractions)
     assert len(calls) == 4 and all(isinstance(m, str) and m for _, m in calls)
-    assert not list((out / "cache").glob("*.tmp"))
+    assert not list(out.rglob("*.tmp")), "temp files must not be left behind"
 
 
 def cv2_gray(path: Path) -> np.ndarray:
