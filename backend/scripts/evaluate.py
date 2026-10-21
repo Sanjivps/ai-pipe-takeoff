@@ -1,0 +1,229 @@
+#!/usr/bin/env python
+"""Full-stack accuracy report: the real pipeline behind the HTTP API vs. ground truth.
+
+Every generated variant (``backend/tests/fixtures/generated/<name>.pdf``) is uploaded to
+an in-process API instance (isolated temporary DATA_DIR, vision LLM disabled), analyzed by
+the real pipeline, read back through the API and scored against ``<name>.truth.json``
+with the rules in ``tests/e2e_helpers.py``.
+
+    backend/.venv/bin/python backend/scripts/evaluate.py                # all variants, print
+    backend/.venv/bin/python backend/scripts/evaluate.py set_basic -v   # per-sheet rows
+    backend/.venv/bin/python backend/scripts/evaluate.py --write        # also write docs/ACCURACY.md
+
+Columns (LF-weighted over the truth's counted plan views):
+  LF err   (detected LF - truth LF) / truth LF, lengths measured with the DETECTED scale
+  recall   share of truth LF covered by a detected pipe
+  system   share of truth LF covered by a pipe of the right system;  size: ... right size
+  FP       detected LF on no truth pipe / truth LF
+  scale    counted views whose detected scale is within 1.5 % of the truth
+  fittings detected / truth fitting count;  fixtures: precision / recall
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import tempfile
+import time
+from datetime import date
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1]
+REPO = BACKEND.parent
+for p in (BACKEND, BACKEND / "tests"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+ALL_VARIANTS = ("set_basic", "plan_rotated", "plan_layers", "plan_exploded", "plan_samestyle", "plan_halfsize",
+                "plan_shx", "set_raster")
+DESCRIPTIONS = {
+    "set_basic": "7-sheet set (cover, legend, plans, enlarged plan + risers, schedules, mechanical)",
+    "plan_rotated": "plan page with /Rotate 90",
+    "plan_layers": "one pen for all pipe, systems only on CAD layers",
+    "plan_exploded": "sloppy CAD: pipes exploded into short pieces",
+    "plan_samestyle": "every system drawn with the same pen",
+    "plan_halfsize": "half-size print: note says 1/4\" but drawn at 1/8\"",
+    "plan_shx": "all text except pipe labels is stroked SHX linework (no text layer)",
+    "set_raster": "the 7-sheet set as scanned images (raster only)",
+}
+
+
+def _pct(v: float) -> str:
+    return f"{100 * v:.1f}%"
+
+
+def _row(name: str, t: dict, seconds: float | None) -> dict[str, str]:
+    if "truth_lf" not in t:
+        return {"name": name}
+    if t["recall"] == 0 and t["det_lf"] == 0:  # scanned: nothing is detected automatically (by design)
+        return {"name": name, "truth_lf": f"{t['truth_lf']:.1f}", "lf_err": "manual", "recall": "–", "system": "–",
+                "size": "–", "fp": "–", "scale": "–", "fittings": "–", "fixtures": "manual",
+                "time": "" if seconds is None else f"{seconds:.1f}s"}
+    n_scale = t.get("scale_views", 1)
+    n_scale_ok = t["scale_ok"] if isinstance(t["scale_ok"], int) and not isinstance(t["scale_ok"], bool) \
+        else int(bool(t["scale_ok"]))
+    no_fixtures = t.get("fixtures_det", t.get("det_fixtures", 0)) == 0
+    return {
+        "name": name,
+        "truth_lf": f"{t['truth_lf']:.1f}",
+        "lf_err": "no scale" if t["det_lf"] == 0 else f"{100 * t['lf_err']:+.1f}%",
+        "recall": _pct(t["recall"]),
+        "system": _pct(t["sys_acc"]),
+        "size": _pct(t["size_acc"]),
+        "fp": _pct(t.get("fp_ratio", t.get("fp_lf", 0.0) / t["truth_lf"] if t["truth_lf"] else 0.0)),
+        "scale": f"{n_scale_ok}/{n_scale}",
+        "fittings": f"{t.get('fittings_det_total', sum(t['det_fittings'].values()))}/"
+                    f"{t.get('fittings_truth_total', sum(t['truth_fittings'].values()))}",
+        "fixtures": "– / 0.0%" if no_fixtures and t["fixture_recall"] < 1 else
+                    f"{_pct(t['fixture_precision'])} / {_pct(t['fixture_recall'])}",
+        "time": "" if seconds is None else f"{seconds:.1f}s",
+    }
+
+
+COLS = [("name", "Variant / sheet", 26), ("truth_lf", "Truth LF", 9), ("lf_err", "LF err", 8), ("recall", "Recall", 7),
+        ("system", "System", 7), ("size", "Size", 7), ("fp", "FP", 6), ("scale", "Scale", 6),
+        ("fittings", "Fittings", 9), ("fixtures", "Fixtures P / R", 16), ("time", "Time", 6)]
+
+
+def _text_line(r: dict[str, str]) -> str:
+    return " ".join(f"{r.get(k, '-'):>{w}}" if k != "name" else f"{r.get(k, ''):<{w}}" for k, _, w in COLS)
+
+
+def _md_line(r: dict[str, str]) -> str:
+    return "| " + " | ".join(r.get(k, "–") or "–" for k, _, _ in COLS) + " |"
+
+
+def evaluate(names: list[str], verbose: bool) -> tuple[list[dict[str, str]], list[str]]:
+    from fastapi.testclient import TestClient
+
+    from app import jobs
+    from app.main import create_app
+    from e2e_helpers import GENERATED, run_document, score_document
+
+    rows: list[dict[str, str]] = []
+    notes: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="takeoff-eval-") as data:
+        os.environ.update({
+            "DATA_DIR": data, "DATABASE_URL": f"sqlite:///{data}/app.db", "LLM_DISABLED": "1",
+            "ANTHROPIC_API_KEY": "", "FRONTEND_DIST": str(Path(data) / "no-dist"),
+        })
+        with TestClient(create_app()) as client:
+            for name in names:
+                run = run_document(client, GENERATED / f"{name}.pdf", name)
+                score = score_document(run)
+                t = score.totals
+                row = _row(name, t, run.seconds)
+                if "truth_lf" not in row:
+                    row.update({"truth_lf": "–", "time": f"{run.seconds:.1f}s"})
+                rows.append(row)
+                if verbose and not all(s["is_raster"] for s in run.sheets):
+                    for m in score.sheets:
+                        if m.get("counted"):
+                            sm = {**m, "scale_ok": all(r["ok"] for r in m["scale"]),
+                                  "fittings_det_total": sum(m["det_fittings"].values()),
+                                  "fittings_truth_total": sum(m["truth_fittings"].values()),
+                                  "fp_ratio": m["fp_lf"] / m["truth_lf"] if m["truth_lf"] else 0.0}
+                            rows.append(_row(f"  {m['sheet']}", sm, None))
+                meta_ok = f"{t['number_ok']}/{t['sheets']} numbers, {t['title_ok']}/{t['sheets']} titles, " \
+                          f"{t['type_ok']}/{t['sheets']} types"
+                tk = score.takeoff
+                notes.append(
+                    f"**{name}** — {DESCRIPTIONS.get(name, '')}. Sheet info: {meta_ok}; "
+                    f"takeoff new pipe {tk['takeoff_new_lf']:.1f} LF vs truth {tk['truth_new_lf']:.1f} LF; "
+                    f"job: “{run.job['message']}”"
+                )
+        jobs.shutdown(wait=True)
+    return rows, notes
+
+
+METHODOLOGY = """## Methodology
+
+* **Inputs.** Synthetic drawing sets from `backend/tests/fixtures/synth` (committed under
+  `backend/tests/fixtures/generated/`), drawn like the client's real set: inline pipe labels
+  (`2"V`, `(E)4"S`, `1 1/4"CD`, `(E)1"G (84.5 CFH)`), dashed vents, tagged fixtures, keyed
+  notes, isometric risers marked `SCALE: NONE`, schedules and a legend sheet. The generator
+  writes exact ground truth for every pipe run, fitting, fixture, view and scale.
+* **Full stack.** Each PDF is uploaded through the HTTP API to a fresh, isolated instance;
+  the real pipeline runs as a background job (vision LLM disabled, so the numbers are what
+  geometry alone achieves); results are read back through the API exactly as the web app
+  sees them.
+* **Pipe.** Only the truth's counted plan views (not risers / details). Truth centrelines
+  are sampled every quarter foot; a sample is covered when a detected pipe runs within
+  0.3 text heights at a similar direction. *System* / *Size* = share of truth LF covered by
+  a pipe with the right system / size. *LF err* uses the lengths the API reports, i.e.
+  measured with the **detected** scale, so scale mistakes show up here.
+* **Scale.** Detected points-per-foot at the centre of each counted view vs. truth (±1.5 %).
+* **Fittings.** Detected vs. truth counts inside counted views (per type in the tests).
+* **Fixtures.** One-to-one matching (same type, detection centred on the truth symbol or its
+  tag) inside counted plan views; tags repeated on riser diagrams are not counted.
+* **Takeoff.** The project takeoff endpoint (new work; existing `(E)` reported separately)
+  is compared with the truth totals by system.
+
+The same scoring backs `backend/tests/test_e2e.py`, which fails the build below: total LF
+within 3 %, ≥ 95 % of LF on the right system, ≥ 90 % on the right size, fitting counts within
+10 % per type, fixtures ≥ 95 % precision and recall.
+
+Synthetic sets are clean by construction; real CAD exports are messier. The client's own
+set (`samples/scan_set.pdf`) is raster-only (scanned), which the current release flags for
+manual takeoff — see *Limitations* in the README.
+"""
+
+
+def write_markdown(rows: list[dict[str, str]], notes: list[str], path: Path) -> None:
+    header = "| " + " | ".join(t for _, t, _ in COLS) + " |"
+    sep = "|" + "|".join("---" if k == "name" else "---:" for k, _, _ in COLS) + "|"
+    body = "\n".join(_md_line(r) for r in rows)
+    text = f"""# Accuracy
+
+Full-stack results of the automatic takeoff on the synthetic test sets, generated by
+`backend/scripts/evaluate.py` on {date.today().isoformat()} (`make eval`).
+
+{header}
+{sep}
+{body}
+
+LF err = measured length vs. truth with the detected scale · Recall / System / Size = share
+of truth pipe length found / on the right system / of the right size · FP = detected length
+that matches no truth pipe · Scale = views with the right scale · Fittings = detected / truth ·
+Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
+
+## Notes per set
+
+{chr(10).join(f"* {n}" for n in notes)}
+
+* **plan_shx**: the title block, scale notes, dimensions and fixture tags are stroked
+  linework with no text layer, so geometry alone cannot read them: pipes are still traced and
+  classified (recall / system / size above), the sheet asks the estimator to calibrate, and
+  after calibration the lengths are exact (asserted in `test_e2e.py`). With the vision LLM
+  enabled the sheet number and title are read from the image.
+* **set_raster**: scanned sheets are flagged (“Image-only sheet — … use manual tools”), kept in
+  the takeoff for manual work (calibrate, draw, count-by-example), and nothing is invented.
+
+{METHODOLOGY}"""
+    path.write_text(text, encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("names", nargs="*", help=f"variants (default: {' '.join(ALL_VARIANTS)})")
+    ap.add_argument("-v", "--verbose", action="store_true", help="per-sheet rows")
+    ap.add_argument("--write", action="store_true", help="write docs/ACCURACY.md (with per-sheet rows)")
+    args = ap.parse_args(argv)
+    import logging
+
+    logging.disable(logging.WARNING)
+    t0 = time.perf_counter()
+    rows, notes = evaluate(args.names or list(ALL_VARIANTS), args.verbose or args.write)
+    print(" ".join(f"{t:>{w}}" if k != "name" else f"{t:<{w}}" for k, t, w in COLS))
+    for r in rows:
+        print(_text_line(r))
+    print(f"\n{len(rows)} rows in {time.perf_counter() - t0:.1f}s")
+    if args.write:
+        out = REPO / "docs" / "ACCURACY.md"
+        write_markdown(rows, notes, out)
+        print(f"wrote {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

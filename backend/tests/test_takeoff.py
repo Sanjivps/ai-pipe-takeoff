@@ -274,6 +274,14 @@ class TestSheetsAndWarnings:
             "P1.0: scanned (raster) sheet with no takeoff items — calibrate it and use the manual takeoff tools"
         ]
 
+    def test_many_untouched_scans_are_summarized(self):
+        scans = [sheet(f"P{i}", is_raster=True, scale=NO_SCALE, page_index=i) for i in range(1, 9)]
+        t = build_takeoff("p", scans, [], [], [], settings())
+        assert t.warnings == [
+            "8 scanned (raster) sheets have no takeoff items yet (P1, P2, P3, P4, P5, P6 and 2 more) — calibrate "
+            "them and use the manual takeoff tools"
+        ]
+
     def test_excluded_and_unknown_sheets_do_not_count(self):
         inc = sheet("P1.0")
         exc = sheet("P0.0", included=False, scale=NO_SCALE)

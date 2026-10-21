@@ -94,6 +94,9 @@ _REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 _MEASURED_SHEET_TYPES = frozenset({"plan", "enlarged_plan"})
 #: Scanned sheets of these types are expected to carry takeoff items (not covers, specs, schedules...).
 _RASTER_TAKEOFF_SHEET_TYPES = frozenset({"plan", "enlarged_plan", "riser", "other"})
+#: More untouched scans than this are reported as one summary warning.
+_RASTER_LIST_MAX = 3
+_RASTER_LIST_SHOWN = 6
 
 _SYSTEM_RANK: dict[str, int] = {code: i for i, code in enumerate(SYSTEMS)}
 _FITTING_RANK: dict[str, int] = {code: i for i, code in enumerate(FITTING_TYPES)}
@@ -630,7 +633,23 @@ def _fixture_lines(
 # --------------------------------------------------------------- sheet checks
 
 def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnings) -> None:
-    """Per-sheet warnings, in sheet order: untouched scans, missing scale, unmeasured pipe."""
+    """Per-sheet warnings, in sheet order: untouched scans, missing scale, unmeasured pipe.
+
+    Untouched scans are summarized in one message when there are more than
+    :data:`_RASTER_LIST_MAX` of them (a fully scanned set must not drown the other notes).
+    """
+    scans = [
+        ctx.labels[s.id] for s in sheets
+        if s.id in ctx.sheets and s.is_raster and ctx.tallies.get(s.id, _SheetTally()).items == 0
+        and s.sheet_type in _RASTER_TAKEOFF_SHEET_TYPES
+    ]
+    if len(scans) > _RASTER_LIST_MAX:
+        shown = ", ".join(scans[:_RASTER_LIST_SHOWN]) + (
+            f" and {len(scans) - _RASTER_LIST_SHOWN} more" if len(scans) > _RASTER_LIST_SHOWN else "")
+        warnings.add(
+            f"{len(scans)} scanned (raster) sheets have no takeoff items yet ({shown}) — calibrate them and use "
+            "the manual takeoff tools"
+        )
     for sheet in sheets:
         if sheet.id not in ctx.sheets:
             continue
@@ -638,7 +657,7 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
         tally = ctx.tallies.get(sheet.id, _SheetTally())
         if sheet.is_raster and tally.items == 0:
             # One actionable message for an untouched scan (calibration is part of manual takeoff).
-            if sheet.sheet_type in _RASTER_TAKEOFF_SHEET_TYPES:
+            if sheet.sheet_type in _RASTER_TAKEOFF_SHEET_TYPES and len(scans) <= _RASTER_LIST_MAX:
                 warnings.add(
                     f"{label}: scanned (raster) sheet with no takeoff items — calibrate it and use the manual "
                     "takeoff tools"
