@@ -1,0 +1,383 @@
+"""Pydantic models for the HTTP API (the backend <-> frontend contract).
+
+Geometry is in display-space PDF points (see app/pipeline/types.py docstring).
+Lengths are in feet. Pipe sizes are nominal inches (float) plus a display label.
+The frontend mirrors these in frontend/src/api/types.ts — keep them in sync.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Point = tuple[float, float]
+BBox = tuple[float, float, float, float]
+
+ItemSource = Literal["auto", "manual"]
+ItemStatus = Literal["auto", "verified", "edited"]  # auto = untouched detection
+JobStatus = Literal["queued", "running", "done", "error"]
+DocStatus = Literal["queued", "processing", "ready", "error"]
+SheetStatus = Literal["pending", "analyzing", "ready", "skipped", "error"]
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ------------------------------------------------------------------ settings
+
+class MaterialRule(BaseModel):
+    system: str  # SYSTEMS code
+    min_size_in: float = 0.0
+    max_size_in: float = 99.0
+    material: str  # e.g. "PVC DWV Sch 40", "Copper Type L", "Black Steel Sch 40"
+    stick_length_ft: float = 20.0
+    unit_cost_per_ft: float = 0.0  # optional pricing, 0 = not priced
+
+
+class ProjectSettings(BaseModel):
+    waste_factor_pct: float = 10.0  # applied to pipe LF
+    include_existing: bool = False  # include "(E)" existing pipe in material totals
+    use_llm: bool = True  # use vision LLM assists when an API key is configured
+    hanger_spacing_ft: float = 8.0  # 0 disables hanger line items
+    fitting_unit_cost: dict[str, float] = Field(default_factory=dict)  # fitting type -> $/ea (optional)
+    fixture_unit_cost: dict[str, float] = Field(default_factory=dict)  # fixture type -> $/ea (optional)
+    materials: list[MaterialRule] = Field(default_factory=list)  # empty -> app.takeoff.catalog defaults
+    style_overrides: dict[str, Optional[str]] = Field(default_factory=dict)  # project-wide style -> system|None
+
+
+# ------------------------------------------------------------------ projects
+
+class ProjectCreate(BaseModel):
+    name: str
+    client: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = None
+    client: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ProjectStats(BaseModel):
+    documents: int = 0
+    sheets: int = 0
+    sheets_analyzed: int = 0
+    sheets_reviewed: int = 0
+    pipes: int = 0
+    fittings: int = 0
+    fixtures: int = 0
+    total_pipe_ft: float = 0.0
+
+
+class ProjectOut(ORM):
+    id: str
+    name: str
+    client: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    stats: ProjectStats = Field(default_factory=ProjectStats)
+
+
+# ------------------------------------------------------------- docs / jobs
+
+class DocumentOut(ORM):
+    id: str
+    project_id: str
+    filename: str
+    page_count: int = 0
+    status: DocStatus
+    kind: Optional[Literal["vector", "raster", "mixed"]] = None
+    error: Optional[str] = None
+    created_at: datetime
+
+
+class JobOut(ORM):
+    id: str
+    project_id: str
+    document_id: Optional[str] = None
+    sheet_id: Optional[str] = None
+    kind: Literal["analyze_document", "reanalyze_sheet"]
+    status: JobStatus
+    progress: float = 0.0  # 0..1
+    message: Optional[str] = None
+    error: Optional[str] = None
+    created_at: datetime
+    finished_at: Optional[datetime] = None
+
+
+class UploadResult(BaseModel):
+    document: DocumentOut
+    job: JobOut
+
+
+# ------------------------------------------------------------------- sheets
+
+class ScaleOut(BaseModel):
+    pts_per_ft: Optional[float] = None
+    text: Optional[str] = None
+    source: Literal["text", "calibrated", "llm", "default", "none"] = "none"
+    nts: bool = False
+    confidence: float = 0.0
+    warning: Optional[str] = None
+
+
+class ViewOut(BaseModel):
+    id: int
+    bbox: BBox
+    title: Optional[str] = None
+    number: Optional[str] = None
+    kind: Literal["plan", "riser", "detail", "other"] = "plan"
+    scale: ScaleOut = Field(default_factory=ScaleOut)
+
+
+class SheetCounts(BaseModel):
+    pipes: int = 0
+    fittings: int = 0
+    fixtures: int = 0
+    pipe_ft: float = 0.0
+
+
+class SheetOut(ORM):
+    id: str
+    project_id: str
+    document_id: str
+    page_index: int
+    sheet_number: Optional[str] = None
+    title: Optional[str] = None
+    discipline: str = "unknown"
+    sheet_type: str = "other"
+    width: float
+    height: float
+    rotation: int = 0
+    image_url: str
+    thumb_url: str
+    image_dpi: int
+    has_vector: bool
+    is_raster: bool
+    status: SheetStatus
+    included: bool  # counted in the takeoff
+    reviewed: bool  # estimator marked the sheet as reviewed
+    scale: ScaleOut = Field(default_factory=ScaleOut)
+    views: list[ViewOut] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    counts: SheetCounts = Field(default_factory=SheetCounts)
+
+
+class SheetUpdate(BaseModel):
+    sheet_number: Optional[str] = None
+    title: Optional[str] = None
+    discipline: Optional[str] = None
+    sheet_type: Optional[str] = None
+    included: Optional[bool] = None
+    reviewed: Optional[bool] = None
+
+
+class ScaleSet(BaseModel):
+    """Set a sheet's (or one view's) scale: either directly or by two-point calibration."""
+
+    view_id: Optional[int] = None  # None = whole sheet (all views without explicit NTS)
+    pts_per_ft: Optional[float] = None
+    p1: Optional[Point] = None
+    p2: Optional[Point] = None
+    distance_ft: Optional[float] = None  # real distance between p1 and p2
+    preset: Optional[str] = None  # e.g. '1/4" = 1\'-0"' (parsed server-side)
+
+
+# -------------------------------------------------------------------- items
+
+class PipeOut(ORM):
+    id: str
+    sheet_id: str
+    points: list[Point]
+    system: str
+    size_in: Optional[float] = None
+    size_label: Optional[str] = None
+    existing: bool = False
+    material: Optional[str] = None
+    length_ft: Optional[float] = None  # None when no scale applies (NTS view / uncalibrated)
+    view_id: Optional[int] = None
+    style: Optional[str] = None
+    confidence: float = 1.0
+    source: ItemSource = "auto"
+    status: ItemStatus = "auto"
+    notes: Optional[str] = None
+
+
+class PipeCreate(BaseModel):
+    points: list[Point] = Field(min_length=2)
+    system: str = "UNKNOWN"
+    size_in: Optional[float] = None
+    existing: bool = False
+    material: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class PipeUpdate(BaseModel):
+    points: Optional[list[Point]] = None
+    system: Optional[str] = None
+    size_in: Optional[float] = None
+    existing: Optional[bool] = None
+    material: Optional[str] = None
+    status: Optional[ItemStatus] = None
+    notes: Optional[str] = None
+
+
+class FittingOut(ORM):
+    id: str
+    sheet_id: str
+    x: float
+    y: float
+    type: str
+    system: str
+    size_in: Optional[float] = None
+    size2_in: Optional[float] = None
+    size_label: Optional[str] = None
+    view_id: Optional[int] = None
+    confidence: float = 1.0
+    source: ItemSource = "auto"
+    status: ItemStatus = "auto"
+
+
+class FittingCreate(BaseModel):
+    x: float
+    y: float
+    type: str
+    system: str = "UNKNOWN"
+    size_in: Optional[float] = None
+    size2_in: Optional[float] = None
+
+
+class FittingUpdate(BaseModel):
+    x: Optional[float] = None
+    y: Optional[float] = None
+    type: Optional[str] = None
+    system: Optional[str] = None
+    size_in: Optional[float] = None
+    size2_in: Optional[float] = None
+    status: Optional[ItemStatus] = None
+
+
+class FixtureOut(ORM):
+    id: str
+    sheet_id: str
+    bbox: BBox
+    type: str
+    tag: Optional[str] = None
+    system: Optional[str] = None
+    view_id: Optional[int] = None
+    confidence: float = 1.0
+    source: ItemSource = "auto"
+    status: ItemStatus = "auto"
+
+
+class FixtureCreate(BaseModel):
+    bbox: BBox
+    type: str
+    tag: Optional[str] = None
+
+
+class FixtureUpdate(BaseModel):
+    bbox: Optional[BBox] = None
+    type: Optional[str] = None
+    tag: Optional[str] = None
+    status: Optional[ItemStatus] = None
+
+
+class FindSimilarRequest(BaseModel):
+    """Count-by-example: the estimator boxes one symbol, we find the rest."""
+
+    bbox: BBox
+    type: str  # fixture type to assign to matches
+    tag: Optional[str] = None
+    scope: Literal["sheet", "project"] = "sheet"
+    threshold: float = 0.8  # similarity 0..1
+
+
+class FindSimilarResult(BaseModel):
+    created: list[FixtureOut]
+    matched_sheets: int
+
+
+class BulkItems(BaseModel):
+    op: Literal["update", "delete", "verify"]
+    pipe_ids: list[str] = Field(default_factory=list)
+    fitting_ids: list[str] = Field(default_factory=list)
+    fixture_ids: list[str] = Field(default_factory=list)
+    # for op=update: fields applied to every selected item where applicable
+    system: Optional[str] = None
+    size_in: Optional[float] = None
+    existing: Optional[bool] = None
+    type: Optional[str] = None
+
+
+class StyleStatOut(BaseModel):
+    style: str
+    width: float
+    color: str
+    dashes: str
+    layer: str
+    n_segments: int
+    total_length: float
+    ortho_ratio: float
+    label_hits: int
+    classification: Optional[str] = None
+    score: float
+    sample: Optional[BBox] = None
+
+
+class SheetDetail(BaseModel):
+    sheet: SheetOut
+    pipes: list[PipeOut]
+    fittings: list[FittingOut]
+    fixtures: list[FixtureOut]
+    style_stats: list[StyleStatOut] = Field(default_factory=list)
+
+
+class ReanalyzeRequest(BaseModel):
+    style_overrides: dict[str, Optional[str]] = Field(default_factory=dict)  # merged into sheet overrides
+    keep_reviewed: bool = True  # keep manual / verified / edited items
+
+
+# ------------------------------------------------------------------ takeoff
+
+class TakeoffLine(BaseModel):
+    category: Literal["pipe", "fitting", "fixture", "hanger"]
+    system: Optional[str] = None
+    system_name: Optional[str] = None
+    description: str  # e.g. '2" PVC DWV Sch 40 — Sanitary / Waste'
+    item_type: Optional[str] = None  # fitting / fixture type code
+    size_in: Optional[float] = None
+    size_label: Optional[str] = None
+    size2_label: Optional[str] = None
+    material: Optional[str] = None
+    quantity: float  # LF for pipe (before waste), EA otherwise
+    unit: Literal["LF", "EA"]
+    waste_pct: float = 0.0
+    quantity_with_waste: float
+    sticks: Optional[int] = None  # pipe only: ceil(LF w/ waste / stick length)
+    unit_cost: Optional[float] = None
+    extended_cost: Optional[float] = None
+    existing: bool = False
+    sheets: list[str] = Field(default_factory=list)  # sheet numbers contributing
+
+
+class TakeoffSummary(BaseModel):
+    total_pipe_ft: float = 0.0
+    total_pipe_ft_with_waste: float = 0.0
+    fittings: int = 0
+    fixtures: int = 0
+    by_system_ft: dict[str, float] = Field(default_factory=dict)
+    total_cost: Optional[float] = None
+
+
+class Takeoff(BaseModel):
+    project_id: str
+    generated_at: datetime
+    lines: list[TakeoffLine]
+    summary: TakeoffSummary
+    warnings: list[str] = Field(default_factory=list)  # e.g. "P1.0B has no scale — pipe lengths excluded"
+    sheets_included: list[str] = Field(default_factory=list)

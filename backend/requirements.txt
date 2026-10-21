@@ -1,0 +1,16 @@
+# Runtime
+pymupdf==2.0
+fastapi==0.156.4
+uvicorn[standard]==0.54.0
+SQLAlchemy==2.1.5
+pydantic==2.14.1
+pydantic-settings==2.16.1
+python-multipart==0.0.32
+python-dotenv==1.2.4
+anthropic==1.17.0
+numpy==2.5.4
+scipy==1.18.1
+opencv-python-headless==5.0.0.93
+shapely==2.2.0
+networkx==3.7
+openpyxl==3.1.5

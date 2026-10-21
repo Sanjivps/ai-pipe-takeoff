@@ -1,0 +1,39 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Client drawings / real project data — never commit (public repo)
+samples/
+data/
+backend/data/
+*.pdf
+!backend/tests/fixtures/generated/*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Node
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# ML weights / datasets
+*.pt
+*.onnx
+runs/
+datasets/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
