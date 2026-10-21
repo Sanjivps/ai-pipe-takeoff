@@ -255,15 +255,159 @@ def test_segments_outside_cropbox_are_dropped():
     shape = page.new_shape()
     shape.draw_line((10, 10), (100, 10))  # outside the crop below
     shape.draw_line((200, 200), (300, 200))  # inside
-    shape.draw_line((150, 200), (250, 250))  # crosses the crop edge -> kept
+    shape.draw_line((150, 200), (250, 250))  # crosses the crop edge -> trimmed
     shape.finish(color=(0, 0, 0), width=1, closePath=False)
-    shape.commit()
+    shape.commit()  # Shape content is clipped to the page area
     page.set_cropbox(pymupdf.Rect(160, 100, 500, 350))
     data = pe.extract_page(reopen(doc)[0], 0)
     check_invariants(data)
     segs = seg_array(data)
-    assert len(segs) == 2
-    assert {tuple(r) for r in segs} == {(40, 100, 140, 100), (-10, 100, 90, 150)}
+    assert {tuple(r) for r in segs} == {(40, 100, 140, 100), (0, 105, 90, 150)}
+
+    # raw content without clip paths: MuPDF clips to the CropBox itself (like the render)
+    content = "0 0 0 RG 1 w 10 390 m 100 390 l S 150 200 m 250 150 l S"
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    doc.update_stream(_new_stream(doc, page), content.encode())
+    page.set_cropbox(pymupdf.Rect(160, 100, 500, 350))
+    data = pe.extract_page(reopen(doc)[0], 0)
+    assert {tuple(r) for r in seg_array(data)} == {(0, 105, 90, 150)}
+
+
+def _new_stream(doc: pymupdf.Document, page: pymupdf.Page) -> int:
+    xref = doc.get_new_xref()
+    doc.update_object(xref, "<<>>")
+    doc.update_stream(xref, b" ")
+    doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
+    return xref
+
+
+VIEWPORT_CONTENT = "\n".join(
+    [
+        "0 0 0 RG 1.5 w",
+        # viewport 1: model space clipped to (100,100)-(300,300) [PDF space]
+        "q 100 100 200 200 re W n",
+        "0 0 m 600 400 l S",  # long diagonal -> trimmed to the viewport
+        "20 380 m 580 380 l S",  # entirely outside -> dropped
+        "120 120 m 280 120 l S",  # entirely inside -> unchanged
+        "150 150 300 300 re S",  # rectangle cut by the viewport -> 2 edges left, not closed
+        "q 150 150 20 20 re W n 0 300 m 600 0 l S Q",  # nested clip: misses -> dropped
+        "q 150 150 100 100 re W n 150 260 m 400 260 l S Q",  # nested clip outside parent -> dropped
+        "Q",
+        # unclipped title-block line
+        "10 10 m 590 10 l S",
+        # viewport 2: an elbow arc partially inside (400,200)-(550,350)
+        "q 400 200 150 150 re W n 380 220 m 380 300 420 340 500 340 c S Q",
+    ]
+)
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 270])
+def test_clip_paths_hide_linework_outside_viewports(rotation):
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    _new_stream(doc, page)
+    doc.update_stream(page.get_contents()[0], VIEWPORT_CONTENT.encode())
+    page.set_rotation(rotation)
+    page = reopen(doc)[0]
+    data = pe.extract_page(page, 0)
+    check_invariants(data)
+    dpi = 144
+    img = gray_render(page, dpi)
+    for s in data.segments:
+        mx, my = (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2
+        assert darkest_near(img, mx, my, dpi) < 110, f"segment {s} is not visible in the render"
+
+    # undo the rotation to compare against PDF-space expectations
+    inv = ~page.rotation_matrix
+    unrot = []
+    for s in data.segments:
+        p1 = pymupdf.Point(s.x1, s.y1) * inv
+        p2 = pymupdf.Point(s.x2, s.y2) * inv
+        # back to PDF space (y up) for readability
+        a = (round(p1.x, 2), round(400 - p1.y, 2))
+        b = (round(p2.x, 2), round(400 - p2.y, 2))
+        unrot.append((*min(a, b), *max(a, b), s.curve))
+    straight = {u[:4] for u in unrot if not u[4]}
+    assert straight == {
+        (150.0, 100.0, 300.0, 200.0),  # diagonal trimmed at the viewport edges
+        (120.0, 120.0, 280.0, 120.0),  # inside: untouched
+        (10.0, 10.0, 590.0, 10.0),  # unclipped
+        (150.0, 150.0, 150.0, 300.0),  # rectangle left edge, trimmed
+        (150.0, 150.0, 300.0, 150.0),  # rectangle bottom edge, trimmed
+    }
+    rect_path = next(p for p in data.paths if len(p.seg_ids) == 2 and p.n_curves == 0)
+    assert not rect_path.closed
+    arc = [u for u in unrot if u[4]]
+    assert arc and all(400 - 0.01 <= min(u[0], u[2]) and max(u[1], u[3]) <= 350 + 0.01 for u in arc)
+
+
+def test_form_xobject_shown_with_clip_only_yields_visible_part():
+    src = pymupdf.open()
+    sp = src.new_page(width=600, height=400)
+    shape = sp.new_shape()
+    for y in range(20, 400, 40):
+        shape.draw_line((10, y), (590, y))
+    shape.finish(color=(0, 0, 0), width=1, closePath=False)
+    shape.commit()
+    src = reopen(src)
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    # place the left half of the source sheet, like a viewport onto model space
+    page.show_pdf_page(pymupdf.Rect(0, 0, 300, 400), src, 0, clip=pymupdf.Rect(0, 0, 300, 400))
+    page = reopen(doc)[0]
+    data = pe.extract_page(page, 0)
+    segs = seg_array(data)
+    assert len(segs) == 10
+    assert segs[:, [0, 2]].max() <= 300.01 and segs[:, [0, 2]].min() >= 9.99
+    img = gray_render(page, 144)
+    for x1, y1, x2, y2 in segs:
+        assert darkest_near(img, (x1 + x2) / 2, (y1 + y2) / 2, 144) < 110
+
+
+def test_clip_segments_unit():
+    segs = np.array(
+        [
+            [0, 200, 600, 200],  # crosses -> trimmed both ends
+            [100, 150, 100, 250],  # on the left edge -> kept as is
+            [99.999, 0, 99.999, 400],  # float-noise outside the edge -> kept, trimmed in y
+            [50, 50, 60, 60],  # outside -> invisible
+            [150, 150, 160, 160],  # inside -> bit-identical
+            [300, 300, 400, 400],  # touches the corner
+        ],
+        dtype=float,
+    )
+    rects = np.tile([100, 100, 300, 300], (len(segs), 1)).astype(float)
+    out, visible = pe.clip_segments(segs, rects)
+    assert visible.tolist() == [True, True, True, False, True, True]
+    assert out[0].tolist() == [100, 200, 300, 200]
+    assert out[1].tolist() == [100, 150, 100, 250]
+    assert out[2] == pytest.approx([99.999, 99.99, 99.999, 300.01])
+    assert out[4].tolist() == [150, 150, 160, 160]
+    assert out[5].tolist() == [300, 300, 300, 300]
+    unbounded = np.tile([-np.inf, -np.inf, np.inf, np.inf], (len(segs), 1))
+    out, visible = pe.clip_segments(segs, unbounded)
+    assert visible.all() and (out == segs).all()
+
+
+def test_clip_stack_tracking():
+    stack: list = []
+    entries = [
+        {"type": "clip", "level": 0, "scissor": (0, 0, 100, 100)},
+        {"type": "s", "level": 1},
+        {"type": "group", "level": 1},
+        {"type": "clip", "level": 2, "scissor": (50, 50, 200, 200)},
+        {"type": "s", "level": 3},
+        {"type": "s", "level": 1},
+        {"type": "clip", "level": 1, "scissor": (float("nan"), 0, 1, 1)},  # junk: inherits parent
+        {"type": "s", "level": 2},
+        {"type": "s", "level": 0},
+    ]
+    seen = []
+    for d in entries:
+        if not pe._update_clip_stack(d, stack):
+            seen.append(stack[-1][1] if stack else None)
+    assert seen == [(0, 0, 100, 100), (50, 50, 100, 100), (0, 0, 100, 100), (0, 0, 100, 100), None]
 
 
 # ------------------------------------------------------------- dedupe & filtering

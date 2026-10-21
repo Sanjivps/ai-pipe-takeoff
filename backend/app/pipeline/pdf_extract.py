@@ -28,6 +28,9 @@ Segments
 * ``l`` lines -> 1 segment; ``re`` rectangles and ``qu`` quads -> 4 segments;
   ``c`` cubic beziers -> adaptively flattened (max chord deviation
   :data:`BEZIER_TOLERANCE_PT`) into short segments flagged ``curve=True``.
+* Linework is clipped to the bbox of its active clip path ("scissor"), so model-space
+  geometry hidden outside a CAD viewport / crop region does not leak into detection.
+  (Non-rectangular clips are approximated by their bbox; text is not clipped.)
 * Zero-length segments, non-finite coordinates and segments lying entirely outside the
   visible page are dropped.
 * Exact and reversed duplicates *within one path* are removed (``closePath`` on a single
@@ -107,6 +110,8 @@ MUPDF_LOCK = threading.RLock()
 #: Decimal places kept for every coordinate (1e-3 pt ~ 0.35 micron on paper).
 COORD_DECIMALS = 3
 _COORD_SCALE = 10**COORD_DECIMALS
+#: Coordinates beyond this (pt) are treated as garbage (the largest legal page is 14400 pt).
+_MAX_ABS_COORD = 1e9
 #: Max distance (pt) between a flattened bezier and its chords.
 BEZIER_TOLERANCE_PT = 0.2
 #: Upper bound on pieces per bezier (guards against absurd control points).
@@ -115,6 +120,8 @@ BEZIER_MAX_PIECES = 64
 WIDTH_STEP = 0.05
 #: Segments entirely further than this outside the visible page are dropped (pt).
 OFFPAGE_MARGIN_PT = 2.0
+#: Clip rectangles are grown by this much (pt) so edge-aligned linework survives float noise.
+CLIP_EPS_PT = 0.01
 #: Minimum stroked line elements for a page to count as vector linework.
 VECTOR_MIN_LINEWORK = 150
 #: A path whose bbox spans this fraction of both page dimensions and has at most
@@ -459,17 +466,105 @@ class _PathInfo(NamedTuple):
     n_curves: int
     seqno: int
     rect_only: bool  # every item was a rectangle / quad (implicitly closed)
+    scissor: Optional[BBox]  # active clip bbox (unrotated space), None = unclipped
+
+
+_ClipStack = list[tuple[int, Optional[BBox]]]  # (nesting level, effective clip bbox)
 
 
 def _get_drawings(page: pymupdf.Page) -> list[dict]:
-    """Raw drawings; ``get_cdrawings`` (plain tuples, ~2x faster) when available."""
+    """Raw drawings incl. clip/group entries (``extended=True``).
+
+    Uses ``get_cdrawings`` (plain tuples, ~2x faster) when available.
+    """
     fast = getattr(page, "get_cdrawings", None)
     if fast is not None:
         try:
-            return fast()
+            return fast(extended=True)
         except Exception:  # noqa: BLE001 - fall back to the documented API
             log.debug("get_cdrawings failed; falling back to get_drawings", exc_info=True)
-    return page.get_drawings()
+    return page.get_drawings(extended=True)
+
+
+def _update_clip_stack(d: dict, stack: _ClipStack) -> bool:
+    """Track clip nesting from an extended drawing entry; True if ``d`` is not a path.
+
+    PyMuPDF reports a ``clip`` (or transparency ``group``) entry at nesting level L;
+    the paths it applies to follow at levels > L, and the first entry at a level <= L
+    ends it. The effective clip of a path is the intersection of all enclosing clip
+    bboxes ("scissors"); groups do not clip but occupy a level.
+    """
+    level = d.get("level")
+    if level is not None:
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+    typ = d.get("type")
+    if typ not in ("clip", "group"):
+        return False
+    if level is not None:
+        rect = stack[-1][1] if stack else None
+        if typ == "clip":
+            scissor = _finite_rect(d.get("scissor"))
+            if scissor is not None:
+                rect = scissor if rect is None else _intersect(rect, scissor)
+        stack.append((level, rect))
+    return True
+
+
+def _finite_rect(r: Any) -> Optional[BBox]:
+    """A clip rect as a tuple; None if missing, malformed or effectively unbounded."""
+    try:
+        x0, y0, x1, y1 = (float(v) for v in r)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) and abs(v) < _MAX_ABS_COORD for v in (x0, y0, x1, y1)):
+        return None
+    return (x0, y0, x1, y1)
+
+
+def _intersect(a: BBox, b: BBox) -> BBox:
+    return (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
+
+
+def clip_segments(segs: np.ndarray, rects: np.ndarray, eps: float = CLIP_EPS_PT) -> tuple[np.ndarray, np.ndarray]:
+    """Clip segments ``(n, 4)`` to per-segment rectangles ``(n, 4)`` (Liang-Barsky).
+
+    Visibility is decided against the rectangles grown by ``eps`` (linework drawn exactly
+    on a viewport edge must survive float noise); trimming uses the exact rectangles.
+    Unbounded sides may be +-inf. Returns ``(clipped, visible)``: endpoints of untouched
+    segments are bit-identical to the input; segments with no part inside their
+    rectangle have ``visible == False``.
+    """
+    x1, y1, dx, dy = segs[:, 0], segs[:, 1], segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1]
+
+    def parameters(grow: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        t0, t1 = np.zeros(len(segs)), np.ones(len(segs))
+        ok = np.ones(len(segs), dtype=bool)
+        for p, q in (
+            (-dx, x1 - (rects[:, 0] - grow)),
+            (dx, (rects[:, 2] + grow) - x1),
+            (-dy, y1 - (rects[:, 1] - grow)),
+            (dy, (rects[:, 3] + grow) - y1),
+        ):
+            r = q / p
+            ok &= ~((p == 0) & (q < 0))
+            t0 = np.where(p < 0, np.maximum(t0, r), t0)
+            t1 = np.where(p > 0, np.minimum(t1, r), t1)
+        return t0, t1, ok & (t0 <= t1)
+
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        t0, t1, exact_ok = parameters(0.0)
+        t0_eps, t1_eps, visible = parameters(eps)
+        # visible only thanks to eps (edge-aligned, float noise): trim with the grown rect
+        t0 = np.where(exact_ok, t0, t0_eps)
+        t1 = np.where(exact_ok, t1, t1_eps)
+        out = segs.copy()
+        start, end = visible & (t0 > 0), visible & (t1 < 1)
+        out[start, 0] = (x1 + t0 * dx)[start]
+        out[start, 1] = (y1 + t0 * dy)[start]
+        out[end, 2] = (x1 + t1 * dx)[end]
+        out[end, 3] = (y1 + t1 * dy)[end]
+    return out, visible
 
 
 def _build_geometry(
@@ -497,9 +592,12 @@ def _build_geometry(
 
     lp_append, lo_append = line_path.append, line_order.append
     cp_append, co_append = curve_path.append, curve_order.append
+    clip_stack: _ClipStack = []
 
     for d in drawings:
         try:
+            if _update_clip_stack(d, clip_stack):
+                continue
             style = _resolve_style(d, style_cache)
             items = d.get("items")
             if style is None or not items:
@@ -546,7 +644,10 @@ def _build_geometry(
                 # anything else (unknown operator) is ignored
             if order == first_order:
                 continue
-            infos.append(_PathInfo(style, bool(d.get("closePath")), n_curves, int(d.get("seqno") or 0), rect_only))
+            scissor = clip_stack[-1][1] if clip_stack else None
+            infos.append(
+                _PathInfo(style, bool(d.get("closePath")), n_curves, int(d.get("seqno") or 0), rect_only, scissor)
+            )
         except Exception:  # noqa: BLE001 - malformed drawing: drop it, keep the page
             n_bad += 1
             # roll back anything this drawing appended
@@ -576,14 +677,25 @@ def _build_geometry(
         sort = np.lexsort((seg_minor, seg_major))
         lines, seg_path, seg_curve = lines[sort], seg_path[sort], seg_curve[sort]
 
-    # ---- 3. to display space, quantize, filter, dedupe --------------------------------
+    # ---- 3. clip to the active clip paths (viewports, crop regions) -------------------
+    clipped_path = np.zeros(len(infos), dtype=bool)
+    if any(info.scissor is not None for info in infos):
+        unbounded = (-np.inf, -np.inf, np.inf, np.inf)
+        rects = np.array([info.scissor or unbounded for info in infos], dtype=np.float64)[seg_path]
+        clipped, visible = clip_segments(lines, rects)
+        touched = ~visible | (clipped != lines).any(axis=1)
+        clipped_path[seg_path[touched]] = True
+        lines = np.where(visible[:, None], clipped, np.nan)  # NaN rows are dropped below
+
+    # ---- 4. to display space, quantize, filter, dedupe --------------------------------
     a, b, c, d_, e, f = (float(v) for v in matrix)
     xs, ys = lines[:, 0::2], lines[:, 1::2]
     disp = np.empty_like(lines)
-    disp[:, 0::2] = a * xs + c * ys + e
-    disp[:, 1::2] = b * xs + d_ * ys + f
-
-    keep = np.isfinite(disp).all(axis=1)
+    with np.errstate(invalid="ignore", over="ignore"):  # inf/NaN rows are dropped below
+        disp[:, 0::2] = a * xs + c * ys + e
+        disp[:, 1::2] = b * xs + d_ * ys + f
+        # NaN/inf, and coordinates so far out that quantizing would overflow int64
+        keep = (np.abs(disp) < _MAX_ABS_COORD).all(axis=1)
     disp = np.where(keep[:, None], disp, 0.0)
     q = np.rint(disp * _COORD_SCALE).astype(np.int64)
     keep &= (q[:, 0] != q[:, 2]) | (q[:, 1] != q[:, 3])  # zero length
@@ -600,7 +712,7 @@ def _build_geometry(
     if len(q) == 0:
         return _Geometry()
 
-    # ---- 4. group into paths (segments of a path are contiguous, paths in order) ------
+    # ---- 5. group into paths (segments of a path are contiguous, paths in order) ------
     old_ids, starts, counts = np.unique(seg_path, return_index=True, return_counts=True)
     new_path_of_seg = np.repeat(np.arange(len(old_ids)), counts)
     coords = q / _COORD_SCALE
@@ -613,7 +725,10 @@ def _build_geometry(
     bx1 = np.maximum.reduceat(maxx, starts).tolist()
     by1 = np.maximum.reduceat(maxy, starts).tolist()
     ends = starts + counts - 1
-    geom_closed = ((q[starts, 0] == q[ends, 2]) & (q[starts, 1] == q[ends, 3]) & (counts >= 2)).tolist()
+    geom_closed = (q[starts, 0] == q[ends, 2]) & (q[starts, 1] == q[ends, 3]) & (counts >= 2)
+    # a path cut by a clip is only closed if what remains still closes geometrically
+    implicit_ok = (~clipped_path[old_ids]).tolist()
+    geom_closed = geom_closed.tolist()
 
     segments_out = _make_segments(coords, seg_path, new_path_of_seg, seg_curve, infos)
 
@@ -624,13 +739,13 @@ def _build_geometry(
             bbox=(x0, y0, x1, y1),
             style=info.style.path_style,
             fill=info.style.fill,
-            closed=info.close_path or info.rect_only or closed,
+            closed=closed or ((info.close_path or info.rect_only) and implicit),
             seg_ids=list(range(start, start + count)),
             n_curves=info.n_curves,
             seqno=info.seqno,
         )
-        for new_id, (info, x0, y0, x1, y1, closed, start, count) in enumerate(
-            zip(kept_infos, bx0, by0, bx1, by1, geom_closed, starts.tolist(), counts.tolist())
+        for new_id, (info, x0, y0, x1, y1, closed, implicit, start, count) in enumerate(
+            zip(kept_infos, bx0, by0, bx1, by1, geom_closed, implicit_ok, starts.tolist(), counts.tolist())
         )
     ]
 
@@ -717,10 +832,10 @@ def flatten_beziers(
     if m == 0:
         return np.zeros((0, 4)), np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
     P = ctrl.reshape(m, 4, 2)
-    d1 = np.hypot(*(P[:, 0] - 2 * P[:, 1] + P[:, 2]).T)
-    d2 = np.hypot(*(P[:, 1] - 2 * P[:, 2] + P[:, 3]).T)
-    dd = np.maximum(d1, d2)
     with np.errstate(invalid="ignore", over="ignore"):
+        d1 = np.hypot(*(P[:, 0] - 2 * P[:, 1] + P[:, 2]).T)
+        d2 = np.hypot(*(P[:, 1] - 2 * P[:, 2] + P[:, 3]).T)
+        dd = np.maximum(d1, d2)
         n = np.ceil(np.sqrt(0.75 * dd / max(tolerance, 1e-9)))
     n = np.where(np.isfinite(n), n, 1.0)
     n = np.clip(n, 1, max_pieces).astype(np.int64)
@@ -732,7 +847,8 @@ def flatten_beziers(
     t = (k / n[cid])[:, None]
     u = 1.0 - t
     Q = P[cid]
-    pts = (u * u * u) * Q[:, 0] + (3.0 * u * u * t) * Q[:, 1] + (3.0 * u * t * t) * Q[:, 2] + (t * t * t) * Q[:, 3]
+    with np.errstate(invalid="ignore", over="ignore"):  # non-finite curves are dropped later
+        pts = (u * u * u) * Q[:, 0] + (3.0 * u * u * t) * Q[:, 1] + (3.0 * u * t * t) * Q[:, 2] + (t * t * t) * Q[:, 3]
     starts = np.nonzero(k < n[cid])[0]
     segs = np.hstack([pts[starts], pts[starts + 1]])
     return segs, cid[starts], k[starts]
