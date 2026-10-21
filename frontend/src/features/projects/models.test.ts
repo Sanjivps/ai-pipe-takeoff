@@ -1,0 +1,206 @@
+import { describe, expect, it } from 'vitest';
+
+import type { ScaleOut, SheetOut } from '@/api/types';
+import { makeProject, makeSheet } from '@/test/fixtures';
+
+import {
+  DEFAULT_PROJECT_SORT,
+  filterProjects,
+  nextSort,
+  reviewProgress,
+  sortProjects,
+} from './projectsModel';
+import {
+  architecturalScale,
+  groupSheets,
+  hasCounts,
+  matchesFilters,
+  needsReview,
+  scaleChip,
+  sheetGroupKey,
+  sheetLabel,
+  sheetStatus,
+  showImageOnlyBadge,
+} from './sheetModel';
+
+const scale = (overrides: Partial<ScaleOut> = {}): Pick<SheetOut, 'scale'> => ({
+  scale: {
+    pts_per_ft: 18,
+    text: '1/4" = 1\'-0"',
+    source: 'text',
+    nts: false,
+    confidence: 0.9,
+    warning: null,
+    ...overrides,
+  },
+});
+
+describe('sheetGroupKey', () => {
+  it('puts plumbing and MEP sheets under plumbing', () => {
+    expect(sheetGroupKey(makeSheet({ discipline: 'plumbing' }))).toBe('plumbing');
+    expect(sheetGroupKey(makeSheet({ discipline: 'mep', sheet_type: 'riser' }))).toBe('plumbing');
+  });
+
+  it('puts mechanical sheets under mechanical', () => {
+    expect(sheetGroupKey(makeSheet({ discipline: 'mechanical' }))).toBe('mechanical');
+  });
+
+  it('sends non-drawing sheet types to other, whatever the discipline', () => {
+    for (const type of ['specs', 'schedule', 'legend', 'cover']) {
+      expect(sheetGroupKey(makeSheet({ discipline: 'plumbing', sheet_type: type }))).toBe('other');
+    }
+  });
+
+  it('sends other trades and unclassified pages to other', () => {
+    expect(sheetGroupKey(makeSheet({ discipline: 'architectural' }))).toBe('other');
+    expect(sheetGroupKey(makeSheet({ discipline: 'unknown' }))).toBe('other');
+  });
+
+  it('keeps image-only piping plans in their discipline but not skipped vector sheets', () => {
+    expect(
+      sheetGroupKey(makeSheet({ discipline: 'plumbing', status: 'skipped', is_raster: true })),
+    ).toBe('plumbing');
+    expect(
+      sheetGroupKey(makeSheet({ discipline: 'plumbing', status: 'skipped', is_raster: false })),
+    ).toBe('other');
+  });
+});
+
+describe('groupSheets / filters', () => {
+  const sheets = [
+    makeSheet({ id: 'p1', discipline: 'plumbing' }),
+    makeSheet({ id: 'p2', discipline: 'plumbing', reviewed: true }),
+    makeSheet({ id: 'm1', discipline: 'mechanical', status: 'analyzing' }),
+    makeSheet({ id: 'o1', discipline: 'plumbing', sheet_type: 'legend' }),
+    makeSheet({ id: 'p3', discipline: 'plumbing', included: false }),
+  ];
+
+  it('groups in server order', () => {
+    const groups = groupSheets(sheets);
+    expect(groups.plumbing.map((s) => s.id)).toEqual(['p1', 'p2', 'p3']);
+    expect(groups.mechanical.map((s) => s.id)).toEqual(['m1']);
+    expect(groups.other.map((s) => s.id)).toEqual(['o1']);
+  });
+
+  it('flags only included, unreviewed, settled takeoff sheets as needing review', () => {
+    expect(sheets.filter(needsReview).map((s) => s.id)).toEqual(['p1']);
+  });
+
+  it('filters by discipline and review state', () => {
+    const ids = (f: Parameters<typeof matchesFilters>[1]) =>
+      sheets.filter((s) => matchesFilters(s, f)).map((s) => s.id);
+    expect(ids({ discipline: 'all', needsReviewOnly: false })).toHaveLength(5);
+    expect(ids({ discipline: 'mechanical', needsReviewOnly: false })).toEqual(['m1']);
+    expect(ids({ discipline: 'plumbing', needsReviewOnly: true })).toEqual(['p1']);
+    expect(ids({ discipline: 'mechanical', needsReviewOnly: true })).toEqual([]);
+  });
+});
+
+describe('labels and chips', () => {
+  it('falls back to the page number when the sheet number is missing', () => {
+    expect(sheetLabel({ sheet_number: 'P1.0A', page_index: 0 })).toBe('P1.0A');
+    expect(sheetLabel({ sheet_number: null, page_index: 2 })).toBe('Page 3');
+    expect(sheetLabel({ sheet_number: '  ', page_index: 0 })).toBe('Page 1');
+  });
+
+  it('converts clean points-per-foot values to architectural scales', () => {
+    expect(architecturalScale(18)).toBe('1/4" = 1\'-0"');
+    expect(architecturalScale(9)).toBe('1/8" = 1\'-0"');
+    expect(architecturalScale(13.5)).toBe('3/16" = 1\'-0"');
+    expect(architecturalScale(72)).toBe('1" = 1\'-0"');
+    expect(architecturalScale(17.3)).toBeNull();
+    expect(architecturalScale(0)).toBeNull();
+  });
+
+  it('describes the scale of a sheet', () => {
+    expect(scaleChip(scale())).toMatchObject({ label: '1/4" = 1\'-0"', tone: 'ok' });
+    expect(scaleChip(scale({ nts: true, pts_per_ft: null }))).toMatchObject({
+      label: 'NTS',
+      tone: 'muted',
+    });
+    expect(scaleChip(scale({ pts_per_ft: null, text: null }))).toMatchObject({
+      label: 'No scale',
+      tone: 'warning',
+    });
+    expect(
+      scaleChip(scale({ text: null, source: 'calibrated', pts_per_ft: 17.3 })),
+    ).toMatchObject({ label: 'Calibrated', tone: 'ok' });
+    expect(scaleChip(scale({ text: null, pts_per_ft: 9, source: 'calibrated' })).label).toBe(
+      '1/8" = 1\'-0"',
+    );
+    expect(scaleChip(scale({ source: 'default' })).tone).toBe('warning');
+    const halfSize = scaleChip(scale({ warning: 'Printed half size: check the scale' }));
+    expect(halfSize).toMatchObject({ tone: 'warning', hint: 'Printed half size: check the scale' });
+  });
+
+  it('labels sheet status, with image-only pages called out', () => {
+    expect(sheetStatus({ status: 'pending', is_raster: false }).label).toBe('Queued');
+    expect(sheetStatus({ status: 'analyzing', is_raster: false }).kind).toBe('analyzing');
+    expect(sheetStatus({ status: 'ready', is_raster: false }).label).toBe('Ready');
+    expect(sheetStatus({ status: 'error', is_raster: false }).tone).toBe('danger');
+    expect(sheetStatus({ status: 'skipped', is_raster: true }).label).toBe('Image-only');
+    expect(sheetStatus({ status: 'skipped', is_raster: false }).label).toBe('Not analyzed');
+    expect(showImageOnlyBadge({ status: 'skipped', is_raster: true })).toBe(false);
+    expect(showImageOnlyBadge({ status: 'ready', is_raster: true })).toBe(true);
+  });
+
+  it('shows counts for analyzed sheets or sheets with hand-drawn items', () => {
+    const empty = { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0 };
+    expect(hasCounts({ status: 'ready', counts: empty })).toBe(true);
+    expect(hasCounts({ status: 'skipped', counts: empty })).toBe(false);
+    expect(hasCounts({ status: 'skipped', counts: { ...empty, pipes: 2 } })).toBe(true);
+  });
+});
+
+describe('projects list', () => {
+  const projects = [
+    makeProject({
+      id: 'a',
+      name: 'Client Elementary',
+      client: 'Acme Mechanical',
+      updated_at: '2026-10-20T10:00:00Z',
+    }),
+    makeProject({
+      id: 'b',
+      name: 'Café Renovation',
+      client: null,
+      updated_at: '2026-10-21T09:00:00',
+    }),
+    makeProject({
+      id: 'c',
+      name: 'Bldg 10 Tenant',
+      client: 'Northwind',
+      updated_at: '2026-10-19T09:00:00Z',
+    }),
+  ];
+
+  it('searches name and client, every word, ignoring case and accents', () => {
+    expect(filterProjects(projects, '').map((p) => p.id)).toEqual(['a', 'b', 'c']);
+    expect(filterProjects(projects, 'acme').map((p) => p.id)).toEqual(['a']);
+    expect(filterProjects(projects, 'cafe').map((p) => p.id)).toEqual(['b']);
+    expect(filterProjects(projects, 'scan_set acme').map((p) => p.id)).toEqual(['a']);
+    expect(filterProjects(projects, 'scan_set north')).toEqual([]);
+  });
+
+  it('sorts by each column with naive dates read as UTC', () => {
+    const ids = (s: Parameters<typeof sortProjects>[1]) => sortProjects(projects, s).map((p) => p.id);
+    expect(ids(DEFAULT_PROJECT_SORT)).toEqual(['b', 'a', 'c']);
+    expect(ids({ key: 'name', dir: 'asc' })).toEqual(['c', 'b', 'a']);
+  });
+
+  it('toggles sort direction on the same column', () => {
+    expect(nextSort({ key: 'name', dir: 'asc' }, 'name')).toEqual({ key: 'name', dir: 'desc' });
+    expect(nextSort({ key: 'name', dir: 'asc' }, 'pipe')).toEqual({ key: 'pipe', dir: 'desc' });
+    expect(nextSort(DEFAULT_PROJECT_SORT, 'name')).toEqual({ key: 'name', dir: 'asc' });
+  });
+
+  it('measures review progress against analyzed sheets, or all sheets for image-only sets', () => {
+    const stats = makeProject().stats;
+    expect(reviewProgress({ ...stats, sheets: 18, sheets_analyzed: 12, sheets_reviewed: 3 }))
+      .toMatchObject({ base: 12, fraction: 0.25 });
+    expect(reviewProgress({ ...stats, sheets: 18, sheets_analyzed: 0, sheets_reviewed: 9 }))
+      .toMatchObject({ base: 18, fraction: 0.5 });
+    expect(reviewProgress({ ...stats, sheets: 0, sheets_analyzed: 0, sheets_reviewed: 0 }))
+      .toMatchObject({ base: 0, fraction: 0 });
+  });
+});

@@ -1,0 +1,215 @@
+/**
+ * Pure helpers that shape a `Takeoff` for display: grouping lines Category -> System with
+ * subtotals, per-line display text, the LF-by-system bar list and quantity formatting.
+ *
+ * The server already sorts lines (category, then system in `systems.py` order, then size);
+ * grouping preserves that order and never re-sorts lines.
+ */
+import type { Takeoff, TakeoffCategory, TakeoffLine, TakeoffUnit } from '@/api/types';
+import { EMPTY, formatNumber } from '@/lib/format';
+
+/** Display order of categories; unknown categories (if the server adds any) follow. */
+export const CATEGORY_ORDER: readonly TakeoffCategory[] = ['pipe', 'fitting', 'fixture', 'hanger'];
+
+export const CATEGORY_LABELS: Record<TakeoffCategory, string> = {
+  pipe: 'Pipe',
+  fitting: 'Fittings',
+  fixture: 'Fixtures',
+  hanger: 'Hangers',
+};
+
+/** Label for a category code, tolerant of codes this build doesn't know. */
+export function categoryLabel(category: string): string {
+  return (CATEGORY_LABELS as Record<string, string>)[category] ?? category;
+}
+
+/** Sums over a set of lines. Money and sticks are `null` when no line carries them. */
+export interface Subtotal {
+  lineCount: number;
+  /** Quantity before waste (LF for pipe, EA otherwise). */
+  quantity: number;
+  quantityWithWaste: number;
+  sticks: number | null;
+  extendedCost: number | null;
+  /** The shared unit of all lines, or `null` when units are mixed / there are no lines. */
+  unit: TakeoffUnit | null;
+}
+
+export interface SystemGroup {
+  /** Stable key for React lists: the system code, or `'none'` for lines without a system. */
+  key: string;
+  system: string | null;
+  systemName: string | null;
+  lines: TakeoffLine[];
+  subtotal: Subtotal;
+}
+
+export interface CategoryGroup {
+  category: TakeoffCategory;
+  label: string;
+  /**
+   * False when no line in the category has a system (fixtures): the table then lists the
+   * lines directly, without system header and subtotal rows.
+   */
+  bySystem: boolean;
+  systems: SystemGroup[];
+  subtotal: Subtotal;
+}
+
+/** Round away float noise from summing many 2-decimal values. */
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+const finite = (value: number | null | undefined): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+
+/** Sum quantities, waste quantities, sticks and extended cost of `lines`. */
+export function subtotal(lines: readonly TakeoffLine[]): Subtotal {
+  let quantity = 0;
+  let quantityWithWaste = 0;
+  let sticks: number | null = null;
+  let extendedCost: number | null = null;
+  const units = new Set<TakeoffUnit>();
+
+  for (const line of lines) {
+    if (finite(line.quantity)) quantity += line.quantity;
+    if (finite(line.quantity_with_waste)) quantityWithWaste += line.quantity_with_waste;
+    if (finite(line.sticks)) sticks = (sticks ?? 0) + line.sticks;
+    if (finite(line.extended_cost)) extendedCost = (extendedCost ?? 0) + line.extended_cost;
+    units.add(line.unit);
+  }
+
+  return {
+    lineCount: lines.length,
+    quantity: round2(quantity),
+    quantityWithWaste: round2(quantityWithWaste),
+    sticks,
+    extendedCost: extendedCost === null ? null : round2(extendedCost),
+    unit: units.size === 1 ? ([...units][0] ?? null) : null,
+  };
+}
+
+/**
+ * Group lines Category -> System. Categories follow `CATEGORY_ORDER` (unknown ones after,
+ * in order of appearance); systems and lines keep the server's order.
+ */
+export function groupTakeoffLines(lines: readonly TakeoffLine[]): CategoryGroup[] {
+  const byCategory = new Map<TakeoffCategory, TakeoffLine[]>();
+  for (const line of lines) {
+    const bucket = byCategory.get(line.category);
+    if (bucket) bucket.push(line);
+    else byCategory.set(line.category, [line]);
+  }
+
+  const categories = [
+    ...CATEGORY_ORDER.filter((c) => byCategory.has(c)),
+    ...[...byCategory.keys()].filter((c) => !CATEGORY_ORDER.includes(c)),
+  ];
+
+  return categories.map((category) => {
+    const categoryLines = byCategory.get(category) ?? [];
+    const systems = new Map<string, SystemGroup>();
+    for (const line of categoryLines) {
+      const key = line.system ?? 'none';
+      let group = systems.get(key);
+      if (!group) {
+        group = {
+          key,
+          system: line.system,
+          systemName: line.system_name,
+          lines: [],
+          subtotal: subtotal([]),
+        };
+        systems.set(key, group);
+      }
+      group.lines.push(line);
+    }
+    const systemGroups = [...systems.values()].map((g) => ({ ...g, subtotal: subtotal(g.lines) }));
+    return {
+      category,
+      label: categoryLabel(category),
+      bySystem: categoryLines.some((l) => l.system !== null),
+      systems: systemGroups,
+      subtotal: subtotal(categoryLines),
+    };
+  });
+}
+
+/**
+ * The line's description without what the table already shows elsewhere: the trailing
+ * ` — <system name>` (shown as the group header) and a leading `(E) ` (shown as a badge).
+ *
+ *   '(E) 4" PVC DWV Sch 40 — Sanitary / Waste'  ->  '4" PVC DWV Sch 40'
+ */
+export function lineDescription(line: TakeoffLine): string {
+  let text = line.description.trim();
+  if (line.system_name) {
+    for (const dash of [' — ', ' – ', ' - ']) {
+      const suffix = `${dash}${line.system_name}`;
+      if (text.endsWith(suffix)) {
+        text = text.slice(0, -suffix.length).trimEnd();
+        break;
+      }
+    }
+  }
+  if (line.existing) text = text.replace(/^\(E\)\s*/i, '');
+  return text || line.description;
+}
+
+/** Size column text: `2"` or `2" x 1-1/2"` for reducing fittings. */
+export function lineSize(line: TakeoffLine): string {
+  if (!line.size_label) return EMPTY;
+  return line.size2_label ? `${line.size_label} x ${line.size2_label}` : line.size_label;
+}
+
+/** Whether any pricing is present (unit cost columns are shown only then). */
+export function isPriced(takeoff: Pick<Takeoff, 'lines' | 'summary'>): boolean {
+  return (
+    finite(takeoff.summary.total_cost) ||
+    takeoff.lines.some((l) => finite(l.unit_cost) || finite(l.extended_cost))
+  );
+}
+
+/** Format a quantity for its unit: LF with one decimal, EA as an integer. */
+export function formatQty(value: number | null | undefined, unit: TakeoffUnit | null): string {
+  if (!finite(value)) return EMPTY;
+  return unit === 'LF'
+    ? formatNumber(value, { digits: 1, minDigits: 1 })
+    : formatNumber(value, { digits: unit === 'EA' ? 0 : 1 });
+}
+
+/** `1234.4` -> `1,234 LF` (whole feet, for headline figures). */
+export function formatLF(value: number | null | undefined, digits = 0): string {
+  if (!finite(value)) return EMPTY;
+  return `${formatNumber(value, { digits, minDigits: digits })} LF`;
+}
+
+export interface SystemBar {
+  code: string;
+  feet: number;
+  /** 0..1 relative to the largest system. */
+  fraction: number;
+}
+
+/** `summary.by_system_ft` as bars, largest first; zero / invalid entries are dropped. */
+export function systemBars(bySystemFt: Record<string, number>): SystemBar[] {
+  const entries = Object.entries(bySystemFt).filter(
+    (entry): entry is [string, number] => finite(entry[1]) && entry[1] > 0,
+  );
+  const max = Math.max(0, ...entries.map(([, ft]) => ft));
+  return entries
+    .map(([code, feet]) => ({ code, feet, fraction: max > 0 ? feet / max : 0 }))
+    .sort((a, b) => b.feet - a.feet || a.code.localeCompare(b.code));
+}
+
+/**
+ * Compact list of contributing sheets: the first `max` numbers, plus how many are hidden.
+ *   (['P1.0A','P1.0B','P2.0','P3.0'], 2) -> { text: 'P1.0A, P1.0B', hidden: 2 }
+ */
+export function summarizeSheets(
+  sheets: readonly string[],
+  max = 3,
+): { text: string; hidden: number } {
+  if (sheets.length === 0) return { text: EMPTY, hidden: 0 };
+  const shown = sheets.slice(0, Math.max(1, max));
+  return { text: shown.join(', '), hidden: sheets.length - shown.length };
+}

@@ -1,0 +1,274 @@
+import { describe, expect, it } from 'vitest';
+
+import type { TakeoffLine } from '@/api/types';
+import { EMPTY } from '@/lib/format';
+import { makeTakeoff } from '@/test/fixtures';
+
+import {
+  categoryLabel,
+  formatLF,
+  formatQty,
+  groupTakeoffLines,
+  isPriced,
+  lineDescription,
+  lineSize,
+  subtotal,
+  summarizeSheets,
+  systemBars,
+} from './takeoffModel';
+
+function line(overrides: Partial<TakeoffLine> = {}): TakeoffLine {
+  return {
+    category: 'pipe',
+    system: 'SAN',
+    system_name: 'Sanitary / Waste',
+    description: '4" PVC DWV Sch 40 — Sanitary / Waste',
+    item_type: null,
+    size_in: 4,
+    size_label: '4"',
+    size2_label: null,
+    material: 'PVC DWV Sch 40',
+    quantity: 100,
+    unit: 'LF',
+    waste_pct: 10,
+    quantity_with_waste: 110,
+    sticks: 6,
+    unit_cost: null,
+    extended_cost: null,
+    existing: false,
+    sheets: ['P1.0A'],
+    ...overrides,
+  };
+}
+
+describe('subtotal', () => {
+  it('sums quantities and sticks and keeps the shared unit', () => {
+    const total = subtotal([
+      line({ quantity: 10.1, quantity_with_waste: 11.11, sticks: 1 }),
+      line({ quantity: 20.2, quantity_with_waste: 22.22, sticks: 2 }),
+    ]);
+    expect(total).toEqual({
+      lineCount: 2,
+      quantity: 30.3,
+      quantityWithWaste: 33.33,
+      sticks: 3,
+      extendedCost: null,
+      unit: 'LF',
+    });
+  });
+
+  it('rounds float noise to cents', () => {
+    const lines = Array.from({ length: 3 }, () =>
+      line({ quantity: 0.1, quantity_with_waste: 0.1, extended_cost: 0.1 }),
+    );
+    const total = subtotal(lines);
+    expect(total.quantity).toBe(0.3);
+    expect(total.extendedCost).toBe(0.3);
+  });
+
+  it('reports cost only when some line is priced, and mixed units as null', () => {
+    const total = subtotal([
+      line({ extended_cost: 125.5 }),
+      line({ unit: 'EA', quantity: 4, quantity_with_waste: 4, sticks: null, extended_cost: null }),
+    ]);
+    expect(total.extendedCost).toBe(125.5);
+    expect(total.unit).toBeNull();
+    expect(total.sticks).toBe(6);
+  });
+
+  it('handles an empty list', () => {
+    expect(subtotal([])).toEqual({
+      lineCount: 0,
+      quantity: 0,
+      quantityWithWaste: 0,
+      sticks: null,
+      extendedCost: null,
+      unit: null,
+    });
+  });
+
+  it('ignores non-finite values instead of producing NaN', () => {
+    const total = subtotal([line({ quantity: Number.NaN, sticks: null }), line({ quantity: 5 })]);
+    expect(total.quantity).toBe(5);
+  });
+});
+
+describe('groupTakeoffLines', () => {
+  const lines: TakeoffLine[] = [
+    line({ description: '2" PVC — Sanitary / Waste', quantity: 50, quantity_with_waste: 55 }),
+    line({ description: '4" PVC — Sanitary / Waste', quantity: 100, quantity_with_waste: 110 }),
+    line({
+      system: 'VENT',
+      system_name: 'Vent',
+      description: '2" PVC — Vent',
+      quantity: 40,
+      quantity_with_waste: 44,
+      sticks: 3,
+    }),
+    line({
+      category: 'fixture',
+      system: null,
+      system_name: null,
+      description: 'Water Closet (WC)',
+      unit: 'EA',
+      quantity: 6,
+      quantity_with_waste: 6,
+      sticks: null,
+    }),
+    line({
+      category: 'fitting',
+      system: 'SAN',
+      description: '4" 90° Elbow — Sanitary / Waste',
+      unit: 'EA',
+      quantity: 12,
+      quantity_with_waste: 12,
+      sticks: null,
+    }),
+    line({
+      category: 'hanger',
+      system: 'SAN',
+      unit: 'EA',
+      quantity: 13,
+      quantity_with_waste: 13,
+      sticks: null,
+    }),
+  ];
+
+  it('orders categories pipe, fitting, fixture, hanger regardless of input order', () => {
+    expect(groupTakeoffLines(lines).map((g) => g.category)).toEqual([
+      'pipe',
+      'fitting',
+      'fixture',
+      'hanger',
+    ]);
+  });
+
+  it('groups by system in order of appearance with subtotals', () => {
+    const [pipe] = groupTakeoffLines(lines);
+    expect(pipe?.label).toBe('Pipe');
+    expect(pipe?.bySystem).toBe(true);
+    expect(pipe?.systems.map((s) => [s.key, s.systemName, s.lines.length])).toEqual([
+      ['SAN', 'Sanitary / Waste', 2],
+      ['VENT', 'Vent', 1],
+    ]);
+    expect(pipe?.systems[0]?.subtotal).toMatchObject({
+      quantity: 150,
+      quantityWithWaste: 165,
+      sticks: 12,
+      unit: 'LF',
+    });
+    expect(pipe?.subtotal).toMatchObject({ quantity: 190, quantityWithWaste: 209, sticks: 15 });
+  });
+
+  it('lists fixtures without system sub-groups', () => {
+    const fixture = groupTakeoffLines(lines).find((g) => g.category === 'fixture');
+    expect(fixture?.bySystem).toBe(false);
+    expect(fixture?.systems).toHaveLength(1);
+    expect(fixture?.systems[0]?.key).toBe('none');
+    expect(fixture?.subtotal).toMatchObject({ quantity: 6, unit: 'EA', sticks: null });
+  });
+
+  it('keeps line order within a system', () => {
+    const [pipe] = groupTakeoffLines(lines);
+    expect(pipe?.systems[0]?.lines.map((l) => l.description)).toEqual([
+      '2" PVC — Sanitary / Waste',
+      '4" PVC — Sanitary / Waste',
+    ]);
+  });
+
+  it('appends unknown categories after the known ones', () => {
+    const odd = line({ category: 'labor' as TakeoffLine['category'], system: null });
+    const groups = groupTakeoffLines([odd, ...lines]);
+    expect(groups.at(-1)?.category).toBe('labor');
+    expect(groups.at(-1)?.label).toBe('labor');
+  });
+
+  it('returns no groups for no lines', () => {
+    expect(groupTakeoffLines([])).toEqual([]);
+  });
+});
+
+describe('line display helpers', () => {
+  it('strips the system suffix and the existing marker', () => {
+    expect(lineDescription(line())).toBe('4" PVC DWV Sch 40');
+    expect(
+      lineDescription(
+        line({ existing: true, description: '(E) 4" Cast Iron No-Hub — Sanitary / Waste' }),
+      ),
+    ).toBe('4" Cast Iron No-Hub');
+  });
+
+  it('leaves descriptions without a system alone', () => {
+    expect(
+      lineDescription(line({ system: null, system_name: null, description: 'Floor Drain (FD)' })),
+    ).toBe('Floor Drain (FD)');
+  });
+
+  it('keeps "(E)" when the line is not flagged existing', () => {
+    expect(lineDescription(line({ description: '(E) odd — Sanitary / Waste' }))).toBe('(E) odd');
+  });
+
+  it('formats single and reducing sizes', () => {
+    expect(lineSize(line())).toBe('4"');
+    expect(lineSize(line({ size_label: '2"', size2_label: '1-1/2"' }))).toBe('2" x 1-1/2"');
+    expect(lineSize(line({ size_label: null }))).toBe(EMPTY);
+  });
+
+  it('labels categories', () => {
+    expect(categoryLabel('fitting')).toBe('Fittings');
+    expect(categoryLabel('mystery')).toBe('mystery');
+  });
+});
+
+describe('formatting', () => {
+  it('formats LF with one decimal and EA as integers', () => {
+    expect(formatQty(1234.56, 'LF')).toBe('1,234.6');
+    expect(formatQty(12, 'LF')).toBe('12.0');
+    expect(formatQty(12, 'EA')).toBe('12');
+    expect(formatQty(null, 'EA')).toBe(EMPTY);
+    expect(formatQty(Number.NaN, 'LF')).toBe(EMPTY);
+  });
+
+  it('formats headline feet', () => {
+    expect(formatLF(2875.5)).toBe('2,876 LF');
+    expect(formatLF(12.25, 1)).toBe('12.3 LF');
+    expect(formatLF(undefined)).toBe(EMPTY);
+  });
+
+  it('summarizes contributing sheets', () => {
+    expect(summarizeSheets(['P1.0A', 'P1.0B', 'P2.0', 'P3.0'], 2)).toEqual({
+      text: 'P1.0A, P1.0B',
+      hidden: 2,
+    });
+    expect(summarizeSheets(['P1.0A'])).toEqual({ text: 'P1.0A', hidden: 0 });
+    expect(summarizeSheets([])).toEqual({ text: EMPTY, hidden: 0 });
+  });
+});
+
+describe('systemBars', () => {
+  it('sorts largest first, scales to the max and drops empty systems', () => {
+    expect(systemBars({ VENT: 50, SAN: 200, CW: 0, HW: Number.NaN, GAS: 100 })).toEqual([
+      { code: 'SAN', feet: 200, fraction: 1 },
+      { code: 'GAS', feet: 100, fraction: 0.5 },
+      { code: 'VENT', feet: 50, fraction: 0.25 },
+    ]);
+  });
+
+  it('returns nothing for an empty summary', () => {
+    expect(systemBars({})).toEqual([]);
+  });
+});
+
+describe('isPriced', () => {
+  it('is false when nothing carries a price', () => {
+    expect(isPriced(makeTakeoff())).toBe(false);
+  });
+
+  it('is true when a line or the summary is priced', () => {
+    const base = makeTakeoff();
+    expect(isPriced({ ...base, summary: { ...base.summary, total_cost: 10 } })).toBe(true);
+    expect(isPriced({ ...base, lines: [line({ unit_cost: 2.5, extended_cost: 275 })] })).toBe(
+      true,
+    );
+  });
+});

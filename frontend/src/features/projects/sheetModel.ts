@@ -1,0 +1,196 @@
+/**
+ * Pure helpers for the Sheets tab: which group a sheet belongs to, what needs review,
+ * filtering, and the text for scale and status chips.
+ */
+import { isSheetBusy } from '@/api/hooks';
+import type { SheetOut } from '@/api/types';
+
+// ------------------------------------------------------------------ groups
+
+export type SheetGroupKey = 'plumbing' | 'mechanical' | 'other';
+export type DisciplineFilter = 'all' | 'plumbing' | 'mechanical';
+
+export const SHEET_GROUPS: ReadonlyArray<{
+  key: SheetGroupKey;
+  title: string;
+  description?: string;
+}> = [
+  { key: 'plumbing', title: 'Plumbing' },
+  { key: 'mechanical', title: 'Mechanical' },
+  {
+    key: 'other',
+    title: 'Other sheets',
+    description:
+      'Not analyzed automatically: specifications, schedules, legends, cover sheets, other trades and unclassified pages.',
+  },
+];
+
+/** Sheet types that carry no measurable piping. */
+const NON_TAKEOFF_TYPES = new Set(['specs', 'schedule', 'legend', 'cover']);
+
+/** Disciplines whose sheets are listed under each takeoff group. */
+const GROUP_DISCIPLINES: Record<Exclude<SheetGroupKey, 'other'>, ReadonlySet<string>> = {
+  // Combined MEP sheets mostly carry plumbing piping; they are reviewed with plumbing.
+  plumbing: new Set(['plumbing', 'mep']),
+  mechanical: new Set(['mechanical']),
+};
+
+/**
+ * Group of a sheet. Plumbing and mechanical drawings go to their discipline; documents
+ * without piping (specs, schedules, legends, cover) and other / unknown disciplines go
+ * to "Other sheets".
+ *
+ * Image-only plumbing or mechanical plans stay in their discipline (with an "Image-only"
+ * badge): automatic detection can't run on them, but they are still taken off by hand.
+ * Sheets the classifier skipped as "not a piping plan" go to "Other sheets".
+ */
+export function sheetGroupKey(
+  sheet: Pick<SheetOut, 'discipline' | 'sheet_type' | 'status' | 'is_raster'>,
+): SheetGroupKey {
+  if (NON_TAKEOFF_TYPES.has(sheet.sheet_type)) return 'other';
+  if (sheet.status === 'skipped' && !sheet.is_raster) return 'other';
+  if (GROUP_DISCIPLINES.plumbing.has(sheet.discipline)) return 'plumbing';
+  if (GROUP_DISCIPLINES.mechanical.has(sheet.discipline)) return 'mechanical';
+  return 'other';
+}
+
+/** Sheets split into the three groups, keeping the server order (document, page). */
+export function groupSheets(sheets: readonly SheetOut[]): Record<SheetGroupKey, SheetOut[]> {
+  const groups: Record<SheetGroupKey, SheetOut[]> = { plumbing: [], mechanical: [], other: [] };
+  for (const sheet of sheets) groups[sheetGroupKey(sheet)].push(sheet);
+  return groups;
+}
+
+/**
+ * A sheet needs the estimator's review when it is a takeoff drawing that counts toward the
+ * takeoff and has not been marked reviewed yet (and is not still being analyzed).
+ */
+export function needsReview(sheet: SheetOut): boolean {
+  return (
+    sheetGroupKey(sheet) !== 'other' && sheet.included && !sheet.reviewed && !isSheetBusy(sheet)
+  );
+}
+
+export interface SheetFilters {
+  discipline: DisciplineFilter;
+  needsReviewOnly: boolean;
+}
+
+export function matchesFilters(sheet: SheetOut, filters: SheetFilters): boolean {
+  if (filters.discipline !== 'all' && sheetGroupKey(sheet) !== filters.discipline) return false;
+  if (filters.needsReviewOnly && !needsReview(sheet)) return false;
+  return true;
+}
+
+// ------------------------------------------------------------------ labels
+
+/** `P1.0A`, or `Page 3` when the title block couldn't be read. */
+export function sheetLabel(sheet: Pick<SheetOut, 'sheet_number' | 'page_index'>): string {
+  return sheet.sheet_number?.trim() || `Page ${sheet.page_index + 1}`;
+}
+
+export type ChipTone = 'ok' | 'muted' | 'warning';
+
+export interface ScaleChip {
+  label: string;
+  tone: ChipTone;
+  /** Explanation for the tooltip. */
+  hint: string;
+}
+
+const SCALE_SOURCE_HINT: Record<string, string> = {
+  text: 'Read from the drawing.',
+  calibrated: 'Calibrated on the drawing.',
+  llm: 'Read by AI assist. Check it against a known dimension.',
+  default: 'Assumed, not read from the drawing. Check it before trusting lengths.',
+};
+
+/**
+ * Architectural scale for a points-per-foot value when it is a clean fraction:
+ * 18 pt/ft -> `1/4" = 1'-0"`, 72 -> `1" = 1'-0"`. Returns null otherwise.
+ */
+export function architecturalScale(ptsPerFt: number): string | null {
+  if (!Number.isFinite(ptsPerFt) || ptsPerFt <= 0) return null;
+  const inchesPerFoot = ptsPerFt / 72;
+  const sixteenths = Math.round(inchesPerFoot * 16);
+  if (sixteenths < 1 || Math.abs(sixteenths / 16 - inchesPerFoot) > 1e-3) return null;
+  const whole = Math.floor(sixteenths / 16);
+  let num = sixteenths % 16;
+  let den = 16;
+  while (num > 0 && num % 2 === 0) {
+    num /= 2;
+    den /= 2;
+  }
+  const inches = num === 0 ? `${whole}` : whole > 0 ? `${whole}-${num}/${den}` : `${num}/${den}`;
+  return `${inches}" = 1'-0"`;
+}
+
+/** Scale chip for a sheet card: what the scale is and whether it can be trusted. */
+export function scaleChip(sheet: Pick<SheetOut, 'scale'>): ScaleChip {
+  const { scale } = sheet;
+  if (scale.nts) {
+    return {
+      label: 'NTS',
+      tone: 'muted',
+      hint: 'Not to scale: pipe lengths are not measured on this sheet.',
+    };
+  }
+  if (scale.pts_per_ft == null || !(scale.pts_per_ft > 0)) {
+    return {
+      label: 'No scale',
+      tone: 'warning',
+      hint: scale.warning ?? 'Set the scale in the viewer so pipe lengths can be measured.',
+    };
+  }
+  const label =
+    scale.text?.trim() ||
+    architecturalScale(scale.pts_per_ft) ||
+    (scale.source === 'calibrated' ? 'Calibrated' : 'Custom scale');
+  const risky = Boolean(scale.warning) || scale.source === 'default';
+  return {
+    label,
+    tone: risky ? 'warning' : 'ok',
+    hint: scale.warning ?? SCALE_SOURCE_HINT[scale.source] ?? 'Scale set.',
+  };
+}
+
+export type StatusKind = 'queued' | 'analyzing' | 'ready' | 'image-only' | 'not-analyzed' | 'failed';
+
+export interface StatusInfo {
+  kind: StatusKind;
+  label: string;
+  tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
+}
+
+/**
+ * Status badge for a sheet card. A skipped image-only page reads "Image-only" (that is
+ * why it was skipped); see `showImageOnlyBadge` for image-only pages in other states.
+ */
+export function sheetStatus(sheet: Pick<SheetOut, 'status' | 'is_raster'>): StatusInfo {
+  switch (sheet.status) {
+    case 'pending':
+      return { kind: 'queued', label: 'Queued', tone: 'neutral' };
+    case 'analyzing':
+      return { kind: 'analyzing', label: 'Analyzing', tone: 'accent' };
+    case 'error':
+      return { kind: 'failed', label: 'Failed', tone: 'danger' };
+    case 'skipped':
+      return sheet.is_raster
+        ? { kind: 'image-only', label: 'Image-only', tone: 'warning' }
+        : { kind: 'not-analyzed', label: 'Not analyzed', tone: 'neutral' };
+    case 'ready':
+    default:
+      return { kind: 'ready', label: 'Ready', tone: 'success' };
+  }
+}
+
+/** An extra "Image-only" badge for image pages whose status badge doesn't already say so. */
+export function showImageOnlyBadge(sheet: Pick<SheetOut, 'status' | 'is_raster'>): boolean {
+  return sheet.is_raster && sheet.status !== 'skipped';
+}
+
+/** Whether the card should show item counts (anything detected or drawn by hand). */
+export function hasCounts(sheet: Pick<SheetOut, 'status' | 'counts'>): boolean {
+  const { pipes, fittings, fixtures } = sheet.counts;
+  return sheet.status === 'ready' || pipes + fittings + fixtures > 0;
+}
