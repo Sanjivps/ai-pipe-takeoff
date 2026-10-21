@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app import storage
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff
-from app.services import project_settings
+from app.services import project_settings, spec_materials
 from app.pipeline.pdf_extract import PDF_LOCK
 from app.services.errors import InvalidInput
 from app.services.serializers import fitting_out, fixture_out, pipe_out, sheets_out
@@ -70,6 +70,8 @@ def load_items(session: Session, project: Project, sheet_ids: Optional[list[str]
 def build(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> tuple[Takeoff, ProjectItems]:
     items = load_items(session, project, sheet_ids)
     settings = project_settings.load_effective(project)
+    # drawing-derived materials (pipe labels, specification rules) with their basis
+    settings, items.pipes = spec_materials.prepare_takeoff(session, project, settings, items.pipes, items.sheets)
     takeoff = compute.build_takeoff(
         project.id, items.sheets, items.pipes, items.fittings, items.fixtures, settings,
         include_existing=include_existing, filenames=items.filenames,

@@ -151,6 +151,9 @@ def pipe_out(p: Pipe) -> PipeOut:
         source=p.source,  # type: ignore[arg-type]
         status=p.status,  # type: ignore[arg-type]
         notes=p.notes,
+        # drawing-derived material: the label as written (resolved in the takeoff, app.services.materials)
+        material_label=(p.meta or {}).get("material_text") if isinstance(p.meta, dict) else None,
+        material_source="Estimator" if p.material else None,
     )
 
 

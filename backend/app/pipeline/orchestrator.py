@@ -42,11 +42,14 @@ from app.pipeline import (
     fixtures,
     labels,
     llm,
+    materials,
+    notes,
     ocr_text,
     pdf_extract,
     pipe_network,
     raster_extract,
     scale_views,
+    schedule_check,
     sheet_meta,
 )
 from app.pipeline import legend as legend_parser
@@ -62,7 +65,7 @@ from app.pipeline.types import (
     legend_from_dict,
     to_json,
 )
-from app.services import persistence, project_settings, validation
+from app.services import persistence, project_settings, spec_materials, validation
 
 log = logging.getLogger(__name__)
 
@@ -217,6 +220,12 @@ def analyze_page(
         lambda: list(fixtures.detect_fixtures(page, tags, legend, views, symbol_library=symbol_library)),
         [],
     )
+    # pipe materials named in labels; fixture schedule vs drawn branch sizes (review flags only)
+    _guard(warnings, "reading the pipe materials", lambda: materials.annotate_pipes(detection.pipes or [], page), 0)
+    checks = _guard(warnings, "checking the fixture schedule", lambda: schedule_check.check_connections(
+        detection.pipes or [], found_fixtures, legend, views, page=page), [])
+    if flag := schedule_check.warning_for(schedule_check.flag_pipes(detection.pipes or [], checks)):
+        warnings.append(flag)
 
     if not scale.pts_per_ft and not scale.nts and not any(getattr(v.scale, "pts_per_ft", None) for v in views):
         warnings.append(NO_SCALE_WARNING)
@@ -561,6 +570,8 @@ def _analyze_pages(
         page = _load_page_data(project_id, document_id, stub.index)
         meta = _detect_meta(page, doc_dir / stub.image, use_llm, warnings)
         metas.append(meta)
+        sheet_text = _guard(warnings, "reading the notes and specifications", lambda: notes.read_sheet_text(
+            page, meta.sheet_number, meta.sheet_type, use_llm=use_llm), None)
         part = _vector_legend_part(page, meta, legend_warnings)
         parts.append(part)
         vector_legend = _guard(legend_warnings, "merging the legends",
@@ -570,6 +581,7 @@ def _analyze_pages(
             sheet = s.get(Sheet, sheet_id)
             if sheet is not None:
                 persistence.apply_meta(sheet, meta)
+                spec_materials.store_sheet_text(sheet, sheet_text)
                 sheet.warnings = persistence.dedupe([*(sheet.warnings or []), *warnings])
     for w in legend_warnings:
         log.warning("Legend: %s", w)
@@ -818,6 +830,8 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         pipeline_settings = PipelineSettings(style_overrides={**settings.style_overrides, **merged}, use_llm=use_llm)
         analysis = _analyze_any_page(page, meta, legend, pipeline_settings, library, _span(progress, 0.1, 0.9),
                                      image_path=storage.document_dir(project_id, document_id) / page.image)
+        sheet_text = _guard(analysis.warnings, "reading the notes and specifications",
+                            lambda: notes.read_sheet_text(page, meta.sheet_number, meta.sheet_type), None)
         del page, library
     finally:
         _release_memory()
@@ -828,6 +842,7 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         if sheet is None:
             return
         persistence.apply_analysis(s, sheet, analysis, keep_reviewed=keep_reviewed)
+        spec_materials.store_sheet_text(sheet, sheet_text)
         sheet.status = "ready"
         # Sessions run with autoflush=False: flush so the COUNTs see the new detections
         # (the message reports the sheet's real totals, kept reviewed items included).

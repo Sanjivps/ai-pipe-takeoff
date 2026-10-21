@@ -14,12 +14,14 @@ from app.api import (
     meta,
     projects,
     sheets,
+    specs,
     takeoff,
     users,
 )
 
 api_router = APIRouter()
-for _module in (meta, auth, users, projects, documents, sheets, items, find_similar, takeoff, exports, history, benchmarks):
+for _module in (meta, auth, users, projects, documents, sheets, items, find_similar, takeoff, exports, history, benchmarks,
+                specs):
     api_router.include_router(_module.router)
 
 __all__ = ["api_router"]

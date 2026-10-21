@@ -66,5 +66,7 @@ def validate(s: ProjectSettings) -> ProjectSettings:
 
 def save(project: Project, s: ProjectSettings) -> ProjectSettings:
     s = validate(s)
+    if s.spec_rule_edits is None:  # not sent (e.g. an older client): keep the stored rule edits
+        s = s.model_copy(update={"spec_rule_edits": load(project).spec_rule_edits})
     project.settings = s.model_dump(mode="json")
     return s
