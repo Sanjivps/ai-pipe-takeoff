@@ -268,8 +268,10 @@ def extract_page(page: eng.Page, index: int) -> PageData:
         width, height, rotation = _page_size(page)
         matrix = page.rotation_matrix
 
+        scan: Optional[eng.PageScan] = None
         try:
-            art = eng.line_art(page, max_drawings=MAX_DRAWINGS_PER_PAGE)
+            scan = eng.scan_page(page, max_drawings=MAX_DRAWINGS_PER_PAGE)  # one walk for everything
+            art = scan.line_art
             if art.n_drawings > MAX_DRAWINGS_PER_PAGE:
                 log.warning("page %d: more than %d drawing items; too complex for automatic detection", index,
                             MAX_DRAWINGS_PER_PAGE)
@@ -290,7 +292,7 @@ def extract_page(page: eng.Page, index: int) -> PageData:
             warnings.append(WARN_NO_LINEWORK)
 
         try:
-            texts = _extract_texts(page, matrix, width, height)
+            texts = _extract_texts(page, matrix, width, height, scan.text_objects if scan else None)
         except Exception:  # noqa: BLE001
             log.warning("page %d: text extraction failed; no text extracted", index, exc_info=True)
             texts = []
@@ -306,7 +308,7 @@ def extract_page(page: eng.Page, index: int) -> PageData:
             warnings.append(WARN_TOO_MUCH_TEXT)
 
         try:
-            coverage = _image_coverage(page, matrix, width, height)
+            coverage = _image_coverage(page, matrix, width, height, scan.images if scan else None)
         except Exception:  # noqa: BLE001
             log.warning("page %d: image inspection failed; assuming no images", index, exc_info=True)
             coverage = 0.0
@@ -391,8 +393,8 @@ def normalize_dashes(dashes: Any) -> str:
     ``"[ 6 3 ] 0"`` -> ``"6 3"``; ``"[] 0"`` / ``None`` -> ``""`` (solid). The phase is
     dropped and every length is printed with at most two decimals (``3.9999998`` -> ``4``,
     ``0.5`` -> ``0.5``). Invalid arrays (negative, non-finite or all-zero lengths) render
-    solid in PDF viewers and therefore normalize to ``""``. Accepts the PyMuPDF string
-    form or a plain sequence of numbers.
+    solid in PDF viewers and therefore normalize to ``""``. Accepts the string form
+    above or a plain sequence of numbers (what the PDF engine reports).
     """
     if dashes is None:
         return ""
@@ -417,7 +419,7 @@ def normalize_dashes(dashes: Any) -> str:
 
 
 def color_to_hex(color: Any) -> Optional[str]:
-    """Convert a PyMuPDF color (gray / RGB / CMYK tuple of 0..1 floats) to ``#rrggbb``.
+    """Convert a color (gray / RGB / CMYK tuple of 0..1 floats) to ``#rrggbb``.
 
     Returns ``None`` for a missing or unrecognized color.
     """
@@ -431,7 +433,7 @@ def color_to_hex(color: Any) -> Optional[str]:
         return None
     if not comps or any(not math.isfinite(c) for c in comps):
         return None
-    # Snap to 1/1000 first: MuPDF's ICC conversion adds ~1e-4 noise (gray 0.5 comes back
+    # Snap to 1/1000 first: ICC color conversion adds ~1e-4 noise (gray 0.5 can come back
     # as (0.49996, 0.50004, 0.49993)), which would otherwise straddle a rounding boundary
     # and split one pen into two style keys.
     comps = [min(1.0, max(0.0, round(c, 3))) for c in comps]
@@ -571,7 +573,7 @@ _ClipStack = list[tuple[int, Optional[BBox]]]  # (nesting level, effective clip 
 def _update_clip_stack(d: dict, stack: _ClipStack) -> bool:
     """Track clip nesting from an extended drawing entry; True if ``d`` is not a path.
 
-    PyMuPDF reports a ``clip`` (or transparency ``group``) entry at nesting level L;
+    A ``clip`` (or transparency ``group``) entry sits at nesting level L;
     the paths it applies to follow at levels > L, and the first entry at a level <= L
     ends it. The effective clip of a path is the intersection of all enclosing clip
     bboxes ("scissors"); groups do not clip but occupy a level.
@@ -612,8 +614,9 @@ def clip_segments(segs: np.ndarray, rects: np.ndarray, eps: float = CLIP_EPS_PT)
     """Clip segments ``(n, 4)`` to per-segment rectangles ``(n, 4)`` (Liang-Barsky).
 
     Visibility is decided against the rectangles grown by ``eps`` (linework drawn exactly
-    on a viewport edge must survive float noise); trimming uses the rectangles grown by
-    only :data:`CLIP_NOISE_PT`.
+    on a viewport edge must survive float noise); trimming uses the exact rectangles, or
+    for linework only noise-close to one (within :data:`CLIP_NOISE_PT`) rectangles grown
+    by that much.
     Unbounded sides may be +-inf. Returns ``(clipped, visible)``: endpoints of untouched
     segments are bit-identical to the input; segments with no part inside their
     rectangle have ``visible == False``.
@@ -636,11 +639,12 @@ def clip_segments(segs: np.ndarray, rects: np.ndarray, eps: float = CLIP_EPS_PT)
         return t0, t1, ok & (t0 <= t1)
 
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        t0, t1, exact_ok = parameters(CLIP_NOISE_PT)
+        t0, t1, exact_ok = parameters(0.0)
+        t0_noise, t1_noise, noise_ok = parameters(min(CLIP_NOISE_PT, eps))
         t0_eps, t1_eps, visible = parameters(eps)
-        # visible only thanks to eps (edge-aligned, float noise): trim with the grown rect
-        t0 = np.where(exact_ok, t0, t0_eps)
-        t1 = np.where(exact_ok, t1, t1_eps)
+        # visible only thanks to the tolerance (edge-aligned, float noise): trim with the grown rect
+        t0 = np.where(exact_ok, t0, np.where(noise_ok, t0_noise, t0_eps))
+        t1 = np.where(exact_ok, t1, np.where(noise_ok, t1_noise, t1_eps))
         out = segs.copy()
         start, end = visible & (t0 > 0), visible & (t1 < 1)
         out[start, 0] = (x1 + t0 * dx)[start]
@@ -658,7 +662,7 @@ def _build_geometry(
 ) -> _Geometry:
     """Convert drawing dicts (unrotated space) to display-space segments and paths.
 
-    ``drawings`` use PyMuPDF's ``get_drawings(extended=True)`` vocabulary (paths with
+    ``drawings`` use the extended drawing-dict vocabulary (paths with
     ``l`` / ``re`` / ``qu`` / ``c`` items, plus ``clip`` / ``group`` entries carrying
     nesting levels); points may be tuples or objects with ``x`` / ``y``. ``matrix``
     is the page's rotation matrix ``(a, b, c, d, e, f)``. The PDF engine itself feeds
@@ -987,7 +991,7 @@ def flatten_beziers(
 
 
 def _quad_points(quad: Any) -> tuple[Any, Any, Any, Any]:
-    """(ul, ur, ll, lr) of a PyMuPDF Quad or a 4-point sequence in Quad order."""
+    """(ul, ur, ll, lr) of a quad object (``ul`` / ``ur`` / ``ll`` / ``lr``) or a 4-point sequence."""
     if hasattr(quad, "ul"):
         return quad.ul, quad.ur, quad.ll, quad.lr
     return quad[0], quad[1], quad[2], quad[3]
@@ -1010,11 +1014,13 @@ def _truncate_from_path(pidx: int, xy: list[float], paths: list[int], orders: li
 # ============================================================================== text
 
 
-def _extract_texts(page: eng.Page, matrix: Sequence[float], width: float, height: float) -> list[TextSpan]:
+def _extract_texts(page: eng.Page, matrix: Sequence[float], width: float, height: float,
+                   text_objects: Optional[dict] = None) -> list[TextSpan]:
     a, b, c, d, e, f = (float(v) for v in matrix)
     out: list[TextSpan] = []
     n_bad = 0
-    for line in eng.text_lines(page):
+    lines = eng.text_lines(page) if text_objects is None else eng.text_lines(page, text_objects)
+    for line in lines:
         for span in line.get("spans", ()):
             try:
                 _append_span_pieces(out, line, span, (a, b, c, d, e, f), width, height)
@@ -1218,13 +1224,15 @@ def _r(v: float) -> float:
 # ============================================================================ images
 
 
-def _image_coverage(page: eng.Page, matrix: Sequence[float], width: float, height: float) -> float:
-    """Fraction of the visible page covered by the union of placed images."""
+def _image_coverage(page: eng.Page, matrix: Sequence[float], width: float, height: float,
+                    images: Optional[Sequence[BBox]] = None) -> float:
+    """Fraction of the visible page covered by the union of placed images (unrotated
+    ``images`` boxes, default: read from the page)."""
     if width <= 0 or height <= 0:
         return 0.0
     a, b, c, d, e, f = (float(v) for v in matrix)
     boxes: list[BBox] = []
-    for bb in eng.image_boxes(page):
+    for bb in eng.image_boxes(page) if images is None else images:
         if not all(math.isfinite(float(v)) for v in bb):
             continue
         x0, y0, x1, y1 = _transform_bbox(bb, a, b, c, d, e, f)

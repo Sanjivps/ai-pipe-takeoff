@@ -4,12 +4,12 @@ COORDINATE CONVENTION — read this before touching geometry
 -----------------------------------------------------------
 Every coordinate in this module is in *display space*: PDF points (1/72 in),
 origin at the top-left of the page AS DISPLAYED (i.e. after /Rotate is applied),
-x to the right, y DOWN. This is the same space as ``page.get_pixmap()`` divided by
-(dpi / 72), and the same space the frontend uses for its SVG overlay
+x to the right, y DOWN. This is the same space as the rendered sheet image divided
+by (dpi / 72), and the same space the frontend uses for its SVG overlay
 (``viewBox="0 0 width height"``).
 
-PyMuPDF returns ``get_drawings()`` and ``get_text()`` geometry in UNROTATED page
-space; the extractor multiplies every point by ``page.rotation_matrix`` (and
+The PDF engine (``pdf_engine``) returns drawing and text geometry in UNROTATED page
+space; the extractor multiplies every point by the page's rotation matrix (and
 re-normalizes rects) so nothing downstream ever has to think about /Rotate.
 
 Text angle: degrees counter-clockwise from +x as seen on screen. 0 = normal
@@ -66,7 +66,7 @@ class VPath:
     closed: bool
     seg_ids: list[int]
     n_curves: int
-    seqno: int  # paint order from PyMuPDF
+    seqno: int  # paint order on the page (one step per paint operation)
 
 
 @dataclass

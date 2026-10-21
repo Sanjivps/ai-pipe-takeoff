@@ -671,10 +671,12 @@ def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageD
         return pdf_extract.load_page(str(doc_dir), page_index)
     except Exception:  # noqa: BLE001
         log.warning("Page cache unusable for %s/%d; re-extracting", document_id, page_index, exc_info=True)
-    import pymupdf
-
-    with pdf_extract.MUPDF_LOCK, pymupdf.open(str(storage.source_pdf_path(project_id, document_id))) as pdf:
-        return pdf_extract.extract_page(pdf[page_index], page_index)
+    with pdf_extract.PDF_LOCK, pdf_extract.open_pdf(str(storage.source_pdf_path(project_id, document_id))) as pdf:
+        page = pdf.load_page(page_index)
+        try:
+            return pdf_extract.extract_page(page, page_index)
+        finally:
+            page.close()
 
 
 def _legend_pages(project_id: str, document_id: str, legend: Optional[Legend]) -> list[PageData]:

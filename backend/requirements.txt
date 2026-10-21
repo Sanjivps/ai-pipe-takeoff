@@ -1,5 +1,11 @@
-# Runtime (pinned). PyMuPDF 2.x is imported as `pymupdf` only.
-pymupdf==2.0
+# Runtime (pinned). Permissively licensed only (the product may ship closed-source):
+# PDF content / rendering via PDFium (BSD-3/Apache-2.0), PDF structure + writing via
+# pikepdf/qpdf (MPL-2.0 / Apache-2.0), Helvetica metrics via reportlab (BSD), font
+# tables via fontTools (MIT).
+pypdfium2==5.14.0
+pikepdf==10.17.0
+reportlab==5.0.1
+fonttools==4.67.0
 fastapi==0.156.4
 uvicorn[standard]==0.54.0
 SQLAlchemy==2.1.5

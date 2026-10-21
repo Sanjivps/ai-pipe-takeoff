@@ -82,23 +82,21 @@ def evaluate(names: list[str], truth_views: bool, verbose: bool, directory: Path
 
 
 def raster_check(paths: list[str]) -> int:
-    import pymupdf
-
-    from app.pipeline.pdf_extract import extract_page
+    from app.pipeline.pdf_extract import PDF_LOCK, extract_page, open_pdf
     from app.pipeline.pipe_network import detect_pipes
 
     for p in paths:
-        doc = pymupdf.open(p)
-        t0 = time.perf_counter()
-        n_pipes = 0
-        warns = set()
-        for i in range(doc.page_count):
-            pd = extract_page(doc[i], i)
-            res = detect_pipes(pd, [], [])
-            n_pipes += len(res.pipes)
-            warns.update(res.warnings)
-        print(f"{p}: {doc.page_count} pages, {n_pipes} pipes, {time.perf_counter() - t0:.2f}s; warnings: {sorted(warns)}")
-        doc.close()
+        with PDF_LOCK, open_pdf(p) as doc:
+            t0 = time.perf_counter()
+            n_pipes = 0
+            warns = set()
+            for i in range(doc.page_count):
+                pd = extract_page(doc.load_page(i), i)
+                res = detect_pipes(pd, [], [])
+                n_pipes += len(res.pipes)
+                warns.update(res.warnings)
+            print(f"{p}: {doc.page_count} pages, {n_pipes} pipes, {time.perf_counter() - t0:.2f}s; "
+                  f"warnings: {sorted(warns)}")
     return 0
 
 

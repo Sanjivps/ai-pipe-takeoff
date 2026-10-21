@@ -878,12 +878,14 @@ def decode_image(data: bytes) -> np.ndarray:
 
 def render_pdf_page(pdf_path: PathLike, page_index: int, dpi: float = 150.0) -> np.ndarray:
     """Render one PDF page (display orientation) to a uint8 gray array."""
-    import pymupdf
+    from app.pipeline import pdf_engine
 
-    with pymupdf.open(str(pdf_path)) as doc:
-        pix = doc[page_index].get_pixmap(dpi=int(dpi), colorspace=pymupdf.csGRAY, alpha=False)
-        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
-        return arr.copy()
+    with pdf_engine.PDF_LOCK, pdf_engine.PdfFile(str(pdf_path)) as doc:
+        page = doc.load_page(page_index)
+        try:
+            return page.render(int(dpi), gray=True)
+        finally:
+            page.close()
 
 
 def _fit(img: np.ndarray, max_px: int) -> np.ndarray:

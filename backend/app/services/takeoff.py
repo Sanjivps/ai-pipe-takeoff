@@ -16,7 +16,7 @@ from app import storage
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff
 from app.services import project_settings
-from app.pipeline.pdf_extract import MUPDF_LOCK
+from app.pipeline.pdf_extract import PDF_LOCK
 from app.services.errors import InvalidInput
 from app.services.serializers import fitting_out, fixture_out, pipe_out, sheets_out
 from app.takeoff import compute, export
@@ -121,7 +121,7 @@ def export_pdf(session: Session, project: Project, include_existing: Optional[bo
                 label=labels.get(sheet.id),
             )
         )
-    with MUPDF_LOCK:  # MuPDF is not thread-safe; analysis jobs may be running
+    with PDF_LOCK:  # PDFium is not thread-safe; analysis jobs may be running
         return export.to_marked_pdf(pages, takeoff, project.name, include_existing=effective_existing)
 
 

@@ -17,7 +17,7 @@ maps it to display space):
 * :func:`image_boxes` -- placements of images (and shadings) for raster detection.
 
 The extraction rules deliberately reproduce what the pipeline was tuned on (MuPDF's
-line-art and structured-text devices, as exposed by PyMuPDF): a path's straight
+line-art and structured-text devices, which the app used before): a path's straight
 pieces become ``l`` items, an axis-aligned closed 3-line subpath becomes a
 rectangle, four explicit lines closing on themselves become a quad (stroked paths
 only), degenerate beziers become lines, a fill immediately followed by an identical
@@ -188,6 +188,9 @@ class PdfFile:
         self._pike: Any = None  # pikepdf.Pdf, False once opening failed
         self._hidden_layers: Optional[frozenset[str]] = None
         self._font_metrics: dict[str, tuple[float, float]] = {}
+        self._type3_metrics: list[Optional[tuple[float, float]]] = []
+        self._type3_names: list[str] = []
+        self._type3_widths: list[dict[str, float]] = []
         self._fonts_scanned: set[tuple[int, int]] = set()
 
     # -------------------------------------------------------------- basics
@@ -248,11 +251,26 @@ class PdfFile:
         return self._hidden_layers
 
     def font_metrics(self, page_index: int, name: str) -> Optional[tuple[float, float]]:
-        """(ascender, descender) the pipeline uses for font ``name`` on that page."""
+        """(ascender, descender) the pipeline uses for font ``name`` on that page.
+
+        ``name`` "" stands for a Type3 font (PDFium does not name them): answered only
+        when the document has exactly one, with a usable /FontBBox.
+        """
         key = _strip_subset(name)
         if key not in self._font_metrics:
             self._scan_fonts(page_index)
+        if not key:
+            return self._type3_metrics[0] if len(self._type3_metrics) == 1 else None
         return self._font_metrics.get(key)
+
+    def type3_widths(self) -> dict[str, float]:
+        """Character -> advance (text space per unit font size) of the document's Type3
+        font if there is exactly one (PDFium reports no widths for them)."""
+        return self._type3_widths[0] if len(self._type3_widths) == 1 else {}
+
+    def type3_name(self) -> str:
+        """Name of the document's Type3 font if there is exactly one (else "")."""
+        return self._type3_names[0] if len(self._type3_names) == 1 else ""
 
     def _scan_fonts(self, page_index: int) -> None:
         pike = self.pike
@@ -299,11 +317,13 @@ class PdfFile:
         try:
             subtype = font.get("/Subtype")
             if subtype == pikepdf.Name.Type3:
-                name = str(font.get("/Name", "") or "")[1:] if font.get("/Name") is not None else ""
-                metrics = _type3_metrics(font)
-                if name and name not in self._font_metrics:
-                    self._font_metrics[name] = metrics
-                self._font_metrics.setdefault("\0type3", metrics)
+                self._type3_metrics.append(_type3_metrics(font))
+                name = font.get("/Name")
+                if isinstance(name, pikepdf.Name):
+                    self._type3_names.append(str(name)[1:])
+                else:
+                    self._type3_names.append(f"Type3 ({font.objgen[0]} 0 R)" if font.is_indirect else "Type3")
+                self._type3_widths.append(_type3_widths(font))
                 return
             base = font.get("/BaseFont")
             name = _strip_subset(str(base)[1:]) if base is not None else ""
@@ -383,14 +403,43 @@ def _truetype_ascent_descent(stream: Any) -> Optional[tuple[float, float]]:
         return None
 
 
-def _type3_metrics(font: Any) -> tuple[float, float]:
+def _type3_metrics(font: Any) -> Optional[tuple[float, float]]:
+    """Ascender/descender of a Type3 font from /FontBBox (x /FontMatrix); None if the box
+    is empty (then the glyph boxes decide, which PDFium's own ascent reflects)."""
     try:
         fm = [float(v) for v in font.get("/FontMatrix")]
         bb = [float(v) for v in font.get("/FontBBox")]
         r = transform_rect(bb, fm)
-        return r[3], r[1]
     except Exception:  # noqa: BLE001
-        return DEFAULT_ASCENT, DEFAULT_DESCENT
+        return None
+    if not r[3] > r[1]:
+        return None
+    return r[3], r[1]
+
+
+def _type3_widths(font: Any) -> dict[str, float]:
+    """Character -> advance of a Type3 font, via /Encoding /Differences glyph names."""
+    try:
+        from fontTools import agl
+
+        fm = [float(v) for v in font.get("/FontMatrix")]
+        first = int(font.get("/FirstChar", 0))
+        widths = [float(v) for v in font.get("/Widths", ())]
+        enc = font.get("/Encoding")
+        diffs = enc.get("/Differences") if isinstance(enc, pikepdf.Dictionary) else None
+        out: dict[str, float] = {}
+        code = 0
+        for item in diffs or ():
+            if isinstance(item, pikepdf.Name):
+                ch = agl.toUnicode(str(item)[1:])
+                if len(ch) == 1 and 0 <= code - first < len(widths):
+                    out.setdefault(ch, widths[code - first] * fm[0])
+                code += 1
+            else:
+                code = int(item)
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _hidden_layer_names(pike: Optional[pikepdf.Pdf]) -> frozenset[str]:
@@ -447,6 +496,11 @@ class Page:
             x0, y0, x1, y1 = 0.0, 0.0, *FALLBACK_SIZE
         #: visible page box (CropBox clipped to MediaBox) in PDF space
         self.box: Rect = (x0, y0, x1, y1)
+        media = self._media_box()
+        #: a CropBox smaller than the MediaBox clips all content (unrotated space), as in MuPDF
+        self.crop_clip: Optional[Rect] = None
+        if media is not None and (x0 > media[0] or y0 > media[1] or x1 < media[2] or y1 < media[3]):
+            self.crop_clip = (0.0, 0.0, x1 - x0, y1 - y0)
         self.rotation = int(pdfium_c.FPDFPage_GetRotation(handle)) % 4 * 90
         self.unrotated_width = x1 - x0
         self.unrotated_height = y1 - y0
@@ -456,6 +510,21 @@ class Page:
             self.width, self.height = self.unrotated_height, self.unrotated_width
         else:
             self.width, self.height = self.unrotated_width, self.unrotated_height
+
+    def _media_box(self) -> Optional[Rect]:
+        l, b, r, t = (ctypes.c_float() for _ in range(4))
+        if pdfium_c.FPDFPage_GetMediaBox(self.raw.raw, ctypes.byref(l), ctypes.byref(b), ctypes.byref(r),
+                                         ctypes.byref(t)):
+            vals = (float(l.value), float(b.value), float(r.value), float(t.value))
+        else:  # inherited from the page tree: PDFium only reads the page itself
+            pike = self.file.pike
+            try:
+                vals = tuple(float(v) for v in pike.pages[self.index].mediabox) if pike is not None else None
+            except Exception:  # noqa: BLE001
+                vals = None
+        if vals is None or not all(math.isfinite(v) for v in vals):
+            return None
+        return (min(vals[0], vals[2]), min(vals[1], vals[3]), max(vals[0], vals[2]), max(vals[1], vals[3]))
 
     @property
     def display_matrix(self) -> Matrix:
@@ -670,7 +739,7 @@ class _ObjInfo:
 
 @dataclass
 class PathAttrs:
-    """Paint attributes of one path (PyMuPDF drawing-dict vocabulary)."""
+    """Paint attributes of one path (the drawing-dict vocabulary ``pdf_extract`` uses)."""
 
     type: str  # "s", "f" or "fs"
     width: Optional[float]
@@ -721,7 +790,7 @@ class _Walk:
         self.hidden = page.file.hidden_layers()
         self.marks = _MarkReader()
         self.clips = _ClipCache()
-        self.layer = ""  # last layer begun; "" once any layer ended (as PyMuPDF reported it)
+        self.layer = ""  # last layer begun; "" once any layer ended (as MuPDF reported it)
         self._open_marks: tuple[tuple[int, str], ...] = ()
 
     def layer_for(self, obj: Any) -> Optional[str]:
@@ -781,8 +850,10 @@ def walk_objects(page: Page) -> Iterator[tuple[Any, _ObjInfo]]:
     are not yielded, but their clip applies to their content.
     """
     walk = _Walk(page)
-    # (depth, clipped, rect, identity) of the enclosing forms
+    # (depth, clipped, rect, identity) of the enclosing forms; the page's crop clip encloses all
     form_clips: list[tuple[int, bool, Optional[Rect], Optional[tuple]]] = []
+    if page.crop_clip is not None:
+        form_clips.append((-1, True, page.crop_clip, ("crop",)))
     for obj, kind, matrix, parent, depth in walk.objects():
         while form_clips and form_clips[-1][0] >= depth:
             form_clips.pop()
@@ -810,11 +881,26 @@ def _rgba(get: Any, obj: Any, c4: Sequence[Any], refs: Sequence[Any]) -> Optiona
     return (c4[0].value / 255.0, c4[1].value / 255.0, c4[2].value / 255.0), c4[3].value / 255.0
 
 
-def line_art(page: Page, max_drawings: Optional[int] = None) -> LineArt:
-    """All visible paths of ``page`` (see :class:`LineArt`).
+@dataclass
+class PageScan:
+    """What one walk over a page's objects yields (see :func:`scan_page`)."""
 
-    ``max_drawings``: give up (returning no geometry, ``n_drawings > max_drawings``)
-    once a page has more drawing entries than this, so absurd pages cost little.
+    line_art: LineArt
+    text_objects: dict[int, tuple[int, "_ObjInfo"]]  # object address -> (paint index, info)
+    images: list[Rect]  # unrotated-space boxes of images / shadings (see :func:`image_boxes`)
+
+
+def line_art(page: Page, max_drawings: Optional[int] = None) -> LineArt:
+    """All visible paths of ``page`` (see :class:`LineArt` and :func:`scan_page`)."""
+    return scan_page(page, max_drawings).line_art
+
+
+def scan_page(page: Page, max_drawings: Optional[int] = None) -> PageScan:
+    """Walk the page's objects once: line art, text objects and image placements.
+
+    ``max_drawings``: once the page has more drawing entries than this, its line art is
+    given up (no geometry, ``n_drawings > max_drawings``) so absurd pages cost little;
+    text objects and images are still collected.
     """
     c4 = [ctypes.c_uint() for _ in range(4)]
     refs = [ctypes.byref(v) for v in c4]
@@ -826,13 +912,28 @@ def line_art(page: Page, max_drawings: Optional[int] = None) -> LineArt:
     count_segments, get_segment = pdfium_c.FPDFPath_CountSegments, pdfium_c.FPDFPath_GetPathSegment
     get_dash_count = pdfium_c.FPDFPageObj_GetDashCount
 
-    builder = _PathBuilder()
+    builder: Optional[_PathBuilder] = _PathBuilder()
+    texts: dict[int, tuple[int, _ObjInfo]] = {}
+    images: list[Rect] = []
     seqno = 0  # one per paint call, like MuPDF's device (fill + stroke = 2)
     n_drawings = 0
     last_clip: Any = None
     for obj, info in walk_objects(page):
-        if info.kind != _PATH:
+        kind = info.kind
+        if kind != _PATH:
             seqno += 1  # text / image / shading paint calls
+            if kind == _TEXT:
+                texts[_addr(obj)] = (len(texts), info)
+            else:
+                try:
+                    box = _image_box(page, obj, info, c4, refs)
+                except Exception:  # noqa: BLE001
+                    log.debug("unreadable image object", exc_info=True)
+                    box = None
+                if box is not None:
+                    images.append(box)
+            continue
+        if builder is None:
             continue
         try:
             if not get_draw_mode(obj, b_fill, b_stroke):
@@ -847,10 +948,11 @@ def line_art(page: Page, max_drawings: Optional[int] = None) -> LineArt:
                 continue  # draws nothing (MuPDF listed nothing for it either)
             n_drawings += 1 + (filled and stroked)
             if info.clip_id is not None and info.clip_id != last_clip:
-                n_drawings += 1  # a new clip state: PyMuPDF listed a clip entry here
+                n_drawings += 1  # a new clip state: MuPDF listed a clip entry here
                 last_clip = info.clip_id
             if max_drawings is not None and n_drawings > max_drawings:
-                return LineArt(*_empty_arrays(), paths=[], n_drawings=n_drawings)
+                builder = None  # too complex: keep walking for text and images only
+                continue
             a, b, c, d, _, _ = info.matrix
             factor = math.sqrt(abs(a * d - b * c))
             fill = fill_alpha = color = stroke_alpha = None
@@ -874,9 +976,9 @@ def line_art(page: Page, max_drawings: Optional[int] = None) -> LineArt:
         except Exception:  # noqa: BLE001 - one unreadable path must not cost the page
             builder.n_bad += 1
             log.debug("unreadable path object", exc_info=True)
-    art = builder.finish()
+    art = builder.finish() if builder is not None else LineArt(*_empty_arrays(), paths=[])
     art.n_drawings = n_drawings
-    return art
+    return PageScan(art, texts, images)
 
 
 def _empty_arrays() -> tuple[np.ndarray, ...]:
@@ -1141,6 +1243,7 @@ class _FontInfo:
     ascender: float
     descender: float
     handle: Any
+    widths: dict[str, float] = field(default_factory=dict)  # fallback advances (Type3)
 
 
 class _FontTable:
@@ -1158,20 +1261,20 @@ class _FontTable:
         n = pdfium_c.FPDFFont_GetBaseFontName(font, self._buf, ctypes.sizeof(self._buf)) if font else 0
         name = self._buf.raw[: max(0, min(n, ctypes.sizeof(self._buf)) - 1)].decode("latin-1") if n else ""
         name = _strip_subset(name)
-        metrics = self.page.file.font_metrics(self.page.index, name) if name else None
+        metrics = self.page.file.font_metrics(self.page.index, name)
         if metrics is None:
             metrics = self._pdfium_metrics(font, name)
-        info = self.by_addr[key] = _FontInfo(name, metrics[0], metrics[1], font)
+        widths: dict[str, float] = {}
+        if not name:
+            name = self.page.file.type3_name()
+            widths = self.page.file.type3_widths()
+        info = self.by_addr[key] = _FontInfo(name, metrics[0], metrics[1], font, widths)
         return info
 
     def _pdfium_metrics(self, font: Any, name: str) -> tuple[float, float]:
         clean = _BASE14_ALIASES.get(name.replace(" ", ""))
         if clean is not None and not (font and pdfium_c.FPDFFont_GetIsEmbedded(font)):
             return BASE14_METRICS[clean]
-        if not name:
-            t3 = self.page.file.font_metrics(self.page.index, "\0type3")
-            if t3 is not None:
-                return t3
         asc, dsc = ctypes.c_float(), ctypes.c_float()
         if font and pdfium_c.FPDFFont_GetAscent(font, 1.0, ctypes.byref(asc)) and \
                 pdfium_c.FPDFFont_GetDescent(font, 1.0, ctypes.byref(dsc)):
@@ -1204,17 +1307,19 @@ class _Char:
     style: tuple  # span-splitting attributes (flags, color)
 
 
-def text_lines(page: Page) -> list[dict]:
+def text_lines(page: Page, text_objects: Optional[dict[int, tuple[int, _ObjInfo]]] = None) -> list[dict]:
     """Characters of ``page`` as rawdict-like lines (unrotated space).
 
     ``[{"dir": (ux, uy), "spans": [{"size", "font", "chars": [{"c", "bbox", "origin"}]}]}]``
-    in content order. Text on hidden layers or entirely outside its clip / the page
+    in content order. ``text_objects`` (from :func:`scan_page`) saves a walk. Text on hidden layers or entirely outside its clip / the page
     is dropped; MuPDF's line, span and synthetic-space rules apply (module docstring).
     """
-    infos: dict[int, tuple[int, _ObjInfo]] = {}
-    for obj, info in walk_objects(page):
-        if info.kind == _TEXT:
-            infos[_addr(obj)] = (len(infos), info)
+    infos = text_objects
+    if infos is None:  # walk the page for them (scan_page already did)
+        infos = {}
+        for obj, info in walk_objects(page):
+            if info.kind == _TEXT:
+                infos[_addr(obj)] = (len(infos), info)
     if not infos:
         return []
     handle = page.raw.raw
@@ -1365,6 +1470,8 @@ def _build_lines(page: Page, tp: Any, infos: dict[int, tuple[int, _ObjInfo]]) ->
         adv = 0.0
         if font.handle and pdfium_c.FPDFFont_GetGlyphWidth(font.handle, u, 1.0, bgw):
             adv = float(gw.value)
+        if adv == 0 and font.widths:
+            adv = font.widths.get(ch, 0.0)
         if not (math.isfinite(adv) and math.isfinite(p[0]) and math.isfinite(p[1])):
             continue
         if mode in (1, 5):
@@ -1376,7 +1483,8 @@ def _build_lines(page: Page, tp: Any, infos: dict[int, tuple[int, _ObjInfo]]) ->
             got = pdfium_c.FPDFText_GetFillColor(tp, i, *refs)
             flags = 1
         color = (c4[0].value, c4[1].value, c4[2].value, c4[3].value) if got else 0
-        recs.append(_CharRec(key, ch, p, trm, adv, font, (flags, color)))
+        recs.append(_CharRec(key, ch, p, trm, adv, font, (flags, color), adv > 0 or ch in font.widths))
+    _fill_missing_advances(recs)
     for r in _restore_space_runs(recs):
         info = infos[r.key][1]
         # drop glyphs entirely outside their clip or the page (MuPDF TEXT_CLIP)
@@ -1401,6 +1509,44 @@ class _CharRec:
     adv: float  # advance in text space (per unit font size)
     font: _FontInfo
     style: tuple
+    adv_known: bool = True  # False: PDFium reported no width for the glyph
+
+
+def _fill_missing_advances(recs: list[_CharRec]) -> None:
+    """Glyph widths PDFium cannot report (e.g. Type3 fonts it cannot map back to codes):
+    use the distance to the next glyph of the same text object, else the width seen
+    for the same character in the same font, else the object's typical width. A blank
+    gets the smallest such distance seen after a blank in its font (one space: PDFium
+    may have dropped the rest of a run, see :func:`_restore_space_runs`)."""
+    if all(r.adv_known for r in recs):
+        return
+    known: dict[tuple[int, str], float] = {}
+    space: dict[int, float] = {}
+    missing = []
+    for i, r in enumerate(recs):
+        font = _addr(r.font.handle)
+        if r.adv_known:
+            known.setdefault((font, r.ch), r.adv)
+            continue
+        nxt = recs[i + 1] if i + 1 < len(recs) else None
+        norm = math.hypot(r.trm[0], r.trm[1])
+        if nxt is not None and nxt.key == r.key and norm > 0:
+            d = ((nxt.p[0] - r.p[0]) * r.trm[0] + (nxt.p[1] - r.p[1]) * r.trm[1]) / norm / norm
+            if d > 0:
+                if r.ch == " ":
+                    space[font] = min(space.get(font, d), d)
+                else:
+                    r.adv = d
+                    known.setdefault((font, r.ch), d)
+                    continue
+        missing.append(r)
+    for r in missing:
+        font = _addr(r.font.handle)
+        adv = space.get(font) if r.ch == " " else known.get((font, r.ch))
+        if adv is None and r.ch != " ":
+            same = sorted(o.adv for o in recs if o.key == r.key and o.adv > 0 and o.ch != " ")
+            adv = same[len(same) // 2] if same else 0.0
+        r.adv = adv or 0.0
 
 
 def _restore_space_runs(recs: list[_CharRec]) -> list[_CharRec]:
@@ -1437,7 +1583,7 @@ def _restore_space_runs(recs: list[_CharRec]) -> list[_CharRec]:
             continue
         for j in range(1, k):
             out.append(_CharRec(r.key, " ", (r.p[0] + ux * step * j, r.p[1] + uy * step * j), r.trm, r.adv,
-                                r.font, r.style))
+                                r.font, r.style, r.adv_known))
     return out
 
 
@@ -1475,26 +1621,26 @@ def _text_object_attrs(obj: Any, fonts: _FontTable, fsize: ctypes.c_float) -> Op
 def image_boxes(page: Page) -> list[Rect]:
     """Unrotated-space bounding boxes of placed images (and shadings, clipped to their
     clip box like MuPDF's image blocks); translucent (< 50 % alpha) images are skipped."""
-    out: list[Rect] = []
-    c4 = [ctypes.c_uint() for _ in range(4)]
-    refs = [ctypes.byref(v) for v in c4]
-    for obj, info in walk_objects(page):
-        if info.kind == _IMAGE:
-            if pdfium_c.FPDFPageObj_GetFillColor(obj, *refs) and c4[3].value < 128:
-                continue
-            out.append(transform_rect((0.0, 0.0, 1.0, 1.0), info.matrix))
-        elif info.kind == _SHADING:
-            l, b, r, t = ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
-            if not pdfium_c.FPDFPageObj_GetBounds(obj, ctypes.byref(l), ctypes.byref(b), ctypes.byref(r),
-                                                  ctypes.byref(t)):
-                continue
-            box = transform_rect((l.value, b.value, r.value, t.value), page.page_matrix)
-            box = _intersect(box, (0.0, 0.0, page.unrotated_width, page.unrotated_height))
-            if info.clipped:
-                box = _intersect(box, info.scissor) if info.scissor is not None else None
-            if box is not None and box[2] > box[0] and box[3] > box[1]:
-                out.append((math.floor(box[0]), math.floor(box[1]), math.ceil(box[2]), math.ceil(box[3])))
-    return out
+    return scan_page(page, max_drawings=0).images
+
+
+def _image_box(page: Page, obj: Any, info: _ObjInfo, c4: Sequence[Any], refs: Sequence[Any]) -> Optional[Rect]:
+    if info.kind == _IMAGE:
+        if pdfium_c.FPDFPageObj_GetFillColor(obj, *refs) and c4[3].value < 128:
+            return None
+        return transform_rect((0.0, 0.0, 1.0, 1.0), info.matrix)
+    if info.kind != _SHADING:
+        return None
+    l, b, r, t = ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
+    if not pdfium_c.FPDFPageObj_GetBounds(obj, ctypes.byref(l), ctypes.byref(b), ctypes.byref(r), ctypes.byref(t)):
+        return None
+    box: Optional[Rect] = transform_rect((l.value, b.value, r.value, t.value), page.page_matrix)
+    box = _intersect(box, (0.0, 0.0, page.unrotated_width, page.unrotated_height))
+    if info.clipped:
+        box = _intersect(box, info.scissor) if info.scissor is not None else None
+    if box is None or not (box[2] > box[0] and box[3] > box[1]):
+        return None
+    return (math.floor(box[0]), math.floor(box[1]), math.ceil(box[2]), math.ceil(box[3]))
 
 
 # ======================================================================== annotations

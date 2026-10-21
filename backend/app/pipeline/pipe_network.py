@@ -81,7 +81,7 @@ ELBOW_TOL_DEG = 12.0  # 90 +/- 12 -> elbow_90, 45 +/- 12 -> elbow_45 (generator 
 STRAIGHT_DEG = 168.0  # arms at least this far apart are a straight-through pair at a tee
 COLLINEAR_DEFLECTION_DEG = 6.0  # a degree-2 joint deflecting less than this is straight
 PARALLEL_SIN = math.sin(math.radians(12.0))
-TEXT_BOX_ASCENT = 1.075  # PyMuPDF span box above the baseline / font size
+TEXT_BOX_ASCENT = 1.075  # span box above the baseline / font size (Helvetica, see pdf_engine)
 TEXT_BOX_DESCENT = 0.299
 
 # Systems that can physically connect (a branch of one tees into a main of the other).

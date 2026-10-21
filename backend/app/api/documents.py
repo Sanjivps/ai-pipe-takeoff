@@ -7,7 +7,6 @@ import os
 import shutil
 from pathlib import Path
 
-import pymupdf
 from fastapi import APIRouter, File, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -17,7 +16,8 @@ from app.api.deps import DB, get_or_404
 from app.config import get_settings
 from app.models import Document, Job, Project, new_id
 from app.pipeline import orchestrator
-from app.pipeline.pdf_extract import MUPDF_LOCK
+from app.pipeline import pdf_engine
+from app.pipeline.pdf_extract import PDF_LOCK
 from app.schemas import DocumentOut, JobOut, UploadResult
 from app.services.errors import Conflict, InvalidInput, NotFound, ServiceError
 from app.services.serializers import document_out, job_out
@@ -81,14 +81,14 @@ def _inspect_pdf(path: Path, max_pages: int) -> int:
     Returns the page count. Only the page tree is read (no page content), so this stays
     cheap even for a file at the upload size limit.
     """
-    with MUPDF_LOCK:  # MuPDF is not thread-safe; analysis jobs use it concurrently
+    with PDF_LOCK:  # PDFium is not thread-safe; analysis jobs use it concurrently
         try:
-            doc = pymupdf.open(str(path))
+            doc = pdf_engine.PdfFile(path)
+        except pdf_engine.PdfPasswordError as exc:
+            raise InvalidInput("Password-protected PDFs are not supported — remove the password and re-upload") from exc
         except Exception as exc:
             raise InvalidInput("The PDF could not be read (it may be damaged)") from exc
         try:
-            if doc.needs_pass:
-                raise InvalidInput("Password-protected PDFs are not supported — remove the password and re-upload")
             pages = int(doc.page_count)
             if pages < 1:
                 raise InvalidInput("The PDF has no pages")
