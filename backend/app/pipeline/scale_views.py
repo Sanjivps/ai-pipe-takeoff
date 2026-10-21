@@ -1050,9 +1050,12 @@ class _ViewDetector:
         sheet_rule = ((np.abs(y2 - y1) <= 0.5) & (seg_len >= 0.9 * daw)) | ((np.abs(x2 - x1) <= 0.5) & (seg_len >= 0.9 * dah))
         keep &= ~sheet_rule
         for a in anchors:
-            box = _expand(a.ann, 2.0)
+            # The annotation itself, plus a band to its right where north arrows and
+            # long title underlines sit.
+            box = (a.ann[0] - 2.0, a.ann[1] - 2.0, a.ann[2] + 6.0 * a.size, a.ann[3] + 2.0)
             keep &= ~(_inside(box, x1, y1) & _inside(box, x2, y2))
-        pts = _sample_points(self.xy[keep], cell)
+        kept_idx = np.flatnonzero(keep)
+        pts, pt_seg = _sample_points(self.xy[kept_idx], cell)
         if len(pts) == 0:
             return fallback
 
@@ -1082,6 +1085,7 @@ class _ViewDetector:
         significant = (counts >= 20) | (((bx1 - bx0) * (by1 - by0)) >= (3 * dil) ** 2)
         significant[0] = False
         sig_lab = np.where(significant[lab], lab, 0)
+        text_box = self._text_boxes(lab, nlab, plab, pt_seg, blob_box, cell)
 
         # Pass 1: each title claims the blobs it sees directly above it.
         max_gap = 0.4 * dah
@@ -1117,6 +1121,8 @@ class _ViewDetector:
             A = blob_box[asg]
             changed = False
             for b in un:
+                if text_box[b]:
+                    continue  # notes / contractor boxes never join a view by proximity
                 gaps = _box_gaps(blob_box[b], A)
                 k = int(np.argmin(gaps))
                 if gaps[k] <= attach:
@@ -1136,6 +1142,39 @@ class _ViewDetector:
                 boxes.append(fallback[ai])
         boxes = _resolve_overlaps(boxes, pts, point_owner)
         return [_clip(_expand(b, cell), da) for b in boxes]
+
+    def _text_boxes(self, lab: np.ndarray, nlab: int, plab: np.ndarray, pt_seg: np.ndarray,
+                    blob_box: np.ndarray, cell: float) -> np.ndarray:
+        """Blobs that are boxes around text (general notes, contractor notes, keyed
+        note lists): text covers >= 30 % of the box, or >= 15 % with only a handful
+        of strokes. Risers and plans carry labels too, but sparsely."""
+        n_segs = np.zeros(nlab + 1, dtype=np.int64)
+        if len(pt_seg):
+            m = int(pt_seg.max()) + 1
+            pairs = np.unique(plab.astype(np.int64) * m + pt_seg)  # distinct (blob, segment)
+            n_segs = np.bincount(pairs // m, minlength=nlab + 1)
+        w = np.maximum(blob_box[:, 2] - blob_box[:, 0], cell)
+        h = np.maximum(blob_box[:, 3] - blob_box[:, 1], cell)
+        frac = _blob_text_fraction(self.lines, lab, nlab, cell, w * h)
+        out = (frac >= 0.3) | ((n_segs <= 12) & (frac >= 0.15))
+        out[0] = False
+        return out
+
+
+def _blob_text_fraction(lines: Sequence[TextLine], lab: np.ndarray, nlab: int, cell: float,
+                        blob_area: np.ndarray) -> np.ndarray:
+    """Fraction of each blob's bbox area covered by text lines centred in it."""
+    acc = np.zeros(nlab + 1)
+    if lines:
+        gh, gw = lab.shape
+        cx = np.array([L.cx for L in lines])
+        cy = np.array([L.cy for L in lines])
+        area = np.array([L.width * L.height for L in lines])
+        gx = np.clip((cx / cell).astype(np.int64), 0, gw - 1)
+        gy = np.clip((cy / cell).astype(np.int64), 0, gh - 1)
+        np.add.at(acc, lab[gy, gx], area)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(blob_area > 0, acc / blob_area, 0.0)
 
 
 def _view_order(boxes: Sequence[BBox], page_h: float) -> list[int]:
@@ -1197,10 +1236,11 @@ def _seen(lab: np.ndarray, ann: BBox, cell: float, max_gap: float, up: bool) -> 
     return out
 
 
-def _sample_points(xy: np.ndarray, step: float, max_points: int = 3_000_000) -> np.ndarray:
-    """Points every ``step`` pt along each segment (endpoints included)."""
+def _sample_points(xy: np.ndarray, step: float, max_points: int = 3_000_000) -> tuple[np.ndarray, np.ndarray]:
+    """Points every ``step`` pt along each segment (endpoints included), and the
+    index (into ``xy``) of the segment each point came from."""
     if len(xy) == 0:
-        return np.zeros((0, 2))
+        return np.zeros((0, 2)), np.zeros(0, dtype=np.int64)
     x1, y1, x2, y2 = xy.T
     ln = np.hypot(x2 - x1, y2 - y1)
     total = float((np.ceil(ln / step) + 1).sum())
@@ -1211,7 +1251,7 @@ def _sample_points(xy: np.ndarray, step: float, max_points: int = 3_000_000) -> 
     start = np.repeat(np.cumsum(k) - k, k)
     j = np.arange(int(k.sum())) - start
     t = j / np.maximum(np.repeat(k - 1, k), 1)
-    return np.column_stack([x1[seg] + t * (x2 - x1)[seg], y1[seg] + t * (y2 - y1)[seg]])
+    return np.column_stack([x1[seg] + t * (x2 - x1)[seg], y1[seg] + t * (y2 - y1)[seg]]), seg
 
 
 def _resolve_overlaps(boxes: list[BBox], pts: np.ndarray, owner: np.ndarray) -> list[BBox]:

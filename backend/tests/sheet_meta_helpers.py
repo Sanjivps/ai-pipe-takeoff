@@ -131,8 +131,10 @@ class PageBuilder:
         return (x0, y0, x1, by)
 
     def view_title(self, x: float, y: float, number: Optional[str], title: str, scale: Optional[str],
-                   size: float = 12.0, scale_size: float = 8.0) -> None:
-        """Bubble + title (top-left at x, y) + underline + scale note below."""
+                   size: float = 12.0, scale_size: float = 8.0, north: bool = False,
+                   underline_extra: float = 0.0) -> None:
+        """Bubble + title (top-left at x, y) + underline + scale note below; optionally a
+        north arrow right of the title (placed like the synthetic generator does)."""
         tx = x
         if number is not None:
             r = size * 1.1
@@ -140,9 +142,15 @@ class PageBuilder:
             self.text(number, x + r, y + size / 2, size=size, center=True)
             tx = x + 2 * r + size * 0.6
         self.text(title, tx, y, size=size)
-        self.line(tx, y + size + 2, tx + text_width(title, size), y + size + 2, width=1.0)
+        w = text_width(title, size)
+        self.line(tx, y + size + 2, tx + w + underline_extra, y + size + 2, width=1.0)
         if scale:
             self.text(scale, tx, y + size + 5, size=scale_size)
+        if north:
+            cx, cy = tx + w + 60.0, y + size / 2
+            self.circle(cx, cy, 9.0)
+            self.polyline([(cx, cy - 12), (cx + 4.5, cy + 5.4), (cx, cy + 2.2), (cx - 4.5, cy + 5.4), (cx, cy - 12)])
+            self.text("N", cx + 12, cy - 7, size=7)
 
     def dimension(self, x0: float, y0: float, x1: float, y1: float, label: str, size: float = 6.0,
                   style: str = "tick", ext: float = 12.0, break_line: bool = False) -> None:

@@ -467,6 +467,28 @@ def test_riser_in_notch_of_l_shaped_plan_is_listed_first():
     assert first.kind == "riser"
 
 
+def test_north_arrow_and_note_boxes_do_not_inflate_views():
+    page_b = PageBuilder()
+    da = page_b.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    k = len(page_b.segments)
+    plan_linework(page_b, 100, 100, 1300, 1150)
+    plan_box = _drawn_extent(page_b, k)
+    page_b.view_title(100, 1190, "1", "PLUMBING PLAN", QUARTER, north=True, underline_extra=36.0)
+    k = len(page_b.segments)
+    riser_linework(page_b, 1600, 300, 2000, 900)
+    riser_box = _drawn_extent(page_b, k)
+    page_b.view_title(1600, 940, "2", "WATER RISER DIAGRAM", "SCALE: NONE")
+    # boxed contractor note in the drawing area's bottom-right corner, near the riser
+    bx0, by0, bx1, by1 = da[2] - 330, da[3] - 76, da[2] - 14, da[3] - 12
+    page_b.rect(bx0, by0, bx1, by1)
+    page_b.text("NOTE TO CONTRACTORS", bx0 + 6, by0 + 6, size=9)
+    for i in range(4):
+        page_b.text("ALL SUBCONTRACTORS SHALL RECEIVE A COMPLETE SET OF DOCUMENTS", bx0 + 6, by0 + 20 + 9 * i, size=5)
+    views = {v.number: v for v in detect_views(page_b.build())}
+    assert _iou(views["1"].bbox, plan_box) > 0.95
+    assert _iou(views["2"].bbox, riser_box) > 0.85
+
+
 def test_overlapping_boxes_are_cut_back():
     """A plan whose stray linework reaches under a neighbouring view gets trimmed."""
     pb = PageBuilder()
