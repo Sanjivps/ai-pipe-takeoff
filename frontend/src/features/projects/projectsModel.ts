@@ -83,8 +83,13 @@ const count = (n: number | undefined): number =>
 export function reviewProgress(stats: ProjectStats): ReviewProgress {
   const analyzed = count(stats.sheets_analyzed);
   const total = count(stats.sheets);
-  const base = count(stats.sheets_included);
-  const reviewed = Math.min(base, count(stats.sheets_included_reviewed));
+  // A server without the included-sheet counts (older build): fall back to analyzed sheets.
+  const legacy = (stats.sheets_included as number | undefined) === undefined;
+  const base = legacy ? (analyzed > 0 ? analyzed : total) : count(stats.sheets_included);
+  const reviewed = Math.min(
+    base,
+    count(legacy ? stats.sheets_reviewed : stats.sheets_included_reviewed),
+  );
   return {
     analyzed,
     reviewed,

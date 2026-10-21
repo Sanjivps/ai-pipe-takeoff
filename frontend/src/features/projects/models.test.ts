@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ScaleOut, SheetOut } from '@/api/types';
+import type { ProjectStats, ScaleOut, SheetOut } from '@/api/types';
 import { makeProject, makeSheet } from '@/test/fixtures';
 
 import {
@@ -276,5 +276,17 @@ describe('projects list', () => {
     expect(
       reviewProgress({ ...stats, sheets_included: 4, sheets_included_reviewed: 4 }).complete,
     ).toBe(true);
+  });
+
+  it('falls back to analyzed sheets when the server sends no included counts', () => {
+    const { sheets_included: _a, sheets_included_reviewed: _b, ...old } = makeProject().stats;
+    const p = reviewProgress({
+      ...old,
+      sheets: 18,
+      sheets_analyzed: 5,
+      sheets_reviewed: 11,
+    } as ProjectStats);
+    // Capped at the base: never "11 of 5".
+    expect(p).toMatchObject({ reviewed: 5, base: 5 });
   });
 });
