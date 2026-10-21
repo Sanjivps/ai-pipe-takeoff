@@ -95,11 +95,18 @@ is given with every number because it moved between 30 and 330 during the day.
 | After (`PageReader`) | 4 | 1634 s | 48-136 |
 | 8-sheet subset, back to back, before / after | 1 / 4 | 420 s / 184 s | 28-44 |
 | same, second pair | 1 / 4 | 237 s / 164 s | 44-50 |
+| full set, back to back on a quiet machine, before / after | 1 / 4 | 468 s / 391 s | 10 |
+| full set, quiet machine, 2 workers | 2 | 478 s | 15 |
 
 The recognized text is identical: 10,591 spans on 18 sheets, the same text, boxes, sizes and
 angles before and after (one scale note now reads `3/16" = 1'-0"` where `°` stood for the
-inch mark, from a cleanup rule added for scans). On a busy machine the gain is 1.4-2.3x; the
-full-set times are not comparable with each other because the load differed so much. Each
+inch mark, from a cleanup rule added for scans). The gain is modest on this machine: 1.2x
+when it is quiet, 1.4-2.3x when it is busy (the first two rows are not comparable with each
+other, the load differed too much). The single engine already spreads one sheet over every
+core fairly well (a sheet takes 12.8 s with 12 threads, 19.2 s with 3), and four sheets read
+at once slow each other down (37 s each), so the throughput gained is small and the set ends
+with its heaviest sheet (the specifications sheet, 67 s alone, about 200 s while sharing the
+CPU). Extraction itself takes 21 s for the 18 sheets and overlaps with the reading. Each
 reading is also remembered by image (`$DATA_DIR/ocr_cache`), so uploading the same set again
 or re-reading a sheet whose page cache was lost costs a render, not an OCR run.
 

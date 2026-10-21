@@ -1115,6 +1115,18 @@ class PageReader:
             _SHARED_POOL.release(pool)
 
 
+def _worker_threads(workers: int) -> int:
+    """onnxruntime threads per worker: ``OCR_THREADS``, else cores / workers."""
+    import os
+
+    try:
+        n = int(os.environ.get("OCR_THREADS", "0") or 0)
+    except ValueError:
+        n = 0
+    cores = os.cpu_count() or workers
+    return max(1, min(cores, n)) if n > 0 else max(1, cores // workers)
+
+
 class _SharedPool:
     """One pool of page-reading processes per server process, shared by concurrent jobs.
 
@@ -1136,7 +1148,7 @@ class _SharedPool:
 
         with self._lock:
             if self._pool is None:
-                threads = max(1, (os.cpu_count() or workers) // workers)
+                threads = _worker_threads(workers)
                 self._pool = ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn"),
                                                  initializer=_worker_init, initargs=(threads,))
             self._users += 1
