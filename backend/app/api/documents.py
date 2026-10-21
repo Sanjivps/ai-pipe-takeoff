@@ -75,8 +75,12 @@ def _refuse_duplicate(session, project_id: str, sha256: str) -> None:
         )
 
 
-def _inspect_pdf(path: Path) -> int:
-    """Open the PDF once to reject encrypted / unreadable files early. Returns page count."""
+def _inspect_pdf(path: Path, max_pages: int) -> int:
+    """Open the PDF once to reject encrypted / unreadable / oversized files early.
+
+    Returns the page count. Only the page tree is read (no page content), so this stays
+    cheap even for a file at the upload size limit.
+    """
     with MUPDF_LOCK:  # MuPDF is not thread-safe; analysis jobs use it concurrently
         try:
             doc = pymupdf.open(str(path))
@@ -85,9 +89,15 @@ def _inspect_pdf(path: Path) -> int:
         try:
             if doc.needs_pass:
                 raise InvalidInput("Password-protected PDFs are not supported — remove the password and re-upload")
-            if doc.page_count < 1:
+            pages = int(doc.page_count)
+            if pages < 1:
                 raise InvalidInput("The PDF has no pages")
-            return int(doc.page_count)
+            if pages > max_pages:
+                raise PayloadTooLarge(
+                    f"This PDF has {pages:,} pages; the limit is {max_pages:,} pages per upload. "
+                    "Split the set into smaller files and upload them one by one."
+                )
+            return pages
         finally:
             doc.close()
 
@@ -112,7 +122,7 @@ def upload_document(
         size, sha256 = _receive(file, part, settings.max_upload_bytes)
         if not allow_duplicate:
             _refuse_duplicate(session, project.id, sha256)
-        page_count = _inspect_pdf(part)
+        page_count = _inspect_pdf(part, settings.MAX_PAGES)
         os.replace(part, storage.source_pdf_path(project.id, document_id))
 
         doc = Document(

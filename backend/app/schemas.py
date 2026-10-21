@@ -65,7 +65,9 @@ class ProjectStats(BaseModel):
     documents: int = 0
     sheets: int = 0
     sheets_analyzed: int = 0
-    sheets_reviewed: int = 0
+    sheets_reviewed: int = 0  # marked reviewed, included or not (kept for compatibility)
+    sheets_included: int = 0  # sheets counted in the takeoff (the base for review progress)
+    sheets_included_reviewed: int = 0  # of those, marked reviewed
     pipes: int = 0
     fittings: int = 0
     fixtures: int = 0
@@ -140,7 +142,8 @@ class SheetCounts(BaseModel):
     pipes: int = 0
     fittings: int = 0
     fixtures: int = 0
-    pipe_ft: float = 0.0
+    pipe_ft: float = 0.0  # measured NEW pipe (what the takeoff counts by default)
+    existing_pipe_ft: float = 0.0  # measured existing "(E)" pipe
 
 
 class SheetOut(ORM):

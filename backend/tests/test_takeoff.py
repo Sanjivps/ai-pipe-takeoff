@@ -640,6 +640,21 @@ class TestMarkedPdf:
         footer = page.get_text("text")
         assert "P1.0 — PLUMBING PLAN" in footer and "Pipe 20.0 LF (1 run)" in footer
 
+    @pytest.mark.parametrize("include_existing", [False, True])
+    def test_footer_separates_existing_pipe(self, tmp_path, include_existing):
+        src = make_source_pdf(tmp_path / "src.pdf", [(600, 400, 0)])
+        s = sheet("P1.0")
+        new = pipe(s.id, 20.0, "CW", 1.0, points=[(60.0, 100.0), (340.0, 100.0)])
+        old = pipe(s.id, 5.0, "CW", 1.0, points=[(60.0, 200.0), (130.0, 200.0)], existing=True)
+        t = build_takeoff("p", [s], [new, old], [], [], settings(), include_existing=include_existing)
+        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(src), 0, s, [new, old])], t, "E",
+                                                include_existing=include_existing))
+        footer = " ".join(out[1].get_text("text").split())
+        if include_existing:
+            assert "Pipe 25.0 LF (2 runs, incl. 5.0 LF existing)" in footer and "not counted" not in footer
+        else:
+            assert "Pipe 20.0 LF (1 run)" in footer and "Existing 5.0 LF not counted" in footer
+
     @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
     def test_overlay_follows_source_linework_on_cropped_rotated_pages(self, tmp_path, rotation):
         """CropBox not at the origin + /Rotate: PyMuPDF's own drawing transform gets this wrong."""
@@ -927,7 +942,8 @@ class TestXlsxText:
         assert wb["Sheets"]["B2"].value == "PLAN LEVEL 1" and wb["Summary"]["A2"].value == "Proj"
 
     def test_sheets_tab_shows_takeoff_quantities_next_to_detected_counts(self):
-        s = sheet("P1.0", views=[view(1), view(2, "riser")], counts={"pipes": 3, "pipe_ft": 55.0, "fittings": 3,
+        s = sheet("P1.0", views=[view(1), view(2, "riser")], counts={"pipes": 3, "pipe_ft": 45.0,
+                                                                       "existing_pipe_ft": 10.0, "fittings": 3,
                                                                        "fixtures": 1})
         pipes = [pipe(s.id, 30.0, view_id=1), pipe(s.id, 10.0, view_id=1, existing=True),
                  pipe(s.id, 15.0, view_id=2)]
@@ -939,4 +955,5 @@ class TestXlsxText:
         assert row["Takeoff Pipe LF"] == pytest.approx(t.summary.total_pipe_ft) == pytest.approx(30.0)
         assert row["Takeoff Fittings"] == t.summary.fittings == 1
         assert row["Takeoff Fixtures"] == 1
-        assert row["Detected Pipe LF (all)"] == pytest.approx(55.0) and row["Detected Fittings (all)"] == 3
+        assert row["Detected New Pipe LF"] == pytest.approx(45.0) and row["Detected Fittings (all)"] == 3
+        assert row["Detected Existing Pipe LF"] == pytest.approx(10.0)

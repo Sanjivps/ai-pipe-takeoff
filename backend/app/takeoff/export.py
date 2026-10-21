@@ -525,11 +525,11 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
     header = (
         "Sheet", "Title", "Type", "Included", "Reviewed", "Scale",
         "Takeoff Pipe LF", "Takeoff Fittings", "Takeoff Fixtures",
-        "Detected Pipe Runs", "Detected Pipe LF (all)", "Detected Fittings (all)", "Detected Fixtures (all)",
-        "Takeoff Lines", "Notes",
+        "Detected Pipe Runs", "Detected New Pipe LF", "Detected Existing Pipe LF", "Detected Fittings (all)",
+        "Detected Fixtures (all)", "Takeoff Lines", "Notes",
     )
     fmts = (None, None, None, None, None, None, _FMT_FT, _FMT_EA, _FMT_EA,
-            _FMT_EA, _FMT_FT, _FMT_EA, _FMT_EA, _FMT_EA, None)
+            _FMT_EA, _FMT_FT, _FMT_FT, _FMT_EA, _FMT_EA, _FMT_EA, None)
     rows: list[tuple[Any, ...]] = []
     if sheets:
         for s in sheets:
@@ -543,7 +543,7 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
                 (
                     label, s.title, s.sheet_type.replace("_", " "), _yes(s.included) or "No", _yes(s.reviewed),
                     scale, round(qty.get("pipe", 0.0), 2), int(qty.get("fitting", 0)), int(qty.get("fixture", 0)),
-                    s.counts.pipes, s.counts.pipe_ft, s.counts.fittings, s.counts.fixtures,
+                    s.counts.pipes, s.counts.pipe_ft, s.counts.existing_pipe_ft, s.counts.fittings, s.counts.fixtures,
                     lines_per_sheet.get(label, 0) if s.included else 0, notes,
                 )
             )
@@ -551,7 +551,7 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
         for label in sorted(lines_per_sheet, key=natural_sort_key):
             qty = takeoff_qty.get(label, {})
             rows.append((label, None, None, "Yes", None, None, round(qty.get("pipe", 0.0), 2),
-                         int(qty.get("fitting", 0)), int(qty.get("fixture", 0)), None, None, None, None,
+                         int(qty.get("fitting", 0)), int(qty.get("fixture", 0)), None, None, None, None, None,
                          lines_per_sheet[label], None))
 
     for c, text in enumerate(header, start=1):
@@ -1352,11 +1352,21 @@ class _PageMarker:
         scale = sheet.scale.text or ("calibrated" if sheet.scale.source == "calibrated" else
                                      ("NTS" if sheet.scale.nts else "not set"))
         n_fit = sum(st.fittings.values())
+        runs = f"{st.runs} {'run' if st.runs == 1 else 'runs'}"
+        pipe = f"Pipe {st.pipe_ft:,.1f} LF ({runs})"
+        existing = None
+        if st.existing_ft > 0:
+            # Existing (E) pipe is counted only when the takeoff includes it; say which.
+            if self.include_existing:
+                pipe = f"Pipe {st.pipe_ft:,.1f} LF ({runs}, incl. {st.existing_ft:,.1f} LF existing)"
+            else:
+                existing = f"Existing {st.existing_ft:,.1f} LF not counted"
         parts = [
             title,
-            f"Pipe {st.pipe_ft:,.1f} LF ({st.runs} {'run' if st.runs == 1 else 'runs'})",
+            pipe,
             f"Fittings {n_fit:,}",
             f"Fixtures {st.fixtures:,}",
+            *([existing] if existing else []),
             f"Scale {scale}",
         ]
         if not sheet.included:

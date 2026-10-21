@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app import systems
@@ -61,18 +61,28 @@ def _views_out(raw: Any) -> list[ViewOut]:
 
 
 def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetCounts]:
-    """Item counts and measured pipe footage per sheet (3 grouped queries, no N+1)."""
+    """Item counts and measured pipe footage per sheet (3 grouped queries, no N+1).
+
+    ``pipe_ft`` is NEW pipe only; existing "(E)" pipe is in ``existing_pipe_ft``.
+    """
     counts: dict[str, SheetCounts] = {sid: SheetCounts() for sid in sheet_ids}
     if not sheet_ids:
         return counts
     ids = list(sheet_ids)
-    for sid, n, ft in session.execute(
-        select(Pipe.sheet_id, func.count(Pipe.id), func.coalesce(func.sum(Pipe.length_ft), 0.0))
+    existing = Pipe.existing.is_(True)
+    for sid, n, new_ft, existing_ft in session.execute(
+        select(
+            Pipe.sheet_id,
+            func.count(Pipe.id),
+            func.coalesce(func.sum(case((existing, 0.0), else_=Pipe.length_ft)), 0.0),
+            func.coalesce(func.sum(case((existing, Pipe.length_ft), else_=0.0)), 0.0),
+        )
         .where(Pipe.sheet_id.in_(ids))
         .group_by(Pipe.sheet_id)
     ):
         counts[sid].pipes = int(n)
-        counts[sid].pipe_ft = round(float(ft or 0.0), 2)
+        counts[sid].pipe_ft = round(float(new_ft or 0.0), 2)
+        counts[sid].existing_pipe_ft = round(float(existing_ft or 0.0), 2)
     for model, attr in ((Fitting, "fittings"), (Fixture, "fixtures")):
         for sid, n in session.execute(
             select(model.sheet_id, func.count(model.id)).where(model.sheet_id.in_(ids)).group_by(model.sheet_id)
@@ -201,7 +211,8 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
         pipes=len(pipes),
         fittings=len(fittings),
         fixtures=len(fixtures),
-        pipe_ft=round(sum(p.length_ft or 0.0 for p in pipes), 2),
+        pipe_ft=round(sum(p.length_ft or 0.0 for p in pipes if not p.existing), 2),
+        existing_pipe_ft=round(sum(p.length_ft or 0.0 for p in pipes if p.existing), 2),
     )
     return SheetDetail(
         sheet=sheet_out(sheet, counts),

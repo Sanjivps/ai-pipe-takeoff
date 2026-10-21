@@ -97,6 +97,44 @@ def test_llm_available_reflects_module(client, pipeline):
     assert client.get("/api/health").json()["llm_available"] is True
 
 
+def test_meta_says_why_ai_is_off(client, pipeline):
+    m = client.get("/api/meta").json()
+    assert m["llm_available"] is False and m["llm_reason"] == "no_key"
+    for reason in ("disabled_by_server", "key_rejected"):
+        pipeline.llm_reason = reason
+        assert client.get("/api/meta").json()["llm_reason"] == reason
+    pipeline.llm_available = True
+    m = client.get("/api/meta").json()
+    assert m["llm_available"] is True and m["llm_reason"] is None
+
+
+def test_project_stats_count_included_and_reviewed_sheets(client, analyzed):
+    pid, plan, raster = analyzed["pid"], analyzed["plan"]["id"], analyzed["raster"]["id"]
+    stats = client.get(f"/api/projects/{pid}").json()["stats"]
+    assert (stats["sheets"], stats["sheets_included"], stats["sheets_included_reviewed"]) == (2, 2, 0)
+    client.patch(f"/api/sheets/{plan}", json={"reviewed": True})
+    client.patch(f"/api/sheets/{raster}", json={"reviewed": True, "included": False})
+    stats = client.get(f"/api/projects/{pid}").json()["stats"]
+    assert stats["sheets_reviewed"] == 2  # every reviewed sheet
+    assert (stats["sheets_included"], stats["sheets_included_reviewed"]) == (1, 1)
+    listed = next(p for p in client.get("/api/projects").json() if p["id"] == pid)["stats"]
+    assert listed == stats
+
+
+def test_sheet_counts_split_new_and_existing_pipe(client, analyzed):
+    sid, pid = analyzed["plan"]["id"], analyzed["pid"]
+    before = _detail(client, sid)["sheet"]["counts"]
+    assert before["existing_pipe_ft"] == 0
+    client.post(f"/api/sheets/{sid}/pipes",
+                json={"points": [[100, 500], [280, 500]], "system": "SAN", "size_in": 4, "existing": True})
+    counts = _detail(client, sid)["sheet"]["counts"]
+    assert counts["pipe_ft"] == pytest.approx(before["pipe_ft"])  # new pipe only
+    assert counts["existing_pipe_ft"] == pytest.approx(10.0)
+    listed = next(s for s in client.get(f"/api/projects/{pid}/sheets").json() if s["id"] == sid)["counts"]
+    assert listed["pipe_ft"] == pytest.approx(counts["pipe_ft"])
+    assert listed["existing_pipe_ft"] == pytest.approx(10.0)
+
+
 # ------------------------------------------------------------------------ projects
 
 def test_project_crud(client):
@@ -189,6 +227,22 @@ def test_upload_size_limit(data_dir, pipeline, monkeypatch):
         r = upload(c, pid, pdf + b"0" * (3 * 1024 * 1024))
         assert r.status_code == 413 and "1 MB" in r.json()["detail"]
         assert c.get(f"/api/projects/{pid}/documents").json() == []
+
+
+def test_upload_page_limit(data_dir, pipeline, monkeypatch):
+    monkeypatch.setenv("MAX_PAGES", "3")
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        r = upload(c, pid, make_pdf(4))
+        assert r.status_code == 413
+        detail = r.json()["detail"]
+        assert "4 pages" in detail and "3 pages" in detail and "Split" in detail
+        assert c.get(f"/api/projects/{pid}/documents").json() == []
+        assert not any((data_dir / "projects" / pid / "documents").glob("*/upload.part"))
+        assert c.get("/api/meta").json()["max_pages"] == 3
+        r = upload(c, pid, make_pdf(3))
+        assert r.status_code == 201
+        wait_job(c, r.json()["job"]["id"])
 
 
 def test_chunked_upload_is_stopped_at_the_limit(data_dir, pipeline, monkeypatch):

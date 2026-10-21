@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     LLM_MODEL: str = ""
     RENDER_DPI: int = 150
     MAX_UPLOAD_MB: int = 200
+    #: Pages per uploaded PDF (checked at upload, before any analysis starts).
+    MAX_PAGES: int = 500
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     WORKERS: int = 2
     #: Shared password (HTTP Basic, any user name) — set it for any install others can reach.
@@ -61,7 +63,7 @@ class Settings(BaseSettings):
             raise ValueError("RENDER_DPI must be between 36 and 600")
         return v
 
-    @field_validator("WORKERS", "MAX_UPLOAD_MB")
+    @field_validator("WORKERS", "MAX_UPLOAD_MB", "MAX_PAGES")
     @classmethod
     def _positive(cls, v: int) -> int:
         if v < 1:

@@ -15,6 +15,9 @@ def project_stats(session: Session, project_ids: Sequence[str]) -> dict[str, Pro
 
     ``total_pipe_ft`` is measured NEW pipe on *included* sheets (what the takeoff buys by
     default); ``existing_pipe_ft`` the measured existing "(E)" pipe on those sheets.
+    ``sheets_included`` counts the sheets in the takeoff and ``sheets_included_reviewed``
+    those of them marked reviewed (the review progress); ``sheets_reviewed`` counts every
+    reviewed sheet, included or not.
     """
     stats = {pid: ProjectStats() for pid in project_ids}
     if not project_ids:
@@ -26,21 +29,26 @@ def project_stats(session: Session, project_ids: Sequence[str]) -> dict[str, Pro
     ):
         stats[pid].documents = int(n)
 
-    for pid, n, analyzed, reviewed in session.execute(
+    included = Sheet.included.is_(True)
+    reviewed = Sheet.reviewed.is_(True)
+    for pid, n, analyzed, n_reviewed, n_included, included_reviewed in session.execute(
         select(
             Sheet.project_id,
             func.count(Sheet.id),
             func.sum(case((Sheet.status == "ready", 1), else_=0)),
-            func.sum(case((Sheet.reviewed.is_(True), 1), else_=0)),
+            func.sum(case((reviewed, 1), else_=0)),
+            func.sum(case((included, 1), else_=0)),
+            func.sum(case((included & reviewed, 1), else_=0)),
         )
         .where(Sheet.project_id.in_(ids))
         .group_by(Sheet.project_id)
     ):
         stats[pid].sheets = int(n)
         stats[pid].sheets_analyzed = int(analyzed or 0)
-        stats[pid].sheets_reviewed = int(reviewed or 0)
+        stats[pid].sheets_reviewed = int(n_reviewed or 0)
+        stats[pid].sheets_included = int(n_included or 0)
+        stats[pid].sheets_included_reviewed = int(included_reviewed or 0)
 
-    included = Sheet.included.is_(True)
     for pid, n, new_ft, existing_ft in session.execute(
         select(
             Sheet.project_id,

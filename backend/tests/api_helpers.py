@@ -88,6 +88,8 @@ class FakePipeline:
     #: (stage, page index) pairs that raise, e.g. ("detect_pipes", 1) or ("extract", -1)
     fail: set[tuple[str, int]] = field(default_factory=set)
     llm_available: bool = False
+    #: What ``llm.unavailable_reason()`` reports while ``llm_available`` is False.
+    llm_reason: Optional[str] = "no_key"
     llm_metas: dict[int, SheetMeta] = field(default_factory=dict)
     similar: Optional[Callable[[PageData, BBox, Optional[PageData]], list[BBox]]] = None
     detect_calls: list[tuple[int, PipelineSettings]] = field(default_factory=list)
@@ -147,6 +149,7 @@ class FakePipeline:
             "llm": module(
                 "llm",
                 is_available=lambda: self.llm_available,
+                unavailable_reason=lambda: None if self.llm_available else self.llm_reason,
                 document_budget=self.document_budget,
                 classify_sheet=self.classify_sheet,
                 read_legend=self.read_legend,
