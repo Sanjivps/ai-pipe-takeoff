@@ -342,7 +342,7 @@ def test_overrides_force_pipe_or_ignore():
     assert _run(pb, []).pipes == []  # no evidence at all: not treated as pipe
     res = _run(pb, [], settings=PipelineSettings(style_overrides={PEN: "GAS"}))
     assert {p.system for p in res.pipes} == {"GAS"} and _types(res) == Counter({"tee": 1})
-    assert any("without size" in w for w in res.warnings)
+    assert any("has no size" in w or "have no size" in w for w in res.warnings)
     labels = [label(pb, '1"CW', (450, 294.4))]
     res = _run(pb, labels, settings=PipelineSettings(style_overrides={PEN: None}))
     assert res.pipes == [] and any("No pipe linework" in w for w in res.warnings)
@@ -448,7 +448,7 @@ def test_identical_branches_take_the_labeled_siblings_size():
     assert sizes == [0.75] * 4
     inferred = _pipe_near(res, (450, 260))
     assert "identical labeled branch" in inferred.notes and inferred.confidence < 0.9
-    assert any("inferred" in w for w in res.warnings)
+    assert any("taken from similar branches" in w for w in res.warnings)
 
 
 def test_unlabeled_branch_is_never_bigger_than_its_main():
@@ -488,7 +488,7 @@ def test_typical_fixture_size_from_its_tag_when_nothing_else_tells():
 def test_raster_page_returns_immediately_with_a_warning():
     page = PageData(0, 1224, 792, 0, False, True, "", 0, "")
     res = detect_pipes(page, [], [])
-    assert res.pipes == [] and res.fittings == [] and "raster" in res.warnings[0]
+    assert res.pipes == [] and res.fittings == [] and "image-only" in res.warnings[0]
 
 
 def test_page_without_vector_linework():
@@ -774,7 +774,7 @@ def test_legend_samples_on_a_plan_sheet_are_not_pipes():
     ])
     res = _run(pb, labels, legend=legend)
     assert sorted((p.system, round(_length(p.points))) for p in res.pipes) == [("CW", 500), ("SAN", 500)]
-    assert not any("without size" in w for w in res.warnings)
+    assert not any("has no size" in w or "have no size" in w for w in res.warnings)
     # a sample box on ANOTHER page, or an LLM-read entry (no page), excludes nothing here
     for page in (3, None):
         other = Legend(line_types=[replace(lt, page=page) for lt in legend.line_types])
@@ -882,8 +882,8 @@ def test_label_on_an_unclassified_pen_names_the_pen_in_the_warning():
     res = _run(pb, [label(pb, '1/2" HWR', (250, 294.4)), label(pb, '1"CW', (300, 394.4))])
     assert [p.system for p in res.pipes] == ["CW"]
     hint = [w for w in res.warnings if "Layers panel" in w]
-    assert hint == ["1 HWR label sits on a line style not recognized as pipe (0.50 pt dash-dot-dot) — if it is "
-                    "piping, set it in the Layers panel."], res.warnings
+    assert hint == ["1 HWR label sits on a line style that was not recognized as pipe (0.50 pt dash-dot-dot). If "
+                    "it is piping, set it in the Layers panel."], res.warnings
     # once the estimator marks the pen, the hint is gone
     res2 = _run(pb, [label(pb, '1/2" HWR', (250, 294.4))], settings=PipelineSettings(style_overrides={hwr: "HWR"}))
     assert {p.system for p in res2.pipes} == {"HWR"} and not any("Layers panel" in w for w in res2.warnings)
@@ -912,7 +912,7 @@ def test_pipe_trimmed_at_a_wall_is_bridged_and_keeps_its_size(poche):
     branch = _pipe_near(res, (300, 480))
     assert (branch.system, branch.size_in) == ("CW", 1.0)
     assert _length(branch.points) == pytest.approx(220, abs=0.5)
-    assert not any("without size" in w for w in res.warnings)
+    assert not any("has no size" in w or "have no size" in w for w in res.warnings)
 
 
 def test_unexplained_short_gap_or_single_line_is_not_a_wall():

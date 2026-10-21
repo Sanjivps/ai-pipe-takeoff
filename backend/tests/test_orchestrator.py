@@ -114,3 +114,21 @@ def test_document_analysis_holds_one_pages_geometry_at_a_time(real_client, monke
     sheets = real_client.get(f"/api/projects/{pid}/sheets").json()
     assert sum(s["counts"]["pipes"] for s in sheets) > 50
     assert not fixtures._INDEX_CACHE  # released at the end of the job
+
+
+@pytest.mark.parametrize(
+    "discipline, sheet_type, expected",
+    [
+        ("architectural", "plan", "this looks like an architectural plan sheet."),
+        ("plumbing", "schedule", "this looks like a plumbing schedule sheet."),
+        ("unknown", "other", "this looks like a sheet without piping plans."),
+        ("electrical", "enlarged_plan", "this looks like an electrical enlarged plan sheet."),
+    ],
+)
+def test_skipped_sheet_warning_is_plain_english(discipline, sheet_type, expected):
+    from app.pipeline import orchestrator
+    from app.pipeline.types import SheetMeta
+
+    w = orchestrator.skipped_warning(SheetMeta(discipline=discipline, sheet_type=sheet_type))
+    assert w.startswith("Not analyzed automatically: ") and expected in w and w.endswith("click Re-analyze.")
+    assert "_" not in w and "—" not in w

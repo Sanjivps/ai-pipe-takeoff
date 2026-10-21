@@ -24,6 +24,7 @@ from openpyxl import load_workbook
 
 from app import jobs, systems
 from app.main import create_app
+from app.pipeline.orchestrator import NO_SCALE_WARNING, RASTER_WARNING
 from e2e_helpers import (
     GENERATED,
     RASTER_VARIANTS,
@@ -36,7 +37,6 @@ from e2e_helpers import (
     wait_job,
 )
 
-RASTER_WARNING = "Image-only sheet — automatic detection requires a vector PDF; use manual tools."
 #: Variants whose sheet text (title block, scale notes, tags, dimensions) is stroked SHX
 #: linework with no text layer: only pipe labels are readable without OCR / the LLM.
 NO_TEXT_LAYER = {"plan_shx"}
@@ -110,7 +110,7 @@ def test_set_basic_skips_non_plan_sheets_with_reason(runs):
     for number in ("G0.0", "MP1.0", "P2.0"):
         s = by_number[number]
         assert s["status"] == "skipped" and not s["included"]
-        assert any("Automatic detection skipped" in w for w in s["warnings"])
+        assert any(w.startswith("Not analyzed automatically") for w in s["warnings"])
     assert run.job["message"].startswith("Done — 4 of 7 sheets analyzed")
 
 
@@ -152,7 +152,7 @@ def test_text_as_linework_degrades_gracefully_and_calibration_recovers_lengths(c
     _check_job(run)
     sheet = run.sheets[0]
     assert sheet["status"] == "ready" and sheet["scale"]["pts_per_ft"] is None
-    assert any("calibrate" in w for w in sheet["warnings"])
+    assert NO_SCALE_WARNING in sheet["warnings"]
     t = score_document(run).totals
     assert t["recall"] >= 0.97 and t["sys_acc"] >= 0.95 and t["size_acc"] >= 0.90, t
 

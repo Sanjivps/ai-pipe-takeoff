@@ -260,10 +260,11 @@ class TestSheetsAndWarnings:
         assert build_takeoff("p", [s], [], [], [], settings()).warnings == []
 
     def test_scale_warning_is_surfaced_until_calibrated(self):
-        half = ScaleOut(pts_per_ft=18.0, source="text", warning="Page is 11x17 — may be a half-size set")
-        calibrated = ScaleOut(pts_per_ft=9.0, source="calibrated", warning="Page is 11x17 — may be a half-size set")
+        note = "This page is 11x17, which is often a half-size print. Check the scale by calibrating a known dimension."
+        half = ScaleOut(pts_per_ft=18.0, source="text", warning=note)
+        calibrated = ScaleOut(pts_per_ft=9.0, source="calibrated", warning=note)
         t = build_takeoff("p", [sheet("P1.0", scale=half), sheet("P1.1", scale=calibrated)], [], [], [], settings())
-        assert t.warnings == ["P1.0: Page is 11x17 — may be a half-size set."]
+        assert t.warnings == [f"P1.0: {note}"]
 
     def test_raster_sheet_without_items_is_flagged_once(self):
         scanned = sheet("P1.0", is_raster=True, scale=NO_SCALE)

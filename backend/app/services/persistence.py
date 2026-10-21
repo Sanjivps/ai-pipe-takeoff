@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app import systems
 from app.models import Fitting, Fixture, Pipe, Sheet
+from app.pipeline import scale_views
 from app.pipeline.types import (
     DetectedFitting,
     DetectedFixture,
@@ -77,7 +78,18 @@ def _opt_int(v: Any) -> Optional[int]:
 # ------------------------------------------------------------------------- sheets
 
 def new_sheet_from_page(project_id: str, document_id: str, page: PageData) -> Sheet:
-    """A ``pending`` sheet row for an extracted page (meta filled in later)."""
+    """A ``pending`` sheet row for an extracted page (meta filled in later).
+
+    A scanned page of a half-size format (11x17, 12x18 …) starts with a scale warning: its
+    printed scale cannot be checked against dimension strings and is usually 2x too large.
+    """
+    warnings = [str(w) for w in (getattr(page, "warnings", None) or [])]
+    scale = coerce_scale({})
+    if page.is_raster:
+        half = scale_views.scanned_half_size_warning(float(page.width), float(page.height))
+        if half:
+            scale = coerce_scale({"warning": half})
+            warnings.append(half)
     return Sheet(
         project_id=project_id,
         document_id=document_id,
@@ -93,9 +105,9 @@ def new_sheet_from_page(project_id: str, document_id: str, page: PageData) -> Sh
         status="pending",
         included=True,
         reviewed=False,
-        scale=coerce_scale({}),
+        scale=scale,
         views=[],
-        warnings=dedupe(str(w) for w in (getattr(page, "warnings", None) or [])),
+        warnings=dedupe(warnings),
         style_stats=[],
         style_overrides={},
         meta={},

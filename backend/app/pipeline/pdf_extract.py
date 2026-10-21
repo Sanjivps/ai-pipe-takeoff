@@ -163,6 +163,9 @@ _FALLBACK_SIZE = (612.0, 792.0)
 #: geometry (memory and cache size stay bounded); it goes down the manual-tools path.
 MAX_DRAWINGS_PER_PAGE = 300_000
 MAX_SEGMENTS_PER_PAGE = 1_500_000
+#: Text spans kept per page (a real sheet has a few thousand); the rest are dropped with a
+#: warning so a page stuffed with text cannot exhaust memory or the page cache.
+MAX_TEXTS_PER_PAGE = 100_000
 #: Page cache: gzip-compressed, column-by-column JSON (``format`` 2). Legacy row-by-row
 #: ``page_NNN.json`` files are still read.
 CACHE_FORMAT = 2
@@ -171,11 +174,15 @@ _CACHE_GZ_LEVEL = 1
 _NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 # Page warnings (``PageData.warnings``) — shown to the estimator on the sheet.
-WARN_NO_LINEWORK = "The drawing linework on this page could not be read (damaged PDF content); use the manual tools."
-WARN_NO_TEXT = "The text on this page could not be read (damaged PDF content)."
-WARN_UNREADABLE_PAGE = "This page could not be read from the PDF; it is shown blank."
-WARN_RENDER_FAILED = "The sheet image could not be rendered; a blank placeholder is shown."
-WARN_TOO_COMPLEX = "Sheet too complex for automatic detection; use manual tools."
+WARN_NO_LINEWORK = ("The linework on this page could not be read (the PDF content may be damaged). "
+                    "Take it off with the manual tools.")
+WARN_NO_TEXT = "The text on this page could not be read (the PDF content may be damaged)."
+WARN_UNREADABLE_PAGE = "This page could not be read from the PDF, so it is shown blank."
+WARN_RENDER_FAILED = "The sheet image could not be drawn, so a blank placeholder is shown."
+WARN_TOO_COMPLEX = ("This sheet has too much linework to analyze automatically. "
+                    "Take it off with the manual tools.")
+WARN_TOO_MUCH_TEXT = ("This sheet has more text than can be read automatically, so some labels may be "
+                      "missing. Check the pipe sizes and tags on the drawing.")
 
 
 # ======================================================================= public API
@@ -287,6 +294,10 @@ def extract_page(page: pymupdf.Page, index: int) -> PageData:
             texts += _shx_annotation_texts(page, matrix, width, height, texts)
         except Exception:  # noqa: BLE001
             log.warning("page %d: reading SHX text comments failed", index, exc_info=True)
+        if len(texts) > MAX_TEXTS_PER_PAGE:
+            log.warning("page %d: %d text spans; keeping the first %d", index, len(texts), MAX_TEXTS_PER_PAGE)
+            del texts[MAX_TEXTS_PER_PAGE:]
+            warnings.append(WARN_TOO_MUCH_TEXT)
 
         try:
             coverage = _image_coverage(page, matrix, width, height)
@@ -1282,20 +1293,24 @@ def _open_pdf(pdf_path: str) -> pymupdf.Document:
     try:
         doc = pymupdf.open(str(path))
     except Exception as exc:  # EmptyFileError, FileDataError, RuntimeError, ...
-        raise ValueError(f"{name} is not a readable PDF (the file is empty or corrupt): {exc}") from exc
+        log.warning("%s: MuPDF could not open the file: %s", name, exc)
+        raise ValueError("The PDF could not be read (the file may be empty or damaged). "
+                         "Export it again and upload the new copy.") from exc
     try:
         if not doc.is_pdf:
-            raise ValueError(f"{name} is not a PDF document")
+            raise ValueError("This file is not a PDF. Upload the drawing set as a PDF.")
         if doc.needs_pass and not doc.authenticate(""):
-            raise ValueError(f"{name} is password protected; upload an unlocked copy")
+            raise ValueError("This PDF is password protected. Remove the password and upload it again.")
         if doc.page_count < 1:
-            raise ValueError(f"{name} contains no pages")
+            raise ValueError("This PDF has no pages.")
     except ValueError:
         doc.close()
         raise
     except Exception as exc:  # noqa: BLE001
         doc.close()
-        raise ValueError(f"{name} could not be read: {exc}") from exc
+        log.warning("%s: reading the PDF failed: %s", name, exc)
+        raise ValueError("The PDF could not be read (the file may be damaged). "
+                         "Export it again and upload the new copy.") from exc
     return doc
 
 

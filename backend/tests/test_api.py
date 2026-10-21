@@ -22,10 +22,15 @@ from api_helpers import (
 from app import db, jobs, storage
 from app.main import create_app
 from app.models import Document, Fitting, Fixture, Job, Pipe, Project, Sheet
+from app.pipeline.orchestrator import (
+    INVALID_PIPES_WARNING,
+    NO_SCALE_WARNING,
+    RASTER_WARNING,
+    SHEET_FAILED_WARNING,
+    step_failed_warning,
+)
 from app.pipeline.types import PipeDetectionResult, SheetMeta
 from app.services import scales
-
-RASTER_WARNING = "Image-only sheet — automatic detection requires a vector PDF; use manual tools."
 
 
 # ------------------------------------------------------------------------ fixtures
@@ -492,6 +497,30 @@ def test_llm_classifies_raster_sheets(data_dir, monkeypatch):
     jobs.shutdown(wait=True)
 
 
+def test_scanned_half_size_sheet_starts_with_a_scale_warning(client, analyzed):
+    raster, plan = analyzed["raster"], analyzed["plan"]  # both 17 x 11 in
+    warning = raster["scale"]["warning"]
+    assert warning == ("This scanned sheet is 11x17, which is usually a half-size print. Calibrate from a known "
+                       "dimension instead of using the printed scale.")
+    assert warning in raster["warnings"] and raster["scale"]["pts_per_ft"] is None
+    assert not any("scanned sheet is" in w for w in plan["warnings"])  # vector sheets are checked by dimensions
+    r = client.post(f"/api/sheets/{raster['id']}/scale", json={"p1": [0, 0], "p2": [90, 0], "distance_ft": 10})
+    assert r.status_code == 200
+    assert r.json()["scale"]["warning"] is None and warning not in r.json()["warnings"]
+
+
+def test_full_size_scan_has_no_half_size_warning(data_dir, monkeypatch):
+    fp = standard_pipeline()
+    fp.install(monkeypatch)
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        job = wait_job(c, upload(c, pid, make_pdf(2, width=36 * 72, height=24 * 72)).json()["job"]["id"])
+        assert job["status"] == "done"
+        raster = c.get(f"/api/projects/{pid}/sheets").json()[1]
+        assert raster["is_raster"] and raster["scale"]["warning"] is None
+    jobs.shutdown(wait=True)
+
+
 def test_detector_failures_degrade_to_warnings(data_dir, monkeypatch):
     fp = standard_pipeline()
     fp.raster_pages = set()
@@ -503,11 +532,12 @@ def test_detector_failures_degrade_to_warnings(data_dir, monkeypatch):
         assert job["status"] == "done"
         s0, s1 = c.get(f"/api/projects/{pid}/sheets").json()
         assert s0["status"] == "ready"
-        assert any(w.startswith("Pipe detection failed") for w in s0["warnings"])
+        assert step_failed_warning("tracing the pipes") in s0["warnings"]
+        assert not any("RuntimeError" in w or "fake" in w for w in s0["warnings"])  # details only in the log
         assert s0["counts"]["pipes"] == 0 and s0["counts"]["fixtures"] == 1  # fixtures still found
         assert s1["status"] == "ready"
-        assert any(w.startswith("Title block reading failed") for w in s1["warnings"])
-        assert any(w.startswith("View detection failed") for w in s1["warnings"])
+        assert step_failed_warning("reading the title block") in s1["warnings"]
+        assert step_failed_warning("finding the drawing views") in s1["warnings"]
     jobs.shutdown(wait=True)
 
 
@@ -534,7 +564,7 @@ def test_sheet_crash_marks_only_that_sheet(data_dir, monkeypatch):
         pid = _project(c)
         job = wait_job(c, upload(c, pid, make_pdf(2)).json()["job"]["id"])
         s1 = c.get(f"/api/projects/{pid}/sheets").json()[1]
-        assert s1["status"] == "ready" and "Pipe detection returned an invalid result" in s1["warnings"]
+        assert s1["status"] == "ready" and INVALID_PIPES_WARNING in s1["warnings"]
 
         monkeypatch.setattr(persistence, "apply_analysis", crash_on_second)
         job = wait_job(c, upload(c, pid, make_pdf(2)).json()["job"]["id"])
@@ -542,7 +572,8 @@ def test_sheet_crash_marks_only_that_sheet(data_dir, monkeypatch):
         s0, s1 = c.get(f"/api/projects/{pid}/sheets").json()[2:]
         assert s0["status"] == "ready" and s0["counts"]["pipes"] == 4
         assert s1["status"] == "error"
-        assert "Automatic analysis failed: RuntimeError: disk full" in s1["warnings"]
+        assert SHEET_FAILED_WARNING in s1["warnings"]
+        assert not any("disk full" in w for w in s1["warnings"])  # the technical detail stays in the log
         assert c.get(f"/api/projects/{pid}/documents").json()[1]["status"] == "ready"
     jobs.shutdown(wait=True)
 
@@ -814,7 +845,7 @@ def test_calibrating_raster_sheet_enables_manual_lengths(client, analyzed):
 
 def test_scale_clears_detector_warning(client, analyzed):
     sid = analyzed["plan"]["id"]
-    warning = "Page is 11x17 — may be a half-size set; verify by calibrating"
+    warning = "This page is 11x17, which is often a half-size print. Check the scale by calibrating a known dimension."
     with db.session_scope() as s:
         sheet = s.get(Sheet, sid)
         sheet.scale = {**sheet.scale, "warning": warning}
@@ -994,7 +1025,7 @@ def test_first_analysis_keeps_work_done_while_the_sheet_was_pending(client, anal
                View(id=2, bbox=(800, 0, 1224, 792), kind="riser", scale=ScaleInfo(nts=True, source="text"))],
         scale=half,
         pipes=[DetectedPipe(points=[(100, 100), (280, 100)], system="SAN", size_in=4.0, view_id=1)],
-        warnings=["No drawing scale found — calibrate the sheet to measure pipe lengths."],
+        warnings=[NO_SCALE_WARNING],
     )
     with db.session_scope() as s:
         sheet = s.get(Sheet, sid)
@@ -1005,7 +1036,7 @@ def test_first_analysis_keeps_work_done_while_the_sheet_was_pending(client, anal
     assert d["sheet"]["views"][1]["scale"]["nts"] is True
     lengths = {p["system"]: p["length_ft"] for p in d["pipes"]}
     assert lengths["GAS"] == pytest.approx(5.0) and lengths["SAN"] == pytest.approx(10.0)
-    assert not any("No drawing scale" in w for w in d["sheet"]["warnings"])
+    assert NO_SCALE_WARNING not in d["sheet"]["warnings"]
 
 
 # ------------------------------------------------------------------ fittings follow pipes
@@ -1505,7 +1536,7 @@ def test_llm_reads_legend_sheets_within_document_budget(data_dir, monkeypatch):
         assert "HOT WATER RETURN" in legend and "DOMESTIC COLD WATER" in legend
         legend_sheet = c.get(f"/api/projects/{pid}/sheets").json()[1]
         assert legend_sheet["status"] == "skipped" and legend_sheet["included"] is False
-        assert any("Automatic detection skipped" in w for w in legend_sheet["warnings"])
+        assert any(w.startswith("Not analyzed automatically") for w in legend_sheet["warnings"])
     jobs.shutdown(wait=True)
 
 

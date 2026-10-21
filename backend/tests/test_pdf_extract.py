@@ -948,6 +948,16 @@ def test_too_complex_page_keeps_no_geometry(monkeypatch):
     assert not data.segments and data.warnings == [pe.WARN_TOO_COMPLEX]
 
 
+def test_page_with_too_much_text_keeps_the_first_spans(monkeypatch):
+    page = _scene_page(0)
+    full = pe.extract_page(page, 0)
+    assert len(full.texts) == 2 and not full.warnings
+    monkeypatch.setattr(pe, "MAX_TEXTS_PER_PAGE", 1)
+    data = pe.extract_page(page, 0)
+    assert data.texts == full.texts[:1] and data.segments == full.segments  # linework is untouched
+    assert data.warnings == [pe.WARN_TOO_MUCH_TEXT]
+
+
 def test_load_page_missing_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         pe.load_page(str(tmp_path), 0)
@@ -1001,7 +1011,8 @@ def test_open_errors(tmp_path):
     for bad in (empty, junk, html, truncated, locked):
         with pytest.raises(ValueError) as exc:
             pe.extract_document(str(bad), str(tmp_path / "o"))
-        assert bad.name in str(exc.value)
+        msg = str(exc.value)  # a sentence for the estimator: no internal file name, no MuPDF detail
+        assert "PDF" in msg and msg.endswith(".") and bad.name not in msg
     with pytest.raises(ValueError, match="password"):
         pe.render_page(str(locked), 0, str(tmp_path / "x.png"), 72)
 

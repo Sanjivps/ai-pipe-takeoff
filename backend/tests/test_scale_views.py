@@ -377,7 +377,8 @@ def test_no_scale_text_but_dimensions_measure_one():
     s = views[0].scale
     assert s.pts_per_ft == pytest.approx(18.0)
     assert s.source == "default" and s.text == '1/4" = 1\'-0"'
-    assert "No scale text found" in (s.warning or "")
+    assert s.warning == ("No scale note was found, so the scale (1/4\" = 1'-0\") was measured from the "
+                         "dimensions. Check it by calibrating a known dimension.")
 
 
 def test_same_line_title_and_scale():
@@ -594,8 +595,8 @@ def test_half_size_page_without_dimensions_warns():
     views = detect_views(_half_size_plan(None))
     s = views[0].scale
     assert s.pts_per_ft == pytest.approx(18.0)
-    assert s.warning == ("Page is 11x17 — likely a half-size print; verify the scale by calibrating a known "
-                         "dimension")
+    assert s.warning == ("This page is 11x17, which is often a half-size print. Check the scale by "
+                         "calibrating a known dimension.")
     assert s.confidence <= 0.6
     assert primary_scale(views, None).warning == s.warning
 
@@ -604,8 +605,9 @@ def test_half_size_page_dimensions_override_the_note():
     s = detect_views(_half_size_plan(9.0))[0].scale
     assert s.pts_per_ft == pytest.approx(9.0)
     assert s.source == "measured" and s.text == '1/4" = 1\'-0"'
-    assert s.warning == ('Scale text 1/4" = 1\'-0" but dimensions measure 1/8" = 1\'-0" (half-size set) '
-                         "— using measured")
+    assert s.warning == ('The scale note says 1/4" = 1\'-0", but the dimensions measure 1/8" = 1\'-0" '
+                         "(a half-size print), so the measured scale is used. Check it by calibrating a known "
+                         "dimension.")
 
 
 def test_half_size_page_drawn_true_to_scale_has_no_warning():
@@ -618,7 +620,8 @@ def test_half_size_page_drawn_true_to_scale_has_no_warning():
 def test_dimensions_disagreeing_by_another_factor():
     s = detect_views(_half_size_plan(13.5))[0].scale  # drawn at 3/16"
     assert s.pts_per_ft == pytest.approx(13.5) and s.source == "measured"
-    assert s.warning == 'Scale text 1/4" = 1\'-0" but dimensions measure 3/16" = 1\'-0" — using measured'
+    assert s.warning == ('The scale note says 1/4" = 1\'-0", but the dimensions measure 3/16" = 1\'-0", so the '
+                         "measured scale is used. Check it by calibrating a known dimension.")
 
 
 def test_full_size_sheet_agreeing_dimensions_raise_confidence():
@@ -825,7 +828,7 @@ def test_real_pdf_through_extractor_including_rotated_page(tmp_path):
             plan, riser = by_no["1"], by_no["2"]
             assert plan.kind == "plan" and riser.kind == "riser" and riser.scale.nts
             assert plan.scale.pts_per_ft == pytest.approx(9.0, rel=0.01)
-            assert "half-size set" in (plan.scale.warning or "")
+            assert "a half-size print" in (plan.scale.warning or "")
             assert _contains(plan.bbox, (60, 60, 700, 500), tol=2.0)
             assert _contains(riser.bbox, (820, 100, 980, 450), tol=2.0)
         # display space makes the rotated page identical
@@ -858,3 +861,10 @@ def test_real_pdf_through_extractor_including_rotated_page(tmp_path):
 )
 def test_view_kind_only_standalone_sections_and_details_are_details(title, kind):
     assert sv._view_kind(title) == kind
+
+
+def test_scanned_half_size_warning_only_for_half_size_formats():
+    w = sv.scanned_half_size_warning(17 * 72, 11 * 72)
+    assert w is not None and w.startswith("This scanned sheet is 11x17") and "Calibrate" in w
+    assert sv.scanned_half_size_warning(12 * 72, 18 * 72).startswith("This scanned sheet is 12x18")
+    assert sv.scanned_half_size_warning(36 * 72, 24 * 72) is None  # full-size ARCH D

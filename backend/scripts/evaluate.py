@@ -196,7 +196,7 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
   classified (recall / system / size above), the sheet asks the estimator to calibrate, and
   after calibration the lengths are exact (asserted in `test_e2e.py`). With the vision LLM
   enabled the sheet number and title are read from the image.
-* **set_raster**: scanned sheets are flagged (“Image-only sheet — … use manual tools”), kept in
+* **set_raster**: scanned sheets are flagged (“This is an image-only (scanned) sheet …”), kept in
   the takeoff for manual work (calibrate, draw, count-by-example), and nothing is invented.
 
 {METHODOLOGY}"""

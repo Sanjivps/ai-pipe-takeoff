@@ -133,7 +133,7 @@ class ScaleInfo:
     source: ScaleSource = "none"
     nts: bool = False  # explicitly "NOT TO SCALE" / "SCALE: NONE" (e.g. isometric risers)
     confidence: float = 0.0
-    warning: Optional[str] = None  # e.g. "Page is 11x17 — may be a half-size set; verify by calibrating"
+    warning: Optional[str] = None  # e.g. "This page is 11x17, which is often a half-size print. …"
 
 
 @dataclass

@@ -121,17 +121,19 @@ def detect_pipes(
     settings = settings or PipelineSettings()
     if page.is_raster:
         return PipeDetectionResult(warnings=[
-            "Sheet is a scanned/raster image: automatic pipe detection needs vector linework. "
+            "This is an image-only (scanned) sheet, so pipes can't be traced automatically. "
             "Calibrate the scale and use the manual pipe and count tools."])
     if not page.segments or not page.has_vector:
         return PipeDetectionResult(warnings=[
-            "Sheet has too little vector linework for automatic pipe detection; use the manual tools."])
+            "This sheet has too little drawn linework to trace pipes automatically. "
+            "Take it off with the manual tools."])
     try:
         return _Detector(page, list(labels or []), list(views or []), legend, settings).run()
-    except Exception as exc:  # pragma: no cover - defensive: a detector bug must not kill the sheet
+    except Exception:  # pragma: no cover - defensive: a detector bug must not kill the sheet
         log.exception("pipe detection failed on page %s", page.index)
         return PipeDetectionResult(warnings=[
-            f"Automatic pipe detection failed on this sheet ({type(exc).__name__}); use the manual tools."])
+            "Pipes could not be traced automatically on this sheet. Draw them with the manual tools "
+            "or try Re-analyze."])
 
 
 # ============================================================================ data
@@ -1546,19 +1548,22 @@ class _Detector:
                                  "panel or draw pipes manually.")
             return
         if not self.labels:
-            self.warnings.append("No pipe labels found: systems come from line styles only and sizes are unknown.")
+            self.warnings.append("No pipe labels were found, so systems come from line styles only and sizes "
+                                 "are unknown.")
         no_size = sum(1 for p in pipes if p.size_in is None)
         if no_size:
-            self.warnings.append(f"{no_size} pipe run{'s' if no_size != 1 else ''} without size — review and set "
-                                 f"the size.")
+            self.warnings.append(f"{no_size} pipe run{'s have' if no_size != 1 else ' has'} no size. Review "
+                                 f"{'them' if no_size != 1 else 'it'} and set the size.")
         no_sys = sum(1 for p in pipes if p.system == "UNKNOWN")
         if no_sys:
-            self.warnings.append(f"{no_sys} pipe run{'s' if no_sys != 1 else ''} with unknown system — review.")
+            self.warnings.append(f"{no_sys} pipe run{'s have' if no_sys != 1 else ' has'} an unknown system. "
+                                 f"Review {'them' if no_sys != 1 else 'it'} and set the system.")
         assumed = sum(1 for ln in self.lines for r in ln.runs
                       if r.size_src in ("family", "schedule", "pair", "typical", "main"))
         if assumed:
-            self.warnings.append(f"{assumed} unlabeled branch size{'s' if assumed != 1 else ''} inferred from "
-                                 f"similar branches / the main — verify.")
+            self.warnings.append(f"{assumed} unlabeled branch size{'s were' if assumed != 1 else ' was'} taken "
+                                 f"from similar branches or the main. Check "
+                                 f"{'them' if assumed != 1 else 'it'} on the drawing.")
         if self.unmatched_labels:
             n = self.unmatched_labels
             self.warnings.append(f"{n} pipe label{'s' if n != 1 else ''} could not be matched to a pipe.")
@@ -1584,7 +1589,7 @@ class _Detector:
                 f" on layer {st.layer}" if st.layer else "")
             self.warnings.append(
                 f"{n} {named + ' ' if named else ''}label{'s' if n != 1 else ''} sit{'s' if n == 1 else ''} on a line "
-                f"style not recognized as pipe ({pen}) — if it is piping, set it in the Layers panel.")
+                f"style that was not recognized as pipe ({pen}). If it is piping, set it in the Layers panel.")
 
 
 # ============================================================================ gap judge

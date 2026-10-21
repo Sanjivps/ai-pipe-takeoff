@@ -78,6 +78,7 @@ __all__ = [
     "describe_scale",
     "detect_views",
     "half_size_format",
+    "scanned_half_size_warning",
     "infer_scale_from_dimensions",
     "normalize_measure_text",
     "parse_dimension_text",
@@ -354,7 +355,21 @@ def half_size_format(width_pt: float, height_pt: float) -> Optional[str]:
 
 
 def _half_size_warning(fmt: str) -> str:
-    return f"Page is {fmt} — likely a half-size print; verify the scale by calibrating a known dimension"
+    return (f"This page is {fmt}, which is often a half-size print. "
+            "Check the scale by calibrating a known dimension.")
+
+
+def scanned_half_size_warning(width_pt: float, height_pt: float) -> Optional[str]:
+    """Scale warning for a scanned (raster) page of a half-size format, else None.
+
+    A scan cannot be checked against dimension strings, so the estimator is told up front
+    not to trust the printed scale.
+    """
+    fmt = half_size_format(width_pt, height_pt)
+    if fmt is None:
+        return None
+    return (f"This scanned sheet is {fmt}, which is usually a half-size print. Calibrate from a "
+            "known dimension instead of using the printed scale.")
 
 
 def calibrate(p1: Point, p2: Point, distance_ft: float) -> float:
@@ -647,9 +662,9 @@ def _reconcile(s: ScaleInfo, measured: Optional[float], half: Optional[str]) -> 
         return replace(s, confidence=max(s.confidence, 0.97), warning=None)
     stated = s.text or describe_scale(s.pts_per_ft)
     if abs(ratio / 0.5 - 1.0) <= 0.04:
-        note = " (half-size set)"
+        note = " (a half-size print)"
     elif abs(ratio / 2.0 - 1.0) <= 0.04:
-        note = " (enlarged print)"
+        note = " (an enlarged print)"
     else:
         note = ""
     return replace(
@@ -657,7 +672,8 @@ def _reconcile(s: ScaleInfo, measured: Optional[float], half: Optional[str]) -> 
         pts_per_ft=measured,
         source="measured",
         confidence=0.85,
-        warning=f"Scale text {stated} but dimensions measure {describe_scale(measured)}{note} — using measured",
+        warning=(f"The scale note says {stated}, but the dimensions measure {describe_scale(measured)}{note}, "
+                 "so the measured scale is used. Check it by calibrating a known dimension."),
     )
 
 
@@ -845,7 +861,7 @@ class _ViewDetector:
             s = replace(a.scale)
         elif kind == "riser":
             s = ScaleInfo(nts=True, source="default", confidence=0.5,
-                          warning="No scale noted for this diagram — treated as not to scale")
+                          warning="No scale is noted for this diagram, so it is treated as not to scale.")
         elif sheet_scale is not None:
             s = replace(sheet_scale, confidence=min(sheet_scale.confidence, 0.75))
         else:
@@ -879,8 +895,8 @@ class _ViewDetector:
                     text=describe_scale(m),
                     source="default",
                     confidence=0.6,
-                    warning=f"No scale text found — measured {describe_scale(m)} from dimension strings; "
-                            "verify by calibrating a known dimension",
+                    warning=f"No scale note was found, so the scale ({describe_scale(m)}) was measured from the "
+                            "dimensions. Check it by calibrating a known dimension.",
                 )
                 return [View(id=0, bbox=_round_box(da), title=None, number=None, kind=kind, scale=s)]  # type: ignore[arg-type]
         return []
