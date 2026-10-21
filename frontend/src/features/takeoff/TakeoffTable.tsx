@@ -176,12 +176,17 @@ function LineRow({
               </Badge>
             ) : null}
           </span>
+
           {projectId ? (
             <span className="-my-1 shrink-0">
               <ShowOnDrawing projectId={projectId} line={line} label={line.description} />
             </span>
           ) : null}
         </div>
+        {line.basis ? (
+          // Derived quantities (couplings, vertical riser pipe): how the number was worked out.
+          <p className="mt-0.5 text-xs text-ink-subtle">{line.basis}</p>
+        ) : null}
       </TD>
       <TD className="num whitespace-nowrap">{lineSize(line)}</TD>
       <TD muted>{line.material ?? <span className="text-ink-faint">{EMPTY}</span>}</TD>

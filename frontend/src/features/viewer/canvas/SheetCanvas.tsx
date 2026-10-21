@@ -17,6 +17,7 @@ import { useViewer } from '../state/store';
 import { DraftLayer } from './DraftLayer';
 import { HighlightLayer } from './HighlightLayer';
 import { NoteMarkerLayer } from '../notes/NoteMarkerLayer';
+import { RiserLabelLayer } from '../risers/RiserLabelLayer';
 import { HoverTooltip } from './HoverTooltip';
 import {
   FittingLayer,
@@ -190,6 +191,9 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
         )}
         {hiddenKinds.has('fitting') ? null : (
           <FittingLayer fittings={fittings} colorOf={colorOf} hiddenSystems={hiddenSystems} />
+        )}
+        {hiddenKinds.has('fitting') ? null : (
+          <RiserLabelLayer projectId={services.projectId} fittings={fittings} />
         )}
         <ReviewLayer entries={flagged} />
         <NoteMarkerLayer sheetId={sheet.id} />

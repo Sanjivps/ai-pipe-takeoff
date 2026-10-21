@@ -37,6 +37,7 @@ import {
   newMaterialRule,
   validateSettings,
 } from './settingsModel';
+import { CouplingSettings, VerticalPipeSettings } from './RiserCouplingSettings';
 import { SpecMaterialsSection } from './SpecMaterials';
 import { UnitPrices } from './UnitPrices';
 
@@ -106,6 +107,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
     const body: ProjectSettings = {
       ...draft,
       materials: draft.materials.map((m) => ({ ...m, material: m.material.trim() })),
+      levels: (draft.levels ?? []).filter((l) => l.name.trim()),
     };
     save.mutate(body, {
       onSuccess: (result) => {
@@ -262,6 +264,33 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
       </Section>
 
       <SpecMaterialsSection projectId={projectId} readOnly={readOnly} />
+
+      <Section
+        title="Vertical pipe"
+        description="Risers are counted floor to floor from the riser marks on the plans (UP / DN / VTR notes) and these floor elevations."
+      >
+        <VerticalPipeSettings
+          projectId={projectId}
+          levels={draft.levels ?? []}
+          typicalHeight={draft.typical_floor_height_ft ?? null}
+          readOnly={readOnly}
+          onLevels={(levels) => set('levels', levels)}
+          onTypicalHeight={(v) => set('typical_floor_height_ft', v)}
+        />
+      </Section>
+
+      <Section
+        title="Couplings"
+        description="Couplings are worked out per material from the pipe length and the fittings, with the basis shown on each line."
+      >
+        <CouplingSettings
+          enabled={draft.couplings !== false}
+          rules={draft.coupling_rules ?? []}
+          readOnly={readOnly}
+          onEnabled={(v) => set('couplings', v)}
+          onRules={(rules) => set('coupling_rules', rules)}
+        />
+      </Section>
 
       <Section
         title="Excel template"

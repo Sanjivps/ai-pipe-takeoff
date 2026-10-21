@@ -14,6 +14,17 @@
  * Keep this file in sync with `schemas.py`.
  */
 
+import type { CouplingRule, LevelOut, LevelSetting, RiserInfo } from './typesRisers';
+
+export type {
+  CouplingRule,
+  LevelOut,
+  LevelSetting,
+  RiserInfo,
+  RiserReport,
+  RiserRunOut,
+} from './typesRisers';
+
 /** ISO-8601 datetime string as serialized by the backend. */
 export type IsoDateTime = string;
 
@@ -132,6 +143,14 @@ export interface ProjectSettings {
     string,
     { material?: string | null; stick_length_ft?: number | null; enabled?: boolean | null }
   > | null;
+  /** Floor elevations entered by the estimator (win over the drawings); see typesRisers.ts. */
+  levels?: LevelSetting[];
+  /** Typical floor-to-floor height for levels neither the drawings nor `levels` give. */
+  typical_floor_height_ft?: number | null;
+  /** Count couplings per material rule (default on). */
+  couplings?: boolean;
+  /** Empty -> the default rules (`DEFAULT_COUPLING_RULES`). */
+  coupling_rules?: CouplingRule[];
 }
 
 /** Where the takeoff goes in the client's Excel template (`backend/app/schemas_exports.py`). */
@@ -317,6 +336,10 @@ export interface SheetOut {
   views: ViewOut[];
   warnings: string[];
   counts: SheetCounts;
+  /** Floor elevations printed on the sheet (riser diagrams, sections). */
+  levels?: LevelOut[];
+  /** Riser diagram: riser tag -> its pipe label ('WS-1' -> '4"S CI'). */
+  riser_labels?: Record<string, string>;
 }
 
 /** `''` clears `sheet_number` / `title`. */
@@ -411,6 +434,10 @@ export interface FittingOut {
   confidence: number;
   source: ItemSource;
   status: ItemStatus;
+  /** In-line components: the plan tag ('BV-1'); risers: the riser tag ('WS-1'). */
+  tag?: string | null;
+  /** Type `riser` only: the riser mark's facts. */
+  riser?: RiserInfo | null;
 }
 
 export interface FittingCreate {
@@ -421,6 +448,8 @@ export interface FittingCreate {
   size_in?: number | null;
   size2_in?: number | null;
   existing?: boolean;
+  tag?: string | null;
+  riser?: RiserInfo | null;
 }
 
 export interface FittingUpdate {
@@ -432,6 +461,8 @@ export interface FittingUpdate {
   size2_in?: number | null;
   existing?: boolean | null;
   status?: ItemStatus | null;
+  tag?: string | null;
+  riser?: RiserInfo | null;
 }
 
 export interface FixtureOut {
@@ -561,6 +592,11 @@ export interface TakeoffLine {
   tag: string | null;
   /** The drawing items counted in this line (hanger lines: the pipes they come from). */
   item_refs: ItemRef[];
+  /**
+   * How a derived quantity was worked out: couplings ("ceil(23.80 LF / 10 ft) = 3 sticks + 14
+   * fitting ends"), vertical riser pipe ("WS-1: LEVEL 1 0'-0\" to LEVEL 2 14'-0\" = 14 LF").
+   */
+  basis?: string | null;
 }
 
 /** One drawing item behind a takeoff line (traceability). */

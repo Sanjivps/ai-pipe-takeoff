@@ -23,6 +23,8 @@ import {
   SystemChips,
 } from '../components/fields';
 import { InspectorSection } from './InspectorSection';
+import { COMPONENT_TYPES, RISER_TYPE } from '@/api/typesRisers';
+import { ComponentTagField, RiserFields } from '../risers/RiserFields';
 
 function ReviewNotice({ entry }: { entry: AnyItem }) {
   const reasons = reviewReasons(entry);
@@ -271,6 +273,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
       break;
     case 'fitting':
       title = fittingName(vocab, entry.item.type);
+      if (entry.item.tag) title = `${title} (${entry.item.tag})`;
       color = vocab.systemColor(entry.item.system);
       break;
     case 'fixture':
@@ -283,7 +286,15 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
       <div className="flex items-start gap-2 border-b border-line px-4 py-3">
         <div className="min-w-0 flex-1">
           <p className="text-xs text-ink-subtle">
-            {entry.kind === 'pipe' ? 'Pipe' : entry.kind === 'fitting' ? 'Fitting' : 'Fixture'}
+            {entry.kind === 'pipe'
+              ? 'Pipe'
+              : entry.kind === 'fixture'
+                ? 'Fixture'
+                : entry.item.type === RISER_TYPE
+                  ? 'Riser'
+                  : COMPONENT_TYPES.includes(entry.item.type)
+                    ? 'Valve / in-line component'
+                    : 'Fitting'}
           </p>
           <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
             {color ? <ColorDot color={color} size="md" /> : null}
@@ -305,6 +316,12 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
         </div>
         {entry.kind === 'pipe' ? <PipeFields pipe={entry.item} /> : null}
         {entry.kind === 'fitting' ? <FittingFields fitting={entry.item} /> : null}
+        {entry.kind === 'fitting' && entry.item.type === RISER_TYPE ? (
+          <RiserFields fitting={entry.item} />
+        ) : null}
+        {entry.kind === 'fitting' && COMPONENT_TYPES.includes(entry.item.type) ? (
+          <ComponentTagField fitting={entry.item} />
+        ) : null}
         {entry.kind === 'fixture' ? <FixtureFields fixture={entry.item} /> : null}
         <InspectorSection title="Review">
           <Provenance entry={entry} />

@@ -1,0 +1,140 @@
+/**
+ * Vertical pipe and couplings: mirror of `backend/app/schemas_risers.py`.
+ *
+ * - A riser mark is a fitting of type `riser` (`FittingOut.riser`): a pipe turning up or
+ *   down through a floor on a plan. Vertical pipe is measured per riser, floor to floor,
+ *   from the level elevations printed on the drawings (`SheetOut.levels`) or entered in the
+ *   project settings (`ProjectSettings.levels`, `typical_floor_height_ft`).
+ * - In-line components (valves, unions, strainers, P/T ports) are fittings of the component
+ *   types; `FittingOut.tag` is their plan tag ('BV-1').
+ * - Couplings are computed per material rule and shown with their basis (`TakeoffLine.basis`).
+ */
+
+export type RiserDirection = 'up' | 'down' | 'both';
+
+/** A riser mark's facts (fittings of type `riser`). */
+export interface RiserInfo {
+  /** As written: '4"S UP', '3"V UP TO ROOF (VTR)'. */
+  note?: string | null;
+  direction?: RiserDirection | null;
+  /** `turn`: the plan pipe turns vertical here; `pass`: the riser only passes this level. */
+  kind?: 'turn' | 'pass';
+  /** Level of the plan the mark is on, e.g. "LEVEL 1". */
+  level?: string | null;
+  /** Goes up to / through the roof (UP TO ROOF, VTR). */
+  roof?: boolean;
+  material?: string | null;
+  /** Estimator overrides: lowest / highest level, or the vertical length outright. */
+  bottom_level?: string | null;
+  top_level?: string | null;
+  length_ft?: number | null;
+}
+
+/** A floor level and its elevation (feet; only differences matter). */
+export interface LevelOut {
+  name: string;
+  elevation_ft: number;
+  text?: string | null;
+  source?: 'drawing' | 'settings' | 'typical';
+  sheet?: string | null;
+}
+
+/** A floor elevation entered by the estimator (wins over the drawings). */
+export interface LevelSetting {
+  name: string;
+  elevation_ft: number;
+}
+
+/** How many couplings a material needs (first rule whose words appear in the material wins). */
+export interface CouplingRule {
+  name: string;
+  /** Words looked for in the pipe's material, e.g. ["NO-HUB", "CAST IRON"]. */
+  match: string[];
+  /** null = the material rule's stick length. */
+  stick_length_ft?: number | null;
+  per_stick?: boolean;
+  per_fitting_end?: boolean;
+  enabled?: boolean;
+}
+
+/** One riser measured floor to floor (`GET /projects/{pid}/risers`). */
+export interface RiserRunOut {
+  key: string;
+  tag: string | null;
+  system: string;
+  size_in: number | null;
+  size_label: string | null;
+  existing: boolean;
+  material: string | null;
+  bottom_level: string | null;
+  top_level: string | null;
+  bottom_elevation_ft: number | null;
+  top_elevation_ft: number | null;
+  /** null = cannot be measured yet (see `problem`). */
+  vertical_ft: number | null;
+  basis: string;
+  problem: string | null;
+  /** The riser fittings (one per plan it is shown on). */
+  mark_ids: string[];
+  sheets: string[];
+  levels: string[];
+  counted: boolean;
+}
+
+export interface RiserReport {
+  levels: LevelOut[];
+  runs: RiserRunOut[];
+  warnings: string[];
+  total_vertical_ft: number;
+}
+
+/** Default coupling rules (mirror of `default_coupling_rules()`), shown when a project has none. */
+export const DEFAULT_COUPLING_RULES: CouplingRule[] = [
+  {
+    name: 'No-hub cast iron',
+    match: ['NO-HUB', 'NO HUB', 'NOHUB', 'CISPI', 'CAST IRON', 'CI_NOHUB'],
+    stick_length_ft: 10,
+    per_stick: true,
+    per_fitting_end: true,
+    enabled: true,
+  },
+  {
+    name: 'Copper',
+    match: ['COPPER', 'CU_', 'TYPE L', 'TYPE K', 'TYPE M', 'ACR'],
+    stick_length_ft: null,
+    per_stick: true,
+    per_fitting_end: false,
+    enabled: true,
+  },
+  {
+    name: 'Steel',
+    match: ['STEEL', 'STL'],
+    stick_length_ft: null,
+    per_stick: true,
+    per_fitting_end: false,
+    enabled: true,
+  },
+  {
+    name: 'Plastic (PVC / CPVC / ABS)',
+    match: ['PVC', 'CPVC', 'ABS'],
+    stick_length_ft: null,
+    per_stick: true,
+    per_fitting_end: false,
+    enabled: true,
+  },
+];
+
+/** Fitting types that are in-line components (mirror of `app.systems.COMPONENT_TYPES`). */
+export const COMPONENT_TYPES: readonly string[] = [
+  'valve',
+  'gate_valve',
+  'ball_valve',
+  'check_valve',
+  'balancing_valve',
+  'butterfly_valve',
+  'union',
+  'strainer',
+  'pt_port',
+];
+
+export const RISER_TYPE = 'riser';

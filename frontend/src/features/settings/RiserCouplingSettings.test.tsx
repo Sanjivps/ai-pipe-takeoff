@@ -1,0 +1,68 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import type { ProjectSettings, RiserReport } from '@/api/types';
+import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
+import { renderRoute } from '@/test/utils';
+
+const URL = `/projects/${PROJECT_ID}/settings`;
+
+const REPORT: RiserReport = {
+  levels: [
+    {
+      name: 'LEVEL 1',
+      elevation_ft: 0,
+      source: 'drawing',
+      sheet: 'P2.1',
+      text: 'LEVEL 1 FF EL 0\'-0"',
+    },
+    {
+      name: 'LEVEL 2',
+      elevation_ft: 14,
+      source: 'drawing',
+      sheet: 'P2.1',
+      text: 'LEVEL 2 FF EL 14\'-0"',
+    },
+  ],
+  runs: [],
+  warnings: ['Riser SR-1 goes up from LEVEL 2, but no level above it has an elevation.'],
+  total_vertical_ft: 0,
+};
+
+function setup() {
+  return mockProjectServer({}, { 'GET /api/projects/:pid/risers': () => REPORT });
+}
+
+describe('Vertical pipe and coupling settings', () => {
+  it('lists the elevations read on the drawings and saves the ones entered here', async () => {
+    const { api } = setup();
+    const { user } = renderRoute(URL);
+    const section = await screen.findByRole('region', { name: 'Vertical pipe' });
+    expect(await within(section).findByText('LEVEL 2')).toBeInTheDocument();
+    expect(within(section).getByText('14\'-0"')).toBeInTheDocument();
+
+    await user.click(within(section).getByRole('button', { name: 'Add level' }));
+    await user.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => {
+      const put = api.calls.find((c) => c.method === 'PUT');
+      expect((put?.body as ProjectSettings | undefined)?.levels).toEqual([
+        { name: 'LEVEL 1', elevation_ft: 0 },
+      ]);
+    });
+  });
+
+  it('turns couplings off and shows the default rules', async () => {
+    const { api } = setup();
+    const { user } = renderRoute(URL);
+    const section = await screen.findByRole('region', { name: 'Couplings' });
+    const rules = within(section).getByRole('table', { name: 'Coupling rules' });
+    expect(within(rules).getByText('No-hub cast iron')).toBeInTheDocument();
+    expect(within(rules).getByText('Plastic (PVC / CPVC / ABS)')).toBeInTheDocument();
+    await user.click(within(section).getByRole('switch', { name: /Count couplings/ }));
+    await user.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => {
+      const put = api.calls.find((c) => c.method === 'PUT');
+      expect((put?.body as ProjectSettings | undefined)?.couplings).toBe(false);
+    });
+  });
+});
