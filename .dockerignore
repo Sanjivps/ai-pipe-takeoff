@@ -1,16 +1,24 @@
 # Keep the build context small and free of secrets / client data.
 .git
 .gitignore
+.github
 **/.DS_Store
 **/.env
 **/.env.*
 !**/.env.example
+deploy/.env
+deploy/backups/
 
 # client drawings and runtime data — never baked into an image
 samples/
 data/
 backend/data/
 **/*.pdf
+
+# demo recordings and tooling
+demo/
+*.mp4
+*.mov
 
 # dependencies / build output (rebuilt inside the image)
 **/node_modules
@@ -28,9 +36,11 @@ frontend/coverage
 backend/tests/
 backend/scripts/
 !backend/scripts/backup.py
+backend/detector/
 docs/
 *.md
 !frontend/**/*.md
+!THIRD_PARTY_LICENSES.md
 Makefile
-docker-compose.yml
+docker-compose*.yml
 Dockerfile

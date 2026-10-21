@@ -1,0 +1,157 @@
+# Production: Estimator + Caddy (automatic HTTPS) + nightly backups, on one server.
+#
+#   deploy/ctl.sh up          # = docker compose --env-file deploy/.env -f docker-compose.prod.yml up -d --build
+#
+# Settings live in deploy/.env (copy deploy/env.example; deploy/bootstrap.sh does it for you).
+# Full install, upgrade and restore steps: deploy/README.md. Day-2 operations: docs/OPERATIONS.md.
+#
+# Only Caddy publishes ports (80, 443). The app answers on the internal network only, and
+# the backup service shares the data volume with it.
+
+name: estimator
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        APP_REVISION: ${APP_REVISION:-unknown}
+    image: ${ESTIMATOR_IMAGE:-estimator:latest}
+    env_file:
+      - path: deploy/.env
+        required: true
+    environment:
+      DATA_DIR: /data
+      BACKUP_DIR: /backups
+      ALLOWED_HOSTS: ${DOMAIN:?set DOMAIN in deploy/.env},localhost,127.0.0.1
+      AUTH_REQUIRED: "true"
+      SESSION_COOKIE_SECURE: "true"
+      API_DOCS: ${API_DOCS:-0}
+      LOG_FORMAT: json
+      # Only Caddy can reach the app (internal network): trust its X-Forwarded-For / -Proto,
+      # so sign-in rate limits and logs see the real client address and HTTPS.
+      FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - data:/data
+      - backups:/backups:ro
+    expose:
+      - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false  # only with the postgres profile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "${APP_CPUS:-4}"
+          memory: ${APP_MEMORY:-6g}
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11.7-alpine
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+      MAX_REQUEST_BODY: ${MAX_REQUEST_BODY:-210MB}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256m
+    logging: *logging
+
+  backup:
+    # Same image as the app (same Python, database driver, pg_dump; plus rclone).
+    build:
+      context: .
+      args:
+        APP_REVISION: ${APP_REVISION:-unknown}
+    image: ${ESTIMATOR_IMAGE:-estimator:latest}
+    command: ["estimator-backup-loop"]
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file:
+      - path: deploy/.env
+        required: true
+    environment:
+      DATA_DIR: /data
+      BACKUP_DIR: /backups
+      LOG_FORMAT: json
+    volumes:
+      - data:/data
+      - backups:/backups
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1g
+    logging: *logging
+
+  # Optional PostgreSQL (SQLite is the default and fine for a team on one server):
+  #   COMPOSE_PROFILES=postgres in deploy/.env, and
+  #   DATABASE_URL=postgresql+psycopg://estimator:${POSTGRES_PASSWORD}@db:5432/estimator
+  db:
+    image: postgres:17.8-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: estimator
+      POSTGRES_DB: estimator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U estimator -d estimator"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
+    logging: *logging
+
+volumes:
+  data:
+  backups:
+  caddy_data:
+  caddy_config:
+  pgdata:

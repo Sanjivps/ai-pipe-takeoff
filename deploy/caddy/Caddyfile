@@ -1,0 +1,45 @@
+# Estimator behind Caddy: automatic HTTPS (Let's Encrypt / ZeroSSL) for {$DOMAIN},
+# HSTS, compression, upload size limit, JSON access log. Used by docker-compose.prod.yml.
+#
+# DOMAIN must resolve (DNS A/AAAA record) to this server and ports 80 + 443 must be open
+# before the first start, or the certificate cannot be issued. Certificates and keys live in
+# the caddy_data volume and renew automatically.
+{
+	email {$ACME_EMAIL}
+	# Caddy's admin API stays on localhost inside the container (default); its requests (the
+	# container health check every 30 s) are kept out of the log.
+	log {
+		exclude admin.api
+	}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+
+	# A little above the app's MAX_UPLOAD_MB (default 200): the app gives the readable error.
+	request_body {
+		max_size {$MAX_REQUEST_BODY:210MB}
+	}
+
+	reverse_proxy app:8000 {
+		# Long exports / uploads of big sets: no proxy timeout on reading the response.
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 10m
+		}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
