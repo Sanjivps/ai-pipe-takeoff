@@ -226,6 +226,7 @@ class _Detector:
                 "No pipe linework recognized on this sheet. Mark the pipe layers in the Layers panel "
                 "or draw pipes manually."])
         t = self.table
+        self._deg = self.graph.degree()
         self.risers = find_risers(self.graph, self.page, self.tol, t.xy, t.path)
         attachments = self._associate()
         self._trace_lines()
@@ -748,12 +749,6 @@ class _Detector:
         best = min(pool, key=lambda s: (abs(s - target), s))
         return best, halves.get(best, 0.0)
 
-    @property
-    def _deg(self) -> np.ndarray:
-        if not hasattr(self, "_deg_cache"):
-            self._deg_cache = self.graph.degree()
-        return self._deg_cache
-
     def _deflection(self, ln: _Line, i: int) -> float:
         g = self.graph
         nd = ln.nodes[i]
@@ -867,17 +862,7 @@ class _Detector:
             sig = self._branch_signature(ln)
             if sig is not None:
                 info[ln.id] = sig
-        families: dict[int, list[int]] = defaultdict(list)
-        items = list(info.items())
-        by_len = sorted(items, key=lambda kv: float(kv[1]["lens"].sum()))
-        for i, (li, si) in enumerate(by_len):  # shapes only match lines of about the same length
-            total = float(si["lens"].sum())
-            for lj, sj in by_len[i + 1:]:
-                if float(sj["lens"].sum()) > 1.1 * total + 0.5 * self.tol.text:
-                    break
-                if _same_shape(si, sj, self.tol):
-                    families[li].append(lj)
-                    families[lj].append(li)
+        families = self._families(info)
         schedule = self._schedule_index()
         tags = self._fixture_tag_index()
         unresolved = {ln.id for ln in todo if ln.id in info}
@@ -902,7 +887,7 @@ class _Detector:
             if votes:
                 set_size(ln, votes.most_common(1)[0][0], "family", "size from an identical labeled branch")
                 continue
-            if schedule is not None:
+            if schedule is not None and sig["kind"] == "branch":
                 size, tag = self._schedule_size(schedule, sig["dead"], sysc, li)
                 if size is not None:
                     set_size(ln, size, "schedule", f"size from the fixture connection schedule ({tag})")
@@ -918,6 +903,8 @@ class _Detector:
         for li in sorted(unresolved):
             ln, sig = self.lines[li], info[li]
             sysc = ln.runs[0].system
+            if sig["kind"] != "branch":
+                continue
             hit = self._fixture_at(tags, sig["dead"], li)
             if hit is None:
                 continue
@@ -957,6 +944,35 @@ class _Detector:
                 if r.size is None:
                     r.size_src = "unknown"
 
+    def _families(self, info: dict[int, dict], k_near: int = 16) -> dict[int, list[int]]:
+        """Look-alike dead-end branches (same shape off their main), nearest ``k_near`` each.
+
+        Shapes are bucketed by leg count, branch angle and log length; within a bucket
+        (and its length neighbours) only the spatially nearest candidates are compared, so
+        a sheet with thousands of identical branches stays linear."""
+        buckets: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+        for li, sig in info.items():
+            total = max(float(sig["lens"].sum()), 1e-6)
+            buckets[(sig["kind"], len(sig["lens"]), int(round(sig["branch"] / 5.0)),
+                     int(math.floor(math.log(total) / 0.06)))].append(li)
+        families: dict[int, set[int]] = defaultdict(set)
+        for (kind, n, ang, lb), members in buckets.items():
+            pool = list(members)
+            for dl in (-1, 1):
+                pool += buckets.get((kind, n, ang, lb + dl), [])
+            pts = np.array([info[li]["dead"] for li in pool])
+            kd = cKDTree(pts)
+            k = min(len(pool), k_near + 1)
+            _d, idx = kd.query(np.array([info[li]["dead"] for li in members]), k=k)
+            idx = np.asarray(idx).reshape(len(members), -1)
+            for row, li in enumerate(members):
+                for j in idx[row]:
+                    lj = pool[int(j)]
+                    if lj != li and lj not in families[li] and _same_shape(info[li], info[lj], self.tol):
+                        families[li].add(lj)
+                        families[lj].add(li)
+        return {li: sorted(v) for li, v in families.items()}
+
     def _main_size(self, li: int) -> Optional[float]:
         ln = self.lines[li]
         for nd, _e in self._branch_ends(ln):
@@ -983,32 +999,41 @@ class _Detector:
         ln = self.lines[li]
         sysc = ln.runs[0].system
         other = {"CW": "HW", "HW": "CW"}.get(sysc or "")
-        if other is None or li not in info:
+        if other is None or li not in info or info[li]["kind"] != "branch":
+            return []
+        if not hasattr(self, "_dead_kd"):
+            ends = []
+            for lj, ln2 in enumerate(self.lines):
+                if ln2.closed:
+                    continue
+                for nd, run in ((ln2.nodes[0], ln2.runs[0]), (ln2.nodes[-1], ln2.runs[-1])):
+                    if self._deg[nd] == 1:
+                        ends.append((lj, nd, run.system))
+            self._dead_ends = ends
+            self._dead_kd = cKDTree(self.graph.nodes[[nd for _l, nd, _s in ends]]) if ends else None
+        if self._dead_kd is None:
             return []
         p = info[li]["dead"]
-        lim = self._feet(p, 1.5, 3.0)
         out = []
-        for lj, ln2 in enumerate(self.lines):
-            if lj == li or ln2.closed:
-                continue
-            for nd, run in ((ln2.nodes[0], ln2.runs[0]), (ln2.nodes[-1], ln2.runs[-1])):
-                if self._deg[nd] != 1 or run.system != other:
-                    continue
-                d = float(np.hypot(*(self.graph.nodes[nd] - p)))
-                if d <= lim:
-                    out.append((d, lj, nd))
+        for i in self._dead_kd.query_ball_point(p, self._feet(p, 1.5, 3.0)):
+            lj, nd, system = self._dead_ends[i]
+            if lj != li and system == other:
+                out.append((float(np.hypot(*(self.graph.nodes[nd] - p))), lj, nd))
         return [(lj, nd) for _d, lj, nd in sorted(out)]
 
     def _branch_signature(self, ln: _Line) -> Optional[dict]:
-        """Shape of a dead-end branch: from its tee to its dead end."""
+        """Shape of an unsplit line that leaves a main: a *branch* (tee -> dead end) or a
+        *link* (junction -> junction, e.g. a vent connector between two pipes)."""
         if ln.closed or len(ln.runs) != 1:
             return None
         n0, n1 = ln.nodes[0], ln.nodes[-1]
         d0, d1 = self._deg[n0], self._deg[n1]
         if d0 >= 3 and d1 == 1:
-            tee, rev = n0, False
+            tee, rev, kind = n0, False, "branch"
         elif d1 >= 3 and d0 == 1:
-            tee, rev = n1, True
+            tee, rev, kind = n1, True, "branch"
+        elif d0 >= 3 and d1 >= 3:
+            tee, rev, kind = n0, False, "link"
         else:
             return None
         nodes = ln.nodes[::-1] if rev else ln.nodes
@@ -1022,7 +1047,7 @@ class _Detector:
             md = self.graph.direction(mains[0][0], tee)
             branch_ang = angle_deg(md, vec[0])
             branch_ang = min(branch_ang, 180.0 - branch_ang)
-        return {"lens": lens, "turns": turns, "branch": branch_ang, "dead": pts[-1], "tee": tee}
+        return {"lens": lens, "turns": turns, "branch": branch_ang, "dead": pts[-1], "tee": tee, "kind": kind}
 
     def _fixture_tag_index(self) -> Optional[tuple[cKDTree, list[tuple[str, str]]]]:
         """Fixture tags written on the sheet: (fixture type, tag) at the tag's centre."""
