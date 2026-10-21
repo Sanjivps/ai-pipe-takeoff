@@ -189,10 +189,9 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
         t = body.type.strip().lower()
         fitting_type = t if t in systems.FITTING_TYPES else None
         fixture_type = t if t in systems.FIXTURE_TYPES else None
-        if (fittings and fitting_type is None and not fixtures) or (fixtures and fixture_type is None and not fittings):
-            raise InvalidInput(f"Unknown item type '{body.type}'")
-        if fitting_type is None and fixture_type is None:
-            raise InvalidInput(f"Unknown item type '{body.type}'")
+        # The type must fit at least one selected category (fitting or fixture vocabulary).
+        if not ((fittings and fitting_type) or (fixtures and fixture_type)):
+            raise InvalidInput(f"'{body.type}' is not a valid type for the selected items")
     if all(v is None for v in (system, size, body.existing, body.type)):
         raise InvalidInput("Nothing to update: provide system, size_in, existing or type")
 
