@@ -21,6 +21,7 @@ import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 
 import { ErrorPanel } from '@/components/layout';
+import { useCanEdit } from '@/features/auth';
 import {
   Badge,
   Button,
@@ -79,6 +80,7 @@ export function CompareTab() {
   const [params, setParams] = useSearchParams();
   const list = useBenchmarks(projectId);
   const upload = useUploadBenchmark(projectId);
+  const canEdit = useCanEdit();
 
   const benchmarks = list.data ?? [];
   const requested = params.get('takeoff');
@@ -136,7 +138,9 @@ export function CompareTab() {
                 className="w-64"
               />
             ) : null}
-            <UploadButton onFile={(f) => void onFile(f)} busy={upload.isPending} />
+            {canEdit ? (
+              <UploadButton onFile={(f) => void onFile(f)} busy={upload.isPending} />
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -151,7 +155,16 @@ export function CompareTab() {
           showHomeLink={false}
         />
       ) : benchmarks.length === 0 ? (
-        <UploadFirst onFile={(f) => void onFile(f)} busy={upload.isPending} />
+        canEdit ? (
+          <UploadFirst onFile={(f) => void onFile(f)} busy={upload.isPending} />
+        ) : (
+          <EmptyState
+            icon={<FileSpreadsheet />}
+            title="No manual takeoff yet"
+            description="An estimator uploads a manual takeoff here to compare it with the automatic takeoff."
+            className="rounded-md border border-dashed border-line-strong bg-surface"
+          />
+        )
       ) : selectedId ? (
         <BenchmarkView key={selectedId} projectId={projectId} benchmarkId={selectedId} />
       ) : null}
@@ -285,6 +298,7 @@ function BenchmarkBar({ benchmark, projectId }: { benchmark: BenchmarkDetail; pr
   const [confirmDelete, setConfirmDelete] = useState(false);
   const remove = useDeleteBenchmark(projectId);
   const download = useCompareDownload(benchmark.id);
+  const canEdit = useCanEdit();
   const { stats } = benchmark;
   const needsMapping =
     benchmark.warnings.length > 0 || benchmark.mapping.some((m) => m.note && m.included);
@@ -316,18 +330,22 @@ function BenchmarkBar({ benchmark, projectId }: { benchmark: BenchmarkDetail; pr
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            leftIcon={<Columns3 />}
-            onClick={() => setMappingOpen(true)}
-            variant={needsMapping ? 'primary' : 'secondary'}
-          >
-            Check columns
-          </Button>
-          <TolerancesPopover
-            projectId={projectId}
-            benchmarkId={benchmark.id}
-            settings={benchmark.settings}
-          />
+          {canEdit ? (
+            <>
+              <Button
+                leftIcon={<Columns3 />}
+                onClick={() => setMappingOpen(true)}
+                variant={needsMapping ? 'primary' : 'secondary'}
+              >
+                Check columns
+              </Button>
+              <TolerancesPopover
+                projectId={projectId}
+                benchmarkId={benchmark.id}
+                settings={benchmark.settings}
+              />
+            </>
+          ) : null}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button leftIcon={<Download />} loading={download.pending !== null}>
@@ -349,15 +367,21 @@ function BenchmarkBar({ benchmark, projectId }: { benchmark: BenchmarkDetail; pr
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button variant="primary" leftIcon={<FileText />} onClick={() => setReportOpen(true)}>
+          <Button
+            variant={needsMapping && canEdit ? 'secondary' : 'primary'}
+            leftIcon={<FileText />}
+            onClick={() => setReportOpen(true)}
+          >
             Feasibility report
           </Button>
-          <IconButton
-            label="Delete this manual takeoff"
-            icon={<Trash2 />}
-            variant="ghost"
-            onClick={() => setConfirmDelete(true)}
-          />
+          {canEdit ? (
+            <IconButton
+              label="Delete this manual takeoff"
+              icon={<Trash2 />}
+              variant="ghost"
+              onClick={() => setConfirmDelete(true)}
+            />
+          ) : null}
         </div>
       </div>
       {benchmark.warnings.length > 0 ? (

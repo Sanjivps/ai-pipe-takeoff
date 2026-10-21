@@ -33,6 +33,13 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
    *Changed since approval* as soon as a quantity changes); every takeoff line has *Show on
    drawing*, and the **Activity** tab (and each item's and sheet's History in the viewer)
    lists every change — who, what, when, before → after.
+7. **Validate against a manual takeoff**: on the **Compare** tab, upload an estimator's own
+   takeoff (Excel or CSV, any layout — the header row and columns are found automatically
+   and can be corrected). Pipe length by system and size, fittings, valves and fixtures are
+   compared row by row (*Match*, *Over*, *Under*, *Missing in ours*, *Not in manual*), each row
+   opens on the drawing, and the comparison exports as a workbook or a **feasibility report**
+   (drawing characteristics, discrepancies, limitations and a proposed acceptance checklist —
+   see [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).
 
 ## Screenshots
 
@@ -207,7 +214,7 @@ backend/                FastAPI service (Python 3.12)
   tests/                unit, API and end-to-end tests; synthetic drawing generator (fixtures/synth)
   scripts/              evaluate.py (accuracy report), eval_pipes.py, eval_llm_models.py
 frontend/               React + TypeScript web app (Vite, Tailwind, TanStack Query)
-docs/                   ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md
+docs/                   ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md, ACCEPTANCE.md
 Dockerfile, docker-compose.yml, Makefile
 ```
 

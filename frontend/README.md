@@ -57,6 +57,8 @@ src/
   features/
     projects/            ProjectsPage, ProjectPage (tab layout), SheetsTab
     takeoff/             TakeoffTab
+    compare/             CompareTab (manual takeoff upload, column mapping, comparison, report);
+                         its API calls, hooks and types live in the folder (api.ts, types.ts)
     settings/            SettingsTab (MaterialsTable, UnitPrices when pricing is on)
     exports/             ExcelTemplateCard (client template in Settings), TemplateExportButton and
                          CsvExportMenu (Takeoff tab); template / per-item CSV hooks in api.ts
@@ -81,6 +83,7 @@ Tests live next to the code (`*.test.ts(x)`).
 | `/projects/:projectId`                 | `features/projects/ProjectPage`   | header + tabs, renders `<Outlet/>`; index redirects to `sheets` |
 | `/projects/:projectId/sheets`          | `features/projects/SheetsTab`     |                                                                 |
 | `/projects/:projectId/takeoff`         | `features/takeoff/TakeoffTab`     |                                                                 |
+| `/projects/:projectId/compare`         | `features/compare/CompareTab`     | validation against a manual takeoff; `?takeoff=<id>` selects one |
 | `/projects/:projectId/activity`        | `features/history/ActivityTab`    | change history; `?type=&sheet=&person=` filters                 |
 | `/projects/:projectId/settings`        | `features/settings/SettingsTab`   |                                                                 |
 | `/projects/:projectId/sheets/:sheetId` | `features/viewer/SheetViewerPage` | full screen; `?review=1`, `?highlight=<ids>` (see below)        |
@@ -134,6 +137,13 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
   and `useExtraExport(projectId, query).run('template' | 'items')` for the filled template and the
   per-item CSV. Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
+- **Manual takeoff comparison** (`features/compare/api.ts`): `useBenchmarks(projectId)`,
+  `useBenchmark(projectId, id)`, `useComparison(projectId, id)` (recomputed by the server from
+  the current takeoff; keys under `['project', projectId, 'benchmarks']`), `useReportHtml`,
+  `useUploadBenchmark` (multipart via `fetch`), `useUpdateBenchmark` (name, column mapping,
+  tolerances), `useDeleteBenchmark` and `useCompareDownload(id).run('xlsx' | 'html' | 'md' | 'source')`.
+  The feasibility report is shown in a sandboxed `<iframe srcdoc>` (no scripts). Upload, column,
+  tolerance and delete controls are hidden for view-only accounts (`useCanEdit()`).
 - **History, approval, traceability** (`features/history`): `useProjectHistory(id, filters)` and
   `useSheetHistory(sheetId, itemId?)` are infinite queries (newest first, "show older" pages back);
   `useHistoryAutoRefresh()` refreshes every history list after any successful mutation.

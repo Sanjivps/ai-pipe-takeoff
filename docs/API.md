@@ -120,6 +120,34 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | POST | `/projects/{pid}/approve` | `ApproveRequest` (`note?`) | `ApproveResult` (`approval`, `warnings`: sheets not marked reviewed, items still flagged — approving is allowed anyway). Replaces an earlier approval. 403 when the signed-in user is not an `admin` or `estimator` |
 | DELETE | `/projects/{pid}/approve` | | 204 (withdraws the current approval; no-op when there is none). Same role rule |
 
+## Validation against a manual takeoff
+Models in `backend/app/schemas_benchmark.py` (mirrored in `frontend/src/features/compare/types.ts`).
+A *benchmark* is an estimator-completed manual takeoff uploaded to compare with the project's takeoff.
+
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | `/projects/{pid}/benchmarks` | | `BenchmarkOut[]` newest first (name, file, `stats`, `warnings`) |
+| POST | `/projects/{pid}/benchmarks` | multipart `file` (.xlsx / .xlsm / .csv / .tsv / .txt, ≤ 20 MB), optional form field `name` | `BenchmarkDetail` (201): the column `mapping` found per worksheet, every `lines` row as read (`ManualLine`: category `pipe`/`fitting`/`valve`/`fixture`/`other`, system, size, item type, quantity in LF or EA, `compared`, `reason` when not, `notes` on how it was read), `previews` (first rows of each worksheet), `settings`. 413 over 20 MB; 415 `.xls`, PDF or another format; 422 empty / unreadable file |
+| GET | `/benchmarks/{bid}` | | `BenchmarkDetail` |
+| PATCH | `/benchmarks/{bid}` | `BenchmarkUpdate` (`name?`, `mapping?` = `WorksheetMapping[]` → the file is read again, `settings?` = `BenchmarkSettings`, `redetect?`) | `BenchmarkDetail`. 422 for an unknown worksheet, a column or header row outside the sheet, an unknown role |
+| DELETE | `/benchmarks/{bid}` | | 204 (removes the stored file too) |
+| GET | `/benchmarks/{bid}/file` | | the uploaded spreadsheet |
+| GET | `/benchmarks/{bid}/comparison` | | `Comparison`: `rows` keyed `category\|system\|item type\|size\|N/E` with `ours`, `theirs`, `difference`, `difference_pct`, `status` (`match` within tolerance, `over`, `under`, `missing` = only in the manual takeoff, `extra` = only in ours), `our_sheets` / `our_by_sheet` / `our_items` (drawing items, for *Show on drawing*) and `manual_refs` (worksheet rows); `systems` (pipe LF per system) and `categories` totals; `status_counts`; `pipe_agreement_pct` / `count_agreement_pct` (Σ min / Σ max); `not_compared` lines with reasons; `granularity` (fittings / valves per system, or `all` when the manual takeoff does not name systems); `correction` (from the change history, else from item status); `acceptance` checks (docs/ACCEPTANCE.md). Always computed from the current takeoff |
+| GET | `/benchmarks/{bid}/comparison.xlsx` | | workbook attachment: Summary (totals, pipe by system, acceptance checklist), Comparison, Manual lines, Correction effort |
+| GET | `/benchmarks/{bid}/report` | `format` (`html` default, or `md`), `download` | Phase 1 feasibility report: drawing characteristics per sheet (vector / scanned / outlined text, scale), what was detected, comparison tables, discrepancies (missed items, possible false positives, ambiguous labels, repeated details, lines not compared), correction effort, limitations, proposed acceptance checklist. HTML is a standalone page served with a restrictive CSP (no scripts); `md` and `download=true` are attachments |
+
+Reading a manual takeoff: the header row is the row whose cells best match known column
+names (Description, Size, Dia., System / Service, Material, Qty / Quantity, Takeoff Qty,
+Length / LF, Count / EA, Unit / U/M, Category / Section, Sheet / Page Label, Tag …; pricing and
+numbering columns are recognized and never read); without one the columns are guessed from
+their contents. Heading rows (`DOMESTIC COLD WATER`, `FITTINGS`) and worksheet names give
+the system / category of the rows below; subtotal rows are skipped; worksheets that look like
+summaries, repeat the quantities of earlier worksheets or hold nothing comparable are left
+out (with a note). Descriptions are read with the label grammar (`2" CW TYPE L COPPER` → CW
+2"; `4" NH CI SANITARY` → SAN 4"; `3/4" BALL VALVE` → valve 3/4"; `WATER CLOSET WC-1` →
+water closet; `2"V` → vent 2"). Insulation, hangers, labor, ductwork, sprinklers, electrical
+and site work are kept as lines *not compared* with the reason.
+
 Static: `/files/...` is NOT exposed; images are only served via the sheet endpoints.
 In production the backend also serves the built SPA from `frontend/dist` with an
 `index.html` fallback for client-side routes.

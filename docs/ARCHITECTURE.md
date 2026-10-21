@@ -123,6 +123,7 @@ if you need a change in someone else's module, note it in your final report.
 | `services/audit.py` | `record(session, …)` adds one history event to the caller's transaction (never raises); actor from `request.state.user` (bound to the request's session by `api/deps.get_request_db`), `System` for jobs; item snapshots, diffs and the plain-English summaries. Item events come from `services/items.py`, `find_similar.py` and `scales.py`; sheets, documents, jobs, projects and settings from `services/history_events.py` |
 | `services/approval.py` | `takeoff_hash(takeoff)`, `approve`, `withdraw`, `info` (stale = current hash ≠ approved hash) |
 | `schemas_exports.py`, `services/exports.py`, `api/exports.py` | client Excel template (`ExportTemplate` on `ProjectSettings.export_template`, `ExportTemplateInfo`, `ExportTemplateUpdate`); `services/exports.py`: `export_csv(..., detail="lines"\|"items", comments=True)`, `export_xlsx(..., template=False)`, `attach_approval(...)` (the takeoff route's approval, for exports), template upload / describe / update / delete. `services/takeoff.build` blanks every cost unless `ProjectSettings.show_pricing` |
+| `models_benchmark.py`, `schemas_benchmark.py`, `services/benchmarks.py`, `api/benchmarks.py` | validation against an estimator's manual takeoff (`benchmarks` table: file name, column `mapping`, lines read, `settings`); upload, mapping edits (the stored file is read again), comparison with the current takeoff, correction effort (`audit_events` when present, else item status), feasibility report (with per-sheet text statistics from the page cache, cached in `benchmarks/sheet_text.json`) and comparison workbook — see `docs/API.md` and `docs/ACCEPTANCE.md` |
 | `storage.py` | file layout helpers (below) |
 | `jobs.py` | worker pool: `submit(job_id, fn)`, progress updates, crash-safe status |
 | `api/*.py` | routers per resource (see `docs/API.md`) |
@@ -147,6 +148,16 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 | `export_template.py` | client Excel templates: `load_template(bytes)` (refuses .xls / macros / non-workbooks, lists what is not kept), `detect_layout(wb)` / `detect_columns(headers)` (fuzzy header matching), `data_block(ws, start_row)` (rows before the totals / footer), `fill_template(bytes, ExportTemplate, Takeoff, FillContext, extra_sheets=None) -> bytes` (inserts rows above the footer keeping formulas, merges, names, validation, conditional formats, drawings, tables and print setup consistent), `preview_rows(...)` |
 | `report.py` | `approval_stamp(approval) -> ApprovalStamp` (`APPROVED by … on …` / `DRAFT — not approved` / `CHANGED SINCE APPROVAL — …`), `without_pricing(t)`, `is_priced(t)` |
 
+### `backend/app/benchmark/` (validation against a manual takeoff; pure, no DB access)
+
+| File | Public API |
+|---|---|
+| `parse.py` | `read_file(data, filename) -> (list[Grid], warnings)` (.xlsx / .xlsm / .csv; `ParseError` with a sentence for unreadable files); `detect_mapping(grid) -> WorksheetMapping` (header row by known column names, contents check, inference without a header); `detect_mappings(grids)` (also leaves out summaries, worksheets repeating earlier ones and worksheets with nothing comparable); `read_lines(grids, mappings) -> list[ManualLine]` (heading / worksheet context, subtotals, sizes, systems, materials, fittings, valves, fixtures, units, existing, reasons for lines not compared); `parse_quantity`, `size_from_cell`, `sizes_in_text`, `previews`, `stats` |
+| `vocab.py` | estimator vocabulary: system names and abbreviations, materials, fixture names and tags, fitting and valve names, out-of-scope words (insulation, hangers, labor, ductwork, sprinklers, electrical, site work), units, subtotal rows |
+| `compare.py` | `compare(lines, takeoff, settings, *, include_existing, benchmark_id, project_id) -> Comparison` (rows keyed by category / system / item type / size / existing; fittings and valves across systems when the manual takeoff names none; hangers not compared); `status_of`, `system_totals`, `category_totals`, `agreement`; `acceptance(comparison, settings, correction, flagged_items) -> list[AcceptanceCheck]` |
+| `report.py` | `build(ReportInput) -> (title, blocks)` (Phase 1 feasibility report), `to_markdown`, `to_html` (standalone, escaped, no scripts), `text_kind(sheet, SheetText)` (text layer / outlined / SHX / image only) |
+| `workbook.py` | `to_xlsx(comparison, lines, project_name, benchmark_name) -> bytes` (Summary, Comparison, Manual lines, Correction effort) |
+
 ### Storage layout
 
 ```
@@ -157,6 +168,8 @@ $DATA_DIR/projects/{project_id}/documents/{document_id}/source.pdf   (CAD upload
                                                      /pages/page_000.png, thumb_000.png
                                                      /cache/page_000.json.gz, legend.json
 $DATA_DIR/projects/{project_id}/export_template.xlsx     the client's Excel form (mapping in project settings)
+$DATA_DIR/projects/{project_id}/benchmarks/{benchmark_id}/source.xlsx | source.csv   manual takeoffs for validation
+$DATA_DIR/projects/{project_id}/benchmarks/sheet_text.json   text statistics per page (feasibility report)
 ```
 
 `cache/page_NNN.json.gz` is the extracted page (`PageData`), gzip-compressed and stored
@@ -201,3 +214,12 @@ total LF within 3 % with the detected scale, ≥ 95 % LF on the right system, �
 fittings within 10 % per type, fixtures ≥ 95 % precision/recall, overlays on rotated pages).
 `scripts/evaluate.py` (`make eval`) writes the full-stack report `docs/ACCURACY.md`;
 `scripts/eval_pipes.py` evaluates the pipe engine alone.
+
+`backend/tests/fixtures/manual_takeoffs/` holds three estimator-style manual takeoffs of
+`set_basic.pdf` generated from its ground truth by `make_manual_takeoffs.py` (one worksheet
+with headings, subtotals and pricing; a markup-software CSV with feet-inch lengths and no
+system on fittings; a tab-per-system workbook with a Summary tab), each with three deliberate
+human differences (a missed fixture, an extra valve, a size typo) and the expected comparison
+in `expected.json`. `tests/test_benchmark_compare.py` checks each against a perfect takeoff;
+`tests/test_benchmark_e2e.py` runs the real pipeline and the comparison API, and reads the
+takeoff's own Excel / CSV export back as a manual takeoff (every row must match).
