@@ -470,6 +470,8 @@ def test_raster_set_is_traced_and_flagged_for_review(client, runs):
     # measured on the synthetic scan; see docs/ACCURACY.md (scale: half-size notes are flagged)
     assert t["recall"] >= 0.85 and t["sys_acc"] >= 0.8 and t["size_acc"] >= 0.6, t
     assert t["fixture_precision"] >= 0.8 and t["fixture_recall"] >= 0.7, t
+    # walls, grid lines, ducts and outlines are set aside as background, not traced as pipe
+    assert abs(t["lf_err"]) <= 0.25, t
 
     # manual takeoff still works on a scan: calibrate + draw a pipe
     s = next(x for x in run.sheets if x["sheet_number"] == "P1.0A")
