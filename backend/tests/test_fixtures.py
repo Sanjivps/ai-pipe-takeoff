@@ -704,3 +704,16 @@ def test_generated_set_fixture_accuracy(truth_path):
     print(f"{truth_path.name}: fixtures P={precision:.3f} R={recall:.3f} (tp={tp} fp={fp} fn={fn})")
     if "basic" in truth_path.name:
         assert precision >= 0.95 and recall >= 0.95, (precision, recall)
+
+
+def test_project_schedule_overrides_default_tag_vocabulary():
+    """On the client set 'RP' is a recirculation pump (fixture schedule), not the default
+    backflow preventer: the schedule read from the drawings always wins."""
+    from app.pipeline.types import FixtureTagInfo, Legend
+    from app.systems import TAG_TO_FIXTURE
+
+    assert TAG_TO_FIXTURE["RP"] == "backflow_preventer"
+    assert fx.resolve_fixture_type("RP") == "backflow_preventer"
+    legend = Legend(fixture_tags={"RP": FixtureTagInfo(tag="RP", fixture_type="pump", description="RECIRC PUMP")})
+    assert fx.resolve_fixture_type("RP", legend) == "pump"
+    assert fx.resolve_fixture_type("RP-1", legend) == "pump"

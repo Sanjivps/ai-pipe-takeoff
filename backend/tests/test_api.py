@@ -1050,6 +1050,27 @@ def test_llm_reads_legend_sheets_within_document_budget(data_dir, monkeypatch):
     jobs.shutdown(wait=True)
 
 
+def test_llm_only_reads_legend_and_schedule_sheets_the_vectors_could_not(data_dir, monkeypatch):
+    """Spend control: page 0 (vector legend parsed) gets no AI call; the schedule sheet with
+    no vector-readable schedule does, and its rows never override drawn schedule rows."""
+    fp = standard_pipeline()
+    fp.llm_available = True
+    fp.raster_pages = set()
+    fp.metas[0] = SheetMeta(sheet_number="P0.0", title="LEGEND", discipline="plumbing", sheet_type="legend",
+                            confidence=0.9, analyze=False)
+    fp.metas[1] = SheetMeta(sheet_number="P0.1", title="SCHEDULES", discipline="plumbing", sheet_type="schedule",
+                            confidence=0.9, analyze=False)
+    fp.install(monkeypatch)
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        body = upload(c, pid, make_pdf(2)).json()
+        assert wait_job(c, body["job"]["id"])["status"] == "done"
+        assert not any(p.startswith("legend:") for p in fp.llm_calls)  # vector legend found on page 0
+        legend = storage.legend_path(pid, body["document"]["id"]).read_text()
+        assert "WC-1" in legend and "water_closet" in legend  # AI schedule rows merged
+    jobs.shutdown(wait=True)
+
+
 def test_document_deleted_during_analysis(data_dir, monkeypatch):
     fp = standard_pipeline()
     fp.raster_pages = set()
