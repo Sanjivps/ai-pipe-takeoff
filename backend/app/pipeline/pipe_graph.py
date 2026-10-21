@@ -50,6 +50,7 @@ __all__ = [
     "cluster_lines",
     "merge_collinear",
     "bridge_gaps",
+    "bridge_dash_runs",
     "build_graph",
     "find_risers",
     "angle_deg",
@@ -335,6 +336,40 @@ def bridge_gaps(lines: Lines, pieces: Pieces, tol: Tolerances, judge: GapJudge, 
     return Pieces(line, t0, t1, joints, new_id[pieces.seg_piece], bridged)
 
 
+def bridge_dash_runs(lines: Lines, pieces: Pieces, tol: Tolerances) -> Pieces:
+    """Join the dashes of exploded dashed lines (loose dash segments with a regular gap).
+
+    A gap is a dash-pattern gap when both neighbours are short (dash-like) and an adjacent
+    gap on the same line has about the same length. Such gaps are bridged whatever passes
+    through them: a dashed vent crossing a water line must stay one line, even where the
+    water line happens to run through one of its dash gaps.
+    """
+    m = len(pieces)
+    if m < 3:
+        return pieces
+    order = np.lexsort((pieces.t0, pieces.line))
+    ln = pieces.line[order]
+    t0, t1 = pieces.t0[order], pieces.t1[order]
+    plen = t1 - t0
+    same = ln[1:] == ln[:-1]
+    gap = t0[1:] - t1[:-1]
+    short = plen <= 4.0 * tol.text
+    cand = same & (gap > 0) & (gap <= max(tol.dash_gap, 1.6 * tol.text)) & short[:-1] & short[1:]
+    ok = np.zeros(len(gap), dtype=bool)
+    for k in np.nonzero(cand)[0]:
+        for n in (k - 1, k + 1):
+            if 0 <= n < len(gap) and cand[n]:
+                g1, g2 = gap[k], gap[n]
+                if abs(g1 - g2) <= 0.35 * max(g1, g2) + 0.2:
+                    ok[k] = True
+                    break
+    pairs = {(int(order[k]), int(order[k + 1])) for k in np.nonzero(ok)[0]}
+    if not pairs:
+        return pieces
+    return bridge_gaps(lines, pieces, tol, lambda g: "dash" if (g.before, g.after) in pairs else None,
+                       max_gap=max(tol.dash_gap, 1.6 * tol.text))
+
+
 # --------------------------------------------------------------------------- graph
 
 @dataclass
@@ -401,11 +436,14 @@ class PipeGraph:
         return nid
 
 
-def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optional[np.ndarray] = None) -> PipeGraph:
+def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optional[np.ndarray] = None,
+                compatible: Optional[np.ndarray] = None) -> PipeGraph:
     """Planar graph from bridged pieces: T-splits, endpoint snapping, soft-joint nodes.
 
     ``group_rank`` (per style group, lower = preferred) decides which style survives when
-    two styles draw the same edge.
+    two styles draw the same edge. ``compatible`` (groups x groups, bool) says which pens
+    may connect at all (a gas line never tees into a waste line): incompatible pens only
+    cross.
     """
     m = len(pieces)
     empty = PipeGraph(np.zeros((0, 2)), np.zeros((0, 2), np.int64), np.zeros(0, np.int64), np.zeros(0, np.int64),
@@ -449,6 +487,9 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     tree = shapely.STRtree(geoms)
     qi, qj = tree.query(shapely.points(probes), predicate="dwithin", distance=tol.snap)
     sel = (qj != probe_piece[qi]) & keep[qj] & keep[probe_piece[qi]]
+    if compatible is not None:
+        pg = lines.group[pieces.line]
+        sel &= compatible[pg[probe_piece[qi]], pg[qj]]
     qi, qj = qi[sel], qj[sel]
     if len(qi):
         own = probe_piece[qi]
@@ -480,6 +521,9 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     junction_joint = np.zeros(len(probes), dtype=bool)
     junction_joint[np.asarray(split_src, dtype=np.int64)] = True
 
+    _close_elbow_gaps(moved, n_end, end_piece, junction_joint, U, keep, tol,
+                      None if compatible is None else (compatible, lines.group[pieces.line]))
+
     n_split = len(split_pt)
     pts_all = np.vstack([moved] + ([np.asarray(split_pt)] if n_split else []))
     owner = np.r_[probe_piece, np.asarray(split_piece, dtype=np.int64)].astype(np.int64)
@@ -490,6 +534,9 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     kd = cKDTree(pts_all)
     pairs = kd.query_pairs(r=tol.snap, output_type="ndarray")
     npts = len(pts_all)
+    if len(pairs) and compatible is not None:
+        pg = lines.group[pieces.line]
+        pairs = pairs[compatible[pg[owner[pairs[:, 0]]], pg[owner[pairs[:, 1]]]]]
     if len(pairs):
         mat = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(npts, npts))
         n_cl, cl = connected_components(mat, directed=False)
@@ -571,6 +618,40 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     graph = PipeGraph(node, edges, e_line, e_group, soft_only.copy())
     graph = _prune(graph, tol)
     return graph
+
+
+def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_mask: np.ndarray,
+                      U: np.ndarray, keep: np.ndarray, tol: Tolerances,
+                      compat: Optional[tuple[np.ndarray, np.ndarray]] = None) -> None:
+    """Sloppy corners: two non-parallel piece ends a little too far apart to snap, whose
+    lines meet just beyond (or slightly before) both ends, are moved onto that corner."""
+    if n_end < 2:
+        return
+    kd = cKDTree(pts[:n_end])
+    pairs = kd.query_pairs(r=2.4 * tol.snap, output_type="ndarray")
+    if len(pairs) == 0:
+        return
+    d = np.hypot(*(pts[pairs[:, 0]] - pts[pairs[:, 1]]).T)
+    pairs = pairs[d > tol.snap]  # closer pairs simply cluster
+    used = moved_mask[:n_end].copy()
+    for i, j in pairs.tolist():
+        if used[i] or used[j]:
+            continue
+        pi, pj = end_piece[i], end_piece[j]
+        if pi == pj or not (keep[pi] and keep[pj]):
+            continue
+        if compat is not None and not compat[0][compat[1][pi], compat[1][pj]]:
+            continue
+        denom = U[pi, 0] * U[pj, 1] - U[pi, 1] * U[pj, 0]
+        if abs(denom) < math.sin(math.radians(20)):
+            continue
+        w = pts[j] - pts[i]
+        s = (w[0] * U[pj, 1] - w[1] * U[pj, 0]) / denom
+        x = pts[i] + U[pi] * s
+        if np.hypot(*(x - pts[i])) <= 1.6 * tol.snap and np.hypot(*(x - pts[j])) <= 1.6 * tol.snap:
+            pts[i] = x
+            pts[j] = x
+            used[i] = used[j] = True
 
 
 def _prune(g: PipeGraph, tol: Tolerances) -> PipeGraph:

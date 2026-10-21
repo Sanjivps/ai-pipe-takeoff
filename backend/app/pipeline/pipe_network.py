@@ -52,8 +52,8 @@ from scipy.spatial import cKDTree
 
 from app.systems import SYSTEMS, size_label
 
-from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bridge_gaps, build_graph, cluster_lines, \
-    find_risers, merge_collinear
+from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bridge_dash_runs, bridge_gaps, build_graph, \
+    cluster_lines, find_risers, merge_collinear
 from .pipe_styles import SegmentTable, StyleVerdict, classify_styles, style_stats
 from .types import (
     DetectedFitting,
@@ -76,6 +76,10 @@ COLLINEAR_DEFLECTION_DEG = 6.0  # a degree-2 joint deflecting less than this is 
 PARALLEL_SIN = math.sin(math.radians(12.0))
 TEXT_BOX_ASCENT = 1.075  # PyMuPDF span box above the baseline / font size
 TEXT_BOX_DESCENT = 0.299
+
+# Systems that can physically connect (a branch of one tees into a main of the other).
+_FAMILY = {"CW": "water", "HW": "water", "HWR": "water", "SAN": "dwv", "VENT": "dwv", "STORM": "dwv", "CD": "dwv",
+           "GAS": "gas", "HHW": "hydronic", "CHW": "hydronic", "CNDW": "hydronic", "RL": "refrigerant"}
 
 # iso axes on screen (y down): model x, y, z of a true 30-degree isometric
 _ISO_AXES = np.array([[math.cos(math.radians(30)), -0.5], [-math.cos(math.radians(30)), -0.5], [0.0, -1.0]])
@@ -430,14 +434,19 @@ class _Detector:
         xy = t.xy[sel]
         group = t.style[sel]
         lines = cluster_lines(xy, group, tol)
-        pieces0 = merge_collinear(lines, tol)
+        pieces0 = bridge_dash_runs(lines, merge_collinear(lines, tol), tol)
         judge = _GapJudge(self, lines, pieces0)
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
         pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
         rank = np.array([-(v.label_hits + (100 if v.source in ("override", "legend", "layer") else 0))
                          for v in self.verdicts], dtype=float)
+        fam = [_FAMILY.get(v.system or "", "") for v in self.verdicts]
+        compat = np.array([[not a or not b or a == b for b in fam] for a in fam], dtype=bool)
         self.lines_geom = lines
-        return build_graph(lines, pieces, tol, rank)
+        # inline devices (valves, backflow preventers ...) bridged in a pipe: run-boundary candidates
+        self.device_pts = [lines.points(np.array([pieces.line[p]]), np.array([0.5 * (t0 + t1)]))[0]
+                           for p in range(len(pieces)) for t0, t1, why in pieces.bridged[p] if why == "symbol"]
+        return build_graph(lines, pieces, tol, rank, compat)
 
     # ------------------------------------------------------------------ association
     def _edge_arrays(self) -> tuple[np.ndarray, np.ndarray]:
@@ -610,6 +619,11 @@ class _Detector:
 
     # ------------------------------------------------------------------ attributes
     def _assign(self, attachments: list[_Attach]) -> None:
+        self.line_devices: dict[int, list[float]] = defaultdict(list)
+        for p in getattr(self, "device_pts", []):
+            for e in self.edge_tree.query(shapely.Point(*p), predicate="dwithin", distance=0.5):
+                self.line_devices[int(self.edge_line[e])].append(self._arc(int(e), np.asarray(p)))
+                break
         for at in attachments:
             ln = self.lines[self.edge_line[at.edge]]
             ln.attach.append((self._arc(at.edge, at.point), at))
@@ -624,20 +638,22 @@ class _Detector:
         if not ln.attach:
             ln.runs = [_Run(ln.id, 0.0, ln.length)]
             return
-        cuts: list[float] = []
-        groups: list[list[_Attach]] = [[ln.attach[0][1]]]
-        prev_s = ln.attach[0][0]
-        for s, at in ln.attach[1:]:
-            cur = groups[-1]
-            if _conflict(cur, at):
-                cuts.append(self._choose_cut(ln, prev_s, s))
-                groups.append([at])
+        # group consecutive agreeing labels; a new group starts at every disagreement
+        groups: list[list[tuple[float, _Attach]]] = [[ln.attach[0]]]
+        for item in ln.attach[1:]:
+            if _conflict([a for _s, a in groups[-1]], item[1]):
+                groups.append([item])
             else:
-                cur.append(at)
-            prev_s = s
+                groups[-1].append(item)
+        cuts: list[float] = []
+        for k in range(1, len(groups)):
+            start = cuts[-1] if cuts else 0.0
+            end = ln.length if k == len(groups) - 1 else None
+            cuts.append(self._choose_cut(ln, groups[k - 1], groups[k], start, end))
         bounds = [0.0] + cuts + [ln.length]
         runs = []
-        for k, grp in enumerate(groups):
+        for k, items in enumerate(groups):
+            grp = [a for _s, a in items]
             r = _Run(ln.id, bounds[k], bounds[k + 1])
             sizes = [a.size for a in grp if a.size is not None]
             systems = [a.system for a in grp if a.system]
@@ -664,16 +680,22 @@ class _Detector:
                             break
         ln.runs = runs
 
-    def _choose_cut(self, ln: _Line, s_a: float, s_b: float) -> float:
-        """Where between two disagreeing labels the run changes: a drawn joint if any,
-        else the node closest to the middle, else the middle itself."""
+    def _choose_cut(self, ln: _Line, left: list[tuple[float, _Attach]], right: list[tuple[float, _Attach]],
+                    start: float, end: Optional[float]) -> float:
+        """Where between two disagreeing label groups the run changes.
+
+        Candidates are the line's nodes and inline devices between the two labels. A
+        drawn joint (where the drafter ended one polyline and began the next) or an inline
+        device is preferred when it is the only one; with several, the candidate nearest
+        to where "each label sits mid-run" puts the boundary (single-label runs), else
+        nearest to the middle between the labels.
+        """
         g = self.graph
+        s_a, s_b = left[-1][0], right[0][0]
         eps = 0.5 * self.tol.snap
-        mid = 0.5 * (s_a + s_b)
         deg = self._deg
-        best: Optional[tuple[float, float, float]] = None
-        last = len(ln.nodes) - 1
-        for i in range(1, last):
+        cands: list[tuple[float, float]] = []  # (class, arc)
+        for i in range(1, len(ln.nodes) - 1):
             s = float(ln.cum[i])
             if not (s_a + eps < s < s_b - eps):
                 continue
@@ -684,10 +706,24 @@ class _Detector:
                 cls = 0.5 if self._deflection(ln, i) < COLLINEAR_DEFLECTION_DEG else 1.0
             else:
                 cls = 1.0
-            key = (cls, abs(s - mid), s)
-            if best is None or key < best:
-                best = key
-        return best[2] if best is not None else mid
+            cands.append((cls, s))
+        for s in self.line_devices.get(ln.id, []):
+            if s_a + eps < s < s_b - eps:
+                cands.append((0.0, float(s)))
+        mid = 0.5 * (s_a + s_b)
+        if not cands:
+            return mid
+        best_cls = min(c for c, _s in cands)
+        pool = [s for c, s in cands if c == best_cls]
+        if len(pool) == 1:
+            return pool[0]
+        estimates = []
+        if len(left) == 1:
+            estimates.append(2.0 * s_a - start)
+        if end is not None and len(right) == 1:
+            estimates.append(2.0 * s_b - end)
+        target = float(np.clip(np.mean(estimates), s_a, s_b)) if estimates else mid
+        return min(pool, key=lambda s: (abs(s - target), s))
 
     @property
     def _deg(self) -> np.ndarray:
