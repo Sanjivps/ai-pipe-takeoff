@@ -105,7 +105,7 @@ import cv2
 import numpy as np
 import pymupdf
 
-from .types import BBox, PageData, Segment, Style, TextSpan, VPath, page_from_json, to_json
+from .types import BBox, PageData, Segment, Style, TextSpan, VPath, page_from_json
 
 log = logging.getLogger(__name__)
 
