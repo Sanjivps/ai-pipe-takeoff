@@ -28,12 +28,12 @@ dev: ## Run API (:8000, auto-reload) and web app (:5173) together; Ctrl-C stops 
 	@echo "API  http://localhost:$(API_PORT)/api/docs"
 	@echo "App  http://localhost:$(WEB_PORT)"
 	@trap 'kill 0' INT TERM EXIT; \
-	  (cd backend && .venv/bin/uvicorn app.main:app --reload --port $(API_PORT)) & \
+	  (cd backend && .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port $(API_PORT)) & \
 	  (cd frontend && VITE_API_PROXY=http://localhost:$(API_PORT) VITE_PORT=$(WEB_PORT) npm run dev) & \
 	  wait
 
 backend: ## Run only the API (:8000, auto-reload)
-	cd backend && .venv/bin/uvicorn app.main:app --reload --port $(API_PORT)
+	cd backend && .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port $(API_PORT)
 
 frontend: ## Run only the web app dev server (:5173)
 	cd frontend && VITE_API_PROXY=http://localhost:$(API_PORT) VITE_PORT=$(WEB_PORT) npm run dev

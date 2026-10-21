@@ -64,6 +64,32 @@ most legends are parsed from the PDF text, so `classify_sheet` and `read_legend`
 where the parser comes up short. The per-document budget (`LLM_MAX_CALLS_PER_DOC`, 40) caps
 the worst case.
 
+## Spend limits
+
+Two caps bound what the assists can spend; cached answers count against neither.
+
+| Cap | Default | Scope | When reached |
+|---|---|---|---|
+| `LLM_MAX_CALLS_PER_DOC` | `40` | API requests for one uploaded document (one analysis run) | the remaining assists of that document return their empty result |
+| `LLM_MAX_CALLS_PER_DAY` | `300` | API requests by the whole install per UTC day | every assist returns its empty result until 00:00 UTC |
+
+The daily count lives on disk, next to the response cache, as a one-number text file per UTC
+day (`$DATA_DIR/llm_cache/usage/calls_YYYY-MM-DD.txt`), so it survives restarts and is shared
+by worker threads (a thread lock) and processes (an advisory file lock). Both caps are checked
+before a request is sent; a request the daily cap refuses does not use up the document's
+budget. Reaching either cap is logged once (`llm: daily AI call cap reached …`, event
+`llm.daily_cap`) and is never an error: the analysis carries on exactly as with the AI off
+(the geometric pipeline, then the manual tools). At the measured worst case of 40 requests per
+project the default allows about seven fully AI-assisted projects a day, roughly $4; raise it
+for a busy team, set `-1` for no daily limit or `0` for cached answers only. If the counter
+cannot be written (read-only disk) the daily cap is not enforced and that is logged once; the
+per-document budget still applies.
+
+`GET /api/meta` reports why the assists are off (`llm_reason`): `no_key` (no
+`ANTHROPIC_API_KEY`), `disabled_by_server` (`LLM_DISABLED=1`) or `key_rejected` (the API
+answered 401/403 to this key since the server started). It is bookkeeping only: `/meta`
+never calls the API.
+
 ## Overrides
 
 Resolved per call: process environment → `backend/.env` → `app.config` → default.
@@ -78,7 +104,7 @@ Resolved per call: process environment → `backend/.env` → `app.config` → d
 | `LLM_ESCALATE_BELOW` | `0.6` | Confidence below which an answer is escalated |
 | `LLM_LEGEND_DPI` | `220` | Effective dpi legend sheets are upsampled towards (at most 1.6x, at most 4 tiles); `130` turns upsampling off |
 | `LLM_FALLBACKS` | `1` | Server-side refusal fallbacks on Opus / Sonnet |
-| `LLM_DISABLED`, `LLM_MAX_CALLS_PER_DOC`, `LLM_CACHE`, `LLM_CACHE_DIR`, `LLM_TIMEOUT_S`, `LLM_MAX_RETRIES`, `LLM_TILE_MAX_PX`, `LLM_MAX_TILES`, `LLM_CONCURRENCY` | see `llm.py` | Operational settings |
+| `LLM_DISABLED`, `LLM_MAX_CALLS_PER_DOC`, `LLM_MAX_CALLS_PER_DAY`, `LLM_CACHE`, `LLM_CACHE_DIR`, `LLM_TIMEOUT_S`, `LLM_MAX_RETRIES`, `LLM_TILE_MAX_PX`, `LLM_MAX_TILES`, `LLM_CONCURRENCY` | see `llm.py` | Operational settings |
 
 Example: `LLM_MODEL_LEGEND=claude-sonnet-5-5 LLM_EFFORT_LEGEND=medium` trades legend recall
 for a lower bill.

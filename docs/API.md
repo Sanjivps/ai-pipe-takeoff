@@ -13,7 +13,7 @@ client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOC
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/health` | | `{"status":"ok","llm_available":bool,"version":str}` |
-| GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "max_upload_mb": int}` |
+| GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "llm_reason": "no_key" \| "disabled_by_server" \| "key_rejected" \| null, "max_upload_mb": int, "max_pages": int}` |
 
 ## Projects & settings
 | Method | Path | Body | Returns |
@@ -29,7 +29,7 @@ client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOC
 ## Documents & jobs
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/projects/{pid}/documents` | multipart `file` (PDF); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) |
+| POST | `/projects/{pid}/documents` | multipart `file` (PDF); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`; the message names the earlier upload); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) or over `MAX_PAGES` pages; 415 not a PDF; 422 damaged, password-protected or empty PDF |
 | GET | `/projects/{pid}/documents` | | `DocumentOut[]` |
 | POST | `/documents/{did}/reanalyze` | | `JobOut` (202) — analyzes a file again from scratch, rebuilding its sheets. Only for a document with status `error` (failed or interrupted by a restart; 409 otherwise, and 409 while a job for it is active); 404 when the uploaded file is gone |
 | DELETE | `/documents/{did}` | | 204 (removes its sheets/items/files) |
@@ -68,8 +68,8 @@ client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOC
 |---|---|---|---|
 | GET | `/projects/{pid}/takeoff` | `include_existing`, `sheet_ids` (comma list) | `Takeoff` |
 | GET | `/projects/{pid}/export.csv` | same | `text/csv` attachment |
-| GET | `/projects/{pid}/export.xlsx` | same | xlsx attachment (Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets) |
-| GET | `/projects/{pid}/export.pdf` | | marked-up drawings PDF attachment |
+| GET | `/projects/{pid}/export.xlsx` | same | xlsx attachment (Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets). The Sheets tab lists each sheet's takeoff quantities next to what was detected on it: `Detected Pipe Runs`, `Detected New Pipe LF`, `Detected Existing Pipe LF`, fittings, fixtures |
+| GET | `/projects/{pid}/export.pdf` | same | marked-up drawings PDF attachment. Each page's footer gives the pipe the takeoff counts on it; existing pipe is shown as `Existing N LF not counted`, or as `incl. N LF existing` when existing work is included |
 
 Static: `/files/...` is NOT exposed; images are only served via the sheet endpoints.
 In production the backend also serves the built SPA from `frontend/dist` with an
@@ -104,11 +104,27 @@ In production the backend also serves the built SPA from `frontend/dist` with an
 * **Takeoff lines**: `TakeoffLine.by_sheet` maps sheet label → quantity before waste (LF or
   EA; hangers are apportioned by pipe length so they add up exactly, a sheet may round to 0
   and be omitted); fixture lines carry `tag` (e.g. `"WC-1"`).
-* **Project stats**: `ProjectStats.total_pipe_ft` = measured NEW pipe on included sheets;
-  `existing_pipe_ft` = measured existing pipe on included sheets.
-* **Sheet warnings** include extraction problems reported by the PDF reader
-  (`PageData.warnings`, e.g. damaged content), scale warnings, and why detection was skipped.
+* **Project stats** (`ProjectStats`): `total_pipe_ft` = measured NEW pipe on included sheets;
+  `existing_pipe_ft` = measured existing pipe on included sheets; `sheets_included` = sheets
+  counted in the takeoff and `sheets_included_reviewed` = those of them marked reviewed (the
+  review progress); `sheets_reviewed` = every reviewed sheet, included or not.
+* **Sheet counts** (`SheetOut.counts`, `SheetCounts`): `pipes`, `fittings`, `fixtures` count
+  every item on the sheet; `pipe_ft` is measured NEW pipe only and `existing_pipe_ft` the
+  measured existing "(E)" pipe.
+* **AI status**: `Meta.llm_reason` is `null` while the assists are available, else why not:
+  `no_key` (no `ANTHROPIC_API_KEY`), `disabled_by_server` (`LLM_DISABLED=1`) or
+  `key_rejected` (the API answered 401/403 to this key since the server started). `/meta`
+  never calls the AI API. Spend caps: docs/LLM.md > Spend limits.
+* **Sheet warnings** are plain sentences that say what to do next: extraction problems
+  reported by the PDF reader (`PageData.warnings`, e.g. damaged content, too much linework or
+  text to analyze), scale warnings, why detection was skipped, and detector steps that failed
+  ("Automatic analysis could not finish tracing the pipes on this sheet …"). Exception types
+  and other technical detail go to the server log only. A scanned sheet of a half-size format
+  (11x17, 12x18, 15x21) starts with `scale.warning` (also in `warnings`) asking for a
+  calibration; setting the scale clears it.
 * **Jobs**: `JobOut.message` is written for the estimator ("Reading page 3 of 18",
-  "Analyzing P1.0A (sheet 2 of 4)", "Done — 4 of 7 sheets analyzed: …").
+  "Analyzing P1.0A (sheet 2 of 4)", "Done — 4 of 7 sheets analyzed: …"); `JobOut.error` and
+  `DocumentOut.error` are sentences too ("The PDF could not be read (the file may be
+  damaged). …", "The server restarted before the analysis finished.").
 
 Interactive OpenAPI docs: `/api/docs` (schema at `/api/openapi.json`).

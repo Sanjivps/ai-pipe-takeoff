@@ -2,9 +2,17 @@
 
 ::
 
+    $DATA_DIR/app.db
+    $DATA_DIR/llm_cache/{key[:2]}/{key}.json, usage/calls_YYYY-MM-DD.txt   (AI answers, daily count)
     $DATA_DIR/projects/{project_id}/documents/{document_id}/source.pdf
                                                          /pages/page_000.png, thumb_000.png
-                                                         /cache/page_000.json, legend.json, llm/...
+                                                         /cache/page_000.json.gz, legend.json
+
+``cache/page_NNN.json.gz`` is one extracted page (``PageData``: linework, text, styles),
+gzip-compressed, column-by-column JSON (``format`` 2); legacy row-by-row
+``page_NNN.json`` files from older installs are still read. Analysis loads one page at a
+time from this cache (``pdf_extract.extract_document(..., keep_geometry=False)`` returns
+geometry-free stubs), so memory does not grow with the size of the set.
 
 Every path handed out by this module is checked to live inside ``DATA_DIR``; ids must be
 32-char hex (uuid4().hex) and relative paths coming from the DB are resolved with

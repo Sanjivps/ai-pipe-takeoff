@@ -38,8 +38,12 @@ risers, details) have no length.
 
 ```
 upload PDF ─► documents row + job ─► worker: orchestrator.analyze_document()
-  1. pdf_extract.extract_document()      → PageData per page (+ PNG renders, JSON cache,
-                                           PageData.warnings); sheet rows created at once
+  1. pdf_extract.extract_document(..., keep_geometry=False)
+                                         → geometry-free PageData stubs (+ PNG renders, the
+                                           page cache cache/page_NNN.json.gz, PageData.warnings);
+                                           sheet rows created at once. Every later step loads
+                                           ONE page's geometry from the cache (load_page), so
+                                           memory does not grow with the size of the set
   2. sheet_meta.analyze_sheet_meta()     → sheet number / title / discipline / type
      (+ llm.classify_sheet only for scans / unreadable title blocks)
   3. legend.build_legend() per page, merged → abbreviations, line types, symbols, schedule tags
@@ -60,13 +64,29 @@ upload PDF ─► documents row + job ─► worker: orchestrator.analyze_docume
 UI review/edit ─► REST CRUD ─► takeoff.compute.build_takeoff() ─► exports
 ```
 
-Vision-LLM assists run only when `llm.is_available()` (API key set, `LLM_DISABLED` not 1)
-and the project's `use_llm` setting is on, inside `llm.document_budget(document_id)`.
-On a clean vector set no AI call is made at all; see `docs/LLM.md` for models and cost.
+Vision-LLM assists run only when `llm.is_available()` (API key set, `LLM_DISABLED` not 1,
+key not rejected) and the project's `use_llm` setting is on, inside
+`llm.document_budget(document_id)` and under the install-wide daily cap
+(`LLM_MAX_CALLS_PER_DAY`, counted on disk). On a clean vector set no AI call is made at all;
+see `docs/LLM.md` for models, cost and spend limits. `llm.unavailable_reason()` feeds
+`Meta.llm_reason` without calling the API.
 
-Scanned (raster) pages are flagged ("Image-only sheet …"), get their sheet number / title
-from the LLM when enabled, stay **included** in the takeoff for manual work (unless known to
-be a cover / legend / schedule / specs or non-piping discipline), and are never auto-detected.
+Scanned (raster) pages are flagged ("This is an image-only (scanned) sheet …"), get their
+sheet number / title from the LLM when enabled, stay **included** in the takeoff for manual
+work (unless known to be a cover / legend / schedule / specs or non-piping discipline), and
+are never auto-detected. A scanned page of a half-size format (11x17, 12x18, 15x21) starts
+with a `scale.warning` asking for a calibration (`persistence.new_sheet_from_page`).
+
+Every sheet warning and job message is a plain sentence for the estimator that says what to
+do next; exception types and other technical detail go to the server log only (a failed
+detector step becomes "Automatic analysis could not finish <step> on this sheet …").
+
+**Abuse limits.** Uploads are refused above `MAX_UPLOAD_MB` (streamed, 413) and above
+`MAX_PAGES` pages (page tree only, read under `MUPDF_LOCK` at upload, 413). Pages are
+processed one at a time; a page with more than `MAX_DRAWINGS_PER_PAGE` drawing items or
+`MAX_SEGMENTS_PER_PAGE` segments keeps no geometry and goes to the manual tools, a page with
+more than `MAX_TEXTS_PER_PAGE` text spans keeps the first ones (both with a sheet warning),
+and huge pages are rendered at a lower dpi (`MAX_RENDER_PIXELS`). None of these fails the job.
 
 MuPDF is not thread-safe: every PyMuPDF call (extraction, upload inspection, marked-PDF
 export) runs under `pdf_extract.MUPDF_LOCK`.
@@ -81,27 +101,27 @@ if you need a change in someone else's module, note it in your final report.
 | File | Public API |
 |---|---|
 | `types.py` (contract, fixed) | dataclasses; `to_json`, `page_from_json`, `legend_from_dict` |
-| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json` (paths in PageData are relative to `out_dir`). `extract_page(page: pymupdf.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData`. `render_page(pdf_path, index, out_path, dpi)`. |
+| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None, *, keep_geometry: bool = True) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json.gz` (gzip, column-by-column JSON, `format` 2; paths in PageData are relative to `out_dir`); `keep_geometry=False` returns light stubs (no styles / paths / segments / texts / layers) for callers that process one page at a time. `extract_page(page: pymupdf.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData` (reads the `.json.gz` cache, or a legacy `page_NNN.json`). `render_page(pdf_path, index, out_path, dpi)`. Per-page caps: `MAX_DRAWINGS_PER_PAGE`, `MAX_SEGMENTS_PER_PAGE`, `MAX_TEXTS_PER_PAGE`. |
 | `sheet_meta.py` | `analyze_sheet_meta(page: PageData) -> SheetMeta` (title-block parsing: sheet number like `P1.0A`, `P-101`, `M2.01`; title; discipline from prefix+title; sheet type) |
-| `scale_views.py` | `parse_scale_text(text: str) -> ScaleInfo \| None` (`1/4" = 1'-0"`, `1/8"=1'-0"`, `3/16" = 1'-0"`, `1" = 10'`, `1:50`, `NTS`, `SCALE: NONE`); `detect_views(page: PageData) -> list[View]`; `primary_scale(views, page) -> ScaleInfo`; `calibrate(p1, p2, distance_ft) -> float` |
+| `scale_views.py` | `parse_scale_text(text: str) -> ScaleInfo \| None` (`1/4" = 1'-0"`, `1/8"=1'-0"`, `3/16" = 1'-0"`, `1" = 10'`, `1:50`, `NTS`, `SCALE: NONE`); `detect_views(page: PageData) -> list[View]`; `primary_scale(views, page) -> ScaleInfo`; `calibrate(p1, p2, distance_ft) -> float`; `half_size_format(w, h)`, `scanned_half_size_warning(w, h)`. View kinds from titles: RISER / ISOMETRIC / DIAGRAM → `riser`; a title with PLAN is a `plan` (`PLUMBING PLAN - SECTION A`, `FLOOR PLAN SECTION`) unless it ends in DETAIL; otherwise SECTION / DETAIL / ELEVATION → `detail` |
 | `labels.py` | `parse_pipe_label(text: str, aliases: dict[str,str] \| None = None) -> PipeLabel \| None`; `find_pipe_labels(page: PageData, legend: Legend \| None = None) -> list[PipeLabel]` (merges adjacent spans, e.g. `2"` + `V`) |
 | `legend.py` | `parse_legend_page(page: PageData) -> Legend`; `parse_schedule_page(page: PageData) -> dict[str, FixtureTagInfo]`; `build_legend(pages: list[PageData], metas: list[SheetMeta]) -> Legend`; `merge_legends(a: Legend, b: Legend) -> Legend` |
 | `pipe_network.py` | `detect_pipes(page: PageData, labels: list[PipeLabel], views: list[View], legend: Legend \| None = None, settings: PipelineSettings \| None = None) -> PipeDetectionResult` (style classification, segment graph, gap bridging, label association, size propagation, runs, fitting inference) |
 | `fixtures.py` | `find_fixture_tags(page: PageData, legend: Legend \| None = None) -> list[FixtureTag]`; `detect_fixtures(page: PageData, tags: list[FixtureTag], legend: Legend \| None, views: list[View]) -> list[DetectedFixture]` (tags inside `riser`/`detail` views are NOT returned — iso diagrams repeat plan tags); `find_similar(page: PageData, bbox: BBox, threshold: float = 0.8, image_path: str \| None = None, target_page: PageData \| None = None, target_image_path: str \| None = None) -> list[BBox]` (count-by-example: the example is cut from `page`/`image_path` at `bbox`; matches are searched on the target page if given, else on the same page; vector signature match, raster template-match fallback; the example's own bbox is included in same-page results) |
-| `llm.py` | Claude vision helpers, all optional & cached: `is_available() -> bool`; `classify_sheet(image_path) -> SheetMeta \| None`; `read_legend(image_path) -> Legend \| None`; `read_schedule(image_path) -> dict[str, FixtureTagInfo]`; `classify_symbols(crops: list[bytes], candidates: list[str]) -> list[str \| None]`; `review_labels(image_path, region: BBox, labels: list[PipeLabel]) -> list[PipeLabel]` |
+| `llm.py` | Claude vision helpers, all optional, cached and budgeted (per document and per UTC day): `is_available() -> bool`; `unavailable_reason() -> "no_key" \| "disabled_by_server" \| "key_rejected" \| None`; `daily_calls_used() -> int`; `classify_sheet(image_path) -> SheetMeta \| None`; `read_legend(image_path) -> Legend \| None`; `read_schedule(image_path) -> dict[str, FixtureTagInfo]`; `classify_symbols(crops: list[bytes], candidates: list[str]) -> list[str \| None]`; `review_labels(image_path, region: BBox, labels: list[PipeLabel]) -> list[PipeLabel]` |
 | `orchestrator.py` | `analyze_document(document_id: str, progress: Callable[[float,str],None]) -> None`; `reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progress) -> None`; `analyze_page(page, meta, legend, settings, *, symbol_library=None, progress=None) -> SheetAnalysis`; `build_project_legend(pages, metas, doc_dir, use_llm) -> Legend` — the only pipeline file that touches the DB. Pipeline modules are plain imports (a broken module fails loudly); tests swap them by patching the orchestrator's module attributes |
 
 ### `backend/app/` (service)
 
 | File | Purpose |
 |---|---|
-| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `CORS_ORIGINS`, `WORKERS` (2), `FRONTEND_DIST` |
+| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `APP_PASSWORD` (HTTP Basic for every route but `/api/health`), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md) |
 | `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). `init_db()` creates tables and adds columns introduced later (`_ADDED_COLUMNS`, e.g. `fittings.existing`) to older databases |
 | `services/` | ORM → schema serializers (`sheet_out`, `pipe_out`, …), persistence of `SheetAnalysis`, length recomputation |
 | `storage.py` | file layout helpers (below) |
 | `jobs.py` | worker pool: `submit(job_id, fn)`, progress updates, crash-safe status |
 | `api/*.py` | routers per resource (see `docs/API.md`) |
-| `main.py` | app factory, routers, CORS, static file serving for page images, SPA fallback in prod |
+| `main.py` | app factory, routers, CORS, password check, trusted hosts, gzip for responses over 1 KB, optional API docs, SPA fallback in prod |
 | `systems.py` (contract) | system / fixture / fitting / size vocabularies |
 | `schemas.py` (contract) | API models |
 
@@ -122,10 +142,15 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 
 ```
 $DATA_DIR/app.db
+$DATA_DIR/llm_cache/{key[:2]}/{key}.json                AI answers (shared by all projects)
+$DATA_DIR/llm_cache/usage/calls_YYYY-MM-DD.txt          AI requests made that UTC day
 $DATA_DIR/projects/{project_id}/documents/{document_id}/source.pdf
                                                      /pages/page_000.png, thumb_000.png
-                                                     /cache/page_000.json, legend.json, llm/…
+                                                     /cache/page_000.json.gz, legend.json
 ```
+
+`cache/page_NNN.json.gz` is the extracted page (`PageData`), gzip-compressed and stored
+column by column (`format` 2); legacy row-by-row `page_NNN.json` files are still read.
 
 ## Style keys
 

@@ -7,7 +7,10 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
 
 ## How it works for the estimator
 
-1. **Create a project and upload the drawing set** (PDF, up to 200 MB by default).
+1. **Create a project and upload the drawing set** (PDF, up to 200 MB and 500 pages by
+   default). Uploading the same file to a project twice is caught (it would count every
+   sheet twice); a file whose analysis failed or was interrupted can be re-analyzed from the
+   project page.
 2. **Sheets are classified automatically**: sheet number, title, discipline and type are
    read from each title block. Plumbing and mechanical plans are analyzed; covers, legends,
    schedules and other trades are listed but skipped.
@@ -87,9 +90,11 @@ never committed). `docker compose` reads the same file if it exists.
 | `LLM_MODEL_<TASK>`, `LLM_EFFORT_<TASK>` | measured per task | Model / effort per AI task (`CLASSIFY`, `LEGEND`, `SCHEDULE`, `SYMBOLS`, `REVIEW`, `RASTER`). Defaults are the cheapest models that met the accuracy bar — see [docs/LLM.md](docs/LLM.md). |
 | `LLM_MODEL` | unset | Forces one model for every task (overrides the per-task routing; normally leave unset). |
 | `LLM_MAX_CALLS_PER_DOC` | `40` | Cap on AI requests per uploaded document (cached answers are free). |
+| `LLM_MAX_CALLS_PER_DAY` | `300` | Cap on AI requests per UTC day for the whole install, counted on disk (about $4 a day at the measured worst case). `-1` = no daily cap. |
 | `DATA_DIR` | `backend/data` | Database, uploaded PDFs, sheet images, AI response cache. |
 | `RENDER_DPI` | `150` | Resolution of the sheet images shown in the viewer. |
 | `MAX_UPLOAD_MB` | `200` | Upload size limit. |
+| `MAX_PAGES` | `500` | Page limit per uploaded PDF (checked before any analysis starts). |
 | `WORKERS` | `2` | Documents analyzed in parallel. |
 | `CORS_ORIGINS` | `http://localhost:5173` | Allowed browser origins in development. |
 | `APP_PASSWORD` | empty | Shared password for the whole app (browser sign-in prompt, any user name). Set it for any install other people can reach. |
@@ -102,25 +107,35 @@ and unit prices, AI on/off) are edited in the app's **Settings** tab.
 **AI spend is kept to what geometry cannot do.** On a vector (CAD-exported) set the analysis
 is purely geometric and makes no AI calls. The assists are used only to read the title block
 of scanned or unreadable sheets and legend / schedule sheets the vector parser could not
-read; answers are cached, budgeted per document, and never override what is drawn.
+read; answers are cached, budgeted per document and per day, and never override what is
+drawn. The Settings tab says why the AI is off when it is (no key, turned off on the server,
+or key rejected).
 
 ## Deploying
 
 Out of the box the app has no sign-in and answers only on `localhost`: right for one
-estimator on their own machine. Before putting it where others can reach it:
+estimator on their own machine (`make dev` and `docker compose` both bind to `127.0.0.1`,
+and requests for any other host name are refused). Before putting it where others can reach
+it:
 
 1. **Set a password and your host name** in `backend/.env` (or the container environment):
    `APP_PASSWORD=<a long shared password>` and `ALLOWED_HOSTS=takeoff.example.com`. The
-   browser asks for the password once (any user name); `/api/health` stays open for health checks.
+   browser asks for the password once (any user name); `/api/health` stays open for health
+   checks. `ALLOWED_HOSTS` lists every name the app is reached by; anything else gets a 400.
 2. **Run it behind an HTTPS reverse proxy** (Caddy, nginx, a cloud load balancer). Uvicorn
    already trusts the proxy's forwarded headers (`--proxy-headers`). Set the proxy's body
    limit a little above `MAX_UPLOAD_MB` (e.g. nginx `client_max_body_size 201m`).
 3. **Only then open the port**: `docker-compose.yml` binds `127.0.0.1:8000`; change it (or
    point the proxy at it on the same host) only when the app sits behind that proxy.
 4. **Turn off the API explorer**: `API_DOCS=0`.
+5. **Size the upload limits for your sets**: `MAX_UPLOAD_MB` (default 200) and `MAX_PAGES`
+   (default 500) refuse oversized files at upload with a plain message. Each page is
+   processed on its own, and a page with an unreasonable amount of linework or text is kept
+   for manual takeoff instead of being analyzed, so one bad file cannot exhaust the server.
 
-AI spend is capped per document (`LLM_MAX_CALLS_PER_DOC`); with a password in place only
-your team can upload, so only your team can spend.
+AI spend is capped per document (`LLM_MAX_CALLS_PER_DOC`) and per day for the whole install
+(`LLM_MAX_CALLS_PER_DAY`); with a password in place only your team can upload, so only your
+team can spend.
 
 ## How it works (pipeline)
 
@@ -178,4 +193,11 @@ Dockerfile, docker-compose.yml, Makefile
 ## API
 
 REST API under `/api`, documented in [docs/API.md](docs/API.md); interactive OpenAPI docs at
-`http://localhost:8000/api/docs` while the server runs.
+`http://localhost:8000/api/docs` while the server runs (unless `API_DOCS=0`). With
+`APP_PASSWORD` set every route but `/api/health` needs HTTP Basic auth; responses over 1 KB
+are gzip-compressed. Highlights: `POST /api/projects/{id}/documents` refuses a file already
+in the project with 409 (`?allow_duplicate=true` uploads it anyway) and oversized files with
+413; `POST /api/documents/{id}/reanalyze` re-runs a failed or interrupted document;
+count-by-example (`POST /api/sheets/{id}/fixtures/find-similar`) returns the new fixtures
+and the matches already counted (`already_counted`); `GET /api/meta` reports the upload
+limits and why the AI is off (`llm_reason`).
