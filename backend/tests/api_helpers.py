@@ -177,7 +177,7 @@ class FakePipeline:
         )
 
     def extract_document(self, pdf_path, out_dir, render_dpi=150, thumb_width=480, progress=None, *,
-                         keep_geometry=True):
+                         keep_geometry=True, page_hook=None):
         self._check("extract", -1)
         out = Path(out_dir)
         (out / "pages").mkdir(parents=True, exist_ok=True)
@@ -189,6 +189,8 @@ class FakePipeline:
                 pix = page.get_pixmap(dpi=10)
                 pix.save(str(out / pd.image))
                 pix.save(str(out / pd.thumb))
+                if page_hook is not None:
+                    page_hook(pd, doc.page_count)
                 (out / "cache" / f"page_{i:03d}.json").write_text(to_json(pd))
                 pages.append(pd if keep_geometry else replace(pd, styles={}, paths=[], segments=[], texts=[], layers=[]))
                 if progress:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,7 +56,7 @@ class Variant:
     raster_dpi: int | None = None  # set -> pages are flattened to JPEG images
 
     def variant_info(self) -> dict[str, Any]:
-        return {
+        info: dict[str, Any] = {
             "pen_mode": self.opts.pen_mode,
             "layers": self.opts.layers,
             "exploded": self.opts.exploded,
@@ -65,6 +66,9 @@ class Variant:
             "sheet_size": self.sheet_size,
             "raster_dpi": self.raster_dpi,
         }
+        if self.opts.outlined:
+            info["outlined_text"] = True
+        return info
 
 
 VARIANTS: dict[str, Variant] = {v.name: v for v in [
@@ -81,6 +85,9 @@ VARIANTS: dict[str, Variant] = {v.name: v for v in [
             "scale is 1/8\".", ("P1.0A",), RenderOptions(scale=0.5), sheet_size="ANSI_D"),
     Variant("plan_shx", "P1.0A with most text as stroked SHX-style vectors (no text layer); pipe labels are "
             "real text.", ("P1.0A",), RenderOptions(shx=True)),
+    Variant("plan_outlined", "P1.0A printed half-size on 11x17 with every glyph drawn as a filled outline and no "
+            "text layer, like a set printed with Microsoft Print to PDF.", ("P1.0A",),
+            RenderOptions(scale=0.5, outlined=True), sheet_size="ANSI_D"),
     Variant("set_raster", "Full set flattened to ~170 dpi grayscale JPEG pages on 11x17 (half-size), like a "
             "scanned set: no vector, no text.", ALL_SHEETS, RenderOptions(scale=0.5), sheet_size="ANSI_D",
             raster_dpi=170),
@@ -117,6 +124,8 @@ def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
         cv.commit()
         pages.append(truth.to_dict())
     pdf = _save(doc, variant.name)
+    if opts.outlined:
+        pdf = outline_text(pdf, variant.name)
     if variant.raster_dpi:
         pdf = rasterize(pdf, variant.raster_dpi, variant.name)
     for pg in pages:
@@ -133,6 +142,28 @@ def _save(doc: pymupdf.Document, name: str) -> bytes:
     ident = hashlib.md5(name.encode("utf-8")).hexdigest().upper()
     doc.xref_set_key(-1, "ID", f"[<{ident}><{ident}>]")
     return doc.tobytes(garbage=3, deflate=True, no_new_id=True)
+
+
+def outline_text(pdf: bytes, name: str) -> bytes:
+    """Replace the text layer by filled glyph outlines ("Microsoft Print to PDF" look).
+
+    MuPDF's SVG export draws every glyph as a path; those paths (only) are converted back
+    to PDF and laid over the page after its text has been redacted away.
+    """
+    src = pymupdf.open(stream=pdf, filetype="pdf")
+    for page in src:
+        assert page.rotation == 0, "outline_text expects unrotated pages"
+        svg = page.get_svg_image(text_as_path=True)
+        head = svg[: svg.index(">", svg.index("<svg")) + 1]
+        defs = re.search(r"<defs>.*?</defs>", svg, re.S)
+        uses = "".join(re.findall(r"<use [^>]*/>", svg))
+        glyphs = pymupdf.open("svg", (head + (defs.group(0) if defs else "") + uses + "</svg>").encode())
+        outlines = pymupdf.open("pdf", glyphs.convert_to_pdf())
+        page.add_redact_annot(page.rect, fill=False)
+        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                              text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+        page.show_pdf_page(page.rect, outlines, 0)
+    return _save(src, name)
 
 
 def rasterize(pdf: bytes, dpi: int, name: str) -> bytes:
