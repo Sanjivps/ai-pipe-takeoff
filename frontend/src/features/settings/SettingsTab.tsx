@@ -22,6 +22,7 @@ import {
   Switch,
   toast,
 } from '@/components/ui';
+import { ExcelTemplateCard } from '@/features/exports/ExcelTemplateCard';
 import { Callout } from '@/features/projects/Callout';
 import { useVocabulary } from '@/lib/systems';
 
@@ -35,6 +36,7 @@ import {
   newMaterialRule,
   validateSettings,
 } from './settingsModel';
+import { UnitPrices } from './UnitPrices';
 
 export function SettingsTab() {
   const { projectId = '' } = useParams();
@@ -62,7 +64,11 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
   const [showErrors, setShowErrors] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const dirty = !deepEqual(draft, saved);
+  // The Excel template saves itself (its own card); only the form's fields count as edits.
+  const dirty = !deepEqual(
+    { ...draft, export_template: null },
+    { ...saved, export_template: null },
+  );
   const errors = useMemo(() => validateSettings(draft), [draft]);
 
   // Server data changed underneath (refetch, another tab): adopt it unless the user is
@@ -187,7 +193,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
 
       <Section
         title="Materials"
-        description="Material, stick length and price by system and size. Rules are checked top to bottom and the first match is used, so put specific rules above general ones."
+        description={`Material${draft.show_pricing ? ', stick length and price' : ' and stick length'} by system and size. Rules are checked top to bottom and the first match is used, so put specific rules above general ones.`}
         actions={
           <>
             <Button
@@ -220,6 +226,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
               rules={draft.materials}
               errors={errors.materials}
               showErrors={showErrors}
+              showPricing={draft.show_pricing}
               onChange={(index, patch) =>
                 setMaterials((rules) => rules.map((r, i) => (i === index ? { ...r, ...patch } : r)))
               }
@@ -236,6 +243,35 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
             />
           </div>
         )}
+      </Section>
+
+      <Section
+        title="Excel template"
+        description="Export straight into your company’s own takeoff form. Upload it once: its columns are matched to the takeoff automatically, and changes here are saved right away."
+      >
+        <ExcelTemplateCard projectId={projectId} template={saved.export_template} />
+      </Section>
+
+      <Section
+        title="Pricing"
+        description="Optional. Material pricing is not part of the takeoff scope, so prices and cost columns stay out of the takeoff and its exports unless you turn them on."
+      >
+        <div className="flex flex-col gap-5 px-4 py-4">
+          <Switch
+            checked={draft.show_pricing}
+            onCheckedChange={(v) => set('show_pricing', v)}
+            label="Enable pricing columns (optional, not part of the takeoff scope)"
+            description="Adds $ per foot to the material rules, prices for fittings and fixtures, and cost columns to the takeoff and its exports."
+          />
+          {draft.show_pricing ? (
+            <UnitPrices
+              fittingCosts={draft.fitting_unit_cost}
+              fixtureCosts={draft.fixture_unit_cost}
+              onFittingChange={(costs) => set('fitting_unit_cost', costs)}
+              onFixtureChange={(costs) => set('fixture_unit_cost', costs)}
+            />
+          ) : null}
+        </div>
       </Section>
 
       {dirty ? (

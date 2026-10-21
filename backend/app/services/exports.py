@@ -320,11 +320,6 @@ def _describe(session: Session, project: Project, tpl: ExportTemplate, data: byt
         notes.insert(0, "No column is matched to a quantity.")
     if not headers:
         notes.append(f"Row {tpl.header_row} of {ws.title} has no column headers. Check the header row.")
-    if available is not None and len(lines) > available:
-        notes.append(
-            f"The template has room for {available} {'row' if available == 1 else 'rows'} before row {footer}; "
-            f"{len(lines) - available} more will be inserted above it, and totals below move down with it."
-        )
     return ExportTemplateInfo(
         template=tpl,
         sheets=[s.title for s in wb.worksheets],

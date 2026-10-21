@@ -7,7 +7,7 @@
  */
 import './takeoff-print.css';
 
-import { AlertTriangle, FileDown, FileSpreadsheet, FileText, Printer, Upload } from 'lucide-react';
+import { AlertTriangle, FileSpreadsheet, FileText, Printer, Upload } from 'lucide-react';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
@@ -35,6 +35,7 @@ import {
 } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
 
+import { CsvExportMenu, TemplateExportButton } from '@/features/exports/TakeoffExports';
 import { fileNamesOf, sharedSheetNumbers } from '@/features/projects/sheetModel';
 
 import { useExport } from './api';
@@ -111,7 +112,7 @@ export function TakeoffTab() {
             </p>
           ) : null}
         </div>
-        <div className="flex items-center gap-2 print:hidden">
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
           <IconButton
             label="Print takeoff"
             icon={<Printer />}
@@ -128,14 +129,19 @@ export function TakeoffTab() {
               Marked-up PDF
             </Button>
           </Tooltip>
-          <Button
-            leftIcon={<FileDown />}
-            loading={exporter.pending === 'csv'}
+          <CsvExportMenu
+            projectId={projectId}
+            query={query}
+            linesPending={exporter.pending === 'csv'}
             disabled={exporter.pending !== null && exporter.pending !== 'csv'}
-            onClick={() => void exporter.run('csv')}
-          >
-            CSV
-          </Button>
+            onLines={() => void exporter.run('csv')}
+          />
+          <TemplateExportButton
+            projectId={projectId}
+            query={query}
+            template={settings.data?.export_template}
+            disabled={exporter.pending !== null}
+          />
           <Button
             variant="primary"
             leftIcon={<FileSpreadsheet />}

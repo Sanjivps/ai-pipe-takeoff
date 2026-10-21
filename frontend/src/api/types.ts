@@ -114,6 +114,33 @@ export interface ProjectSettings {
   materials: MaterialRule[];
   /** Project-wide style key -> system code, or null to mark a style as "not a pipe". */
   style_overrides: Record<string, string | null>;
+  /**
+   * Pricing is outside the takeoff scope. Off (default): the takeoff's cost fields are null
+   * and the exports have no cost columns.
+   */
+  show_pricing: boolean;
+  /**
+   * The project's client Excel template, if one was uploaded. Managed by
+   * `/projects/{pid}/export-template`; `PUT /settings` keeps the stored value.
+   */
+  export_template: ExportTemplate | null;
+}
+
+/** Where the takeoff goes in the client's Excel template (`backend/app/schemas_exports.py`). */
+export interface ExportTemplate {
+  /** The name the template was uploaded as. */
+  filename: string;
+  /** Worksheet the takeoff rows are written to. */
+  sheet: string;
+  header_row: number;
+  /** First data row; its style is copied to rows added below it. */
+  start_row: number;
+  /** Takeoff field key -> template column letter, e.g. `{ description: 'B', quantity: 'E' }`. */
+  columns: Record<string, string>;
+  categories: TakeoffCategory[];
+  /** Append a "Takeoff Items" tab with the source of every quantity. */
+  add_items_sheet: boolean;
+  uploaded_at: IsoDateTime | null;
 }
 
 // ------------------------------------------------------------------ projects

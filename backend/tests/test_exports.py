@@ -823,8 +823,8 @@ class TestTemplateApi:
     def test_moving_the_header_row_redetects_columns(self, client, analyzed):
         pid = analyzed.pid
         info = self._upload(client, pid, "northwind_plumbing_estimate.xlsx").json()
-        assert info["template"]["sheet"] == "Takeoff" and info["rows_available"] == 5
-        assert any("will be inserted" in w for w in info["warnings"]) or info["line_count"] <= 5
+        assert info["template"]["sheet"] == "Takeoff" and (info["rows_available"], info["footer_row"]) == (5, 11)
+        assert info["template"]["columns"]["quantity_with_waste"] == "H" and info["warnings"] == []
         r = client.put(f"/api/projects/{pid}/export-template", json={"sheet": "Cover", "header_row": 1})
         assert r.status_code == 200
         moved = r.json()

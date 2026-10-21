@@ -70,6 +70,8 @@ export function makeSettings(overrides: Partial<ProjectSettings> = {}): ProjectS
       },
     ],
     style_overrides: {},
+    show_pricing: false,
+    export_template: null,
     ...overrides,
   };
 }

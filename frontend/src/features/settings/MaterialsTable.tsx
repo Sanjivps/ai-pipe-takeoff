@@ -30,6 +30,8 @@ export interface MaterialsTableProps {
   rules: MaterialRule[];
   errors: (MaterialRuleErrors | null)[];
   showErrors: boolean;
+  /** Show the $ per ft column (pricing is optional and off by default). */
+  showPricing?: boolean;
   onChange: (index: number, patch: Partial<MaterialRule>) => void;
   onMove: (index: number, to: number) => void;
   onDuplicate: (index: number) => void;
@@ -40,6 +42,7 @@ export function MaterialsTable({
   rules,
   errors,
   showErrors,
+  showPricing = true,
   onChange,
   onMove,
   onDuplicate,
@@ -66,9 +69,11 @@ export function MaterialsTable({
           <TH numeric width={104}>
             Stick length
           </TH>
-          <TH numeric width={104}>
-            $ per ft
-          </TH>
+          {showPricing ? (
+            <TH numeric width={104}>
+              $ per ft
+            </TH>
+          ) : null}
           <TH width={44}>
             <span className="sr-only">Row actions</span>
           </TH>
@@ -132,7 +137,9 @@ export function MaterialsTable({
                 />
                 {err ? (
                   <p className="mt-1 text-xs text-danger-fg">
-                    {[err.material, err.size, err.stick, err.cost].filter(Boolean).join(' ')}
+                    {[err.material, err.size, err.stick, showPricing ? err.cost : null]
+                      .filter(Boolean)
+                      .join(' ')}
                   </p>
                 ) : null}
               </TD>
@@ -150,19 +157,21 @@ export function MaterialsTable({
                   allowEmpty={false}
                 />
               </TD>
-              <TD>
-                <NumberInput
-                  size="sm"
-                  aria-label={`${row} price per foot in dollars`}
-                  invalid={Boolean(err?.cost)}
-                  value={rule.unit_cost_per_ft > 0 ? rule.unit_cost_per_ft : null}
-                  placeholder="Not priced"
-                  onChange={(v) => onChange(index, { unit_cost_per_ft: v ?? 0 })}
-                  min={0}
-                  step={0.25}
-                  precision={2}
-                />
-              </TD>
+              {showPricing ? (
+                <TD>
+                  <NumberInput
+                    size="sm"
+                    aria-label={`${row} price per foot in dollars`}
+                    invalid={Boolean(err?.cost)}
+                    value={rule.unit_cost_per_ft > 0 ? rule.unit_cost_per_ft : null}
+                    placeholder="Not priced"
+                    onChange={(v) => onChange(index, { unit_cost_per_ft: v ?? 0 })}
+                    min={0}
+                    step={0.25}
+                    precision={2}
+                  />
+                </TD>
+              ) : null}
               <TD className="px-1">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
