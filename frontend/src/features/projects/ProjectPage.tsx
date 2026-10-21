@@ -128,7 +128,7 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
       </div>
 
       {project.stats.sheets > 0 ? (
-        <dl className="flex shrink-0 items-stretch divide-x divide-line rounded-md border border-line">
+        <dl className="flex max-w-full shrink-0 items-stretch divide-x divide-line rounded-md border border-line">
           <HeaderStat label="Sheets" value={formatInteger(project.stats.sheets)} />
           <HeaderStat
             label="Reviewed"
@@ -169,7 +169,7 @@ function HeaderStat({
   return (
     <div className="flex flex-col px-4 py-2" title={title}>
       <dt className="text-xs text-ink-subtle">{label}</dt>
-      <dd className="num flex items-baseline gap-2 text-lg font-semibold text-ink">
+      <dd className="num flex flex-wrap items-baseline gap-x-2 text-lg font-semibold text-ink">
         {value}
         {note ? <span className="text-xs font-normal text-ink-subtle">{note}</span> : null}
       </dd>

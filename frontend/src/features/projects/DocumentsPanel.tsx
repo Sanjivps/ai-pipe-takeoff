@@ -187,11 +187,11 @@ function UploadRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }
 /** A file the server refused because the same file is already in the project. */
 function DuplicateRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }) {
   return (
-    <li className="flex items-center gap-3 bg-warning-subtle/60 px-4 py-2.5">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-warning-subtle/60 px-4 py-2.5">
       <span className="flex size-8 shrink-0 items-center justify-center rounded border border-warning/30 bg-surface text-warning-fg">
         <CopyX className="size-4" aria-hidden="true" />
       </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-48 flex-1 flex-col gap-0.5">
         <div className="flex items-baseline gap-3">
           <span className="truncate text-sm font-medium text-ink">{item.file.name}</span>
           <span className="shrink-0 text-xs font-medium text-warning-fg">Not uploaded</span>
@@ -200,7 +200,7 @@ function DuplicateRow({ item, uploads }: { item: UploadItem; uploads: UploadQueu
           {item.error ?? 'This file is already in the project.'}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <Button size="sm" onClick={() => uploads.uploadAnyway(item.id)}>
           Upload anyway
         </Button>
@@ -230,9 +230,9 @@ function DocumentRow({
   const failed = doc.status === 'error';
   const kind = doc.kind ? KIND_LABEL[doc.kind] : undefined;
   return (
-    <li className="flex items-center gap-3 px-4 py-2.5">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
       <FileIcon />
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-48 flex-1 flex-col">
         <span className="truncate text-sm font-medium text-ink">{doc.filename}</span>
         <span className="text-xs text-ink-subtle">
           {doc.page_count > 0
@@ -249,7 +249,7 @@ function DocumentRow({
           </p>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         {kind ? (
           <Tooltip content={kind.hint}>
             <span>
