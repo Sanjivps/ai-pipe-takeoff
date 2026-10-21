@@ -41,6 +41,8 @@ src/
   components/
     ui/                  design-system primitives, import from '@/components/ui'
     layout/              app shell: TopBar, Breadcrumbs, NavTabs, Page*, ErrorBoundary, 404
+  dev/
+    UiGallery.tsx        dev-only kitchen sink at /__ui
   features/
     projects/            ProjectsPage, ProjectPage (tab layout), SheetsTab
     takeoff/             TakeoffTab
@@ -155,6 +157,9 @@ confirm), `DropdownMenu*`, `Tabs*`, `Tooltip`, `Popover*`, `toast`/`useToast` (+
 sticky, `TBody zebra`, `TR selected`, `TH numeric sort onSort`, `TD numeric`, `TFoot`,
 `TableEmptyRow`), `SegmentedControl` (radio group), `FileDropzone` (validation, keyboard),
 `ColorDot`.
+
+In development, open **`/__ui`** to see every primitive and its states (`src/dev/UiGallery.tsx`;
+the route is compiled out of production builds).
 
 Layout (`@/components/layout`): `PageContainer`, `PageHeader`, `NavTabs`, `useBreadcrumbs`,
 `ErrorBoundary`, `ErrorPanel`, `ComingSoon`, `FullPageSpinner`, `NotFoundPage`.

@@ -9,7 +9,7 @@ export function TopBar() {
   const loading = navigation.state === 'loading';
 
   return (
-    <header className="sticky top-0 z-overlay h-topbar shrink-0 border-b border-line bg-surface">
+    <header className="sticky top-0 z-30 h-topbar shrink-0 border-b border-line bg-surface">
       <div className="flex h-full items-center gap-3 px-4 sm:px-6">
         <Link
           to="/"

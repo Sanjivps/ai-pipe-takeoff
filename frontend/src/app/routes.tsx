@@ -53,6 +53,10 @@ export const routes: RouteObject[] = [
               },
             ],
           },
+          // Dev-only UI kit gallery; compiled out of production builds.
+          ...(import.meta.env.DEV
+            ? [{ path: '__ui', lazy: page(() => import('@/dev/UiGallery'), 'UiGallery') }]
+            : []),
           { path: '*', element: <NotFoundPage /> },
         ],
       },

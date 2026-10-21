@@ -5,7 +5,11 @@ import { cn } from '@/lib/cn';
 /** Loading placeholder block. Size it with classes (`h-4 w-32`). */
 export function Skeleton({ className, ...rest }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <div aria-hidden="true" className={cn('animate-pulse rounded bg-muted', className)} {...rest} />
+    <div
+      aria-hidden="true"
+      className={cn('animate-pulse rounded bg-line/70', className)}
+      {...rest}
+    />
   );
 }
 
