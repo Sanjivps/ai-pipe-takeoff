@@ -588,6 +588,30 @@ class TestMarkedPdf:
         footer = page.get_text("text")
         assert "P1.0 — PLUMBING PLAN" in footer and "Pipe 20.0 LF (1 run)" in footer
 
+    @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+    def test_overlay_follows_source_linework_on_cropped_rotated_pages(self, tmp_path, rotation):
+        """CropBox not at the origin + /Rotate: PyMuPDF's own drawing transform gets this wrong."""
+        doc = pymupdf.open()
+        page = doc.new_page(width=800, height=600)
+        page.draw_line((200, 200), (400, 200), color=(0, 0, 0), width=1)  # the 'pipe' in the source
+        page.set_cropbox(pymupdf.Rect(100, 50, 700, 550))
+        page.set_rotation(rotation)
+        path = tmp_path / "cropped.pdf"
+        doc.save(str(path))
+
+        src = pymupdf.open(str(path))[0]  # display coords exactly as the pipeline computes them
+        item = src.get_drawings()[0]["items"][0]
+        a, b = item[1] * src.rotation_matrix, item[2] * src.rotation_matrix
+        s = sheet("P1.0", width=src.rect.width, height=src.rect.height, rotation=rotation)
+        cw = pipe(s.id, 10.0, "CW", 2.0, points=[(a.x, a.y), (b.x, b.y)])
+        t = build_takeoff("p", [s], [cw], [], [], settings())
+        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(path), 0, s, [cw])], t, "Crop"))
+        assert out[1].rotation == rotation
+        img, zoom = _render(out[1])
+        mid = (a + b) / 2
+        r, g, bl = _rgb_at(img, zoom, mid.x, mid.y)
+        assert bl - r > 60, (rotation, (r, g, bl))  # blue overlay sits on the source line
+
     def test_document_structure(self, tmp_path, sample):
         src = make_source_pdf(tmp_path / "set.pdf", [(1224, 792, 0), (1224, 792, 0)])
         s1, s2 = sample["sheets"]

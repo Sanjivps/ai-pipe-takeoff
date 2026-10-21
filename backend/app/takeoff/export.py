@@ -924,8 +924,9 @@ class _PageMarker:
         self.W = float(page.rect.width)
         self.H = float(page.rect.height)
         self.k = min(3.0, max(0.75, max(self.W, self.H) / 1224.0))  # stroke/text scale vs an 11x17 sheet
-        self.m = page.derotation_matrix
+        self.m = page.derotation_matrix  # display -> unrotated (CropBox-relative) page space
         self.rot = int(page.rotation) % 360
+        self.ink = np.zeros((1, 1), dtype=np.float32)
         sw, sh = float(mp.sheet.width or 0), float(mp.sheet.height or 0)
         # Sheet geometry should match the page; rescale if the stored size differs (e.g. other page box).
         self.sx = self.W / sw if sw > 0 and abs(sw - self.W) > 0.01 * self.W else 1.0
@@ -959,15 +960,26 @@ class _PageMarker:
     def draw(self) -> None:
         if not self.page.is_wrapped:
             self.page.wrap_contents()
-        self.f.install(self.page)
-        shape = self.page.new_shape()
-        self._draw_pipes(shape)
-        self._draw_fittings(shape)
-        self._draw_fixtures(shape)
-        rows = self._legend_rows()
-        self._draw_legend(shape, self._legend_rect(*self._legend_size(rows)), rows)
-        self._draw_footer(shape)
-        shape.commit(overlay=True)
+        self.ink = self._ink_mask()  # display-space render of the clean page, before anything changes
+        # PyMuPDF's drawing transform ignores a CropBox origin on rotated pages (it assumes the box
+        # starts at 0,0), which would shift every mark. With /Rotate 0 the transform is exact and
+        # its space is the unrotated space ``derotation_matrix`` maps to, so draw that way and
+        # restore the rotation afterwards.
+        if self.rot:
+            self.page.set_rotation(0)
+        try:
+            self.f.install(self.page)
+            shape = self.page.new_shape()
+            self._draw_pipes(shape)
+            self._draw_fittings(shape)
+            self._draw_fixtures(shape)
+            rows = self._legend_rows()
+            self._draw_legend(shape, self._legend_rect(*self._legend_size(rows)), rows)
+            self._draw_footer(shape)
+            shape.commit(overlay=True)
+        finally:
+            if self.rot:
+                self.page.set_rotation(self.rot)
 
     def _draw_pipes(self, shape: pymupdf.Shape) -> None:
         k = self.k
@@ -1140,19 +1152,29 @@ class _PageMarker:
                 best, best_score = (x, y), score
         return pymupdf.Rect(best[0], best[1], best[0] + w, best[1] + h)
 
-    def _clutter(self, origins: Sequence[tuple[float, float]], w: float, h: float) -> list[float]:
-        """Covered-clutter fraction for a ``w`` x ``h`` box at each origin (summed-area table)."""
+    def _grid(self) -> tuple[float, int, int]:
+        """(zoom, width, height) of the coarse display-space raster used for legend placement."""
         zoom = min(1.0, 360.0 / max(self.W, self.H))
-        gw, gh = max(1, int(math.ceil(self.W * zoom))), max(1, int(math.ceil(self.H * zoom)))
-        weight = np.zeros((gh, gw), dtype=np.float32)
+        return zoom, max(1, int(math.ceil(self.W * zoom))), max(1, int(math.ceil(self.H * zoom)))
+
+    def _ink_mask(self) -> np.ndarray:
+        """Dark pixels of the un-marked page on the placement grid (all clear if rendering fails)."""
+        zoom, gw, gh = self._grid()
+        mask = np.zeros((gh, gw), dtype=np.float32)
         try:
             pix = self.page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False,
                                        annots=False)
             img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
             hh, ww = min(gh, pix.height), min(gw, pix.width)
-            weight[:hh, :ww] = img[:hh, :ww] < 225  # thin anti-aliased linework renders light grey here
+            mask[:hh, :ww] = img[:hh, :ww] < 225  # thin anti-aliased linework renders light grey here
         except Exception:
             log.debug("marked pdf: page render for legend placement failed", exc_info=True)
+        return mask
+
+    def _clutter(self, origins: Sequence[tuple[float, float]], w: float, h: float) -> list[float]:
+        """Covered-clutter fraction for a ``w`` x ``h`` box at each origin (summed-area table)."""
+        zoom, gw, gh = self._grid()
+        weight = self.ink.copy()
         overlay = np.zeros((gh, gw), dtype=np.uint8)
         for line in self.overlay_lines:
             pts = np.round(np.asarray(line, dtype=np.float64) * zoom).astype(np.int32)
