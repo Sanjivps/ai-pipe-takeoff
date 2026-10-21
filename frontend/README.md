@@ -96,15 +96,22 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
   `useSheetDetail` poll while their own subject is busy. When a job finishes, the project's
   queries are invalidated automatically.
 - **Writes**: one hook per endpoint (`useCreateProject`, `useUploadDocument(id)`,
-  `useUpdateSheet(id)`, `useSetSheetScale(id)`, `useReanalyzeSheet(id)`, `useCreatePipe(sheetId)`,
-  `useUpdatePipe(sheetId)`, `useDeletePipe(sheetId)`, the same for fittings and fixtures,
-  `useBulkItems(sheetId)`, `useFindSimilar(sheetId)`, ...). Item and sheet edits are optimistic
-  and roll back on error. Takeoff, sheet counts and project stats are invalidated for you.
+  `useReanalyzeDocument(id)`, `useUpdateSheet(id)`, `useSetSheetScale(id)`, `useReanalyzeSheet(id)`,
+  `useCreatePipe(sheetId)`, `useUpdatePipe(sheetId)`, `useDeletePipe(sheetId)`, the same for
+  fittings and fixtures, `useBulkItems(sheetId)`, `useFindSimilar(sheetId)`, ...). Item and sheet
+  edits are optimistic and roll back on error. Takeoff, sheet counts and project stats are
+  invalidated for you. The server re-derives detected fittings when a pipe is created, deleted or
+  changes size, system, existing or geometry, so those pipe edits refetch the sheet once no other
+  edit of it is in flight (`refreshFittingsWhenIdle`).
 - **Errors**: every mutation sets `meta.errorMessage`. Failures show a toast with that title
   and the server's `detail`, so you don't need your own error toasts. Queries don't toast;
   render `ErrorPanel` or inline text from `query.error` (an `ApiError` with `status` and `detail`).
+  A 401 (an install with `APP_PASSWORD`) replaces every page with a "Sign-in required, reload the
+  page" screen (`api/auth.ts`), which also stops polling so the browser doesn't keep prompting.
 - **Uploads**: `upload.mutate({ file, onProgress })`. The result has the `job`; follow it with
-  `useJob(job.id)` or rely on `useActiveJobs`.
+  `useJob(job.id)` or rely on `useActiveJobs`. A file already in the project is refused with 409
+  (`isDuplicateUpload(error)`); `allowDuplicate: true` uploads it anyway. The upload queue in
+  `features/projects/api.ts` reports upload failures itself (the hook is `silent`).
 - **Exports**: `downloadExport(projectId, 'xlsx' | 'csv' | 'pdf', opts)` fetches the file and
   saves it under the server's filename (it rejects with `ApiError`), and `exportUrl(...)` gives a plain link.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
