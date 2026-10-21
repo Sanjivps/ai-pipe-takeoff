@@ -1,0 +1,107 @@
+/**
+ * The review loop: which detections need a human look, and in what order to visit them.
+ *
+ * An item needs review until the estimator verifies it, when it is:
+ *  - a pipe without a size, or
+ *  - a pipe or fitting with an unclassified (UNKNOWN) system, or
+ *  - any detection with confidence below `LOW_CONFIDENCE`, or
+ *  - a fixture of type "other".
+ * Verified items never need review. Edited items still do if the problem remains (e.g. the
+ * system was fixed but the size is still missing).
+ */
+import type { FittingOut, FixtureOut, PipeOut, SheetDetail } from '@/api/types';
+import { UNKNOWN_SYSTEM } from '@/lib/systems';
+
+import { anyItemAnchor, itemKey, type AnyItem, type ItemKey } from './items';
+
+export const LOW_CONFIDENCE = 0.6;
+
+export type ReviewReason = 'no-size' | 'unknown-system' | 'low-confidence' | 'unknown-type';
+
+export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
+  'no-size': 'No size',
+  'unknown-system': 'System not identified',
+  'low-confidence': 'Low confidence',
+  'unknown-type': 'Type not identified',
+};
+
+const isUnknownSystem = (s: string | null | undefined) =>
+  !s || s.toUpperCase() === UNKNOWN_SYSTEM;
+
+export function reviewReasons(entry: AnyItem): ReviewReason[] {
+  const { item } = entry;
+  if (item.status === 'verified') return [];
+  const reasons: ReviewReason[] = [];
+  switch (entry.kind) {
+    case 'pipe':
+      if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
+      if (entry.item.size_in == null) reasons.push('no-size');
+      break;
+    case 'fitting':
+      if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
+      break;
+    case 'fixture':
+      if (entry.item.type === 'other') reasons.push('unknown-type');
+      break;
+  }
+  if (item.source === 'auto' && item.confidence < LOW_CONFIDENCE) reasons.push('low-confidence');
+  return reasons;
+}
+
+export const pipeNeedsReview = (item: PipeOut) => reviewReasons({ kind: 'pipe', item }).length > 0;
+export const fittingNeedsReview = (item: FittingOut) =>
+  reviewReasons({ kind: 'fitting', item }).length > 0;
+export const fixtureNeedsReview = (item: FixtureOut) =>
+  reviewReasons({ kind: 'fixture', item }).length > 0;
+
+export function needsReview(entry: AnyItem): boolean {
+  return reviewReasons(entry).length > 0;
+}
+
+/**
+ * Flagged items in reading order: horizontal bands top to bottom, left to right within a
+ * band, so stepping through them sweeps the sheet instead of jumping around.
+ */
+export function buildReviewQueue(
+  detail: Pick<SheetDetail, 'pipes' | 'fittings' | 'fixtures'>,
+  sheetHeight: number,
+  include: (entry: AnyItem) => boolean = () => true,
+): ItemKey[] {
+  const band = Math.max(sheetHeight / 8, 1);
+  const flagged: { key: ItemKey; row: number; x: number; y: number }[] = [];
+  const add = (entry: AnyItem) => {
+    if (!needsReview(entry) || !include(entry)) return;
+    const [x, y] = anyItemAnchor(entry);
+    flagged.push({ key: itemKey(entry.kind, entry.item.id), row: Math.floor(y / band), x, y });
+  };
+  for (const item of detail.pipes) add({ kind: 'pipe', item });
+  for (const item of detail.fittings) add({ kind: 'fitting', item });
+  for (const item of detail.fixtures) add({ kind: 'fixture', item });
+  flagged.sort((a, b) => a.row - b.row || a.x - b.x || a.y - b.y);
+  return flagged.map((f) => f.key);
+}
+
+/**
+ * Next (or previous) flagged item. When `current` is in the queue, step from it; otherwise
+ * continue from `lastIndex` (the position the previous item had before it was verified and
+ * left the queue), so verifying an item and pressing N moves on rather than restarting.
+ */
+export function stepReviewQueue(
+  queue: readonly ItemKey[],
+  current: ItemKey | null,
+  direction: 1 | -1,
+  lastIndex = -1,
+): { key: ItemKey; index: number } | null {
+  if (queue.length === 0) return null;
+  const at = current ? queue.indexOf(current) : -1;
+  let index: number;
+  if (at >= 0) {
+    index = (at + direction + queue.length) % queue.length;
+  } else if (lastIndex >= 0) {
+    // The item at lastIndex was removed: the one that slid into its place is "next".
+    index = direction === 1 ? lastIndex % queue.length : (lastIndex - 1 + queue.length) % queue.length;
+  } else {
+    index = direction === 1 ? 0 : queue.length - 1;
+  }
+  return { key: queue[index]!, index };
+}

@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+
+import { makeFitting, makeFixture, makePipe } from '@/test/fixtures';
+
+import { buildReviewQueue, reviewReasons, stepReviewQueue } from './review';
+
+describe('reviewReasons', () => {
+  it('flags pipes without size, unknown system, or low confidence', () => {
+    expect(reviewReasons({ kind: 'pipe', item: makePipe() })).toEqual([]);
+    expect(reviewReasons({ kind: 'pipe', item: makePipe({ size_in: null }) })).toEqual(['no-size']);
+    expect(reviewReasons({ kind: 'pipe', item: makePipe({ system: 'UNKNOWN' }) })).toEqual([
+      'unknown-system',
+    ]);
+    expect(reviewReasons({ kind: 'pipe', item: makePipe({ confidence: 0.4 }) })).toEqual([
+      'low-confidence',
+    ]);
+  });
+
+  it('never flags verified items', () => {
+    const item = makePipe({ size_in: null, system: 'UNKNOWN', status: 'verified' });
+    expect(reviewReasons({ kind: 'pipe', item })).toEqual([]);
+  });
+
+  it('does not flag manual items for confidence', () => {
+    const item = makePipe({ source: 'manual', confidence: 0.1 });
+    expect(reviewReasons({ kind: 'pipe', item })).toEqual([]);
+  });
+
+  it('flags unknown fitting systems and "other" fixtures', () => {
+    expect(reviewReasons({ kind: 'fitting', item: makeFitting({ system: 'UNKNOWN' }) })).toEqual([
+      'unknown-system',
+    ]);
+    expect(reviewReasons({ kind: 'fixture', item: makeFixture({ type: 'other' }) })).toEqual([
+      'unknown-type',
+    ]);
+  });
+});
+
+describe('review queue', () => {
+  const a = makePipe({ id: 'a', size_in: null, points: [[500, 10], [600, 10]] });
+  const b = makePipe({ id: 'b', size_in: null, points: [[10, 20], [100, 20]] });
+  const c = makeFixture({ id: 'c', type: 'other', bbox: [50, 700, 60, 710] });
+  const ok = makePipe({ id: 'ok', points: [[0, 0], [1, 1]] });
+  const queue = buildReviewQueue({ pipes: [a, b, ok], fittings: [], fixtures: [c] }, 800);
+
+  it('orders flagged items in reading order and skips clean ones', () => {
+    expect(queue).toEqual(['pipe:b', 'pipe:a', 'fixture:c']);
+  });
+
+  it('honours the include filter', () => {
+    const onlyPipes = buildReviewQueue(
+      { pipes: [a, b], fittings: [], fixtures: [c] },
+      800,
+      (e) => e.kind === 'pipe',
+    );
+    expect(onlyPipes).toEqual(['pipe:b', 'pipe:a']);
+  });
+
+  it('steps forward and backward with wrap-around', () => {
+    expect(stepReviewQueue(queue, null, 1)?.key).toBe('pipe:b');
+    expect(stepReviewQueue(queue, null, -1)?.key).toBe('fixture:c');
+    expect(stepReviewQueue(queue, 'pipe:b', 1)?.key).toBe('pipe:a');
+    expect(stepReviewQueue(queue, 'fixture:c', 1)?.key).toBe('pipe:b');
+    expect(stepReviewQueue(queue, 'pipe:b', -1)?.key).toBe('fixture:c');
+  });
+
+  it('continues from the last position after the current item leaves the queue', () => {
+    // 'pipe:a' was at index 1 and got verified: the queue is now [b, c].
+    const after = ['pipe:b', 'fixture:c'] as const;
+    expect(stepReviewQueue(after, 'pipe:a', 1, 1)?.key).toBe('fixture:c');
+    expect(stepReviewQueue(after, 'pipe:a', -1, 1)?.key).toBe('pipe:b');
+    // Was the last one: wraps to the start.
+    expect(stepReviewQueue(['pipe:b'], 'fixture:c', 1, 1)?.key).toBe('pipe:b');
+  });
+
+  it('returns null for an empty queue', () => {
+    expect(stepReviewQueue([], null, 1)).toBeNull();
+  });
+});

@@ -1,0 +1,126 @@
+/**
+ * Scale lookup and length display for the canvas tools.
+ *
+ * A sheet can hold several views with their own scale (a 1/4" plan next to an NTS riser).
+ * Lengths drawn on the canvas use the scale of the smallest view containing the point, then
+ * the sheet scale. NTS views never produce a length.
+ */
+import type { BBox, Point, ScaleOut, SheetOut, ViewOut } from '@/api/types';
+import { bboxArea, bboxContainsPoint, distance, polylineLength } from '@/lib/geometry';
+import { formatFeetInches } from '@/lib/format';
+
+export interface EffectiveScale {
+  /** Points per foot, or null when the location has no usable scale. */
+  ptsPerFt: number | null;
+  /** Where the scale came from. */
+  from: 'view' | 'sheet' | 'none';
+  /** The location is inside a "not to scale" view. */
+  nts: boolean;
+  view: ViewOut | null;
+}
+
+const usable = (s: ScaleOut | null | undefined): number | null =>
+  s && !s.nts && s.pts_per_ft != null && Number.isFinite(s.pts_per_ft) && s.pts_per_ft > 0
+    ? s.pts_per_ft
+    : null;
+
+/** Smallest view whose bbox contains `p` (views can nest: a detail inside a plan border). */
+export function viewAt(views: readonly ViewOut[], p: Point): ViewOut | null {
+  let best: ViewOut | null = null;
+  let bestArea = Infinity;
+  for (const view of views) {
+    if (!bboxContainsPoint(view.bbox, p)) continue;
+    const area = bboxArea(view.bbox);
+    if (area < bestArea) {
+      best = view;
+      bestArea = area;
+    }
+  }
+  return best;
+}
+
+/** Scale that applies at `p` on `sheet`. */
+export function scaleAt(sheet: Pick<SheetOut, 'scale' | 'views'>, p: Point): EffectiveScale {
+  const view = viewAt(sheet.views, p);
+  if (view) {
+    if (view.scale.nts) return { ptsPerFt: null, from: 'view', nts: true, view };
+    const v = usable(view.scale);
+    if (v != null) return { ptsPerFt: v, from: 'view', nts: false, view };
+  }
+  const s = usable(sheet.scale);
+  if (s != null) return { ptsPerFt: s, from: 'sheet', nts: false, view };
+  return { ptsPerFt: null, from: 'none', nts: Boolean(sheet.scale.nts), view };
+}
+
+/** Length in feet of a polyline drawn on the sheet, or null without a scale. */
+export function lengthFtAt(
+  sheet: Pick<SheetOut, 'scale' | 'views'>,
+  points: readonly Point[],
+): number | null {
+  const first = points[0];
+  if (!first || points.length < 2) return null;
+  const { ptsPerFt } = scaleAt(sheet, first);
+  return ptsPerFt ? polylineLength(points) / ptsPerFt : null;
+}
+
+/** Points per foot from a two-point calibration, or null for unusable input. */
+export function calibrationPtsPerFt(p1: Point, p2: Point, distanceFt: number): number | null {
+  const d = distance(p1, p2);
+  if (!(distanceFt > 0) || !Number.isFinite(distanceFt) || !(d > 0)) return null;
+  return d / distanceFt;
+}
+
+export interface ScalePreset {
+  label: string;
+  /** Paper inches per foot. */
+  inchesPerFt: number;
+  ptsPerFt: number;
+}
+
+const preset = (label: string, inchesPerFt: number): ScalePreset => ({
+  label,
+  inchesPerFt,
+  ptsPerFt: inchesPerFt * 72,
+});
+
+/** Common architectural scales, smallest first. Labels match the server's preset parser. */
+export const SCALE_PRESETS: readonly ScalePreset[] = [
+  preset('1/16" = 1\'-0"', 1 / 16),
+  preset('3/32" = 1\'-0"', 3 / 32),
+  preset('1/8" = 1\'-0"', 1 / 8),
+  preset('3/16" = 1\'-0"', 3 / 16),
+  preset('1/4" = 1\'-0"', 1 / 4),
+  preset('3/8" = 1\'-0"', 3 / 8),
+  preset('1/2" = 1\'-0"', 1 / 2),
+  preset('3/4" = 1\'-0"', 3 / 4),
+  preset('1" = 1\'-0"', 1),
+];
+
+/** The preset matching a pts/ft value (within 1%), if any. */
+export function presetFor(ptsPerFt: number | null | undefined): ScalePreset | null {
+  if (!ptsPerFt) return null;
+  return SCALE_PRESETS.find((p) => Math.abs(p.ptsPerFt - ptsPerFt) / p.ptsPerFt < 0.01) ?? null;
+}
+
+/** Human description of a scale value: the preset label, or `1" = 6'-8"` style. */
+export function describeScale(ptsPerFt: number | null | undefined): string | null {
+  if (!ptsPerFt || !Number.isFinite(ptsPerFt) || ptsPerFt <= 0) return null;
+  const p = presetFor(ptsPerFt);
+  if (p) return p.label;
+  // 1 paper inch = 72 pt = 72 / ptsPerFt feet.
+  return `1" = ${formatFeetInches(72 / ptsPerFt)}`;
+}
+
+/** Length for display: feet-inches, or an em dash when unknown. */
+export function formatLengthFtIn(feet: number | null | undefined): string {
+  return formatFeetInches(feet ?? null);
+}
+
+/** Center and size helpers for framing a polyline's bbox. */
+export function padBBox(b: BBox, minSize: number): BBox {
+  const w = b[2] - b[0];
+  const h = b[3] - b[1];
+  const padX = Math.max(0, (minSize - w) / 2);
+  const padY = Math.max(0, (minSize - h) / 2);
+  return [b[0] - padX, b[1] - padY, b[2] + padX, b[3] + padY];
+}
