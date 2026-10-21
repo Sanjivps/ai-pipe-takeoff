@@ -66,6 +66,10 @@ MAX_PIECE_EM = 4.5
 CLUSTER_GAP_EM = 0.5
 #: A symbol is on the pipe when its centre is this close to the line, in text heights.
 ON_PIPE_EM = 0.6
+#: Backflow assemblies by tag: valves drawn within this many text heights of the tag belong to
+#: the assembly (a DCV's two check valves), which is counted as its fixture, not again here.
+ASSEMBLY_TAGS = re.compile(r"(?:DCV|DCVA|DC|RPZ|RPBP|RPDA|DCDA|BFP|PVB)(?:-?\d{1,3})?")
+ASSEMBLY_REACH_EM = 5.0
 
 _WORD_TYPES: tuple[tuple[str, str], ...] = (
     ("BALANCING", "balancing_valve"), ("CIRCUIT SETTER", "balancing_valve"), ("BALANCE", "balancing_valve"),
@@ -173,6 +177,7 @@ class _Geometry:
         self.path = np.array([int(s.path_id) for s in segs], dtype=int)
         paths = page.paths
         self.filled = np.array([bool(paths[p].fill) if 0 <= p < len(paths) else False for p in self.path], dtype=bool)
+        self.color = [(s.style.split("|") + ["", ""])[1] for s in segs]  # stroke colour ("" for fills)
         self.tree = shapely.STRtree(shapely.linestrings(self.xy.reshape(-1, 2, 2))) if len(self.xy) else None
 
     def near(self, poly: shapely.Geometry) -> np.ndarray:
@@ -181,11 +186,16 @@ class _Geometry:
         return np.asarray(self.tree.query(poly, predicate="intersects"), dtype=int)
 
 
+#: Shortest bar across the pipe that can belong to a valve, in text heights (reduced prints
+#: draw 1/16" valve blocks at half size: bars a third of the lettering height).
+MIN_BAR_EM = 0.3
+
+
 def _bars(c: _Cluster, em: float) -> list[_Piece]:
     """Straight pieces across the pipe, centred on it."""
     out = []
     for p in c.pieces:
-        if p.curve or p.dt < 0.55 * em or p.ds > 0.25 * p.dt:
+        if p.curve or p.dt < MIN_BAR_EM * em or p.ds > 0.25 * p.dt:
             continue
         if p.t1 * p.t2 >= 0 or abs(p.t1 + p.t2) > 0.4 * p.dt:
             continue
@@ -248,6 +258,9 @@ def _classify(c: _Cluster, em: float) -> Optional[_Found]:
         else:
             kind = "gate_valve"
         return _Found(kind, sc, _local_box(pieces))
+    endcap = _endcap_valve(c, em)
+    if endcap is not None:
+        return endcap
     bars = _bars(c, em)
     if len(bars) == 2 and len(pieces) == 2:
         a, b = bars
@@ -258,6 +271,51 @@ def _classify(c: _Cluster, em: float) -> Optional[_Found]:
     if strainer is not None:
         return strainer
     return _pt_port(c, em)
+
+
+def _endcap_valve(c: _Cluster, em: float) -> Optional[_Found]:
+    """A CAD valve block between two end bars across the pipe: a filled ball between them
+    -> ``ball_valve`` (a lever beside it is allowed); a diagonal with a filled arrowhead ->
+    ``check_valve``. An empty gap, or anything else, is not classified."""
+    bars = _bars(c, em)
+    for i, a in enumerate(bars):
+        for b in bars[i + 1:]:
+            sa, sb = sorted(((a.s1 + a.s2) / 2, (b.s1 + b.s2) / 2))
+            L = max(a.dt, b.dt)
+            gap = sb - sa
+            if not (1.2 * L <= gap <= 4.5 * L) or abs(a.dt - b.dt) > 0.35 * L:
+                continue
+            between = [p for p in c.pieces if p is not a and p is not b
+                       and sa + 0.05 * gap < (p.s1 + p.s2) / 2 < sb - 0.05 * gap and abs((p.t1 + p.t2) / 2) <= 0.8 * L]
+            if not between:
+                continue
+            sc = (sa + sb) / 2
+            filled = [p for p in between if p.filled]
+            near_c = [p for p in between if abs((p.s1 + p.s2) / 2 - sc) <= 0.3 * gap and abs((p.t1 + p.t2) / 2) <= 0.5 * L]
+            centred = [p for p in near_c if p.filled]
+            small = [p for p in near_c if p.length <= 0.6 * L]
+            if not centred and len(small) >= 4 and len({p.path for p in small}) >= 3:
+                centred = near_c  # a ball drawn as tiny stroked triangles (a CAD solid hatch, exploded)
+            # a check valve's flap: a diagonal across the pipe spanning much of the gap
+            flaps = [p for p in between if not p.curve and not p.filled and p.t1 * p.t2 < 0
+                     and p.ds >= 0.45 * gap and p.dt >= 0.5 * L
+                     and min(abs(min(p.s1, p.s2) - sa), abs(max(p.s1, p.s2) - sb)) <= 0.35 * gap]
+            if flaps and filled:
+                return _Found("check_valve", sc, _local_box([a, b, *between]))
+            if centred and not flaps and _ball_like(centred, sc, gap, L):
+                return _Found("ball_valve", sc, _local_box([a, b, *between]))
+    return None
+
+
+def _ball_like(pieces: Sequence[_Piece], sc: float, gap: float, L: float) -> bool:
+    """A solid ball in the middle of the block: about half to one bar length across in both
+    directions and centred on the pipe (not an arrowhead, a tick or a cap off to one side)."""
+    ss = [v for p in pieces for v in (p.s1, p.s2)]
+    ts = [v for p in pieces for v in (p.t1, p.t2)]
+    w, h = max(ss) - min(ss), max(ts) - min(ts)
+    cs, ct = (max(ss) + min(ss)) / 2, (max(ts) + min(ts)) / 2
+    return (0.4 * L <= w <= 1.2 * L and 0.4 * L <= h <= 1.2 * L and abs(ct) <= 0.4 * L
+            and abs(cs - sc) <= 0.2 * gap)
 
 
 def _strainer(c: _Cluster, em: float) -> Optional[_Found]:
@@ -447,6 +505,110 @@ def _scan_pipe(pipe: DetectedPipe, geo: _Geometry, em: float, body_ids: set[int]
     return found
 
 
+def _scan_bar_pairs(geo: _Geometry, em: float, pipes: Sequence[DetectedPipe] = ()
+                    ) -> list[tuple[_Found, np.ndarray, np.ndarray, BBox]]:
+    """Valve blocks found from their two end bars: short parallel bars of the same length on
+    one axis, a line continuing outward from at least one of them, and a valve body between
+    (bow-tie, ball, check flap). Returns (classification, centre, axis direction, bbox)."""
+    if len(geo.xy) == 0:
+        return []
+    d = geo.xy[:, 2:] - geo.xy[:, :2]
+    length = np.hypot(d[:, 0], d[:, 1])
+    cand = np.nonzero((~geo.curve) & (length >= MIN_BAR_EM * em) & (length <= 2.5 * em))[0]
+    if len(cand) < 2:
+        return []
+    mids = (geo.xy[cand, :2] + geo.xy[cand, 2:]) / 2
+    # only bars by a traced pipe (the valve takes that pipe's system and size)
+    runs: list[tuple[np.ndarray, np.ndarray, float, str]] = []  # (start, direction, length, colour)
+    for p in pipes:
+        colour = ((p.style or "").split("|") + ["", ""])[1]
+        runs += [(a0, u0, L0, colour) for a0, u0, L0 in _pieces(p)]
+    if not runs:
+        return []
+    run_tree = shapely.STRtree([shapely.LineString([r[0], r[0] + r[1] * r[2]]) for r in runs])
+    hit = run_tree.query(shapely.points(mids), predicate="dwithin", distance=2.5 * em)
+    keep = np.unique(hit[0])
+    cand, mids = cand[keep], mids[keep]
+    if len(cand) < 2:
+        return []
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(mids)
+    out: list[tuple[_Found, np.ndarray, np.ndarray, BBox]] = []
+    seen: set[tuple[int, int]] = set()
+    lens = length[cand]
+    dirs = d[cand] / lens[:, None]
+    neighbours = tree.query_ball_point(mids, r=4.6 * lens)
+    pairs: list[tuple[int, int]] = []
+    for i, near in enumerate(neighbours):
+        if len(near) < 2:
+            continue
+        js = np.asarray([j for j in near if j > i], dtype=int)
+        if len(js) == 0:
+            continue
+        L = np.maximum(lens[i], lens[js])
+        ok = np.abs(lens[i] - lens[js]) <= 0.35 * L
+        ok &= np.abs(dirs[js] @ dirs[i]) >= 0.985
+        axis = mids[js] - mids[i]
+        gap = np.hypot(axis[:, 0], axis[:, 1])
+        ok &= (gap >= 1.2 * L) & (gap <= 4.5 * L)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ok &= np.abs((axis / np.maximum(gap, 1e-9)[:, None]) @ dirs[i]) <= 0.2
+        pairs += [(i, int(j)) for j in js[ok]]
+    for i, j in pairs:
+        a, b = int(cand[i]), int(cand[j])
+        La, Lb = float(length[a]), float(length[b])
+        L = max(La, Lb)
+        axis = mids[j] - mids[i]
+        gap = float(np.hypot(*axis))
+        u = axis / gap
+        if (a, b) in seen:
+            continue
+        seen.add((a, b))
+        n = np.array([-u[1], u[0]])
+        o = mids[i]
+        box = shapely.Polygon([o - n * L - u * 0.6 * L, o + u * (gap + 0.6 * L) - n * L,
+                               o + u * (gap + 0.6 * L) + n * L, o + n * L - u * 0.6 * L])
+        ids = geo.near(box)
+        pieces = []
+        outward = False
+        for k in ids.tolist():
+            p1, p2 = geo.xy[k, :2] - o, geo.xy[k, 2:] - o
+            s1, t1, s2, t2 = float(p1 @ u), float(p1 @ n), float(p2 @ u), float(p2 @ n)
+            seg_len = math.hypot(s2 - s1, t2 - t1)
+            if abs(t1) < 0.2 * L and abs(t2) < 0.2 * L and abs(t2 - t1) < 0.15 * max(abs(s2 - s1), 1e-9):
+                if min(s1, s2) < -0.3 * L or max(s1, s2) > gap + 0.3 * L:
+                    outward = True  # the pipe runs on beyond a bar
+                continue  # the pipe line itself (inside or outside the block)
+            if max(abs(t1), abs(t2)) > 1.2 * L or seg_len > 3.0 * L:
+                continue
+            pieces.append(_Piece(s1, t1, s2, t2, bool(geo.curve[k]), int(geo.path[k]), bool(geo.filled[k])))
+        if not outward:
+            continue
+        # the block sits ON a traced pipe: centre near the run, axis along it, bars in its colour
+        centre = o + u * (gap / 2)
+        run_ids = run_tree.query(shapely.Point(*centre), predicate="dwithin", distance=0.6 * em)
+        if not any(abs(float(runs[r][1] @ u)) >= 0.97 and (not runs[r][3] or runs[r][3] == geo.color[a])
+                   for r in np.asarray(run_ids).tolist()):
+            continue
+        if any(not pc.curve and pc.length > 1.6 * L and abs(pc.t1 - pc.t2) > 0.5 * pc.length for pc in pieces):
+            continue  # long cross lines between the bars: a hatch or an outline, not a valve body
+        inner = [pc for pc in pieces if -0.1 * gap < (pc.s1 + pc.s2) / 2 < 1.1 * gap]
+        if any(max(pc.t1, pc.t2) > 0.9 * L for pc in inner) and any(min(pc.t1, pc.t2) < -0.9 * L for pc in inner):
+            continue  # linework beyond both bar ends: a pump or a fixture, not a valve block
+        hit = _endcap_valve(_Cluster(pieces), em)
+        if hit is None:
+            continue
+        s0, t0, s1_, t1_ = hit.bbox_local
+        corners = [o + u * s + n * t for s in (s0, s1_) for t in (t0, t1_)]
+        bb: BBox = (min(p[0] for p in corners), min(p[1] for p in corners),
+                    max(p[0] for p in corners), max(p[1] for p in corners))
+        if any(np.hypot(*(centre - c)) < 0.5 * em for _h, c, _u, _b in out):
+            continue
+        out.append((hit, centre, u, bb))
+    return out
+
+
 def _pipe_body_ids(pipes: Sequence[DetectedPipe], geo: _Geometry, em: float) -> set[int]:
     """Segments that are the traced pipes' own linework (never part of a symbol)."""
     out: set[int] = set()
@@ -531,6 +693,36 @@ def detect_components(
                 view_id=v.id if v is not None else pipe.view_id, confidence=0.8, existing=bool(pipe.existing),
                 meta={"detector": "geometry", "bbox": [round(q, 2) for q in bb]},
             ))
+
+    # Valve blocks between two end bars whose pipe the tracer drew off-centre (tiny symbols on
+    # reduced prints): found from the bars themselves, then given the nearest pipe.
+    for hit, centre, u, bb in _scan_bar_pairs(geo, em, pipes):
+        x, y = float(centre[0]), float(centre[1])
+        if any(abs(x - (o[0] + o[2]) / 2) < 0.6 * em and abs(y - (o[1] + o[3]) / 2) < 0.6 * em for o in boxes):
+            continue
+        v = _view_at(views, x, y)
+        near = _nearest_pipe(pipes, x, y, 1.5 * em)
+        if near is None or not _plan_view(v):
+            continue
+        pipe = near[0]
+        boxes.append(bb)
+        comps.append(DetectedFitting(
+            x=round(x, 3), y=round(y, 3), type=hit.type, system=pipe.system, size_in=pipe.size_in,
+            angle=round(math.degrees(math.atan2(-u[1], u[0])) % 180.0, 2),
+            view_id=v.id if v is not None else pipe.view_id, confidence=0.7, existing=bool(pipe.existing),
+            meta={"detector": "geometry", "bbox": [round(q, 2) for q in bb]},
+        ))
+
+    # The check valves of a backflow preventer assembly (DCV / RPZ tag next to them) are that
+    # fixture, not loose valves.
+    assemblies = [((f.bbox[0] + f.bbox[2]) / 2, (f.bbox[1] + f.bbox[3]) / 2) for f in fixtures
+                  if ASSEMBLY_TAGS.fullmatch((f.tag or "").strip().upper())]
+    if assemblies:
+        keep_idx = [k for k, c in enumerate(comps)
+                    if not (c.meta.get("detector") == "geometry"
+                            and any(math.hypot(c.x - ax, c.y - ay) <= ASSEMBLY_REACH_EM * em for ax, ay in assemblies))]
+        comps = [comps[k] for k in keep_idx]
+        boxes = [boxes[k] for k in keep_idx]
 
     # Valves the fixture step found (tags, legend symbols): attach their tag to the component
     # drawn there, or turn one sitting on a pipe into a component; each valve counts once.

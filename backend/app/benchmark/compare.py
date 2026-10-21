@@ -9,7 +9,8 @@ Rows are keyed by ``(category, system, item type, size, existing)``:
 * **valve** — EA by size, same rule for the system;
 * **fixture** — EA by fixture type.
 
-Hangers are not compared (the takeoff derives them from pipe length). Each row gets a
+Hangers are not compared (the takeoff derives them from pipe length), nor are computed
+couplings unless the manual takeoff lists couplings. Each row gets a
 status: ``match`` (within tolerance), ``over`` / ``under`` (ours more / less than the
 manual takeoff), ``missing`` (only in the manual takeoff) or ``extra`` (only in ours).
 
@@ -254,8 +255,12 @@ def compare(
     gran = granularity(lines)
     accs: dict[Key, _Acc] = defaultdict(_Acc)
     notes: list[str] = []
+    # Computed couplings (app.takeoff.vertical) are compared only when the manual takeoff lists couplings.
+    manual_couplings = any(line.compared and line.item_type == "coupling" for line in lines)
 
     for tl in takeoff.lines:
+        if tl.item_type == "coupling" and getattr(tl, "basis", None) and not manual_couplings:
+            continue
         key = _our_key(tl, gran)
         if key is None:
             continue

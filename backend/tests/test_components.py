@@ -7,6 +7,7 @@ valve fixtures the legend / tags produced are folded into the components (counte
 """
 from __future__ import annotations
 
+import math
 from collections import Counter
 
 import pytest
@@ -93,3 +94,43 @@ def _empty_page():
 
     return PageData(index=0, width=100, height=100, rotation=0, has_vector=False, is_raster=False, image="",
                     image_dpi=150, thumb="")
+
+
+def test_cad_block_valves_on_a_reduced_print():
+    """Tiny CAD valve blocks (end bars with a ball / a check flap between) on a reduced print,
+    with the traced pipe a little off the drawn line: found from their bars; a pump circle
+    between bars is not a valve."""
+    from pipe_helpers import PageBuilder, plan_view
+
+    from app.pipeline.types import DetectedPipe
+
+    pb = PageBuilder()
+    pen = "w0.50|#000000||"
+    for k in range(6):
+        pb.add_text("1/2\"CW", (300.0 + 30 * k, 400.0), size=3.4)
+    xs = [(100.0, 128.8), (131.2, 158.8), (161.2, 178.8), (181.2, 200.0)]
+    for a, b in xs:
+        pb.add_line((a, 200.0), (b, 200.0), pen)
+
+    def bars(x: float) -> None:
+        pb.add_line((x - 1.2, 199.4), (x - 1.2, 200.6), pen)
+        pb.add_line((x + 1.2, 199.4), (x + 1.2, 200.6), pen)
+
+    def filled(pts) -> None:
+        pid = pb.add_polyline(pts, "w0.40|#000000||", closed=True)
+        pb.paths[pid].fill = "#000000"
+
+    bars(130.0)  # ball valve: a filled ball and a lever
+    filled([(130.0 + 0.6 * math.cos(t), 200.0 + 0.6 * math.sin(t)) for t in [k * math.pi / 4 for k in range(8)]])
+    pb.add_polyline([(130.0, 199.4), (130.0, 198.8), (131.4, 198.8)], pen)
+    bars(160.0)  # check valve: a flap across with a filled arrowhead
+    pb.add_line((158.9, 199.45), (161.1, 200.55), pen)
+    filled([(160.3, 200.45), (161.1, 200.55), (160.6, 199.85)])
+    bars(180.0)  # pump: a circle bigger than the bars with a triangle in it
+    pb.add_circle((180.0, 200.0), 1.3, pen)
+    filled([(179.4, 199.4), (180.8, 200.0), (179.4, 200.6)])
+
+    pipe = DetectedPipe(points=[(100.0, 199.0), (200.0, 199.0)], system="CW", size_in=0.75, style=pen, view_id=0)
+    res = components.detect_components(pb.page(), [pipe], [], [plan_view()])
+    got = sorted((round(c.x), c.type, c.system, c.size_in) for c in res.components)
+    assert got == [(130, "ball_valve", "CW", 0.75), (160, "check_valve", "CW", 0.75)]

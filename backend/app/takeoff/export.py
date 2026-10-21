@@ -307,6 +307,7 @@ _PIPE_COLS: tuple[_Col, ...] = (
     _Col("Unit Cost ($/LF)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
+    _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # vertical riser pipe: floors and elevations
 )
 
 _FITTING_COLS: tuple[_Col, ...] = (
@@ -322,6 +323,7 @@ _FITTING_COLS: tuple[_Col, ...] = (
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
+    _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # couplings: sticks + fitting ends per material rule
 )
 
 _FIXTURE_COLS: tuple[_Col, ...] = (
