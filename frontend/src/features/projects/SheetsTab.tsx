@@ -43,7 +43,7 @@ import {
 import { cn } from '@/lib/cn';
 import { formatBytes, formatInteger } from '@/lib/format';
 
-import { MAX_UPLOAD_BYTES, PDF_ACCEPT, useUploads } from './api';
+import { PDF_ACCEPT, useMaxUploadBytes, useUploads } from './api';
 import { Callout } from './Callout';
 import { DocumentsPanel } from './DocumentsPanel';
 import { EditSheetDialog } from './EditSheetDialog';
@@ -72,16 +72,19 @@ function reportRejections(rejections: FileRejection[]) {
 }
 
 /** Split dropped/chosen files into accepted PDFs and rejections (type and size). */
-function validateFiles(files: readonly File[]): { accepted: File[]; rejected: FileRejection[] } {
+function validateFiles(
+  files: readonly File[],
+  maxBytes: number,
+): { accepted: File[]; rejected: FileRejection[] } {
   const accepted: File[] = [];
   const rejected: FileRejection[] = [];
   for (const file of files) {
     if (!fileMatchesAccept(file, PDF_ACCEPT)) {
       rejected.push({ file, reason: `${file.name} isn’t a PDF.` });
-    } else if (file.size > MAX_UPLOAD_BYTES) {
+    } else if (file.size > maxBytes) {
       rejected.push({
         file,
-        reason: `${file.name} is ${formatBytes(file.size)}; the limit is ${formatBytes(MAX_UPLOAD_BYTES)}.`,
+        reason: `${file.name} is ${formatBytes(file.size)}; the limit is ${formatBytes(maxBytes)}.`,
       });
     } else {
       accepted.push(file);
@@ -95,14 +98,15 @@ export function SheetsTab() {
   const documents = useDocuments(projectId);
   const sheets = useSheets(projectId);
   const uploads = useUploads();
+  const maxBytes = useMaxUploadBytes();
 
   const addFiles = useCallback(
     (files: readonly File[]) => {
-      const { accepted, rejected } = validateFiles(files);
+      const { accepted, rejected } = validateFiles(files, maxBytes);
       reportRejections(rejected);
       if (accepted.length > 0) uploads.add(accepted);
     },
-    [uploads],
+    [uploads, maxBytes],
   );
 
   let body: ReactNode;
@@ -122,7 +126,7 @@ export function SheetsTab() {
       />
     );
   } else if (documents.data.length === 0 && uploads.items.length === 0) {
-    body = <FirstUpload onFiles={addFiles} />;
+    body = <FirstUpload onFiles={addFiles} maxBytes={maxBytes} />;
   } else {
     dropEnabled = true;
     body = (
@@ -145,13 +149,19 @@ export function SheetsTab() {
 
 // ------------------------------------------------------------------ upload
 
-function FirstUpload({ onFiles }: { onFiles: (files: File[]) => void }) {
+function FirstUpload({
+  onFiles,
+  maxBytes,
+}: {
+  onFiles: (files: File[]) => void;
+  maxBytes: number;
+}) {
   return (
     <div className="flex flex-col gap-4">
       <FileDropzone
         accept={PDF_ACCEPT}
         multiple
-        maxSizeBytes={MAX_UPLOAD_BYTES}
+        maxSizeBytes={maxBytes}
         onFiles={onFiles}
         onReject={reportRejections}
         title={
@@ -161,8 +171,8 @@ function FirstUpload({ onFiles }: { onFiles: (files: File[]) => void }) {
         }
         hint={
           <span className="text-sm">
-            Vector PDFs exported from CAD give the best results. Scanned sets work too, with manual
-            takeoff.
+            PDF up to {formatBytes(maxBytes)}. Vector PDFs exported from CAD give the best results;
+            scanned sets work too, with manual takeoff.
           </span>
         }
         className="py-20"

@@ -15,6 +15,8 @@ import {
   formatQty,
   lineDescription,
   lineSize,
+  lineTag,
+  sheetBreakdown,
   summarizeSheets,
   type CategoryGroup,
   type Subtotal,
@@ -139,11 +141,24 @@ function LineRow({
   indent: boolean;
 }) {
   const sheets = summarizeSheets(line.sheets, 3);
+  const breakdown = sheetBreakdown(line);
+  const tag = lineTag(line);
+  const sheetsText = (
+    <span className="num" tabIndex={breakdown.length > 0 || sheets.hidden > 0 ? 0 : undefined}>
+      {sheets.text}
+      {sheets.hidden > 0 ? <span className="text-ink-subtle"> +{sheets.hidden}</span> : null}
+    </span>
+  );
   return (
     <TR className="hover:[&>td]:bg-subtle">
       <TD className={cn(indent && 'group-data-[dense]/table:pl-7')}>
         <span className="inline-flex items-center gap-2">
           {lineDescription(line)}
+          {tag ? (
+            <span className="num rounded border border-line px-1 text-xs text-ink-muted">
+              {tag}
+            </span>
+          ) : null}
           {line.existing ? (
             <Badge tone="warning" outline>
               Existing
@@ -170,15 +185,27 @@ function LineRow({
         )}
       </TD>
       <TD muted className="text-xs">
-        {sheets.hidden > 0 ? (
-          <Tooltip content={line.sheets.join(', ')}>
-            <span className="num" tabIndex={0}>
-              {sheets.text}
-              <span className="text-ink-subtle"> +{sheets.hidden}</span>
-            </span>
+        {breakdown.length > 0 ? (
+          <Tooltip
+            content={
+              <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5">
+                {breakdown.map(([sheet, qty]) => (
+                  <div key={sheet} className="contents">
+                    <dt>{sheet}</dt>
+                    <dd className="num text-right">
+                      {formatQty(qty, line.unit)} {line.unit}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            }
+          >
+            {sheetsText}
           </Tooltip>
+        ) : sheets.hidden > 0 ? (
+          <Tooltip content={line.sheets.join(', ')}>{sheetsText}</Tooltip>
         ) : (
-          <span className="num">{sheets.text}</span>
+          sheetsText
         )}
       </TD>
       {priced ? (

@@ -19,7 +19,7 @@ describe('ProjectPage header', () => {
     renderRoute(URL);
     expect(await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' })).toBeVisible();
     expect(screen.getByText('Hartwell')).toBeInTheDocument();
-    const figures = screen.getByText('Pipe measured').closest('dl')!;
+    const figures = screen.getByText('New pipe').closest('dl')!;
     expect(figures).toHaveTextContent('Sheets18');
     expect(figures).toHaveTextContent('Reviewed3 of 18');
     expect(figures).toHaveTextContent('2,876 LF');

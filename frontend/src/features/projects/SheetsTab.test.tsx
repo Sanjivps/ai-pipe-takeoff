@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { makeDocument, makeJob, makeSheet } from '@/test/fixtures';
+import { makeDocument, makeJob, makeMeta, makeSheet } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 import { installFakeXhr, mockProjectServer, PROJECT_ID } from './testServer';
@@ -111,6 +111,20 @@ describe('SheetsTab: upload', () => {
     fireEvent.drop(zone, { dataTransfer: { files: [notes], types: ['Files'] } });
     expect(await screen.findByText('File not added')).toBeInTheDocument();
     expect(screen.getByText(/notes\.txt isn’t a supported file type/)).toBeInTheDocument();
+    expect(xhr).toHaveLength(0);
+  });
+
+  it('uses the server upload limit', async () => {
+    const xhr = installFakeXhr();
+    mockProjectServer({}, { 'GET /api/meta': () => makeMeta({ max_upload_mb: 1 }) });
+    renderRoute(SHEETS_URL);
+    expect(await screen.findByText(/PDF up to 1(\.0)? MB/)).toBeInTheDocument();
+    const zone = screen.getByRole('button', { name: /Drop your PDF drawing set here/ });
+    const big = new File([new Uint8Array(2 * 1024 * 1024)], 'big.pdf', {
+      type: 'application/pdf',
+    });
+    fireEvent.drop(zone, { dataTransfer: { files: [big], types: ['Files'] } });
+    expect(await screen.findByText('File not added')).toBeInTheDocument();
     expect(xhr).toHaveLength(0);
   });
 

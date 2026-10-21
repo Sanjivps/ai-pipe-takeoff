@@ -213,7 +213,7 @@ function ProjectsTable({
               </TH>
               <TH width={220}>Review</TH>
               <TH numeric width={128} {...sortProps('pipe')}>
-                Pipe
+                New pipe
               </TH>
               <TH width={136} {...sortProps('updated')}>
                 Updated

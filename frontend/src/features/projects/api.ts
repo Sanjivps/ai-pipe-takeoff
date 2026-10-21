@@ -11,7 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { getJob } from '@/api/client';
-import { queryKeys, useUploadDocument } from '@/api/hooks';
+import { queryKeys, useMeta, useUploadDocument } from '@/api/hooks';
 import { errorMessage, isAbortError } from '@/api/queryClient';
 import type { DocumentOut, JobOut, SheetOut } from '@/api/types';
 import { toast } from '@/components/ui';
@@ -20,8 +20,15 @@ import { sheetLabel } from './sheetModel';
 
 // ------------------------------------------------------------------ uploads
 
-/** Mirrors the server's default `MAX_UPLOAD_MB`; the server enforces its own limit too. */
+/** Fallback until `/api/meta` says otherwise (the server's default `MAX_UPLOAD_MB`). */
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+/** Upload size limit in bytes, from the server's `max_upload_mb` (the server enforces it too). */
+export function useMaxUploadBytes(): number {
+  const { data } = useMeta();
+  const mb: number | undefined = data?.max_upload_mb;
+  return mb != null && Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 : MAX_UPLOAD_BYTES;
+}
 export const PDF_ACCEPT = '.pdf,application/pdf';
 
 export interface UploadItem {

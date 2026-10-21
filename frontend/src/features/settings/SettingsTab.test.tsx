@@ -47,7 +47,7 @@ describe('SettingsTab', () => {
     await user.clear(waste);
     await user.type(waste, '12.5');
     await user.tab();
-    await user.click(screen.getByRole('switch', { name: 'Include existing pipe in totals' }));
+    await user.click(screen.getByRole('switch', { name: 'Include existing work in totals' }));
 
     const bar = screen.getByRole('region', { name: 'Unsaved changes' });
     await user.click(within(bar).getByRole('button', { name: 'Save changes' }));

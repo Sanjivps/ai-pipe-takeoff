@@ -128,8 +128,13 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
             title={progress.base > 0 ? formatFraction(progress.fraction) : undefined}
           />
           <HeaderStat
-            label="Pipe measured"
+            label="New pipe"
             value={`${formatInteger(project.stats.total_pipe_ft)} LF`}
+            note={
+              project.stats.existing_pipe_ft > 0
+                ? `+${formatInteger(project.stats.existing_pipe_ft)} LF existing`
+                : undefined
+            }
           />
         </dl>
       ) : null}
@@ -137,11 +142,25 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
   );
 }
 
-function HeaderStat({ label, value, title }: { label: string; value: string; title?: string }) {
+function HeaderStat({
+  label,
+  value,
+  title,
+  note,
+}: {
+  label: string;
+  value: string;
+  title?: string;
+  /** Small secondary figure next to the value. */
+  note?: string;
+}) {
   return (
     <div className="flex flex-col px-4 py-2" title={title}>
       <dt className="text-xs text-ink-subtle">{label}</dt>
-      <dd className="num text-lg font-semibold text-ink">{value}</dd>
+      <dd className="num flex items-baseline gap-2 text-lg font-semibold text-ink">
+        {value}
+        {note ? <span className="text-xs font-normal text-ink-subtle">{note}</span> : null}
+      </dd>
     </div>
   );
 }

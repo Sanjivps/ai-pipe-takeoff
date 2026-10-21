@@ -196,7 +196,7 @@ describe('TakeoffTab', () => {
     const { user } = renderRoute(URL);
     await screen.findByRole('table');
 
-    await user.click(screen.getByRole('switch', { name: 'Include existing pipe' }));
+    await user.click(screen.getByRole('switch', { name: 'Include existing work' }));
     await waitFor(() =>
       expect(
         api.calls.some(
@@ -238,7 +238,7 @@ describe('TakeoffTab', () => {
     );
     const { user } = renderRoute(URL);
     await screen.findByRole('table');
-    await user.click(screen.getByRole('switch', { name: 'Include existing pipe' }));
+    await user.click(screen.getByRole('switch', { name: 'Include existing work' }));
 
     await user.click(screen.getByRole('button', { name: 'Export to Excel' }));
     expect(await screen.findByText('Export downloaded')).toBeInTheDocument();

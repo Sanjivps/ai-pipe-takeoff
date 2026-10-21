@@ -159,8 +159,8 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
           <Switch
             checked={draft.include_existing}
             onCheckedChange={(v) => set('include_existing', v)}
-            label="Include existing pipe in totals"
-            description="Pipe labeled (E) on the drawings. Leave off when bidding new work only. The Takeoff tab can still show it on demand."
+            label="Include existing work in totals"
+            description="Pipe and fittings marked (E) on the drawings. Leave off when bidding new work only. The Takeoff tab can still show it on demand."
           />
         </div>
       </Section>

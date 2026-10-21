@@ -13,6 +13,8 @@ import {
   lineDescription,
   lineSize,
   subtotal,
+  sheetBreakdown,
+  lineTag,
   summarizeSheets,
   systemBars,
 } from './takeoffModel';
@@ -270,5 +272,24 @@ describe('isPriced', () => {
     const base = makeTakeoff();
     expect(isPriced({ ...base, summary: { ...base.summary, total_cost: 10 } })).toBe(true);
     expect(isPriced({ ...base, lines: [line({ unit_cost: 2.5, extended_cost: 275 })] })).toBe(true);
+  });
+});
+
+describe('per-sheet breakdown and tags', () => {
+  it('lists quantities per sheet in sheet order and tolerates a missing by_sheet', () => {
+    expect(
+      sheetBreakdown(line({ sheets: ['P1.0A', 'P1.1'], by_sheet: { 'P1.1': 7, 'P1.0A': 72.5 } })),
+    ).toEqual([
+      ['P1.0A', 72.5],
+      ['P1.1', 7],
+    ]);
+    const old = { ...line({}), by_sheet: undefined } as unknown as TakeoffLine;
+    expect(sheetBreakdown(old)).toEqual([]);
+  });
+
+  it('shows a fixture tag only when the description lacks it', () => {
+    expect(lineTag(line({ tag: 'WC-1', description: 'Water Closet' }))).toBe('WC-1');
+    expect(lineTag(line({ tag: 'WC-1', description: 'Water Closet (WC-1)' }))).toBeNull();
+    expect(lineTag(line({ tag: null }))).toBeNull();
   });
 });

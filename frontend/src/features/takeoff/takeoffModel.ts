@@ -213,3 +213,24 @@ export function summarizeSheets(
   const shown = sheets.slice(0, Math.max(1, max));
   return { text: shown.join(', '), hidden: sheets.length - shown.length };
 }
+
+/**
+ * Quantity per contributing sheet, in the order of `line.sheets` (then any others).
+ * Tolerates servers that don't send `by_sheet` yet.
+ */
+export function sheetBreakdown(line: Pick<TakeoffLine, 'sheets' | 'by_sheet'>): [string, number][] {
+  const bySheet: Partial<Record<string, number>> | undefined = line.by_sheet;
+  if (!bySheet) return [];
+  const order = [...line.sheets, ...Object.keys(bySheet).filter((s) => !line.sheets.includes(s))];
+  return order.flatMap((sheet) => {
+    const qty = bySheet[sheet];
+    return finite(qty) ? [[sheet, qty] as [string, number]] : [];
+  });
+}
+
+/** Fixture tag to show next to the description, unless the description already has it. */
+export function lineTag(line: Pick<TakeoffLine, 'tag' | 'description'>): string | null {
+  const tag: string | null | undefined = line.tag;
+  if (!tag?.trim()) return null;
+  return line.description.toUpperCase().includes(tag.trim().toUpperCase()) ? null : tag.trim();
+}

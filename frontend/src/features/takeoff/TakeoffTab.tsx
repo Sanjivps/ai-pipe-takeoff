@@ -75,7 +75,7 @@ export function TakeoffTab() {
               >
                 {formatRelativeDate(takeoff.data.generated_at)}
               </time>
-              {existingOn ? ', existing pipe included' : ''}
+              {existingOn ? ', existing work included' : ''}
             </p>
           ) : null}
         </div>
@@ -139,8 +139,8 @@ export function TakeoffTab() {
               <Switch
                 checked={existingOn}
                 onCheckedChange={setIncludeExisting}
-                label="Include existing pipe"
-                description="Pipe labeled (E). Listed on separate lines."
+                label="Include existing work"
+                description="Pipe and fittings marked (E). Listed on separate lines."
               />
               <SheetFilter sheets={includedSheets} value={sheetIds} onChange={setSheetIds} />
               {updating ? (
