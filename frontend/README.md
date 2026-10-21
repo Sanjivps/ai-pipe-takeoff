@@ -59,6 +59,9 @@ src/
     takeoff/             TakeoffTab
     settings/            SettingsTab
     viewer/              SheetViewerPage (full screen)
+    auth/                AuthGate (setup / sign-in / choose password before any page), UserMenu,
+                         useAuth(), useCanEdit()
+    admin/               UsersPage (admins: add users, roles, reset password, deactivate)
   test/
     setup.ts             jest-dom + jsdom shims for Radix
     fixtures.ts          makeProject(), makeSheet(), makePipe(), ... factories
@@ -78,6 +81,7 @@ Tests live next to the code (`*.test.ts(x)`).
 | `/projects/:projectId/takeoff`         | `features/takeoff/TakeoffTab`     |                                                                 |
 | `/projects/:projectId/settings`        | `features/settings/SettingsTab`   |                                                                 |
 | `/projects/:projectId/sheets/:sheetId` | `features/viewer/SheetViewerPage` | full screen, outside the top-bar layout                         |
+| `/admin/users`                         | `features/admin/UsersPage`        | admins only (others see a short explanation)                    |
 
 Each feature file must keep its **named export** (`export function SheetsTab()`), because
 `app/routes.tsx` lazy-loads it by name. Pages set the top-bar trail with
@@ -106,8 +110,14 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
 - **Errors**: every mutation sets `meta.errorMessage`. Failures show a toast with that title
   and the server's `detail`, so you don't need your own error toasts. Queries don't toast;
   render `ErrorPanel` or inline text from `query.error` (an `ApiError` with `status` and `detail`).
-  A 401 (an install with `APP_PASSWORD`) replaces every page with a "Sign-in required, reload the
-  page" screen (`api/auth.ts`), which also stops polling so the browser doesn't keep prompting.
+  A 401 unmounts every page (which also stops polling) and shows a sign-in screen: with user
+  accounts, `features/auth/AuthGate`'s sign-in form, which returns to the same page after
+  signing in; on a legacy `APP_PASSWORD` install, a "Sign-in required, reload the page" screen
+  (`api/auth.ts`) so the browser doesn't keep prompting.
+- **Who is signed in**: `useAuth()` (status, user, `isAdmin`, `canEdit`) and `useCanEdit()`
+  from `@/features/auth`. Hide or disable edit controls with `useCanEdit()` for view-only
+  accounts (the server refuses their changes with 403 anyway). Outside `AuthGate` (tests that
+  render pages directly) `useAuth()` is null and `useCanEdit()` is true.
 - **Uploads**: `upload.mutate({ file, onProgress })`. The result has the `job`; follow it with
   `useJob(job.id)` or rely on `useActiveJobs`. A file already in the project is refused with 409
   (`isDuplicateUpload(error)`); `allowDuplicate: true` uploads it anyway. The upload queue in

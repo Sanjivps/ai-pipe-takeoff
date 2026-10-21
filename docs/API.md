@@ -4,16 +4,52 @@ Base path `/api`. JSON unless noted. Models are in `backend/app/schemas.py`
 (mirrored in `frontend/src/api/types.ts`). IDs are UUID4 hex strings.
 Errors: `{"detail": "..."}` with 4xx/5xx; `detail` is a sentence written for the estimator.
 
-**Access.** With `APP_PASSWORD` set every route except `/health` needs HTTP Basic auth (any
-user name, that password; 401 with `WWW-Authenticate: Basic` otherwise). Requests whose
-`Host` is not in `ALLOWED_HOSTS` get 400. Responses over 1 KB are gzip-compressed when the
-client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOCS` is on.
+**Access.** Requests whose `Host` is not in `ALLOWED_HOSTS` get 400. Responses over 1 KB are
+gzip-compressed when the client accepts it. `/api/docs` and `/api/openapi.json` exist only
+while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
+
+- **No account yet** (a local install): every route is open, unless `AUTH_REQUIRED=true`
+  (then everything but `/health` and the public auth endpoints answers 401 *"Create the first
+  admin account to start."*) or the legacy `APP_PASSWORD` is set (then every route except
+  `/health` needs HTTP Basic auth: any user name, that password; 401 with
+  `WWW-Authenticate: Basic` otherwise).
+- **Once an account exists**: every `/api` route except `/health` and `/auth/status|login|setup|logout`
+  needs the session cookie `estimator_session` (HttpOnly, SameSite=Lax, Secure over HTTPS),
+  401 `{"detail":"Sign in required"}` otherwise (no `WWW-Authenticate`, so browsers don't
+  prompt). `APP_PASSWORD` is then ignored. The built web app's files stay public.
+- **CSRF:** a POST/PUT/PATCH/DELETE sent with a session (or Basic credentials), and any
+  sign-in/setup request, gets 403 when its `Origin` (or `Referer`) is another site: it must
+  match the request's `Host` (or `X-Forwarded-Host`), an entry of `CORS_ORIGINS`, or be
+  loopback-to-loopback. Requests with neither header (scripts) are allowed.
+- **Roles:** `viewer` accounts get 403 `{"detail":"View-only accounts can't make changes."}`
+  for every non-GET/HEAD/OPTIONS request except `/auth/logout` and `/auth/password`;
+  `/users` needs `admin` (403 *"Only admins can do this."*).
+- Handlers read the signed-in user from `request.state.user`: an object with `id`, `email`,
+  `name`, `role` (`admin`|`estimator`|`viewer`), or `None` (no one signed in, e.g. a local
+  install without accounts). Dependencies: `app.auth.CurrentUser`, `SignedInUser`, `AdminUser`.
 
 ## Meta
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/health` | | `{"status":"ok","llm_available":bool,"version":str}` |
 | GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "llm_reason": "no_key" \| "disabled_by_server" \| "key_rejected" \| null, "max_upload_mb": int, "max_pages": int}` |
+
+## Accounts
+Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/auth/status` | | `AuthStatus` `{"mode": "open"\|"password"\|"setup"\|"accounts", "auth_required": bool, "setup_required": bool, "user": AuthUserOut\|null}` — public; what the web app shows first |
+| GET | `/auth/me` | | `AuthUserOut` `{id, email, name, role, must_change_password}`; 401 when not signed in (403 on an install without accounts) |
+| POST | `/auth/login` | `{"email", "password"}` | `AuthUserOut` + session cookie. 401 *"Email or password is incorrect."* (same for unknown emails and deactivated accounts); 429 with `Retry-After` after `LOGIN_MAX_FAILURES` failures for an account (locked `LOGIN_LOCKOUT_MINUTES`) or 30 failures from one address in 15 min; 401 while no account exists |
+| POST | `/auth/logout` | | 204, clears the cookie and ends the session (idempotent) |
+| POST | `/auth/password` | `{"current_password", "new_password"}` | 204; signs out the user's other sessions. 422 wrong current password / weak or unchanged new password |
+| POST | `/auth/setup` | `{"email", "name", "password"}` | `AuthUserOut` (201) + session cookie: creates the first account (an admin). 409 once any account exists |
+| GET | `/users` | | `UserOut[]` `{id, email, name, role, active, must_change_password, locked_until, created_at, last_login_at}` (admins) |
+| POST | `/users` | `{"email", "name", "role"="estimator", "password"?}` | `UserResult` `{"user": UserOut, "temporary_password": str\|null}` (201). Without `password` a temporary one is generated and returned once; the user must choose their own at first sign-in. 409 email taken |
+| GET | `/users/{uid}` | | `UserOut` |
+| PATCH | `/users/{uid}` | `{"name"?, "role"?, "active"?, "reset_password"?: bool, "password"?}` | `UserResult`. A reset (generated or given password) unlocks the account and signs it out everywhere. Admins can't demote, deactivate or reset themselves (403); the last active admin can't be removed (409) |
+| DELETE | `/users/{uid}` | | 204 — deactivates (signs out everywhere, blocks sign-in; the account is kept for history). `PATCH {"active": true}` restores it |
 
 ## Projects & settings
 | Method | Path | Body | Returns |

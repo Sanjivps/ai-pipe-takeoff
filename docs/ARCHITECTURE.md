@@ -19,7 +19,7 @@ reuse everything downstream.
 | Jobs | In-process worker thread pool, job rows in DB, polled by the UI |
 | Frontend | React 18 + TypeScript + Vite, Tailwind CSS, React Router, TanStack Query; SVG overlay viewer |
 | Packaging | one Docker image (FastAPI serves the API and the built SPA on :8000) via `docker compose up`; `make dev` for development |
-| Access | single-user by default (answers only on `localhost`, published on `127.0.0.1`); a hosted install sets `APP_PASSWORD` (HTTP Basic), `ALLOWED_HOSTS` and runs behind an HTTPS proxy — see README > Deploying |
+| Access | single-user by default (answers only on `localhost`, published on `127.0.0.1`); a hosted install turns on user accounts (`AUTH_REQUIRED`; roles admin / estimator / viewer, server-side sessions in an HttpOnly cookie, Argon2id passwords), sets `ALLOWED_HOSTS` and runs behind an HTTPS proxy — see docs/DEPLOYMENT.md. The legacy shared `APP_PASSWORD` (HTTP Basic) applies only while no account exists |
 
 ## Coordinate convention (critical)
 
@@ -116,13 +116,14 @@ if you need a change in someone else's module, note it in your final report.
 
 | File | Purpose |
 |---|---|
-| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `APP_PASSWORD` (HTTP Basic for every route but `/api/health`), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md) |
+| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `AUTH_REQUIRED` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_DAYS` / `SESSION_COOKIE_SECURE` / `LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES` (accounts, docs/DEPLOYMENT.md), `APP_PASSWORD` (legacy HTTP Basic while no account exists), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md) |
 | `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). `init_db()` creates tables and adds columns introduced later (`_ADDED_COLUMNS`, e.g. `fittings.existing`) to older databases |
 | `services/` | ORM → schema serializers (`sheet_out`, `pipe_out`, …), persistence of `SheetAnalysis`, length recomputation |
 | `storage.py` | file layout helpers (below) |
 | `jobs.py` | worker pool: `submit(job_id, fn)`, progress updates, crash-safe status |
 | `api/*.py` | routers per resource (see `docs/API.md`) |
-| `main.py` | app factory, routers, CORS, password check, trusted hosts, gzip for responses over 1 KB, optional API docs, SPA fallback in prod |
+| `main.py` | app factory, routers, CORS, sign-in (`auth.middleware.AuthMiddleware`), trusted hosts, gzip for responses over 1 KB, optional API docs, SPA fallback in prod |
+| `auth/` | user accounts: `models` (`users`, `auth_sessions`), `passwords` (Argon2id), `service` (sign-in mode, lockout, sessions, user management), `middleware` (sets `request.state.user` = `AuthUser(id, email, name, role)` or None on every request; sign-in, CSRF origin check, viewers read-only), `schemas`, `cli` (`python -m app.auth.cli` account recovery); routers `api/auth.py`, `api/users.py` |
 | `systems.py` (contract) | system / fixture / fitting / size vocabularies |
 | `schemas.py` (contract) | API models |
 

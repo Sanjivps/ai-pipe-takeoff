@@ -98,7 +98,11 @@ never committed). `docker compose` reads the same file if it exists.
 | `MAX_PAGES` | `500` | Page limit per uploaded PDF (checked before any analysis starts). |
 | `WORKERS` | `2` | Documents analyzed in parallel. |
 | `CORS_ORIGINS` | `http://localhost:5173` | Allowed browser origins in development. |
-| `APP_PASSWORD` | empty | Shared password for the whole app (browser sign-in prompt, any user name). Set it for any install other people can reach. |
+| `AUTH_REQUIRED` | empty (auto) | User accounts: sign-in is required as soon as one account exists; `true` also before the first one (the app shows first-run setup). See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | empty | Create the first admin at start-up when no account exists (headless deploys). |
+| `SESSION_DAYS` | `14` | Sign-in sessions end after this many days without use. |
+| `DATABASE_URL` | SQLite in `DATA_DIR` | Optional PostgreSQL: `postgresql+psycopg://…` (install `backend/requirements-postgres.txt`). |
+| `APP_PASSWORD` | empty | Legacy shared password (browser prompt, any user name). Ignored once any user account exists. |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Host names the server answers to (comma-separated); blocks DNS-rebinding attacks on a laptop install. |
 | `API_DOCS` | `1` | Serve the interactive API docs at `/api/docs`; set `0` on a hosted install. |
 
@@ -117,26 +121,33 @@ or key rejected).
 Out of the box the app has no sign-in and answers only on `localhost`: right for one
 estimator on their own machine (`make dev` and `docker compose` both bind to `127.0.0.1`,
 and requests for any other host name are refused). Before putting it where others can reach
-it:
+it (details, backups and PostgreSQL in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)):
 
-1. **Set a password and your host name** in `backend/.env` (or the container environment):
-   `APP_PASSWORD=<a long shared password>` and `ALLOWED_HOSTS=takeoff.example.com`. The
-   browser asks for the password once (any user name); `/api/health` stays open for health
-   checks. `ALLOWED_HOSTS` lists every name the app is reached by; anything else gets a 400.
+1. **Turn on user accounts and set your host name** in `backend/.env` (or the container
+   environment): `AUTH_REQUIRED=true` and `ALLOWED_HOSTS=takeoff.example.com`. The first
+   visit shows a setup page that creates the admin account (or set `ADMIN_EMAIL` /
+   `ADMIN_PASSWORD` for a headless start); the admin then adds the team from **Manage users**
+   as admins, estimators or view-only viewers. `/api/health` stays open for health checks.
+   `ALLOWED_HOSTS` lists every name the app is reached by; anything else gets a 400.
 2. **Run it behind an HTTPS reverse proxy** (Caddy, nginx, a cloud load balancer). Uvicorn
-   already trusts the proxy's forwarded headers (`--proxy-headers`). Set the proxy's body
-   limit a little above `MAX_UPLOAD_MB` (e.g. nginx `client_max_body_size 201m`).
+   already trusts the proxy's forwarded headers (`--proxy-headers`), so the session cookie
+   is marked `Secure`. Set the proxy's body limit a little above `MAX_UPLOAD_MB` (e.g. nginx
+   `client_max_body_size 201m`).
 3. **Only then open the port**: `docker-compose.yml` binds `127.0.0.1:8000`; change it (or
    point the proxy at it on the same host) only when the app sits behind that proxy.
 4. **Turn off the API explorer**: `API_DOCS=0`.
-5. **Size the upload limits for your sets**: `MAX_UPLOAD_MB` (default 200) and `MAX_PAGES`
+5. **Back up nightly**: `backend/scripts/backup.py backup --out <dir> --keep 14` (database
+   snapshot plus uploaded drawings; safe while the server runs) and copy the archives off the
+   machine. `restore` puts one back.
+6. **Size the upload limits for your sets**: `MAX_UPLOAD_MB` (default 200) and `MAX_PAGES`
    (default 500) refuse oversized files at upload with a plain message. Each page is
    processed on its own, and a page with an unreasonable amount of linework or text is kept
    for manual takeoff instead of being analyzed, so one bad file cannot exhaust the server.
 
 AI spend is capped per document (`LLM_MAX_CALLS_PER_DOC`) and per day for the whole install
-(`LLM_MAX_CALLS_PER_DAY`); with a password in place only your team can upload, so only your
-team can spend.
+(`LLM_MAX_CALLS_PER_DAY`); with sign-in in place only your team can upload, so only your
+team can spend. Installs that used the shared `APP_PASSWORD` keep working until the first
+account is created (**Set up sign-in** in the top bar); accounts then replace it.
 
 ## How it works (pipeline)
 
