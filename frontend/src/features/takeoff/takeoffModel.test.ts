@@ -48,6 +48,7 @@ function line(overrides: Partial<TakeoffLine> = {}): TakeoffLine {
     sheets: ['P1.0A'],
     by_sheet: {},
     tag: null,
+    item_refs: [],
     ...overrides,
   };
 }

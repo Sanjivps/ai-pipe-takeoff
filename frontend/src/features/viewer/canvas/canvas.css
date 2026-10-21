@@ -156,3 +156,29 @@
     sans-serif;
   font-variant-numeric: tabular-nums;
 }
+
+/* ------------------------------------------------------------------ "show on drawing" trace */
+
+.sv-trace {
+  fill: none;
+  stroke: #f59e0b;
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sv-trace-pipe {
+  stroke-width: 18px;
+  stroke-opacity: 0.45;
+}
+
+.sv-trace-box {
+  fill: rgb(245 158 11 / 0.12);
+  stroke-width: 3px;
+}
+
+.sv-trace-dot {
+  fill: rgb(245 158 11 / 0.35);
+  stroke: #f59e0b;
+  stroke-width: 2px;
+}

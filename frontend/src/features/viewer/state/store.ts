@@ -73,6 +73,16 @@ export interface ViewerState {
   jobId: string | null;
   /** Index the last reviewed item had in the review queue (to continue after verifying). */
   reviewIndex: number;
+  /** Items opened from a takeoff line or the activity log ("Show on drawing"). */
+  highlight: ReadonlySet<ItemKey>;
+  highlightInfo: HighlightInfo | null;
+}
+
+export interface HighlightInfo {
+  /** Ids asked for (some may no longer be on the sheet). */
+  requested: number;
+  label: string | null;
+  source: 'takeoff' | 'activity';
 }
 
 export const EMPTY_DRAFT: Draft = { points: [], cursor: null, snap: 'none' };
@@ -102,6 +112,8 @@ export function initialViewerState(overrides: Partial<ViewerState> = {}): Viewer
     exampleBox: null,
     jobId: null,
     reviewIndex: -1,
+    highlight: EMPTY_SET,
+    highlightInfo: null,
     ...overrides,
   };
 }

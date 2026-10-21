@@ -38,6 +38,7 @@ import { useVocabulary } from '@/lib/systems';
 import { fileNamesOf, sharedSheetNumbers } from '@/features/projects/sheetModel';
 
 import { useExport } from './api';
+import { ApprovalPanel } from './ApprovalPanel';
 import { SheetFilter } from './SheetFilter';
 import { TakeoffTable } from './TakeoffTable';
 import {
@@ -146,6 +147,14 @@ export function TakeoffTab() {
           </Button>
         </div>
       </div>
+
+      {takeoff.data && (takeoff.data.lines.length > 0 || takeoff.data.approval) ? (
+        <ApprovalPanel
+          projectId={projectId}
+          approval={takeoff.data.approval}
+          warnings={takeoff.data.warnings}
+        />
+      ) : null}
 
       {takeoff.isPending ? (
         <TakeoffSkeleton />
@@ -310,7 +319,7 @@ function TakeoffBody({
       </div>
 
       {controls}
-      <TakeoffTable groups={groups} priced={priced} />
+      <TakeoffTable groups={groups} priced={priced} projectId={projectId} />
     </div>
   );
 }

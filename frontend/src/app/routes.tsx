@@ -6,7 +6,7 @@
  *   /                                        ProjectsPage
  *   /projects/:projectId                     ProjectPage (header + tabs, renders <Outlet/>)
  *     index                                  -> redirect to "sheets"
- *     sheets | takeoff | settings            SheetsTab | TakeoffTab | SettingsTab
+ *     sheets | takeoff | activity | settings SheetsTab | TakeoffTab | ActivityTab | SettingsTab
  *   /admin/users                             UsersPage (admins: accounts and roles)
  *   /projects/:projectId/sheets/:sheetId     SheetViewerPage (full screen, no top bar)
  *   *                                        404
@@ -48,6 +48,10 @@ export const routes: RouteObject[] = [
               {
                 path: 'takeoff',
                 lazy: page(() => import('@/features/takeoff/TakeoffTab'), 'TakeoffTab'),
+              },
+              {
+                path: 'activity',
+                lazy: page(() => import('@/features/history/ActivityTab'), 'ActivityTab'),
               },
               {
                 path: 'settings',

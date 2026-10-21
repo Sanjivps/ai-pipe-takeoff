@@ -17,6 +17,7 @@ import { buttonClasses, EmptyState, Skeleton, Spinner } from '@/components/ui';
 
 import { CalibrateDialog, ExampleDialog } from './components/ToolDialogs';
 import { FirstRunHints } from './components/FirstRunHints';
+import { HighlightBar } from './components/HighlightBar';
 import { SheetBanners } from './components/Banners';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Toolbar } from './components/Toolbar';
@@ -24,6 +25,7 @@ import { ToolHint } from './components/ToolHint';
 import { ViewerHeader, type SheetNav } from './components/ViewerHeader';
 import { SheetCanvas } from './canvas/SheetCanvas';
 import { Inspector } from './inspector/Inspector';
+import type { HighlightRequest } from './lib/highlight';
 import { buildHitIndex, type ItemFilter } from './lib/hitTest';
 import { ItemLookup } from './lib/items';
 import { buildReviewQueue } from './lib/review';
@@ -48,6 +50,7 @@ import {
   type ViewerStore,
 } from './state/store';
 import { useEditor } from './state/useEditor';
+import { useApplyHighlight } from './state/useHighlight';
 import { useJobWatcher } from './state/useJobProgress';
 import { useViewerActions } from './state/useViewerActions';
 import { useViewerHotkeys } from './state/useViewerHotkeys';
@@ -61,6 +64,10 @@ export interface SheetViewerProps {
   nav: SheetNav;
   /** Open on the first item that needs review (as if N was pressed). */
   startReview?: boolean;
+  /** Items to trace and frame ("Show on drawing" from the takeoff or the activity log). */
+  highlight?: HighlightRequest | null;
+  /** The estimator closed the highlight bar. */
+  onHighlightDismiss?: () => void;
 }
 
 /**
@@ -80,7 +87,14 @@ function carry(state: ViewerState): Partial<ViewerState> {
   };
 }
 
-export function SheetViewer({ projectId, sheetId, nav, startReview = false }: SheetViewerProps) {
+export function SheetViewer({
+  projectId,
+  sheetId,
+  nav,
+  startReview = false,
+  highlight = null,
+  onHighlightDismiss,
+}: SheetViewerProps) {
   const query = useSheetDetail(sheetId);
 
   useEffect(() => {
@@ -131,6 +145,8 @@ export function SheetViewer({ projectId, sheetId, nav, startReview = false }: Sh
       sheetId={sheetId}
       nav={nav}
       startReview={startReview}
+      highlight={highlight}
+      onHighlightDismiss={onHighlightDismiss}
     />
   );
 }
@@ -204,12 +220,16 @@ function ViewerWorkspace({
   sheetId,
   nav,
   startReview,
+  highlight,
+  onHighlightDismiss,
 }: {
   detail: SheetDetail;
   projectId: string;
   sheetId: string;
   nav: SheetNav;
   startReview: boolean;
+  highlight: HighlightRequest | null;
+  onHighlightDismiss?: () => void;
 }) {
   const [store] = useState(() =>
     createStore(
@@ -271,7 +291,12 @@ function ViewerWorkspace({
     <ViewerStoreContext.Provider value={store}>
       <ViewerServicesContext.Provider value={services}>
         <ViewerModelContext.Provider value={model}>
-          <WorkspaceLayout nav={nav} startReview={startReview} />
+          <WorkspaceLayout
+            nav={nav}
+            startReview={startReview}
+            highlight={highlight}
+            onHighlightDismiss={onHighlightDismiss}
+          />
         </ViewerModelContext.Provider>
       </ViewerServicesContext.Provider>
     </ViewerStoreContext.Provider>
@@ -300,12 +325,24 @@ function useStartReview(enabled: boolean, services: ViewerServices) {
   }, [enabled, actions, controller]);
 }
 
-function WorkspaceLayout({ nav, startReview }: { nav: SheetNav; startReview: boolean }) {
+function WorkspaceLayout({
+  nav,
+  startReview,
+  highlight,
+  onHighlightDismiss,
+}: {
+  nav: SheetNav;
+  startReview: boolean;
+  highlight: HighlightRequest | null;
+  onHighlightDismiss?: () => void;
+}) {
   const services = useViewerServices();
-  const { detail } = useViewerModel();
+  const model = useViewerModel();
+  const { detail } = model;
   useViewerHotkeys(services, nav);
   useJobWatcher();
-  useStartReview(startReview, services);
+  useStartReview(startReview && !highlight, services);
+  useApplyHighlight(highlight, services, model);
   const tool = useViewer((s) => s.tool);
   const sheet = detail.sheet;
 
@@ -316,6 +353,7 @@ function WorkspaceLayout({ nav, startReview }: { nav: SheetNav; startReview: boo
         <Toolbar />
         <main className="flex min-w-0 flex-1 flex-col" aria-label="Drawing">
           <SheetBanners sheet={sheet} />
+          <HighlightBar onDismiss={onHighlightDismiss} />
           <div className="relative min-h-0 flex-1">
             <SheetCanvas sheet={sheet} />
             <ToolHint />

@@ -157,6 +157,19 @@ export interface ProjectOut {
   created_at: IsoDateTime;
   updated_at: IsoDateTime;
   stats: ProjectStats;
+  /** Current takeoff approval; `null` when the takeoff is not approved. */
+  approval: ApprovalInfo | null;
+}
+
+/** A takeoff approval (`backend/app/schemas_audit.py`). */
+export interface ApprovalInfo {
+  approved: boolean;
+  /** The takeoff changed after it was approved (quantities differ from the approved ones). */
+  stale: boolean;
+  approved_by: string | null;
+  approved_at: IsoDateTime | null;
+  note: string | null;
+  takeoff_hash: string | null;
 }
 
 // ------------------------------------------------------------- docs / jobs
@@ -488,6 +501,17 @@ export interface TakeoffLine {
   by_sheet: Record<string, number>;
   /** Fixture tag (e.g. `WC-1`) when the line is a tagged fixture. */
   tag: string | null;
+  /** The drawing items counted in this line (hanger lines: the pipes they come from). */
+  item_refs: ItemRef[];
+}
+
+/** One drawing item behind a takeoff line (traceability). */
+export interface ItemRef {
+  sheet_id: string;
+  /** Same label as the `by_sheet` keys. */
+  sheet_label: string;
+  kind: ItemKind;
+  id: string;
 }
 
 export interface TakeoffSummary {
@@ -507,6 +531,8 @@ export interface Takeoff {
   /** e.g. "P1.0B has no scale — pipe lengths excluded" */
   warnings: string[];
   sheets_included: string[];
+  /** Current takeoff approval; `null` when the takeoff is not approved. */
+  approval: ApprovalInfo | null;
 }
 
 /** Query options shared by the takeoff endpoint and the CSV / XLSX exports. */

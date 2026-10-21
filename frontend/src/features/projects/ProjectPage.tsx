@@ -38,7 +38,9 @@ export function ProjectPage() {
     ? 'Takeoff'
     : pathname.endsWith('/settings')
       ? 'Settings'
-      : 'Sheets';
+      : pathname.endsWith('/activity')
+        ? 'Activity'
+        : 'Sheets';
   useDocumentTitle(project.data ? `${section} – ${project.data.name}` : null);
 
   if (project.error && !project.data) {
@@ -63,6 +65,7 @@ export function ProjectPage() {
             items={[
               { to: 'sheets', label: 'Sheets' },
               { to: 'takeoff', label: 'Takeoff' },
+              { to: 'activity', label: 'Activity' },
               { to: 'settings', label: 'Settings' },
             ]}
           />
