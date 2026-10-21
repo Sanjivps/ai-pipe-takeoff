@@ -77,6 +77,15 @@ changes) and is safe to call from several worker threads.
 (`train_detector.py --install`). Restart is not needed. To roll back, put the previous file
 back (keep old models with their `.json`).
 
+**An installed model is used automatically**: the scanned-sheet front end
+(`raster_extract.add_detected_symbols`) adds every detection scoring ≥ 0.5 to the sheet as a
+fixture or an in-line component. The synthetic baseline is therefore **parked, not installed**:
+it is kept at `backend/models/baseline-v2/symbol_detector.onnx` (git-ignored; rebuild it with
+the command under [Retraining](#retraining)), where the default lookup does not find it. Try
+it with `DETECTOR_MODEL=models/baseline-v2/symbol_detector.onnx`; install a model only after it
+has been retrained on reviewed client sheets and its held-out reviewed-tile mAP is acceptable
+(see [Measured accuracy](#measured-accuracy-baseline-model)).
+
 > Wiring into the pipeline: the scanned-sheet front end (`raster_extract.py`, the
 > `SCAN_DETECTION` setting) is the intended caller — run `detect_symbols` on the sheet render
 > of each analyzable scanned sheet, add `to_detected_fixtures(...)` to the sheet's fixtures and
@@ -148,10 +157,10 @@ OMP_NUM_THREADS=4 backend/.venv/bin/python backend/scripts/train_detector.py \
 * Compare the new `metrics` with the installed model's (`sd.model_info()["metrics"]`) before
   installing it: the held-out reviewed-tile mAP@0.5 is the number that matters for real scans.
 
-To rebuild the baseline model exactly as shipped:
+To rebuild the baseline model (same recipe and seed; parked, not installed, see above):
 
 ```bash
-OMP_NUM_THREADS=4 backend/.venv/bin/python backend/scripts/train_detector.py --out backend/runs/baseline --install
+OMP_NUM_THREADS=4 backend/.venv/bin/python backend/scripts/train_detector.py --out backend/models/baseline-v2
 ```
 
 ## How many examples per class
