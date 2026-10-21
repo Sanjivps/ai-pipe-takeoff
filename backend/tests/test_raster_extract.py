@@ -181,7 +181,9 @@ def test_paths_and_segments_follow_the_contract(traced):
             assert seg.id == sid and seg.path_id == i and seg.style == p.style
             assert 0 <= seg.x1 <= W_PT and 0 <= seg.y1 <= H_PT
     for key, st in traced.styles.items():
-        assert key == f"w{st.width:.2f}|{st.color}|{st.dashes}|"
+        assert key == f"w{st.width:.2f}|{st.color}|{st.dashes}|{st.layer}"
+        assert st.layer in ("", rx.LAYER_GRID, rx.LAYER_WALL, rx.LAYER_OUTLINE, rx.LAYER_DUCT, rx.LAYER_SYMBOL,
+                            rx.LAYER_ANNO)
 
 
 def test_text_ink_is_not_traced_as_strokes():
@@ -335,9 +337,19 @@ def test_symbol_detector_hook_is_optional_and_defensive(monkeypatch):
     a = analysis()
     assert rx.add_detected_symbols(a, "sheet.png", page) == 2
     assert calls == [("sheet.png", 0)]
-    assert [(f.type, f.source) for f in a.fixtures] == [("water_closet", "tag"), ("floor_drain", "symbol")]
+    # by default every find is a suggestion: source "detector", low confidence, not counted until accepted
+    assert [(f.type, f.source) for f in a.fixtures] == [("water_closet", "tag"), ("floor_drain", "detector")]
+    drain = a.fixtures[1]
+    assert drain.meta["suggestion"] == rx.SUGGESTION and drain.confidence <= rx.CONFIDENCE_CAP
     (tee,) = a.fittings
     assert (tee.type, tee.system, tee.size_in, tee.view_id) == ("tee", "CW", 0.75, 1)
+    assert tee.meta["suggestion"] == rx.SUGGESTION and tee.confidence <= rx.CONFIDENCE_CAP
+
+    # DETECTOR_AUTO_COUNT: ordinary (low-confidence) detections
+    a = analysis()
+    assert rx.add_detected_symbols(a, "sheet.png", page, suggest=False) == 2
+    assert [(f.type, f.source) for f in a.fixtures] == [("water_closet", "tag"), ("floor_drain", "symbol")]
+    assert "suggestion" not in a.fixtures[1].meta and "suggestion" not in a.fittings[0].meta
 
     def broken(image_path, pg):
         raise RuntimeError("no model")
@@ -525,3 +537,61 @@ def test_pen_classes_follow_the_drawing():
     assert len({pens.width(v) for v in rng.normal(0.30, 0.012, 50)}) == 1
     assert pens.width(0.21) < pens.width(0.30) < pens.width(0.70)
     assert rx.PenClasses([0.3] * 5, [1.0] * 5).width(0.3) == rx.width_class(0.3)  # too little: fixed ladder
+
+
+# ============================================================== background linework
+
+def _ln(x1, y1, x2, y2, *, ink=0.25, dash=""):
+    """A traced stroke in px at 170 dpi (S px per pt), given in pt."""
+    angle = 0.0 if abs(y2 - y1) <= abs(x2 - x1) else 90.0
+    return rx._Line(x1 * S, y1 * S, x2 * S, y2 * S, angle, 1.2, dash, ink=ink)
+
+
+def _tags(lines, shapes=(), texts=(), w_pt=800.0, h_pt=600.0):
+    rx.tag_background(lines, list(shapes), list(texts), S, 2.0, int(w_pt * S), int(h_pt * S))
+    return [ln.layer for ln in lines]
+
+
+def test_double_lines_are_walls_but_a_labelled_pair_is_pipe():
+    wall = [_ln(100, 100, 400, 100), _ln(100, 104, 400, 104)]  # 4 pt apart, side by side
+    pipes = [_ln(100, 300, 400, 300), _ln(100, 305, 400, 305)]  # hot / cold pair, labelled
+    lone = [_ln(100, 400, 400, 400)]
+    labels = [TextSpan(id=0, text='3/4"CW', bbox=(200, 307, 215, 311), size=4.0, angle=0.0),
+              TextSpan(id=1, text='3/4"HW', bbox=(250, 294, 265, 298), size=4.0, angle=0.0)]
+    tags = _tags(wall + pipes + lone, texts=labels)
+    assert tags == [rx.LAYER_WALL] * 2 + [""] * 3
+
+
+def test_grid_line_from_a_bubble_is_background_across_the_sheet():
+    bubble = rx._Shape(np.array([[(50 + 6 * math.cos(a)) * S, (40 + 6 * math.sin(a)) * S]
+                                 for a in np.linspace(0, 2 * math.pi, 24, endpoint=False)]), True, 0.2, 1.0)
+    grid = [_ln(50, 46, 50, 200, dash="12 3 2 3"), _ln(50, 205, 50, 420), _ln(50, 425, 50, 560, dash="12 3 2 3")]
+    pipe = [_ln(56, 100, 56, 200), _ln(56, 430, 56, 550)]  # a pipe beside the dash-dot grid line
+    tags = _tags(grid + pipe, shapes=[bubble])
+    assert tags == [rx.LAYER_GRID] * 3 + ["", ""]
+
+
+def test_closed_outlines_and_boxes_against_a_wall_are_background():
+    box = [_ln(100, 100, 130, 100), _ln(130, 100, 130, 120), _ln(130, 120, 100, 120), _ln(100, 120, 100, 100)]
+    wall = [_ln(200, 300, 500, 300), _ln(200, 304, 500, 304)]
+    lav = [_ln(250, 304, 250, 280), _ln(250, 280, 280, 280), _ln(280, 280, 280, 304)]  # three sides on the wall
+    run = [_ln(130, 110, 300, 110), _ln(300, 110, 300, 200)]  # a pipe from the box, with an elbow: open
+    tags = _tags(box + wall + lav + run)
+    assert tags[:4] == [rx.LAYER_OUTLINE] * 4
+    assert tags[4:6] == [rx.LAYER_WALL] * 2
+    assert tags[6:9] == [rx.LAYER_OUTLINE] * 3
+    assert tags[9:] == ["", ""]
+
+
+def test_duct_sides_with_a_size_callout_are_ductwork():
+    duct = [_ln(100, 100, 400, 100, ink=0.3), _ln(100, 118, 418, 118, ink=0.3)]  # 18 pt wide: no wall
+    turn = [_ln(400, 100, 400, 50, ink=0.3), _ln(418, 118, 418, 50, ink=0.3)]  # the duct turning up
+    pipe = [_ln(100, 200, 400, 200, ink=0.3), _ln(100, 218, 400, 218, ink=0.3)]  # same spacing, no callout
+    size = TextSpan(id=0, text="18x12", bbox=(240, 107, 256, 111), size=4.0, angle=0.0)
+    tags = _tags(duct + turn + pipe, texts=[size])
+    assert tags == [rx.LAYER_DUCT] * 4 + ["", ""]
+
+
+def test_background_filter_can_be_turned_off(monkeypatch):
+    monkeypatch.setattr(rx, "BACKGROUND_FILTER", False)
+    assert _tags([_ln(100, 100, 400, 100), _ln(100, 104, 400, 104)]) == ["", ""]

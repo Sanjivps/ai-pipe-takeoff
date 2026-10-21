@@ -57,6 +57,13 @@ How (:func:`trace_image`)
    boundaries in the valleys), so walls, thin pipes and heavy mains separate as far as
    the scan resolves them; very faint strokes get a light gray tone (``pipe_styles``
    treats light gray as background).
+9. **Background.** Strokes that are building or sheet linework rather than pipe get a
+   non-pipe layer in their style key (:func:`tag_background`: grid lines leaving a grid
+   bubble, wall double lines, duct sides with a size callout, closed outlines of fixtures /
+   equipment / boxes, title bars under words; small closed shapes are symbols). At scan
+   resolution these are drawn with pens that measure like thin pipe, so the pen classes
+   alone take them for pipe (set_raster: +94 % LF before, about +0 % after). Strokes a pipe
+   label annotates, and their collinear continuation, are never tagged.
 
 Confidence: everything traced from an image is less certain than vector geometry. The
 page gets :data:`WARN_RASTER_TRACED` and :func:`adjust_analysis` caps the confidence of
@@ -64,8 +71,9 @@ the detections so the review screen flags every one of them.
 
 Limits (honest): at ~170 dpi, 3/32" CAD text printed half size is ~5 px tall. Labels
 are read well enough to size most runs, but pens that differ only by color (cold / hot
-water, gas) collapse into one weight class, thin fixture outlines share the thin-pipe
-class, and dimension strings are rarely readable, so scales come from the notes (and a
+water, gas) collapse into one weight class, curved fixture outlines that do not close
+still pass for pipe, short hot / cold branch pairs can be taken for wall stubs, and
+dimension strings are rarely readable, so scales come from the notes (and a
 half-size print's note must be checked by calibrating). Results are an AI draft that the
 estimator checks; see docs/SCANNED.md for measured numbers.
 
@@ -186,6 +194,7 @@ class TraceStats:
     dashed: int = 0
     shapes: int = 0
     glyph_texts: int = 0
+    background: dict[str, int] = field(default_factory=dict)  # strokes per background layer
     seconds: dict[str, float] = field(default_factory=dict)
 
 
@@ -304,15 +313,26 @@ def _symbol_detector() -> Any:
     return mod if callable(getattr(mod, "detect_symbols", None)) else None
 
 
-def add_detected_symbols(analysis: Any, image_path: str, page: PageData) -> int:
+#: Meta marker of a detector suggestion (``meta["suggestion"]``): stored with source
+#: ``"detector"``, flagged for review and left out of the takeoff until an estimator accepts it.
+SUGGESTION = "detector"
+
+
+def add_detected_symbols(analysis: Any, image_path: str, page: PageData, *, suggest: bool = True) -> int:
     """Add a trained detector's fixtures / inline components to a traced sheet's analysis.
 
     Calls ``symbol_detector.detect_symbols(image_path, page) -> [{bbox_pt, type, score}]``
     when that module exists (and has a model: it returns ``[]`` otherwise). Fixture types
-    become :class:`~app.pipeline.types.DetectedFixture` (``source="symbol"``); fitting /
-    valve types become fittings on the nearest traced pipe, taking its system and size.
-    Detections duplicating an item found from tags or the legend are skipped. Returns the
-    number of items added; never raises for a missing or failing detector.
+    become :class:`~app.pipeline.types.DetectedFixture`; fitting / valve types become
+    fittings on the nearest traced pipe, taking its system and size. Detections duplicating
+    an item found from tags or the legend are skipped.
+
+    With ``suggest`` (the default; ``DETECTOR_AUTO_COUNT`` off) every find is a *suggestion*:
+    ``meta["suggestion"] = "detector"`` (persisted with source ``"detector"``), confidence
+    at most :data:`CONFIDENCE_CAP`, flagged for review and not counted in the takeoff until
+    an estimator accepts it. Without it the finds are ordinary (low-confidence) detections
+    (fixtures ``source="symbol"``). Returns the number of items added; never raises for a
+    missing or failing detector.
     """
     det = _symbol_detector()
     if det is None:
@@ -338,16 +358,19 @@ def add_detected_symbols(analysis: Any, image_path: str, page: PageData) -> int:
             continue
         if any(_overlap(bbox, t) >= SYMBOL_SAME_ITEM for t in taken):
             continue
+        conf = round(min(score, CONFIDENCE_CAP) if suggest else score, 3)
+        meta = {"suggestion": SUGGESTION, "score": round(score, 3)} if suggest else {"score": round(score, 3)}
         if kind in FIXTURE_TYPES:
-            analysis.fixtures.append(DetectedFixture(bbox=bbox, type=kind, confidence=round(score, 3),
-                                                     source="symbol"))
+            analysis.fixtures.append(DetectedFixture(bbox=bbox, type=kind, confidence=conf,
+                                                     source="detector" if suggest else "symbol", meta=meta))
         elif kind in FITTING_TYPES:
             cx, cy = (bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0
             pipe = _nearest_pipe(analysis.pipes, cx, cy, max(bbox[2] - bbox[0], bbox[3] - bbox[1]))
             if pipe is None:
                 continue  # an inline component off every traced pipe is not trusted
             analysis.fittings.append(DetectedFitting(x=cx, y=cy, type=kind, system=pipe.system, size_in=pipe.size_in,
-                                                     view_id=pipe.view_id, confidence=round(score, 3)))
+                                                     view_id=pipe.view_id, confidence=conf,
+                                                     meta={**meta, "detector": "symbol_detector"}))
         else:
             continue
         taken.append(bbox)
@@ -515,6 +538,8 @@ def trace_image(
         clock("gaps")
 
     lines = _drop_sheet_border(lines, w, h)
+    stats.background = tag_background(lines, shapes, texts, s, cap, w, h)
+    clock("background")
     styles, paths, segments = _assemble(lines, shapes, sx, sy)
     stats.segments = sum(1 for p in paths if not p.closed)
     stats.dashed = sum(1 for ln in lines if ln.dash)
@@ -1031,6 +1056,7 @@ class _Line:
     dash: str = ""  # "" solid, else a dash class pattern ("3 1.5", "6 3", "12 3", "12 3 2 3")
     ink: float = 0.0  # measured ink width (pt)
     tone: float = 1.0  # measured peak darkness
+    layer: str = ""  # background linework found by :func:`tag_background` (a non-pipe layer name)
 
 
 def _merge_pieces(pieces: Sequence[_Piece], s: float, cap: float) -> list[_Line]:
@@ -1240,9 +1266,10 @@ class PenClasses:
 WIDTH_STEP = 0.05
 
 
-def style_key(width: float, color: str, dashes: str) -> str:
-    """The ``pdf_extract`` stroke style key (no CAD layer on a scan)."""
-    return f"w{width:.2f}|{color}|{dashes}|"
+def style_key(width: float, color: str, dashes: str, layer: str = "") -> str:
+    """The ``pdf_extract`` stroke style key (a scan has no CAD layers; background linework
+    found by :func:`tag_background` gets a non-pipe layer name such as ``SCAN-WALL``)."""
+    return f"w{width:.2f}|{color}|{dashes}|{layer}"
 
 
 # ---------------------------------------------------------------------------- output
@@ -1282,6 +1309,401 @@ def _drop_sheet_border(lines: list[_Line], w: int, h: int) -> list[_Line]:
 TITLE_BLOCK_ZONE = (0.78, 0.97)
 
 
+# ----------------------------------------------------------------- background linework
+
+#: Background filter (:func:`tag_background`); off, every traced stroke is a pipe candidate.
+BACKGROUND_FILTER = True
+#: Layer names given to background strokes. ``pipe_styles.classify_layer`` never takes them
+#: for pipe, and the estimator sees them (and can override them) in the Layers panel.
+LAYER_GRID, LAYER_WALL, LAYER_OUTLINE, LAYER_DUCT = "SCAN-GRID", "SCAN-WALL", "SCAN-FIXT-OUTLINE", "SCAN-DUCT"
+LAYER_SYMBOL, LAYER_ANNO = "SCAN-SYMB", "SCAN-ANNO"
+#: Grid bubbles: round closed shapes of this radius (pt) with a stroke leaving them along a
+#: radius; every stroke of that family within GRID_AXIS_PT of the axis is grid, when they
+#: add up to GRID_MIN_SPAN of the page side.
+GRID_BUBBLE_PT = (3.0, 14.0)
+GRID_AXIS_PT = 0.7
+GRID_MIN_SPAN = 0.25
+#: Double lines (walls, duct sides): parallel strokes DOUBLE_GAP_PT apart, each covered by
+#: the other(s) along DOUBLE_COVER of its length, of similar weight (ink ratio at most
+#: DOUBLE_INK_RATIO).
+DOUBLE_GAP_PT = (1.4, 8.0)
+DOUBLE_COVER = 0.6
+DOUBLE_INK_RATIO = 2.0
+#: Walls run in these directions; parallel 30 / 60 degree pairs are pipe bundles in
+#: isometric riser diagrams.
+WALL_ANGLES = (0.0, 90.0, 45.0, 135.0)
+#: Ducts: double lines up to DUCT_GAP_MAX_PT apart with a duct size callout between them.
+DUCT_GAP_MAX_PT = 40.0
+#: Closed outlines (fixtures, equipment, boxes): strokes joined end to end into closed
+#: chains (ends within OUTLINE_JOIN_PX + the stroke thickness), at least 3 strokes.
+OUTLINE_JOIN_PX = 2.0
+#: A stroke parallel to a pipe label within this many cap heights of it (or ending at the
+#: label's gap) is kept whatever the tests above say: the label says it is pipe.
+LABEL_REACH_CAPS = 2.5
+
+
+@dataclass
+class _Geo:
+    """Per-line geometry in px along / across each line's own family direction."""
+
+    u: np.ndarray  # (n, 2) unit direction
+    off: np.ndarray  # (n,) offset across (along the normal)
+    lo: np.ndarray  # (n,) start along
+    hi: np.ndarray  # (n,) end along
+    length: np.ndarray
+
+    @staticmethod
+    def of(lines: Sequence[_Line]) -> "_Geo":
+        a = np.radians(np.array([ln.angle for ln in lines], dtype=float))
+        u = np.stack([np.cos(a), -np.sin(a)], 1)
+        nrm = np.stack([-u[:, 1], u[:, 0]], 1)
+        p1 = np.array([[ln.x1, ln.y1] for ln in lines], dtype=float)
+        p2 = np.array([[ln.x2, ln.y2] for ln in lines], dtype=float)
+        t1, t2 = (p1 * u).sum(1), (p2 * u).sum(1)
+        off = (((p1 + p2) / 2.0) * nrm).sum(1)
+        return _Geo(u, off, np.minimum(t1, t2), np.maximum(t1, t2), np.hypot(*(p2 - p1).T))
+
+
+def tag_background(lines: list[_Line], shapes: Sequence[_Shape], texts: Sequence[TextSpan], s: float, cap: float,
+                   w: int, h: int) -> dict[str, int]:
+    """Give the traced strokes that are building / sheet linework a background layer (in place).
+
+    At scan resolution walls, grid lines, ductwork and fixture outlines are drawn with pens
+    that measure like thin pipe, so the pen classes cannot tell them apart. Their shapes can:
+
+    * **grid lines** (:data:`LAYER_GRID`): a stroke leaving a grid bubble (a round closed
+      shape) along its radius, and every stroke on that axis across the sheet;
+    * **ductwork** (:data:`LAYER_DUCT`): two parallel strokes a duct width apart with a duct
+      size (``18x12``, ``12"Ø``) between them, and the double lines joined to them;
+    * **double lines** (:data:`LAYER_WALL`): two parallel strokes of similar weight a wall
+      thickness apart, each running alongside the other for most of its length;
+    * **closed outlines** (:data:`LAYER_OUTLINE`): strokes joined end to end into closed
+      chains (fixtures, equipment, boxes, room outlines; a pipe run ends somewhere), and
+      strokes running from one background stroke to another (partitions inside them).
+
+    A stroke a pipe label annotates (parallel to it, within :data:`LABEL_REACH_CAPS` cap
+    heights, including the two sides of an inline label's gap) is never tagged, a closed
+    chain holding one is kept whole, and a stroke ending on a labelled one (a branch) is
+    not taken for a wall. The strokes stay on the page (fixture matching and the viewer
+    still see them); only their style says "not pipe". Returns counts per layer.
+    """
+    n = len(lines)
+    if not BACKGROUND_FILTER or n == 0:
+        return {}
+    geo = _Geo.of(lines)
+    keep = _along_runs(lines, geo, _label_protected(lines, geo, texts, s, cap), s)
+    branch = keep | _touching(lines, geo, keep, ~keep, s).any(axis=1)
+    tag = [""] * n
+    for i in np.flatnonzero(_grid_axes(lines, geo, shapes, s, w, h) & ~keep):
+        tag[i] = LAYER_GRID
+    for i in np.flatnonzero(_ducts(lines, geo, texts, s) & ~keep):
+        tag[i] = tag[i] or LAYER_DUCT
+    for i in np.flatnonzero(_underlines(lines, geo, texts, s) & ~keep):
+        tag[i] = tag[i] or LAYER_ANNO
+    # a pipe beside a grid line or a duct side is no wall
+    free = np.array([t not in (LAYER_DUCT, LAYER_GRID) and ln.angle in WALL_ANGLES for t, ln in zip(tag, lines)])
+    for i in np.flatnonzero(_double_lines(lines, geo, s, free) & ~branch):
+        tag[i] = tag[i] or LAYER_WALL
+    links = _end_links(lines, s)
+    # closed chains: first on their own, then closed against the background found so far
+    # (a fixture box drawn against a wall, the cross inside a diffuser)
+    free = np.array([not t for t in tag])
+    free = np.array([not t for t in tag])
+    for i in _closed_chains(links, free, np.zeros((n, 2), dtype=bool), keep):
+        tag[i] = LAYER_OUTLINE
+    bg = np.array([bool(t) for t in tag])
+    anchored = _touching(lines, geo, bg, ~bg, s)
+    for i in _closed_chains(links, ~bg, anchored, keep):
+        tag[i] = LAYER_OUTLINE
+    counts: dict[str, int] = {}
+    for ln, t in zip(lines, tag):
+        if t:
+            ln.layer = t
+            counts[t] = counts.get(t, 0) + 1
+    return counts
+
+
+def _touching(lines: Sequence[_Line], geo: _Geo, targets: np.ndarray, cand: np.ndarray, s: float) -> np.ndarray:
+    """Per stroke and end ``(n, 2)``: the end of a candidate lies on a target stroke (its end or side)."""
+    hit = np.zeros((len(lines), 2), dtype=bool)
+    t_idx, c_idx = np.flatnonzero(targets), np.flatnonzero(cand)
+    if not len(t_idx) or not len(c_idx):
+        return hit
+    segs = shapely.linestrings([[(lines[i].x1, lines[i].y1), (lines[i].x2, lines[i].y2)] for i in t_idx])
+    tree = shapely.STRtree(segs)
+    reach = OUTLINE_JOIN_PX + 1.5 * max(float(max(ln.thick for ln in lines)), 1.0)
+    for k in (0, 1):
+        pts = shapely.points([(lines[i].x1, lines[i].y1) if k == 0 else (lines[i].x2, lines[i].y2) for i in c_idx])
+        p_i, t_i = tree.query(pts, predicate="dwithin", distance=reach)
+        ok = c_idx[p_i] != t_idx[t_i]
+        hit[c_idx[np.unique(p_i[ok])], k] = True
+    return hit
+
+
+def _label_protected(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan], s: float,
+                     cap: float) -> np.ndarray:
+    keep = np.zeros(len(lines), dtype=bool)
+    reach = LABEL_REACH_CAPS * max(cap, 0.5) * s
+    for t in texts:
+        if not t.text or len(t.text) > 40 or not _is_pipe_label(t.text):
+            continue
+        x0, y0, x1, y1 = (v * s for v in t.bbox)
+        c = np.array([(x0 + x1) / 2.0, (y0 + y1) / 2.0])
+        a = math.radians(float(t.angle or 0.0))
+        tu = np.array([math.cos(a), -math.sin(a)])
+        half = 0.5 * (abs(tu[0]) * (x1 - x0) + abs(tu[1]) * (y1 - y0))
+        par = np.abs(geo.u @ tu) >= math.cos(math.radians(10.0))
+        nrm = np.stack([-geo.u[:, 1], geo.u[:, 0]], 1)
+        across = np.abs(nrm @ c - geo.off)
+        along = geo.u @ c
+        near = (along >= geo.lo - half - reach) & (along <= geo.hi + half + reach)
+        keep |= par & (across <= reach) & near
+    return keep
+
+
+_WORD_RE = re.compile(r"[A-Za-z]{4,}")
+
+
+def _underlines(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan], s: float) -> np.ndarray:
+    """Horizontal strokes right under a line of words (view title bars, underlined notes)."""
+    out = np.zeros(len(lines), dtype=bool)
+    horiz = np.array([ln.angle == 0.0 for ln in lines])
+    if not horiz.any():
+        return out
+    y = np.array([(ln.y1 + ln.y2) / 2.0 for ln in lines])
+    thick = np.array([ln.thick for ln in lines])
+    x0s = np.array([min(ln.x1, ln.x2) for ln in lines])
+    x1s = np.array([max(ln.x1, ln.x2) for ln in lines])
+    for t in texts:
+        if not t.text or abs(float(t.angle or 0.0)) > 1.0 or not _WORD_RE.search(t.text) or _is_pipe_label(t.text):
+            continue
+        tx0, ty0, tx1, ty1 = (v * s for v in t.bbox)
+        size = max(float(t.size or 0.0), 1.0) * s
+        below = y - ty1
+        ov = np.minimum(x1s, tx1) - np.maximum(x0s, tx0)
+        near = (below >= -thick) & (below <= 0.8 * size + thick)
+        out |= horiz & near & (ov >= 0.5 * np.minimum(tx1 - tx0, x1s - x0s))
+    return out
+
+
+#: A labelled run continues across breaks (crossings, tees, scan dropouts) up to this (pt).
+RUN_GAP_PT = 8.0
+
+
+def _along_runs(lines: Sequence[_Line], geo: _Geo, keep: np.ndarray, s: float) -> np.ndarray:
+    """``keep`` grown along each kept stroke's line: collinear strokes continuing it across
+    breaks of up to :data:`RUN_GAP_PT` (the rest of the labelled run)."""
+    out = keep.copy()
+    if not out.any():
+        return out
+    fams = np.array([ln.angle for ln in lines])
+    thick = np.array([ln.thick for ln in lines])
+    tol = max(1.0, COLLINEAR_PT * s)
+    stack = list(np.flatnonzero(out))
+    while stack:
+        i = stack.pop()
+        cand = (~out & (fams == fams[i]) & (np.abs(geo.off - geo.off[i]) <= tol + (thick + thick[i]) / 4.0)
+                & (geo.lo <= geo.hi[i] + RUN_GAP_PT * s) & (geo.hi >= geo.lo[i] - RUN_GAP_PT * s))
+        for j in np.flatnonzero(cand):
+            out[j] = True
+            stack.append(int(j))
+    return out
+
+
+def _grid_axes(lines: Sequence[_Line], geo: _Geo, shapes: Sequence[_Shape], s: float, w: int,
+               h: int) -> np.ndarray:
+    out = np.zeros(len(lines), dtype=bool)
+    nrm = np.stack([-geo.u[:, 1], geo.u[:, 0]], 1)
+    fams = np.array([ln.angle for ln in lines])
+    thick = np.array([ln.thick for ln in lines])
+    p1 = np.array([[ln.x1, ln.y1] for ln in lines])
+    p2 = np.array([[ln.x2, ln.y2] for ln in lines])
+    done: set[tuple[float, int]] = set()
+    for sh in shapes:
+        if not sh.curved or len(sh.pts) < 6:
+            continue
+        c = sh.pts.mean(axis=0)
+        rad = np.hypot(*(sh.pts - c).T)
+        r = float(rad.mean())
+        if not (GRID_BUBBLE_PT[0] * s <= r <= GRID_BUBBLE_PT[1] * s) or rad.max() > 1.35 * max(rad.min(), 1e-6):
+            continue
+        across = np.abs(nrm @ c - geo.off)
+        tc = geo.u @ c
+        end_d = np.minimum(np.hypot(*(p1 - c).T), np.hypot(*(p2 - c).T))
+        outside = (tc <= geo.lo + 0.5 * r) | (tc >= geo.hi - 0.5 * r)
+        radial = (across <= 0.35 * r) & (end_d <= r + 6.0 * s) & outside & (geo.length >= 1.0 * r)
+        for i in np.flatnonzero(radial):
+            fam = float(fams[i])
+            o = float(nrm[i] @ c)
+            key = (fam, int(round(o / max(1.0, GRID_AXIS_PT * s))))
+            if key in done:
+                continue
+            done.add(key)
+            on = (fams == fam) & (np.abs(geo.off - o) <= GRID_AXIS_PT * s + thick / 2.0)
+            side = abs(geo.u[i, 0]) * w + abs(geo.u[i, 1]) * h
+            if geo.length[on].sum() >= GRID_MIN_SPAN * side:
+                out |= on
+    return out
+
+
+def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray) -> np.ndarray:
+    covered, _pairs = _parallel_pairs(lines, geo, DOUBLE_GAP_PT[0] * s, DOUBLE_GAP_PT[1] * s, among)
+    return covered
+
+
+def _parallel_pairs(lines: Sequence[_Line], geo: _Geo, gmin: float, gmax: float,
+                    among: Optional[np.ndarray] = None) -> tuple[np.ndarray, list[tuple[int, int, float, float]]]:
+    """Strokes (of ``among``) running alongside a parallel stroke of similar weight ``gmin..gmax``
+    px away for :data:`DOUBLE_COVER` of their length, and the pairs ``(i, j, lo, hi)``."""
+    n = len(lines)
+    out = np.zeros(n, dtype=bool)
+    fams = np.array([ln.angle if among is None or among[k] else -1.0 for k, ln in enumerate(lines)])
+    ink = np.array([max(ln.ink, 1e-3) for ln in lines])
+    cover: list[list[tuple[float, float]]] = [[] for _ in range(n)]
+    pairs: list[tuple[int, int, float, float]] = []
+    for fam in np.unique(fams[fams >= 0]):
+        idx = np.flatnonzero(fams == fam)
+        idx = idx[np.argsort(geo.off[idx], kind="stable")]
+        offs = geo.off[idx]
+        for a, i in enumerate(idx.tolist()):
+            b = a + 1
+            while b < len(idx) and offs[b] - offs[a] <= gmax:
+                j = int(idx[b])
+                b += 1
+                if offs[b - 1] - offs[a] < gmin:
+                    continue
+                if max(ink[i], ink[j]) > DOUBLE_INK_RATIO * min(ink[i], ink[j]):
+                    continue
+                lo, hi = max(geo.lo[i], geo.lo[j]), min(geo.hi[i], geo.hi[j])
+                if hi - lo <= 0:
+                    continue
+                cover[i].append((lo, hi))
+                cover[j].append((lo, hi))
+                pairs.append((i, j, float(lo), float(hi)))
+    for i in range(n):
+        if cover[i] and _union_length(cover[i]) >= DOUBLE_COVER * geo.length[i]:
+            out[i] = True
+    return out, pairs
+
+
+def _ducts(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan], s: float) -> np.ndarray:
+    """Duct sides: double lines with a duct size between them, and the double lines joined to them."""
+    from .pipe_styles import DUCT_SIZE_RE
+
+    n = len(lines)
+    out = np.zeros(n, dtype=bool)
+    sizes = []
+    for t in texts:
+        if t.text and len(t.text) <= 16 and DUCT_SIZE_RE.match(t.text.upper()):
+            x0, y0, x1, y1 = (v * s for v in t.bbox)
+            sizes.append(np.array([(x0 + x1) / 2.0, (y0 + y1) / 2.0]))
+    if not sizes:
+        return out
+    covered, pairs = _parallel_pairs(lines, geo, DOUBLE_GAP_PT[0] * s, DUCT_GAP_MAX_PT * s)
+    nrm = np.stack([-geo.u[:, 1], geo.u[:, 0]], 1)
+    for i, j, lo, hi in pairs:
+        for c in sizes:
+            along = float(geo.u[i] @ c)
+            oi, oj = float(nrm[i] @ c) - geo.off[i], float(nrm[j] @ c) - geo.off[j]
+            if lo - 2.0 * s <= along <= hi + 2.0 * s and oi * oj < 0:  # between the two lines
+                out[i] = out[j] = True
+                break
+    if not out.any():
+        return out
+    # the rest of each duct: double lines joined end to end / end on side to a duct side
+    while True:
+        more = _touching(lines, geo, out, covered & ~out, s).any(axis=1)
+        if not more.any():
+            return out
+        out |= more
+
+
+def _union_length(spans: list[tuple[float, float]]) -> float:
+    tot, end = 0.0, -1e18
+    for a, b in sorted(spans):
+        if b <= end:
+            continue
+        tot += b - max(a, end)
+        end = b
+    return tot
+
+
+def _end_links(lines: Sequence[_Line], s: float) -> list[set[int]]:
+    """Per stroke end (``i`` start, ``i + n`` end): the other strokes with an end there."""
+    from scipy.spatial import cKDTree
+
+    n = len(lines)
+    linked: list[set[int]] = [set() for _ in range(2 * n)]
+    if n < 2:
+        return linked
+    ends = np.array([[ln.x1, ln.y1] for ln in lines] + [[ln.x2, ln.y2] for ln in lines])
+    thick = np.array([ln.thick for ln in lines] * 2)
+    dashed = np.array([bool(ln.dash) for ln in lines] * 2)
+    owner = np.r_[np.arange(n), np.arange(n)]
+    gap = DASH_GAP_MAX_PT * s  # dashed sides of a box may stop a dash gap short of the corner
+    pairs = cKDTree(ends).query_pairs(OUTLINE_JOIN_PX + 1.5 * float(thick.max()) + gap, output_type="ndarray")
+    for e, f in pairs.tolist():
+        a, b = int(owner[e]), int(owner[f])
+        reach = OUTLINE_JOIN_PX + 1.5 * max(thick[e], thick[f]) + (gap if dashed[e] and dashed[f] else 0.0)
+        if a == b or np.hypot(*(ends[e] - ends[f])) > reach:
+            continue
+        linked[e].add(b)
+        linked[f].add(a)
+    return linked
+
+
+def _closed_chains(links: list[set[int]], cand: np.ndarray, anchored: np.ndarray, keep: np.ndarray) -> list[int]:
+    """Candidate strokes on closed chains joined end to end (the 2-core of the end graph), an
+    ``anchored`` end (on background linework) counting as joined. A chain holding a ``keep``
+    stroke is left out whole."""
+    n = len(cand)
+    if n < 3 or not cand.any():
+        return []
+    alive = cand.copy()
+    sets = [{b for b in links[e] if cand[b]} for e in range(2 * n)]
+    users: list[list[int]] = [[] for _ in range(n)]  # stroke -> ends of other strokes joined to it
+    for e in range(2 * n):
+        for b in sets[e]:
+            users[b].append(e)
+    count = np.array([len(x) + (1 if anchored[e % n, e // n] else 0) for e, x in enumerate(sets)])
+    queue = [i for i in np.flatnonzero(cand).tolist() if count[i] == 0 or count[i + n] == 0]
+    while queue:
+        i = queue.pop()
+        if not alive[i]:
+            continue
+        alive[i] = False
+        for e in users[i]:
+            count[e] -= 1
+            if count[e] == 0 and alive[e % n]:
+                queue.append(e % n)
+    core = np.flatnonzero(alive)
+    if not len(core):
+        return []
+    parent = {int(i): int(i) for i in core}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for i in core.tolist():
+        for e in (i, i + n):
+            for b in sets[e]:
+                if alive[b]:
+                    parent[find(i)] = find(int(b))
+    comps: dict[int, list[int]] = {}
+    for i in core.tolist():
+        comps.setdefault(find(i), []).append(i)
+    out: list[int] = []
+    for members in comps.values():
+        anchored_any = anchored[members].any()
+        if (len(members) < 3 and not anchored_any) or keep[members].any():
+            continue
+        out += members
+    return out
+
+
 def _assemble(lines: Sequence[_Line], shapes: Sequence[_Shape], sx: float,
               sy: float) -> tuple[dict[str, Style], list[VPath], list[Segment]]:
     styles: dict[str, Style] = {}
@@ -1290,18 +1712,18 @@ def _assemble(lines: Sequence[_Line], shapes: Sequence[_Shape], sx: float,
 
     pens = PenClasses([ln.ink for ln in lines], [math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1) for ln in lines])
 
-    def style_of(ink: float, tone: float, dash: str) -> str:
+    def style_of(ink: float, tone: float, dash: str, layer: str = "") -> str:
         w, col = pens.width(ink), tone_color(tone)
-        key = style_key(w, col, dash)
+        key = style_key(w, col, dash, layer)
         if key not in styles:
-            styles[key] = Style(key=key, width=w, color=col, dashes=dash, layer="")
+            styles[key] = Style(key=key, width=w, color=col, dashes=dash, layer=layer)
         return key
 
     def pt(x: float, y: float) -> tuple[float, float]:
         return round((x + 0.5) / sx, 3), round((y + 0.5) / sy, 3)
 
     for ln in lines:
-        key = style_of(ln.ink, ln.tone, ln.dash)
+        key = style_of(ln.ink, ln.tone, ln.dash, ln.layer)
         (x1, y1), (x2, y2) = pt(ln.x1, ln.y1), pt(ln.x2, ln.y2)
         if math.hypot(x2 - x1, y2 - y1) <= 1e-3:
             continue
@@ -1310,7 +1732,11 @@ def _assemble(lines: Sequence[_Line], shapes: Sequence[_Shape], sx: float,
         paths.append(VPath(pid, (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)), key, None, False,
                            [len(segments) - 1], 0, pid))
     for sh in shapes:
-        key = style_of(sh.ink, sh.tone, "")
+        # small closed shapes are symbols (tag ovals, riser circles, diffuser quadrants, deltas),
+        # never pipe: their own pen keeps them out of the pipe pens' statistics (tags and
+        # risers are read from the geometry, whatever the pen)
+        layer = LAYER_SYMBOL if BACKGROUND_FILTER else ""
+        key = style_of(sh.ink, sh.tone, "", layer)
         pts = [pt(float(x), float(y)) for x, y in sh.pts]
         pid = len(paths)
         ids = []
@@ -1330,6 +1756,6 @@ def _assemble(lines: Sequence[_Line], shapes: Sequence[_Shape], sx: float,
 
 __all__ = [
     "WARN_RASTER_TRACED", "TraceResult", "TraceStats", "adjust_analysis", "apply_trace", "as_vector", "darkness",
-    "estimate_skew", "is_traced", "load_page_image", "native_dpi", "trace_image", "trace_raster_page",
+    "estimate_skew", "is_traced", "load_page_image", "native_dpi", "tag_background", "trace_image", "trace_raster_page",
     "width_class",
 ]
