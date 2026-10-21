@@ -546,32 +546,43 @@ class _DimensionIndex:
                 break
             r0, r1 = nr0, nr1
 
-        # 3) Terminators: ticks, arrow sides, extension lines crossing the line.
+        # 3) Terminators: extension lines, ticks and arrow bases crossing the line,
+        #    plus arrow sides (short shallow strokes with one end on the line).
         idx3 = seg.query(c, u, n, r0 - 1.5 * s, r1 + 1.5 * s, off0 - 2.5 * s, off0 + 2.5 * s)
         if len(idx3) == 0:
             return None
         au, an, bu, bn = seg.local(idx3, c, u, n)
         du, dn = bu - au, bn - an
         ln = np.hypot(du, dn)
+        adn = np.abs(dn)
         with np.errstate(divide="ignore", invalid="ignore"):
-            cross = (ln > 0.3) & (np.abs(dn) >= 0.342 * ln)  # > 20 degrees off the line
+            cross = (ln > 0.3) & (adn >= 0.342 * ln)  # > 20 degrees off the line
             reach = (np.minimum(an, bn) - 0.75 <= off0) & (off0 <= np.maximum(an, bn) + 0.75)
             t = np.clip(np.where(dn != 0, (off0 - an) / dn, 0.0), 0.0, 1.0)
         pu = au + t * du
-        ok = cross & reach & (pu >= r0 - 1.0) & (pu <= r1 + 1.0)
-        P = np.sort(pu[ok])
-        left_c, right_c = P[P <= -0.35 * w], P[P >= 0.35 * w]
-        if not len(left_c) or not len(right_c):
+        on_a, on_b = np.abs(an - off0) <= 0.75, np.abs(bn - off0) <= 0.75
+        side = (ln > 0.3) & (ln <= 2.0 * s) & (adn >= 0.14 * ln) & (adn < 0.342 * ln) & (on_a != on_b)
+        side_pu = np.where(on_a, au, bu)
+        pos = np.concatenate([pu[cross & reach], side_pu[side]])
+        plen = np.concatenate([ln[cross & reach], ln[side]])
+        keep = (pos >= r0 - 1.0) & (pos <= r1 + 1.0)
+        pos, plen = pos[keep], plen[keep]
+        lmask, rmask = pos <= -0.35 * w, pos >= 0.35 * w
+        if not lmask.any() or not rmask.any():
             return None
-        left, right = float(left_c.max()), float(right_c.min())
-        # Arrowheads: the base crosses the line one arrow-length inside the tip; the
-        # tip sits at the end of the line. Prefer the tip.
-        outer = P[(P < left) & (P >= left - 1.2 * s)]
-        if len(outer) and abs(float(outer.min()) - r0) <= 1.5:
-            left = float(outer.min())
-        outer = P[(P > right) & (P <= right + 1.2 * s)]
-        if len(outer) and abs(float(outer.max()) - r1) <= 1.5:
-            right = float(outer.max())
+        li = int(np.flatnonzero(lmask)[np.argmax(pos[lmask])])
+        ri = int(np.flatnonzero(rmask)[np.argmin(pos[rmask])])
+        left, right = float(pos[li]), float(pos[ri])
+        # Arrowheads: the nearest crossing is the arrow's base, one arrow length
+        # inside the tip where the extension line is. Step out to the tip.
+        if plen[li] <= 1.5 * s:
+            outer = pos[(pos < left) & (pos >= left - 1.2 * s)]
+            if len(outer):
+                left = float(outer.min())
+        if plen[ri] <= 1.5 * s:
+            outer = pos[(pos > right) & (pos <= right + 1.2 * s)]
+            if len(outer):
+                right = float(outer.max())
         length = right - left
         if length < max(2.0, 0.6 * w):
             return None
