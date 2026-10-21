@@ -770,6 +770,33 @@ def _is_table_cell(idx: _PageIndex, encl: _Enclosure, legend: Legend | None) -> 
     return False
 
 
+_REF_NUMBER_RE = re.compile(r"[A-Z]?\d{1,3}[A-Z]?|[A-Z]")
+
+
+def _is_reference_bubble(idx: _PageIndex, c: _TagCand) -> bool:
+    """Lower half of a split view-title / section / detail callout ('1' over 'P-101').
+
+    Structural test: a short view / detail number sits above the candidate in its own
+    face, and that face shares the divider line with the candidate's enclosure. (Matching
+    the text against sheet numbers would miss callouts referring to other sheets.)"""
+    if c.enclosure is None:
+        return False
+    f, eb = c.frame, c.enclosure.bbox
+    width = _local_extent(f, eb)[0]
+    divider = c.enclosure.polygon.boundary.buffer(max(0.5, 0.1 * f.h))
+    for i in idx.texts_near(*_center(eb), math.hypot(eb[2] - eb[0], eb[3] - eb[1])):
+        t = idx.texts[i]
+        if t.id == c.span.id or not _REF_NUMBER_RE.fullmatch(_clean(t.text)):
+            continue
+        x, y = idx.text_ctr[i]
+        if (x - f.cx) * f.nx + (y - f.cy) * f.ny > -0.45 * f.h:
+            continue  # not above the candidate
+        upper = _find_enclosure(idx, t)
+        if upper is not None and shapely.intersection(upper.polygon.boundary, divider).length > 0.5 * width:
+            return True
+    return False
+
+
 def find_fixture_tags(page: PageData, legend: Legend | None = None) -> list[FixtureTag]:
     """Find fixture/equipment tags on a page. See module docstring for the rules.
 
@@ -828,6 +855,10 @@ def _find_fixture_tags(page: PageData, legend: Legend | None) -> list[FixtureTag
             )
         except Exception as exc:  # per-item robustness
             log.warning("fixture tag candidate %r skipped: %s", getattr(span, "text", "?"), exc)
+
+    # Lower halves of split view-title / section / detail bubbles ('1' over 'P-101') are
+    # sheet references, not fixture tags.
+    cands = [c for c in cands if not _is_reference_bubble(idx, c)]
 
     # Hexagon / split-circle tags with a number below the letters: 'HU' over '1' -> 'HU-1'.
     used_digits: set[int] = set()

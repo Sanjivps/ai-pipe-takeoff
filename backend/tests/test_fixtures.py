@@ -37,6 +37,7 @@ from tests.fixtures_helpers import (
     tag_rounded,
     chiral_block,
     page_data_from_pdf,
+    tag_circle,
     tag_oval,
     text_centered,
 )
@@ -717,3 +718,35 @@ def test_project_schedule_overrides_default_tag_vocabulary():
     legend = Legend(fixture_tags={"RP": FixtureTagInfo(tag="RP", fixture_type="pump", description="RECIRC PUMP")})
     assert fx.resolve_fixture_type("RP", legend) == "pump"
     assert fx.resolve_fixture_type("RP-1", legend) == "pump"
+
+
+def _split_bubble(page, cx, cy, top, bottom, r=13.0, rule: float = 0.0, top_size=8.0, bottom_size=5.5):
+    """Revit / AutoCAD reference bubble: circle split by a horizontal divider, a view or
+    detail number on top, a sheet number below; optionally on a long title rule."""
+    page.draw_circle((cx, cy), r, color=(0, 0, 0), width=0.6)
+    page.draw_line((cx - r, cy), (cx + r, cy), width=0.4)
+    if rule:
+        page.draw_line((cx + r, cy), (cx + r + rule, cy), width=1.0)
+    text_centered(page, cx, cy - 0.45 * r, top, top_size)
+    text_centered(page, cx, cy + 0.45 * r, bottom, bottom_size)
+
+
+def test_split_reference_bubbles_are_not_fixture_tags():
+    """View titles ('1' over 'P-101') and detail / section callouts ('3' over 'P-501')
+    are sheet references; split-circle fixture tags and circled schedule tags still count."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=800, height=600)
+    _split_bubble(page, 100, 500, "1", "P-101", rule=330.0)  # view title on its title rule
+    page.insert_text((134, 496), "LEVEL 1 PLUMBING PLAN", fontsize=11, fontname="helv")
+    _split_bubble(page, 600, 120, "3", "P-501")  # detail callout to another sheet
+    _split_bubble(page, 700, 120, "A", "P-2")  # lettered section callout
+    _split_bubble(page, 300, 200, "WC", "1", r=9.0, top_size=6.0, bottom_size=6.0)  # split-circle fixture tag
+    tag_circle(page, 400, 300, "P-2", 9.0)  # circled schedule tag
+    text_centered(page, 200, 330, "101")  # room number above an oval tag
+    tag_oval(page, 200, 350, "WC-1")
+    pd = page_data_from_pdf(page)
+    legend = Legend(fixture_tags={"P-2": FixtureTagInfo("P-2", "lavatory"), "WC-1": FixtureTagInfo("WC-1", "water_closet")})
+    tags = sorted(t.tag for t in find_fixture_tags(pd, legend))
+    assert tags == ["P-2", "WC-1", "WC-1"], tags
+    fixtures = detect_fixtures(pd, find_fixture_tags(pd, legend), legend, [])
+    assert sorted(f.type for f in fixtures) == ["lavatory", "water_closet", "water_closet"]
