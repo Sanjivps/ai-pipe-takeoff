@@ -16,8 +16,11 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
+import numpy as np
+from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.geometry import LineString
+from shapely.geometry import box as shapely_box
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
@@ -246,14 +249,19 @@ def fixture_row(sheet_id: str, d: DetectedFixture) -> Optional[Fixture]:
 
 
 class _KeptIndex:
-    """Spatial index over the items kept on re-analysis, to drop duplicate detections."""
+    """Spatial indexes over the items kept on re-analysis, to drop duplicate detections.
+
+    Every lookup is a tree query (STRtree / cKDTree), so re-analysing a sheet whose
+    thousands of items were all verified stays fast.
+    """
 
     def __init__(self, pipes: Sequence[Pipe], fittings: Sequence[Fitting], fixtures: Sequence[Fixture]) -> None:
-        lines = [LineString(p.points) for p in pipes if p.points and len(p.points) >= 2]
-        self._pipe_tree = STRtree(lines) if lines else None
-        self._pipe_lines = lines
-        self._fittings = [(f.x, f.y, f.type) for f in fittings]
-        self._fixtures = [(list(f.bbox), f.type) for f in fixtures]
+        self._pipe_lines = [LineString(p.points) for p in pipes if p.points and len(p.points) >= 2]
+        self._pipe_tree = STRtree(self._pipe_lines) if self._pipe_lines else None
+        self._fitting_types = [f.type for f in fittings]
+        self._fitting_tree = cKDTree(np.array([(f.x, f.y) for f in fittings], dtype=float)) if fittings else None
+        self._fixtures = [(list(f.bbox), f.type) for f in fixtures if f.bbox and len(f.bbox) == 4]
+        self._fixture_tree = STRtree([shapely_box(*b) for b, _ in self._fixtures]) if self._fixtures else None
 
     def pipe_duplicate(self, row: Pipe) -> bool:
         if self._pipe_tree is None:
@@ -268,12 +276,19 @@ class _KeptIndex:
         return False
 
     def fitting_duplicate(self, row: Fitting) -> bool:
-        return any(
-            t == row.type and math.hypot(x - row.x, y - row.y) <= _DUP_FITTING_TOL_PT for x, y, t in self._fittings
-        )
+        if self._fitting_tree is None:
+            return False
+        near = self._fitting_tree.query_ball_point((row.x, row.y), r=_DUP_FITTING_TOL_PT)
+        return any(self._fitting_types[i] == row.type for i in near)
 
     def fixture_duplicate(self, row: Fixture) -> bool:
-        return any(t == row.type and bbox_iou(b, row.bbox) >= _DUP_FIXTURE_IOU for b, t in self._fixtures)
+        if self._fixture_tree is None:
+            return False
+        for idx in self._fixture_tree.query(shapely_box(*row.bbox), predicate="intersects"):
+            b, t = self._fixtures[int(idx)]
+            if t == row.type and bbox_iou(b, row.bbox) >= _DUP_FIXTURE_IOU:
+                return True
+        return False
 
 
 @dataclass

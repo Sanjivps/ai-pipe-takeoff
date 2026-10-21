@@ -20,6 +20,7 @@ import importlib
 import json
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
@@ -177,7 +178,8 @@ def _build_legend(pages: list[PageData], metas: list[SheetMeta], doc_dir: Path, 
             if meta.sheet_type not in _LEGEND_SHEET_TYPES:
                 continue
             image = str(doc_dir / page.image)
-            extra = _guard(warnings, "AI legend reading", lambda: llm.read_legend(image), None)
+            size = (page.width, page.height)
+            extra = _guard(warnings, "AI legend reading", lambda: llm.read_legend(image, page_size=size), None)
             if extra is not None:
                 legend = _guard(warnings, "Legend merge", lambda: _mod("legend").merge_legends(legend, extra), legend)
             if meta.sheet_type == "schedule":
@@ -222,19 +224,37 @@ def _cleanup_if_deleted(project_id: str, document_id: str) -> bool:
     return not exists
 
 
+def _llm_budget(document_id: str, use_llm: bool) -> AbstractContextManager[object]:
+    """Scope the vision-LLM call budget to this document's run (no-op when LLM is off)."""
+    if use_llm:
+        try:
+            return _mod("llm").document_budget(document_id)
+        except Exception:
+            log.debug("LLM budget scope unavailable", exc_info=True)
+    return nullcontext()
+
+
 def analyze_document(document_id: str, progress: Progress) -> None:
+    """Analyze an uploaded document end to end (job entry point; see module docstring)."""
     with db.session_scope() as s:
         doc = s.get(Document, document_id)
         if doc is None:
             return
-        project = s.get(Project, doc.project_id)
-        assert project is not None
-        settings = project_settings.load(project)
+        use_llm = llm_enabled(project_settings.load(doc.project).use_llm)
+    with _llm_budget(document_id, use_llm):
+        _analyze_document(document_id, progress, use_llm)
+
+
+def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> None:
+    with db.session_scope() as s:
+        doc = s.get(Document, document_id)
+        if doc is None:
+            return
+        settings = project_settings.load(doc.project)
         project_id = doc.project_id
         doc.status = "processing"
         doc.error = None
 
-    use_llm = llm_enabled(settings.use_llm)
     doc_dir = storage.ensure_document_dir(project_id, document_id)
     pdf_path = storage.source_pdf_path(project_id, document_id)
 

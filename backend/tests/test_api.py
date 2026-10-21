@@ -964,3 +964,80 @@ def test_detected_items_ignore_bad_detector_output(client, analyzed):
 def test_pipe_detection_result_contract():
     """Guard against drifting from the shared contract used by the fakes."""
     assert {"pipes", "fittings", "style_stats", "warnings"} <= set(PipeDetectionResult.__dataclass_fields__)
+
+
+def test_llm_reads_legend_sheets_within_document_budget(data_dir, monkeypatch):
+    fp = standard_pipeline()
+    fp.llm_available = True
+    fp.raster_pages = set()
+    fp.metas[1] = SheetMeta(sheet_number="P0.1", title="LEGEND & ABBREVIATIONS", discipline="plumbing",
+                            sheet_type="legend", confidence=0.9, analyze=False)
+    fp.install(monkeypatch)
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        body = upload(c, pid, make_pdf(2)).json()
+        assert wait_job(c, body["job"]["id"])["status"] == "done"
+        assert fp.budget_scopes == [body["document"]["id"]]
+        assert [p for p in fp.llm_calls if p.startswith("legend:")] == [
+            f"legend:{storage.document_dir(pid, body['document']['id']) / 'pages' / 'page_001.png'}"
+        ]
+        legend = storage.legend_path(pid, body["document"]["id"]).read_text()
+        assert "HOT WATER RETURN" in legend and "DOMESTIC COLD WATER" in legend
+        legend_sheet = c.get(f"/api/projects/{pid}/sheets").json()[1]
+        assert legend_sheet["status"] == "skipped" and legend_sheet["included"] is False
+        assert any("Automatic detection skipped" in w for w in legend_sheet["warnings"])
+    jobs.shutdown(wait=True)
+
+
+def test_document_deleted_during_analysis(data_dir, monkeypatch):
+    fp = standard_pipeline()
+    fp.raster_pages = set()
+    fp.install(monkeypatch)
+    real = fp.detect_pipes
+
+    def delete_then_detect(page, *a, **kw):
+        if page.index == 0:
+            with db.session_scope() as s:
+                for doc in s.scalars(select(Document)):
+                    s.delete(doc)
+        return real(page, *a, **kw)
+
+    monkeypatch.setattr(sys.modules["app.pipeline.pipe_network"], "detect_pipes", delete_then_detect)
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        body = upload(c, pid, make_pdf(2)).json()
+        job = wait_job(c, body["job"]["id"])
+        assert job["status"] == "done", job
+        assert not storage.document_dir(pid, body["document"]["id"]).exists()
+        assert c.get(f"/api/projects/{pid}/sheets").json() == []
+        assert _count(Pipe) == 0
+    jobs.shutdown(wait=True)
+
+
+def test_reanalysis_dedupe_scales_to_many_kept_items(client, analyzed):
+    import time as _time
+
+    from app.pipeline.types import DetectedFitting, DetectedFixture
+    from app.services import persistence
+
+    sid = analyzed["plan"]["id"]
+    n = 3000
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        s.add_all(Fitting(sheet_id=sid, x=float(i), y=float(i % 50), type="elbow_90", system="SAN", status="verified")
+                  for i in range(n))
+        s.add_all(Fixture(sheet_id=sid, bbox=[i * 3.0, 0.0, i * 3.0 + 2, 2.0], type="floor_drain", status="verified")
+                  for i in range(n))
+        s.flush()
+        analysis = persistence.SheetAnalysis(
+            meta=SheetMeta(),
+            views=[],
+            scale=None,
+            fittings=[DetectedFitting(x=i + 0.5, y=float(i % 50), type="elbow_90", system="SAN") for i in range(n)],
+            fixtures=[DetectedFixture(bbox=(i * 3.0, 0.0, i * 3.0 + 2, 2.0), type="floor_drain") for i in range(n)],
+        )
+        t0 = _time.perf_counter()
+        res = persistence.apply_analysis(s, sheet, analysis, keep_reviewed=True)
+        elapsed = _time.perf_counter() - t0
+    assert res.duplicates == 2 * n and res.fittings == 0 and res.fixtures == 0
+    assert elapsed < 5.0

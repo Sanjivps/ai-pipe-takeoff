@@ -7,6 +7,7 @@ puts fake modules into ``sys.modules`` — the orchestrator imports pipeline mod
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import sys
 import time
@@ -88,6 +89,7 @@ class FakePipeline:
     detect_calls: list[tuple[int, PipelineSettings]] = field(default_factory=list)
     similar_calls: list[dict[str, Any]] = field(default_factory=list)
     llm_calls: list[str] = field(default_factory=list)
+    budget_scopes: list[str] = field(default_factory=list)
 
     # ------------------------------------------------------------------ install
     def install(self, monkeypatch) -> None:
@@ -126,8 +128,9 @@ class FakePipeline:
             "llm": module(
                 "llm",
                 is_available=lambda: self.llm_available,
+                document_budget=self.document_budget,
                 classify_sheet=self.classify_sheet,
-                read_legend=lambda image_path: Legend(abbreviations={"HWR": "HOT WATER RETURN"}),
+                read_legend=self.read_legend,
                 read_schedule=lambda image_path: {"WC-1": FixtureTagInfo(tag="WC-1", fixture_type="water_closet")},
             ),
         }
@@ -186,10 +189,19 @@ class FakePipeline:
             ),
         )
 
+    @contextlib.contextmanager
+    def document_budget(self, document_id: str, max_calls=None):
+        self.budget_scopes.append(document_id)
+        yield None
+
     def classify_sheet(self, image_path: str) -> Optional[SheetMeta]:
         self.llm_calls.append(image_path)
         index = int(Path(image_path).stem.split("_")[-1])
         return self.llm_metas.get(index)
+
+    def read_legend(self, image_path: str, *, page_size=None, dpi=None) -> Legend:
+        self.llm_calls.append(f"legend:{image_path}")
+        return Legend(abbreviations={"HWR": "HOT WATER RETURN"})
 
     def build_legend(self, pages, metas) -> Legend:
         return Legend(abbreviations={"CW": "DOMESTIC COLD WATER"}, source_pages=[0])
