@@ -849,14 +849,22 @@ class _ViewDetector:
     def _fallback(self, sheet_scale: Optional[ScaleInfo]) -> list[View]:
         """No view titles: one view over the drawing area if any scale is known."""
         da = self.layout.drawing_area
-        kind = {"riser": "riser", "detail": "detail"}.get(self.tb.meta.sheet_type, "plan")
+        sheet_type = self.tb.meta.sheet_type
+
+        def kind_for(scaled: bool) -> str:
+            if sheet_type in ("plan", "enlarged_plan") or (sheet_type == "other" and scaled):
+                return "plan"
+            return {"riser": "riser", "detail": "detail"}.get(sheet_type, "other")
+
         if sheet_scale is not None:
             s = replace(sheet_scale)
             if s.pts_per_ft:
                 s = _reconcile(s, self.measured(da), self.half)
+            kind = kind_for(bool(s.pts_per_ft))
             return [View(id=0, bbox=_round_box(da), title=None, number=None, kind=kind, scale=s)]  # type: ignore[arg-type]
         if self.lines and len(self.xy):
             m = self.measured(da)
+            kind = kind_for(True)
             if m:
                 s = ScaleInfo(
                     pts_per_ft=m,

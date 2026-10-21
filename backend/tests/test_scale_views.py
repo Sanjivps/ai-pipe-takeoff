@@ -340,6 +340,22 @@ def test_corner_box_title_block_fields_are_not_views():
     assert views["2"].scale.nts
 
 
+@pytest.mark.parametrize("title,scale,kind", [
+    (["PLUMBING LEGEND"], "SCALE: NONE", "other"),
+    (["PLUMBING DETAILS"], "SCALE: NONE", "detail"),
+    (["PLUMBING RISER DIAGRAMS"], "SCALE: NONE", "riser"),
+    (["ENLARGED PLUMBING PLAN"], 'SCALE: 1/2" = 1\'-0"', "plan"),
+    (["TENANT IMPROVEMENTS"], 'SCALE: 1/8" = 1\'-0"', "plan"),
+])
+def test_untitled_sheet_view_kind_follows_sheet_type(title, scale, kind):
+    pb = PageBuilder()
+    da = pb.right_title_block("P9.0", title)
+    pb.text(scale, da[2] + 20, 1560, size=8)
+    plan_linework(pb, 100, 100, 900, 700)
+    views = detect_views(pb.build())
+    assert len(views) == 1 and views[0].kind == kind and views[0].title is None
+
+
 def test_no_titles_and_no_scale_gives_no_views():
     pb = PageBuilder()
     pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
