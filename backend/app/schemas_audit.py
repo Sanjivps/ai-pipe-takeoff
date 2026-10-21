@@ -12,7 +12,11 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-AuditEntityType = Literal["pipe", "fitting", "fixture", "sheet", "scale", "project", "settings", "document", "approval"]
+AuditEntityType = Literal[
+    "pipe", "fitting", "fixture", "sheet", "scale", "project", "settings", "document", "approval",
+    "benchmark",  # a manual takeoff uploaded on the Compare tab
+    "user",  # an account (install-wide: no project)
+]
 AuditAction = Literal[
     "create",
     "update",
@@ -26,6 +30,8 @@ AuditAction = Literal[
     "upload",
     "approve",
     "unapprove",
+    "deactivate",
+    "reactivate",
 ]
 
 
@@ -65,7 +71,8 @@ class ApproveResult(BaseModel):
 
 class AuditEventOut(BaseModel):
     id: int
-    project_id: str
+    #: ``None`` for account administration events (install-wide).
+    project_id: Optional[str] = None
     sheet_id: Optional[str] = None
     #: Label of the sheet when the event was recorded (the sheet may be gone since).
     sheet_label: Optional[str] = None

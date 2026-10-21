@@ -37,7 +37,7 @@ from app.schemas_exports import (
     column_index,
     template_fields,
 )
-from app.services import project_settings
+from app.services import history_admin, project_settings
 from app.services import takeoff as takeoff_service
 from app.services.errors import InvalidInput, NotFound, ServiceError
 from app.takeoff import export, export_items, export_template
@@ -194,7 +194,9 @@ def upload_template(session: Session, project: Project, upload: UploadFile) -> E
     tmp = path.with_suffix(".tmp")
     tmp.write_bytes(data)
     os.replace(tmp, path)
-    _save_mapping(project, project_settings.load(project), tpl)
+    settings = project_settings.load(project)
+    _save_mapping(project, settings, tpl)
+    history_admin.record_template_upload(session, project.id, settings.export_template, tpl)
     session.flush()
     return _describe(session, project, tpl, data)
 
@@ -206,6 +208,7 @@ def describe_template(session: Session, project: Project) -> ExportTemplateInfo:
 
 def update_template(session: Session, project: Project, body: ExportTemplateUpdate) -> ExportTemplateInfo:
     settings, tpl, data = _stored(project)
+    previous = tpl
     try:
         wb, _ = export_template.load_template(data)
     except export_template.TemplateError as exc:
@@ -248,6 +251,7 @@ def update_template(session: Session, project: Project, body: ExportTemplateUpda
         else tpl.add_items_sheet,
     })
     _save_mapping(project, settings, tpl)
+    history_admin.record_template_update(session, project.id, previous, tpl)
     session.flush()
     return _describe(session, project, tpl, data, wb)
 
@@ -282,6 +286,7 @@ def delete_template(session: Session, project: Project) -> None:
     except OSError:  # pragma: no cover - file locked; the mapping is removed anyway
         log.warning("Could not delete %s", path)
     _save_mapping(project, settings, None)
+    history_admin.record_template_delete(session, project.id, settings.export_template)
     session.flush()
 
 

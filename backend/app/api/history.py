@@ -16,7 +16,9 @@ from app.services.errors import InvalidInput, ServiceError
 
 router = APIRouter(tags=["history"])
 
-ENTITY_TYPES = frozenset({"pipe", "fitting", "fixture", "sheet", "scale", "project", "settings", "document", "approval"})
+ENTITY_TYPES = frozenset(
+    {"pipe", "fitting", "fixture", "sheet", "scale", "project", "settings", "document", "approval", "benchmark"}
+)
 MAX_LIMIT = 200
 #: Item ids returned per event (``item_count`` has the total).
 MAX_ITEM_IDS = 500

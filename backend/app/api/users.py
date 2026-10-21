@@ -1,15 +1,30 @@
-"""User management for admins (``/api/users``)."""
+"""User management for admins (``/api/users``).
+
+Every change is recorded in the history (``app.services.history_admin``, install-wide events
+with no project) and listed for admins by ``GET /users/history``.
+"""
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, Response, status
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import DB
+from app.api.history import event_out
 from app.auth import AdminUser, service
 from app.auth import passwords
 from app.auth.models import User
 from app.auth.schemas import UserCreate, UserOut, UserResult, UserUpdate
+from app.models_audit import AuditEvent
+from app.schemas_audit import AuditEventOut
+from app.services import history_admin
+from app.services.errors import InvalidInput
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+MAX_HISTORY = 200
 
 
 def user_out(user: User) -> UserOut:
@@ -32,8 +47,22 @@ def create_user(body: UserCreate, _: AdminUser, session: DB) -> UserResult:
     user = service.create_user(
         session, email=body.email, name=body.name, role=body.role, password=temporary, must_change_password=True
     )
+    history_admin.record_user_create(session, user, temporary=not body.password)
     session.commit()
     return UserResult(user=user_out(user), temporary_password=None if body.password else temporary)
+
+
+@router.get("/history", response_model=list[AuditEventOut])
+def account_history(_: AdminUser, session: DB, limit: int = 50, before: Optional[int] = None) -> list[AuditEventOut]:
+    """Account changes (added, role or name changed, password reset, deactivated, reactivated),
+    newest first. Page with ``before`` = the id of the last event received."""
+    if not 1 <= limit <= MAX_HISTORY:
+        raise InvalidInput(f"limit must be between 1 and {MAX_HISTORY}")
+    q = select(AuditEvent).where(AuditEvent.project_id.is_(None), AuditEvent.entity_type == "user")
+    if before is not None:
+        q = q.where(AuditEvent.id < before)
+    q = q.order_by(AuditEvent.id.desc()).limit(limit).options(selectinload(AuditEvent.items))
+    return [event_out(e) for e in session.scalars(q)]
 
 
 @router.get("/{user_id}", response_model=UserOut)
@@ -44,13 +73,16 @@ def get_user(user_id: str, _: AdminUser, session: DB) -> UserOut:
 @router.patch("/{user_id}", response_model=UserResult)
 def update_user(user_id: str, body: UserUpdate, admin: AdminUser, session: DB) -> UserResult:
     user = service.get_user(session, user_id)
+    before = history_admin.user_state(user)
     service.update_user(session, admin, user, name=body.name, role=body.role, active=body.active)
     temporary = None
-    if body.reset_password or body.password:
+    reset = bool(body.reset_password or body.password)
+    if reset:
         if user.id == admin.id:
             raise service.Forbidden("Use Change password to change your own password.")
         new = service.reset_password(session, user, body.password)
         temporary = None if body.password else new
+    history_admin.record_user_update(session, user, before, password_reset=reset, temporary=temporary is not None)
     session.commit()
     return UserResult(user=user_out(user), temporary_password=temporary)
 
@@ -60,6 +92,8 @@ def deactivate_user(user_id: str, admin: AdminUser, session: DB) -> Response:
     """Deactivate (accounts are never deleted, so their history keeps a name): signs them out
     everywhere and blocks sign-in. ``PATCH {"active": true}`` restores access."""
     user = service.get_user(session, user_id)
+    before = history_admin.user_state(user)
     service.update_user(session, admin, user, active=False)
+    history_admin.record_user_update(session, user, before)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

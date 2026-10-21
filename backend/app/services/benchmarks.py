@@ -44,7 +44,7 @@ from app.schemas_benchmark import (
 )
 from app.pipeline import pdf_extract
 from app.schemas import SheetOut, Takeoff
-from app.services import project_settings
+from app.services import history_admin, project_settings
 from app.services import takeoff as takeoff_service
 from app.services.errors import InvalidInput, ServiceError
 from app.services.serializers import document_out
@@ -227,6 +227,7 @@ def create(session: Session, project: Project, fileobj: BinaryIO, filename: Opti
     _apply_parse(bm, grids, mappings, warnings)
     session.add(bm)
     session.flush()
+    history_admin.record_benchmark_upload(session, bm)
     directory = benchmark_dir(project.id, bm.id)
     directory.mkdir(parents=True, exist_ok=True)
     try:
@@ -241,6 +242,7 @@ def create(session: Session, project: Project, fileobj: BinaryIO, filename: Opti
 
 
 def update(session: Session, bm: Benchmark, body: BenchmarkUpdate) -> Benchmark:
+    before = history_admin.benchmark_state(bm)
     if body.name is not None:
         name = body.name.strip()
         if not name:
@@ -258,6 +260,7 @@ def update(session: Session, bm: Benchmark, body: BenchmarkUpdate) -> Benchmark:
             mappings = _validated_mapping(body.mapping or [], grids, _mappings(bm))
         _apply_parse(bm, grids, mappings, [w for w in (bm.warnings or []) if w.startswith("Only the first")])
     bm.updated_at = utcnow()
+    history_admin.record_benchmark_update(session, bm, before, redetect=body.redetect)
     session.commit()
     session.refresh(bm)
     return bm
@@ -296,6 +299,7 @@ def _validated_mapping(
 
 def delete(session: Session, bm: Benchmark) -> None:
     project_id, bid = bm.project_id, bm.id
+    history_admin.record_benchmark_delete(session, bm)
     session.delete(bm)
     session.commit()
     try:
@@ -490,7 +494,7 @@ def _history_effort(session: Session, project_id: str, labels: dict[str, str]) -
             continue  # automatic analysis, not the estimator
         action = str(row.get("action") or "")
         entity = str(row.get("entity_type") or "")
-        if action in ("upload", "analyze") or entity in ("project", "settings", "approval", "document"):
+        if action in ("upload", "analyze") or entity in ("project", "settings", "approval", "document", "benchmark"):
             continue
         sheet_id = row.get("sheet_id")
         label = labels.get(sheet_id or "") or (row.get("sheet_label") or "") or "Project-wide"

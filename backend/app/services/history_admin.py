@@ -1,0 +1,286 @@
+"""History events for the client Excel template, manual takeoffs and user accounts.
+
+Each helper adds exactly one event with :func:`app.services.audit.record`, in the caller's
+session, so it commits (or rolls back) with the change it describes. Like the other history
+helpers they never raise: a failure to describe an event is logged and the change goes on.
+
+* Excel export template (``entity_type="settings"``): ``upload`` (new or replaced),
+  ``update`` (worksheet, rows, columns, what is written), ``delete``.
+* Manual takeoffs uploaded on the Compare tab (``entity_type="benchmark"``): ``upload``,
+  ``update`` (name, how the columns are read, tolerances and thresholds), ``delete``.
+* User accounts (``entity_type="user"``, no project): ``create``, ``update`` (name, role,
+  password reset), ``deactivate``, ``reactivate``. Listed for admins by ``GET /users/history``.
+  Passwords and password hashes are never written to the history.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from typing import Any, Optional
+
+from sqlalchemy.orm import Session
+
+from app.schemas_benchmark import BenchmarkSettings
+from app.services import audit
+
+log = logging.getLogger(__name__)
+
+
+def _safe(fn):
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception:  # history must never break the change it describes
+            log.warning("Could not record history (%s)", fn.__name__, exc_info=True)
+            return None
+
+    wrapper.__name__ = fn.__name__
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
+
+
+def _quoted(text: Any) -> str:
+    return f"“{str(text or '').strip()}”"
+
+
+# ------------------------------------------------------------------ Excel template
+
+#: Fields of ``ExportTemplate`` worth a line in the history (``uploaded_at`` is not).
+TEMPLATE_KEYS = ("filename", "sheet", "header_row", "start_row", "columns", "categories", "add_items_sheet")
+_CATEGORY_WORDS = {"pipe": "pipe", "fitting": "fittings", "fixture": "fixtures", "hanger": "hangers"}
+
+
+def template_state(tpl: Any) -> Optional[dict[str, Any]]:
+    """The parts of an ``ExportTemplate`` the history shows (``None`` when there is none)."""
+    if tpl is None:
+        return None
+    data = tpl.model_dump(mode="json") if hasattr(tpl, "model_dump") else dict(tpl)
+    out = {k: data.get(k) for k in TEMPLATE_KEYS}
+    out["columns"] = dict(sorted((out.get("columns") or {}).items()))
+    out["columns_mapped"] = len(out["columns"])
+    return out
+
+
+@_safe
+def record_template_upload(session: Session, project_id: str, previous: Any, tpl: Any) -> None:
+    after = template_state(tpl) or {}
+    n = int(after.get("columns_mapped") or 0)
+    matched = (
+        f"{audit.plural(n, 'column')} matched" if n
+        else "no columns recognized, to be matched by hand"
+    )
+    old = template_state(previous)
+    if old:
+        summary = f"Replaced the Excel export template {_quoted(old.get('filename'))} with {_quoted(after.get('filename'))} ({matched})"
+    else:
+        summary = f"Uploaded the Excel export template {_quoted(after.get('filename'))} ({matched})"
+    audit.record(
+        session, project_id=project_id, entity_type="settings", entity_id=project_id, action="upload",
+        summary=summary,
+        before={"filename": old.get("filename")} if old else None,
+        after={k: after.get(k) for k in ("filename", "sheet", "header_row", "start_row", "columns_mapped")},
+    )
+
+
+def _template_clauses(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
+    parts: list[str] = []
+    if old.get("sheet") != new.get("sheet"):
+        parts.append(f"worksheet → {_quoted(new.get('sheet'))}")
+    if old.get("header_row") != new.get("header_row"):
+        parts.append(f"header row {old.get('header_row')} → {new.get('header_row')}")
+    if old.get("start_row") != new.get("start_row"):
+        parts.append(f"first data row {old.get('start_row')} → {new.get('start_row')}")
+    if old.get("columns") != new.get("columns"):
+        parts.append(f"column matching changed ({audit.plural(int(new.get('columns_mapped') or 0), 'column')} matched)")
+    if old.get("categories") != new.get("categories"):
+        words = [_CATEGORY_WORDS.get(c, str(c)) for c in (new.get("categories") or [])]
+        parts.append(f"writes {audit.join_words(words) or 'nothing'}")
+    if old.get("add_items_sheet") != new.get("add_items_sheet"):
+        parts.append("Items tab added" if new.get("add_items_sheet") else "Items tab left out")
+    return parts
+
+
+@_safe
+def record_template_update(session: Session, project_id: str, previous: Any, tpl: Any) -> None:
+    old, new = template_state(previous) or {}, template_state(tpl) or {}
+    before, after = audit.diff(old, new)
+    if not after:
+        return
+    parts = _template_clauses(old, new)
+    summary = "Changed the Excel export template" + (f": {', '.join(parts)}" if parts else "")
+    audit.record(
+        session, project_id=project_id, entity_type="settings", entity_id=project_id, action="update",
+        summary=summary, before=before, after=after,
+    )
+
+
+@_safe
+def record_template_delete(session: Session, project_id: str, previous: Any) -> None:
+    old = template_state(previous)
+    name = old.get("filename") if old else None
+    summary = f"Removed the Excel export template {_quoted(name)}" if name else "Removed the Excel export template"
+    audit.record(
+        session, project_id=project_id, entity_type="settings", entity_id=project_id, action="delete",
+        summary=summary, before={"filename": name} if name else None,
+    )
+
+
+# ------------------------------------------------------------------ manual takeoffs
+
+def _stats(bm: Any) -> dict[str, Any]:
+    return dict(getattr(bm, "stats", None) or {})
+
+
+@_safe
+def record_benchmark_upload(session: Session, bm: Any) -> None:
+    stats = _stats(bm)
+    compared, not_compared = int(stats.get("compared") or 0), int(stats.get("not_compared") or 0)
+    detail = f"{audit.plural(compared, 'line')} compared"
+    if not_compared:
+        detail += f", {not_compared} not compared"
+    summary = f"Uploaded the manual takeoff {_quoted(bm.name)} ({bm.filename}): {detail}"
+    audit.record(
+        session, project_id=bm.project_id, entity_type="benchmark", entity_id=bm.id, action="upload",
+        summary=summary,
+        after={"name": bm.name, "filename": bm.filename, "lines_compared": compared, "lines_not_compared": not_compared},
+    )
+
+
+def _effective_settings(raw: Any) -> dict[str, Any]:
+    """Stored settings hold explicit values only: compare them with the defaults filled in."""
+    try:
+        return BenchmarkSettings.model_validate(raw or {}).model_dump(mode="json")
+    except Exception:
+        return dict(raw or {})
+
+
+def benchmark_state(bm: Any) -> dict[str, Any]:
+    """Snapshot taken before an edit (for :func:`record_benchmark_update`)."""
+    stats = _stats(bm)
+    return {
+        "name": bm.name,
+        "mapping": list(bm.mapping or []),
+        "settings": _effective_settings(bm.settings),
+        "lines_compared": int(stats.get("compared") or 0),
+    }
+
+
+_TOLERANCE_KEYS = frozenset({
+    "pipe_tolerance_pct", "pipe_tolerance_lf", "fitting_tolerance_pct", "valve_tolerance_pct",
+    "fixture_tolerance_pct", "include_existing",
+})
+
+
+@_safe
+def record_benchmark_update(session: Session, bm: Any, before: Mapping[str, Any], *, redetect: bool = False) -> None:
+    after = benchmark_state(bm)
+    parts: list[str] = []
+    old_vals: dict[str, Any] = {}
+    new_vals: dict[str, Any] = {}
+    if before.get("name") != after["name"]:
+        parts.append(f"renamed to {_quoted(after['name'])}")
+        old_vals["name"], new_vals["name"] = before.get("name"), after["name"]
+    if redetect:
+        parts.append("columns detected again")
+    elif before.get("mapping") != after["mapping"]:
+        parts.append("column reading changed")
+    if before.get("lines_compared") != after["lines_compared"]:
+        old_vals["lines_compared"], new_vals["lines_compared"] = before.get("lines_compared"), after["lines_compared"]
+        if redetect or before.get("mapping") != after["mapping"]:
+            parts[-1] += f" ({before.get('lines_compared')} → {after['lines_compared']} lines compared)"
+    old_settings, new_settings = dict(before.get("settings") or {}), after["settings"]
+    if old_settings != new_settings:
+        changed = {k for k in set(old_settings) | set(new_settings) if old_settings.get(k) != new_settings.get(k)}
+        if changed & _TOLERANCE_KEYS:
+            parts.append("tolerances changed")
+        if changed - _TOLERANCE_KEYS:
+            parts.append("acceptance thresholds changed")
+        old_vals["settings"] = {k: old_settings.get(k) for k in sorted(changed)}
+        new_vals["settings"] = {k: new_settings.get(k) for k in sorted(changed)}
+    if not parts:
+        return
+    subject = f"the manual takeoff {_quoted(before.get('name') or bm.name)}"
+    if parts == [f"renamed to {_quoted(after['name'])}"]:
+        summary = f"Renamed {subject} to {_quoted(after['name'])}"
+    else:
+        summary = f"Changed {subject}: {', '.join(parts)}"
+    audit.record(
+        session, project_id=bm.project_id, entity_type="benchmark", entity_id=bm.id, action="update",
+        summary=summary, before=old_vals or None, after=new_vals or None,
+    )
+
+
+@_safe
+def record_benchmark_delete(session: Session, bm: Any) -> None:
+    audit.record(
+        session, project_id=bm.project_id, entity_type="benchmark", entity_id=bm.id, action="delete",
+        summary=f"Deleted the manual takeoff {_quoted(bm.name)} ({bm.filename})",
+        before={"name": bm.name, "filename": bm.filename},
+    )
+
+
+# ------------------------------------------------------------------ user accounts
+
+ROLE_WORDS = {"admin": "an admin", "estimator": "an estimator", "viewer": "a viewer (view-only)"}
+ROLE_NAMES = {"admin": "admin", "estimator": "estimator", "viewer": "viewer"}
+
+
+def user_state(user: Any) -> dict[str, Any]:
+    """What the history keeps of an account (never its password)."""
+    return {"name": user.name, "email": user.email, "role": user.role, "active": bool(user.active)}
+
+
+@_safe
+def record_user_create(session: Session, user: Any, *, temporary: bool) -> None:
+    how = "a temporary password" if temporary else "a password set by the admin"
+    audit.record(
+        session, project_id=None, entity_type="user", entity_id=user.id, action="create",
+        summary=f"Added {user.name} ({user.email}) as {ROLE_WORDS.get(user.role, user.role)}, with {how}",
+        after=user_state(user),
+    )
+
+
+@_safe
+def record_user_update(
+    session: Session, user: Any, before: Mapping[str, Any], *, password_reset: bool = False, temporary: bool = False
+) -> None:
+    after = user_state(user)
+    old, new = audit.diff(before, after)
+    name = before.get("name") or user.name
+    if "active" in new and len(new) == 1 and not password_reset:
+        action = "reactivate" if new["active"] else "deactivate"
+        summary = (
+            f"Reactivated {name}'s account" if new["active"]
+            else f"Deactivated {name}'s account (signed out everywhere; kept for the history)"
+        )
+        audit.record(
+            session, project_id=None, entity_type="user", entity_id=user.id, action=action,
+            summary=summary, before=old, after=new,
+        )
+        return
+    parts: list[str] = []
+    if "name" in new:
+        parts.append(f"renamed to {new['name']}")
+    if "role" in new:
+        parts.append(f"role {ROLE_NAMES.get(old.get('role'), old.get('role'))} → {ROLE_NAMES.get(new['role'], new['role'])}")
+    if "active" in new:
+        parts.append("reactivated" if new["active"] else "deactivated")
+    if password_reset:
+        parts.append(
+            "password reset to a temporary one" if temporary else "password reset by the admin"
+        )
+        new = {**new, "password_reset": True}
+    if not parts:
+        return
+    if len(parts) == 1 and "role" in new:
+        summary = f"Changed {name}'s role from {ROLE_NAMES.get(old.get('role'))} to {ROLE_NAMES.get(new['role'])}"
+    elif len(parts) == 1 and "name" in new:
+        summary = f"Renamed {name} to {new['name']}"
+    elif len(parts) == 1 and password_reset:
+        summary = f"Reset {name}'s password (signed out everywhere; a new password must be chosen at the next sign-in)"
+    else:
+        summary = f"Updated {name}'s account: {', '.join(parts)}"
+    audit.record(
+        session, project_id=None, entity_type="user", entity_id=user.id, action="update",
+        summary=summary, before=old or None, after=new or None,
+    )

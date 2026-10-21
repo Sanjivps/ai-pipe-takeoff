@@ -8,6 +8,9 @@ keys); only deleting the whole project removes it.
 ``audit_event_items`` links an event to every item it touched when it touched more than one
 (bulk edits, count-by-example), so an item's or a sheet's history finds those events too.
 
+Account administration (users added, roles changed, passwords reset, deactivations) is kept
+here too, with no ``project_id``; it is listed for admins only (``GET /users/history``).
+
 ``takeoff_approvals`` keeps every approval ever given (withdrawn ones keep
 ``withdrawn_at``); the current approval is the newest row that was not withdrawn.
 """
@@ -32,7 +35,8 @@ class AuditEvent(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    #: ``None`` for install-wide events (user account administration, ``entity_type="user"``).
+    project_id: Mapped[Optional[str]] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=True)
     sheet_id: Mapped[Optional[str]] = mapped_column(String(32))
     sheet_label: Mapped[Optional[str]] = mapped_column(String(100))
     entity_type: Mapped[str] = mapped_column(String(20))

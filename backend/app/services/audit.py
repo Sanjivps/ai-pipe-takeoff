@@ -23,6 +23,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from app import systems
@@ -102,10 +103,33 @@ def sheet_label(sheet: Optional[Sheet]) -> Optional[str]:
     return number or f"Page {int(sheet.page_index or 0) + 1}"
 
 
+#: database URL -> whether ``audit_events.project_id`` takes NULL (install-wide events).
+_install_wide_ok: dict[str, bool] = {}
+
+
+def _install_wide_events_supported(session: Session) -> bool:
+    """A database created before account events existed has ``project_id NOT NULL``: such
+    events are then skipped (logged) rather than failing the admin's change at commit."""
+    bind = session.get_bind()
+    key = str(getattr(bind, "url", bind))
+    if key not in _install_wide_ok:
+        try:
+            cols = {c["name"]: c for c in inspect(bind).get_columns("audit_events")}
+            _install_wide_ok[key] = bool(cols.get("project_id", {}).get("nullable", True))
+        except Exception:
+            _install_wide_ok[key] = False
+        if not _install_wide_ok[key]:
+            log.warning(
+                "Account changes are not recorded in the history: this database's audit_events.project_id "
+                "does not accept NULL (created by an older version). Upgrade the database to record them."
+            )
+    return _install_wide_ok[key]
+
+
 def record(
     session: Session,
     *,
-    project_id: str,
+    project_id: Optional[str],
     entity_type: str,
     action: str,
     summary: str,
@@ -119,10 +143,13 @@ def record(
 ) -> Optional[AuditEvent]:
     """Add one history event to ``session`` (committed with the caller's change).
 
+    ``project_id`` is ``None`` only for install-wide events (user accounts).
     ``items`` are ``(kind, id, sheet_id)`` of every item a multi-item action touched.
     Returns the event, or ``None`` when it could not be built (logged, never raised).
     """
     try:
+        if project_id is None and not _install_wide_events_supported(session):
+            return None
         who = actor or current_actor(session)
         refs = list(dict.fromkeys((str(k), str(i), s) for k, i, s in items))
         event = AuditEvent(
