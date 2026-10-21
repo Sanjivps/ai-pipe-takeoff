@@ -320,3 +320,13 @@ def test_correction_effort_without_history_table():
     engine = create_engine("sqlite://")
     with Session(engine) as session:
         assert service._history_effort(session, "p", {}) is None
+
+
+def test_streamed_upload_is_cut_off_at_the_server_limit(client, project):
+    """The upload-size middleware guards manual takeoffs too (before the body is spooled)."""
+    r = client.post(
+        f"/api/projects/{project}/benchmarks",
+        files={"file": ("big.csv", io.BytesIO(b"x" * 10))},
+        headers={"Content-Length": str(10**12)},
+    )
+    assert r.status_code == 413

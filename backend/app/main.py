@@ -47,7 +47,7 @@ class UploadSizeLimit:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not (scope["type"] == "http" and scope.get("method") == "POST"
-                and scope.get("path", "").endswith("/documents")):
+                and scope.get("path", "").endswith(("/documents", "/benchmarks"))):
             await self.app(scope, receive, send)
             return
         for name, value in scope.get("headers", []):
