@@ -50,7 +50,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from app.systems import SYSTEMS, size_label
+from app.systems import SYSTEMS, TAG_TO_FIXTURE, size_label
 
 from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bridge_dash_runs, bridge_gaps, build_graph, \
     cluster_lines, find_risers, merge_collinear
@@ -80,6 +80,24 @@ TEXT_BOX_DESCENT = 0.299
 # Systems that can physically connect (a branch of one tees into a main of the other).
 _FAMILY = {"CW": "water", "HW": "water", "HWR": "water", "SAN": "dwv", "VENT": "dwv", "STORM": "dwv", "CD": "dwv",
            "GAS": "gas", "HHW": "hydronic", "CHW": "hydronic", "CNDW": "hydronic", "RL": "refrigerant"}
+
+# Typical domestic water connection sizes (in) per fixture, used ONLY for an unlabeled
+# branch when neither the drawing nor the fixture schedule gives one (design practice,
+# commercial flush valves; at least the IPC Table 604.5 minimums). Flagged on the run.
+_TYPICAL_CONNECTION: dict[str, dict[str, float]] = {
+    "water_closet": {"CW": 1.0},
+    "urinal": {"CW": 0.75},
+    "lavatory": {"CW": 0.5, "HW": 0.5},
+    "sink": {"CW": 0.5, "HW": 0.5},
+    "mop_sink": {"CW": 0.5, "HW": 0.5},
+    "drinking_fountain": {"CW": 0.5},
+    "shower": {"CW": 0.5, "HW": 0.5},
+    "bathtub": {"CW": 0.5, "HW": 0.5},
+    "water_heater": {"CW": 0.75, "HW": 0.75},
+    "expansion_tank": {"CW": 0.75},
+    "hose_bibb": {"CW": 0.75},
+    "trap_primer": {"CW": 0.5},
+}
 
 # iso axes on screen (y down): model x, y, z of a true 30-degree isometric
 _ISO_AXES = np.array([[math.cos(math.radians(30)), -0.5], [-math.cos(math.radians(30)), -0.5], [0.0, -1.0]])
@@ -444,7 +462,7 @@ class _Detector:
         compat = np.array([[not a or not b or a == b for b in fam] for a in fam], dtype=bool)
         self.lines_geom = lines
         # inline devices (valves, backflow preventers ...) bridged in a pipe: run-boundary candidates
-        self.device_pts = [lines.points(np.array([pieces.line[p]]), np.array([0.5 * (t0 + t1)]))[0]
+        self.device_pts = [(lines.points(np.array([pieces.line[p]]), np.array([0.5 * (t0 + t1)]))[0], 0.5 * (t1 - t0))
                            for p in range(len(pieces)) for t0, t1, why in pieces.bridged[p] if why == "symbol"]
         return build_graph(lines, pieces, tol, rank, compat)
 
@@ -619,10 +637,10 @@ class _Detector:
 
     # ------------------------------------------------------------------ attributes
     def _assign(self, attachments: list[_Attach]) -> None:
-        self.line_devices: dict[int, list[float]] = defaultdict(list)
-        for p in getattr(self, "device_pts", []):
+        self.line_devices: dict[int, list[tuple[float, float]]] = defaultdict(list)
+        for p, half in getattr(self, "device_pts", []):
             for e in self.edge_tree.query(shapely.Point(*p), predicate="dwithin", distance=0.5):
-                self.line_devices[int(self.edge_line[e])].append(self._arc(int(e), np.asarray(p)))
+                self.line_devices[int(self.edge_line[e])].append((self._arc(int(e), np.asarray(p)), half))
                 break
         for at in attachments:
             ln = self.lines[self.edge_line[at.edge]]
@@ -645,16 +663,18 @@ class _Detector:
                 groups.append([item])
             else:
                 groups[-1].append(item)
-        cuts: list[float] = []
+        cuts: list[tuple[float, float]] = []  # (arc, half width of an inline device there)
         for k in range(1, len(groups)):
-            start = cuts[-1] if cuts else 0.0
+            start = cuts[-1][0] if cuts else 0.0
             end = ln.length if k == len(groups) - 1 else None
             cuts.append(self._choose_cut(ln, groups[k - 1], groups[k], start, end))
-        bounds = [0.0] + cuts + [ln.length]
+        # a run boundary at an inline device: the device's own length is not pipe
+        starts = [0.0] + [c + h for c, h in cuts]
+        stops = [c - h for c, h in cuts] + [ln.length]
         runs = []
         for k, items in enumerate(groups):
             grp = [a for _s, a in items]
-            r = _Run(ln.id, bounds[k], bounds[k + 1])
+            r = _Run(ln.id, starts[k], stops[k])
             sizes = [a.size for a in grp if a.size is not None]
             systems = [a.system for a in grp if a.system]
             if sizes:
@@ -681,7 +701,7 @@ class _Detector:
         ln.runs = runs
 
     def _choose_cut(self, ln: _Line, left: list[tuple[float, _Attach]], right: list[tuple[float, _Attach]],
-                    start: float, end: Optional[float]) -> float:
+                    start: float, end: Optional[float]) -> tuple[float, float]:
         """Where between two disagreeing label groups the run changes.
 
         Candidates are the line's nodes and inline devices between the two labels. A
@@ -695,6 +715,7 @@ class _Detector:
         eps = 0.5 * self.tol.snap
         deg = self._deg
         cands: list[tuple[float, float]] = []  # (class, arc)
+        halves: dict[float, float] = {}
         for i in range(1, len(ln.nodes) - 1):
             s = float(ln.cum[i])
             if not (s_a + eps < s < s_b - eps):
@@ -707,23 +728,25 @@ class _Detector:
             else:
                 cls = 1.0
             cands.append((cls, s))
-        for s in self.line_devices.get(ln.id, []):
+        for s, half in self.line_devices.get(ln.id, []):
             if s_a + eps < s < s_b - eps:
                 cands.append((0.0, float(s)))
+                halves[float(s)] = float(half)
         mid = 0.5 * (s_a + s_b)
         if not cands:
-            return mid
+            return mid, 0.0
         best_cls = min(c for c, _s in cands)
         pool = [s for c, s in cands if c == best_cls]
         if len(pool) == 1:
-            return pool[0]
+            return pool[0], halves.get(pool[0], 0.0)
         estimates = []
         if len(left) == 1:
             estimates.append(2.0 * s_a - start)
         if end is not None and len(right) == 1:
             estimates.append(2.0 * s_b - end)
         target = float(np.clip(np.mean(estimates), s_a, s_b)) if estimates else mid
-        return min(pool, key=lambda s: (abs(s - target), s))
+        best = min(pool, key=lambda s: (abs(s - target), s))
+        return best, halves.get(best, 0.0)
 
     @property
     def _deg(self) -> np.ndarray:
@@ -835,56 +858,100 @@ class _Detector:
 
     # --- sizes of unlabeled lines
     def _resolve_sizes(self) -> None:
+        """Sizes of runs no label reaches (see module docstring, step 5)."""
         todo = [ln for ln in self.lines if any(r.size is None for r in ln.runs)]
         if not todo:
             return
-        info = {}
+        info: dict[int, dict] = {}
         for ln in self.lines:
             sig = self._branch_signature(ln)
             if sig is not None:
                 info[ln.id] = sig
         families: dict[int, list[int]] = defaultdict(list)
-        sig_items = list(info.items())
-        for i, (li, si) in enumerate(sig_items):
-            for lj, sj in sig_items:
-                if li != lj and _same_shape(si, sj, self.tol):
+        items = list(info.items())
+        by_len = sorted(items, key=lambda kv: float(kv[1]["lens"].sum()))
+        for i, (li, si) in enumerate(by_len):  # shapes only match lines of about the same length
+            total = float(si["lens"].sum())
+            for lj, sj in by_len[i + 1:]:
+                if float(sj["lens"].sum()) > 1.1 * total + 0.5 * self.tol.text:
+                    break
+                if _same_shape(si, sj, self.tol):
                     families[li].append(lj)
+                    families[lj].append(li)
         schedule = self._schedule_index()
+        tags = self._fixture_tag_index()
+        unresolved = {ln.id for ln in todo if ln.id in info}
+
+        def set_size(ln: _Line, size: float, src: str, note: str) -> None:
+            for r in ln.runs:
+                if r.size is None:
+                    r.size, r.size_src = size, src
+                    r.notes.append(note)
+            unresolved.discard(ln.id)
+
+        def labeled_size(partner: tuple[int, int]) -> Optional[float]:
+            r = self._end_run(*partner)
+            return r.size if r.size_src in ("label", "line", "family", "schedule") else None
+
+        # 1. identical labeled branch of the same system; 2. fixture connection schedule
+        for li in sorted(unresolved):
+            ln, sig = self.lines[li], info[li]
+            sysc = ln.runs[0].system
+            fam = [lj for lj in families.get(li, []) if self.lines[lj].runs[0].system == sysc]
+            votes = Counter(self.lines[lj].runs[0].size for lj in fam if self.lines[lj].runs[0].size_src == "label")
+            if votes:
+                set_size(ln, votes.most_common(1)[0][0], "family", "size from an identical labeled branch")
+                continue
+            if schedule is not None:
+                size, tag = self._schedule_size(schedule, sig["dead"], sysc, li)
+                if size is not None:
+                    set_size(ln, size, "schedule", f"size from the fixture connection schedule ({tag})")
+        # 3. hot/cold partner with a known size at the same fixture
+        for li in sorted(unresolved):
+            ln = self.lines[li]
+            for partner in self._fixture_partners(li, info):
+                size = labeled_size(partner)
+                if size is not None:
+                    set_size(ln, size, "pair", "size of the matching hot/cold connection at the same fixture")
+                    break
+        # 4. typical connection size of the tagged fixture (never above the main)
+        for li in sorted(unresolved):
+            ln, sig = self.lines[li], info[li]
+            sysc = ln.runs[0].system
+            hit = self._fixture_at(tags, sig["dead"], li)
+            if hit is None:
+                continue
+            ftype, tag = hit
+            size = _TYPICAL_CONNECTION.get(ftype, {}).get(sysc or "")
+            main = self._main_size(li)
+            if size is not None and (main is None or size <= main):
+                set_size(ln, size, "typical", f"typical {tag} connection size (not labeled)")
+        # 5. no larger than the pipe it branches from (smallest main of look-alike branches)
         for _ in range(4):  # branches of branches resolve over a few passes
             progress = False
-            for ln in todo:
-                if all(r.size is not None for r in ln.runs):
-                    continue
+            for li in sorted(unresolved):
+                ln = self.lines[li]
                 sysc = ln.runs[0].system
-                sig = info.get(ln.id)
-                size, src, note = None, "", ""
-                if sig is not None:
-                    fam = [lj for lj in families.get(ln.id, []) if self.lines[lj].runs[0].system == sysc]
-                    labeled = Counter(self.lines[lj].runs[0].size for lj in fam
-                                      if self.lines[lj].runs[0].size_src == "label"
-                                      and self.lines[lj].runs[0].size is not None)
-                    if labeled:
-                        size, src, note = labeled.most_common(1)[0][0], "family", "size from identical labeled branch"
-                    if size is None and schedule is not None:
-                        size, tag = self._schedule_size(schedule, sig["dead"], sysc)
-                        if size is not None:
-                            src, note = "schedule", f"size from fixture connection schedule ({tag})"
-                    if size is None:
-                        mains = [self._main_size(lj) for lj in [ln.id] + fam]
-                        mains = [m for m in mains if m is not None]
-                        own = self._main_size(ln.id)
-                        if own is not None:
-                            size = min(mains) if mains else own
-                            src, note = "main", "size assumed (not labeled): no larger than the pipe it branches from"
-                if size is not None:
-                    for r in ln.runs:
-                        if r.size is None:
-                            r.size, r.size_src = size, src
-                            if note:
-                                r.notes.append(note)
-                    progress = True
+                fam = [lj for lj in families.get(li, []) if self.lines[lj].runs[0].system == sysc]
+                own = self._main_size(li)
+                if own is None:
+                    continue
+                mains = [m for m in (self._main_size(lj) for lj in fam) if m is not None]
+                set_size(ln, min(mains + [own]), "main",
+                         "size assumed (not labeled): no larger than the pipe it branches from")
+                progress = True
             if not progress:
                 break
+        # hot and cold connections of one fixture are the same size
+        for li, sig in info.items():
+            r = self.lines[li].runs[0]
+            if r.size_src != "main":
+                continue
+            for partner in self._fixture_partners(li, info):
+                other = self._end_run(*partner)
+                if other.size is not None and other.size < (r.size or 0.0):
+                    r.size, r.size_src = other.size, "pair"
+                    r.notes = ["size of the matching hot/cold connection at the same fixture"]
         for ln in self.lines:
             for r in ln.runs:
                 if r.size is None:
@@ -899,6 +966,39 @@ class _Detector:
                     return mr.size
         return None
 
+    def _feet(self, p: Sequence[float], feet: float, text_mult: float) -> float:
+        """A distance of ``feet`` real feet at ``p`` in page points (text heights on NTS views)."""
+        v = self._view_of(p)
+        ppf = v.scale.pts_per_ft if v is not None and v.scale is not None else None
+        return feet * ppf if ppf else text_mult * self.tol.text
+
+    def _end_run(self, li: int, nd: int) -> _Run:
+        """The run of line ``li`` at its end node ``nd``."""
+        ln = self.lines[li]
+        return ln.runs[0] if nd == ln.nodes[0] else ln.runs[-1]
+
+    def _fixture_partners(self, li: int, info: dict[int, dict]) -> list[tuple[int, int]]:
+        """(line, end node) of the other domestic water system's pipes that dead-end at the
+        same fixture as branch ``li`` (closest first)."""
+        ln = self.lines[li]
+        sysc = ln.runs[0].system
+        other = {"CW": "HW", "HW": "CW"}.get(sysc or "")
+        if other is None or li not in info:
+            return []
+        p = info[li]["dead"]
+        lim = self._feet(p, 1.5, 3.0)
+        out = []
+        for lj, ln2 in enumerate(self.lines):
+            if lj == li or ln2.closed:
+                continue
+            for nd, run in ((ln2.nodes[0], ln2.runs[0]), (ln2.nodes[-1], ln2.runs[-1])):
+                if self._deg[nd] != 1 or run.system != other:
+                    continue
+                d = float(np.hypot(*(self.graph.nodes[nd] - p)))
+                if d <= lim:
+                    out.append((d, lj, nd))
+        return [(lj, nd) for _d, lj, nd in sorted(out)]
+
     def _branch_signature(self, ln: _Line) -> Optional[dict]:
         """Shape of a dead-end branch: from its tee to its dead end."""
         if ln.closed or len(ln.runs) != 1:
@@ -906,9 +1006,9 @@ class _Detector:
         n0, n1 = ln.nodes[0], ln.nodes[-1]
         d0, d1 = self._deg[n0], self._deg[n1]
         if d0 >= 3 and d1 == 1:
-            tee, dead, rev = n0, n1, False
+            tee, rev = n0, False
         elif d1 >= 3 and d0 == 1:
-            tee, dead, rev = n1, n0, True
+            tee, rev = n1, True
         else:
             return None
         nodes = ln.nodes[::-1] if rev else ln.nodes
@@ -916,14 +1016,43 @@ class _Detector:
         vec = np.diff(pts, axis=0)
         lens = np.hypot(vec[:, 0], vec[:, 1])
         turns = [180.0 - angle_deg(-vec[i], vec[i + 1]) for i in range(len(vec) - 1)]
-        # angle of the first leg against the main it leaves
         mains = self._mains_at(tee, ln.id)
         branch_ang = 90.0
-        if mains:
+        if mains:  # angle of the first leg against the main it leaves
             md = self.graph.direction(mains[0][0], tee)
             branch_ang = angle_deg(md, vec[0])
             branch_ang = min(branch_ang, 180.0 - branch_ang)
         return {"lens": lens, "turns": turns, "branch": branch_ang, "dead": pts[-1], "tee": tee}
+
+    def _fixture_tag_index(self) -> Optional[tuple[cKDTree, list[tuple[str, str]]]]:
+        """Fixture tags written on the sheet: (fixture type, tag) at the tag's centre."""
+        known = dict(TAG_TO_FIXTURE)
+        if self.legend is not None:
+            for k, v in (self.legend.fixture_tags or {}).items():
+                if v.fixture_type:
+                    known[k.upper()] = v.fixture_type
+        pts, items = [], []
+        for t in self.page.texts:
+            key = _tag_key(t.text)
+            if not key:
+                continue
+            ftype = known.get(key) or known.get(key.split("-")[0])
+            if ftype and ftype in _TYPICAL_CONNECTION:
+                x0, y0, x1, y1 = t.bbox
+                pts.append(((x0 + x1) / 2, (y0 + y1) / 2))
+                items.append((ftype, key))
+        if not pts:
+            return None
+        return cKDTree(np.array(pts)), items
+
+    def _fixture_at(self, tags, p: np.ndarray, li: int) -> Optional[tuple[str, str]]:
+        if tags is None:
+            return None
+        kd, items = tags
+        d, i = kd.query(p, distance_upper_bound=self._feet(p, 3.5, 9.0))
+        if not np.isfinite(d):
+            return None
+        return items[int(i)]
 
     def _schedule_index(self) -> Optional[tuple[cKDTree, list[tuple[str, dict]]]]:
         lg = self.legend
@@ -934,7 +1063,7 @@ class _Detector:
             return None
         pts, items = [], []
         for t in self.page.texts:
-            key = t.text.strip().upper()
+            key = _tag_key(t.text)
             if key in tags:
                 x0, y0, x1, y1 = t.bbox
                 pts.append(((x0 + x1) / 2, (y0 + y1) / 2))
@@ -943,17 +1072,21 @@ class _Detector:
             return None
         return cKDTree(np.array(pts)), items
 
-    def _schedule_size(self, sched, p: np.ndarray, system: Optional[str]) -> tuple[Optional[float], str]:
+    def _schedule_size(self, sched, p: np.ndarray, system: Optional[str], li: int) -> tuple[Optional[float], str]:
         kd, items = sched
-        d, i = kd.query(p, distance_upper_bound=12.0 * self.tol.text)
+        d, i = kd.query(p, distance_upper_bound=self._feet(p, 3.5, 9.0))
         if not np.isfinite(d):
             return None, ""
         tag, conn = items[int(i)]
         val = conn.get(system or "")
         try:
-            return (float(val), tag) if val else (None, "")
+            size = float(val) if val else None
         except (TypeError, ValueError):
             return None, ""
+        main = self._main_size(li)
+        if size is None or (main is not None and size > main):
+            return None, ""
+        return size, tag
 
     # ------------------------------------------------------------------ outputs
     def _view_of(self, p: Sequence[float]) -> Optional[View]:
@@ -1000,7 +1133,8 @@ class _Detector:
                 mid = self._point_at(ln, 0.5 * (r.s0 + r.s1))
                 view = self._view_of(mid)
                 sys_c = {"label": 1.0, "line": 0.9, "style": 0.8, "main": 0.6, "branch": 0.55}.get(r.sys_src, 0.0)
-                size_c = {"label": 1.0, "line": 0.9, "family": 0.6, "schedule": 0.7, "main": 0.4}.get(r.size_src, 0.0)
+                size_c = {"label": 1.0, "line": 0.9, "family": 0.6, "schedule": 0.7, "pair": 0.55, "typical": 0.45,
+                          "main": 0.4}.get(r.size_src, 0.0)
                 notes = list(r.notes)
                 if r.sys_src == "main":
                     notes.append("system from the pipe it branches from")
@@ -1047,6 +1181,8 @@ class _Detector:
         for ln in self.lines:
             for k in range(1, len(ln.runs)):
                 a, b = ln.runs[k - 1], ln.runs[k]
+                if abs(a.s1 - b.s0) > 1e-6:
+                    continue  # boundary at an inline device
                 s = a.s1
                 if np.min(np.abs(ln.cum - s)) <= 1e-6:
                     continue  # at a node: handled above
@@ -1142,7 +1278,8 @@ class _Detector:
         no_sys = sum(1 for p in pipes if p.system == "UNKNOWN")
         if no_sys:
             self.warnings.append(f"{no_sys} pipe run{'s' if no_sys != 1 else ''} with unknown system — review.")
-        assumed = sum(1 for ln in self.lines for r in ln.runs if r.size_src in ("family", "schedule", "main"))
+        assumed = sum(1 for ln in self.lines for r in ln.runs
+                      if r.size_src in ("family", "schedule", "pair", "typical", "main"))
         if assumed:
             self.warnings.append(f"{assumed} unlabeled branch size{'s' if assumed != 1 else ''} inferred from "
                                  f"similar branches / the main — verify.")
@@ -1262,6 +1399,14 @@ class _GapJudge:
 
 # ============================================================================ helpers
 
+def _tag_key(text: str) -> str:
+    """'(WC)', 'wc-1 ' -> 'WC', 'WC-1'; '' for anything that cannot be a fixture tag."""
+    t = text.strip().strip("()[]{}").strip().upper()
+    if not t or len(t) > 8 or not t[0].isalpha() or any(c.isspace() for c in t):
+        return ""
+    return t
+
+
 def _conflict(group: list[_Attach], at: _Attach) -> bool:
     for o in group:
         if o.size is not None and at.size is not None and o.size != at.size:
@@ -1274,12 +1419,13 @@ def _conflict(group: list[_Attach], at: _Attach) -> bool:
 
 
 def _run_at(runs: list[_Run], s: float, right: bool) -> _Run:
+    """The run covering arc position ``s`` on the side ``right`` (towards larger s) or left."""
     for r in runs:
         if right and r.s0 - 1e-6 <= s < r.s1 - 1e-6:
             return r
         if not right and r.s0 + 1e-6 < s <= r.s1 + 1e-6:
             return r
-    return runs[-1] if right else runs[0]
+    return min(runs, key=lambda r: max(r.s0 - s, s - r.s1, 0.0))
 
 
 def _point_seg_dist(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
