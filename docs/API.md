@@ -275,6 +275,18 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   and other technical detail go to the server log only. A scanned sheet of a half-size format
   (11x17, 12x18, 15x21) starts with `scale.warning` (also in `warnings`) asking for a
   calibration; setting the scale clears it.
+* **Scanned sheets** (`SheetOut.is_raster`; `DocumentOut.kind` `vector` / `raster` / `mixed`):
+  with `SCAN_DETECTION` on, a scan is traced from the image and analyzed like a vector sheet
+  (`has_vector` true once traced). Every item found on it has `confidence` capped at 0.55, below
+  the review bar (0.6), so it appears in the review queue, and the sheet warns "Detected from a
+  scanned image — check sizes and runs". A scan that cannot be traced keeps no items and asks
+  for manual takeoff. With a symbol detector model installed (`DETECTOR_MODEL`,
+  docs/DETECTOR.md), its detections arrive as ordinary items: fixtures with `source: "symbol"`
+  and in-line component fittings on the pipe they sit on, with the detector's score as
+  `confidence` (capped like every item on a scan). There is no separate suggestions API:
+  accepting one is `PATCH` (verify / edit), dismissing it is `DELETE`, both recorded in the
+  history; verified, edited and hand-drawn symbols on reviewed sheets become training data
+  (docs/DETECTOR.md). No model is installed by default.
 * **Jobs**: `JobOut.message` is written for the estimator ("Reading page 3 of 18",
   "Analyzing P1.0A (sheet 2 of 4)", "Done — 4 of 7 sheets analyzed: …"); `JobOut.error` and
   `DocumentOut.error` are sentences too ("The PDF could not be read (the file may be
