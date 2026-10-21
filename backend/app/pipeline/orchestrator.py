@@ -203,7 +203,21 @@ def _detect_meta(page: PageData, image_path: Path, use_llm: bool, warnings: list
                 sheet_number=llm_meta.sheet_number or meta.sheet_number,
                 title=llm_meta.title or meta.title,
             )
+    if page.is_raster:
+        # A scan is never auto-detected, but it stays in the takeoff (for manual takeoff)
+        # unless it is known to be a non-piping sheet.
+        meta = replace(meta, analyze=_raster_takeoff_default(meta))
     return meta
+
+
+_NON_TAKEOFF_SHEET_TYPES = frozenset({"cover", "legend", "schedule", "specs"})
+_NON_PIPING_DISCIPLINES = frozenset({"architectural", "electrical", "fire", "civil", "structural"})
+
+
+def _raster_takeoff_default(meta: SheetMeta) -> bool:
+    if meta.sheet_type in _NON_TAKEOFF_SHEET_TYPES or meta.discipline in _NON_PIPING_DISCIPLINES:
+        return False
+    return True
 
 
 def _has_legend_content(part: Legend) -> bool:

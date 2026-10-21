@@ -771,8 +771,6 @@ def _coverage(outer: BBox, inner: BBox) -> float:
 @pytest.mark.parametrize("pdf,index,truth", GENERATED, ids=[f"{p.stem}-p{i}" for p, i, _ in GENERATED])
 def test_generated_view_scales_match_truth(pdf, index, truth):
     page = extract_generated_page(pdf, index)
-    if page is None:
-        pytest.skip("pdf_extract not available")
     views = detect_views(page)
     primary = primary_scale(views, page)
     if not has_text_layer(truth):

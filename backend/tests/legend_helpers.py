@@ -7,12 +7,11 @@ fixture list).
 """
 from __future__ import annotations
 
-import math
 from typing import Optional, Sequence
 
 import pymupdf
 
-from app.pipeline.types import PageData, Segment, Style, TextSpan, VPath
+from app.pipeline.types import PageData
 
 FONT = "helv"
 FS = 6.0
@@ -154,75 +153,10 @@ def table(
 
 
 def extract(page: pymupdf.Page, index: int = 0) -> PageData:
-    """PageData via the real extractor when present, else a minimal local stand-in."""
-    try:
-        from app.pipeline.pdf_extract import extract_page
-    except ImportError:  # pragma: no cover - only while pdf_extract is being written
-        return _fallback_extract(page, index)
+    """PageData via the real extractor."""
+    from app.pipeline.pdf_extract import extract_page
+
     return extract_page(page, index)
-
-
-def _hex(c) -> str:  # noqa: ANN001
-    if not c:
-        return "none"
-    return "#" + "".join(f"{int(round(v * 255)):02x}" for v in c[:3])
-
-
-def _fallback_extract(page: pymupdf.Page, index: int) -> PageData:  # pragma: no cover
-    styles: dict[str, Style] = {}
-    segs: list[Segment] = []
-    paths: list[VPath] = []
-    for d in page.get_drawings():
-        stroke = d.get("color")
-        dashes = (d.get("dashes") or "").replace("[", "").split("]")[0].strip()
-        if stroke is not None:
-            w = round(float(d.get("width") or 0) / 0.05) * 0.05
-            key = f"w{w:.2f}|{_hex(stroke)}|{dashes}|{d.get('layer') or ''}"
-            styles.setdefault(key, Style(key, w, _hex(stroke), dashes, d.get("layer") or ""))
-        else:
-            key = f"fill|{_hex(d.get('fill'))}|{d.get('layer') or ''}"
-            styles.setdefault(key, Style(key, 0.0, _hex(d.get("fill")), "", d.get("layer") or ""))
-        pid = len(paths)
-        ids: list[int] = []
-        ncurve = 0
-        for it in d["items"]:
-            pts: list[tuple[float, float]] = []
-            curve = False
-            if it[0] == "l":
-                pts = [tuple(it[1]), tuple(it[2])]
-            elif it[0] == "re":
-                r = it[1]
-                pts = [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1), (r.x0, r.y0)]
-            elif it[0] == "qu":
-                q = it[1]
-                pts = [tuple(q.ul), tuple(q.ur), tuple(q.lr), tuple(q.ll), tuple(q.ul)]
-            elif it[0] == "c":
-                curve = True
-                ncurve += 1
-                p0, p1, p2, p3 = (tuple(p) for p in it[1:5])
-                pts = []
-                for k in range(9):
-                    t = k / 8
-                    pts.append(tuple((1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e
-                                     for a, b, c, e in zip(p0, p1, p2, p3)))
-            for a, b in zip(pts, pts[1:]):
-                if math.dist(a, b) > 1e-6:
-                    ids.append(len(segs))
-                    segs.append(Segment(len(segs), a[0], a[1], b[0], b[1], key, pid, curve))
-        r = d["rect"]
-        paths.append(VPath(pid, (r.x0, r.y0, r.x1, r.y1), key if stroke is not None else "", _hex(d.get("fill")) if d.get("fill") else None,
-                           bool(d.get("closePath")), ids, ncurve, int(d.get("seqno", pid))))
-    texts: list[TextSpan] = []
-    for b in page.get_text("dict")["blocks"]:
-        for line in b.get("lines", []):
-            ux, uy = line["dir"]
-            angle = math.degrees(math.atan2(-uy, ux))
-            for s in line["spans"]:
-                if s["text"].strip():
-                    texts.append(TextSpan(len(texts), s["text"].strip(), tuple(s["bbox"]), s["size"], angle))
-    return PageData(index=index, width=page.rect.width, height=page.rect.height, rotation=page.rotation,
-                    has_vector=len(segs) > 50, is_raster=False, image="", image_dpi=150, thumb="", styles=styles,
-                    paths=paths, segments=segs, texts=texts)
 
 
 # ------------------------------------------------------------------------ whole sheets

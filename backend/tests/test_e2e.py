@@ -1,0 +1,355 @@
+"""End-to-end tests: the REAL pipeline behind the HTTP API, scored against ground truth.
+
+Every generated variant (tests/fixtures/generated/*.pdf) is uploaded through FastAPI's
+TestClient into an isolated DATA_DIR with the vision LLM disabled; the analysis job runs
+the real modules (pdf_extract -> sheet_meta -> legend -> scale_views / labels / fixtures /
+pipe_network -> persistence). Results are read back through the API and compared with the
+generator's ``*.truth.json`` (see tests/e2e_helpers.py for the matching rules).
+
+Thresholds (same as the pipe engine's own eval, but measured with the DETECTED scale):
+total LF within 3 %, >= 95 % of LF on the right system, >= 90 % on the right size,
+fitting counts per type within 10 %, fixtures >= 95 % precision / recall.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import os
+from collections import Counter
+
+import pymupdf
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from app import jobs, systems
+from app.main import create_app
+from e2e_helpers import (
+    GENERATED,
+    RASTER_VARIANTS,
+    VECTOR_VARIANTS,
+    DocRun,
+    load_truth,
+    overlay_hits,
+    run_document,
+    score_document,
+    wait_job,
+)
+
+RASTER_WARNING = "Image-only sheet — automatic detection requires a vector PDF; use manual tools."
+#: Variants whose sheet text (title block, scale notes, tags, dimensions) is stroked SHX
+#: linework with no text layer: only pipe labels are readable without OCR / the LLM.
+NO_TEXT_LAYER = {"plan_shx"}
+FULLY_READABLE = [v for v in VECTOR_VARIANTS if v not in NO_TEXT_LAYER]
+
+pytestmark = pytest.mark.filterwarnings("ignore::ResourceWarning")
+
+
+@pytest.fixture(scope="module")
+def client(tmp_path_factory):
+    data = tmp_path_factory.mktemp("e2e-data")
+    env = {
+        "DATA_DIR": str(data),
+        "DATABASE_URL": f"sqlite:///{data}/app.db",
+        "LLM_DISABLED": "1",
+        "ANTHROPIC_API_KEY": "",
+        "FRONTEND_DIST": str(data / "no-dist"),
+    }
+    with pytest.MonkeyPatch.context() as mp:
+        for k, v in env.items():
+            mp.setenv(k, v)
+        with TestClient(create_app()) as c:
+            yield c
+        jobs.wait_all(30)
+        jobs.shutdown(wait=True)
+
+
+_RUNS: dict[str, DocRun] = {}
+
+
+@pytest.fixture(scope="module")
+def runs(client):
+    """Analyze each variant once per module (lazily)."""
+
+    def get(name: str) -> DocRun:
+        if name not in _RUNS:
+            _RUNS[name] = run_document(client, GENERATED / f"{name}.pdf", name)
+        return _RUNS[name]
+
+    yield get
+    _RUNS.clear()
+
+
+def _check_job(run: DocRun) -> None:
+    assert run.job["status"] == "done", run.job
+    assert run.job["progress"] == 1.0
+    assert run.job["message"].startswith("Done — "), run.job["message"]
+    for msg in run.messages:  # human-friendly progress: no internals leak to the UI
+        assert "segments" not in msg and "Traceback" not in msg and "_" not in msg, msg
+
+
+# ================================================================== sheets & jobs
+
+@pytest.mark.parametrize("name", FULLY_READABLE)
+def test_sheet_metadata(runs, name):
+    run = runs(name)
+    _check_job(run)
+    score = score_document(run)
+    for m in score.sheets:
+        assert m["number_ok"] and m["title_ok"] and m["type_ok"], (m["sheet"], m["detected"])
+    analyzed = {s["sheet_number"]: s["status"] for s in run.sheets}
+    truth = load_truth(name)
+    for tp in truth["pages"]:
+        if any(v.get("counted") for v in tp["views"]):
+            assert analyzed[tp["sheet_number"]] == "ready", tp["sheet_number"]
+
+
+def test_set_basic_skips_non_plan_sheets_with_reason(runs):
+    run = runs("set_basic")
+    by_number = {s["sheet_number"]: s for s in run.sheets}
+    for number in ("G0.0", "MP1.0", "P2.0"):
+        s = by_number[number]
+        assert s["status"] == "skipped" and not s["included"]
+        assert any("Automatic detection skipped" in w for w in s["warnings"])
+    assert run.job["message"].startswith("Done — 4 of 7 sheets analyzed")
+
+
+def test_set_basic_is_fast(runs):
+    assert runs("set_basic").seconds < 20.0
+
+
+# ======================================================================== pipes
+
+@pytest.mark.parametrize("name", FULLY_READABLE)
+def test_pipe_accuracy_with_detected_scale(runs, name):
+    t = score_document(runs(name)).totals
+    assert abs(t["lf_err"]) <= 0.03, t
+    assert t["recall"] >= 0.97, t
+    assert t["sys_acc"] >= 0.95, t
+    assert t["size_acc"] >= 0.90, t
+    assert t["fp_ratio"] <= 0.03, t
+
+
+@pytest.mark.parametrize("name", FULLY_READABLE)
+def test_scale_detected_or_flagged(runs, name):
+    score = score_document(runs(name))
+    assert score.totals["scale_unresolved"] == []
+    assert score.totals["scale_ok"] == score.totals["scale_views"], [m["scale"] for m in score.sheets if "scale" in m]
+
+
+def test_half_size_print_is_measured_and_flagged(runs):
+    run = runs("plan_halfsize")
+    sheet = run.sheets[0]
+    assert sheet["scale"]["source"] == "measured"
+    assert sheet["scale"]["pts_per_ft"] == pytest.approx(9.0, rel=0.015)
+    assert "half-size" in (sheet["scale"]["warning"] or "") and sheet["scale"]["warning"] in sheet["warnings"]
+
+
+def test_text_as_linework_degrades_gracefully_and_calibration_recovers_lengths(client, runs):
+    """plan_shx: no text layer except pipe labels. Pipes are still traced and classified;
+    the sheet asks for calibration; after calibrating, the lengths match the truth."""
+    run = runs("plan_shx")
+    _check_job(run)
+    sheet = run.sheets[0]
+    assert sheet["status"] == "ready" and sheet["scale"]["pts_per_ft"] is None
+    assert any("calibrate" in w for w in sheet["warnings"])
+    t = score_document(run).totals
+    assert t["recall"] >= 0.97 and t["sys_acc"] >= 0.95 and t["size_acc"] >= 0.90, t
+
+    r = client.post(f"/api/sheets/{sheet['id']}/scale", json={"preset": '1/4" = 1\'-0"'})
+    assert r.status_code == 200 and r.json()["scale"]["source"] == "calibrated"
+    detail = client.get(f"/api/sheets/{sheet['id']}").json()
+    truth = load_truth("plan_shx")["pages"][0]
+    truth_lf = sum(p["length_ft"] for p in truth["pipes"] if p["counted"])
+    det_lf = sum(p["length_ft"] or 0.0 for p in detail["pipes"])
+    assert det_lf == pytest.approx(truth_lf, rel=0.03)
+
+
+# ===================================================================== fittings
+
+@pytest.mark.parametrize("name", VECTOR_VARIANTS)
+def test_fitting_counts(runs, name):
+    t = score_document(runs(name)).totals
+    truth, det = Counter(t["truth_fittings"]), Counter(t["det_fittings"])
+    assert abs(sum(det.values()) - sum(truth.values())) <= 0.1 * sum(truth.values()), (det, truth)
+    for k in truth | det:
+        assert abs(det[k] - truth[k]) <= max(1, 0.1 * truth[k]), (k, det[k], truth[k])
+
+
+def test_existing_fittings_are_flagged(runs):
+    score = score_document(runs("set_basic"))
+    truth = sum(m.get("truth_fittings_existing", 0) for m in score.sheets)
+    det = sum(m.get("det_fittings_existing", 0) for m in score.sheets)
+    assert truth > 0 and det == truth
+
+
+# ===================================================================== fixtures
+
+@pytest.mark.parametrize("name", FULLY_READABLE)
+def test_fixture_precision_recall(runs, name):
+    t = score_document(runs(name)).totals
+    assert t["fixture_precision"] >= 0.95 and t["fixture_recall"] >= 0.95, t
+
+
+def test_fixtures_in_riser_views_are_not_counted(runs):
+    run = runs("set_basic")
+    p11 = next(s for s in run.sheets if s["sheet_number"] == "P1.1")
+    riser_ids = {v["id"] for v in p11["views"] if v["kind"] == "riser"}
+    assert riser_ids, p11["views"]
+    assert not any(f["view_id"] in riser_ids for f in run.details[p11["id"]]["fixtures"])
+
+
+# ====================================================================== takeoff
+
+def test_takeoff_totals_match_truth(runs):
+    run = runs("set_basic")
+    tk = score_document(run).takeoff
+    assert abs(tk["lf_err"]) <= 0.03, tk
+    for system, lf in tk["truth_by_system"].items():
+        assert tk["takeoff_by_system"].get(system, 0.0) == pytest.approx(lf, rel=0.03), system
+    truth_fx, det_fx = Counter(tk["truth_fixtures"]), Counter(tk["takeoff_fixtures"])
+    assert sum(det_fx.values()) == pytest.approx(sum(truth_fx.values()), rel=0.05)
+    for k in truth_fx:
+        assert abs(det_fx[k] - truth_fx[k]) <= max(1, 0.1 * truth_fx[k]), k
+    assert abs(tk["takeoff_fittings"] - tk["truth_fittings_new"]) <= 0.1 * tk["truth_fittings_new"]
+    assert any(w.startswith("Existing (E) piping not included") for w in tk["warnings"])
+
+    # including existing adds exactly the existing truth LF
+    truth = load_truth("set_basic")
+    existing = sum(p["length_ft"] for tp in truth["pages"] for p in tp["pipes"] if p["counted"] and p["existing"])
+    with_existing = run.takeoff_with_existing["summary"]["total_pipe_ft"]
+    assert with_existing - run.takeoff["summary"]["total_pipe_ft"] == pytest.approx(existing, rel=0.03)
+
+
+def test_project_stats_split_new_and_existing(client, runs):
+    run = runs("set_basic")
+    stats = client.get(f"/api/projects/{run.project_id}").json()["stats"]
+    assert stats["total_pipe_ft"] == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], rel=1e-3)
+    assert stats["existing_pipe_ft"] > 0
+    assert stats["sheets"] == 7 and stats["sheets_analyzed"] == 4
+
+
+def test_by_sheet_quantities_add_up(runs):
+    tk = runs("set_basic").takeoff
+    for line in tk["lines"]:
+        assert sum(line["by_sheet"].values()) == pytest.approx(line["quantity"], abs=0.02), line["description"]
+        assert set(line["by_sheet"]) <= set(line["sheets"])  # hangers: a sheet may round to 0
+        if line["category"] != "hanger":
+            assert sorted(line["by_sheet"]) == sorted(line["sheets"])
+    assert all(line["tag"] for line in tk["lines"] if line["category"] == "fixture")
+
+
+# ====================================================================== exports
+
+def test_exports_are_valid(client, runs):
+    run = runs("set_basic")
+    pid = run.project_id
+
+    r = client.get(f"/api/projects/{pid}/export.csv")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    rows = list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig"))))
+    assert len(rows) == len(run.takeoff["lines"])
+    pipe_lf = sum(float(row["Quantity"]) for row in rows if row["Category"] == "pipe")
+    assert pipe_lf == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
+
+    r = client.get(f"/api/projects/{pid}/export.xlsx")
+    assert r.status_code == 200
+    wb = load_workbook(io.BytesIO(r.content))
+    assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
+    by_sheet = [row for row in wb["By Sheet"].iter_rows(min_row=2, values_only=True) if row[0]]
+    assert {row[0] for row in by_sheet} == {"P1.0A", "P1.0B", "P1.1", "M1.0"}
+    pipe_rows = sum(row[7] for row in by_sheet if row[2] == "Pipe")
+    assert pipe_rows == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
+
+    r = client.get(f"/api/projects/{pid}/export.pdf")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF-")
+    with pymupdf.open(stream=r.content, filetype="pdf") as marked:
+        texts = [marked[i].get_text("text") for i in range(marked.page_count)]
+    # summary page(s) + one marked page per analyzed sheet carrying items
+    for number in ("P1.0A", "P1.0B", "P1.1", "M1.0"):
+        assert any(f"{number} — " in t for t in texts), number
+
+
+@pytest.mark.parametrize("name", ["plan_rotated", "set_basic"])
+def test_marked_pdf_overlays_land_on_the_pipes(client, runs, name):
+    """Overlay ink of the right system color sits on the truth pipe centrelines (incl. /Rotate 90)."""
+    run = runs(name)
+    r = client.get(f"/api/projects/{run.project_id}/export.pdf")
+    truth = load_truth(name)
+    colors = {code: s.color for code, s in systems.SYSTEMS.items()}
+    with pymupdf.open(stream=r.content, filetype="pdf") as marked:
+        n = marked.page_count
+        footers = [marked[i].get_text("text") for i in range(n)]
+    tp = next(p for p in truth["pages"] if p["sheet_number"] == "P1.0A")
+    page_no = next(i for i in range(n) if "P1.0A — " in footers[i] and i > 0)
+    if name == "plan_rotated":
+        with pymupdf.open(stream=r.content, filetype="pdf") as marked:
+            assert marked[page_no].rotation == 90
+    hits, samples = overlay_hits(r.content, page_no, tp, colors)
+    assert samples > 50 and hits / samples >= 0.95, (hits, samples)
+
+
+# ================================================================= review loop
+
+def test_reanalyze_with_real_pipeline_is_stable(client, runs):
+    run = runs("set_basic")
+    sheet = next(s for s in run.sheets if s["sheet_number"] == "P1.0A")
+    before = run.details[sheet["id"]]
+    job = client.post(f"/api/sheets/{sheet['id']}/reanalyze", json={"keep_reviewed": True}).json()
+    done = wait_job(client, job["id"])
+    assert done["status"] == "done" and done["message"].startswith("Re-analyzed P1.0A"), done
+    after = client.get(f"/api/sheets/{sheet['id']}").json()
+    assert len(after["pipes"]) == len(before["pipes"])
+    assert len(after["fittings"]) == len(before["fittings"])
+    assert len(after["fixtures"]) == len(before["fixtures"])
+    assert after["sheet"]["status"] == "ready"
+
+
+def test_count_by_example_with_real_matcher(client, runs):
+    run = runs("plan_layers")
+    sheet = run.sheets[0]
+    wcs = [f for f in run.details[sheet["id"]]["fixtures"] if f["type"] == "water_closet"]
+    for f in wcs:  # forget the detected ones; count them again from one example
+        assert client.delete(f"/api/fixtures/{f['id']}").status_code == 204
+    r = client.post(f"/api/sheets/{sheet['id']}/fixtures/find-similar",
+                    json={"bbox": wcs[0]["bbox"], "type": "water_closet", "tag": "WC"})
+    assert r.status_code == 200, r.text
+    assert len(r.json()["created"]) >= len(wcs) - 1
+
+
+# ======================================================================= raster
+
+def test_raster_set_is_handled_gracefully(client, runs):
+    run = runs("set_raster")
+    _check_job(run)
+    assert "7 scanned sheets need manual takeoff" in run.job["message"]
+    docs = client.get(f"/api/projects/{run.project_id}/documents").json()
+    assert docs[0]["kind"] == "raster" and docs[0]["status"] == "ready"
+    assert len(run.sheets) == 7
+    for s in run.sheets:
+        assert s["is_raster"] and s["status"] == "skipped" and RASTER_WARNING in s["warnings"]
+        thumb = client.get(s["thumb_url"])
+        assert thumb.status_code == 200 and thumb.content.startswith(b"\x89PNG")
+    # manual takeoff works on a scan: calibrate + draw a pipe
+    s = run.sheets[2]
+    assert client.post(f"/api/sheets/{s['id']}/scale", json={"preset": '1/8" = 1\'-0"'}).status_code == 200
+    pipe = client.post(f"/api/sheets/{s['id']}/pipes",
+                       json={"points": [[100, 100], [190, 100]], "system": "SAN", "size_in": 4}).json()
+    assert pipe["length_ft"] == pytest.approx(10.0)
+    tk = client.get(f"/api/projects/{run.project_id}/takeoff").json()
+    assert tk["summary"]["total_pipe_ft"] == pytest.approx(10.0)
+
+
+@pytest.mark.skipif(not os.environ.get("E2E_CLIENT_SET"), reason="set E2E_CLIENT_SET=1 to run on samples/scan_set.pdf")
+def test_client_raster_set_smoke(client):
+    from pathlib import Path
+
+    sample = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
+    if not sample.is_file():
+        pytest.skip("samples/scan_set.pdf not available")
+    run = run_document(client, sample, "scan_set", timeout=600)
+    _check_job(run)
+    assert len(run.sheets) == 18 and all(s["is_raster"] for s in run.sheets)
+
+
+assert set(RASTER_VARIANTS) == {"set_raster"}

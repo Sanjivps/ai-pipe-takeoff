@@ -437,8 +437,6 @@ def _norm(t):
 @pytest.mark.parametrize("pdf,index,truth", GENERATED, ids=[f"{p.stem}-p{i}" for p, i, _ in GENERATED])
 def test_generated_sets_match_truth(pdf, index, truth):
     page = extract_generated_page(pdf, index)
-    if page is None:
-        pytest.skip("pdf_extract not available")
     meta = analyze_sheet_meta(page)
     if not has_text_layer(truth):
         # Raster / SHX text: nothing to read; must degrade (the LLM step fills these in).

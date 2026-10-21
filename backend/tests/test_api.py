@@ -125,12 +125,7 @@ def test_settings_defaults_and_roundtrip(client):
     pid = _project(client)
     s = client.get(f"/api/projects/{pid}/settings").json()
     assert s["waste_factor_pct"] == 10.0 and s["use_llm"] is True
-    try:
-        import app.takeoff.catalog  # noqa: F401
-
-        assert s["materials"], "empty materials should be filled with the catalog defaults"
-    except ImportError:
-        assert s["materials"] == []
+    assert s["materials"], "empty materials should be filled with the catalog defaults"
 
     body = {
         **s,
@@ -378,10 +373,6 @@ def test_real_pipeline_never_crashes_on_raster_sample(data_dir, monkeypatch):
     sample = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
     if not sample.is_file():
         pytest.skip("samples/scan_set.pdf not available")
-    try:
-        import app.pipeline.pdf_extract  # noqa: F401
-    except ImportError:
-        pytest.skip("real pdf_extract not available yet")
     # Only the first pages, to keep the test quick.
     src = pymupdf.open(str(sample))
     small = pymupdf.open()

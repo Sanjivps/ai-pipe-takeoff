@@ -283,13 +283,12 @@ def generated_pages() -> list[tuple[Path, int, dict]]:
     return out
 
 
-def extract_generated_page(pdf: Path, index: int) -> Optional[PageData]:
-    """Extract one page with the team's extractor (None when it is not available)."""
-    try:
-        import pymupdf
-        from app.pipeline import pdf_extract
-    except ImportError:
-        return None
+def extract_generated_page(pdf: Path, index: int) -> PageData:
+    """Extract one page with the real extractor."""
+    import pymupdf
+
+    from app.pipeline import pdf_extract
+
     doc = pymupdf.open(str(pdf))
     try:
         return pdf_extract.extract_page(doc[index], index)

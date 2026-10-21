@@ -234,26 +234,16 @@ def analyze_variant(name: str, directory: Path = GENERATED, use_truth_views: boo
 
 
 def _detect_views(pd: PageData, tp: dict) -> list[View]:
-    try:
-        from app.pipeline.scale_views import detect_views
-    except ImportError:  # pragma: no cover - module being finished concurrently
-        return truth_views(tp)
-    try:
-        return list(detect_views(pd))
-    except Exception:  # pragma: no cover
-        return truth_views(tp)
+    from app.pipeline.scale_views import detect_views
+
+    return list(detect_views(pd))
 
 
 def _legend_for(pages: list[PageData]) -> Optional[Legend]:
-    try:
-        from app.pipeline.legend import build_legend
-        from app.pipeline.sheet_meta import analyze_sheet_meta
-    except ImportError:  # pragma: no cover
-        return None
-    try:
-        return build_legend(pages, [analyze_sheet_meta(p) for p in pages])
-    except Exception:  # pragma: no cover
-        return None
+    from app.pipeline.legend import build_legend
+    from app.pipeline.sheet_meta import analyze_sheet_meta
+
+    return build_legend(pages, [analyze_sheet_meta(p) for p in pages])
 
 
 def _sample(pts: Sequence[Sequence[float]], step: float) -> list[tuple[float, float, float, float, float]]:
