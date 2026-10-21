@@ -119,6 +119,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | Method | Path | Query | Returns |
 |---|---|---|---|
 | GET | `/projects/{pid}/takeoff` | `include_existing`, `sheet_ids` (comma list) | `Takeoff` |
+| GET | `/projects/{pid}/risers` | `include_existing` | `RiserReport` (`app/schemas_risers.py`): `levels` (name, elevation_ft, source `drawing` / `settings` / `typical`, sheet), `runs` (one per riser: tag, system, size, material, bottom / top level and elevation, `vertical_ft` (null when it cannot be measured, with `problem`: `no level`, `no elevation`, `no top`, `no bottom`, `one level`), `basis`, `mark_ids` (its riser fittings), `counted`), plain `warnings`, `total_vertical_ft`. Same rules as the takeoff's vertical pipe lines |
 | GET | `/projects/{pid}/export.csv` | same, plus `detail` (`lines` default, or `items`) and `comments` (default true) | `text/csv` attachment. Starts with `# <project> — piping takeoff, generated …` and `# Status: APPROVED by … on …` / `DRAFT — not approved` / `CHANGED SINCE APPROVAL — …` (+ `# Approval note: …`) lines; `comments=false` leaves them out for imports. `lines`: one row per takeoff line with `Category, System, System Name, Description, Item Type, Tag, Size, Size 2, Material, Quantity, Unit, Waste %, Quantity w/ Waste, Sticks, [Unit Cost, Extended Cost,] Existing, Sheets`. `items`: one row per counted drawing item (same columns as the Excel Items tab), file name `…-takeoff-items-….csv` |
 | GET | `/projects/{pid}/export.xlsx` | same, plus `template` (default false) | xlsx attachment (Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets, Items). Summary row 3 is the approval stamp. Every tab carries the line's system code and name, size(s), material, type code and existing flag. The Sheets tab lists each sheet's takeoff quantities next to what was detected on it: `Detected Pipe Runs`, `Detected New Pipe LF`, `Detected Existing Pipe LF`, fittings, fixtures. The Items tab has one row per counted pipe, fitting and fixture: takeoff line, classification, quantity (LF / 1 EA; the rows of a line add up to it), sheet, view, X / Y from the sheet's top-left (ft with the sheet scale, else PDF points), status (`Detected`, `Edited`, `Verified`, `Added by hand`), confidence, source (`automatic` / `manual`) and item id. `template=1`: the project's client template filled in instead (404 without one, 422 when no column is mapped), file name `…-takeoff-template-….xlsx` |
 | GET | `/projects/{pid}/export.pdf` | same | marked-up drawings PDF attachment; the summary page shows the approval stamp. Each page's footer gives the pipe the takeoff counts on it; existing pipe is shown as `Existing N LF not counted`, or as `incl. N LF existing` when existing work is included |
@@ -280,3 +281,21 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   damaged). …", "The server restarted before the analysis finished.").
 
 Interactive OpenAPI docs: `/api/docs` (schema at `/api/openapi.json`).
+
+## Risers, valves and couplings
+
+- **Fittings** carry `tag` (in-line components: the plan tag, e.g. `BV-1`; risers: the riser tag `WS-1`) and,
+  for type `riser`, `riser` (`RiserInfo`: `note`, `direction` up / down / both, `kind` turn / pass, `level`,
+  `roof`, `material`, and the estimator's overrides `bottom_level`, `top_level`, `length_ft`). Both are
+  accepted by `POST /sheets/{sid}/fittings` and `PATCH /fittings/{id}` (`riser` replaces the stored facts).
+  Component fitting types: `gate_valve`, `ball_valve`, `check_valve`, `balancing_valve`, `butterfly_valve`,
+  `union`, `strainer`, `pt_port` (and `valve`); `riser` marks a pipe turning vertical.
+- **Sheets** carry `levels` (floor elevations printed on the sheet) and `riser_labels` (riser diagram: tag ->
+  pipe label).
+- **Project settings**: `levels` (`[{name, elevation_ft}]`, win over the drawings), `typical_floor_height_ft`,
+  `couplings` (default true) and `coupling_rules` (`[{name, match, stick_length_ft, per_stick,
+  per_fitting_end, enabled}]`; empty = defaults: no-hub cast iron 10 ft sticks + one per fitting end;
+  copper, steel, plastic one per stick).
+- **Takeoff lines**: vertical pipe is `category: pipe, item_type: riser`; couplings `category: fitting,
+  item_type: coupling`; both carry `basis` (how the number was worked out) and are left out of the Items
+  rows and of `summary.fittings`. Valves and in-line components are fitting lines of their own type.

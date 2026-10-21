@@ -36,6 +36,12 @@ Counting rules
   show, so *auto-detected* fittings and fixtures inside ``riser``/``detail``
   views are not counted. Items an estimator placed by hand (``source="manual"``)
   always count — that is how vertical fittings seen only on a riser get in.
+* **Valves and in-line components** (fittings of ``app.systems.COMPONENT_TYPES``) are
+  fitting lines of their own type, system and size. **Riser marks** (type ``riser``) are
+  not fittings: their **vertical pipe** is measured floor to floor and added as pipe lines
+  with ``item_type="riser"``, and **couplings** are computed per material rule
+  (``item_type="coupling"``); both carry their derivation in ``basis`` and are not
+  counted in ``summary.fittings`` (see :mod:`app.takeoff.vertical`).
 * **Costs** are applied only where a price exists (> 0): pipe per LF *with*
   waste, fittings/fixtures per each. ``summary.total_cost`` is ``None`` when
   nothing is priced, so "not priced" is never confused with "$0".
