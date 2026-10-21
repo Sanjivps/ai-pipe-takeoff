@@ -229,7 +229,7 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 | `eval_pipes.py`, `eval_risers.py`, `eval_specs.py` | pipe engine alone; risers / valves / couplings; materials, specifications, notes and schedule checks (`set_extended`) |
 | `eval_llm_models.py` | picks the cheapest Claude model per AI task (docs/LLM.md) |
 | `generate_samples.py` | regenerates the synthetic sets and their truth in `tests/fixtures/generated/` |
-| `backup.py` | `backup --out <dir> --keep N` / `restore` (database snapshot + `DATA_DIR` files; SQLite or PostgreSQL) |
+| `backup.py` | `backup --out <dir> --keep N`, `verify`, `restore` (database snapshot + `DATA_DIR` files; SQLite or PostgreSQL) |
 | `export_training_data.py`, `train_detector.py` | detector training data from reviewed projects; training and ONNX export (docs/DETECTOR.md) |
 
 Repository root: `scripts/generate_licenses.py` writes `THIRD_PARTY_LICENSES.md` (`--check` is the CI policy check).
