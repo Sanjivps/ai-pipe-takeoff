@@ -216,7 +216,10 @@ export interface SheetCounts {
   pipes: number;
   fittings: number;
   fixtures: number;
+  /** New pipe only (what the takeoff counts by default). */
   pipe_ft: number;
+  /** Existing ("(E)") pipe, left out of the takeoff by default. */
+  existing_pipe_ft: number;
 }
 
 export interface SheetOut {

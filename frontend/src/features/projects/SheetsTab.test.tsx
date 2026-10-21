@@ -36,7 +36,7 @@ function setOfSheets() {
       title: 'MECHANICAL PLAN',
       discipline: 'mechanical',
       page_index: 2,
-      counts: { pipes: 6, fittings: 4, fixtures: 0, pipe_ft: 127 },
+      counts: { pipes: 6, fittings: 4, fixtures: 0, pipe_ft: 127, existing_pipe_ft: 0 },
     }),
     makeSheet({
       id: 'mp10',
@@ -192,6 +192,32 @@ describe('SheetsTab: sheets', () => {
     );
   });
 
+  it('shows new and existing (E) pipe separately, as the takeoff counts them', async () => {
+    const sheets = setOfSheets();
+    sheets[0] = {
+      ...sheets[0]!,
+      counts: { pipes: 20, fittings: 8, fixtures: 4, pipe_ft: 45.5, existing_pipe_ft: 555.4 },
+    };
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets,
+    });
+    renderRoute(SHEETS_URL);
+
+    const plumbing = await screen.findByRole('region', { name: /Plumbing/ });
+    const p10a = within(plumbing).getByRole('article', { name: 'Sheet P1.0A' });
+    expect(p10a).toHaveTextContent('46 LF');
+    expect(p10a).toHaveTextContent('+555 (E)');
+    expect(p10a).not.toHaveTextContent('601');
+    // P1.0B has no existing pipe: no (E) sub-value.
+    const p10b = within(plumbing).getByRole('article', { name: 'Sheet P1.0B' });
+    expect(p10b).not.toHaveTextContent('(E)');
+    // Group: 45.5 + 318.25 new, 555.4 existing.
+    expect(within(plumbing).getByText(/364 LF new/)).toHaveTextContent(
+      '364 LF new +555 LF existing',
+    );
+  });
+
   it('filters by discipline and by sheets that need review', async () => {
     mockProjectServer({
       documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
@@ -260,7 +286,7 @@ describe('SheetsTab: sheets', () => {
           status: 'skipped',
           is_raster: true,
           has_vector: false,
-          counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0 },
+          counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0, existing_pipe_ft: 0 },
         }),
       ],
     });

@@ -577,7 +577,9 @@ function SheetGroup({
   const id = `sheet-group-${title.toLowerCase().replace(/\W+/g, '-')}`;
   const included = all.filter((s) => s.included);
   const reviewed = included.filter((s) => s.reviewed).length;
+  // New pipe as the takeoff counts it; existing (E) pipe separately, like the project header.
   const feet = included.reduce((sum, s) => sum + (s.counts.pipe_ft || 0), 0);
+  const existingFeet = included.reduce((sum, s) => sum + (s.counts.existing_pipe_ft || 0), 0);
 
   return (
     <section aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
@@ -610,7 +612,12 @@ function SheetGroup({
             <span>
               {reviewed} of {included.length} reviewed
             </span>
-            <span>{formatInteger(feet)} LF measured</span>
+            <span>
+              {formatInteger(feet)} LF new
+              {existingFeet > 0 ? (
+                <span className="text-ink-subtle"> +{formatInteger(existingFeet)} LF existing</span>
+              ) : null}
+            </span>
           </p>
         ) : null}
       </div>

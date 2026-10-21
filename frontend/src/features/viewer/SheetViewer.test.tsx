@@ -105,6 +105,27 @@ describe('SheetViewer', () => {
     expect(within(table).getAllByRole('row').length).toBeGreaterThanOrEqual(4);
   });
 
+  it('splits new and existing (E) pipe in the Systems panel', async () => {
+    setup(
+      detail({
+        pipes: [
+          makePipe({ id: 'g-new', system: 'GAS', size_in: 1, length_ft: 5.5 }),
+          makePipe({ id: 'g-old', system: 'GAS', size_in: 1, length_ft: 55.5, existing: true }),
+          makePipe({ id: 'v-old', system: 'VENT', size_in: 2, length_ft: 10, existing: true }),
+        ],
+        fittings: [],
+        fixtures: [],
+      }),
+    );
+    const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
+    const gas = within(panel).getByRole('button', { name: /Natural Gas/ });
+    expect(gas).toHaveTextContent(/5'-6"\s*\+55'-6" \(E\)/);
+    // Only existing pipe in a system: the (E) length alone, not 0'-0".
+    const vent = within(panel).getByRole('button', { name: /^Vent/ });
+    expect(vent).toHaveTextContent(/10'-0" \(E\)/);
+    expect(vent).not.toHaveTextContent(/0'-0"\s*\+/);
+  });
+
   it('steps through flagged items with N and verifies with Enter, then undoes', async () => {
     const { user, api, state } = setup();
     await screen.findByRole('button', { name: /needs review/i });

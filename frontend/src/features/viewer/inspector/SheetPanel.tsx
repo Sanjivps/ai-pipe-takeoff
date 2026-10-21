@@ -30,7 +30,10 @@ interface SystemRow {
   code: string;
   pipes: number;
   fittings: number;
+  /** New pipe. */
   feet: number;
+  /** Existing ("(E)") pipe, shown separately: the takeoff leaves it out by default. */
+  existingFeet: number;
 }
 
 function systemRows(detail: SheetDetail): SystemRow[] {
@@ -39,7 +42,7 @@ function systemRows(detail: SheetDetail): SystemRow[] {
     const key = (code || UNKNOWN_SYSTEM).toUpperCase();
     let r = rows.get(key);
     if (!r) {
-      r = { code: key, pipes: 0, fittings: 0, feet: 0 };
+      r = { code: key, pipes: 0, fittings: 0, feet: 0, existingFeet: 0 };
       rows.set(key, r);
     }
     return r;
@@ -47,7 +50,9 @@ function systemRows(detail: SheetDetail): SystemRow[] {
   for (const p of detail.pipes) {
     const r = row(p.system);
     r.pipes += 1;
-    r.feet += p.length_ft ?? 0;
+    const len = p.length_ft ?? 0;
+    if (p.existing) r.existingFeet += len;
+    else r.feet += len;
   }
   for (const f of detail.fittings) row(f.system).fittings += 1;
   return [...rows.values()];
@@ -102,7 +107,22 @@ function SystemLegend({ detail }: { detail: SheetDetail }) {
                   {vocab.systemName(r.code)}
                 </span>
                 <span className="num shrink-0 text-xs text-ink-subtle">
-                  {r.feet > 0 ? formatLengthFtIn(r.feet) : pluralize(r.pipes + r.fittings, 'item')}
+                  {r.feet + r.existingFeet > 0 ? (
+                    <>
+                      {r.feet > 0 || r.existingFeet === 0 ? formatLengthFtIn(r.feet) : null}
+                      {r.existingFeet > 0 ? (
+                        <span
+                          className="text-ink-faint"
+                          title="Existing pipe, left out of the takeoff by default"
+                        >
+                          {r.feet > 0 ? ' +' : ''}
+                          {formatLengthFtIn(r.existingFeet)} (E)
+                        </span>
+                      ) : null}
+                    </>
+                  ) : (
+                    pluralize(r.pipes + r.fittings, 'item')
+                  )}
                 </span>
                 <span className="flex w-4 shrink-0 justify-end text-ink-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-aria-[pressed=false]:opacity-100">
                   {off ? (

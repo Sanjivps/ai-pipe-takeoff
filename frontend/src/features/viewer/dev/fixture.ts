@@ -997,7 +997,7 @@ function sheetOut(id: string, pageIndex: number, overrides: Partial<SheetOut>): 
     scale: scale(null, null),
     views: [],
     warnings: [],
-    counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0 },
+    counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0, existing_pipe_ft: 0 },
     ...overrides,
   };
 }
@@ -1177,6 +1177,7 @@ export function countsOf(
     pipes: d.pipes.length,
     fittings: d.fittings.length,
     fixtures: d.fixtures.length,
-    pipe_ft: d.pipes.reduce((s, p) => s + (p.length_ft ?? 0), 0),
+    pipe_ft: d.pipes.reduce((s, p) => s + (p.existing ? 0 : (p.length_ft ?? 0)), 0),
+    existing_pipe_ft: d.pipes.reduce((s, p) => s + (p.existing ? (p.length_ft ?? 0) : 0), 0),
   };
 }

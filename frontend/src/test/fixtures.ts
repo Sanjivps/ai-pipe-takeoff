@@ -136,7 +136,7 @@ export function makeSheet(overrides: Partial<SheetOut> = {}): SheetOut {
     },
     views: [],
     warnings: [],
-    counts: { pipes: 42, fittings: 30, fixtures: 12, pipe_ft: 318.25 },
+    counts: { pipes: 42, fittings: 30, fixtures: 12, pipe_ft: 318.25, existing_pipe_ft: 0 },
     ...overrides,
   };
 }

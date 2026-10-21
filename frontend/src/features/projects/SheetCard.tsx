@@ -117,6 +117,8 @@ function CountsLine({ sheet }: { sheet: SheetOut }) {
     return <span className="text-xs text-ink-subtle">{text}</span>;
   }
   const { pipes, fixtures, pipe_ft } = sheet.counts;
+  // `|| 0`: a server without the split sends no existing_pipe_ft.
+  const existing = sheet.counts.existing_pipe_ft || 0;
   return (
     <span className="flex items-baseline gap-4 whitespace-nowrap text-xs text-ink-muted">
       <span>
@@ -129,6 +131,11 @@ function CountsLine({ sheet }: { sheet: SheetOut }) {
       </span>
       <span>
         <span className="num font-semibold text-ink">{formatInteger(pipe_ft)}</span> LF
+        {existing > 0 ? (
+          <Tooltip content="Existing pipe, left out of the takeoff by default">
+            <span className="num ml-1 text-ink-subtle">+{formatInteger(existing)} (E)</span>
+          </Tooltip>
+        ) : null}
       </span>
     </span>
   );

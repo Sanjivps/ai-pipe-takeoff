@@ -184,7 +184,7 @@ describe('labels and chips', () => {
   });
 
   it('shows counts for analyzed sheets or sheets with hand-drawn items', () => {
-    const empty = { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0 };
+    const empty = { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0, existing_pipe_ft: 0 };
     expect(hasCounts({ status: 'ready', counts: empty })).toBe(true);
     expect(hasCounts({ status: 'skipped', counts: empty })).toBe(false);
     expect(hasCounts({ status: 'skipped', counts: { ...empty, pipes: 2 } })).toBe(true);
