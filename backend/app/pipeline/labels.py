@@ -87,6 +87,15 @@ JOIN_GAP_EM = 0.12
 MAX_SPAN_CHARS = 120
 #: A run with this many words not consumed by labels is prose: none of its labels are kept.
 PROSE_MIN_FREE_WORDS = 3
+#: Runs at least this long are prose if they contain a note word or end a sentence.
+PROSE_MIN_WORDS = 5
+#: Imperatives and function words of plan / keyed notes ('CONNECT NEW 1 1/4" CW TO EXISTING ...').
+NOTE_WORDS = frozenset({
+    "CONNECT", "PROVIDE", "ROUTE", "TERMINATE", "EXTEND", "VERIFY", "INSTALL", "SEE", "REFER", "FIELD",
+    "COORDINATE", "REMOVE", "RELOCATE", "REUSE", "REPLACE", "CONTINUE", "SHALL", "SEAL", "SLEEVE", "MAINTAIN",
+    "LOCATE", "ADJUST", "PATCH", "INSULATE", "REROUTE", "MATCH", "TIE", "CAP", "OFFSET", "PENETRATE",
+    "THE", "OF", "AND", "WITH", "FROM", "FOR", "ALL", "EACH", "THIS", "THAT", "THESE", "NOTE", "NOTES", "WHERE",
+})
 #: Relative / absolute tolerance when snapping a parsed size to a nominal pipe size.
 SNAP_REL_TOL = 0.02
 SNAP_ABS_TOL = 0.01
@@ -811,8 +820,7 @@ def _scan_run(run: TextRun, aliases: Optional[Mapping[str, str]], cache: dict[st
     consumed = np.zeros(n, dtype=bool)
     for i0, i1, _ in hits:
         consumed[i0:i1] = True
-    free_words = sum(1 for k in range(n) if not consumed[k] and sum(ch.isalpha() for ch in words[k].text) >= 2)
-    if free_words >= PROSE_MIN_FREE_WORDS:
+    if _is_prose(words, consumed):
         return []  # a note / spec sentence that merely mentions sizes
     out: list[_Found] = []
     for i0, i1, lab in hits:
@@ -834,6 +842,19 @@ def _scan_run(run: TextRun, aliases: Optional[Mapping[str, str]], cache: dict[st
         )
         out.append(_Found(label=label, run=run, i0=i0, i1=i1, u0=ws[0].u0, u1=ws[-1].u1, words=list(ws)))
     return out
+
+
+def _is_prose(words: Sequence[RunWord], consumed: np.ndarray) -> bool:
+    """A note sentence: several words no label explains, or a note word / full stop in a longer run."""
+    free = sum(1 for k, w in enumerate(words) if not consumed[k] and sum(ch.isalpha() for ch in w.text) >= 2)
+    if free >= PROSE_MIN_FREE_WORDS:
+        return True
+    if len(words) >= PROSE_MIN_WORDS:
+        if any(w.text.strip(".,;:()").upper() in NOTE_WORDS for w in words):
+            return True
+        if words[-1].text.endswith(".") and not words[-1].text.upper().startswith(("TYP", "DIA", "IN")):
+            return True
+    return False
 
 
 def _round_bbox(b: BBox) -> BBox:

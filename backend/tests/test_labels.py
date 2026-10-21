@@ -451,11 +451,30 @@ def test_rejects_inch_shaped_phrases(pieces):
     assert find_pipe_labels(f.page()) == []
 
 
-def test_rejects_note_sentence_in_one_span():
+@pytest.mark.parametrize(
+    "note",
+    [
+        'CONNECT NEW 4"S TO (E)4"S SEWER LINE',
+        'ROUTE 2" V UP THRU ROOF PER DETAIL',
+        'CONNECT NEW 1 1/4" CW TO EXISTING 1 1/4" CW MAIN ABOVE CEILING.',
+        '3/4" CONDENSATE FROM RTU-1 ABOVE. ROUTE DOWN IN WALL AND TERMINATE AT JANITOR SINK WITH AIR GAP.',
+        'CONNECT NEW 4" SANITARY TO EXISTING 4" BUILDING SEWER. FIELD VERIFY EXACT LOCATION, SIZE AND INVERT.',
+        '3" VENT UP THROUGH ROOF (VTR). TERMINATE 12" ABOVE ROOF.',
+        'EXTEND 2"V UP TO 6" ABOVE FLOOD RIM.',
+    ],
+)
+def test_rejects_note_sentences(note):
     f = SpanFactory()
-    f.add('CONNECT NEW 4"S TO (E)4"S SEWER LINE', 100, 100)
-    f.add('ROUTE 2" V UP THRU ROOF PER DETAIL', 100, 110)
+    f.add(note, 100, 100)
     assert find_pipe_labels(f.page()) == []
+
+
+def test_short_leader_phrases_keep_their_label():
+    f = SpanFactory()
+    f.add('CONNECT TO (E)4"S', 100, 100)
+    f.add('2"V UP TO ROOF', 100, 130)
+    labels = sorted(find_pipe_labels(f.page()), key=lambda lb: lb.bbox[1])
+    assert [(lb.size_in, lb.system, lb.existing) for lb in labels] == [(4.0, "SAN", True), (2.0, "VENT", False)]
 
 
 def test_bare_size_kept_when_isolated():
@@ -577,67 +596,55 @@ def test_performance_ten_thousand_spans():
     assert labels and elapsed < 5.0, elapsed
 
 
-# ================================================================ synthetic set (optional)
+# ======================================================================= synthetic sets
 
 GENERATED = Path(__file__).resolve().parent / "fixtures" / "generated"
 
 
-def _truth_labels(truth: dict, page_index: int) -> list[dict] | None:
-    pages = truth.get("pages") if isinstance(truth, dict) else None
-    if isinstance(pages, list):
-        for p in pages:
-            if isinstance(p, dict) and p.get("index", p.get("page_index")) == page_index:
-                return p.get("labels")
-    return None
+def _synthetic_set(name: str, tmp_dir: Path) -> tuple[Path, dict]:
+    """The committed generated fixture if present, else a fresh build from tests.fixtures.synth."""
+    pdf, truth = GENERATED / f"{name}.pdf", GENERATED / f"{name}.truth.json"
+    if not (pdf.exists() and truth.exists()):
+        try:
+            from tests.fixtures.synth import build_variant
+
+            pdf = build_variant(name, tmp_dir)
+            truth = pdf.with_name(f"{name}.truth.json")
+        except Exception as exc:  # the generator is owned elsewhere; never fail on its account
+            pytest.skip(f"synthetic set {name!r} unavailable: {exc}")
+    return pdf, json.loads(truth.read_text())
 
 
-def test_generated_set_labels_precision_recall():
-    pdf = GENERATED / "set_basic.pdf"
-    truth_path = next((p for p in (GENERATED / "set_basic.truth.json", GENERATED / "set_basic.json") if p.exists()), None)
-    if not pdf.exists() or truth_path is None:
-        pytest.skip("generated synthetic set not available")
+def _overlaps(a, b, tol: float) -> bool:
+    return not (a[2] + tol < b[0] or b[2] + tol < a[0] or a[3] + tol < b[1] or b[3] + tol < a[1])
+
+
+@pytest.mark.parametrize("variant", ["set_basic", "plan_rotated", "plan_exploded", "plan_layers"])
+def test_synthetic_set_label_precision_recall(variant, tmp_path):
     extract = pytest.importorskip("app.pipeline.pdf_extract")
     import pymupdf
 
-    truth = json.loads(truth_path.read_text())
+    pdf, truth = _synthetic_set(variant, tmp_path)
     doc = pymupdf.open(str(pdf))
     tp = fp = fn = 0
-    checked = 0
-    for i in range(len(doc)):
-        expected = _truth_labels(truth, i)
-        if not expected:
-            continue
-        checked += 1
-        page = extract.extract_page(doc[i], i)
-        got = find_pipe_labels(page)
+    for page_truth in truth.get("pages", []):
+        expected = page_truth.get("labels") or []
+        i = page_truth["index"]
+        got = find_pipe_labels(extract.extract_page(doc[i], i))
         unmatched = list(got)
         for e in expected:
-            text = e.get("text") or e.get("raw")
-            bbox = e.get("bbox")
-            ref = parse_pipe_label(text) if text else None
-            hit = None
-            for g in unmatched:
-                if bbox and not _overlaps(g.bbox, bbox, 2.0):
-                    continue
-                if ref is not None and (g.size_in, g.system, g.existing) != (ref.size_in, ref.system, ref.existing):
-                    continue
-                hit = g
-                break
+            hit = next((g for g in unmatched if _overlaps(g.bbox, e["bbox"], 2.0) and g.size_in == e["size_in"]
+                        and g.system == e["system"] and g.existing == e["existing"]), None)
             if hit is None:
                 fn += 1
             else:
                 tp += 1
                 unmatched.remove(hit)
         fp += len(unmatched)
-    if not checked:
-        pytest.skip("truth file has no per-page labels in a recognised layout")
-    precision = tp / max(tp + fp, 1)
-    recall = tp / max(tp + fn, 1)
+    if tp + fn == 0:
+        pytest.skip("no labels in the synthetic truth")
+    precision, recall = tp / max(tp + fp, 1), tp / max(tp + fn, 1)
     assert precision >= 0.95 and recall >= 0.95, (precision, recall, tp, fp, fn)
-
-
-def _overlaps(a, b, tol: float) -> bool:
-    return not (a[2] + tol < b[0] or b[2] + tol < a[0] or a[3] + tol < b[1] or b[3] + tol < a[1])
 
 
 def test_client_raster_set_yields_no_labels_and_no_crash():

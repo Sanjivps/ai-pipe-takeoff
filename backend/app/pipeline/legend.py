@@ -210,8 +210,13 @@ def _first_clause(text: str, limit: int = 80) -> str:
 _TOKEN_RE = re.compile(r"^\(?([A-Z][A-Z0-9&/.\-]{0,7})\)?$")
 _PAREN_ABBR_RE = re.compile(r"\(([A-Z][A-Z0-9\-]{0,7})\)")
 _INLINE_ABBR_RE = re.compile(r"^[A-Z0-9°'\"/\-.]{1,8}$")
-_NOT_TOKENS = frozenset({"NOTE", "NOTES", "SEE", "REF", "TYP", "SCALE", "SHEET", "DATE", "TITLE", "PROJECT", "DRAWN",
-                         "CHECKED", "JOB", "NO", "NO.", "REV", "BY", "AND", "OR", "THE", "TO", "FOR", "ALL", "WITH"})
+# Words that head notes and title-block fields ('NOTE:', 'DRAWN: JD', 'CLIENT: ...'), never abbreviations.
+_NOT_TOKENS = frozenset({
+    "NOTE", "NOTES", "SEE", "REF", "TYP", "SCALE", "SHEET", "DATE", "TITLE", "PROJECT", "DRAWN", "CHECKED", "JOB",
+    "NO", "NO.", "REV", "BY", "AND", "OR", "THE", "TO", "FOR", "ALL", "WITH", "CLIENT", "OWNER", "ISSUE", "ISSUED",
+    "PHASE", "STATUS", "PHONE", "FAX", "EMAIL", "ADDRESS", "CITY", "STATE", "ZIP", "DWG", "FILE", "PLOT", "PRINT",
+    "SIZE", "SET", "STAMP", "SEAL", "DESIGN", "DESIGNED", "APPROVED", "PERMIT", "BID", "STORE", "SUITE", "UNIT",
+})
 _SINGLE_ROW_RE = re.compile(r"^\(?(?P<tok>[A-Z][A-Z0-9&/.\-]{0,7})\)?\s*(?:\s-|-\s|=|:|–|—)\s*(?P<def>[A-Z(].*)$")
 _DOUBLE_SPACE_ROW_RE = re.compile(r"^\(?(?P<tok>[A-Z][A-Z0-9&/.\-]{0,7})\)?\s{2,}(?P<def>[A-Z(].*)$")
 
@@ -254,7 +259,6 @@ class _Ctx:
         texts = [t for t in (page.texts or []) if t.text and t.text.strip()]
         if runs is None:
             runs = [r for r in build_text_runs(texts, max_gap_em=RUN_GAP_EM) if _horizontal(r)]
-        run_tree = shapely.STRtree(shapely.box(*np.array([r.bbox for r in runs]).T)) if runs else None
         segs = [s for s in (page.segments or []) if _finite(s.x1, s.y1, s.x2, s.y2)]
         if segs:
             xy = np.array([[s.x1, s.y1, s.x2, s.y2] for s in segs], dtype=float)
@@ -265,12 +269,13 @@ class _Ctx:
             seg_tree = shapely.STRtree(shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1]))
         else:
             xy, curve, seg_len, seg_tree = np.zeros((0, 4)), np.zeros(0, dtype=bool), np.zeros(0), None
-        return cls(page, runs, run_tree, xy, [s.style for s in segs], curve, seg_len, seg_tree)
+        styles = [s.style if isinstance(s.style, str) else "" for s in segs]
+        return cls(page, runs, _run_tree(runs), xy, styles, curve, seg_len, seg_tree)
 
     def with_runs(self, runs: list[TextRun]) -> "_Ctx":
         """Same page geometry (segment index reused), different text runs."""
-        run_tree = shapely.STRtree(shapely.box(*np.array([r.bbox for r in runs]).T)) if runs else None
-        return _Ctx(self.page, runs, run_tree, self.seg_xy, self.seg_style, self.seg_curve, self.seg_len, self.seg_tree)
+        return _Ctx(self.page, runs, _run_tree(runs), self.seg_xy, self.seg_style, self.seg_curve, self.seg_len,
+                    self.seg_tree)
 
     def runs_in(self, box: BBox) -> list[int]:
         if self.run_tree is None:
@@ -281,6 +286,10 @@ class _Ctx:
         if self.seg_tree is None:
             return np.zeros(0, dtype=np.int64)
         return np.asarray(self.seg_tree.query(shapely.box(*box)), dtype=np.int64)
+
+
+def _run_tree(runs: Sequence[TextRun]) -> Optional[shapely.STRtree]:
+    return shapely.STRtree(shapely.box(*np.array([r.bbox for r in runs], dtype=float).T)) if runs else None
 
 
 def _finite(*vals: float) -> bool:
@@ -503,7 +512,7 @@ def _symbol_for(ctx: _Ctx, ri: int) -> Optional[tuple[BBox, Optional[str]]]:
     half = max(1.5 * h, 12.0)
     x_right = run.bbox[0] - 0.5
     window = (x_right - SYMBOL_WINDOW_PT, run.cy - half, x_right, run.cy + half)
-    cand = ctx.segs_in(window).tolist()
+    cand = [k for k in ctx.segs_in(window).tolist() if not ctx.seg_style[k].startswith(_WIPEOUT_PREFIX)]
     if not cand or len(cand) > 400:
         return None
     blockers = [ctx.runs[i] for i in ctx.runs_in(window) if i != ri and abs(ctx.runs[i].cy - run.cy) <= 0.6 * h]
@@ -808,7 +817,6 @@ _SCHED_COLUMN_SYSTEMS = {
     "V": "VENT", "VENT": "VENT", "G": "GAS", "GAS": "GAS", "NG": "GAS", "CD": "CD", "CONDENSATE": "CD",
     "RD": "STORM", "STORM": "STORM",
 }
-_DASH_RE = re.compile(r"^(?:[-–—]+|N/?A|NONE|\.)$")
 _TAG_VALUE_RE = re.compile(r"^(?:[A-Z][A-Z0-9]{0,5}(?:[-.][A-Z0-9]{1,4})?|[A-Z]{1,3}\.[A-Z]\.?)$")
 _COMBINED_CELL_RE = re.compile(r"^(?P<tag>[A-Z][A-Z0-9]{0,5}(?:[-.][A-Z0-9]{1,4})?)\s*(?:\s[-–—]|[-–—]\s|:)\s*(?P<desc>.+)$")
 _TAG_LIST_TITLE_RE = re.compile(r"\b(?:FIXTURES?|EQUIPMENT)\s+SCHEDULES?\b")
