@@ -163,11 +163,19 @@ def reading_order(lines: Sequence[Line]) -> list[Line]:
 # ------------------------------------------------------------------ section parsing
 
 _SECTION_RE = re.compile(
-    r"^(?:SECTION\s+)?(?P<num>(?:0[1-9]|[1-4]\d)\s?\d{2}\s?\d{2}(?:\.\d{2})?|1[0-6]\d{3})(?![\d/\"'])"
-    r"\s*(?:[-–—:.]\s*)?(?P<title>[A-Z][^a-z]*)?$"
+    r"^(?:SECTION\s+(?P<old>1[0-6]\d{3})|(?:SECTION\s+)?(?P<num>(?:0[1-9]|[1-4]\d)\s?\d{2}\s?\d{2}(?:\.\d{2})?))"
+    r"(?![\d/\"'-])\s*(?:[-–—:.]\s*)?(?P<title>[A-Z][^a-z]*)?$"
 )
+_DIVISION_RE = re.compile(r"^DIVISION\s+(?P<n>\d{2})\b")
+_END_RE = re.compile(r"^END\s+OF\s+(SECTION|DIVISION)\b")
+_LOST_POINT_RE = re.compile(r"^([1-9])([0-9])\s+(?=[A-Z]{2,})")
 _PART_RE = re.compile(r"^PART\s+(?P<n>\d)\s*[-–—:.]?\s*(?P<title>.*)$")
 _PARA_RE = re.compile(r"^(?P<num>\d{1,2}\.\d{1,2}(?:\.\d{1,2})?|[A-Z]\.|\d{1,2}\.|[a-z]\.|\(\w{1,2}\))\s+(?P<rest>\S.*)$")
+#: An article / sub-article heading of a sheet specification without CSI numbers
+#: ("3. PLUMBING PIPING", "A. PIPING MATERIALS"; OCR may drop the period or read I as 1).
+_HEADING_RE = re.compile(r"^(?P<num>[A-Z0-9]{1,2})[.)]?\s+(?P<title>[A-Z][A-Z0-9 ,&/()'\"-]{2,})$")
+#: A heading is lettered this much larger than the body text.
+HEADING_RATIO = 1.35
 
 
 @dataclass
@@ -179,6 +187,8 @@ class _Para:
     parent: Optional["_Para"] = None
     part: Optional[str] = None
     h: float = 0.0  # lettering height of its first line
+    heading: bool = False  # a sub-article heading ("A. PIPING MATERIALS"), not prose
+    children: int = 0  # unnumbered paragraphs under a heading (their numbers: A.1, A.2 ...)
 
 
 @dataclass
@@ -207,7 +217,41 @@ def _para_level(num: str) -> int:
     return 4
 
 
+def _csi_heading(text: str) -> Optional[re.Match[str]]:
+    if len(text) >= 140:
+        return None
+    m = _SECTION_RE.match(text.upper())
+    if m is None:
+        return None
+    if text.upper().startswith("SECTION") or (m.group("title") and len(m.group("title")) > 3):
+        return m
+    return None
+
+
+def _body_height(lines: Sequence[Line]) -> float:
+    hs = sorted(ln.h for ln in lines if len(ln.text) > 40)
+    return hs[len(hs) // 2] if hs else 0.0
+
+
+def _is_heading(ln: Line, body_h: float) -> Optional[re.Match[str]]:
+    text = ln.text.strip()
+    if body_h <= 0 or ln.h < HEADING_RATIO * body_h or len(text) > 70:
+        return None
+    return _HEADING_RE.match(text)
+
+
 def _parse_sections(lines: Sequence[Line]) -> list[_Section]:
+    """Sections in reading order. CSI sheets: ``SECTION 22 13 16 - TITLE`` + numbered
+    paragraphs. Sheets without CSI numbers ("Division 22: PLUMBING" / "3. PLUMBING PIPING" /
+    "A. PIPING MATERIALS" / unnumbered paragraphs): each numbered article is a section, its
+    lettered headings are paragraphs and the prose under them is numbered A.1, A.2 ..."""
+    body_h = _body_height(lines)
+    csi_mode = any(_csi_heading(ln.text.strip()) for ln in lines)
+    headings = [(ln, m) for ln in lines if not csi_mode and (m := _is_heading(ln, body_h))]
+    head_hs = sorted(ln.h for ln, _ in headings)
+    article_h = 1.12 * head_hs[len(head_hs) // 2] if head_hs else 0.0
+    heading_of = {id(ln): m for ln, m in headings}
+
     sections: list[_Section] = []
     cur: Optional[_Section] = None
     para: Optional[_Para] = None
@@ -216,15 +260,26 @@ def _parse_sections(lines: Sequence[Line]) -> list[_Section]:
     pending_title = False
     for ln in lines:
         text = ln.text.strip()
-        m = _SECTION_RE.match(text.upper()) if len(text) < 140 else None
-        if m and (text.upper().startswith("SECTION") or (m.group("title") and len(m.group("title")) > 3)):
-            cur = _Section(_csi(m.group("num")), (m.group("title") or "").strip(" -–—:"), ln.bbox, h=ln.h)
+        m = _csi_heading(text) if csi_mode else None
+        hm = heading_of.get(id(ln))
+        if m is not None or (hm is not None and hm.group("num").isdigit() and ln.h >= article_h):
+            if m is not None:
+                number = m.group("old") or _csi(m.group("num"))
+                title = (m.group("title") or "").strip(" -–—:")
+            else:
+                number, title = hm.group("num"), hm.group("title").strip(" -–—:")
+            cur = _Section(number, title, ln.bbox, h=ln.h)
             sections.append(cur)
             para, stack, part = None, [], None
             pending_title = not cur.title
             continue
-        if cur is None:
+        if _END_RE.match(text.upper()):
+            cur, para, stack = None, None, []
             continue
+        if cur is None or _DIVISION_RE.match(text.upper()):
+            continue
+        if csi_mode and (para is None or (not para.heading and ln.bbox[0] <= para.bbox[0] + 0.5 * ln.h)):
+            text = _LOST_POINT_RE.sub(r"\1.\2 ", text)  # OCR dropped the point: '21 BALL VALVES' is 2.1
         if pending_title and not _PARA_RE.match(text) and not _PART_RE.match(text.upper()):
             cur.title = text
             cur.bbox = _union([cur.bbox, ln.bbox])
@@ -236,32 +291,58 @@ def _parse_sections(lines: Sequence[Line]) -> list[_Section]:
             part = f"PART {pm.group('n')}"
             para = None
             continue
+        if hm is not None:  # a sub-article heading: "A. PIPING MATERIALS"
+            para = _Para(hm.group("num"), hm.group("title").strip(), ln.bbox, 1, None, part, ln.h, heading=True)
+            stack = [para]
+            cur.paragraphs.append(para)
+            continue
         m2 = _PARA_RE.match(text)
-        if m2:
+        if m2 and not (para is not None and para.heading is False and ln.h < 0.8 * para.h):
             num = m2.group("num")
             level = _para_level(num)
-            while stack and stack[-1].level >= level:
+            while stack and stack[-1].level >= level and not stack[-1].heading:
                 stack.pop()
-            para = _Para(num.rstrip("."), m2.group("rest").strip(), ln.bbox, level, stack[-1] if stack else None, part,
-                         ln.h)
+            parent = stack[-1] if stack else None
+            if parent is not None and parent.heading:
+                level = max(level, parent.level + 1)
+            para = _Para(num.rstrip("."), m2.group("rest").strip(), ln.bbox, level, parent, part, ln.h)
             stack.append(para)
             cur.paragraphs.append(para)
             continue
-        # continuation: text close under the paragraph, same lettering
-        if para is not None and abs(ln.h - para.h) <= 0.35 * max(ln.h, 1.0) \
-                and -0.3 * ln.h <= ln.bbox[1] - para.bbox[3] < 2.5 * ln.h \
-                and para.bbox[0] - 2 * ln.h <= ln.bbox[0] <= para.bbox[0] + 12 * ln.h:
+        if para is not None and not para.heading and _continues(para, ln, text):
             para.text = f"{para.text} {text}".strip()
             para.bbox = _union([para.bbox, ln.bbox])
-        elif para is None and not cur.paragraphs and len(text) > 20:
-            # an unnumbered first paragraph
-            para = _Para("", text, ln.bbox, 1, None, part, ln.h)
-            stack = [para]
-            cur.paragraphs.append(para)
+            continue
+        # a new unnumbered paragraph (under the current heading, if any); a CSI section's prose
+        # is numbered, so loose text after its first paragraph is something else (title block)
+        head = next((p for p in reversed(stack) if p.heading), None)
+        if head is None and cur.paragraphs and (csi_mode or len(text) <= 20):
+            continue
+        if head is not None:
+            head.children += 1
+            number = f"{head.number}.{head.children}"
+        else:
+            number = ""
+        para = _Para(number, text, ln.bbox, (head.level + 1) if head else 1, head, part, ln.h)
+        stack = [head, para] if head else [para]
+        cur.paragraphs.append(para)
     for s in sections:
         for p in s.paragraphs:
             p.text = _hyphen_join(p.text)
     return sections
+
+
+def _continues(para: _Para, ln: Line, text: str) -> bool:
+    """Is ``ln`` the next line of ``para``? Same lettering, and either right under it (a
+    blank line's gap starts a new paragraph) or a lower-case start (the paragraph carries on
+    at the top of the next column)."""
+    if abs(ln.h - para.h) > 0.35 * max(ln.h, 1.0):
+        return False
+    if text[:1].islower():
+        return True
+    gap = ln.bbox[1] - para.bbox[3]
+    tight = gap < (2.5 if para.number and "." in para.number and para.number[0].isdigit() else 1.1) * ln.h
+    return -0.3 * ln.h <= gap and tight and para.bbox[0] - 2 * ln.h <= ln.bbox[0] <= para.bbox[0] + 12 * ln.h
 
 
 def _hyphen_join(text: str) -> str:
@@ -279,7 +360,8 @@ CSI_SYSTEMS: dict[str, tuple[str, ...]] = {
 }
 _NOT_PIPE_SECTION = re.compile(
     r"\b(VALVES?|HANGERS?|SUPPORTS?|INSULATION|IDENTIFICATION|METERS?|GAUGES?|SLEEVES?|FIXTURES?|EQUIPMENT|PUMPS?|"
-    r"TESTING|DISINFECTION|SPECIALTIES|HEATERS?|SEISMIC|VIBRATION|DUCT\w*|DIFFUSERS?|CONTROLS?|DRAINS)\b")
+    r"TESTING|DISINFECTION|SPECIALTIES|HEATERS?|SEISMIC|VIBRATION|DUCT\w*|DIFFUSERS?|CONTROLS?|DRAINS|JOINTS?|"
+    r"INSTALLATION|SANITIZATION|MARKERS?|PENETRATIONS?|ACCESSORIES)\b")
 _PIPE_SECTION = re.compile(r"\b(PIPING|PIPE|DRAINAGE|WATER|SANITARY|STORM|GAS|VENT|REFRIGERANT|HYDRONIC|CONDENSATE|"
                            r"SEWERAGE|SEWER|WASTE)\b")
 
@@ -342,10 +424,9 @@ def systems_in(text: str) -> list[str]:
     return sorted(found, key=order.index)
 
 
-_ABOVE_RE = re.compile(r"\b(ABOVE\s*-?\s*(?:GRADE|GROUND|SLAB|FLOOR)|ABOVEGROUND|ABOVEGRADE|INTERIOR|INSIDE\s+(?:THE\s+)?BUILDING|"
-                       r"ABOVE\s+THE\s+LEVEL\s+1\s+SLAB)\b")
-_BELOW_RE = re.compile(r"\b(BELOW\s*-?\s*(?:GRADE|GROUND|SLAB|FLOOR)|BELOWGRADE|UNDER\s*GROUND|UNDERGROUND|UNDER\s*-?\s*SLAB|"
-                       r"UNDERSLAB|BURIED|IN\s+OR\s+UNDER)\b")
+_ABOVE_RE = re.compile(r"\b(ABOVE\s*-?\s*(?:GRADE|GROUND)|ABOVE\s+(?:THE\s+)?(?:\w+\s+)?(?:FLOOR\s+)?SLAB|ABOVEGROUND|ABOVEGRADE)\b")
+_BELOW_RE = re.compile(r"\b(BELOW\s*-?\s*(?:GRADE|GROUND)|(?:BELOW|UNDER)\s+(?:THE\s+)?(?:FLOOR\s+)?SLAB|BELOWGRADE|"
+                       r"UNDER\s*GROUND|UNDERGROUND|UNDER\s*-?\s*SLAB|UNDERSLAB|BURIED|IN\s+OR\s+UNDER)\b")
 
 
 def location_in(text: str) -> Optional[str]:
@@ -401,7 +482,7 @@ def rule_key(section: str, paragraph: str, system: str, location: Optional[str],
 
 
 def _clauses(text: str) -> list[str]:
-    parts = re.split(r";\s+|(?<=[A-Z0-9)])\.\s+(?=[A-Z])", text)
+    parts = re.split(r";\s+|(?<=[A-Z0-9)])\.\s+(?=[A-Z]|\d{1,2}\.?\d?\s+[A-Z])", text)
     return [p.strip() for p in parts if p.strip()]
 
 
@@ -412,65 +493,110 @@ def _lead_body(clause: str) -> tuple[str, str]:
     return "", clause.strip()
 
 
+#: Where a clause starts naming its material (what comes before is its scope).
+_MATERIAL_WORD_RE = re.compile(
+    r"\b(COPPER|CAST\s+IRON|PVC|CPVC|STEEL|PEX|ABS|DUCTILE|HUBLESS|NO-?\s?HUB|CI|CU|GALV\w*|POLYPROPYLENE|"
+    r"POLYETHYLENE|HDPE|TYPE\s+[\"']?[KLM]\b)")
+#: Scopes about fixture / equipment connections (trap arms ...), not the piping runs.
+_CONNECTION_RE = re.compile(r"\b(CONNECTIONS?\s+TO|FIXTURES?|TRAPS?|EQUIPMENT\s+CONNECTIONS?)\b")
+
+
+def _size_segments(text: str, start: int = 0) -> list[tuple[str, Optional[tuple[float, float]]]]:
+    """``[(material code, size range or None)]`` of a clause body. Two or more size conditions
+    split it ("TYPE M COPPER ... FOR 1" AND SMALLER AND DWV COPPER ... FOR 1-1/4" AND LARGER");
+    a single one after the material describes the fittings or joints and is ignored. Size
+    conditions before ``start`` (the scope, before the material is named) do not split."""
+    up = text.upper()
+    found = sorted(((m.start(), m.end()) for rx in (_SIZE_SMALL_RE, _SIZE_LARGE_RE, _SIZE_RANGE_RE)
+                    for m in rx.finditer(up) if m.start() >= start and size_range_in(m.group(0))),
+                   key=lambda se: (se[0], -se[1]))
+    spans: list[tuple[int, int]] = []
+    for st, en in found:  # drop overlaps (a range also matches its parts)
+        if spans and st < spans[-1][1]:
+            continue
+        spans.append((st, en))
+    if len(spans) < 2:
+        code = materials.parse_material_phrase(text)
+        return [(code, None)] if code else []
+    out: list[tuple[str, Optional[tuple[float, float]]]] = []
+    prev, code = 0, None
+    for st, en in spans:
+        code = materials.parse_material_phrase(text[prev:en]) or code
+        rng = size_range_in(up[st:en])
+        if code and rng:
+            out.append((code, rng))
+        prev = en
+    return out
+
+
+def _ancestors(p: Any) -> list[Any]:
+    out = []
+    par = _get(p, "parent")
+    while par is not None:
+        out.append(par)
+        par = _get(par, "parent")
+    return out
+
+
 def rules_from_section(number: str, title: str, paragraphs: Sequence[Any], sheet: Optional[str] = None
                        ) -> list[dict[str, Any]]:
     """Material rules of one section (``paragraphs``: objects / dicts with number, text, bbox
-    and optionally parent)."""
+    and optionally parent / heading)."""
     if not is_piping_section(number, title):
         return []
     section_systems = systems_in(title) or list(CSI_SYSTEMS.get(number, ()))
     rules: list[dict[str, Any]] = []
     seen: set[str] = set()
     for p in paragraphs:
+        if _get(p, "heading"):
+            continue
+        ancestors = _ancestors(p)
+        if any(_get(a, "heading") and _NOT_PIPE_SECTION.search((_get(a, "text") or "").upper()) for a in ancestors):
+            continue  # under "B. PIPING AND EQUIPMENT INSULATION", "C. PIPING JOINTS" ...
         num = _get(p, "number") or ""
         text = _get(p, "text") or ""
         bbox = _get(p, "bbox")
-        parent_leads: list[str] = []
-        par = _get(p, "parent")
-        while par is not None:
-            parent_leads.append(_lead_body(_get(par, "text") or "")[0] or (_get(par, "text") or ""))
-            par = _get(par, "parent")
+        parent_leads = [_lead_body(_get(a, "text") or "")[0] or (_get(a, "text") or "") for a in ancestors]
         clauses = _clauses(text)
         para_lead = _lead_body(clauses[0])[0] if clauses else ""
+        used = False
         for clause in clauses:
             lead, body = _lead_body(clause)
-            code = materials.parse_material_phrase(body)
-            if code is None:
+            if used and not lead:
+                continue  # a later sentence without its own lead-in: alternatives, joints, notes
+            mm = _MATERIAL_WORD_RE.search(body.upper())
+            if mm is None:
                 continue
-            context = [lead, para_lead, *parent_leads]
+            scope = f"{lead} {body[:mm.start()]}".strip()
+            if _CONNECTION_RE.search(scope.upper()):
+                used = True
+                continue
+            segments = _size_segments(body, mm.start())
+            if not segments:
+                continue
+            used = True
+            context = [scope, para_lead, *parent_leads]
             systems = next((s for s in map(systems_in, context) if s), []) or section_systems
             if not systems:
                 continue
             location = next((loc for loc in map(location_in, context) if loc), None)
-            rng = size_range_in(lead) or size_range_in(para_lead if lead == "" else "") or _body_size(body)
-            if rng is None:
-                rng = next((r for r in map(size_range_in, parent_leads) if r), None)
-            lo, hi = rng if rng else (0.0, 99.0)
-            for sys_code in systems:
-                key = rule_key(number, num, sys_code, location, lo, hi)
-                if key in seen:
-                    continue
-                seen.add(key)
-                rules.append({
-                    "key": key, "system": sys_code, "location": location, "min_size_in": lo, "max_size_in": hi,
-                    "material_code": code, "material": materials.material_name(code, sys_code),
-                    "stick_length_ft": materials.stick_length_ft(code) or 20.0,
-                    "section": number, "section_title": title, "paragraph": num, "text": text,
-                    "bbox": list(bbox) if bbox else None, "sheet": sheet, "source": "parser",
-                })
+            base = size_range_in(scope) or (size_range_in(para_lead) if not lead else None) \
+                or next((r for r in map(size_range_in, parent_leads) if r), None)
+            for code, seg in segments:
+                lo, hi = seg or base or (0.0, 99.0)
+                for sys_code in systems:
+                    key = rule_key(number, num, sys_code, location, lo, hi)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    rules.append({
+                        "key": key, "system": sys_code, "location": location, "min_size_in": lo, "max_size_in": hi,
+                        "material_code": code, "material": materials.material_name(code, sys_code),
+                        "stick_length_ft": materials.stick_length_ft(code) or 20.0,
+                        "section": number, "section_title": title, "paragraph": num, "text": text,
+                        "bbox": list(bbox) if bbox else None, "sheet": sheet, "source": "parser",
+                    })
     return rules
-
-
-def _body_size(body: str) -> Optional[tuple[float, float]]:
-    """A size condition in the body counts only before the material ("2" AND SMALLER: TYPE L
-    COPPER" without a colon); after it, it describes fittings / joints."""
-    rng_m = (_SIZE_SMALL_RE.search(body.upper()) or _SIZE_LARGE_RE.search(body.upper()))
-    if rng_m is None:
-        return None
-    first_mat = re.search(r"\b(COPPER|CAST|PVC|CPVC|STEEL|PEX|ABS|DUCTILE|CU|CI|GALV\w*)\b", body.upper())
-    if first_mat is not None and first_mat.start() < rng_m.start():
-        return None
-    return size_range_in(body)
 
 
 def _get(obj: Any, name: str) -> Any:

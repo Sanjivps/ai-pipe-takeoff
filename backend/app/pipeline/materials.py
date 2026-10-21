@@ -131,7 +131,7 @@ def _words(text: str) -> list[str]:
     s = (text or "").upper().replace("NO HUB", "NO-HUB").replace("NOHUB", "NO-HUB")
     s = re.sub(r"SCH(?:EDULE|ED)?\.?\s*(40|80)", r"SCH\1", s)
     s = re.sub(r"\bSDR\s*-?\s*(\d+)", r"SDR\1", s)
-    s = re.sub(r"\bTYPE\s+([KLM])\b", r"TYPE\1", s)
+    s = re.sub(r"\bTYPE\s+[\"']?([KLM])[\"']?(?=\W|$)", r"TYPE\1", s)
     s = re.sub(r"\bBLA?C?K\.?\s+(?:STL|STEEL)\b", "BLKSTL", s)
     s = re.sub(r"\bB\.?S\.?\b(?=\s*(?:SCH|PIPE|$))", "BLKSTL", s)
     s = re.sub(r"\bCROSS\s*-?\s*LINKED\s+POLYETHYLENE\b", "PEX", s)

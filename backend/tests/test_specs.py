@@ -177,3 +177,54 @@ def test_extended_set_specification_sheet():
     want = {(r["system"], r["location"], r["material"], r["section"]) for r in truth["material_rules"]}
     got = {(r["system"], r["location"], r["material_code"], r["section"]) for r in out["rules"]}
     assert got == want
+
+
+def _sheet_specs_without_csi_numbers() -> PageData:
+    """A specification sheet laid out as numbered articles, lettered sub-articles and
+    unnumbered paragraphs (no CSI section numbers), with small body lettering."""
+    p = _Page()
+    rows = [
+        ("Division 22: PLUMBING", 5.0, 0), ("1. GENERAL", 6.0, 0), ("A. SCOPE", 4.5, 0),
+        ("The work of this division includes every plumbing system shown on the drawings and", 2.8, 0),
+        ("described in these notes, complete and ready for use.", 2.8, 0), ("", 0, 0),
+        ("2. PIPING", 6.0, 0), ("A. PIPE MATERIALS", 4.5, 0),
+        ("Cold and Hot Water Above The Slab: Domestic water piping installed above the slab", 2.8, 0),
+        ("shall be Type \"L\" hard copper tube with wrought fittings. Press fittings are also", 2.8, 0),
+        ("permitted where the local code allows.", 2.8, 0), ("", 0, 0),
+        ("Buried water service piping 3 inch and smaller shall be Type \"K\" soft copper tube.", 2.8, 0),
+        ("", 0, 0),
+        ("Soil And Vent Under Slab: Soil and vent pipe under the slab shall be PVC schedule 40", 2.8, 0),
+        ("DWV pipe with solvent welded joints.", 2.8, 0), ("", 0, 0),
+        ("Soil And Vent Above Slab: Soil and vent pipe above the slab shall be hubless cast iron", 2.8, 0),
+        ("soil pipe with shielded couplings.", 2.8, 0), ("", 0, 0),
+        ("Trap Arms To Fixtures: waste connections from fixture traps shall be DWV copper.", 2.8, 0),
+        ("", 0, 0),
+        ("Condensate Drains: condensate pipe shall be Type \"M\" copper for 1\" and smaller and", 2.8, 0),
+        ("schedule 40 PVC for 1-1/4\" and larger.", 2.8, 0), ("", 0, 0),
+        ("B. PIPE INSULATION", 4.5, 0),
+        ("Domestic Hot Water: insulate with fiberglass; fitting covers shall be PVC.", 2.8, 0),
+    ]
+    y = 40.0
+    for text, size, _ in rows:
+        if text:
+            p.line(text, 150, y, size)
+        y += (size or 2.8) + 1.2 if text else 3.0
+    return p.page()
+
+
+def test_sheet_specs_without_csi_numbers():
+    out = specs.parse_specs(_sheet_specs_without_csi_numbers(), "P3.0")
+    assert [(s["number"], s["title"]) for s in out["sections"]] == [("1", "GENERAL"), ("2", "PIPING")]
+    piping = out["sections"][1]["paragraphs"]
+    assert [p["number"] for p in piping][:3] == ["A", "A.1", "A.2"]
+    got = {(r["system"], r["location"], r["min_size_in"], r["max_size_in"], r["material_code"], r["paragraph"])
+           for r in out["rules"]}
+    assert got == {
+        ("CW", "above_grade", 0.0, 99.0, "CU_L", "A.1"), ("HW", "above_grade", 0.0, 99.0, "CU_L", "A.1"),
+        ("CW", "below_grade", 0.0, 3.0, "CU_K", "A.2"),
+        ("SAN", "below_grade", 0.0, 99.0, "PVC_SCH40", "A.3"), ("VENT", "below_grade", 0.0, 99.0, "PVC_SCH40", "A.3"),
+        ("SAN", "above_grade", 0.0, 99.0, "CI_NOHUB", "A.4"), ("VENT", "above_grade", 0.0, 99.0, "CI_NOHUB", "A.4"),
+        # trap arms (fixture connections) and insulation are not pipe-run rules
+        ("CD", None, 0.0, 1.0, "CU_M", "A.6"), ("CD", None, 1.25, 99.0, "PVC_SCH40", "A.6"),
+    }
+    assert all(r["section"] == "2" and r["section_title"] == "PIPING" for r in out["rules"])

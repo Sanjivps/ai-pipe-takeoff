@@ -229,8 +229,9 @@ def resolve_takeoff_pipes(pipes: Sequence[PipeOut], sheets: Sequence[SheetOut], 
 def takeoff_rules(settings: ProjectSettings, spec_rules: Sequence[dict[str, Any]],
                   pipes: Sequence[PipeOut]) -> list[MaterialRule]:
     """The takeoff's rule list: the project's (or default) rules first - so they still decide
-    pipes without a drawing material - then one rule per drawing-derived material, so its
-    stick length (no-hub cast iron 10 ft ...) is found by name."""
+    pipes without a drawing material - then one rule per drawing-derived material (and per
+    estimator-typed material the vocabulary knows) the project does not list, so its stick
+    length (no-hub cast iron 10 ft ...) is found by name."""
     rules = list(settings.materials) or catalog.default_materials()
     have = {(r.system.upper(), r.material.casefold()) for r in rules}
     for r in spec_rules:
@@ -241,15 +242,20 @@ def takeoff_rules(settings: ProjectSettings, spec_rules: Sequence[dict[str, Any]
         rules.append(MaterialRule(system=key[0], min_size_in=float(r.get("min_size_in") or 0.0),
                                   max_size_in=float(r.get("max_size_in") or 99.0), material=str(r["material"]),
                                   stick_length_ft=float(r.get("stick_length_ft") or 20.0)))
-    for p in pipes:
-        if not p.material or not p.material_source or p.material_source in ("Estimator", "Default catalog"):
+    names = {r.material.casefold() for r in rules}
+    for p in pipes:  # label-derived (and estimator-typed) materials the rules do not list
+        if not p.material or p.material.casefold() in names:
             continue
         key = ((p.system or "UNKNOWN").upper(), p.material.casefold())
         if key in have:
             continue
         have.add(key)
-        stick = mat.stick_length_ft(mat.material_code(p.material)) or catalog.DEFAULT_STICK_LENGTH_FT
-        rules.append(MaterialRule(system=key[0], material=p.material, stick_length_ft=stick))
+        known = catalog.known_material_rule(p.material, key[0])
+        if known is not None:
+            rules.append(known)
+        elif p.material_source not in ("Estimator", "Default catalog"):
+            rules.append(MaterialRule(system=key[0], material=p.material,
+                                      stick_length_ft=catalog.DEFAULT_STICK_LENGTH_FT))
     return rules
 
 

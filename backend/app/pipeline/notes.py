@@ -41,6 +41,7 @@ __all__ = ["extract_notes", "find_markers", "find_note_blocks", "heading_kind"]
 _HEADING_RE = re.compile(
     r"^(?:[A-Z0-9&/.,' -]{0,40}\s)?(?:KEY(?:ED)?\s*)?NOTES\s*:?$|^KEYNOTES\s*:?$|^NOTE\s*:$|^(?:SHEET|PLAN)\s+KEY\s*NOTES\s*:?$"
 )
+_STRAY_PREFIX_RE = re.compile(r"^[OQ0o]\s+(?=[A-Z]{3,})")
 _ITEM_RE = re.compile(r"^(?:\((?P<a>\d{1,2}[A-Z]?)\)|(?P<b>\d{1,2}[A-Z]?)[.)]?|(?P<c>[A-Z])[.)])\s+(?P<rest>\S.*)$")
 _MARKER_RE = re.compile(r"^\d{1,2}[A-Z]?$")
 _KEYED_WORDS = re.compile(r"\b(KEY|KEYED|KEYNOTES|PLAN|SHEET|CONSTRUCTION|DRAWING|SPECIFIC|FLAG)\b")
@@ -97,7 +98,8 @@ def find_note_blocks(lines: Sequence[Line]) -> list[_Block]:
         items = _items(body)
         if not items:
             continue
-        blocks.append(_Block(hd.text.strip().rstrip(":").strip() + (":" if hd.text.strip().endswith(":") else ""),
+        heading = _STRAY_PREFIX_RE.sub("", hd.text.strip())  # 'O PLUMBING PLAN NOTES:' (a symbol read as O)
+        blocks.append(_Block(heading.rstrip(":").strip() + (":" if heading.endswith(":") else ""),
                              hd.bbox, heading_kind(hd.text), items, _union([hd.bbox, *(ln.bbox for ln in body)])))
     return blocks
 
@@ -119,6 +121,14 @@ def _items(body: Sequence[Line]) -> list[dict[str, Any]]:
             it["bbox"] = list(_union([tuple(it["bbox"]), ln.bbox]))
         else:
             items.append({"number": None, "text": ln.text, "bbox": list(ln.bbox)})
+    # OCR can lose a number ('1' read as 'l' or merged into its hexagon): an unnumbered item
+    # right before item n is item n-1 when that number is free
+    used = {it["number"] for it in items if it["number"]}
+    for k in range(len(items) - 1):
+        nxt = items[k + 1]["number"]
+        if items[k]["number"] is None and nxt and nxt.isdigit() and int(nxt) > 1 and str(int(nxt) - 1) not in used:
+            items[k]["number"] = str(int(nxt) - 1)
+            used.add(items[k]["number"])
     for it in items:
         it["text"] = re.sub(r"(\w)- (\w)", r"\1\2", re.sub(r"\s+", " ", it["text"])).strip()
     return items
@@ -232,6 +242,37 @@ def _enclosure(geo: _Geometry, span: TextSpan) -> Optional[_Enclosure]:
     return best
 
 
+def _on_grid_line(geo: _Geometry, bbox: BBox) -> bool:
+    """A grid bubble: a straight (often dashed) line runs on from the bubble along its
+    vertical or horizontal axis for many diameters (a keyed note beside a pipe sees a
+    few diameters of it at most)."""
+    x0, y0, x1, y1 = bbox
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    d = max(x1 - x0, y1 - y0, 1.0)
+    reach = 30 * d
+    xy = geo.xy
+    if not len(xy):
+        return False
+    tol = max(0.6, 0.12 * d)
+    for vertical in (True, False):
+        if vertical:
+            on = (np.abs(xy[:, 0] - cx) <= tol) & (np.abs(xy[:, 2] - cx) <= tol)
+            lo = np.minimum(xy[:, 1], xy[:, 3])
+            hi = np.maximum(xy[:, 1], xy[:, 3])
+            a, b = y0, y1
+        else:
+            on = (np.abs(xy[:, 1] - cy) <= tol) & (np.abs(xy[:, 3] - cy) <= tol)
+            lo = np.minimum(xy[:, 0], xy[:, 2])
+            hi = np.maximum(xy[:, 0], xy[:, 2])
+            a, b = x0, x1
+        for side_lo, side_hi in ((b, b + reach), (a - reach, a)):
+            sel = on & (hi > side_lo) & (lo < side_hi)
+            length = float(np.sum(np.minimum(hi[sel], side_hi) - np.maximum(lo[sel], side_lo)))
+            if length >= 16 * d:
+                return True
+    return False
+
+
 def _long_line_attached(geo: _Geometry, bbox: BBox) -> bool:
     x0, y0, x1, y1 = bbox
     d = max(x1 - x0, y1 - y0)
@@ -263,7 +304,14 @@ def find_markers(page: PageData, exclude: Sequence[BBox] = ()) -> list[dict[str,
         if any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in exclude):
             continue
         enc = _enclosure(geo, t)
-        if enc is None or enc.shape in ("triangle", "other"):
+        if enc is None or enc.shape == "triangle":
+            continue
+        if enc.shape == "other":  # a traced (scanned) round shape: its corners are lost in the pixels
+            w, h = enc.bbox[2] - enc.bbox[0], enc.bbox[3] - enc.bbox[1]
+            if not 0.7 < w / max(h, 1e-6) < 1.45:
+                continue
+            enc.shape = "circle"
+        if enc.shape == "circle" and _on_grid_line(geo, enc.bbox):
             continue
         ex0, ey0, ex1, ey1 = enc.bbox
         others = [o for o in texts if o is not t and (o.text or "").strip()
@@ -291,6 +339,13 @@ def extract_notes(page: PageData) -> dict[str, Any]:
     # their leader lines)
     markers = [m for m in find_markers(page, [b.bbox for b in blocks])
                if not (m["attached_line"] and m["shape"] == "circle")]
+    # keyed-note symbols are drawn one size on a sheet: a much bigger "number in a circle" is a
+    # view-title or grid bubble
+    if len(markers) >= 3:
+        sizes = sorted(max(m["bbox"][2] - m["bbox"][0], m["bbox"][3] - m["bbox"][1]) for m in markers)
+        typical = sizes[len(sizes) // 2]
+        markers = [m for m in markers
+                   if max(m["bbox"][2] - m["bbox"][0], m["bbox"][3] - m["bbox"][1]) <= 2.2 * typical]
     # the keyed-note symbol of the sheet: hexagons when any hexagon matches a keyed number
     numbers_any = {it["number"] for b in blocks for it in b.items if it["number"]}
     hex_hits = [m for m in markers if m["shape"] == "hexagon" and m["number"] in numbers_any]

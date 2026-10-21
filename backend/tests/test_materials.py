@@ -145,9 +145,8 @@ def test_annotate_pipes_reads_the_label_text():
 def test_catalog_knows_drawing_material_stick_lengths():
     from app.takeoff import catalog
 
-    rules = catalog.default_materials()
-    ci = catalog.find_rule_by_material("Cast Iron No-Hub (CISPI 301)", rules, "SAN")
-    assert ci is not None and ci.stick_length_ft == 10.0 and ci.unit_cost_per_ft == 0.0
-    # a catalog entry still wins (its stick and price)
-    assert catalog.find_rule_by_material("PVC DWV Sch 40", rules, "SAN").stick_length_ft == 20.0
-    assert catalog.find_rule_by_material("Unobtainium", rules, "SAN") is None
+    ci = catalog.known_material_rule("Cast Iron No-Hub (CISPI 301)", "SAN")
+    assert ci is not None and ci.stick_length_ft == 10.0 and ci.unit_cost_per_ft == 0.0 and ci.system == "SAN"
+    assert catalog.known_material_rule("Unobtainium", "SAN") is None
+    # the catalog lookup itself is unchanged: only listed materials
+    assert catalog.find_rule_by_material("Cast Iron No-Hub (CISPI 301)", catalog.default_materials(), "SAN") is None

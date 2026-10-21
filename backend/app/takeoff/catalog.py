@@ -56,6 +56,7 @@ __all__ = [
     "UNSPECIFIED_MATERIAL",
     "default_materials",
     "find_rule_by_material",
+    "known_material_rule",
     "material_for",
 ]
 
@@ -128,9 +129,7 @@ def find_rule_by_material(
     """Find a rule by material name (case-insensitive), preferring one for ``system``.
 
     Used when an estimator overrides a pipe's material: the stick length and
-    price still come from the catalog if that material appears in it. A material the
-    catalog does not list but the drawing vocabulary knows (``app.pipeline.materials``,
-    e.g. "Cast Iron No-Hub (CISPI 301)") gets its standard stick length (10 ft), unpriced.
+    price still come from the catalog if that material appears in it.
     """
     wanted = material.strip().casefold()
     if not wanted:
@@ -144,10 +143,13 @@ def find_rule_by_material(
             return rule
         if fallback is None:
             fallback = rule
-    return fallback or _known_material(material, system)
+    return fallback
 
 
-def _known_material(material: str, system: str | None) -> MaterialRule | None:
+def known_material_rule(material: str, system: str | None = None) -> MaterialRule | None:
+    """An unpriced rule for a material the drawing vocabulary knows (``app.pipeline.materials``)
+    but the project's rules do not list, with its standard stick length: "Cast Iron No-Hub
+    (CISPI 301)" -> 10 ft. ``None`` for an unknown material."""
     from app.pipeline import materials  # pure module; late import keeps the catalog import-light
 
     code = materials.material_code(material)
