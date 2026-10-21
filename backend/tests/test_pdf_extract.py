@@ -1,0 +1,838 @@
+"""Tests for app.pipeline.pdf_extract (vector/raster PDF -> PageData + renders)."""
+from __future__ import annotations
+
+import json
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+import pymupdf
+import pytest
+
+from app.pipeline import pdf_extract as pe
+from app.pipeline.types import PageData, page_from_json, to_json
+
+try:
+    from pdf_extract_helpers import (
+        cubic,
+        darkest_in_bbox,
+        darkest_near,
+        draw_scene,
+        gray_render,
+        image_page_doc,
+        random_lines_content,
+        raw_page_doc,
+        reopen,
+        save,
+        segments_polyline_distance,
+    )
+except ImportError:  # tests/ became a package
+    from tests.pdf_extract_helpers import (  # type: ignore[no-redef]
+        cubic,
+        darkest_in_bbox,
+        darkest_near,
+        draw_scene,
+        gray_render,
+        image_page_doc,
+        random_lines_content,
+        raw_page_doc,
+        reopen,
+        save,
+        segments_polyline_distance,
+    )
+
+BACKEND = Path(__file__).resolve().parents[1]
+SCAN_SET = BACKEND.parent / "samples" / "scan_set.pdf"
+GENERATED = BACKEND / "tests" / "fixtures" / "generated"
+STYLE_KEY_RE = r"^w\d+\.\d{2}\|(#[0-9a-f]{6}|none)\|[0-9. ]*\|[^|]*$"
+
+
+def seg_array(page: PageData, ids=None) -> np.ndarray:
+    segs = page.segments if ids is None else [page.segments[i] for i in ids]
+    return np.array([[s.x1, s.y1, s.x2, s.y2] for s in segs], dtype=float).reshape(-1, 4)
+
+
+def check_invariants(page: PageData) -> None:
+    """Structural invariants every PageData must satisfy."""
+    for i, s in enumerate(page.segments):
+        assert s.id == i
+        assert 0 <= s.path_id < len(page.paths)
+        assert s.style in page.styles
+        assert (s.x1, s.y1) != (s.x2, s.y2)
+    covered = []
+    for i, p in enumerate(page.paths):
+        assert p.id == i
+        assert p.seg_ids, "paths without segments must be dropped"
+        assert p.seg_ids == list(range(p.seg_ids[0], p.seg_ids[-1] + 1))
+        covered.extend(p.seg_ids)
+        x0, y0, x1, y1 = p.bbox
+        assert x0 <= x1 and y0 <= y1
+        arr = seg_array(page, p.seg_ids)
+        assert np.isclose(arr[:, [0, 2]].min(), x0) and np.isclose(arr[:, [0, 2]].max(), x1)
+        assert np.isclose(arr[:, [1, 3]].min(), y0) and np.isclose(arr[:, [1, 3]].max(), y1)
+        for sid in p.seg_ids:
+            assert page.segments[sid].path_id == i
+        if p.style:
+            assert p.style in page.styles and not p.style.startswith("fill|")
+        else:
+            assert p.fill is not None or page.segments[p.seg_ids[0]].style.startswith("fill|none")
+    assert covered == list(range(len(page.segments)))
+    for key, st in page.styles.items():
+        assert st.key == key
+        if key.startswith("fill|"):
+            assert key == f"fill|{st.color}|{st.layer}"
+        else:
+            assert key == f"w{st.width:.2f}|{st.color}|{st.dashes}|{st.layer}"
+    used = {s.style for s in page.segments}
+    assert used == set(page.styles)
+    for t in page.texts:
+        assert t.text == t.text.strip() and t.text
+        assert t.bbox[0] <= t.bbox[2] and t.bbox[1] <= t.bbox[3]
+        assert -180 < t.angle <= 180
+    assert [t.id for t in page.texts] == list(range(len(page.texts)))
+
+
+# ------------------------------------------------------------------ style helpers
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("[ 6 3 ] 0", "6 3"),
+        ("[] 0", ""),
+        (None, ""),
+        ("", ""),
+        ("[ 3.9999998 1.9999999 ] .99999997", "4 2"),
+        ("[ 0.5 0.25 ] 0", "0.5 0.25"),
+        ("[ 1.234 5 ] 2", "1.23 5"),
+        ("[ 12 3 1.5 3 ] 4.5", "12 3 1.5 3"),
+        ("[ 0 3 ] 0", "0 3"),  # dotted line with round caps is a real pattern
+        ("[ 0 0 ] 0", ""),  # invalid -> solid
+        ("[ -1 2 ] 0", ""),  # invalid -> solid
+        ("[ 1e1 5 ] 0", "10 5"),
+        ([6, 3], "6 3"),
+        ("garbage", ""),
+    ],
+)
+def test_normalize_dashes(raw, expected):
+    assert pe.normalize_dashes(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "color, expected",
+    [
+        ((0, 0, 0), "#000000"),
+        ((1, 0, 0), "#ff0000"),
+        ((0.49996, 0.50004, 0.49993), "#808080"),  # ICC noise on gray
+        ((0.5,), "#808080"),
+        (0.0, "#000000"),
+        ((0, 0, 0, 1), "#000000"),  # CMYK
+        ((0, 1, 1, 0), "#ff0000"),
+        ((1.2, -0.1, 0.5), "#ff0080"),  # clamped
+        (None, None),
+        ((0.1, 0.2), None),
+        (("x", 1, 2), None),
+    ],
+)
+def test_color_to_hex(color, expected):
+    assert pe.color_to_hex(color) == expected
+
+
+@pytest.mark.parametrize(
+    "width, expected",
+    [(1.4, "w1.40"), (1.3999999, "w1.40"), (0.33, "w0.35"), (0.32, "w0.30"), (0, "w0.00"), (None, "w0.00"),
+     (float("nan"), "w0.00"), (2.0, "w2.00"), (0.024, "w0.00"), (0.026, "w0.05")],
+)
+def test_stroke_style_key_width_rounding(width, expected):
+    assert pe.stroke_style_key(width, "#000000", "6 3", "P-SANR-PIPE") == f"{expected}|#000000|6 3|P-SANR-PIPE"
+
+
+def test_style_key_helpers_none_color_and_fill():
+    assert pe.stroke_style_key(0.5, None, "", "") == "w0.50|none||"
+    assert pe.fill_style_key("#0000ff", "A-WALL") == "fill|#0000ff|A-WALL"
+    assert pe.fill_style_key(None, "") == "fill|none|"
+
+
+# ------------------------------------------------------------------ basic geometry
+
+
+def _scene_page(rotation: int = 0, cropbox: pymupdf.Rect | None = None) -> pymupdf.Page:
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    draw_scene(page)
+    if cropbox is not None:
+        page.set_cropbox(cropbox)
+    page.set_rotation(rotation)
+    return reopen(doc)[0]
+
+
+def test_lines_rect_curve_circle_geometry():
+    page = _scene_page()
+    data = pe.extract_page(page, 0)
+    check_invariants(data)
+    assert (data.width, data.height, data.rotation) == (600, 400, 0)
+    assert data.image == data.thumb == "" and data.image_dpi == 0
+
+    by_bbox = {p.bbox: p for p in data.paths}
+    line = by_bbox[(40.0, 40.0, 240.0, 40.0)]
+    assert len(line.seg_ids) == 1 and not line.closed and line.n_curves == 0
+    s = data.segments[line.seg_ids[0]]
+    assert (s.x1, s.y1, s.x2, s.y2) == (40, 40, 240, 40) and not s.curve
+    assert s.style == "w1.50|#000000||"
+
+    rect = by_bbox[(300.0, 40.0, 420.0, 100.0)]
+    assert len(rect.seg_ids) == 4 and rect.closed
+    rect_segs = seg_array(data, rect.seg_ids)
+    corners = {tuple(r) for r in rect_segs[:, :2]}
+    assert corners == {(300, 40), (420, 40), (420, 100), (300, 100)}
+
+    curve = next(p for p in data.paths if p.n_curves == 1)
+    segs = seg_array(data, curve.seg_ids)
+    assert all(data.segments[i].curve for i in curve.seg_ids)
+    assert len(segs) >= 4
+    assert np.allclose(segs[1:, :2], segs[:-1, 2:]), "flattened pieces must chain"
+    assert tuple(segs[0, :2]) == (80, 340) and tuple(segs[-1, 2:]) == (260, 330)
+    dense = cubic((80, 340), (140, 280), (200, 390), (260, 330), np.linspace(0, 1, 2001))
+    assert segments_polyline_distance(dense, segs).max() <= pe.BEZIER_TOLERANCE_PT + 2e-3
+
+    circle = next(p for p in data.paths if p.n_curves == 4)
+    assert circle.closed
+    csegs = seg_array(data, circle.seg_ids)
+    radii = np.hypot(csegs[:, 0] - 500, csegs[:, 1] - 300)
+    assert np.allclose(radii, 30, atol=0.02)
+    mids = (csegs[:, :2] + csegs[:, 2:]) / 2
+    sagitta = 30 - np.hypot(mids[:, 0] - 500, mids[:, 1] - 300)
+    assert sagitta.max() <= pe.BEZIER_TOLERANCE_PT + 0.02
+    assert circle.bbox == pytest.approx((470, 270, 530, 330), abs=0.05)
+
+    # 4 lines + rect + bezier + circle; tiny page -> not enough linework for detection
+    assert len(data.paths) == 7
+    assert not data.has_vector and not data.is_raster
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("cropped", [False, True], ids=["full", "cropbox"])
+def test_display_space_matches_render(rotation, cropped):
+    """Every segment midpoint and text box must land on ink in the rendered sheet."""
+    cropbox = pymupdf.Rect(20, 25, 590, 390) if cropped else None
+    page = _scene_page(rotation, cropbox)
+    data = pe.extract_page(page, 0)
+    check_invariants(data)
+    dpi = 144
+    img = gray_render(page, dpi)
+    assert img.shape == (round(data.height * 2), round(data.width * 2))
+    if rotation in (90, 270):
+        assert data.width < data.height
+    assert data.rotation == rotation
+
+    assert len(data.segments) > 20
+    for s in data.segments:
+        mx, my = (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2
+        assert 0 <= mx <= data.width and 0 <= my <= data.height
+        assert darkest_near(img, mx, my, dpi) < 110, f"no ink at midpoint of {s}"
+        # and endpoints too (they are corners / joints of drawn strokes)
+        assert darkest_near(img, s.x1, s.y1, dpi, radius_px=2) < 110
+
+    texts = {t.text: t for t in data.texts}
+    assert set(texts) == {'HWHW 2"V', "UPWARD"}
+    for t in data.texts:
+        assert darkest_in_bbox(img, t.bbox, dpi, shrink=0.5) < 100, f"no ink inside {t}"
+        assert t.size == 14 and t.font
+    expected_normal = {0: 0.0, 90: -90.0, 180: 180.0, 270: 90.0}[rotation]
+    expected_up = {0: 90.0, 90: 0.0, 180: -90.0, 270: 180.0}[rotation]
+    assert texts['HWHW 2"V'].angle == expected_normal
+    assert texts["UPWARD"].angle == expected_up
+    # reading direction = long side of the bbox
+    for t, ang in ((texts['HWHW 2"V'], expected_normal), (texts["UPWARD"], expected_up)):
+        w, h = t.bbox[2] - t.bbox[0], t.bbox[3] - t.bbox[1]
+        assert (w > h) == (ang in (0.0, 180.0))
+
+
+def test_segments_outside_cropbox_are_dropped():
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    shape = page.new_shape()
+    shape.draw_line((10, 10), (100, 10))  # outside the crop below
+    shape.draw_line((200, 200), (300, 200))  # inside
+    shape.draw_line((150, 200), (250, 250))  # crosses the crop edge -> kept
+    shape.finish(color=(0, 0, 0), width=1, closePath=False)
+    shape.commit()
+    page.set_cropbox(pymupdf.Rect(160, 100, 500, 350))
+    data = pe.extract_page(reopen(doc)[0], 0)
+    check_invariants(data)
+    segs = seg_array(data)
+    assert len(segs) == 2
+    assert {tuple(r) for r in segs} == {(40, 100, 140, 100), (-10, 100, 90, 150)}
+
+
+# ------------------------------------------------------------- dedupe & filtering
+
+
+def test_closepath_line_and_duplicates_are_deduped():
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    shape = page.new_shape()
+    shape.draw_line((10, 20), (110, 20))
+    shape.finish(color=(0, 0, 0), width=1)  # closePath=True default -> A->B + B->A
+    shape.commit()
+    data = pe.extract_page(reopen(doc)[0], 0)
+    check_invariants(data)
+    assert len(data.segments) == 1 and len(data.paths) == 1
+
+    content = "\n".join(
+        [
+            "0 0 0 RG 1 w",
+            # one path: same line 3x (forward, forward, reversed) + a distinct one + zero-length
+            "10 10 m 100 10 l 10 10 m 100 10 l 100 10 m 10 10 l 100 10 m 100 50 l 30 30 m 30 30 l S",
+            # a second path repeating the same line: kept (dedupe is per path)
+            "10 10 m 100 10 l S",
+            # a path consisting only of a zero-length segment: dropped entirely
+            "50 50 m 50 50 l S",
+            # sub-1/1000 pt jitter counts as the same line
+            "200 200 m 300 200 l 300.0002 200.0001 m 200.0001 200 l S",
+        ]
+    )
+    data = pe.extract_page(raw_page_doc(content)[0], 0)
+    check_invariants(data)
+    assert [len(p.seg_ids) for p in data.paths] == [2, 1, 1]
+    first = seg_array(data, data.paths[0].seg_ids)
+    # PDF y-up: y_display = 400 - y
+    assert first.tolist() == [[10, 390, 100, 390], [100, 390, 100, 350]]
+
+
+def test_invisible_and_degenerate_paths_are_ignored():
+    content = "\n".join(
+        [
+            "q /GS0 gs 0 0 0 RG 1 w 10 10 m 100 10 l S Q",  # stroke opacity 0
+            "q 0 0 0 RG 1 w 10 30 m 100 30 l n Q",  # no paint ('n')
+            "q 0 0 0 RG 1 w 10 50 m 100 50 l S Q",  # visible
+            "q 0 0 0 RG 1 w 1e9 1e9 m 2e9 2e9 l S Q",  # far off page
+        ]
+    )
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    xref = doc.get_new_xref()
+    doc.update_object(xref, "<<>>")
+    doc.update_stream(xref, content.encode())
+    doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
+    doc.xref_set_key(page.xref, "Resources", "<</ExtGState <</GS0 <</CA 0>>>>>>")
+    data = pe.extract_page(reopen(doc)[0], 0)
+    check_invariants(data)
+    assert seg_array(data).tolist() == [[10, 350, 100, 350]]
+
+
+# ------------------------------------------------------------- styles and layers
+
+
+def test_style_keys_layers_and_dashes():
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    san = doc.add_ocg("P-SANR-PIPE")
+    vent = doc.add_ocg("P-VENT|PIPE")  # '|' must not break the key format
+    hidden = doc.add_ocg("A-HIDDEN", on=False)
+    shape = page.new_shape()
+    specs = [
+        ((10, 20), (200, 20), dict(color=(0, 0, 0), width=1.4, oc=san)),
+        ((10, 40), (200, 40), dict(color=(0, 0.5, 0), width=0.7, dashes="[6 3] 0", oc=vent)),
+        ((10, 60), (200, 60), dict(color=(1, 0, 0), width=0.33, dashes="[12 3 2 3] 5")),
+        ((10, 80), (200, 80), dict(color=(0, 0, 0), width=1.4, oc=hidden)),
+    ]
+    for p, q, kw in specs:
+        shape.draw_line(p, q)
+        shape.finish(closePath=False, **kw)
+    shape.commit()
+    data = pe.extract_page(reopen(doc)[0], 0)
+    check_invariants(data)
+    keys = [s.style for s in data.segments]
+    assert keys == [
+        "w1.40|#000000||P-SANR-PIPE",
+        "w0.70|#008000|6 3|P-VENT/PIPE",
+        "w0.35|#ff0000|12 3 2 3|",
+    ], "hidden layer content must not be extracted (it is not rendered either)"
+    assert all(__import__("re").match(STYLE_KEY_RE, k) for k in keys)
+    assert data.layers == ["P-SANR-PIPE", "P-VENT/PIPE"]
+    st = data.styles["w0.70|#008000|6 3|P-VENT/PIPE"]
+    assert (st.width, st.color, st.dashes, st.layer) == (0.7, "#008000", "6 3", "P-VENT/PIPE")
+    assert [p.style for p in data.paths] == keys
+
+
+def test_fill_only_and_fill_stroke_paths():
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    layer = doc.add_ocg("P-FIXT")
+    shape = page.new_shape()
+    shape.draw_rect(pymupdf.Rect(150, 50, 200, 80))
+    shape.finish(color=None, fill=(0, 0, 1), oc=layer)  # fill only
+    shape.draw_rect(pymupdf.Rect(50, 50, 100, 80))
+    shape.finish(color=(1, 0, 0), fill=(0, 1, 0), width=0.5)  # fill + stroke
+    shape.draw_polyline([(300, 300), (350, 300), (325, 340)])
+    shape.finish(color=None, fill=(0.2, 0.2, 0.2))  # filled triangle (arrow head)
+    shape.commit()
+    data = pe.extract_page(reopen(doc)[0], 0)
+    check_invariants(data)
+    fill_only, fill_stroke, tri = data.paths
+    assert fill_only.style == "" and fill_only.fill == "#0000ff" and fill_only.closed
+    assert {data.segments[i].style for i in fill_only.seg_ids} == {"fill|#0000ff|P-FIXT"}
+    assert data.styles["fill|#0000ff|P-FIXT"].color == "#0000ff"
+    assert len(fill_only.seg_ids) == 4, "fill-only outlines are still emitted"
+    assert fill_stroke.style == "w0.50|#ff0000||" and fill_stroke.fill == "#00ff00"
+    assert tri.style == "" and tri.fill == "#333333" and tri.closed and len(tri.seg_ids) == 3
+    assert data.layers == ["P-FIXT"]
+
+
+def test_seqno_and_drawing_order_preserved():
+    content = "0 0 0 RG 1 w " + " ".join(
+        f"{10 + i * 5} 10 m {10 + i * 5} 100 l {10 + i * 5} 100 {12 + i * 5} 110 {14 + i * 5} 90 {16 + i * 5} 100 c S"
+        for i in range(20)
+    )
+    data = pe.extract_page(raw_page_doc(content)[0], 0)
+    check_invariants(data)
+    seqnos = [p.seqno for p in data.paths]
+    assert seqnos == sorted(seqnos)
+    for p in data.paths:
+        segs = seg_array(data, p.seg_ids)
+        # line first, then the curve pieces, chained
+        assert not data.segments[p.seg_ids[0]].curve
+        assert all(data.segments[i].curve for i in p.seg_ids[1:])
+        assert np.allclose(segs[1:, :2], segs[:-1, 2:])
+
+
+def test_build_geometry_accepts_both_drawing_formats_and_quads():
+    """``get_cdrawings`` tuples and ``get_drawings`` objects give the same result."""
+    tuple_drawings = [
+        {"items": [("qu", ((10, 10), (60, 20), (5, 40), (55, 50)))], "type": "s", "color": (0, 0, 0),
+         "width": 1.0, "dashes": "[] 0", "layer": "", "seqno": 0, "closePath": False},
+        {"items": [("re", (100, 100, 150, 120), 1)], "type": "f", "fill": (1, 0, 0), "layer": "L1", "seqno": 1},
+        {"items": [("l", (0, 0), (10, 0)), ("c", (10, 0), (12, 5), (18, 5), (20, 0))], "type": "s",
+         "color": (0, 0, 1), "width": 0.25, "dashes": "[ 2 1 ] 0", "layer": "L2", "seqno": 2, "closePath": True},
+    ]
+    object_drawings = [
+        {**tuple_drawings[0], "items": [("qu", pymupdf.Quad((10, 10), (60, 20), (5, 40), (55, 50)))]},
+        {**tuple_drawings[1], "items": [("re", pymupdf.Rect(100, 100, 150, 120), 1)]},
+        {**tuple_drawings[2], "items": [("l", pymupdf.Point(0, 0), pymupdf.Point(10, 0)),
+                                        ("c", pymupdf.Point(10, 0), pymupdf.Point(12, 5), pymupdf.Point(18, 5),
+                                         pymupdf.Point(20, 0))]},
+    ]
+    identity = (1, 0, 0, 1, 0, 0)
+    g1 = pe._build_geometry(tuple_drawings, identity, 600, 400)
+    g2 = pe._build_geometry(object_drawings, identity, 600, 400)
+    assert g1 == g2
+    quad = seg_array(PageData(0, 600, 400, 0, False, False, "", 0, "", g1.styles, g1.paths, g1.segments),
+                     g1.paths[0].seg_ids)
+    # ul -> ur -> lr -> ll -> ul
+    assert quad.tolist() == [[10, 10, 60, 20], [60, 20, 55, 50], [55, 50, 5, 40], [5, 40, 10, 10]]
+    assert g1.paths[0].closed and g1.paths[1].closed and g1.paths[2].closed
+    assert g1.paths[2].n_curves == 1
+    assert g1.layers == ["L1", "L2"]
+    assert set(g1.styles) == {"w1.00|#000000||", "fill|#ff0000|L1", "w0.25|#0000ff|2 1|L2"}
+
+
+def test_build_geometry_skips_malformed_drawings():
+    good = {"items": [("l", (0, 0), (10, 0))], "type": "s", "color": (0, 0, 0), "width": 1, "seqno": 0}
+    drawings = [
+        good,
+        {"items": [("l", (0, 0), (10, 0)), ("l", None, (5, 5))], "type": "s", "color": (0, 0, 0), "seqno": 1},
+        {"items": [("c", (0, 0), (1, 1))], "type": "s", "seqno": 2},  # too few points
+        {"items": None, "type": "s"},
+        {"items": [("zz", 1, 2)], "type": "s"},  # unknown operator only
+        {"items": [("l", (float("nan"), 0), (10, 0)), ("l", (0, 50), (10, 50))], "type": "s", "color": [0, 0, 0],
+         "seqno": 3},
+        {**good, "items": [("l", (0, 20), (10, 20))], "seqno": 4},
+    ]
+    g = pe._build_geometry(drawings, (1, 0, 0, 1, 0, 0), 600, 400)
+    assert [p.seqno for p in g.paths] == [0, 3, 4]
+    assert [(s.x1, s.y1, s.x2, s.y2) for s in g.segments] == [(0, 0, 10, 0), (0, 50, 10, 50), (0, 20, 10, 20)]
+    assert [s.path_id for s in g.segments] == [0, 1, 2]
+
+
+def test_flatten_beziers_degenerate_inputs():
+    segs, cidx, piece = pe.flatten_beziers(np.zeros((0, 8)))
+    assert segs.shape == (0, 4) and len(cidx) == len(piece) == 0
+    # a "curve" whose control points coincide -> one (zero-length) piece, later dropped
+    segs, cidx, piece = pe.flatten_beziers(np.array([[5, 5, 5, 5, 5, 5, 5, 5]], dtype=float))
+    assert segs.shape == (1, 4)
+    # absurd control points are capped
+    segs, _, _ = pe.flatten_beziers(np.array([[0, 0, 1e7, 1e7, -1e7, 1e7, 0, 1]], dtype=float))
+    assert len(segs) == pe.BEZIER_MAX_PIECES
+    # straight "curve" stays one piece
+    segs, _, _ = pe.flatten_beziers(np.array([[0, 0, 10, 0, 20, 0, 30, 0]], dtype=float))
+    assert segs.tolist() == [[0, 0, 30, 0]]
+
+
+# ---------------------------------------------------------------------------- text
+
+
+def test_text_spans_split_on_padding_runs():
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    page.insert_text((50, 50), 'HELLO   WORLD', fontsize=10)
+    page.insert_text((50, 80), '2" V', fontsize=10)  # one space: one span
+    page.insert_text((50, 110), '(E)4"S  3/4"HW', fontsize=10)  # two spaces: one span
+    page.insert_text((50, 140), '1/2"CW      1/2"HWR     3/4"HW', fontsize=8)
+    page.insert_text((50, 170), "   PADDED   ", fontsize=10)
+    page.insert_text((50, 200), "    ", fontsize=10)  # blank span: skipped
+    page = reopen(doc)[0]
+    data = pe.extract_page(page, 0)
+    check_invariants(data)
+    assert [t.text for t in data.texts] == [
+        "HELLO", "WORLD", '2" V', '(E)4"S  3/4"HW', '1/2"CW', '1/2"HWR', '3/4"HW', "PADDED",
+    ]
+    words = {w[4]: w[:4] for w in page.get_text("words")}
+    for t in data.texts:
+        if t.text in words:  # split pieces get exact (character) bboxes
+            assert t.bbox == pytest.approx(words[t.text], abs=0.01)
+    hello, world = data.texts[0], data.texts[1]
+    assert hello.bbox[2] < world.bbox[0]
+    assert data.texts[7].bbox[0] > 50 + 2 * 2.5  # leading blanks are not part of the bbox
+    assert all(t.size == 10 for t in data.texts[:4]) and data.texts[4].size == 8
+
+
+def test_text_split_on_glyph_gap():
+    # The second string is positioned (TJ offset) far from the first inside one text object.
+    content = "BT /F1 10 Tf 1 0 0 1 100 300 Tm [(2\"V) -2500 (4\"S)] TJ ET " \
+              "BT /F1 10 Tf 1 0 0 1 100 200 Tm [(1/2) -150 (\"CW)] TJ ET"
+    data = pe.extract_page(raw_page_doc(content, font=True)[0], 0)
+    check_invariants(data)
+    texts = [t.text for t in data.texts]
+    assert texts[:2] == ['2"V', '4"S']
+    assert "".join(texts[2:]).replace(" ", "") == '1/2"CW'
+
+
+def test_split_span_chars_unit():
+    def chars(spec):
+        out, x = [], 0.0
+        for ch, adv in spec:
+            out.append({"c": ch, "bbox": (x, 0.0, x + adv, 10.0)})
+            x += adv
+        return out
+
+    cs = chars([("A", 5), ("B", 5), (" ", 2), ("C", 5)])
+    assert pe.split_span_chars(cs, 1, 0, 10) == [(0, 3)]
+    cs = chars([("A", 5), (" ", 2), (" ", 2), (" ", 2), ("C", 5), (" ", 2), ("D", 5)])
+    assert pe.split_span_chars(cs, 1, 0, 10) == [(0, 0), (4, 6)]
+    cs = chars([("A", 5), (" ", 16), ("C", 5)])  # one very wide (synthetic) space
+    assert pe.split_span_chars(cs, 1, 0, 10) == [(0, 0), (2, 2)]
+    cs = chars([(" ", 3), (" ", 3)])
+    assert pe.split_span_chars(cs, 1, 0, 10) == []
+    # vertical text (dir = (0, -1)): gaps measured along y, going up
+    vert = [{"c": "A", "bbox": (0, 90, 10, 100)}, {"c": "B", "bbox": (0, 80, 10, 90)},
+            {"c": "C", "bbox": (0, 40, 10, 50)}]
+    assert pe.split_span_chars(vert, 0, -1, 10) == [(0, 1), (2, 2)]
+    # overlapping glyphs (fake bold) never split
+    over = [{"c": "A", "bbox": (0, 0, 5, 10)}, {"c": "A", "bbox": (0.3, 0, 5.3, 10)}]
+    assert pe.split_span_chars(over, 1, 0, 10) == [(0, 1)]
+
+
+# ------------------------------------------------------------- page classification
+
+
+def test_has_vector_threshold_and_border():
+    border = "0 0 0 RG 2 w 10 10 1204 772 re S 20 20 1184 752 re S"
+    data = pe.extract_page(raw_page_doc(border, 1224, 792)[0], 0)
+    assert not data.has_vector and not data.is_raster and len(data.segments) == 8
+
+    few = border + "\n" + random_lines_content(100, 1224, 792)
+    data = pe.extract_page(raw_page_doc(few, 1224, 792)[0], 0)
+    assert not data.has_vector
+
+    many = border + "\n" + random_lines_content(pe.VECTOR_MIN_LINEWORK, 1224, 792)
+    data = pe.extract_page(raw_page_doc(many, 1224, 792)[0], 0)
+    assert data.has_vector and not data.is_raster
+    check_invariants(data)
+
+    # circles: each bezier counts once, not once per flattened chord
+    circles = "0 0 0 RG 1 w " + " ".join(
+        f"{x} 100 m {x} 111 {x + 9} 120 {x + 20} 120 c {x + 31} 120 {x + 40} 111 {x + 40} 100 c S"
+        for x in range(10, 1100, 50)
+    )
+    data = pe.extract_page(raw_page_doc(circles, 1224, 792)[0], 0)
+    assert len(data.segments) > pe.VECTOR_MIN_LINEWORK and not data.has_vector
+
+
+def test_raster_detection_image_only_page():
+    data = pe.extract_page(image_page_doc()[0], 0)
+    assert data.is_raster and not data.has_vector
+    assert data.segments == [] and data.paths == []
+
+    # two images tiling the page -> union coverage counts
+    halves = [pymupdf.Rect(0, 0, 612, 792), pymupdf.Rect(612, 0, 1224, 792)]
+    data = pe.extract_page(image_page_doc(rects=halves)[0], 0)
+    assert data.is_raster
+
+    # image on half the page only -> not a scan
+    data = pe.extract_page(image_page_doc(rects=[pymupdf.Rect(0, 0, 612, 792)])[0], 0)
+    assert not data.is_raster
+
+    # scanned background with real CAD linework on top -> vector, not raster
+    lines = random_lines_content(400, 1224, 792)
+    data = pe.extract_page(image_page_doc(extra_content=lines)[0], 0)
+    assert data.has_vector and not data.is_raster
+
+
+def test_rotated_raster_page():
+    doc = image_page_doc(width=792, height=1224)
+    doc[0].set_rotation(90)
+    data = pe.extract_page(reopen(doc)[0], 0)
+    assert (data.width, data.height) == (1224, 792)
+    assert data.is_raster and not data.has_vector
+
+
+# ------------------------------------------------------------ extract_document
+
+
+def _three_page_pdf(path: Path) -> Path:
+    doc = pymupdf.open()
+    p0 = doc.new_page(width=1224, height=792)
+    draw_scene(p0)
+    content = random_lines_content(300, 1224, 792, seed=3)
+    doc.update_stream(p0.get_contents()[0], doc.xref_stream(p0.get_contents()[0]) + b"\n" + content.encode())
+    p1 = doc.new_page(width=600, height=400)
+    draw_scene(p1)
+    p1.set_rotation(90)
+    p2 = doc.new_page(width=612, height=792)
+    p2.insert_text((72, 72), "GENERAL NOTES", fontsize=12)
+    return save(doc, path)
+
+
+def test_extract_document_outputs_and_cache(tmp_path):
+    pdf = _three_page_pdf(tmp_path / "set.pdf")
+    out = tmp_path / "doc"
+    calls: list[tuple[float, str]] = []
+    pages = pe.extract_document(str(pdf), str(out), render_dpi=100, thumb_width=200,
+                                progress=lambda f, m: calls.append((f, m)))
+    assert len(pages) == 3
+    assert [p.index for p in pages] == [0, 1, 2]
+    assert pages[0].has_vector and not pages[1].has_vector and not pages[2].has_vector
+    assert pages[1].rotation == 90 and (pages[1].width, pages[1].height) == (400, 600)
+    for i, page in enumerate(pages):
+        check_invariants(page)
+        assert page.image == f"pages/page_{i:03d}.png" and page.thumb == f"pages/thumb_{i:03d}.png"
+        assert page.image_dpi == 100
+        img = pymupdf.Pixmap(str(out / page.image))
+        assert abs(img.w - page.width * 100 / 72) <= 1 and abs(img.h - page.height * 100 / 72) <= 1
+        thumb = pymupdf.Pixmap(str(out / page.thumb))
+        assert thumb.w == 200 and abs(thumb.h - 200 * page.height / page.width) <= 1
+        cached = (out / "cache" / f"page_{i:03d}.json").read_text()
+        assert cached == to_json(page), "cache must be exactly types.to_json(PageData)"
+        assert pe.load_page(str(out), i) == page == page_from_json(cached)
+    # rendered PNG of the rotated page is in display space: segment midpoints are inked
+    gray = np.asarray(cv2_gray(out / pages[1].image))
+    for s in pages[1].segments:
+        assert darkest_near(gray, (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, 100) < 140
+    fractions = [f for f, _ in calls]
+    assert fractions[0] == 0.0 and fractions[-1] == 1.0 and fractions == sorted(fractions)
+    assert len(calls) == 4 and all(isinstance(m, str) and m for _, m in calls)
+    assert not list((out / "cache").glob("*.tmp"))
+
+
+def cv2_gray(path: Path) -> np.ndarray:
+    import cv2
+
+    return cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+
+
+def test_fast_json_matches_reference_encoder():
+    page = _scene_page(90)
+    data = pe.extract_page(page, 0)
+    assert pe._page_to_json(data) == to_json(data)
+    assert json.loads(pe._page_to_json(data))["segments"][0].keys() == {
+        "id", "x1", "y1", "x2", "y2", "style", "path_id", "curve"}
+
+
+def test_load_page_missing_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        pe.load_page(str(tmp_path), 0)
+
+
+def test_render_page(tmp_path):
+    pdf = _three_page_pdf(tmp_path / "set.pdf")
+    out = tmp_path / "x" / "p1.png"
+    dpi = pe.render_page(str(pdf), 1, str(out), 72)
+    assert dpi == 72
+    pix = pymupdf.Pixmap(str(out))
+    assert (pix.w, pix.h) == (400, 600)  # rotated page -> display space
+    with pytest.raises(IndexError):
+        pe.render_page(str(pdf), 3, str(out), 72)
+
+
+def test_huge_sheet_render_is_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(pe, "MAX_RENDER_PIXELS", 400_000)
+    doc = pymupdf.open()
+    page = doc.new_page(width=2592, height=1728)  # 36x24 in
+    draw_scene(page)
+    pdf = save(doc, tmp_path / "big.pdf")
+    (page_data,) = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=150)
+    assert page_data.image_dpi < 150
+    pix = pymupdf.Pixmap(str(tmp_path / "o" / page_data.image))
+    assert pix.w * pix.h <= 400_000
+    assert abs(pix.w - page_data.width * page_data.image_dpi / 72) <= 1
+
+
+# ------------------------------------------------------------------ robustness
+
+
+def test_open_errors(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        pe.extract_document(str(tmp_path / "missing.pdf"), str(tmp_path / "o"))
+
+    empty = tmp_path / "empty.pdf"
+    empty.write_bytes(b"")
+    junk = tmp_path / "junk.pdf"
+    junk.write_bytes(np.random.default_rng(0).integers(0, 256, 4000, dtype=np.uint8).tobytes())
+    html = tmp_path / "page.pdf"
+    html.write_bytes(b"<html><body>not a drawing</body></html>")
+    ok = pymupdf.open()
+    ok.new_page()
+    truncated = tmp_path / "trunc.pdf"
+    truncated.write_bytes(ok.tobytes()[:60])
+    locked = tmp_path / "locked.pdf"
+    d = pymupdf.open()
+    d.new_page().insert_text((50, 50), "secret")
+    d.save(str(locked), encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="user")
+    for bad in (empty, junk, html, truncated, locked):
+        with pytest.raises(ValueError) as exc:
+            pe.extract_document(str(bad), str(tmp_path / "o"))
+        assert bad.name in str(exc.value)
+    with pytest.raises(ValueError, match="password"):
+        pe.render_page(str(locked), 0, str(tmp_path / "x.png"), 72)
+
+
+def test_owner_password_only_pdf_is_readable(tmp_path):
+    path = tmp_path / "restricted.pdf"
+    d = pymupdf.open()
+    page = d.new_page(width=600, height=400)
+    draw_scene(page)
+    d.save(str(path), encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="", permissions=0)
+    (data,) = pe.extract_document(str(path), str(tmp_path / "o"))
+    assert len(data.segments) > 20 and data.texts
+
+
+def test_broken_page_degrades_without_failing_the_document(tmp_path, monkeypatch):
+    pdf = _three_page_pdf(tmp_path / "set.pdf")
+    real = pe.extract_page
+
+    def flaky(page, index):
+        if index == 1:
+            raise RuntimeError("simulated broken page")
+        return real(page, index)
+
+    monkeypatch.setattr(pe, "extract_page", flaky)
+    pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=50)
+    assert len(pages) == 3
+    broken = pages[1]
+    assert not broken.has_vector and not broken.is_raster and broken.segments == [] and broken.texts == []
+    assert (broken.width, broken.height, broken.rotation) == (400, 600, 90)
+    assert (tmp_path / "o" / broken.image).is_file() and (tmp_path / "o" / broken.thumb).is_file()
+    assert pages[0].has_vector
+
+
+def test_render_failure_writes_placeholder(tmp_path, monkeypatch):
+    pdf = _three_page_pdf(tmp_path / "set.pdf")
+
+    def boom(page, dpi):
+        raise RuntimeError("simulated render failure")
+
+    monkeypatch.setattr(pe, "_render_pixmap", boom)
+    pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=50, thumb_width=64)
+    for p in pages:
+        pix = pymupdf.Pixmap(str(tmp_path / "o" / p.image))
+        assert abs(pix.w - p.width * 50 / 72) <= 1
+        assert set(pix.samples) == {255}
+        assert pymupdf.Pixmap(str(tmp_path / "o" / p.thumb)).w == 64
+    assert pages[0].has_vector  # geometry is unaffected by the render failure
+
+
+def test_garbage_content_streams_do_not_crash(tmp_path):
+    doc = pymupdf.open()
+    garbage = [
+        b"q 1 0 0 RG BT /F9 12 Tf (x) Tj ]]] << /Foo 10 10 m 100 l S Q",
+        b"0 0 0 RG 1 w 10 10 m 100 100 l S BI /W 10 /H 10 /BPC 8 /CS /G ID \x00\x01 EI",
+        b"\x00\xff\xfe" * 300,
+        b"0 0 0 RG 1 w 10 10 m 100 100 l S q q q q 1e400 0 0 1 0 0 cm 5 5 m 50 50 l S",
+    ]
+    for content in garbage:
+        page = doc.new_page(width=300, height=300)
+        xref = doc.get_new_xref()
+        doc.update_object(xref, "<<>>")
+        doc.update_stream(xref, content)
+        doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
+    page = doc.new_page(width=300, height=300)
+    doc.xref_set_key(page.xref, "Contents", "999 0 R")  # dangling reference
+    page = doc.new_page(width=300, height=300)
+    doc.xref_set_key(page.xref, "MediaBox", "[0 0 0 0]")  # degenerate size
+    pdf = save(doc, tmp_path / "garbage.pdf")
+    pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=36)
+    assert len(pages) == 6
+    for p in pages:
+        check_invariants(p)
+        assert p.width > 0 and p.height > 0
+        assert (tmp_path / "o" / p.image).is_file()
+        assert all(math.isfinite(v) for s in p.segments for v in (s.x1, s.y1, s.x2, s.y2))
+
+
+def test_progress_exceptions_propagate(tmp_path):
+    pdf = _three_page_pdf(tmp_path / "set.pdf")
+
+    class Cancelled(Exception):
+        pass
+
+    def cancel(fraction, message):
+        if fraction > 0.5:
+            raise Cancelled
+
+    with pytest.raises(Cancelled):
+        pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=36, progress=cancel)
+
+
+# ------------------------------------------------------------------ performance
+
+
+def test_performance_100k_lines():
+    content = random_lines_content(100_000, 2592, 1728, seed=7)
+    page = raw_page_doc(content, 2592, 1728)[0]
+    t0 = time.perf_counter()
+    data = pe.extract_page(page, 0)
+    elapsed = time.perf_counter() - t0
+    assert len(data.segments) == 100_000 and len(data.paths) == 100_000
+    assert data.has_vector
+    assert elapsed < 6.0, f"100k-line page took {elapsed:.2f}s"
+    t0 = time.perf_counter()
+    encoded = pe._page_to_json(data)
+    assert time.perf_counter() - t0 < 3.0
+    assert len(encoded) < 300 * 100_000  # ~270 bytes per segment + its path
+
+
+# ---------------------------------------------------------------- real-world data
+
+
+@pytest.mark.skipif(not SCAN_SET.is_file(), reason="client sample set not available")
+def test_scan_set_raster_set(tmp_path):
+    doc = pymupdf.open(str(SCAN_SET))
+    try:
+        first = pe.extract_page(doc[0], 0)
+        assert first.is_raster and not first.has_vector
+        assert (first.width, first.height, first.rotation) == (1224, 792, 0)
+        for i in range(1, doc.page_count):
+            data = pe.extract_page(doc[i], i)
+            assert data.is_raster and not data.has_vector
+    finally:
+        doc.close()
+    out = tmp_path / "scan_set.png"  # rendered only into pytest's temp dir
+    assert pe.render_page(str(SCAN_SET), 0, str(out), 150) == 150
+    pix = pymupdf.Pixmap(str(out))
+    assert (pix.w, pix.h) == (2550, 1650)
+
+
+GENERATED_PDFS = sorted(GENERATED.glob("*.pdf")) if GENERATED.is_dir() else []
+
+
+@pytest.mark.skipif(not GENERATED_PDFS, reason="no generated fixtures yet")
+@pytest.mark.parametrize("pdf", GENERATED_PDFS, ids=[p.name for p in GENERATED_PDFS])
+def test_generated_fixtures_smoke(pdf, tmp_path):
+    pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=50, thumb_width=120)
+    assert pages
+    for p in pages:
+        check_invariants(p)
+        assert (tmp_path / "o" / p.image).is_file()
+    assert any(p.has_vector for p in pages)
