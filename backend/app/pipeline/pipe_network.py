@@ -519,6 +519,7 @@ class _Detector:
         t = self.table
         self.leader_rows = np.zeros(len(t), dtype=bool)
         self.landing_tips: dict[int, tuple[np.ndarray, bool]] = {}
+        self.label_pen: dict[int, int] = {}  # label idx -> style index it voted for
         if not self.labels or not len(t):
             return []
         a, b = t.xy[:, :2], t.xy[:, 2:]
@@ -534,6 +535,7 @@ class _Detector:
                 self.leader_rows[ml[3]] = True
                 self.landing_tips[lb.idx] = (ml[0], ml[2])
                 votes.append((int(t.style[ml[1]]), lb.lab.system, lb.systems))
+                self.label_pen[lb.idx] = int(t.style[ml[1]])
                 continue
             best = self._parallel_best(lb, a, b, cand)
             leader = self._tip_target_raw(lb, usable)
@@ -548,6 +550,7 @@ class _Detector:
                 chosen = best[0][1]
             if chosen is not None:
                 votes.append((int(t.style[chosen]), lb.lab.system, lb.systems))
+                self.label_pen[lb.idx] = int(t.style[chosen])
         return votes
 
     def _tip_target_raw(self, lb: _Label, usable: np.ndarray) -> Optional[tuple[int, bool]]:
@@ -659,6 +662,7 @@ class _Detector:
         pipe_style = np.array([v.is_pipe for v in self.verdicts], dtype=bool)
         out: list[_Attach] = []
         self.unmatched_labels = 0
+        self.unmatched_ids: list[int] = []
         for lb in self.labels:
             h = lb.size
             x0, y0, x1, y1 = lb.lab.bbox
@@ -695,6 +699,7 @@ class _Detector:
                     chosen = [(near, _project(lb.c, a[near], b[near]), "near")]
             if not chosen:
                 self.unmatched_labels += 1
+                self.unmatched_ids.append(lb.idx)
                 continue
             for k, (e, p, how) in enumerate(chosen):
                 system = self._label_system_for(lb, edge_sys[e], k)
@@ -1553,6 +1558,29 @@ class _Detector:
         if self.unmatched_labels:
             n = self.unmatched_labels
             self.warnings.append(f"{n} pipe label{'s' if n != 1 else ''} could not be matched to a pipe.")
+            self._unclassified_pen_hints()
+
+    def _unclassified_pen_hints(self) -> None:
+        """Unmatched labels sitting on a pen that is not classified as pipe (e.g. a dash-dot
+        HWR line labeled once, no legend): name the pen so the estimator can set it in Layers."""
+        by_pen: dict[int, Counter] = defaultdict(Counter)
+        for i in self.unmatched_ids:
+            si = getattr(self, "label_pen", {}).get(i)
+            if si is None or self.verdicts[si].is_pipe or self.verdicts[si].source == "override":
+                continue
+            by_pen[si][self.labels_in[i].system or ""] += 1
+        for si, systems in sorted(by_pen.items()):
+            st = self.page.styles.get(self.table.keys[si])
+            if st is None:
+                continue
+            n = sum(systems.values())
+            named = "/".join(s for s, _n in systems.most_common() if s)
+            kind = _linetype_name(st.dashes)
+            pen = f"{st.width:.2f} pt {kind}" + (f" {st.color}" if st.color not in ("#000000", "") else "") + (
+                f" on layer {st.layer}" if st.layer else "")
+            self.warnings.append(
+                f"{n} {named + ' ' if named else ''}label{'s' if n != 1 else ''} sit{'s' if n == 1 else ''} on a line "
+                f"style not recognized as pipe ({pen}) — if it is piping, set it in the Layers panel.")
 
 
 # ============================================================================ gap judge
@@ -1666,6 +1694,11 @@ class _GapJudge:
 
 
 # ============================================================================ helpers
+
+def _linetype_name(dashes: str) -> str:
+    n = len([x for x in (dashes or "").split() if x.strip()])
+    return "solid" if n == 0 else "dashed" if n <= 2 else "dash-dot" if n <= 4 else "dash-dot-dot"
+
 
 def _tag_key(text: str) -> str:
     """'(WC)', 'wc-1 ' -> 'WC', 'WC-1'; '' for anything that cannot be a fixture tag."""

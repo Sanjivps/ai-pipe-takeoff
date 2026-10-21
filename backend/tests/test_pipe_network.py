@@ -867,3 +867,22 @@ def test_dense_gray_background_grid_is_not_pipe(tmp_path):
         assert stat.classification is None, stat
         assert sum(_length(p.points) for p in g.pipes) == pytest.approx(sum(_length(p.points) for p in c.pipes), rel=0.005)
         assert _types(g) == _types(c)
+
+
+def test_label_on_an_unclassified_pen_names_the_pen_in_the_warning():
+    """No legend, one label on a dash-dot-dot HWR line: still not auto-classified (grid
+    lines look the same) but the warning tells the estimator which pen to set."""
+    hwr = style_key(0.5, "#000000", "8 3 0 3 0 3")
+    pb = PageBuilder()
+    pb.add_line((100, 300), (700, 300), hwr)
+    for k in range(8):  # tick marks of an inline valve symbol drawn with the same pen
+        pb.add_line((500 + 3 * k, 298.75), (500 + 3 * k, 301.25), hwr)
+    pb.add_line((100, 400), (700, 400), CW)
+    res = _run(pb, [label(pb, '1/2" HWR', (250, 294.4)), label(pb, '1"CW', (300, 394.4))])
+    assert [p.system for p in res.pipes] == ["CW"]
+    hint = [w for w in res.warnings if "Layers panel" in w]
+    assert hint == ["1 HWR label sits on a line style not recognized as pipe (0.50 pt dash-dot-dot) — if it is "
+                    "piping, set it in the Layers panel."], res.warnings
+    # once the estimator marks the pen, the hint is gone
+    res2 = _run(pb, [label(pb, '1/2" HWR', (250, 294.4))], settings=PipelineSettings(style_overrides={hwr: "HWR"}))
+    assert {p.system for p in res2.pipes} == {"HWR"} and not any("Layers panel" in w for w in res2.warnings)
