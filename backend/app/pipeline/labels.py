@@ -14,7 +14,11 @@ Two layers:
   object (``3/4"CW 1/2"HW``). Spans are therefore first chained into baseline-aligned
   *runs* (spatially indexed, O(n log n)); each run is split into words and scanned
   left-to-right with the grammar, longest window first. A gas load / tonnage written on
-  the line below a label (``(84.5 CFH)``) is attached to it.
+  the line below a label (``(84.5 CFH)``) is attached to it. Context rules keep precision
+  high: a run that reads as a note sentence (several unexplained words, a note verb such
+  as CONNECT / ROUTE / PROVIDE, or a full stop) yields nothing; a bare size must stand
+  alone in its run (``4"`` + ``CONC SLAB`` is not a label) and must not be a cell of a
+  table of sizes (fixture connection schedules on plan sheets).
 
 Grammar (applied to the normalized, upper-cased text)::
 
