@@ -33,7 +33,8 @@ class Settings(BaseSettings):
     #: Empty -> ``sqlite:///<DATA_DIR>/app.db``.
     DATABASE_URL: str = ""
     ANTHROPIC_API_KEY: str = ""
-    LLM_MODEL: str = "claude-opus-5-5"
+    #: Empty = per-task model routing (see docs/LLM.md); set only to force ONE model for every task.
+    LLM_MODEL: str = ""
     RENDER_DPI: int = 150
     MAX_UPLOAD_MB: int = 200
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
