@@ -155,11 +155,12 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
 - **Notes, specifications, risers**: `useSheetNotes(sheetId)` (keyed / general notes, markers,
   schedule flags for the viewer's Notes panel), `useMaterialRules(projectId)` /
   `useUpdateMaterialRule(projectId)` (Settings › Materials from specifications) in
-  `features/specs/api.ts`; `useRiserReport(projectId)` (vertical pipe per riser, shown in the
-  viewer's inspector) in `features/risers/api.ts`.
+  `features/specs/api.ts`; `useRiserReport(projectId)` (vertical pipe per riser, for the
+  viewer's riser fields and labels and the Settings riser card) in `features/risers/api.ts`.
 - **Count-by-example over the project** runs as a server job (`POST
-  /sheets/{id}/fixtures/find-similar/jobs`, then `GET /jobs/{id}/find-similar`); the viewer
-  follows it with a progress toast (`viewer/state/useJobProgress.ts`).
+  /sheets/{id}/fixtures/find-similar/jobs`, then `GET /jobs/{id}/find-similar`):
+  `runFindSimilar` in `api/findSimilarJob.ts` starts and polls it (one sheet stays
+  synchronous), and the viewer shows a progress toast.
 - **Manual takeoff comparison** (`features/compare/api.ts`): `useBenchmarks(projectId)`,
   `useBenchmark(projectId, id)`, `useComparison(projectId, id)` (recomputed by the server from
   the current takeoff; keys under `['project', projectId, 'benchmarks']`), `useReportHtml`,
