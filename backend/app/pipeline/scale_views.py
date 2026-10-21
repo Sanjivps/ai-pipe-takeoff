@@ -701,10 +701,13 @@ def _view_kind(title: Optional[str]) -> str:
         return "other"
     if re.search(r"\bRISERS?\b|\bISOMETRICS?\b|\bISO\b|\bDIAGRAMS?\b|\bSCHEMATICS?\b", t):
         return "riser"
+    if re.search(r"\bPLANS?\b", t):
+        # 'PLUMBING PLAN - SECTION A', 'FLOOR PLAN SECTION', 'PLAN AND ELEVATION': a plan of
+        # one area of the building (its pipe counts). Only a title that ends in DETAIL
+        # ('SHOWER PAN PLAN DETAIL') is a detail drawn in plan.
+        return "detail" if re.search(r"\bDETAILS?\W*$", t) else "plan"
     if re.search(r"\bDETAILS?\b|\bSECTIONS?\b|\bELEVATIONS?\b", t):
         return "detail"
-    if re.search(r"\bPLANS?\b", t):
-        return "plan"
     return "other"
 
 

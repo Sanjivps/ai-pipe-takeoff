@@ -834,3 +834,27 @@ def test_real_pdf_through_extractor_including_rotated_page(tmp_path):
         assert all(_iou(a.bbox, b.bbox) > 0.98 for a, b in zip(v0, v1))
     finally:
         doc.close()
+
+
+@pytest.mark.parametrize(
+    "title, kind",
+    [
+        ("PLUMBING PLAN - SECTION A", "plan"),
+        ("FLOOR PLAN SECTION", "plan"),
+        ("LEVEL 2 PLUMBING PLAN - SECTION B", "plan"),
+        ("ENLARGED PLAN AND ELEVATION", "plan"),
+        ("PARTIAL PLANS - SECTIONS 1-3", "plan"),
+        ("SECTION A-A", "detail"),
+        ("WALL SECTION", "detail"),
+        ("TYPICAL DETAILS", "detail"),
+        ("DETAIL 3", "detail"),
+        ("SHOWER PAN PLAN DETAIL", "detail"),
+        ("PLUMBING ELEVATION", "detail"),
+        ("WASTE AND VENT RISER DIAGRAM", "riser"),
+        ("ONE-LINE DIAGRAM", "other"),
+        ("KEYED NOTES", "other"),
+        (None, "other"),
+    ],
+)
+def test_view_kind_only_standalone_sections_and_details_are_details(title, kind):
+    assert sv._view_kind(title) == kind
