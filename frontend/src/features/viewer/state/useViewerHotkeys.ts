@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import { useSheets } from '@/api/hooks';
 import { isEditableTarget, useHotkeys } from '@/lib/useHotkeys';
 
+import { adjacentSheets } from '../lib/sheetNav';
 import { ZOOM_STEP } from '../lib/viewport';
 import { TOOLS } from '../tools';
 import type { ViewerServices } from './context';
@@ -23,10 +24,10 @@ export function useViewerHotkeys(services: ViewerServices, nav: HotkeyNav): void
   const { data: sheets } = useSheets(projectId);
   const modal = useViewer((s) => Boolean(s.calibration || s.exampleBox || s.helpOpen));
 
-  const goSheet = (offset: number) => {
+  const goSheet = (offset: -1 | 1) => {
     if (!sheets) return;
-    const i = sheets.findIndex((s) => s.id === sheetId);
-    const target = i >= 0 ? sheets[i + offset] : undefined;
+    const { prev, next } = adjacentSheets(sheets, sheetId);
+    const target = offset < 0 ? prev : next;
     if (target) navigate(nav.sheetHref(target.id));
   };
 

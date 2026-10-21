@@ -321,7 +321,8 @@ export function ItemsTable() {
     <section
       aria-label="Items"
       className="flex shrink-0 flex-col border-t border-line bg-surface"
-      style={{ height: open ? TABLE_HEIGHT : undefined }}
+      // Leaves the drawing most of the height on a laptop screen, more rows on a large one.
+      style={{ height: open ? `clamp(176px, 27vh, ${TABLE_HEIGHT + 56}px)` : undefined }}
     >
       <div className="flex h-10 shrink-0 items-center gap-4 border-b border-line px-3">
         <div role="tablist" aria-label="Item type" className="flex items-center gap-1">

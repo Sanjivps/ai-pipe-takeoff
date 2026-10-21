@@ -24,7 +24,9 @@ import {
   ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
   IconButton,
   Kbd,
@@ -38,6 +40,8 @@ import { formatInteger } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
 import { scaleNeedsAttention, scaleShortText } from '../lib/measure';
+import { adjacentSheets } from '../lib/sheetNav';
+import { groupSheets, SHEET_GROUPS } from '@/features/projects/sheetModel';
 import { ScaleCard } from '../inspector/ScaleCard';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useJobProgress } from '../state/useJobProgress';
@@ -55,9 +59,8 @@ const sheetLabel = (s: Pick<SheetOut, 'sheet_number' | 'page_index'>) =>
 function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
   const navigate = useNavigate();
   const { data: sheets = [] } = useSheets(sheet.project_id);
-  const index = sheets.findIndex((s) => s.id === sheet.id);
-  const prev = index > 0 ? sheets[index - 1] : undefined;
-  const next = index >= 0 && index < sheets.length - 1 ? sheets[index + 1] : undefined;
+  const { prev, next } = adjacentSheets(sheets, sheet.id);
+  const groups = groupSheets(sheets);
 
   return (
     <div className="flex min-w-0 items-center gap-1">
@@ -87,29 +90,38 @@ function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-[min(480px,70vh)] w-80 overflow-y-auto">
-          {sheets.map((s) => (
-            <DropdownMenuItem
-              key={s.id}
-              onSelect={() => navigate(nav.sheetHref(s.id))}
-              icon={
-                s.id === sheet.id ? (
-                  <Check className="text-accent" />
-                ) : s.reviewed ? (
-                  <CircleCheck className="text-success" />
-                ) : (
-                  <span className="size-4" />
-                )
-              }
-              shortcut={
-                s.counts.pipes > 0 ? (
-                  <span className="num text-xs">{formatInteger(s.counts.pipes)} pipes</span>
-                ) : undefined
-              }
-            >
-              <span className="num font-medium">{sheetLabel(s)}</span>
-              {s.title ? <span className="ml-2 text-ink-muted">{s.title}</span> : null}
-            </DropdownMenuItem>
-          ))}
+          {SHEET_GROUPS.map((group) => {
+            const list = groups[group.key];
+            if (list.length === 0) return null;
+            return (
+              <DropdownMenuGroup key={group.key}>
+                <DropdownMenuLabel>{group.title}</DropdownMenuLabel>
+                {list.map((s) => (
+                  <DropdownMenuItem
+                    key={s.id}
+                    onSelect={() => navigate(nav.sheetHref(s.id))}
+                    icon={
+                      s.id === sheet.id ? (
+                        <Check className="text-accent" />
+                      ) : s.reviewed ? (
+                        <CircleCheck className="text-success" />
+                      ) : (
+                        <span className="size-4" />
+                      )
+                    }
+                    shortcut={
+                      s.counts.pipes > 0 ? (
+                        <span className="num text-xs">{formatInteger(s.counts.pipes)} pipes</span>
+                      ) : undefined
+                    }
+                  >
+                    <span className="num font-medium">{sheetLabel(s)}</span>
+                    {s.title ? <span className="ml-2 text-ink-muted">{s.title}</span> : null}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            );
+          })}
           {sheets.length === 0 ? (
             <p className="px-2 py-1.5 text-sm text-ink-subtle">Loading sheets…</p>
           ) : null}
