@@ -1624,6 +1624,18 @@ class _Detector:
         raw.append(cur)
         if len(raw) == 1:
             return [(pts, None)]
+        # A run whose part inside the area hugs the area's edge is the callout outline itself
+        # (traced as a line on a scan) or a pipe drawn along it, not pipe crossing into it:
+        # it is not cut (one view for the whole run, as before).
+        hug = max(4.5, 1.0 * self.tol.text)  # 4.5 pt: how closely a callout outline is located
+        for piece in raw:
+            v = self._view_of(_poly_point(piece, 0.5 * _poly_len(piece)))
+            if v is None or not getattr(v, "reference", None):
+                continue
+            x0, y0, x1, y1 = v.bbox
+            probe = piece + [_poly_point(piece, f * _poly_len(piece)) for f in (0.25, 0.5, 0.75)]
+            if all(min(abs(p[0] - x0), abs(p[0] - x1), abs(p[1] - y0), abs(p[1] - y1)) <= hug for p in probe):
+                return [(pts, None)]
         # a sliver shorter than this (a run grazing a corner) stays with its neighbour
         tiny = max(1.0, 0.25 * self.tol.text)
         merged: list[tuple[list[tuple[float, float]], Optional[View]]] = []

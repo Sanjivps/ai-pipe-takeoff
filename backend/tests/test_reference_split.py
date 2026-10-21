@@ -76,6 +76,16 @@ def test_pipe_end_overshooting_the_callout_outline_stays_outside():
     assert [round(_length(p.points), 2) for p in short] == [20.0, 10.0]  # > 1 ft inside: split
 
 
+def test_run_along_the_callout_edge_is_not_cut():
+    """A line hugging the callout edge inside it (the outline itself traced on a scan) keeps
+    one view for the whole run instead of leaving its overhangs counted."""
+    pb = PageBuilder()
+    pb.add_line((397.0, 60), (397.0, 410), CW)
+    labels = [label(pb, '2"CW', (391.4, 250), angle=90)]
+    res = detect_pipes(pb.page(), labels, _views())
+    assert len(res.pipes) == 1 and res.pipes[0].view_id == 0
+
+
 def test_run_grazing_a_callout_corner_is_not_cut_into_slivers():
     pb = PageBuilder()
     pb.add_line((399.6, 50), (399.6, 700), CW)  # runs just inside the right edge... then past the box
