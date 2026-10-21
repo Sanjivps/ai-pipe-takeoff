@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app import db, jobs
 from app.auth import passwords, service
-from app.auth.middleware import SESSION_COOKIE, VIEWER_DETAIL, same_site_request
+from app.auth.middleware import MUST_CHANGE_DETAIL, SESSION_COOKIE, VIEWER_DETAIL, same_site_request
 from app.auth.models import AuthSession, User
 from app.auth.ratelimit import FailureWindow
 from app.config import reset_settings
@@ -69,12 +69,19 @@ def _login(c: TestClient, email: str, password: str, **kw):
     return c.post("/api/auth/login", json={"email": email, "password": password}, **kw)
 
 
-def _add_user(admin: TestClient, role: str, email: str, password: str | None = None) -> dict:
+def _add_user(admin: TestClient, role: str, email: str, password: str | None = None, *, chosen: bool = True) -> dict:
+    """Add an account. With ``password`` and ``chosen`` the account is as if its owner had
+    already replaced the admin's password with this one (so it is not held at the
+    choose-your-password step); a generated temporary password always has to be changed."""
     body = {"email": email, "name": email.split("@")[0].title(), "role": role}
     if password:
         body["password"] = password
     r = admin.post("/api/users", json=body)
     assert r.status_code == 201, r.text
+    if password and chosen:
+        with db.new_session() as s:
+            s.get(User, r.json()["user"]["id"]).must_change_password = False
+            s.commit()
     return r.json()
 
 
@@ -480,6 +487,50 @@ def test_admin_creates_users_with_temporary_passwords(client):
     r = client.post("/api/users", json={"email": "v@example.com", "name": "V", "role": "viewer",
                                         "password": "chosen password"})
     assert r.json()["temporary_password"] is None
+
+
+def test_temporary_password_must_be_replaced_before_anything_else(client):
+    """The server holds an account on a temporary password at the choose-your-password step,
+    whatever the web app shows: reads and changes are refused until a new password is set."""
+    _setup(client)
+    pid = client.post("/api/projects", json={"name": "Clinic"}).json()["id"]
+    temp = _add_user(client, "estimator", "tess@example.com")["temporary_password"]
+    picked = _add_user(client, "admin", "ada@example.com", "admin picked pw", chosen=False)
+    assert picked["user"]["must_change_password"] is True
+
+    tess = _signed_in(client.app, "tess@example.com", temp)
+    for method, path, body in [
+        ("GET", "/api/projects", None),
+        ("GET", f"/api/projects/{pid}", None),
+        ("GET", "/api/meta", None),
+        ("POST", "/api/projects", {"name": "x"}),
+        ("PUT", f"/api/projects/{pid}/settings", {}),
+    ]:
+        r = tess.request(method, path, json=body)
+        assert r.status_code == 403 and r.json() == {"detail": MUST_CHANGE_DETAIL}, (method, path)
+    # Only the sign-in endpoints answer.
+    assert tess.get("/api/health").status_code == 200
+    status = tess.get("/api/auth/status").json()
+    assert status["user"]["must_change_password"] is True
+    assert tess.get("/api/auth/me").json()["must_change_password"] is True
+    # Wrong current password: still held.
+    assert tess.post("/api/auth/password", json={"current_password": "not the temp", "new_password": "tess own pass"}).status_code == 422
+    assert tess.get("/api/projects").status_code == 403
+    assert tess.post("/api/auth/password", json={"current_password": temp, "new_password": "tess own pass"}).status_code == 204
+    assert tess.get("/api/projects").status_code == 200
+    assert tess.post("/api/projects", json={"name": "Mine"}).status_code == 201
+
+    # An admin on an admin-chosen password is held too (even from user management).
+    ada = _signed_in(client.app, "ada@example.com", "admin picked pw")
+    r = ada.get("/api/users")
+    assert r.status_code == 403 and r.json()["detail"] == MUST_CHANGE_DETAIL
+    assert ada.post("/api/auth/logout").status_code == 204
+
+    # An admin reset puts the account back at the step.
+    tess_id = next(u["id"] for u in client.get("/api/users").json() if u["email"] == "tess@example.com")
+    temp2 = client.patch(f"/api/users/{tess_id}", json={"reset_password": True}).json()["temporary_password"]
+    tess2 = _signed_in(client.app, "tess@example.com", temp2)
+    assert tess2.get("/api/projects").status_code == 403
 
 
 def test_admin_changes_role_name_and_resets_password(client):

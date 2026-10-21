@@ -12,7 +12,10 @@ without accounts). It also enforces, in this order:
    ``CORS_ORIGINS`` entry, or be loopback-to-loopback (the Vite dev proxy). Browsers always
    send ``Origin`` on cross-site POST/PUT/PATCH/DELETE; together with the ``SameSite=Lax``
    session cookie that stops cross-site request forgery without any token plumbing in the SPA;
-4. viewers are read-only: any non-GET/HEAD/OPTIONS request from a viewer gets 403, except
+4. an account still on a temporary password (new account, or reset by an admin) must choose
+   its own first: until then every API request but the sign-in endpoints (status, me, change
+   password, sign out, sign in) gets 403, reads included;
+5. viewers are read-only: any non-GET/HEAD/OPTIONS request from a viewer gets 403, except
    signing out and changing their own password.
 """
 from __future__ import annotations
@@ -40,8 +43,11 @@ PUBLIC_API_PATHS = frozenset({HEALTH_PATH, "/api/auth/status", "/api/auth/login"
 VIEWER_WRITABLE_PATHS = frozenset({"/api/auth/logout", "/api/auth/password", "/api/auth/login"})
 #: Sign-in endpoints get the same-site check even with no credentials (login CSRF).
 SIGN_IN_PATHS = frozenset({"/api/auth/login", "/api/auth/setup"})
+#: All an account on a temporary password may reach until it chooses its own.
+PASSWORD_CHANGE_PATHS = PUBLIC_API_PATHS | {"/api/auth/me", "/api/auth/password"}
 
 VIEWER_DETAIL = "View-only accounts can't make changes."
+MUST_CHANGE_DETAIL = "Choose your own password before continuing."
 SIGN_IN_DETAIL = "Sign in required"
 SETUP_DETAIL = "Create the first admin account to start."
 CROSS_SITE_DETAIL = "Request blocked: it didn't come from this site. Reload the page and try again."
@@ -179,6 +185,12 @@ class AuthMiddleware:
             return
         if is_api and unsafe and (resolved is not None or path in SIGN_IN_PATHS) and not same_site_request(headers):
             await deny(403, CROSS_SITE_DETAIL)
+            return
+        if (
+            resolved is not None and resolved.user.must_change_password and is_api
+            and path not in PASSWORD_CHANGE_PATHS and method != "OPTIONS"
+        ):
+            await deny(403, MUST_CHANGE_DETAIL)
             return
         if resolved is not None and resolved.user.role == "viewer" and unsafe and path not in VIEWER_WRITABLE_PATHS:
             await deny(403, VIEWER_DETAIL)
