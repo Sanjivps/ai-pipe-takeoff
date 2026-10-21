@@ -1060,7 +1060,7 @@ class _ViewDetector:
                 for r in _row_bands(big, 20.0 / cell, 6.0 / cell):
                     band = ((sl[1].start + r[0] - 1) * cell, (sl[0].start + r[1] - 1) * cell,
                             (sl[1].start + r[2] + 2) * cell, (sl[0].start + r[3] + 2) * cell)
-                    out.append((band, interior, n_loops))
+                    out.append((_snap_to_outline(band, xy, 3.0 * cell), interior, n_loops))
                 n_loops += 1
         return out
 
@@ -1770,6 +1770,39 @@ _TITLE_SYSTEMS = (
     ("gas", re.compile(r"\bGAS\b")),
     ("storm", re.compile(r"\bSTORM\b|\bROOF\s+DRAIN")),
 )
+
+
+def _snap_to_outline(band: BBox, xy: np.ndarray, reach: float) -> BBox:
+    """Move each edge of a callout band (found on a coarse grid) onto the outline's own
+    strokes: the length-weighted median position of the parallel strokes within
+    ``reach`` of the edge that overlap it, so the boundary is where it is drawn (pipe
+    crossing it is split there). An edge with no stroke nearby (the inner edge between
+    two bands of an L-shaped outline) stays put."""
+    if len(xy) == 0:
+        return band
+    d = xy[:, 2:] - xy[:, :2]
+    length = np.hypot(d[:, 0], d[:, 1])
+    vert = (np.abs(d[:, 0]) <= 0.5) & (length > 0)
+    horiz = (np.abs(d[:, 1]) <= 0.5) & (length > 0)
+    x = (xy[:, 0] + xy[:, 2]) / 2.0
+    y = (xy[:, 1] + xy[:, 3]) / 2.0
+    lo_x, hi_x = np.minimum(xy[:, 0], xy[:, 2]), np.maximum(xy[:, 0], xy[:, 2])
+    lo_y, hi_y = np.minimum(xy[:, 1], xy[:, 3]), np.maximum(xy[:, 1], xy[:, 3])
+    x0, y0, x1, y1 = band
+    on_y = (hi_y >= y0 + reach) & (lo_y <= y1 - reach)  # beside the band, not its corners
+    on_x = (hi_x >= x0 + reach) & (lo_x <= x1 - reach)
+
+    def median(sel: np.ndarray, pos: np.ndarray, edge: float) -> float:
+        sel = sel & (np.abs(pos - edge) <= reach)
+        if not sel.any():
+            return edge
+        order = np.argsort(pos[sel])
+        p, w = pos[sel][order], length[sel][order]
+        return float(p[np.searchsorted(np.cumsum(w), 0.5 * w.sum())])
+
+    out = (median(vert & on_y, x, x0), median(horiz & on_x, y, y0),
+           median(vert & on_y, x, x1), median(horiz & on_x, y, y1))
+    return out if out[2] - out[0] > 2 * reach and out[3] - out[1] > 2 * reach else band
 
 
 def _row_bands(mask: np.ndarray, min_rows: float, tol: float = 2.0) -> list[tuple[int, int, int, int]]:

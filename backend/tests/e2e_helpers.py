@@ -18,6 +18,10 @@ Everything is scored the way an estimator would see it:
 * **Fixtures**: one-to-one matching of detected fixtures to truth fixtures (same type,
   detected box centre on the truth symbol or its tag) in counted views -> precision /
   recall.
+* **Reference-only views** (``ViewOut.reference``: an enlarged-plan callout while its
+  enlarged sheet is in the takeoff, a repeated plan): their auto items are not counted
+  detections, exactly as the takeoff leaves them out (``app.schemas_views``), so they
+  neither cover truth pipe nor count as false positives.
 * **Takeoff**: the project takeoff endpoint vs. truth totals (new pipe LF, LF by system,
   fixture counts by type, fittings).
 """
@@ -33,6 +37,7 @@ from typing import Any, Optional
 
 from pipe_helpers import GENERATED, _in_view, _polylen, _PolyIndex, _sample, load_truth  # noqa: F401
 
+from app.schemas_views import fixture_repeats, reference_view_ids
 from app.systems import COMPONENT_TYPES, RISER_TYPE
 
 _NOT_FITTINGS = frozenset({*COMPONENT_TYPES, RISER_TYPE})
@@ -139,7 +144,27 @@ def _fixture_match(det: dict, tf: dict, margin: float) -> bool:
     return False
 
 
-def score_sheet(tp: dict, sheet: dict, detail: dict) -> dict[str, Any]:
+class _Reference:
+    """Which auto items of one sheet sit in reference-only views (the takeoff's rule)."""
+
+    def __init__(self, sheet: dict, included_numbers: Optional[list[str]]) -> None:
+        numbers = included_numbers if included_numbers is not None else [sheet.get("sheet_number") or ""]
+        self.all, self.fixtures = reference_view_ids(sheet.get("views", []), sheet.get("sheet_number"), numbers)
+
+    def skip(self, item: dict, fixture: bool = False) -> bool:
+        vid = item.get("view_id")
+        if item.get("source", "auto") == "manual" or vid is None:
+            return False
+        if vid in self.all:
+            return True
+        return fixture and vid in self.fixtures and fixture_repeats(self.fixtures[vid], item.get("tag"))
+
+
+def score_sheet(tp: dict, sheet: dict, detail: dict, included_numbers: Optional[list[str]] = None) -> dict[str, Any]:
+    """Score one sheet. ``included_numbers``: sheet numbers in the takeoff (decides whether
+    an enlarged-plan callout is reference-only); None = only this sheet, so callouts to
+    other sheets count as on a lone uploaded plan."""
+    ref = _Reference(sheet, included_numbers)
     m: dict[str, Any] = {
         "sheet": tp["sheet_number"],
         "number_ok": (sheet.get("sheet_number") or "") == tp["sheet_number"],
@@ -172,7 +197,12 @@ def score_sheet(tp: dict, sheet: dict, detail: dict) -> dict[str, Any]:
     # ---- pipe
     text = 7.0 * (tp["page_width"] / 2592.0 if tp["page_width"] < 2000 else 1.0)
     tol = max(1.0, 0.3 * text)
-    det_pipes = detail["pipes"]
+    det_pipes = [p for p in detail["pipes"] if not ref.skip(p)]
+    m["reference_items"] = {
+        "pipes": len(detail["pipes"]) - len(det_pipes),
+        "fittings": sum(1 for f in detail["fittings"] if ref.skip(f)),
+        "fixtures": sum(1 for f in detail["fixtures"] if ref.skip(f, fixture=True)),
+    }
     didx = _PolyIndex([p["points"] for p in det_pipes])
     tidx = _PolyIndex([p["points"] for p in tp["pipes"]])
     truth_pipes = [p for p in tp["pipes"] if p.get("counted")]
@@ -222,15 +252,15 @@ def score_sheet(tp: dict, sheet: dict, detail: dict) -> dict[str, Any]:
     # ---- fittings (counted views, new + existing)
     m["truth_fittings"] = dict(Counter(f["type"] for f in tp["fittings"] if f.get("counted")))
     # pipe fittings only: in-line components and riser marks are scored on their own (score_components)
-    fits = [f for f in detail["fittings"] if f["type"] not in _NOT_FITTINGS]
+    fits = [f for f in detail["fittings"] if f["type"] not in _NOT_FITTINGS and not ref.skip(f)]
     m["det_fittings"] = dict(Counter(f["type"] for f in fits if _view_at(counted, (f["x"], f["y"]))))
     m["truth_fittings_existing"] = sum(1 for f in tp["fittings"] if f.get("counted") and f.get("existing"))
     m["det_fittings_existing"] = sum(1 for f in fits if f.get("existing") and _view_at(counted, (f["x"], f["y"])))
 
     # ---- fixtures (counted views)
     truth_fx = [f for f in tp["fixtures"] if f.get("counted")]
-    det_fx = [f for f in detail["fixtures"]
-              if _view_at(counted, ((f["bbox"][0] + f["bbox"][2]) / 2, (f["bbox"][1] + f["bbox"][3]) / 2))]
+    det_fx = [f for f in detail["fixtures"] if not ref.skip(f, fixture=True)
+              and _view_at(counted, ((f["bbox"][0] + f["bbox"][2]) / 2, (f["bbox"][1] + f["bbox"][3]) / 2))]
     margin = 0.5 * text
     used: set[int] = set()
     matched = 0
@@ -265,11 +295,12 @@ class DocScore:
 def score_document(run: DocRun, truth: Optional[dict] = None) -> DocScore:
     truth = truth or load_truth(run.name)
     by_page = {s["page_index"]: s for s in run.sheets}
+    included = [s["sheet_number"] for s in run.sheets if s.get("included") and s.get("sheet_number")]
     out = DocScore(run.name)
     for tp in truth["pages"]:
         sheet = by_page.get(tp["index"])
         assert sheet is not None, f"{run.name}: no sheet for page {tp['index']}"
-        out.sheets.append(score_sheet(tp, sheet, run.details[sheet["id"]]))
+        out.sheets.append(score_sheet(tp, sheet, run.details[sheet["id"]], included))
     out.totals = combine(out.sheets)
     out.takeoff = score_takeoff(truth, run)
     return out

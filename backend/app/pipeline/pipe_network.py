@@ -1568,8 +1568,10 @@ class _Detector:
                 if _poly_len(pts) < self.tol.min_len and self._isolated(ln, r):
                     continue
                 mid = self._point_at(ln, 0.5 * (r.s0 + r.s1))
-                view = self._view_of(mid)
-                sys_c = {"label": 1.0, "line": 0.9, "style": 0.8, "main": 0.6, "branch": 0.55}.get(r.sys_src, 0.0)
+                pieces = self._split_at_reference(pts)
+                if len(pieces) == 1:
+                    pieces = [(pts, self._view_of(mid))]
+                sys_c ={"label": 1.0, "line": 0.9, "style": 0.8, "main": 0.6, "branch": 0.55}.get(r.sys_src, 0.0)
                 size_c = {"label": 1.0, "line": 0.9, "family": 0.6, "schedule": 0.7, "pair": 0.55, "typical": 0.45,
                           "main": 0.4}.get(r.size_src, 0.0)
                 notes = list(r.notes)
@@ -1581,19 +1583,56 @@ class _Detector:
                     notes.append("system unknown")
                 if r.size is None:
                     notes.append("size unknown")
-                out.append(DetectedPipe(
-                    points=[(round(x, 3), round(y, 3)) for x, y in pts],
-                    system=r.system or "UNKNOWN",
-                    size_in=r.size,
-                    size_label=size_label(r.size),
-                    existing=bool(r.existing),
-                    style=style_keys[ln.group] if 0 <= ln.group < len(style_keys) else None,
-                    view_id=view.id if view is not None else None,
-                    confidence=round(min(0.95, 0.25 + 0.45 * sys_c + 0.3 * size_c), 3),
-                    label_ids=list(r.label_ids),
-                    notes="; ".join(dict.fromkeys(notes)),
-                ))
+                for piece, view in pieces:
+                    out.append(DetectedPipe(
+                        points=[(round(x, 3), round(y, 3)) for x, y in piece],
+                        system=r.system or "UNKNOWN",
+                        size_in=r.size,
+                        size_label=size_label(r.size),
+                        existing=bool(r.existing),
+                        style=style_keys[ln.group] if 0 <= ln.group < len(style_keys) else None,
+                        view_id=view.id if view is not None else None,
+                        confidence=round(min(0.95, 0.25 + 0.45 * sys_c + 0.3 * size_c), 3),
+                        label_ids=list(r.label_ids),
+                        notes="; ".join(dict.fromkeys(notes)),
+                    ))
         return out
+
+    def _split_at_reference(self, pts: list[tuple[float, float]]
+                            ) -> list[tuple[list[tuple[float, float]], Optional[View]]]:
+        """A run drawn across the boundary of a reference-only view (an enlarged-plan
+        callout) is cut exactly on the boundary: the part outside counts on this plan, the
+        part inside is reference only. ``[(points, view)]`` in drawing order; one piece
+        when the run stays on one side (its view is then decided by the caller)."""
+        boxes = [tuple(v.bbox) for v in self.views if getattr(v, "reference", None)]
+        if not boxes or len(pts) < 2:
+            return [(pts, None)]
+        eps = 1e-6
+        raw: list[list[tuple[float, float]]] = []
+        cur = [pts[0]]
+        for a, b in zip(pts[:-1], pts[1:]):
+            ts = sorted({t for box in boxes for t in _rect_crossings(a, b, box) if eps < t < 1.0 - eps})
+            for t in ts:
+                p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+                cur.append(p)
+                raw.append(cur)
+                cur = [p]
+            cur.append(b)
+        raw.append(cur)
+        if len(raw) == 1:
+            return [(pts, None)]
+        # a sliver shorter than this (a run grazing a corner) stays with its neighbour
+        tiny = max(1.0, 0.25 * self.tol.text)
+        merged: list[tuple[list[tuple[float, float]], Optional[View]]] = []
+        for piece in raw:
+            view = self._view_of(_poly_point(piece, 0.5 * _poly_len(piece)))
+            if merged and (_poly_len(piece) < tiny or _same_view(merged[-1][1], view)):
+                merged[-1] = (merged[-1][0] + piece[1:], merged[-1][1])
+            elif merged and _poly_len(merged[-1][0]) < tiny:
+                merged[-1] = (merged[-1][0] + piece[1:], view)
+            else:
+                merged.append((list(piece), view))
+        return [(_simplify(p), v) for p, v in merged]
 
     def _isolated(self, ln: _Line, r: _Run) -> bool:
         if ln.closed:
@@ -2043,6 +2082,40 @@ def _simplify(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
 
 def _poly_len(pts: Sequence[tuple[float, float]]) -> float:
     return sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1))
+
+
+def _poly_point(pts: Sequence[tuple[float, float]], s: float) -> tuple[float, float]:
+    """The point ``s`` along a polyline (clamped to its ends)."""
+    for a, b in zip(pts[:-1], pts[1:]):
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if s <= L and L > 0:
+            f = s / L
+            return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+        s -= L
+    return (float(pts[-1][0]), float(pts[-1][1]))
+
+
+def _rect_crossings(a: Sequence[float], b: Sequence[float], box: Sequence[float]) -> list[float]:
+    """Parameters ``t`` in [0, 1] where segment a-b crosses an edge of the axis-aligned box
+    (a segment running along an edge does not cross it)."""
+    x0, y0, x1, y1 = box
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    out = []
+    if abs(dx) > 1e-9:
+        for x in (x0, x1):
+            t = (x - a[0]) / dx
+            if 0.0 <= t <= 1.0 and y0 <= a[1] + dy * t <= y1:
+                out.append(t)
+    if abs(dy) > 1e-9:
+        for y in (y0, y1):
+            t = (y - a[1]) / dy
+            if 0.0 <= t <= 1.0 and x0 <= a[0] + dx * t <= x1:
+                out.append(t)
+    return out
+
+
+def _same_view(a: Optional[View], b: Optional[View]) -> bool:
+    return (a.id if a is not None else None) == (b.id if b is not None else None)
 
 
 def _same_shape(a: dict, b: dict, tol: Tolerances) -> bool:

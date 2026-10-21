@@ -17,6 +17,10 @@ Columns (LF-weighted over the truth's counted plan views):
   FP       detected LF on no truth pipe / truth LF
   scale    counted views whose detected scale is within 1.5 % of the truth
   fittings detected / truth fitting count;  fixtures: precision / recall
+
+Items the API puts in a reference-only view (``ViewOut.reference``: an enlarged-plan callout
+while its enlarged sheet is in the takeoff, a repeated plan) are not counted detections - the
+takeoff leaves them out - so they neither cover truth pipe nor count as false positives.
 """
 from __future__ import annotations
 
@@ -188,6 +192,10 @@ METHODOLOGY = """## Methodology
 * **Fittings.** Detected vs. truth counts inside counted views (per type in the tests).
 * **Fixtures.** One-to-one matching (same type, detection centred on the truth symbol or its
   tag) inside counted plan views; tags repeated on riser diagrams are not counted.
+* **Reference-only views.** Detected pipe, fittings and fixtures in a view the API marks
+  reference-only (an enlarged-plan callout on a level plan while the enlarged sheet is in the
+  takeoff, a repeated plan) are left out of every column, exactly as the takeoff leaves them
+  out; pipe drawn across a callout boundary is split on it, so the part outside counts.
 * **Takeoff.** The project takeoff endpoint (new work; existing `(E)` reported separately)
   is compared with the truth totals by system.
 

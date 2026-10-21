@@ -11,8 +11,9 @@ Every stroke style (``Style.key``) of a page is classified with this precedence:
    roughly parallel stroke within ~2 text heights, a stroke that ends at the label's
    gap, or the stroke a leader arrow points at), combined with shape priors - pipes are
    long straight orthogonal/45 degree chains, not curves, tiny glyph strokes, small
-   closed symbols, light-gray background, dash-dot centre lines or paired parallel
-   double lines (walls, ductwork), and they live inside the drawing views.
+   closed symbols, light-gray background, dash-dot centre lines, paired parallel
+   double lines (walls, ductwork) or dimension strings (a feet-inch value such as
+   ``28'-0"`` written along the stroke), and they live inside the drawing views.
 
 Real sets often draw *all* piping with one pen; that pen then collects labels of many
 systems: it is classified as pipe with no default system (``classification`` =
@@ -182,6 +183,49 @@ def _paired_fraction(xy: np.ndarray, style: np.ndarray, n_styles: int, text: flo
     tot = np.bincount(st, w, n_styles)
     pw = np.bincount(st, w * paired, n_styles)
     np.divide(pw, tot, out=out, where=tot > 0)
+    return out
+
+
+#: Feet-inch dimension values ("28'-0\"", "12' - 6 1/2\"", "9'-11\"").
+DIM_TEXT_RE = re.compile(r"^\s*\d{1,3}\s*'\s*-?\s*\d{1,2}(?:\s+\d{1,2}/\d{1,2})?\s*\"\s*$")
+
+
+def _dimension_fraction(page: PageData, xy: np.ndarray, style: np.ndarray, n_styles: int,
+                        text: float) -> np.ndarray:
+    """Per style: fraction of its length that is dimension lines - straight horizontal /
+    vertical strokes with a feet-inch value (``28'-0"``) written alongside, reading in
+    the stroke's direction, within a text height of it. A pipe label that happens to sit
+    on a dimension string must not make the dimension pen a pipe pen."""
+    out = np.zeros(n_styles)
+    dims = []
+    for t in page.texts:
+        if t.text and len(t.text) <= 16 and DIM_TEXT_RE.match(t.text):
+            x0, y0, x1, y1 = t.bbox
+            dims.append((x0, y0, x1, y1, (x1 - x0) >= (y1 - y0)))
+    if not dims or len(xy) == 0:
+        return out
+    d = xy[:, 2:] - xy[:, :2]
+    length = np.hypot(d[:, 0], d[:, 1])
+    cand = length >= 2.0 * text
+    horiz = cand & (np.abs(d[:, 1]) <= 0.02 * length)
+    vert = cand & (np.abs(d[:, 0]) <= 0.02 * length)
+    lo_x, hi_x = np.minimum(xy[:, 0], xy[:, 2]), np.maximum(xy[:, 0], xy[:, 2])
+    lo_y, hi_y = np.minimum(xy[:, 1], xy[:, 3]), np.maximum(xy[:, 1], xy[:, 3])
+    my, mx = (xy[:, 1] + xy[:, 3]) / 2.0, (xy[:, 0] + xy[:, 2]) / 2.0
+    reach = 1.0 * text
+    hit = np.zeros(len(xy), dtype=bool)
+    for x0, y0, x1, y1, wide in dims:
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        if wide:  # text reading along x: a horizontal line just above / below it
+            gap = np.maximum(np.maximum(y0 - my, my - y1), 0.0)
+            hit |= horiz & (lo_x <= cx) & (cx <= hi_x) & (gap <= reach)
+        else:
+            gap = np.maximum(np.maximum(x0 - mx, mx - x1), 0.0)
+            hit |= vert & (lo_y <= cy) & (cy <= hi_y) & (gap <= reach)
+    if not hit.any():
+        return out
+    tot = np.bincount(style, length, n_styles)
+    np.divide(np.bincount(style, length * hit, n_styles), tot, out=out, where=tot > 0)
     return out
 
 
@@ -368,6 +412,7 @@ def classify_styles(
     f_closed = _frac(np.bincount(table.style, length * table.small_closed, k), tot)
     f_out = _frac(np.bincount(table.style, length * ~table.inside, k), tot) if has_views else np.zeros(k)
     f_paired = _paired_fraction(table.xy[straight], table.style[straight], k, text)
+    f_dim = _dimension_fraction(page, table.xy[straight], table.style[straight], k, text)
 
     hits = np.zeros(k, dtype=np.int64)
     sys_votes: list[Counter] = [Counter() for _ in range(k)]
@@ -404,6 +449,7 @@ def classify_styles(
         dash_dot = 0.35 if _dash_numbers(dashes) >= 4 else 0.0
         prior -= dash_dot  # dash-dot: centre / grid / property lines
         prior -= 0.3 * max(0.0, f_paired[i] - 0.35) / 0.65
+        prior -= 0.6 * max(0.0, f_dim[i] - 0.25) / 0.75  # dimension strings
         h = int(hits[i])
         score = prior + (min(0.4, 0.15 + 0.1 * h) if h else -0.15)
         score = float(np.clip(score, 0.0, 1.0))
