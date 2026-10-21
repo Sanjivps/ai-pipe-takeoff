@@ -42,6 +42,7 @@ import type {
   UploadResult,
   ValidationErrorItem,
 } from './types';
+import { reportSignInRequired } from './auth';
 
 /** API root. Same-origin `/api` by default (Vite proxies it in dev). */
 export const API_BASE: string = import.meta.env.VITE_API_BASE ?? '/api';
@@ -75,6 +76,16 @@ export class ApiError extends Error {
     return this.status === 404;
   }
 
+  /** 401: the install is password protected and this browser isn't signed in. */
+  get isUnauthorized(): boolean {
+    return this.status === 401;
+  }
+
+  /** 409: the request clashes with the current state (busy, duplicate upload, ...). */
+  get isConflict(): boolean {
+    return this.status === 409;
+  }
+
   /** 4xx: the request itself was wrong; retrying will not help. */
   get isClientError(): boolean {
     return this.status >= 400 && this.status < 500;
@@ -86,6 +97,22 @@ export function isApiError(error: unknown): error is ApiError {
 }
 
 const NETWORK_ERROR_DETAIL = 'Can’t reach the server. Check that the backend is running.';
+
+/** Shown for any 401: the browser asks for the password again on reload. */
+export const SIGN_IN_DETAIL =
+  'Sign-in required. Reload the page and enter the team password when your browser asks.';
+
+/**
+ * The `ApiError` for a failed response. A 401 also flips the app into its "sign-in required"
+ * state (see `./auth`).
+ */
+function responseError(status: number, body: unknown, statusText: string): ApiError {
+  if (status === 401) {
+    reportSignInRequired();
+    return new ApiError(401, SIGN_IN_DETAIL, body);
+  }
+  return new ApiError(status, errorDetailFromBody(status, body, statusText), body);
+}
 
 function isValidationItem(value: unknown): value is ValidationErrorItem {
   return (
@@ -204,13 +231,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
 
   const text = response.status === 204 ? '' : await response.text();
   const parsed = parseBody(text, response.headers.get('content-type'));
-  if (!response.ok) {
-    throw new ApiError(
-      response.status,
-      errorDetailFromBody(response.status, parsed, response.statusText),
-      parsed,
-    );
-  }
+  if (!response.ok) throw responseError(response.status, parsed, response.statusText);
   return parsed as T;
 }
 
@@ -251,12 +272,17 @@ export interface UploadOptions {
   /** Called with the uploaded fraction 0..1 (bytes sent; analysis progress comes from the job). */
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
+  /**
+   * Upload even when the same file is already in the project. Without it the server refuses
+   * a duplicate with 409 (see `isDuplicateUpload`), because its sheets would count twice.
+   */
+  allowDuplicate?: boolean;
 }
 
 /**
  * Upload a PDF (multipart field `file`). Resolves with the created document and its
- * `analyze_document` job. Uses XHR for upload progress. Rejects with `ApiError`, or with an
- * `AbortError` DOMException when `signal` aborts.
+ * `analyze_document` job. Uses XHR for upload progress. Rejects with `ApiError` (409 when the
+ * file is already in the project), or with an `AbortError` DOMException when `signal` aborts.
  */
 export function uploadDocument(
   projectId: string,
@@ -267,7 +293,7 @@ export function uploadDocument(
     typeof onProgressOrOptions === 'function'
       ? { onProgress: onProgressOrOptions }
       : (onProgressOrOptions ?? {});
-  const { onProgress, signal } = options;
+  const { onProgress, signal, allowDuplicate } = options;
 
   return new Promise<UploadResult>((resolve, reject) => {
     if (signal?.aborted) {
@@ -275,7 +301,12 @@ export function uploadDocument(
       return;
     }
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', apiUrl(`/projects/${enc(projectId)}/documents`));
+    xhr.open(
+      'POST',
+      apiUrl(`/projects/${enc(projectId)}/documents`, {
+        allow_duplicate: allowDuplicate ? true : undefined,
+      }),
+    );
     xhr.setRequestHeader('Accept', 'application/json');
 
     xhr.upload.onprogress = (event) => {
@@ -287,9 +318,7 @@ export function uploadDocument(
         onProgress?.(1);
         resolve(body as UploadResult);
       } else {
-        reject(
-          new ApiError(xhr.status, errorDetailFromBody(xhr.status, body, xhr.statusText), body),
-        );
+        reject(responseError(xhr.status, body, xhr.statusText));
       }
     };
     xhr.onerror = () => reject(new ApiError(0, NETWORK_ERROR_DETAIL));
@@ -305,8 +334,20 @@ export function uploadDocument(
 export const listDocuments = (projectId: string, signal?: AbortSignal) =>
   apiFetch<DocumentOut[]>(`/projects/${enc(projectId)}/documents`, { signal });
 
+/** An upload refused because the same file is already in the project (409). */
+export function isDuplicateUpload(error: unknown): error is ApiError {
+  return isApiError(error) && error.isConflict;
+}
+
 export const deleteDocument = (documentId: string) =>
   apiFetch<void>(`/documents/${enc(documentId)}`, { method: 'DELETE' });
+
+/**
+ * Analyze a file again from scratch (rebuilds its sheets). Only for a document whose analysis
+ * failed: 409 otherwise or while a job for it runs, 404 when the uploaded file is gone.
+ */
+export const reanalyzeDocument = (documentId: string) =>
+  apiFetch<JobOut>(`/documents/${enc(documentId)}/reanalyze`, { method: 'POST' });
 
 /** URL of the original uploaded PDF. */
 export const documentFileUrl = (documentId: string) => apiUrl(`/documents/${enc(documentId)}/file`);
@@ -462,11 +503,7 @@ export async function downloadFile(
   if (!response.ok) {
     const text = await response.text();
     const body = parseBody(text, response.headers.get('content-type'));
-    throw new ApiError(
-      response.status,
-      errorDetailFromBody(response.status, body, response.statusText),
-      body,
-    );
+    throw responseError(response.status, body, response.statusText);
   }
   const blob = await response.blob();
   const filename =

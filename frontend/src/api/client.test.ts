@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeProject, makeSheetDetail } from '@/test/fixtures';
 import { mockApi } from '@/test/mockApi';
 
+import { isSignInRequired } from './auth';
 import {
   ApiError,
   apiFetch,
@@ -15,8 +16,11 @@ import {
   filenameFromContentDisposition,
   getSheet,
   getTakeoff,
+  isDuplicateUpload,
   listJobs,
+  reanalyzeDocument,
   resolveApiUrl,
+  SIGN_IN_DETAIL,
   updatePipe,
   uploadDocument,
 } from './client';
@@ -257,5 +261,69 @@ describe('uploadDocument', () => {
     const promise = uploadDocument('p1', new File(['x'], 'x.pdf'), { signal: controller.signal });
     controller.abort();
     await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('reports a refused duplicate, and can upload it anyway', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    const detail =
+      'This file is already in the project as set.pdf (uploaded Oct 21, 2026). Uploading it again would count every sheet twice.';
+    const refused = uploadDocument('p1', new File(['x'], 'set.pdf'));
+    FakeXHR.last!.respond(409, { detail });
+    const error: unknown = await refused.catch((e: unknown) => e);
+    expect(isDuplicateUpload(error)).toBe(true);
+    expect(error).toMatchObject({ status: 409, detail });
+    expect(isDuplicateUpload(new ApiError(400, 'File is not a PDF'))).toBe(false);
+
+    void uploadDocument('p1', new File(['x'], 'set.pdf'), { allowDuplicate: true });
+    expect(FakeXHR.last!.url).toBe('/api/projects/p1/documents?allow_duplicate=true');
+  });
+
+  it('turns a 401 into the sign-in state', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    const promise = uploadDocument('p1', new File(['x'], 'x.pdf'));
+    FakeXHR.last!.respond(401, { detail: 'Sign in required' });
+    await expect(promise).rejects.toMatchObject({ status: 401, detail: SIGN_IN_DETAIL });
+    expect(isSignInRequired()).toBe(true);
+  });
+});
+
+describe('sign-in required', () => {
+  it('reports a 401 from any request with a plain instruction', async () => {
+    mockApi({ 'GET /api/projects': { status: 401, body: { detail: 'Sign in required' } } });
+    expect(isSignInRequired()).toBe(false);
+    const error: unknown = await apiFetch('/projects').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).isUnauthorized).toBe(true);
+    expect((error as ApiError).detail).toBe(SIGN_IN_DETAIL);
+    expect(isSignInRequired()).toBe(true);
+  });
+
+  it('does not treat other errors as a sign-in problem', async () => {
+    mockApi({ 'GET /api/projects': { status: 403, body: { detail: 'Host not allowed' } } });
+    await expect(apiFetch('/projects')).rejects.toMatchObject({ status: 403 });
+    expect(isSignInRequired()).toBe(false);
+  });
+});
+
+describe('reanalyzeDocument', () => {
+  it('posts to the document and returns its job', async () => {
+    const api = mockApi({
+      'POST /api/documents/:id/reanalyze': { status: 202, body: { id: 'j1', status: 'queued' } },
+    });
+    await expect(reanalyzeDocument('d 1')).resolves.toMatchObject({ id: 'j1' });
+    expect(api.calls[0]?.path).toBe('/api/documents/d%201/reanalyze');
+  });
+
+  it('passes the reason it was refused', async () => {
+    mockApi({
+      'POST /api/documents/:id/reanalyze': {
+        status: 404,
+        body: { detail: 'The uploaded file is missing. Delete it and upload it again.' },
+      },
+    });
+    await expect(reanalyzeDocument('d1')).rejects.toMatchObject({
+      status: 404,
+      detail: 'The uploaded file is missing. Delete it and upload it again.',
+    });
   });
 });

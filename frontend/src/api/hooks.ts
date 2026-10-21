@@ -7,7 +7,9 @@
  * anything is queued/running, and by invalidating project data when a job finishes.
  *
  * Writes: one `use<Action>` hook per endpoint. Item edits (pipes/fittings/fixtures, bulk,
- * sheet flags) update the cache optimistically and roll back on error. Every mutation sets
+ * sheet flags) update the cache optimistically and roll back on error. Pipe edits that make
+ * the server re-derive the fittings on the pipe refetch the sheet once the edits settle (see
+ * `refreshFittingsWhenIdle`). Every mutation sets
  * `meta.errorMessage`, and the app-wide MutationCache turns failures into a toast with that
  * title (see `queryClient.ts`), so callers don't need their own error toasts. For fully
  * custom error handling, call the `client` function directly.
@@ -405,15 +407,23 @@ export interface UploadVariables {
   /** Upload progress 0..1 (bytes sent). Analysis progress comes from the returned job. */
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
+  /** Upload even if the same file is already in the project (its sheets then count twice). */
+  allowDuplicate?: boolean;
 }
 
-/** Upload a PDF; starts analysis. Returns `{ document, job }` — follow it with `useJob`. */
+/**
+ * Upload a PDF; starts analysis. Returns `{ document, job }` — follow it with `useJob`.
+ *
+ * Failures are NOT toasted globally (`silent`): the upload queue (`features/projects/api`)
+ * shows them on the file's row and in a toast, and offers "Upload anyway" when the server
+ * refuses a duplicate (`isDuplicateUpload`).
+ */
 export function useUploadDocument(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ file, onProgress, signal }: UploadVariables) =>
-      api.uploadDocument(projectId, file, { onProgress, signal }),
-    meta: { errorMessage: 'Upload failed' },
+    mutationFn: ({ file, onProgress, signal, allowDuplicate }: UploadVariables) =>
+      api.uploadDocument(projectId, file, { onProgress, signal, allowDuplicate }),
+    meta: { errorMessage: 'Upload failed', silent: true },
     onSuccess: ({ document, job }) => {
       qc.setQueryData<DocumentOut[]>(queryKeys.documents(projectId), (old) =>
         old ? [...old.filter((d) => d.id !== document.id), document] : old,
@@ -453,6 +463,37 @@ export function useDeleteDocument(projectId: string) {
       void qc.invalidateQueries({ queryKey: queryKeys.project(projectId) });
       void qc.invalidateQueries({ queryKey: queryKeys.projects(), exact: true });
     },
+  });
+}
+
+/**
+ * Analyze a failed file again from scratch (`mutate(documentId)`). The document shows as
+ * queued and its job joins the project's active jobs (the progress strip) right away.
+ */
+export function useReanalyzeDocument(projectId: string) {
+  const qc = useQueryClient();
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: queryKeys.documents(projectId) });
+    void qc.invalidateQueries({ queryKey: queryKeys.activeJobs(projectId) });
+  };
+  return useMutation({
+    mutationFn: (documentId: string) => api.reanalyzeDocument(documentId),
+    meta: { errorMessage: 'Couldn’t analyze the file again' },
+    onSuccess: (job, documentId) => {
+      qc.setQueryData(queryKeys.job(job.id), job);
+      qc.setQueryData<JobOut[]>(queryKeys.activeJobs(projectId), (old) =>
+        old ? [...old.filter((j) => j.id !== job.id), job] : [job],
+      );
+      qc.setQueryData<DocumentOut[]>(queryKeys.documents(projectId), (old) =>
+        old?.map((d) =>
+          d.id === documentId ? { ...d, status: 'queued' as const, error: null } : d,
+        ),
+      );
+      refresh();
+      void qc.invalidateQueries({ queryKey: queryKeys.sheets(projectId) });
+    },
+    // 409 (already running, or no longer failed) / 404 (file gone): show the real state.
+    onError: refresh,
   });
 }
 
@@ -557,7 +598,7 @@ export function useReanalyzeSheet(projectId: string) {
   });
 }
 
-// ------------------------------------------------------------------ items (generic)
+// ------------------------------------------------------------------ items (types)
 
 type ItemCollection = 'pipes' | 'fittings' | 'fixtures';
 type ItemOf<C extends ItemCollection> = C extends 'pipes'
@@ -597,6 +638,63 @@ function optimisticItem<T extends { status: string }>(item: T, patch: object): T
   return next;
 }
 
+// ------------------------------------------------------------------ fittings follow pipes
+
+/** Shared by every item edit of a sheet, so `refreshFittingsWhenIdle` can see them all. */
+export const itemMutationKey = (sheetId: string) => ['sheet-items', sheetId] as const;
+
+/** Pipe fields whose change makes the server re-derive the detected fittings on the pipe. */
+const FITTING_SOURCE_FIELDS = ['points', 'system', 'size_in', 'existing'] as const;
+
+/** Whether a pipe PATCH changes the fittings on the pipe server-side (size, system, ...). */
+export function pipePatchMovesFittings(patch: PipeUpdate): boolean {
+  return FITTING_SOURCE_FIELDS.some((field) => patch[field] !== undefined);
+}
+
+/** Sheets whose fittings must be refetched once their pending edits settle, per client. */
+const fittingRefreshDue = new WeakMap<QueryClient, Set<string>>();
+
+function refreshDueSet(qc: QueryClient): Set<string> {
+  let pending = fittingRefreshDue.get(qc);
+  if (!pending) {
+    pending = new Set();
+    fittingRefreshDue.set(qc, pending);
+  }
+  return pending;
+}
+
+/**
+ * Before an optimistic edit: stop any refetch of the sheet so it can't overwrite the edit. A
+ * refetch stopped here (e.g. the previous edit's fittings refresh) still owes fresh data, so
+ * it runs again once the edits settle.
+ */
+async function holdSheetRefetch(qc: QueryClient, sheetId: string): Promise<void> {
+  const key = queryKeys.sheetDetail(sheetId);
+  await qc.cancelQueries({ queryKey: key });
+  if (qc.getQueryState(key)?.isInvalidated) refreshDueSet(qc).add(sheetId);
+}
+
+/**
+ * The server re-derives the untouched detected fittings a pipe joins when the pipe is
+ * created, deleted, or changes size, system, existing flag or geometry
+ * (`services/fitting_sync.py`). The pipe itself is updated optimistically; the sheet is then
+ * refetched for its fittings, but only once no other item edit of the sheet is in flight, so
+ * the refetch can't overwrite their optimistic state (rapid edits and undo of a multi-item
+ * change refetch once). Call from every item mutation's `onSettled`; `due` marks this one as
+ * having moved fittings.
+ */
+export function refreshFittingsWhenIdle(qc: QueryClient, sheetId: string, due: boolean): void {
+  const pending = refreshDueSet(qc);
+  if (due) pending.add(sheetId);
+  if (!pending.has(sheetId)) return;
+  // The mutation calling this still counts as pending while its onSettled runs.
+  if (qc.isMutating({ mutationKey: itemMutationKey(sheetId) }) > 1) return;
+  pending.delete(sheetId);
+  void qc.invalidateQueries({ queryKey: queryKeys.sheetDetail(sheetId) });
+}
+
+// ------------------------------------------------------------------ items (generic)
+
 function useCreateItem<C extends ItemCollection, TBody>(
   collection: C,
   sheetId: string,
@@ -604,6 +702,7 @@ function useCreateItem<C extends ItemCollection, TBody>(
 ) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: itemMutationKey(sheetId),
     mutationFn: (body: TBody) => create(sheetId, body),
     meta: { errorMessage: `Couldn’t add the ${ITEM_NOUN[collection]}` },
     onSuccess: (item) => {
@@ -617,6 +716,9 @@ function useCreateItem<C extends ItemCollection, TBody>(
       );
       invalidateDerivedForSheet(qc, sheetId);
     },
+    // A new pipe joins (and re-derives) the detected fittings at its ends.
+    onSettled: (item) =>
+      refreshFittingsWhenIdle(qc, sheetId, collection === 'pipes' && item !== undefined),
   });
 }
 
@@ -633,10 +735,11 @@ function useUpdateItem<C extends ItemCollection, TPatch extends object>(
   const qc = useQueryClient();
   const key = queryKeys.sheetDetail(sheetId);
   return useMutation({
+    mutationKey: itemMutationKey(sheetId),
     mutationFn: ({ id, patch }: ItemPatchVariables<TPatch>) => update(id, patch),
     meta: { errorMessage: `Couldn’t save the ${ITEM_NOUN[collection]}` },
     onMutate: async ({ id, patch }) => {
-      await qc.cancelQueries({ queryKey: key });
+      await holdSheetRefetch(qc, sheetId);
       const previous = qc.getQueryData<SheetDetail>(key);
       qc.setQueryData<SheetDetail>(key, (old) =>
         old
@@ -664,7 +767,14 @@ function useUpdateItem<C extends ItemCollection, TPatch extends object>(
           : old,
       );
     },
-    onSettled: () => invalidateDerivedForSheet(qc, sheetId),
+    onSettled: (_item, error, { patch }) => {
+      invalidateDerivedForSheet(qc, sheetId);
+      refreshFittingsWhenIdle(
+        qc,
+        sheetId,
+        !error && collection === 'pipes' && pipePatchMovesFittings(patch as PipeUpdate),
+      );
+    },
   });
 }
 
@@ -676,10 +786,11 @@ function useDeleteItem<C extends ItemCollection>(
   const qc = useQueryClient();
   const key = queryKeys.sheetDetail(sheetId);
   return useMutation({
+    mutationKey: itemMutationKey(sheetId),
     mutationFn: (id: string) => remove(id),
     meta: { errorMessage: `Couldn’t delete the ${ITEM_NOUN[collection]}` },
     onMutate: async (id) => {
-      await qc.cancelQueries({ queryKey: key });
+      await holdSheetRefetch(qc, sheetId);
       const previous = qc.getQueryData<SheetDetail>(key);
       qc.setQueryData<SheetDetail>(key, (old) =>
         old
@@ -696,19 +807,26 @@ function useDeleteItem<C extends ItemCollection>(
       if (context?.previous) qc.setQueryData(key, context.previous);
       void qc.invalidateQueries({ queryKey: key });
     },
-    onSettled: () => invalidateDerivedForSheet(qc, sheetId),
+    onSettled: (_void, error) => {
+      invalidateDerivedForSheet(qc, sheetId);
+      // The fittings the pipe joined are re-derived from the pipes left there.
+      refreshFittingsWhenIdle(qc, sheetId, !error && collection === 'pipes');
+    },
   });
 }
 
 // ------------------------------------------------------------------ items (public)
 
-/** Draw a pipe manually (`source = manual`). */
+/** Draw a pipe manually (`source = manual`). The fittings at its ends are refetched. */
 export const useCreatePipe = (sheetId: string) =>
   useCreateItem<'pipes', PipeCreate>('pipes', sheetId, api.createPipe);
-/** Edit a pipe: `mutate({ id, patch })`. Optimistic; status becomes `edited` unless given. */
+/**
+ * Edit a pipe: `mutate({ id, patch })`. Optimistic; status becomes `edited` unless given. A
+ * change of size, system, existing or geometry refetches the sheet for its fittings.
+ */
 export const useUpdatePipe = (sheetId: string) =>
   useUpdateItem<'pipes', PipeUpdate>('pipes', sheetId, api.updatePipe);
-/** Delete a pipe: `mutate(id)`. Optimistic. */
+/** Delete a pipe: `mutate(id)`. Optimistic; the fittings it joined are refetched. */
 export const useDeletePipe = (sheetId: string) => useDeleteItem('pipes', sheetId, api.deletePipe);
 
 export const useCreateFitting = (sheetId: string) =>
@@ -775,15 +893,19 @@ export function applyBulkOptimistic(detail: SheetDetail, body: BulkItems): Sheet
   };
 }
 
-/** Bulk update / delete / verify selected items on a sheet. Optimistic; server result wins. */
+/**
+ * Bulk update / delete / verify selected items on a sheet. Optimistic; the server's result
+ * (the whole sheet, fittings re-derived) wins.
+ */
 export function useBulkItems(sheetId: string) {
   const qc = useQueryClient();
   const key = queryKeys.sheetDetail(sheetId);
   return useMutation({
+    mutationKey: itemMutationKey(sheetId),
     mutationFn: (body: BulkItems) => api.bulkItems(sheetId, body),
     meta: { errorMessage: 'Couldn’t apply the change to the selection' },
     onMutate: async (body) => {
-      await qc.cancelQueries({ queryKey: key });
+      await holdSheetRefetch(qc, sheetId);
       const previous = qc.getQueryData<SheetDetail>(key);
       if (previous) qc.setQueryData(key, applyBulkOptimistic(previous, body));
       return { previous };
@@ -793,7 +915,12 @@ export function useBulkItems(sheetId: string) {
       void qc.invalidateQueries({ queryKey: key });
     },
     onSuccess: (detail) => qc.setQueryData(key, detail),
-    onSettled: () => invalidateDerivedForSheet(qc, sheetId),
+    onSettled: () => {
+      invalidateDerivedForSheet(qc, sheetId);
+      // Nothing new is due (the response carries the fittings), but a refresh another edit
+      // left pending while this one ran happens now.
+      refreshFittingsWhenIdle(qc, sheetId, false);
+    },
   });
 }
 

@@ -11,4 +11,5 @@ export { NavTabs, type NavTabItem } from './NavTabs';
 export { NotFoundPage } from './NotFoundPage';
 export { PageContainer, PageHeader, type PageHeaderProps } from './Page';
 export { RouteErrorPage } from './RouteErrorPage';
+export { SignInRequired } from './SignInRequired';
 export { TopBar } from './TopBar';

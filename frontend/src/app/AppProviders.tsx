@@ -1,8 +1,10 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 
+import { useSignInRequired } from '@/api/auth';
 import { createQueryClient } from '@/api/queryClient';
 import { BreadcrumbsProvider } from '@/components/layout/BreadcrumbsProvider';
+import { SignInRequired } from '@/components/layout/SignInRequired';
 import { ToastProvider } from '@/components/ui/Toast';
 import { toast } from '@/components/ui/toast-store';
 import { TooltipProvider } from '@/components/ui/Tooltip';
@@ -13,18 +15,25 @@ export interface AppProvidersProps {
   queryClient?: QueryClient;
 }
 
-/** Everything a page needs that isn't the router: data cache, tooltips, toasts, breadcrumbs. */
+/**
+ * Everything a page needs that isn't the router: data cache, tooltips, toasts, breadcrumbs.
+ *
+ * Once the server refuses a request for a missing password (401), the pages are replaced by
+ * the "sign-in required" screen. Unmounting them stops every poll, so the browser doesn't
+ * keep re-opening its password prompt.
+ */
 export function AppProviders({ children, queryClient }: AppProvidersProps) {
   const [client] = useState(
     () =>
       queryClient ??
       createQueryClient({ onMutationError: (title, detail) => toast.error(title, detail) }),
   );
+  const signInRequired = useSignInRequired();
   return (
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <BreadcrumbsProvider>
-          <ToastProvider>{children}</ToastProvider>
+          <ToastProvider>{signInRequired ? <SignInRequired /> : children}</ToastProvider>
         </BreadcrumbsProvider>
       </TooltipProvider>
     </QueryClientProvider>

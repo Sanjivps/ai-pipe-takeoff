@@ -4,7 +4,8 @@
  * - no refetch on window focus (sheet details can be large; we invalidate precisely instead);
  * - every failed mutation is reported through `onMutationError` (the app shows a toast)
  *   unless the mutation sets `meta: { silent: true }`. Hooks set `meta.errorMessage` as the
- *   toast title, e.g. "Couldn’t save the pipe".
+ *   toast title, e.g. "Couldn’t save the pipe". A 401 is not toasted: the app shows its
+ *   "sign-in required" screen instead (see `./auth`).
  */
 import { MutationCache, QueryClient } from '@tanstack/react-query';
 
@@ -59,6 +60,7 @@ export function createQueryClient({ onMutationError }: CreateQueryClientOptions 
     mutationCache: new MutationCache({
       onError: (error, _variables, _context, mutation) => {
         if (!onMutationError || mutation.meta?.silent || isAbortError(error)) return;
+        if (isApiError(error) && error.isUnauthorized) return;
         onMutationError(
           mutation.meta?.errorMessage ?? 'Couldn’t save changes',
           errorMessage(error),

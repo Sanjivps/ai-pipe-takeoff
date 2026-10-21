@@ -397,8 +397,14 @@ export interface FindSimilarRequest {
 }
 
 export interface FindSimilarResult {
+  /** New manual fixtures, one per match nothing counted yet. */
   created: FixtureOut[];
   matched_sheets: number;
+  /**
+   * Matches an existing fixture already stands for (same box, or a detected fixture placed
+   * at its tag next to the symbol); not created again. Read with `?? 0`: older servers omit it.
+   */
+  already_counted: number;
 }
 
 export type BulkOp = 'update' | 'delete' | 'verify';

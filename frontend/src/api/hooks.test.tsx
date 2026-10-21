@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   makeDocument,
+  makeFitting,
   makeFixture,
   makeJob,
   makePipe,
@@ -18,20 +19,25 @@ import {
   projectIdForSheet,
   shouldPollSheets,
   useActiveJobs,
+  pipePatchMovesFittings,
   useBulkItems,
+  useCreatePipe,
   useCreateProject,
   useDeletePipe,
   useFindSimilar,
   useJob,
   useMeta,
   useProjects,
+  useReanalyzeDocument,
+  useSheetDetail,
   useSheets,
   useTakeoff,
+  useUpdateFixture,
   useUpdatePipe,
   useUpdateSheet,
 } from './hooks';
 import { normalizeTakeoffQuery, queryKeys } from './queryKeys';
-import type { SheetDetail, SheetOut } from './types';
+import type { DocumentOut, JobOut, SheetDetail, SheetOut } from './types';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -363,5 +369,202 @@ describe('sheet mutations', () => {
     expect(queryClient.getQueryData<SheetDetail>(queryKeys.sheetDetail('s1'))?.sheet.included).toBe(
       true,
     );
+  });
+});
+
+describe('fittings follow pipe edits', () => {
+  const sheetId = 'sheet';
+  const pipe = makePipe({ id: 'p1', sheet_id: sheetId, system: 'SAN', size_in: 4 });
+  const elbow = makeFitting({ id: 'e1', sheet_id: sheetId, system: 'SAN', size_in: 4 });
+
+  /** A server whose sheet detail already shows the fitting re-derived from the edited pipe. */
+  function server(extra: Parameters<typeof mockApi>[0] = {}) {
+    let fittingSize = 4;
+    const api = mockApi({
+      'GET /api/sheets/:id': () =>
+        makeSheetDetail({
+          sheet: makeSheet({ id: sheetId, project_id: 'proj' }),
+          pipes: [{ ...pipe, size_in: fittingSize }],
+          fittings: [{ ...elbow, size_in: fittingSize }],
+        }),
+      'PATCH /api/pipes/:id': ({ body }) => {
+        const patch = body as { size_in?: number };
+        if (patch.size_in !== undefined) fittingSize = patch.size_in;
+        return { ...pipe, ...(body as object), status: 'edited' };
+      },
+      'GET /api/projects/:pid/takeoff': { lines: [] },
+      'GET /api/projects/:pid/sheets': [],
+      'GET /api/projects/:pid': makeProject({ id: 'proj' }),
+      'GET /api/projects': [],
+      ...extra,
+    });
+    const sheetGets = () =>
+      api.calls.filter((c) => c.method === 'GET' && c.path === `/api/sheets/${sheetId}`).length;
+    return { api, sheetGets };
+  }
+
+  async function mountViewer() {
+    const ctx = setup();
+    // The viewer observes the sheet detail; only observed queries refetch.
+    const detail = renderHook(() => useSheetDetail(sheetId), { wrapper: ctx.wrapper });
+    await waitFor(() => expect(detail.result.current.isSuccess).toBe(true));
+    const fitting = () =>
+      ctx.queryClient.getQueryData<SheetDetail>(queryKeys.sheetDetail(sheetId))?.fittings[0];
+    return { ...ctx, fitting };
+  }
+
+  it('knows which pipe changes move fittings', () => {
+    expect(pipePatchMovesFittings({ size_in: 2 })).toBe(true);
+    expect(pipePatchMovesFittings({ size_in: null })).toBe(true);
+    expect(pipePatchMovesFittings({ system: 'VENT' })).toBe(true);
+    expect(pipePatchMovesFittings({ existing: true })).toBe(true);
+    expect(
+      pipePatchMovesFittings({
+        points: [
+          [0, 0],
+          [1, 1],
+        ],
+      }),
+    ).toBe(true);
+    expect(pipePatchMovesFittings({ status: 'verified' })).toBe(false);
+    expect(pipePatchMovesFittings({ notes: 'x', material: null })).toBe(false);
+  });
+
+  it('refetches the sheet after a pipe size change so its fittings update', async () => {
+    const { sheetGets } = server();
+    const { wrapper, fitting } = await mountViewer();
+    expect(sheetGets()).toBe(1);
+    const { result } = renderHook(() => useUpdatePipe(sheetId), { wrapper });
+    await act(() => result.current.mutateAsync({ id: 'p1', patch: { size_in: 2 } }));
+    await waitFor(() => expect(fitting()?.size_in).toBe(2));
+    expect(sheetGets()).toBe(2);
+  });
+
+  it('does not refetch for an edit that leaves the fittings alone', async () => {
+    const { sheetGets } = server();
+    const { wrapper } = await mountViewer();
+    const { result } = renderHook(() => useUpdatePipe(sheetId), { wrapper });
+    await act(() => result.current.mutateAsync({ id: 'p1', patch: { status: 'verified' } }));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(sheetGets()).toBe(1);
+  });
+
+  it('refetches once, after the last of several overlapping edits settles', async () => {
+    const gates = [deferred<void>(), deferred<void>()];
+    let n = 0;
+    const { sheetGets } = server({
+      'PATCH /api/pipes/:id': async ({ body }) => {
+        await gates[n++]!.promise;
+        return { ...pipe, ...(body as object), status: 'edited' };
+      },
+    });
+    const { wrapper } = await mountViewer();
+    const { result } = renderHook(() => useUpdatePipe(sheetId), { wrapper });
+    let first!: Promise<unknown>;
+    let second!: Promise<unknown>;
+    act(() => {
+      first = result.current.mutateAsync({ id: 'p1', patch: { size_in: 2 } });
+      second = result.current.mutateAsync({ id: 'p1', patch: { size_in: 3 } });
+    });
+    await act(async () => {
+      gates[0]!.resolve();
+      await first;
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    // The second edit is still in flight: a refetch now would undo its optimistic state.
+    expect(sheetGets()).toBe(1);
+    await act(async () => {
+      gates[1]!.resolve();
+      await second;
+    });
+    await waitFor(() => expect(sheetGets()).toBe(2));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(sheetGets()).toBe(2);
+  });
+
+  it('refetches after drawing or deleting a pipe', async () => {
+    const { sheetGets } = server({
+      'POST /api/sheets/:id/pipes': {
+        status: 201,
+        body: makePipe({ id: 'new', sheet_id: sheetId }),
+      },
+      'DELETE /api/pipes/:id': { status: 204 },
+    });
+    const { wrapper } = await mountViewer();
+    const create = renderHook(() => useCreatePipe(sheetId), { wrapper });
+    await act(() =>
+      create.result.current.mutateAsync({
+        points: [
+          [0, 0],
+          [10, 0],
+        ],
+      }),
+    );
+    await waitFor(() => expect(sheetGets()).toBe(2));
+    const remove = renderHook(() => useDeletePipe(sheetId), { wrapper });
+    await act(() => remove.result.current.mutateAsync('new'));
+    await waitFor(() => expect(sheetGets()).toBe(3));
+  });
+
+  it('runs a fittings refresh again when the next edit cancels it', async () => {
+    const sheetGate = deferred<void>();
+    let holdSheet = false;
+    let fittingSize = 4;
+    const { sheetGets } = server({
+      'GET /api/sheets/:id': async () => {
+        if (holdSheet) await sheetGate.promise;
+        return makeSheetDetail({
+          sheet: makeSheet({ id: sheetId, project_id: 'proj' }),
+          pipes: [{ ...pipe, size_in: fittingSize }],
+          fittings: [{ ...elbow, size_in: fittingSize }],
+          fixtures: [makeFixture({ id: 'f1', sheet_id: sheetId })],
+        });
+      },
+      'PATCH /api/pipes/:id': ({ body }) => {
+        fittingSize = (body as { size_in: number }).size_in;
+        return { ...pipe, ...(body as object), status: 'edited' };
+      },
+      'PATCH /api/fixtures/:id': ({ body }) => ({
+        ...makeFixture({ id: 'f1', sheet_id: sheetId }),
+        ...(body as object),
+      }),
+    });
+    const { wrapper, fitting } = await mountViewer();
+    const pipes = renderHook(() => useUpdatePipe(sheetId), { wrapper });
+    const fixtures = renderHook(() => useUpdateFixture(sheetId), { wrapper });
+
+    holdSheet = true;
+    await act(() => pipes.result.current.mutateAsync({ id: 'p1', patch: { size_in: 2 } }));
+    await waitFor(() => expect(sheetGets()).toBe(2)); // the refresh is in flight...
+    // ...when a fixture edit starts: it cancels the refresh to apply its optimistic change.
+    await act(() => fixtures.result.current.mutateAsync({ id: 'f1', patch: { tag: 'WC-2' } }));
+    holdSheet = false;
+    sheetGate.resolve();
+    await waitFor(() => expect(sheetGets()).toBe(3));
+    await waitFor(() => expect(fitting()?.size_in).toBe(2));
+  });
+});
+
+describe('useReanalyzeDocument', () => {
+  it('queues the failed file and puts its job in the progress strip', async () => {
+    const job = makeJob({ id: 'j9', project_id: 'p1', document_id: 'd1', status: 'queued' });
+    const api = mockApi({
+      'POST /api/documents/:id/reanalyze': { status: 202, body: job },
+      'GET /api/projects/:pid/documents': [makeDocument({ id: 'd1', status: 'queued' })],
+      'GET /api/projects/:pid/jobs': [job],
+      'GET /api/projects/:pid/sheets': [],
+    });
+    const { queryClient, wrapper } = setup();
+    queryClient.setQueryData<DocumentOut[]>(queryKeys.documents('p1'), [
+      makeDocument({ id: 'd1', status: 'error', error: 'The PDF could not be read.' }),
+    ]);
+    const { result } = renderHook(() => useReanalyzeDocument('p1'), { wrapper });
+    await act(() => result.current.mutateAsync('d1'));
+    expect(api.calls.find((c) => c.method === 'POST')?.path).toBe('/api/documents/d1/reanalyze');
+    expect(queryClient.getQueryData<DocumentOut[]>(queryKeys.documents('p1'))?.[0]).toMatchObject({
+      status: 'queued',
+      error: null,
+    });
+    expect(queryClient.getQueryData<JobOut[]>(queryKeys.activeJobs('p1'))).toEqual([job]);
   });
 });
