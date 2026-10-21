@@ -5,7 +5,6 @@ test at the bottom runs only with TAKEOFF_LIVE_LLM=1 and a real ANTHROPIC_API_KE
 """
 from __future__ import annotations
 
-import functools
 import json
 import logging
 import os
@@ -63,7 +62,7 @@ def llm_env(request, monkeypatch, tmp_path):
     for name in ("LLM_MODEL", "LLM_DISABLED", "LLM_MAX_CALLS_PER_DOC", "LLM_EFFORT", "LLM_CACHE", "LLM_FALLBACKS",
                  "LLM_TILE_MAX_PX", "LLM_MAX_TILES", "LLM_SYMBOL_BATCH", "LLM_MAX_RETRIES", "RENDER_DPI", "DATA_DIR"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(llm, "_app_settings", functools.lru_cache(maxsize=1)(lambda: None))
+    monkeypatch.setattr(llm, "_app_settings", lambda: None)
 
     def no_network(cfg):
         raise AssertionError("tests must not create a real Anthropic client")
@@ -154,7 +153,7 @@ def test_app_config_layer_is_used_when_env_and_dotenv_are_silent(monkeypatch):
 
     settings = type("S", (), {"ANTHROPIC_API_KEY": Secret(), "llm_model": "claude-opus-5"})()
     monkeypatch.delenv("ANTHROPIC_API_KEY")
-    monkeypatch.setattr(llm, "_app_settings", functools.lru_cache(maxsize=1)(lambda: settings))
+    monkeypatch.setattr(llm, "_app_settings", lambda: settings)
     cfg = llm.get_config()
     assert cfg.api_key == "from-app-config"
     assert cfg.model == "claude-opus-5"
@@ -479,6 +478,15 @@ def test_plan_tiles_prefers_slight_downscale_over_extra_tiles():
     assert llm.plan_tiles((100, 3, 2150, 1648), 1568, min_scale=1.0)[0].count == 4
 
 
+def test_plan_tiles_split_evenly_with_requested_overlap():
+    tiles = llm.plan_tiles((0, 0, 3000, 1000), 1568, overlap=0.35)
+    assert len(tiles) == 3
+    for a, b in zip(tiles, tiles[1:]):
+        assert abs((a.x1 - b.x0) - 0.35 * 1568) <= 2  # exactly the requested overlap
+    assert tiles[0].x0 == 0 and tiles[-1].x1 == 3000
+    assert all(t.x1 - t.x0 < 1568 for t in tiles)  # tiles only as large as needed
+
+
 @pytest.mark.parametrize("region,max_tiles", [((0, 0, 5100, 3300), 9), ((50, 40, 7000, 2000), 6), ((0, 0, 9000, 9000), 4)])
 def test_plan_tiles_cover_region_with_overlap_and_size_limit(region, max_tiles):
     tiles = llm.plan_tiles(region, 1568, max_tiles=max_tiles)
@@ -625,6 +633,23 @@ def test_read_legend_tiles_merges_and_validates(fake, tmp_path):
     assert [(s.label, s.fixture_type, s.abbreviation) for s in legend.symbols] == [
         ("FLOOR DRAIN", "floor_drain", "FD"), ("WALL CLEANOUT", None, "WCO")]
     assert legend.source_pages == [10]
+
+
+def test_read_legend_never_moves_known_tokens_across_system_categories(fake, tmp_path):
+    """Combined M/P legends (like the client's MP1.0) define HWR as heating hot water return
+    and RD as refrigerant discharge; plumbing labels keep their plumbing meaning."""
+    path = make_sheet(tmp_path / "doc" / "pages" / "page_010.png")
+    payload = {"line_types": [], "symbols": [], "abbreviations": [
+        {"abbr": "HWR", "meaning": "HEATING HOT WATER RETURN", "system": "HHW"},
+        {"abbr": "RD", "meaning": "REFRIGERANT DISCHARGE (HOT GAS)", "system": "RL"},
+        {"abbr": "CWS", "meaning": "CHILLED WATER SUPPLY", "system": "CHW"},  # same category: legend wins
+        {"abbr": "SCW", "meaning": "SOFTENED COLD WATER", "system": "CW"},  # new token
+        {"abbr": "T", "meaning": "TRAP PRIMER LINE", "system": "CW"},  # agrees with default
+    ]}
+    fake(lambda p: response(payload))
+    legend = llm.read_legend(path)
+    assert legend.system_aliases == {"CWS": "CHW", "SCW": "CW", "T": "CW"}
+    assert legend.abbreviations["HWR"] == "HEATING HOT WATER RETURN"  # meaning still recorded
 
 
 def test_read_legend_bbox_uses_page_size(fake, tmp_path):

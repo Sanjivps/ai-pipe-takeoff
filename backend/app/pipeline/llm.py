@@ -151,7 +151,8 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 MAX_IMAGE_BYTES = 3_500_000  # stay well under the API's per-image limit after base64
 OVERVIEW_PX = 1200  # long edge of whole-sheet overview images
 MIN_READABLE_DPI = 130.0  # effective dpi below which 3/32" drawing text gets unreliable
-TILE_OVERLAP = 0.12  # fraction of the tile edge shared with the neighbouring tile
+TILE_OVERLAP = 0.12  # fraction of the tile edge shared by neighbouring tiles (small annotations)
+TABLE_OVERLAP = 0.35  # legends / schedules: wide enough that a legend entry or a schedule fits whole
 GRID = 1000.0  # normalized coordinate grid used in prompts and in describe_sheet_for_raster
 
 SYSTEM_CODES: tuple[str, ...] = tuple(c for c in SYSTEMS if c != "UNKNOWN")
@@ -224,23 +225,29 @@ def _dotenv_values() -> dict[str, str]:
 
 
 @functools.lru_cache(maxsize=1)
-def _app_settings() -> Any | None:
-    """``app.config`` settings object if that module exists (imported lazily, never required)."""
+def _app_config_module() -> Any | None:
     try:
-        mod = importlib.import_module("..config", __package__)
+        return importlib.import_module("..config", __package__)
     except Exception:
         return None
-    for attr in ("settings", "SETTINGS"):
-        obj = getattr(mod, attr, None)
-        if obj is not None:
-            return obj
+
+
+def _app_settings() -> Any | None:
+    """The service's ``app.config`` settings, if that module is importable (never required).
+
+    ``get_settings()`` is called each time (it is cached on its side and may be reset by
+    the service), so this never holds on to stale settings.
+    """
+    mod = _app_config_module()
+    if mod is None:
+        return None
     getter = getattr(mod, "get_settings", None)
     if callable(getter):
         try:
             return getter()
-        except Exception:
+        except Exception:  # invalid settings must not break the assists
             return None
-    return None
+    return getattr(mod, "settings", None)
 
 
 def _setting(name: str, default: str | None = None) -> str | None:
@@ -370,7 +377,7 @@ def reset_state() -> None:
             models.clear()
         _DOTENV_CACHE.clear()
         _WARNED.clear()
-    _app_settings.cache_clear()
+    _app_config_module.cache_clear()
     _sdk_importable.cache_clear()
 
 
@@ -763,8 +770,9 @@ def plan_tiles(
 
     The image may be shrunk by a factor down to ``min_scale`` (readability floor) when that
     saves tiles; if ``max_tiles`` still cannot be met, it is shrunk further (legibility is
-    then traded for coverage, and the caller's logs say so). Tiles are spread evenly, so
-    neighbours overlap by at least ``overlap`` of a tile edge.
+    then traded for coverage, and the caller's logs say so). The region is split evenly:
+    tiles are only as large as needed and neighbours share exactly ``overlap * tile_px``
+    (sent) pixels, so any entry narrower than the overlap is whole in at least one tile.
     """
     x0, y0, x1, y1 = region
     rw, rh = max(1, x1 - x0), max(1, y1 - y0)
@@ -782,8 +790,9 @@ def plan_tiles(
         s *= 0.9
         n = _axis_count(rw * s, tile_px, ov) * _axis_count(rh * s, tile_px, ov)
     n_cols, n_rows = _axis_count(rw * s, tile_px, ov), _axis_count(rh * s, tile_px, ov)
-    side = tile_px / s  # tile edge in source pixels
-    tw, th = min(rw, side), min(rh, side)
+    side, ov_src = tile_px / s, ov / s  # tile edge / overlap in source pixels
+    tw = min(rw, side, (rw + (n_cols - 1) * ov_src) / n_cols)
+    th = min(rh, side, (rh + (n_rows - 1) * ov_src) / n_rows)
     xs = np.linspace(x0, x1 - tw, n_cols) if n_cols > 1 else np.array([x0])
     ys = np.linspace(y0, y1 - th, n_rows) if n_rows > 1 else np.array([y0])
     tiles = []
@@ -820,12 +829,20 @@ def _px_per_pt(img: np.ndarray, page_size: tuple[float, float] | None, dpi: floa
     return (dpi if dpi and dpi > 0 else cfg.render_dpi) / 72.0
 
 
-def _analysis_tiles(img: np.ndarray, cfg: LLMConfig, px_per_pt: float, *, min_dpi: float, max_tiles: int | None = None) -> tuple[tuple[int, int, int, int], list[Tile]]:
+def _analysis_tiles(
+    img: np.ndarray,
+    cfg: LLMConfig,
+    px_per_pt: float,
+    *,
+    min_dpi: float,
+    max_tiles: int | None = None,
+    overlap: float = TILE_OVERLAP,
+) -> tuple[tuple[int, int, int, int], list[Tile]]:
     """Content region of a sheet (title block excluded) and its tile plan."""
     region = content_bbox(img, find_title_block(img))
     image_dpi = px_per_pt * 72.0
     min_scale = min(1.0, min_dpi / image_dpi) if image_dpi > 0 else 1.0
-    tiles = plan_tiles(region, cfg.tile_max_px, max_tiles=max_tiles or cfg.max_tiles, min_scale=min_scale)
+    tiles = plan_tiles(region, cfg.tile_max_px, max_tiles=max_tiles or cfg.max_tiles, min_scale=min_scale, overlap=overlap)
     if tiles and tiles[0].scale * image_dpi < min_dpi * 0.75:
         _log_event("tiling", logging.WARNING, note="sheet too large for tile budget; text may be hard to read",
                    effective_dpi=round(tiles[0].scale * image_dpi), tiles=len(tiles))
@@ -1031,11 +1048,11 @@ CLASSIFY_SHEET_PROMPT = """Identify this drawing sheet from its title block.
 5. confidence: 0-1, how sure you are of the sheet number and type together.
 6. evidence: a few words on where you read the number and what the drawing area contains."""
 
-READ_LEGEND_PROMPT = """This sheet contains symbol / line-type / abbreviation legends for mechanical and plumbing drawings. Extract every legend entry visible in the image.
+READ_LEGEND_PROMPT = """This sheet contains symbol / line-type / abbreviation legends for mechanical and plumbing drawings. Extract every entry a piping estimator needs, working section by section; a missing entry is worse than a long answer.
 
-- abbreviations: each abbreviation entry (abbr exactly as printed, meaning as printed). Set system to the piping system code when the abbreviation is used as a pipe-label system token (e.g. CW -> CW, V -> VENT, W -> SAN, G -> GAS, CD -> CD); otherwise null (fixtures, equipment, general terms such as AFF, TYP, EXIST).
-- line_types: each piping line-type sample (a drawn line with its meaning, e.g. a dashed line "VENT", a line broken by "CW" meaning "DOMESTIC COLD WATER"). system = the piping system code; abbreviation = the letters drawn inside the line sample, if any; dashed = whether the sample is dashed; bbox = the sample line's box on the 0-1000 grid of this image. Skip ductwork, electrical and non-piping line types.
-- symbols: each plumbing / piping symbol entry (fixtures, drains, cleanouts, valves, devices, fittings). label = its description as printed; fixture_type = the fixture type code when it is a plumbing fixture or plumbing equipment, else null; abbreviation = the tag or letters shown with it, if any; bbox = the symbol graphic's box on the 0-1000 grid. Skip HVAC air-side symbols (diffusers, dampers, thermostats, duct fittings).
+- line_types: EVERY row of the piping line-type legend visible in the image (a drawn line sample with its meaning, e.g. a dashed line "VENT", a line broken by "CW" = "DOMESTIC COLD WATER"), including hydronic, gas, refrigerant and fuel lines. system = the piping system code; abbreviation = the letters drawn inside the line sample, if any; dashed = whether the sample is dashed; bbox = the sample line's box on the 0-1000 grid of this image. Skip ductwork and electrical line types.
+- abbreviations: only abbreviations relevant to piping takeoff: piping system / service tokens (also those drawn inside line samples), plumbing fixture and equipment tags (WC, LV, FD, WCO, WH, ...), pipe materials, and status words such as (E), EXIST, ETR. Give abbr exactly as printed and meaning as printed. system = the piping system code when the abbreviation is used as a pipe-label system token (e.g. CW -> CW, V -> VENT, W -> SAN, G -> GAS, CD -> CD), else null. Skip general, electrical, HVAC air-side and architectural abbreviations (AMPERES, AHU, CFM, GFCI, GYP, ...).
+- symbols: each plumbing / piping symbol entry (fixtures, drains, cleanouts, valves, devices, specialties, fittings). label = its description as printed; fixture_type = the fixture type code when it is a plumbing fixture or plumbing equipment, else null; abbreviation = the tag or letters shown with it, if any; bbox = the symbol graphic's box on the 0-1000 grid. Skip HVAC air-side symbols (diffusers, dampers, thermostats, duct fittings).
 Return empty lists for sections with nothing visible."""
 
 READ_SCHEDULE_PROMPT = """Extract plumbing fixture and equipment schedule rows visible in this image.
@@ -1095,9 +1112,8 @@ SHEET_SCHEMA = _obj(
     }
 )
 
-LEGEND_SCHEMA = _obj(
+LEGEND_SCHEMA = _obj(  # line types first: generation follows schema order, most important first
     {
-        "abbreviations": {"type": "array", "items": _obj({"abbr": _STR, "meaning": _STR, "system": _nullable(_SYSTEM_ENUM)})},
         "line_types": {
             "type": "array",
             "items": _obj(
@@ -1110,6 +1126,7 @@ LEGEND_SCHEMA = _obj(
                 }
             ),
         },
+        "abbreviations": {"type": "array", "items": _obj({"abbr": _STR, "meaning": _STR, "system": _nullable(_SYSTEM_ENUM)})},
         "symbols": {
             "type": "array",
             "items": _obj(
@@ -1567,12 +1584,13 @@ def _tiled_requests(
     dpi: float | None = None,
     min_dpi: float = MIN_READABLE_DPI,
     max_tiles: int | None = None,
+    overlap: float = TABLE_OVERLAP,
 ) -> tuple[list[tuple[Tile, dict[str, Any]]], float, np.ndarray] | None:
     """Tile a sheet, run one request per tile (parallel), return successful (tile, payload)."""
     cfg = get_config()
     img = load_image(image_path)
     px_per_pt = _px_per_pt(img, page_size, dpi, cfg)
-    region, tiles = _analysis_tiles(img, cfg, px_per_pt, min_dpi=min_dpi, max_tiles=max_tiles)
+    region, tiles = _analysis_tiles(img, cfg, px_per_pt, min_dpi=min_dpi, max_tiles=max_tiles, overlap=overlap)
     budget = _current_budget(image_path)
 
     def one(tile: Tile) -> tuple[Tile, dict[str, Any]] | None:
@@ -1633,6 +1651,15 @@ def _merge_legend(results: Sequence[tuple[Tile, Mapping[str, Any]]], px_per_pt: 
             return
         if (prev := legend.system_aliases.get(token)) is not None and prev != system:
             logger.debug("llm: legend alias %s maps to both %s and %s; keeping %s", token, prev, system, prev)
+            return
+        # Combined M/P master legends reuse tokens across disciplines (HWR = heating hot water
+        # return on the HVAC side, domestic recirculation on plumbing sheets; RD = refrigerant
+        # discharge vs roof drain). Never let such a legend move a known token to another
+        # *category* of system — the plumbing default stays; the meaning is kept in
+        # `abbreviations` for the estimator.
+        default = ALIAS_TO_SYSTEM.get(token)
+        if default is not None and default != system and SYSTEMS[default].category != SYSTEMS[system].category:
+            logger.debug("llm: legend maps %s to %s; keeping default %s (different category)", token, system, default)
             return
         legend.system_aliases[token] = system
 
@@ -1934,7 +1961,7 @@ def describe_sheet_for_raster(image_path: PathLike, *, max_tiles: int | None = N
     try:
         cfg = get_config()
         out = _tiled_requests(image_path, "describe_sheet", DESCRIBE_SHEET_PROMPT, DESCRIBE_SCHEMA, "medium", "drawing sheet",
-                              min_dpi=10_000.0, max_tiles=max_tiles or max(cfg.max_tiles, 9))
+                              min_dpi=10_000.0, max_tiles=max_tiles or max(cfg.max_tiles, 9), overlap=TILE_OVERLAP)
         if out is None:
             return {}
         results, _, img = out
