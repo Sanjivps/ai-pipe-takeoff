@@ -1,0 +1,72 @@
+import * as TooltipPrimitive from '@radix-ui/react-tooltip';
+import { useContext, type ReactNode } from 'react';
+
+import { cn } from '@/lib/cn';
+
+import { TooltipProviderContext } from './tooltip-context';
+
+export interface TooltipProviderProps {
+  children: ReactNode;
+  /** Delay before the first tooltip opens (ms). */
+  delayDuration?: number;
+}
+
+/** Mount once near the root so neighbouring tooltips open instantly after the first. */
+export function TooltipProvider({ children, delayDuration = 400 }: TooltipProviderProps) {
+  return (
+    <TooltipPrimitive.Provider delayDuration={delayDuration} skipDelayDuration={300}>
+      <TooltipProviderContext.Provider value>{children}</TooltipProviderContext.Provider>
+    </TooltipPrimitive.Provider>
+  );
+}
+
+export interface TooltipProps {
+  /** Tooltip text. When empty, the child renders without a tooltip. */
+  content: ReactNode;
+  /** A single focusable element (button, link...). */
+  children: ReactNode;
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  align?: 'start' | 'center' | 'end';
+  /** Keyboard shortcut shown after the text, e.g. `<Kbd>V</Kbd>`. */
+  shortcut?: ReactNode;
+  delayDuration?: number;
+  className?: string;
+}
+
+/** Short hint on hover/focus. Never put essential information only in a tooltip. */
+export function Tooltip({
+  content,
+  children,
+  side = 'top',
+  align = 'center',
+  shortcut,
+  delayDuration,
+  className,
+}: TooltipProps) {
+  const hasProvider = useContext(TooltipProviderContext);
+  if (content == null || content === '' || content === false) return <>{children}</>;
+
+  const tooltip = (
+    <TooltipPrimitive.Root delayDuration={delayDuration}>
+      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Content
+          side={side}
+          align={align}
+          sideOffset={6}
+          collisionPadding={8}
+          className={cn(
+            'z-popover flex max-w-xs items-center gap-2 rounded bg-ink px-2 py-1 text-xs text-ink-inverse',
+            'data-[state=delayed-open]:animate-fade-in',
+            className,
+          )}
+        >
+          <span>{content}</span>
+          {shortcut ? <span className="text-ink-faint">{shortcut}</span> : null}
+        </TooltipPrimitive.Content>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
+  );
+
+  return hasProvider ? tooltip : <TooltipPrimitive.Provider>{tooltip}</TooltipPrimitive.Provider>;
+}

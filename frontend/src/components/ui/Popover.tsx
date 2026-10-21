@@ -1,0 +1,50 @@
+import * as PopoverPrimitive from '@radix-ui/react-popover';
+import type { ReactNode } from 'react';
+
+import { cn } from '@/lib/cn';
+
+export const Popover = PopoverPrimitive.Root;
+export const PopoverTrigger = PopoverPrimitive.Trigger;
+export const PopoverAnchor = PopoverPrimitive.Anchor;
+export const PopoverClose = PopoverPrimitive.Close;
+
+export interface PopoverContentProps {
+  children: ReactNode;
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  align?: 'start' | 'center' | 'end';
+  sideOffset?: number;
+  className?: string;
+  /** Accessible name when the content has no heading. */
+  'aria-label'?: string;
+  onOpenAutoFocus?: (event: Event) => void;
+}
+
+/** Floating panel anchored to its trigger (non-modal). */
+export function PopoverContent({
+  children,
+  side = 'bottom',
+  align = 'start',
+  sideOffset = 6,
+  className,
+  onOpenAutoFocus,
+  ...aria
+}: PopoverContentProps) {
+  return (
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Content
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        collisionPadding={8}
+        onOpenAutoFocus={onOpenAutoFocus}
+        aria-label={aria['aria-label']}
+        className={cn(
+          'z-popover w-72 rounded-md border border-line bg-surface p-3 text-ink shadow-popover focus:outline-none data-[state=open]:animate-pop-in',
+          className,
+        )}
+      >
+        {children}
+      </PopoverPrimitive.Content>
+    </PopoverPrimitive.Portal>
+  );
+}

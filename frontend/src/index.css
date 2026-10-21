@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Design tokens (light theme). RGB channels so Tailwind opacity modifiers work.
+ * Palette: neutral slate grays + one deep "drafting" blue accent.
+ */
+@layer base {
+  :root {
+    --canvas: 247 248 250; /* app background, #F7F8FA */
+    --surface: 255 255 255; /* cards, panels, top bar */
+    --subtle: 248 250 252; /* hover rows, zebra, wells (slate-50) */
+    --muted: 241 245 249; /* chips, skeletons, pressed (slate-100) */
+
+    --ink: 15 23 42; /* primary text (slate-900) */
+    --ink-muted: 71 85 105; /* secondary text (slate-600) */
+    --ink-subtle: 100 116 139; /* tertiary text, icons (slate-500) */
+    --ink-faint: 148 163 184; /* placeholders, disabled (slate-400) */
+    --ink-inverse: 255 255 255;
+
+    --line: 226 232 240; /* default 1px borders (slate-200) */
+    --line-strong: 203 213 225; /* inputs, emphasized dividers (slate-300) */
+
+    --accent: 31 75 181; /* #1F4BB5 deep drafting blue */
+    --accent-hover: 26 63 152;
+    --accent-active: 22 53 128;
+    --accent-subtle: 238 243 252; /* selected rows, active tab wash */
+    --accent-muted: 199 213 242; /* borders on accent-subtle */
+    --accent-fg: 26 63 152; /* text on accent-subtle */
+
+    --success: 21 128 61;
+    --success-subtle: 240 253 244;
+    --success-fg: 22 101 52;
+    --warning: 180 83 9;
+    --warning-subtle: 255 251 235;
+    --warning-fg: 146 64 14;
+    --danger: 185 28 28;
+    --danger-hover: 153 27 27;
+    --danger-subtle: 254 242 242;
+    --danger-fg: 153 27 27;
+
+    color-scheme: light;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-base text-ink antialiased;
+    font-feature-settings:
+      'cv11' 1,
+      'ss03' 1;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    @apply bg-accent/15;
+  }
+
+  /* Never let a stray focus outline disappear; components use .focus-ring for a softer one. */
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent) / 0.6);
+    outline-offset: 1px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /** Standard keyboard focus ring for interactive controls. */
+  .focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-1 focus-visible:ring-offset-surface;
+  }
+
+  /** Quantities: tabular figures so columns of numbers align. */
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings:
+      'tnum' 1,
+      'cv11' 1;
+  }
+}

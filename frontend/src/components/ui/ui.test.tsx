@@ -1,0 +1,352 @@
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { renderWithProviders } from '@/test/utils';
+
+import {
+  Badge,
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  FileDropzone,
+  fileMatchesAccept,
+  IconButton,
+  Input,
+  Kbd,
+  NumberInput,
+  ProgressBar,
+  SegmentedControl,
+  Switch,
+  Table,
+  TBody,
+  TD,
+  TH,
+  THead,
+  TR,
+  toast,
+} from './index';
+
+describe('Button', () => {
+  it('disables and marks busy while loading', async () => {
+    const onClick = vi.fn();
+    const { user } = renderWithProviders(
+      <Button loading onClick={onClick}>
+        Save
+      </Button>,
+    );
+    const button = screen.getByRole('button', { name: 'Save' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    await user.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('defaults to type=button', () => {
+    renderWithProviders(<Button>Go</Button>);
+    expect(screen.getByRole('button', { name: 'Go' })).toHaveAttribute('type', 'button');
+  });
+
+  it('IconButton has an accessible name and pressed state', () => {
+    renderWithProviders(<IconButton label="Select tool" icon={<svg />} pressed />);
+    expect(screen.getByRole('button', { name: 'Select tool' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+});
+
+describe('Field + inputs', () => {
+  it('wires label, hint and error to the control', () => {
+    renderWithProviders(
+      <Field label="Project name" hint="Shown on exports" error="Name is required" required>
+        <Input />
+      </Field>,
+    );
+    const input = screen.getByLabelText(/Project name/);
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toBeRequired();
+    expect(input).toHaveAccessibleDescription('Name is required');
+  });
+
+  it('NumberInput commits parsed values on blur and Enter, clamps, and steps', async () => {
+    function Harness({ onChange }: { onChange: (v: number | null) => void }) {
+      const [value, setValue] = useState<number | null>(10);
+      return (
+        <Field label="Waste">
+          <NumberInput
+            value={value}
+            min={0}
+            max={50}
+            suffix="%"
+            onChange={(v) => {
+              setValue(v);
+              onChange(v);
+            }}
+          />
+        </Field>
+      );
+    }
+    const onChange = vi.fn();
+    const { user } = renderWithProviders(<Harness onChange={onChange} />);
+    const input = screen.getByLabelText('Waste');
+    expect(input).toHaveValue('10');
+
+    await user.clear(input);
+    await user.type(input, '12 1/2{Enter}');
+    expect(onChange).toHaveBeenLastCalledWith(12.5);
+    expect(input).toHaveValue('12.5');
+
+    await user.clear(input);
+    await user.type(input, '80');
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(50);
+
+    await user.click(input);
+    await user.keyboard('{ArrowDown}');
+    expect(onChange).toHaveBeenLastCalledWith(49);
+
+    await user.clear(input);
+    await user.type(input, 'abc');
+    await user.tab();
+    expect(input).toHaveValue('49');
+  });
+
+  it('Checkbox and Switch report changes', async () => {
+    const onCheck = vi.fn();
+    const onSwitch = vi.fn();
+    const { user } = renderWithProviders(
+      <>
+        <Checkbox checked={false} onCheckedChange={onCheck} label="Include sheet" />
+        <Switch checked={false} onCheckedChange={onSwitch} label="Show existing pipe" />
+      </>,
+    );
+    await user.click(screen.getByLabelText('Include sheet'));
+    expect(onCheck).toHaveBeenCalledWith(true);
+    await user.click(screen.getByRole('switch', { name: 'Show existing pipe' }));
+    expect(onSwitch).toHaveBeenCalledWith(true);
+  });
+
+  it('Checkbox supports the mixed state', () => {
+    renderWithProviders(
+      <Checkbox checked={false} indeterminate onCheckedChange={() => {}} aria-label="All" />,
+    );
+    expect(screen.getByRole('checkbox', { name: 'All' })).toHaveAttribute('aria-checked', 'mixed');
+  });
+});
+
+describe('SegmentedControl', () => {
+  it('behaves as a radio group with arrow-key navigation', async () => {
+    function Harness() {
+      const [value, setValue] = useState<'ftin' | 'decimal'>('ftin');
+      return (
+        <SegmentedControl
+          aria-label="Length format"
+          value={value}
+          onValueChange={setValue}
+          options={[
+            { value: 'ftin', label: `ft-in` },
+            { value: 'decimal', label: 'Decimal' },
+          ]}
+        />
+      );
+    }
+    const { user } = renderWithProviders(<Harness />);
+    const ftin = screen.getByRole('radio', { name: 'ft-in' });
+    expect(ftin).toHaveAttribute('aria-checked', 'true');
+    await user.click(ftin);
+    await user.keyboard('{ArrowRight}');
+    const decimal = screen.getByRole('radio', { name: 'Decimal' });
+    expect(decimal).toHaveAttribute('aria-checked', 'true');
+    expect(decimal).toHaveFocus();
+  });
+});
+
+describe('ConfirmDialog', () => {
+  it('waits for async confirmation and closes on success', async () => {
+    let resolve!: () => void;
+    const onConfirm = vi.fn(() => new Promise<void>((r) => (resolve = r)));
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <ConfirmDialog
+          open={open}
+          onOpenChange={setOpen}
+          title="Delete project?"
+          description="All sheets and takeoff items are removed."
+          confirmLabel="Delete project"
+          tone="danger"
+          onConfirm={onConfirm}
+        />
+      );
+    }
+    const { user } = renderWithProviders(<Harness />);
+    expect(screen.getByRole('dialog', { name: 'Delete project?' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete project' }));
+    expect(onConfirm).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Delete project' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    );
+    await act(async () => {
+      resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('stays open when confirmation fails', async () => {
+    const onOpenChange = vi.fn();
+    const { user } = renderWithProviders(
+      <ConfirmDialog
+        open
+        onOpenChange={onOpenChange}
+        title="Re-analyze sheet?"
+        confirmLabel="Re-analyze"
+        onConfirm={() => Promise.reject(new Error('nope'))}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Re-analyze' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Re-analyze' })).not.toBeDisabled(),
+    );
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+});
+
+describe('Toasts', () => {
+  it('shows and dismisses toasts', async () => {
+    const { user } = renderWithProviders(<div />);
+    act(() => {
+      toast.success('Export ready', 'takeoff.xlsx was downloaded.');
+      toast.error('Upload failed', 'File is not a PDF');
+    });
+    expect(screen.getByText('Export ready')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Upload failed');
+    await user.click(screen.getAllByRole('button', { name: 'Dismiss notification' })[0]!);
+    expect(screen.queryByText('Export ready')).not.toBeInTheDocument();
+  });
+
+  it('auto-dismisses after the duration', () => {
+    vi.useFakeTimers();
+    try {
+      renderWithProviders(<div />);
+      act(() => {
+        toast({ title: 'Saved', duration: 1000 });
+      });
+      expect(screen.getByText('Saved')).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1100);
+      });
+      expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('replaces a toast that reuses an id', () => {
+    renderWithProviders(<div />);
+    act(() => {
+      toast({ id: 'upload', title: 'Uploading set.pdf', duration: Infinity });
+      toast({ id: 'upload', title: 'Uploaded set.pdf', tone: 'success' });
+    });
+    expect(screen.queryByText('Uploading set.pdf')).not.toBeInTheDocument();
+    expect(screen.getByText('Uploaded set.pdf')).toBeInTheDocument();
+  });
+});
+
+describe('FileDropzone', () => {
+  const pdf = new File(['%PDF'], 'set.pdf', { type: 'application/pdf' });
+  const png = new File(['x'], 'photo.png', { type: 'image/png' });
+
+  it('matches accept rules', () => {
+    expect(fileMatchesAccept(pdf, '.pdf')).toBe(true);
+    expect(fileMatchesAccept(new File(['x'], 'SET.PDF'), '.pdf')).toBe(true);
+    expect(fileMatchesAccept(png, '.pdf,application/pdf')).toBe(false);
+    expect(fileMatchesAccept(png, 'image/*')).toBe(true);
+    expect(fileMatchesAccept(png, undefined)).toBe(true);
+  });
+
+  it('accepts dropped PDFs and rejects other files and oversize files', () => {
+    const onFiles = vi.fn();
+    const onReject = vi.fn();
+    renderWithProviders(
+      <FileDropzone
+        accept=".pdf,application/pdf"
+        multiple
+        maxSizeBytes={3}
+        onFiles={onFiles}
+        onReject={onReject}
+        title="Drop drawing sets here"
+      />,
+    );
+    const zone = screen.getByRole('button', { name: /Drop drawing sets here/ });
+    const big = new File(['%PDF-1.7 long'], 'big.pdf', { type: 'application/pdf' });
+    const small = new File(['%P'], 'ok.pdf', { type: 'application/pdf' });
+    fireEvent.drop(zone, { dataTransfer: { files: [small, png, big] } });
+    expect(onFiles).toHaveBeenCalledWith([small]);
+    expect(onReject).toHaveBeenCalledWith([
+      expect.objectContaining({ file: png }),
+      expect.objectContaining({ file: big, reason: expect.stringMatching(/limit/) as string }),
+    ]);
+  });
+
+  it('accepts files from the picker', async () => {
+    const onFiles = vi.fn();
+    const { container, user } = renderWithProviders(
+      <FileDropzone accept=".pdf" onFiles={onFiles} />,
+    );
+    const input = container.querySelector('input[type=file]') as HTMLInputElement;
+    await user.upload(input, pdf);
+    expect(onFiles).toHaveBeenCalledWith([pdf]);
+  });
+});
+
+describe('display primitives', () => {
+  it('renders badges, progress, empty states, kbd and tables accessibly', () => {
+    renderWithProviders(
+      <>
+        <Badge tone="success" dot>
+          Verified
+        </Badge>
+        <ProgressBar value={0.42} label="Analyzing set.pdf" />
+        <ProgressBar value={null} label="Uploading" />
+        <EmptyState title="No sheets yet" description="Upload a PDF to get started." />
+        <Kbd combo="shift+z" />
+        <Table>
+          <THead>
+            <tr>
+              <TH>System</TH>
+              <TH numeric sort="asc" onSort={() => {}}>
+                Length
+              </TH>
+            </tr>
+          </THead>
+          <TBody zebra>
+            <TR selected>
+              <TD>Sanitary</TD>
+              <TD numeric>120.5</TD>
+            </TR>
+          </TBody>
+        </Table>
+      </>,
+    );
+    expect(screen.getByText('Verified')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Analyzing set.pdf' })).toHaveAttribute(
+      'aria-valuenow',
+      '42',
+    );
+    expect(screen.getByRole('progressbar', { name: 'Uploading' })).not.toHaveAttribute(
+      'aria-valuenow',
+    );
+    expect(screen.getByRole('heading', { name: 'No sheets yet' })).toBeInTheDocument();
+    expect(screen.getByText('Z')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Length/ })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    );
+    expect(screen.getByRole('row', { selected: true })).toBeInTheDocument();
+  });
+});

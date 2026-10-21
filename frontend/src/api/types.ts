@@ -1,0 +1,550 @@
+/**
+ * TypeScript mirror of the backend API contract (`backend/app/schemas.py`) plus the
+ * `/api/meta` vocabularies (`backend/app/systems.py::meta_payload`) and `/api/health`.
+ *
+ * Conventions
+ * - Field names are identical to the Python models (snake_case on the wire).
+ * - Response models (`*Out`, `SheetDetail`, `Takeoff`, ...) list every field as present:
+ *   Pydantic serializes defaults, so a field with a default is never missing — it may be `null`.
+ * - Request models (`*Create`, `*Update`, ...) mark defaulted fields optional (`?`).
+ * - Geometry is in display-space PDF points (origin top-left, y down, 1 pt = 1/72 in).
+ * - Lengths are feet, sizes are nominal inches. Datetimes are ISO-8601 strings
+ *   (see `parseApiDate` in `lib/format.ts`).
+ *
+ * Keep this file in sync with `schemas.py`.
+ */
+
+/** ISO-8601 datetime string as serialized by the backend. */
+export type IsoDateTime = string;
+
+/** `[x, y]` in display-space PDF points. */
+export type Point = [number, number];
+
+/** `[x0, y0, x1, y1]` with x0 <= x1 and y0 <= y1, display-space PDF points. */
+export type BBox = [number, number, number, number];
+
+export type ItemSource = 'auto' | 'manual';
+/** `auto` = untouched detection, `verified` = confirmed by the estimator, `edited` = changed. */
+export type ItemStatus = 'auto' | 'verified' | 'edited';
+export type JobStatus = 'queued' | 'running' | 'done' | 'error';
+export type DocStatus = 'queued' | 'processing' | 'ready' | 'error';
+export type SheetStatus = 'pending' | 'analyzing' | 'ready' | 'skipped' | 'error';
+export type DocumentKind = 'vector' | 'raster' | 'mixed';
+export type JobKind = 'analyze_document' | 'reanalyze_sheet';
+export type ScaleSource = 'text' | 'calibrated' | 'llm' | 'default' | 'none';
+export type ViewKind = 'plan' | 'riser' | 'detail' | 'other';
+
+/** Disciplines produced by the sheet classifier (`pipeline/types.py::Discipline`). */
+export type Discipline =
+  | 'plumbing'
+  | 'mechanical'
+  | 'mep'
+  | 'architectural'
+  | 'electrical'
+  | 'fire'
+  | 'civil'
+  | 'structural'
+  | 'other'
+  | 'unknown';
+
+/** Sheet types produced by the sheet classifier (`pipeline/types.py::SheetType`). */
+export type SheetType =
+  | 'plan'
+  | 'enlarged_plan'
+  | 'riser'
+  | 'detail'
+  | 'schedule'
+  | 'legend'
+  | 'specs'
+  | 'cover'
+  | 'other';
+
+/** System codes defined in `systems.py`. API fields stay `string` (unknown codes may appear). */
+export type KnownSystemCode =
+  | 'SAN'
+  | 'VENT'
+  | 'STORM'
+  | 'CW'
+  | 'HW'
+  | 'HWR'
+  | 'GAS'
+  | 'CD'
+  | 'HHW'
+  | 'CHW'
+  | 'CNDW'
+  | 'RL'
+  | 'UNKNOWN';
+
+/** The three kinds of takeoff items an estimator edits on a sheet. */
+export type ItemKind = 'pipe' | 'fitting' | 'fixture';
+
+// ------------------------------------------------------------------ settings
+
+export interface MaterialRule {
+  /** SYSTEMS code */
+  system: string;
+  min_size_in: number;
+  max_size_in: number;
+  /** e.g. "PVC DWV Sch 40", "Copper Type L" */
+  material: string;
+  stick_length_ft: number;
+  /** Optional pricing; 0 = not priced. */
+  unit_cost_per_ft: number;
+}
+
+/**
+ * Project settings. `PUT /projects/{pid}/settings` replaces the whole object, so always
+ * send a complete value (load it, change fields, send it back).
+ */
+export interface ProjectSettings {
+  /** Applied to pipe LF. */
+  waste_factor_pct: number;
+  /** Include "(E)" existing pipe in material totals. */
+  include_existing: boolean;
+  /** Use vision-LLM assists when an API key is configured. */
+  use_llm: boolean;
+  /** 0 disables hanger line items. */
+  hanger_spacing_ft: number;
+  /** fitting type -> $/ea */
+  fitting_unit_cost: Record<string, number>;
+  /** fixture type -> $/ea */
+  fixture_unit_cost: Record<string, number>;
+  /** Empty -> catalog defaults (the GET fills defaults in). */
+  materials: MaterialRule[];
+  /** Project-wide style key -> system code, or null to mark a style as "not a pipe". */
+  style_overrides: Record<string, string | null>;
+}
+
+// ------------------------------------------------------------------ projects
+
+export interface ProjectCreate {
+  name: string;
+  client?: string | null;
+  notes?: string | null;
+}
+
+export interface ProjectUpdate {
+  name?: string | null;
+  client?: string | null;
+  notes?: string | null;
+}
+
+export interface ProjectStats {
+  documents: number;
+  sheets: number;
+  sheets_analyzed: number;
+  sheets_reviewed: number;
+  pipes: number;
+  fittings: number;
+  fixtures: number;
+  total_pipe_ft: number;
+}
+
+export interface ProjectOut {
+  id: string;
+  name: string;
+  client: string | null;
+  notes: string | null;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+  stats: ProjectStats;
+}
+
+// ------------------------------------------------------------- docs / jobs
+
+export interface DocumentOut {
+  id: string;
+  project_id: string;
+  filename: string;
+  page_count: number;
+  status: DocStatus;
+  kind: DocumentKind | null;
+  error: string | null;
+  created_at: IsoDateTime;
+}
+
+export interface JobOut {
+  id: string;
+  project_id: string;
+  document_id: string | null;
+  sheet_id: string | null;
+  kind: JobKind;
+  status: JobStatus;
+  /** 0..1 */
+  progress: number;
+  message: string | null;
+  error: string | null;
+  created_at: IsoDateTime;
+  finished_at: IsoDateTime | null;
+}
+
+export interface UploadResult {
+  document: DocumentOut;
+  job: JobOut;
+}
+
+// ------------------------------------------------------------------- sheets
+
+export interface ScaleOut {
+  pts_per_ft: number | null;
+  text: string | null;
+  source: ScaleSource;
+  nts: boolean;
+  confidence: number;
+  warning: string | null;
+}
+
+export interface ViewOut {
+  id: number;
+  bbox: BBox;
+  title: string | null;
+  number: string | null;
+  kind: ViewKind;
+  scale: ScaleOut;
+}
+
+export interface SheetCounts {
+  pipes: number;
+  fittings: number;
+  fixtures: number;
+  pipe_ft: number;
+}
+
+export interface SheetOut {
+  id: string;
+  project_id: string;
+  document_id: string;
+  page_index: number;
+  sheet_number: string | null;
+  title: string | null;
+  /** A `Discipline` value; typed loosely because the server may add values. */
+  discipline: string;
+  /** A `SheetType` value; typed loosely because the server may add values. */
+  sheet_type: string;
+  /** Display-space width in points. */
+  width: number;
+  height: number;
+  rotation: number;
+  image_url: string;
+  thumb_url: string;
+  image_dpi: number;
+  has_vector: boolean;
+  is_raster: boolean;
+  status: SheetStatus;
+  /** Counted in the takeoff. */
+  included: boolean;
+  /** Estimator marked the sheet as reviewed. */
+  reviewed: boolean;
+  scale: ScaleOut;
+  views: ViewOut[];
+  warnings: string[];
+  counts: SheetCounts;
+}
+
+export interface SheetUpdate {
+  sheet_number?: string | null;
+  title?: string | null;
+  discipline?: string | null;
+  sheet_type?: string | null;
+  included?: boolean | null;
+  reviewed?: boolean | null;
+}
+
+/**
+ * Set a sheet's (or one view's) scale. Provide exactly one of:
+ * `pts_per_ft`, `preset` (e.g. `1/4" = 1'-0"`), or `p1` + `p2` + `distance_ft` (calibration).
+ */
+export interface ScaleSet {
+  /** null/omitted = whole sheet (all views without explicit NTS). */
+  view_id?: number | null;
+  pts_per_ft?: number | null;
+  p1?: Point | null;
+  p2?: Point | null;
+  /** Real distance between p1 and p2, in feet. */
+  distance_ft?: number | null;
+  preset?: string | null;
+}
+
+// -------------------------------------------------------------------- items
+
+export interface PipeOut {
+  id: string;
+  sheet_id: string;
+  points: Point[];
+  system: string;
+  size_in: number | null;
+  size_label: string | null;
+  existing: boolean;
+  material: string | null;
+  /** null when no scale applies (NTS view / uncalibrated). */
+  length_ft: number | null;
+  view_id: number | null;
+  style: string | null;
+  confidence: number;
+  source: ItemSource;
+  status: ItemStatus;
+  notes: string | null;
+}
+
+export interface PipeCreate {
+  /** At least two points. */
+  points: Point[];
+  system?: string;
+  size_in?: number | null;
+  existing?: boolean;
+  material?: string | null;
+  notes?: string | null;
+}
+
+export interface PipeUpdate {
+  points?: Point[] | null;
+  system?: string | null;
+  size_in?: number | null;
+  existing?: boolean | null;
+  material?: string | null;
+  /** Omit to let the server mark the pipe `edited`. */
+  status?: ItemStatus | null;
+  notes?: string | null;
+}
+
+export interface FittingOut {
+  id: string;
+  sheet_id: string;
+  x: number;
+  y: number;
+  type: string;
+  system: string;
+  size_in: number | null;
+  size2_in: number | null;
+  size_label: string | null;
+  view_id: number | null;
+  confidence: number;
+  source: ItemSource;
+  status: ItemStatus;
+}
+
+export interface FittingCreate {
+  x: number;
+  y: number;
+  type: string;
+  system?: string;
+  size_in?: number | null;
+  size2_in?: number | null;
+}
+
+export interface FittingUpdate {
+  x?: number | null;
+  y?: number | null;
+  type?: string | null;
+  system?: string | null;
+  size_in?: number | null;
+  size2_in?: number | null;
+  status?: ItemStatus | null;
+}
+
+export interface FixtureOut {
+  id: string;
+  sheet_id: string;
+  bbox: BBox;
+  type: string;
+  tag: string | null;
+  system: string | null;
+  view_id: number | null;
+  confidence: number;
+  source: ItemSource;
+  status: ItemStatus;
+}
+
+export interface FixtureCreate {
+  bbox: BBox;
+  type: string;
+  tag?: string | null;
+}
+
+export interface FixtureUpdate {
+  bbox?: BBox | null;
+  type?: string | null;
+  tag?: string | null;
+  status?: ItemStatus | null;
+}
+
+/** Count-by-example: the estimator boxes one symbol, the server finds the rest. */
+export interface FindSimilarRequest {
+  bbox: BBox;
+  /** Fixture type to assign to matches. */
+  type: string;
+  tag?: string | null;
+  scope?: 'sheet' | 'project';
+  /** Similarity 0..1 (default 0.8). */
+  threshold?: number;
+}
+
+export interface FindSimilarResult {
+  created: FixtureOut[];
+  matched_sheets: number;
+}
+
+export type BulkOp = 'update' | 'delete' | 'verify';
+
+export interface BulkItems {
+  op: BulkOp;
+  pipe_ids?: string[];
+  fitting_ids?: string[];
+  fixture_ids?: string[];
+  /** For op=update: applied to every selected item where applicable. */
+  system?: string | null;
+  size_in?: number | null;
+  existing?: boolean | null;
+  type?: string | null;
+}
+
+export interface StyleStatOut {
+  style: string;
+  width: number;
+  color: string;
+  dashes: string;
+  layer: string;
+  n_segments: number;
+  total_length: number;
+  ortho_ratio: number;
+  label_hits: number;
+  classification: string | null;
+  score: number;
+  sample: BBox | null;
+}
+
+export interface SheetDetail {
+  sheet: SheetOut;
+  pipes: PipeOut[];
+  fittings: FittingOut[];
+  fixtures: FixtureOut[];
+  style_stats: StyleStatOut[];
+}
+
+export interface ReanalyzeRequest {
+  /** Merged into the sheet's overrides: style key -> system code, or null = not a pipe. */
+  style_overrides?: Record<string, string | null>;
+  /** Keep manual / verified / edited items (default true). */
+  keep_reviewed?: boolean;
+}
+
+// ------------------------------------------------------------------ takeoff
+
+export type TakeoffCategory = 'pipe' | 'fitting' | 'fixture' | 'hanger';
+export type TakeoffUnit = 'LF' | 'EA';
+
+export interface TakeoffLine {
+  category: TakeoffCategory;
+  system: string | null;
+  system_name: string | null;
+  /** e.g. '2" PVC DWV Sch 40 — Sanitary / Waste' */
+  description: string;
+  /** Fitting / fixture type code. */
+  item_type: string | null;
+  size_in: number | null;
+  size_label: string | null;
+  size2_label: string | null;
+  material: string | null;
+  /** LF for pipe (before waste), EA otherwise. */
+  quantity: number;
+  unit: TakeoffUnit;
+  waste_pct: number;
+  quantity_with_waste: number;
+  /** Pipe only: ceil(LF with waste / stick length). */
+  sticks: number | null;
+  unit_cost: number | null;
+  extended_cost: number | null;
+  existing: boolean;
+  /** Sheet numbers contributing to this line. */
+  sheets: string[];
+}
+
+export interface TakeoffSummary {
+  total_pipe_ft: number;
+  total_pipe_ft_with_waste: number;
+  fittings: number;
+  fixtures: number;
+  by_system_ft: Record<string, number>;
+  total_cost: number | null;
+}
+
+export interface Takeoff {
+  project_id: string;
+  generated_at: IsoDateTime;
+  lines: TakeoffLine[];
+  summary: TakeoffSummary;
+  /** e.g. "P1.0B has no scale — pipe lengths excluded" */
+  warnings: string[];
+  sheets_included: string[];
+}
+
+/** Query options shared by the takeoff endpoint and the CSV / XLSX exports. */
+export interface TakeoffQuery {
+  /** Overrides the project setting when given. */
+  includeExisting?: boolean;
+  /** Restrict to these sheets (ids). Omitted or empty = all included sheets. */
+  sheetIds?: string[];
+}
+
+// ------------------------------------------------------------- meta / health
+
+export type SystemCategory = 'drainage' | 'vent' | 'water' | 'gas' | 'hydronic' | 'other';
+
+export interface SystemMeta {
+  code: string;
+  name: string;
+  category: SystemCategory;
+  /** Hex color used for overlays and exports. */
+  color: string;
+  /** Upper-case label tokens. */
+  aliases: string[];
+}
+
+export interface FixtureTypeMeta {
+  code: string;
+  name: string;
+  /** Typical plan tag abbreviations, upper-case. */
+  tags: string[];
+  /** Systems usually connected. */
+  systems: string[];
+}
+
+export interface FittingTypeMeta {
+  code: string;
+  name: string;
+}
+
+export interface NominalSizeMeta {
+  /** Nominal inches. */
+  value: number;
+  /** Estimator notation, e.g. `1-1/2"`. */
+  label: string;
+}
+
+/** `GET /api/meta` */
+export interface Meta {
+  systems: SystemMeta[];
+  fixture_types: FixtureTypeMeta[];
+  fitting_types: FittingTypeMeta[];
+  nominal_sizes: NominalSizeMeta[];
+  llm_available: boolean;
+}
+
+/** `GET /api/health` */
+export interface Health {
+  status: 'ok' | (string & {});
+  llm_available: boolean;
+  version: string;
+}
+
+/** FastAPI error body. `detail` is a string, or a list for 422 validation errors. */
+export interface ApiErrorBody {
+  /** `string`, or `ValidationErrorItem[]` for 422s; anything else is treated as unknown. */
+  detail?: unknown;
+}
+
+export interface ValidationErrorItem {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+}
