@@ -20,7 +20,15 @@ from app.pipeline.sheet_meta import (
 )
 from app.pipeline.types import PageData, Segment, SheetMeta, TextSpan
 
-from sheet_meta_helpers import ARCH_D, HALF_11X17, PageBuilder, plan_linework
+from sheet_meta_helpers import (
+    ARCH_D,
+    HALF_11X17,
+    PageBuilder,
+    extract_generated_page,
+    generated_pages,
+    has_text_layer,
+    plan_linework,
+)
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
 
@@ -391,3 +399,38 @@ def test_client_raster_set_degrades_gracefully():
             assert meta.analyze is False
     finally:
         doc.close()
+
+
+# =============================================================================
+# Generated synthetic sets (tests/fixtures/generated, built by tests/fixtures/synth)
+# =============================================================================
+
+GENERATED = generated_pages()
+
+
+def _norm(t):
+    return " ".join((t or "").upper().split())
+
+
+@pytest.mark.skipif(not GENERATED, reason="no generated synthetic sets")
+@pytest.mark.parametrize("pdf,index,truth", GENERATED, ids=[f"{p.stem}-p{i}" for p, i, _ in GENERATED])
+def test_generated_sets_match_truth(pdf, index, truth):
+    page = extract_generated_page(pdf, index)
+    if page is None:
+        pytest.skip("pdf_extract not available")
+    meta = analyze_sheet_meta(page)
+    if not has_text_layer(truth):
+        # Raster / SHX text: nothing to read; must degrade (the LLM step fills these in).
+        assert meta.sheet_number in (None, truth["sheet_number"])
+        if page.is_raster:
+            assert meta.analyze is False and meta.confidence == 0.0
+        return
+    if any(L.text.strip().upper() == "TBD" for L in text_lines(page)) and _norm(truth["title"]) != "TBD":
+        pytest.skip("generator placeholder sheet (title not drawn yet)")
+    assert meta.sheet_number == truth["sheet_number"]
+    assert _norm(meta.title) == _norm(truth["title"])
+    assert meta.discipline == truth["discipline"]
+    assert meta.sheet_type == truth["sheet_type"]
+    expect_analyze = truth["discipline"] in ("plumbing", "mechanical", "mep") and truth["sheet_type"] in (
+        "plan", "enlarged_plan", "riser")
+    assert meta.analyze is expect_analyze

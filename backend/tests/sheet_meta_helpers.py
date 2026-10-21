@@ -5,8 +5,11 @@ exports look: glyph advance ~0.6 x size, line box height = size.
 """
 from __future__ import annotations
 
+import json
 import math
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 from app.pipeline.types import PageData, Segment, Style, TextSpan, VPath
@@ -234,3 +237,48 @@ def riser_linework(pb: PageBuilder, x0: float, y0: float, x1: float, y1: float) 
         yy = y0 + dy + k * (y1 - y0 - dy) / 4
         pb.line(cx, yy, cx + dx, yy - dy, width=1.4)
         pb.line(cx, yy, cx - dx, yy - dy, width=1.4)
+
+
+# ----------------------------------------------------------------------------- generated sets
+
+# TAKEOFF_GENERATED_DIR lets a developer point these checks at a freshly built set.
+GENERATED_DIR = Path(os.environ.get("TAKEOFF_GENERATED_DIR") or Path(__file__).resolve().parent / "fixtures" / "generated")
+
+
+def generated_pages() -> list[tuple[Path, int, dict]]:
+    """``(pdf, page index, page truth)`` for every generated synthetic set
+    (``fixtures/generated/<name>.pdf`` + ``<name>.truth.json``); empty when none exist.
+    The set's variant info is attached to each page truth as ``_variant``."""
+    out: list[tuple[Path, int, dict]] = []
+    for pdf in sorted(GENERATED_DIR.glob("*.pdf")):
+        truth_path = pdf.with_name(pdf.stem + ".truth.json")
+        if not truth_path.exists():
+            continue
+        try:
+            truth = json.loads(truth_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        variant = truth.get("variant", {}) or {}
+        for i, pg in enumerate(truth.get("pages", [])):
+            out.append((pdf, i, {**pg, "_variant": variant}))
+    return out
+
+
+def extract_generated_page(pdf: Path, index: int) -> Optional[PageData]:
+    """Extract one page with the team's extractor (None when it is not available)."""
+    try:
+        import pymupdf
+        from app.pipeline import pdf_extract
+    except ImportError:
+        return None
+    doc = pymupdf.open(str(pdf))
+    try:
+        return pdf_extract.extract_page(doc[index], index)
+    finally:
+        doc.close()
+
+
+def has_text_layer(page_truth: dict) -> bool:
+    """False for flattened (raster) pages and SHX-text variants: nothing to read."""
+    v = page_truth.get("_variant", {})
+    return not page_truth.get("raster") and not v.get("raster_dpi") and not v.get("shx_text")

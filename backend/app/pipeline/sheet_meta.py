@@ -558,14 +558,17 @@ class TitleBlockInfo:
 
 
 def _near_label(L: TextLine, labels: Sequence[TextLine]) -> bool:
-    """Is ``L`` just below or just right of one of the ``labels``?"""
+    """Is ``L`` just below or just right of one of the ``labels``?
+
+    "Below" tolerates a horizontal offset: field labels sit at the left of a
+    title-block cell while the value is usually centred in it."""
     for lab in labels:
         if lab is L:
             continue
         s = max(L.size, lab.size)
-        below = (
-            -0.5 * s <= L.bbox[1] - lab.bbox[3] <= 4.0 * s
-            and _overlap_1d(L.bbox[0] - 3 * s, L.bbox[2] + 3 * s, lab.bbox[0], lab.bbox[2]) > 0
+        below = -0.5 * s <= L.bbox[1] - lab.bbox[3] <= 4.0 * s and (
+            _overlap_1d(L.bbox[0] - 3 * s, L.bbox[2] + 3 * s, lab.bbox[0], lab.bbox[2]) > 0
+            or lab.bbox[0] - 3 * s <= L.bbox[0] <= lab.bbox[2] + 25 * lab.size
         )
         right = abs(L.cy - lab.cy) <= max(L.height, lab.height) and 0 <= L.bbox[0] - lab.bbox[2] <= 15 * lab.size
         if below or right:
@@ -700,8 +703,8 @@ def _find_title(
     best: Optional[TextLine] = None
     best_score = 0.0
     for L in region:
-        if excluded(L):
-            continue
+        if excluded(L) or _NOISE_RE.search(L.text.upper()):
+            continue  # firm names, stamps, issue / revision boilerplate
         words = _title_words(L.text)
         under_label = bool(title_labels) and _near_label(L, title_labels)
         if not words and not under_label:
@@ -711,9 +714,8 @@ def _find_title(
         prox = math.exp(-d / (10.0 * max(num_size, med)))
         size_f = min(max(L.size / med, 0.5), 4.0) ** 0.5
         side = 1.0 if (L.cy <= num_box[1] or L.bbox[2] <= num_box[0] + 1.0) else 0.6
-        noise = 0.25 if _NOISE_RE.search(L.text.upper()) else 1.0
         lab_w = 2.0 if under_label else 1.0
-        score = kw * prox * size_f * side * noise * lab_w
+        score = kw * prox * size_f * side * lab_w
         if score > best_score:
             best, best_score = L, score
     conf = 0.75

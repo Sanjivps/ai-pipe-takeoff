@@ -22,7 +22,16 @@ from app.pipeline.scale_views import (
 )
 from app.pipeline.types import BBox, PageData, ScaleInfo, Segment, TextSpan, View
 
-from sheet_meta_helpers import ARCH_D, HALF_11X17, PageBuilder, plan_linework, riser_linework
+from sheet_meta_helpers import (
+    ARCH_D,
+    HALF_11X17,
+    PageBuilder,
+    extract_generated_page,
+    generated_pages,
+    has_text_layer,
+    plan_linework,
+    riser_linework,
+)
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
 QUARTER = 'SCALE: 1/4" = 1\'-0"'
@@ -680,3 +689,53 @@ def test_client_raster_set_has_no_views():
             assert primary_scale(views, page) == ScaleInfo(source="none")
     finally:
         doc.close()
+
+
+# =============================================================================
+# Generated synthetic sets (tests/fixtures/generated, built by tests/fixtures/synth)
+# =============================================================================
+
+GENERATED = generated_pages()
+
+
+def _norm(t):
+    return " ".join((t or "").upper().split())
+
+
+def _coverage(outer: BBox, inner: BBox) -> float:
+    return sv._inter_area(outer, inner) / max(sv._area(inner), 1e-9)
+
+
+@pytest.mark.skipif(not GENERATED, reason="no generated synthetic sets")
+@pytest.mark.parametrize("pdf,index,truth", GENERATED, ids=[f"{p.stem}-p{i}" for p, i, _ in GENERATED])
+def test_generated_view_scales_match_truth(pdf, index, truth):
+    page = extract_generated_page(pdf, index)
+    if page is None:
+        pytest.skip("pdf_extract not available")
+    views = detect_views(page)
+    primary = primary_scale(views, page)
+    if not has_text_layer(truth):
+        for v in views:
+            assert all(math.isfinite(c) for c in v.bbox)
+        if page.is_raster:
+            assert views == [] and primary.source == "none"
+        return
+    if any(t.text.strip().upper() == "TBD" for t in page.texts) and _norm(truth["title"]) != "TBD":
+        pytest.skip("generator placeholder sheet (title not drawn yet)")
+    for tv in truth["views"]:
+        match = next((v for v in views if _norm(v.title) == _norm(tv["title"])), None)
+        if match is None and tv.get("number"):
+            match = next((v for v in views if v.number == str(tv["number"])), None)
+        assert match is not None, f"view {tv['title']!r} not found in {[v.title for v in views]}"
+        if tv["nts"]:
+            assert match.scale.pts_per_ft is None and match.scale.nts
+        else:
+            got, want = match.scale.pts_per_ft, tv["pts_per_ft"]
+            half_flagged = bool(match.scale.warning) and "half-size" in match.scale.warning
+            assert got is not None
+            assert got == pytest.approx(want, rel=0.01) or (half_flagged and got == pytest.approx(2 * want, rel=0.01))
+        if tv["kind"] in ("plan", "riser"):
+            assert match.kind == tv["kind"]
+        else:
+            assert match.kind in ("detail", "other")
+        assert _coverage(match.bbox, tuple(tv["bbox"])) >= 0.85, (match.bbox, tv["bbox"])
