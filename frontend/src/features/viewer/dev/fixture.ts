@@ -1050,9 +1050,11 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
     status: 'skipped',
     scale: {
       ...scale(null, null),
-      warning: 'No scale found on this sheet. Set it before measuring.',
+      warning: 'No drawing scale was found on this sheet. Calibrate it to measure pipe lengths.',
     },
-    warnings: ['Image-only sheet — automatic detection requires a vector PDF; use manual tools.'],
+    warnings: [
+      'This is an image-only (scanned) sheet, so it can’t be analyzed automatically. Calibrate the scale and take it off with the manual tools.',
+    ],
   });
   const legendSheet = sheetOut(DEV_SHEET_IDS.legend, 0, {
     sheet_number: 'P0.0',

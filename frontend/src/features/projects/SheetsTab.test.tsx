@@ -118,9 +118,12 @@ describe('SheetsTab: upload', () => {
 
   it('uses the server upload limit', async () => {
     const xhr = installFakeXhr();
-    mockProjectServer({}, { 'GET /api/meta': () => makeMeta({ max_upload_mb: 1 }) });
+    mockProjectServer(
+      {},
+      { 'GET /api/meta': () => makeMeta({ max_upload_mb: 1, max_pages: 500 }) },
+    );
     renderRoute(SHEETS_URL);
-    expect(await screen.findByText(/PDF up to 1(\.0)? MB/)).toBeInTheDocument();
+    expect(await screen.findByText(/PDF up to 1(\.0)? MB and 500 pages\./)).toBeInTheDocument();
     const zone = screen.getByRole('button', { name: /Drop your PDF drawing set here/ });
     const big = new File([new Uint8Array(2 * 1024 * 1024)], 'big.pdf', {
       type: 'application/pdf',

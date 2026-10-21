@@ -564,6 +564,8 @@ export interface Meta {
   llm_reason?: LlmUnavailableReason | null;
   /** Upload size limit in MB. */
   max_upload_mb: number;
+  /** Page limit per uploaded PDF. Absent on servers that don't report it. */
+  max_pages?: number | null;
 }
 
 /** `GET /api/health` */

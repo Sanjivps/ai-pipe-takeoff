@@ -30,6 +30,13 @@ export function useMaxUploadBytes(): number {
   const mb: number | undefined = data?.max_upload_mb;
   return mb != null && Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 : MAX_UPLOAD_BYTES;
 }
+
+/** Page limit per PDF from the server's `max_pages`, or null when it doesn't say. */
+export function useMaxUploadPages(): number | null {
+  const pages = useMeta().data?.max_pages;
+  return pages != null && Number.isFinite(pages) && pages > 0 ? pages : null;
+}
+
 export const PDF_ACCEPT = '.pdf,application/pdf';
 
 export interface UploadItem {

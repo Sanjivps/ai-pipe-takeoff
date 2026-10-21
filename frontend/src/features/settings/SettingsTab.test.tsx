@@ -97,6 +97,8 @@ describe('SettingsTab', () => {
       await screen.findByText(/turned off on this server \(LLM_DISABLED\)/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/No Anthropic API key is configured/)).not.toBeInTheDocument();
+    // LLM_DISABLED applies with or without a key: don't claim one is set.
+    expect(screen.queryByText(/An API key is set/)).not.toBeInTheDocument();
   });
 
   it('names the missing key only when the server says so', async () => {

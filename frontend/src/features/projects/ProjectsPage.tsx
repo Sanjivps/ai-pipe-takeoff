@@ -302,6 +302,12 @@ function ProjectRow({
       </TD>
       <TD numeric muted={stats.total_pipe_ft <= 0}>
         {stats.total_pipe_ft > 0 ? `${formatInteger(stats.total_pipe_ft)} LF` : EMPTY}
+        {/* Existing (E) pipe, apart from the new pipe the takeoff counts by default. */}
+        {(stats.existing_pipe_ft || 0) > 0 ? (
+          <p className="text-xs text-ink-subtle">
+            +{formatInteger(stats.existing_pipe_ft)} LF existing
+          </p>
+        ) : null}
       </TD>
       <TD muted>
         <time dateTime={project.updated_at} title={formatDateTime(project.updated_at)}>

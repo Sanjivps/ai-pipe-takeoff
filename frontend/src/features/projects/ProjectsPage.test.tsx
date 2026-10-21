@@ -73,7 +73,7 @@ describe('ProjectsPage', () => {
               fittings: 200,
               fixtures: 60,
               total_pipe_ft: 2875.5,
-              existing_pipe_ft: 0,
+              existing_pipe_ft: 412.4,
             },
           }),
           makeProject({
@@ -104,9 +104,11 @@ describe('ProjectsPage', () => {
     expect(scan_set).toHaveTextContent('18');
     expect(scan_set).toHaveTextContent('3 of 12 reviewed');
     expect(scan_set).toHaveTextContent('2,876 LF');
+    expect(scan_set).toHaveTextContent('+412 LF existing');
     const lakeview = screen.getByRole('link', { name: 'Lakeview Addition' }).closest('tr')!;
     expect(lakeview).toHaveTextContent('No client');
     expect(lakeview).toHaveTextContent('No drawings yet');
+    expect(lakeview).not.toHaveTextContent('existing');
 
     await user.type(screen.getByRole('searchbox', { name: 'Search projects' }), 'acme');
     expect(screen.queryByRole('link', { name: 'Lakeview Addition' })).not.toBeInTheDocument();

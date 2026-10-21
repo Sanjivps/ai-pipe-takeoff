@@ -152,7 +152,8 @@ export function llmOffMessage(reason: string | null | undefined): string {
     case 'no_key':
       return 'No Anthropic API key is configured. Ask whoever runs the server to set ANTHROPIC_API_KEY and restart it. Everything else works without it.';
     case 'disabled_by_server':
-      return 'AI assist is turned off on this server (LLM_DISABLED). An API key is set; ask whoever runs the server to unset LLM_DISABLED and restart it if you want AI assist. Everything else works without it.';
+      // LLM_DISABLED=1 (with or without a key), or the AI library isn't installed.
+      return 'AI assist is turned off on this server (LLM_DISABLED). If you want it, ask whoever runs the server to turn it on and restart it. Everything else works without it.';
     case 'key_rejected':
       return 'The server’s Anthropic API key was rejected. Ask whoever runs the server to check ANTHROPIC_API_KEY and restart it. Everything else works without it.';
     default:

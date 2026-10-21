@@ -43,7 +43,7 @@ import {
 import { cn } from '@/lib/cn';
 import { formatBytes, formatInteger } from '@/lib/format';
 
-import { PDF_ACCEPT, useMaxUploadBytes, useUploads } from './api';
+import { PDF_ACCEPT, useMaxUploadBytes, useMaxUploadPages, useUploads } from './api';
 import { Callout } from './Callout';
 import { DocumentsPanel } from './DocumentsPanel';
 import { EditSheetDialog } from './EditSheetDialog';
@@ -158,6 +158,7 @@ function FirstUpload({
   onFiles: (files: File[]) => void;
   maxBytes: number;
 }) {
+  const maxPages = useMaxUploadPages();
   return (
     <div className="flex flex-col gap-4">
       <FileDropzone
@@ -173,8 +174,9 @@ function FirstUpload({
         }
         hint={
           <span className="text-sm">
-            PDF up to {formatBytes(maxBytes)}. Vector PDFs exported from CAD give the best results;
-            scanned sets work too, with manual takeoff.
+            PDF up to {formatBytes(maxBytes)}
+            {maxPages ? ` and ${formatInteger(maxPages)} pages` : ''}. Vector PDFs exported from CAD
+            give the best results; scanned sets work too, with manual takeoff.
           </span>
         }
         className="py-20"
