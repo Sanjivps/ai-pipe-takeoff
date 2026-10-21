@@ -157,3 +157,36 @@ describe('typeFilter', () => {
     expect(typeFilter(null).types).toBeNull();
   });
 });
+
+describe('approval entries', () => {
+  it('show the approved totals and the note', () => {
+    const names: NameLookups = {
+      systemName: String,
+      fittingName: String,
+      fixtureName: String,
+    };
+    const rows = changeRows(
+      makeEvent({
+        entity_type: 'approval',
+        action: 'approve',
+        before: null,
+        after: {
+          takeoff_hash: 'abc',
+          note: 'Bid set rev B',
+          pipe_ft: 527.7,
+          fittings: 66,
+          fixtures: 19,
+          lines: 75,
+          open_issues: ['x'],
+        },
+      }),
+      names,
+    );
+    expect(rows).toEqual([
+      { label: 'Note', before: null, after: 'Bid set rev B' },
+      { label: 'Pipe', before: null, after: '527.7 LF' },
+      { label: 'Fittings', before: null, after: '66' },
+      { label: 'Fixtures', before: null, after: '19' },
+    ]);
+  });
+});

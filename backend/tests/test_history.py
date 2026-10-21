@@ -351,6 +351,8 @@ def test_sheet_edits_are_recorded(client, analyzed):
     n = len(history(client, pid))
     client.patch(f"/api/sheets/{sid}", json={"included": True})
     assert len(history(client, pid)) == n
+    client.patch(f"/api/sheets/{sid}", json={"discipline": "plumbing", "sheet_type": "enlarged_plan"})
+    assert latest(client, pid)["summary"] == "Updated P2.0: discipline → Plumbing, type → Enlarged plan"
 
 
 def test_scale_changes_are_recorded(client, analyzed):

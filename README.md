@@ -25,6 +25,10 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
 5. **Takeoff and export**: pipe length by system, size and material (with waste and stick
    counts), fittings, fixtures and hangers, per sheet and in total — as CSV, a formatted
    Excel workbook, or the original drawings marked up with the takeoff.
+6. **Approve and trace**: approve the takeoff to record who signed off and when (it says
+   *Changed since approval* as soon as a quantity changes); every takeoff line has *Show on
+   drawing*, and the **Activity** tab (and each item's and sheet's History in the viewer)
+   lists every change — who, what, when, before → after.
 
 ## Screenshots
 

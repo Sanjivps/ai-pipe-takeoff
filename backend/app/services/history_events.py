@@ -36,7 +36,8 @@ def _safe(fn):
 
 
 def _humanize(code: Optional[str]) -> str:
-    return (code or "").replace("_", " ").strip() or "unknown"
+    text = (code or "").replace("_", " ").strip() or "unknown"
+    return text[:1].upper() + text[1:]
 
 
 # --------------------------------------------------------------------------- sheets

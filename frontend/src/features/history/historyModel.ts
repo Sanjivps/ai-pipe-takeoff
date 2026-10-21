@@ -137,6 +137,8 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
   include_existing: { label: 'Existing work', format: yesNo('Included', 'Left out') },
   use_llm: { label: 'AI assists', format: yesNo('On', 'Off') },
   show_pricing: { label: 'Pricing', format: yesNo('Shown', 'Hidden') },
+  note: { label: 'Note', format: text },
+  pipe_ft: { label: 'Pipe', format: (v) => `${formatNumber(num(v))} LF` },
   pipes: { label: 'Pipes', format: (v) => formatNumber(num(v)) },
   fittings: { label: 'Fittings', format: (v) => formatNumber(num(v)) },
   fixtures: { label: 'Fixtures', format: (v) => formatNumber(num(v)) },
@@ -185,7 +187,7 @@ export function changeRows(
     const b =
       hasBefore && event.action !== 'create' ? field.format(before[key], names, kind) : null;
     const a = hasAfter && event.action !== 'delete' ? field.format(after[key], names, kind) : null;
-    if (b === a) continue;
+    if (b === a || (b === null && a === '—')) continue;
     rows.push({ label: field.label, before: b, after: a });
   }
   // Creation / deletion snapshots: keep them short and useful.

@@ -107,6 +107,15 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | GET | `/projects/{pid}/export.xlsx` | same | xlsx attachment (Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets). The Sheets tab lists each sheet's takeoff quantities next to what was detected on it: `Detected Pipe Runs`, `Detected New Pipe LF`, `Detected Existing Pipe LF`, fittings, fixtures |
 | GET | `/projects/{pid}/export.pdf` | same | marked-up drawings PDF attachment. Each page's footer gives the pipe the takeoff counts on it; existing pipe is shown as `Existing N LF not counted`, or as `incl. N LF existing` when existing work is included |
 
+## History & approval
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | `/projects/{pid}/history` | `sheet_id`, `entity_id`, `entity_type` (comma list of `pipe fitting fixture sheet scale project settings document approval`), `actor` (id or name), `limit` (1–200, default 50), `before` (event id) | `AuditEventOut[]`, newest first; page with `before` = the last id received. `sheet_id` / `entity_id` also match bulk and count-by-example events that touched items there |
+| GET | `/projects/{pid}/history/people` | | `HistoryPerson[]` (everyone who changed the project, most active first) |
+| GET | `/sheets/{sid}/history` | `entity_id`, `limit`, `before` | `AuditEventOut[]` for the sheet (or one item on it) |
+| POST | `/projects/{pid}/approve` | `ApproveRequest` (`note?`) | `ApproveResult` (`approval`, `warnings`: sheets not marked reviewed, items still flagged — approving is allowed anyway). Replaces an earlier approval. 403 when the signed-in user is not an `admin` or `estimator` |
+| DELETE | `/projects/{pid}/approve` | | 204 (withdraws the current approval; no-op when there is none). Same role rule |
+
 Static: `/files/...` is NOT exposed; images are only served via the sheet endpoints.
 In production the backend also serves the built SPA from `frontend/dist` with an
 `index.html` fallback for client-side routes.
@@ -145,7 +154,23 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   riser/detail views are not counted (they repeat the plans); hand-drawn ones are.
 * **Takeoff lines**: `TakeoffLine.by_sheet` maps sheet label → quantity before waste (LF or
   EA; hangers are apportioned by pipe length so they add up exactly, a sheet may round to 0
-  and be omitted); fixture lines carry `tag` (e.g. `"WC-1"`).
+  and be omitted); fixture lines carry `tag` (e.g. `"WC-1"`). `TakeoffLine.item_refs` lists
+  the drawing items counted in the line (`sheet_id`, `sheet_label`, `kind`, `id`); hanger lines
+  list the pipes they were counted from.
+* **History** (`AuditEventOut`, `backend/app/schemas_audit.py`): every change is recorded in
+  the same transaction as the change itself, with a plain sentence (`summary`, e.g.
+  `Changed 2" Vent pipe to 3"`), compact field diffs (`before` / `after`: changed fields only;
+  a bulk edit's `before` is `{item id: {field: old value}}`), the items a bulk or
+  count-by-example event touched (`item_ids`, `item_count`) and who did it (`actor_name` from
+  the signed-in user; `Unknown user` without accounts, `System` for automatic analysis; a
+  re-analysis is attributed to whoever asked for it). Recording never blocks the change. History
+  outlives deleted sheets and items; deleting the project deletes it.
+* **Approval** (`ProjectOut.approval`, `Takeoff.approval`; `null` = not approved): who
+  approved, when, the note and a SHA-256 fingerprint of the project's default takeoff (every
+  sheet, the project's include-existing setting): lines, quantities with waste, sticks and
+  per-sheet quantities, never item ids or prices. `stale` is true when the current takeoff's
+  fingerprint differs ("changed since approval"); changes that keep every quantity (verifying,
+  marking a sheet reviewed, a re-analysis that finds the same quantities) keep it valid.
 * **Project stats** (`ProjectStats`): `total_pipe_ft` = measured NEW pipe on included sheets;
   `existing_pipe_ft` = measured existing pipe on included sheets; `sheets_included` = sheets
   counted in the takeoff and `sheets_included_reviewed` = those of them marked reviewed (the

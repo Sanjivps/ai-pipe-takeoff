@@ -52,7 +52,9 @@ export function useApplyHighlight(
         frame = requestAnimationFrame(tick);
         return;
       }
-      controller.frame(box);
+      // No animation: the highlight bar appearing resizes the canvas, which would cancel it
+      // (a resize keeps the centre and the zoom, so the jump survives it).
+      controller.frame(box, { animate: false });
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);

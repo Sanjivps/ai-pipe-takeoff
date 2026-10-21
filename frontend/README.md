@@ -79,8 +79,9 @@ Tests live next to the code (`*.test.ts(x)`).
 | `/projects/:projectId`                 | `features/projects/ProjectPage`   | header + tabs, renders `<Outlet/>`; index redirects to `sheets` |
 | `/projects/:projectId/sheets`          | `features/projects/SheetsTab`     |                                                                 |
 | `/projects/:projectId/takeoff`         | `features/takeoff/TakeoffTab`     |                                                                 |
+| `/projects/:projectId/activity`        | `features/history/ActivityTab`    | change history; `?type=&sheet=&person=` filters                 |
 | `/projects/:projectId/settings`        | `features/settings/SettingsTab`   |                                                                 |
-| `/projects/:projectId/sheets/:sheetId` | `features/viewer/SheetViewerPage` | full screen, outside the top-bar layout                         |
+| `/projects/:projectId/sheets/:sheetId` | `features/viewer/SheetViewerPage` | full screen; `?review=1`, `?highlight=<ids>` (see below)        |
 | `/admin/users`                         | `features/admin/UsersPage`        | admins only (others see a short explanation)                    |
 
 Each feature file must keep its **named export** (`export function SheetsTab()`), because
@@ -127,6 +128,14 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
 - **Exports**: `downloadExport(projectId, 'xlsx' | 'csv' | 'pdf', opts)` fetches the file and
   saves it under the server's filename (it rejects with `ApiError`), and `exportUrl(...)` gives a plain link.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
+- **History, approval, traceability** (`features/history`): `useProjectHistory(id, filters)` and
+  `useSheetHistory(sheetId, itemId?)` are infinite queries (newest first, "show older" pages back);
+  `useHistoryAutoRefresh()` refreshes every history list after any successful mutation.
+  `useApproveTakeoff` / `useWithdrawApproval` show their errors in the approval dialog. "Show on
+  drawing" links come from `highlightHref(projectId, sheetId, ids, { label, source })`
+  (`features/viewer/lib/highlight.ts`): the viewer selects, traces (amber) and frames those items
+  with a dismissible "Showing N items from the takeoff" bar; more than 120 ids travel through
+  session storage (`?highlight=@token`) instead of the URL.
 
 ### Adding an endpoint / hook
 
