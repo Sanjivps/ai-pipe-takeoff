@@ -31,6 +31,8 @@ COPY backend/requirements.txt backend/requirements-postgres.txt ./
 RUN pip install -r requirements-postgres.txt
 COPY backend/app ./app
 COPY backend/scripts/backup.py ./scripts/backup.py
+# OCR self-check: the bundled models load and read a test label (fails the build otherwise).
+RUN python -m app.pipeline.ocr_text
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 RUN useradd --create-home --uid 10001 estimator \
     && mkdir -p /data && chown estimator:estimator /data

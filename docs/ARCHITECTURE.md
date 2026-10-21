@@ -38,12 +38,16 @@ risers, details) have no length.
 
 ```
 upload PDF ─► documents row + job ─► worker: orchestrator.analyze_document()
-  1. pdf_extract.extract_document(..., keep_geometry=False)
+  1. pdf_extract.extract_document(..., keep_geometry=False, page_hook=…)
                                          → geometry-free PageData stubs (+ PNG renders, the
                                            page cache cache/page_NNN.json.gz, PageData.warnings);
                                            sheet rows created at once. Every later step loads
                                            ONE page's geometry from the cache (load_page), so
                                            memory does not grow with the size of the set
+     ocr_text.recover_drawn_text()       (the page hook, before a page is cached) a vector page
+                                           whose text is drawn as glyph outlines ("Print to
+                                           PDF") gets its text back as TextSpans via local OCR;
+                                           the outlines it replaces leave the geometry
   2. sheet_meta.analyze_sheet_meta()     → sheet number / title / discipline / type
      (+ llm.classify_sheet only for scans / unreadable title blocks)
   3. legend.build_legend() per page, merged → abbreviations, line types, symbols, schedule tags
@@ -101,8 +105,9 @@ if you need a change in someone else's module, note it in your final report.
 | File | Public API |
 |---|---|
 | `types.py` (contract, fixed) | dataclasses; `to_json`, `page_from_json`, `legend_from_dict` |
-| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None, *, keep_geometry: bool = True) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json.gz` (gzip, column-by-column JSON, `format` 2; paths in PageData are relative to `out_dir`); `keep_geometry=False` returns light stubs (no styles / paths / segments / texts / layers) for callers that process one page at a time. `extract_page(page: pymupdf.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData` (reads the `.json.gz` cache, or a legacy `page_NNN.json`). `render_page(pdf_path, index, out_path, dpi)`. Per-page caps: `MAX_DRAWINGS_PER_PAGE`, `MAX_SEGMENTS_PER_PAGE`, `MAX_TEXTS_PER_PAGE`. |
+| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None, *, keep_geometry: bool = True, page_hook: Callable[[PageData, int], None] \| None = None) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json.gz` (gzip, column-by-column JSON, `format` 2; paths in PageData are relative to `out_dir`); `keep_geometry=False` returns light stubs (no styles / paths / segments / texts / layers) for callers that process one page at a time; `page_hook(page, page_count)` may complete each page in place before it is cached (the orchestrator's OCR text recovery). `extract_page(page: pymupdf.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData` (reads the `.json.gz` cache, or a legacy `page_NNN.json`). `render_page(pdf_path, index, out_path, dpi)`. Per-page caps: `MAX_DRAWINGS_PER_PAGE`, `MAX_SEGMENTS_PER_PAGE`, `MAX_TEXTS_PER_PAGE`. |
 | `dxf_extract.py` | CAD intake (ezdxf + matplotlib rendering, no PyMuPDF). `extract_document(cad_path, out_dir, render_dpi=150, thumb_width=480, progress=None, *, keep_geometry=True) -> list[PageData]` — same artifacts and contract as `pdf_extract`, plus `out_dir/source.pdf` (one page per sheet in the same display space, used by the marked-up export and the file download); a `.dwg` is converted first (`dwg_converter()`: `DWG_CONVERTER`, `ODAFileConverter` or `dwg2dxf`). One sheet per paper-space layout with viewports (model space through each VIEWPORT's transform, clip and frozen layers, plus the layout's own entities); otherwise model space fitted on a sheet. INSERTs exploded recursively (BYBLOCK / layer-0 inheritance, MINSERT, ATTRIBs); linetypes → `Style.dashes`, layers → `Style.layer`; TEXT / MTEXT / ATTRIB / dimension text → `TextSpan`. Exact view scales in `PageData.cad_views`; `with_cad_views(cad_views, detected_views)` merges them with the text-detected views (titles, NTS risers) in `orchestrator.analyze_page`. `sniff_format(head, filename)` |
+| `ocr_text.py` | Text recovery for vector pages whose text is drawn as shapes. `needs_ocr(page) -> bool` (many glyph-sized fill-only paths, little real text); `recover_drawn_text(pdf_path, page, *, enabled=True, dpi=300, workdir=None) -> int \| None` (in place: appends `TextSpan`s with `font="OCR"`, strips the glyph outlines they replace, adds a sheet warning; never raises); `read_page_image(gray, px_per_pt, glyphs=None) -> list[TextSpan]`; `clean_text(raw) -> str`. Local RapidOCR (PP-OCR models bundled in the wheel, onnxruntime): two passes (0° and 90°) over full-width strips, plus direct recognition of glyph lines the detector missed; `python -m app.pipeline.ocr_text` is a self-check |
 | `sheet_meta.py` | `analyze_sheet_meta(page: PageData) -> SheetMeta` (title-block parsing: sheet number like `P1.0A`, `P-101`, `M2.01`; title; discipline from prefix+title; sheet type) |
 | `scale_views.py` | `parse_scale_text(text: str) -> ScaleInfo \| None` (`1/4" = 1'-0"`, `1/8"=1'-0"`, `3/16" = 1'-0"`, `1" = 10'`, `1:50`, `NTS`, `SCALE: NONE`); `detect_views(page: PageData) -> list[View]`; `primary_scale(views, page) -> ScaleInfo`; `calibrate(p1, p2, distance_ft) -> float`; `half_size_format(w, h)`, `scanned_half_size_warning(w, h)`. View kinds from titles: RISER / ISOMETRIC / DIAGRAM → `riser`; a title with PLAN is a `plan` (`PLUMBING PLAN - SECTION A`, `FLOOR PLAN SECTION`) unless it ends in DETAIL; otherwise SECTION / DETAIL / ELEVATION → `detail` |
 | `labels.py` | `parse_pipe_label(text: str, aliases: dict[str,str] \| None = None) -> PipeLabel \| None`; `find_pipe_labels(page: PageData, legend: Legend \| None = None) -> list[PipeLabel]` (merges adjacent spans, e.g. `2"` + `V`) |
@@ -116,7 +121,7 @@ if you need a change in someone else's module, note it in your final report.
 
 | File | Purpose |
 |---|---|
-| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `AUTH_REQUIRED` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_DAYS` / `SESSION_COOKIE_SECURE` / `LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES` (accounts, docs/DEPLOYMENT.md), `APP_PASSWORD` (legacy HTTP Basic while no account exists), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md) |
+| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `OCR_ENABLED` (1), `OCR_DPI` (300), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `AUTH_REQUIRED` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_DAYS` / `SESSION_COOKIE_SECURE` / `LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES` (accounts, docs/DEPLOYMENT.md), `APP_PASSWORD` (legacy HTTP Basic while no account exists), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md) |
 | `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). `init_db()` creates tables and adds columns introduced later (`_ADDED_COLUMNS`, e.g. `fittings.existing`) to older databases |
 | `services/` | ORM → schema serializers (`sheet_out`, `pipe_out`, …), persistence of `SheetAnalysis`, length recomputation |
 | `models_audit.py`, `schemas_audit.py` | history and approval tables (`audit_events`, `audit_event_items`, `takeoff_approvals`) and their API models (`AuditEventOut`, `ApprovalInfo`, `ItemRef`, `ApproveRequest`, `ApproveResult`) |
@@ -207,7 +212,8 @@ fixture types (`water_closet`, `lavatory`, `floor_drain`, `cleanout`, …), fitt
 
 `backend/tests/fixtures/synth/` generates vector plumbing sheets with exact ground truth
 (LF per system/size, fittings, fixtures, scale); variants cover rotation, CAD layers, exploded
-linework, one pen for all systems, half-size prints, SHX text and a scanned copy.
+linework, one pen for all systems, half-size prints, SHX text, text drawn as glyph outlines
+(`plan_outlined`, read back with OCR) and a scanned copy.
 `pytest` runs unit tests per module, API tests against fake detectors (`tests/api_helpers.py`)
 and **end-to-end tests of the real pipeline through the API** (`tests/test_e2e.py`, thresholds:
 total LF within 3 % with the detected scale, ≥ 95 % LF on the right system, ≥ 90 % right size,

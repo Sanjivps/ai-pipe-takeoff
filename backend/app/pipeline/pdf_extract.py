@@ -196,6 +196,7 @@ def extract_document(
     progress: Optional[ProgressFn] = None,
     *,
     keep_geometry: bool = True,
+    page_hook: Optional[Callable[[PageData, int], None]] = None,
 ) -> list[PageData]:
     """Extract, render and cache every page of ``pdf_path`` under ``out_dir``.
 
@@ -212,6 +213,11 @@ def extract_document(
     ``progress(fraction, message)`` is called once before the first page (0.0) and
     after every page; exceptions raised by the callback propagate (that is how a
     caller can abort).
+
+    ``page_hook(page, page_count)`` sees every extracted and rendered page before it is
+    cached (outside :data:`MUPDF_LOCK`) and may complete it in place -- the orchestrator
+    adds OCR text for pages whose text is drawn as shapes (``ocr_text``). Its
+    exceptions propagate too.
 
     Raises:
         FileNotFoundError: ``pdf_path`` does not exist.
@@ -240,6 +246,8 @@ def extract_document(
                     page, data, out / image_rel, out / thumb_rel, render_dpi, thumb_width
                 )
                 _drain_mupdf_warnings(i)
+            if page_hook is not None:
+                page_hook(data, n_pages)
             _write_atomic(_cache_path(out, i), gzip.compress(_page_to_json(data).encode("utf-8"), _CACHE_GZ_LEVEL))
             kind = _page_kind(data)
             pages.append(data if keep_geometry else page_stub(data))

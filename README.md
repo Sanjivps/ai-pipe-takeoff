@@ -109,6 +109,8 @@ never committed). `docker compose` reads the same file if it exists.
 | `LLM_MAX_CALLS_PER_DAY` | `300` | Cap on AI requests per UTC day for the whole install, counted on disk (about $4 a day at the measured worst case). `-1` = no daily cap. |
 | `DATA_DIR` | `backend/data` | Database, uploaded PDFs, sheet images, AI response cache. |
 | `RENDER_DPI` | `150` | Resolution of the sheet images shown in the viewer. |
+| `OCR_ENABLED` | `1` | Read the text back (local OCR, nothing is sent anywhere) on vector sheets whose text is drawn as shapes, e.g. sets printed with "Microsoft Print to PDF". Adds about 15 s per such sheet. |
+| `OCR_DPI` | `300` | Resolution those sheets are read at. |
 | `MAX_UPLOAD_MB` | `200` | Upload size limit. |
 | `MAX_PAGES` | `500` | Page limit per uploaded PDF (checked before any analysis starts). |
 | `WORKERS` | `2` | Documents analyzed in parallel. |
@@ -198,8 +200,10 @@ prints. A 7-sheet set analyzes in about 2 seconds. Full table and method:
   flagged; the AI can already read their title blocks (sheet number and title), and all manual
   tools work on them (calibrate, draw pipe, count, count-by-example). Automatic detection on
   scans is the next milestone.
-- Sheet text drawn as stroked lines (SHX fonts exported without text) cannot be read without
-  the AI assist; pipes are still traced and the sheet asks for a scale calibration.
+- Sheet text drawn as filled glyph outlines (sets printed with "Microsoft Print to PDF" and
+  similar) is read back with local OCR, about 15 s per sheet; each such sheet says so, so the
+  estimator checks sizes and tags. Text drawn as stroked lines (SHX fonts exported without
+  text) is not OCR'd yet: pipes are still traced and the sheet asks for a scale calibration.
 - Piping only — ductwork is out of scope.
 - Validated on synthetic sets; real-world CAD exports vary, so the review step is part of the
   workflow by design.
