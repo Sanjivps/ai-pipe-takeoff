@@ -4,7 +4,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from app import systems
 from app.config import APP_VERSION, get_settings
@@ -35,9 +36,36 @@ def llm_reason() -> str | None:
         return "disabled_by_server"
 
 
-@router.get("/health")
-def health() -> dict[str, Any]:
-    return {"status": "ok", "llm_available": llm_available(), "version": APP_VERSION}
+@router.get("/health", response_model=None)
+def health(request: Request, deep: bool = False) -> Any:
+    """Liveness (``status: ok``); ``?deep=1`` runs every operational check (503 on a failure).
+
+    The deep report's details (sentences, numbers) go to admins, loopback callers and anyone
+    sending ``X-Health-Token`` (``HEALTH_TOKEN``); others get the statuses only.
+    """
+    if not deep:
+        return {"status": "ok", "llm_available": llm_available(), "version": APP_VERSION}
+    from app.services import health as health_service
+
+    result = health_service.report(details=_health_details_allowed(request))
+    return JSONResponse(result.model_dump(mode="json"), status_code=503 if result.status == "fail" else 200)
+
+
+def _health_details_allowed(request: Request) -> bool:
+    import hmac
+
+    from app.observability import ops_settings
+
+    token = ops_settings().HEALTH_TOKEN
+    given = request.headers.get("x-health-token") or ""
+    if token and given and hmac.compare_digest(token.encode(), given.encode()):
+        return True
+    user = getattr(request.state, "user", None)
+    if getattr(user, "role", None) == "admin":
+        return True
+    client = request.client.host if request.client else ""
+    forwarded = request.headers.get("x-forwarded-for")
+    return not forwarded and client in ("127.0.0.1", "::1", "localhost", "testclient")
 
 
 @router.get("/meta")

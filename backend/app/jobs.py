@@ -161,6 +161,14 @@ def _describe(exc: BaseException) -> str:
     return UNEXPECTED_MESSAGE
 
 
+def _seconds_between(a: object, b: object) -> float | None:
+    """``b - a`` in seconds for the job log (never raises: naive/aware mixes give None)."""
+    try:
+        return round((b - a).total_seconds(), 2)  # type: ignore[operator]
+    except Exception:
+        return None
+
+
 class JobRunner:
     def __init__(self, workers: int) -> None:
         self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="takeoff-job")
@@ -195,15 +203,21 @@ class JobRunner:
                 job.started_at = utcnow()
                 if not job.message or job.message == "Queued":
                     job.message = "Starting"
+                fields = {"job_id": job_id, "job_kind": job.kind, "project_id": job.project_id}
+                waited = _seconds_between(job.created_at, job.started_at)
         except Exception:
             log.exception("Could not start job %s", job_id)
             return
+        log.info("Job %s started (%s)", job_id, fields["job_kind"],
+                 extra={**fields, "event": "job_started", "queued_s": waited})
+        t0 = time.monotonic()
 
         writer = _ProgressWriter(job_id)
         try:
             fn(writer)
         except BaseException as exc:  # noqa: BLE001 - worker boundary: record everything
-            log.exception("Job %s failed", job_id)
+            log.exception("Job %s failed", job_id,
+                          extra={**fields, "event": "job_failed", "duration_s": round(time.monotonic() - t0, 2)})
             try:
                 _fail_job(job_id, _describe(exc))
             except Exception:
@@ -224,6 +238,9 @@ class JobRunner:
                         job.message = "Done"
         except Exception:
             log.exception("Could not mark job %s done", job_id)
+            return
+        log.info("Job %s done in %.1fs", job_id, time.monotonic() - t0,
+                 extra={**fields, "event": "job_done", "duration_s": round(time.monotonic() - t0, 2)})
 
 
 _runner: JobRunner | None = None

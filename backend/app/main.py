@@ -25,7 +25,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import db, jobs, storage
+from app import db, jobs, observability, storage
 from app.api import api_router
 from app.auth import service as auth_service
 from app.auth.middleware import AuthMiddleware
@@ -161,6 +161,8 @@ def create_app() -> FastAPI:
     # legacy APP_PASSWORD while no account exists; sets request.state.user), then CORS.
     app.add_middleware(AuthMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+    # Outermost: JSON logs, the per-request log line and optional Sentry (all opt-in by env).
+    observability.setup(app)
     app.include_router(api_router, prefix="/api")
     _mount_spa(app, settings.FRONTEND_DIST)
     return app
