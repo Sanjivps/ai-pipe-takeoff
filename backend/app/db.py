@@ -106,6 +106,7 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
 def init_db() -> None:
     """Create all tables and add columns introduced since the database was created (idempotent)."""
     from app import models  # noqa: F401  (register mappers)
+    from app.auth import models as _auth_models  # noqa: F401  (users and sign-in sessions)
 
     engine = get_engine()
     models.Base.metadata.create_all(engine)
@@ -119,7 +120,14 @@ def _add_missing_columns(engine: Engine) -> None:
             if not insp.has_table(table):
                 continue
             if column not in {c["name"] for c in insp.get_columns(table)}:
-                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {_portable_ddl(ddl, engine)}"))
+
+
+def _portable_ddl(ddl: str, engine: Engine) -> str:
+    """PostgreSQL won't take ``BOOLEAN ... DEFAULT 0/1`` (SQLite's spelling): use false/true."""
+    if engine.dialect.name == "sqlite" or not ddl.upper().startswith("BOOLEAN"):
+        return ddl
+    return ddl.replace("DEFAULT 0", "DEFAULT false").replace("DEFAULT 1", "DEFAULT true")
 
 
 def reset_engine() -> None:

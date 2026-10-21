@@ -11,9 +11,6 @@ running by a previous process are marked as interrupted.
 """
 from __future__ import annotations
 
-import base64
-import binascii
-import hmac
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -30,6 +27,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import db, jobs, storage
 from app.api import api_router
+from app.auth import service as auth_service
+from app.auth.middleware import AuthMiddleware
 from app.config import APP_NAME, APP_VERSION, get_settings, reset_settings
 from app.services.errors import ServiceError
 
@@ -78,46 +77,12 @@ class UploadSizeLimit:
         await self.app(scope, limited_receive, send)
 
 
-class BasicAuth:
-    """Shared-password HTTP Basic auth for a hosted install (active when APP_PASSWORD is set).
-
-    Basic auth (not a bearer token) so the browser attaches the credential to fetches,
-    ``<img>`` sheet images and export downloads by itself: the SPA needs no changes. The
-    user name is ignored. ``/api/health`` stays open for container health checks.
-    """
-
-    def __init__(self, app: ASGIApp, password: str) -> None:
-        self.app = app
-        self.password = password.encode()
-
-    def _authorized(self, scope: Scope) -> bool:
-        for name, value in scope.get("headers", []):
-            if name == b"authorization":
-                scheme, _, encoded = value.decode("latin-1").partition(" ")
-                if scheme.lower() != "basic":
-                    return False
-                try:
-                    _, _, given = base64.b64decode(encoded.strip(), validate=True).decode("utf-8").partition(":")
-                except (binascii.Error, UnicodeDecodeError):
-                    return False
-                return hmac.compare_digest(given.encode(), self.password)
-        return False
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("path") == "/api/health" or self._authorized(scope):
-            await self.app(scope, receive, send)
-            return
-        response = JSONResponse(
-            {"detail": "Sign in required"}, status_code=401, headers={"WWW-Authenticate": 'Basic realm="Estimator"'}
-        )
-        await response(scope, receive, send)
-
-
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
     db.init_db()
+    auth_service.bootstrap_admin_from_env(settings)
     recovered = jobs.recover_interrupted_jobs()
     log.info("%s %s started (data: %s, recovered jobs: %d)", APP_NAME, APP_VERSION, settings.DATA_DIR, recovered)
     try:
@@ -150,6 +115,7 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
 def create_app() -> FastAPI:
     reset_settings()
     db.reset_engine()
+    auth_service.reset_cache()
     jobs.shutdown(wait=False)
     settings = get_settings()
 
@@ -191,9 +157,9 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(UploadSizeLimit, max_bytes=settings.max_upload_bytes)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
-    # Starlette runs the last-added middleware first: host check, then the password, then CORS.
-    if settings.APP_PASSWORD:
-        app.add_middleware(BasicAuth, password=settings.APP_PASSWORD)
+    # Starlette runs the last-added middleware first: host check, then sign-in (accounts, or the
+    # legacy APP_PASSWORD while no account exists; sets request.state.user), then CORS.
+    app.add_middleware(AuthMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(api_router, prefix="/api")
     _mount_spa(app, settings.FRONTEND_DIST)
