@@ -109,6 +109,7 @@ def init_db() -> None:
     from app import models  # noqa: F401  (register mappers)
     from app import models_audit  # noqa: F401  (history and approval tables)
     from app.auth import models as _auth_models  # noqa: F401  (users and sign-in sessions)
+    from app import models_benchmark  # noqa: F401  (manual takeoffs uploaded for validation)
 
     engine = get_engine()
     models.Base.metadata.create_all(engine)

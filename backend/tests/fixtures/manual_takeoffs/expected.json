@@ -1,0 +1,72 @@
+{
+  "source_truth": "tests/fixtures/generated/set_basic.truth.json",
+  "note": "Statuses each manual takeoff must produce against a takeoff equal to the truth (counted plan views, new work). Every row not listed has status 'match'. Keys: category|system|item type|size|N.",
+  "files": {
+    "estimator_a_single_sheet.xlsx": {
+      "style": "Single worksheet, section headings, Size/System/Material columns, pricing and subtotal rows.",
+      "deliberate": [
+        "Missed one floor drain (6 of 7).",
+        "Added 4 x 3/4\" CW ball valves that are not on the drawings.",
+        "Typed the 3\" vent as 2\"."
+      ],
+      "granularity": {
+        "fitting": "system",
+        "valve": "system"
+      },
+      "rows": {
+        "pipe|VENT||2|N": "under",
+        "pipe|VENT||3|N": "extra",
+        "fixture|*|floor_drain||N": "over",
+        "valve|CW|valve|0.75|N": "missing"
+      },
+      "not_compared": {
+        "subtotal": 9,
+        "insulation": 1,
+        "hangers": 1
+      }
+    },
+    "estimator_b_markups.csv": {
+      "style": "Markup export: Subject text only, one row per sheet, feet-inch lengths, fittings without a system.",
+      "deliberate": [
+        "Missed one lavatory (7 of 8).",
+        "Added 2 x 1/2\" ball valves that are not on the drawings.",
+        "Typed the 3/4\" gas pipe as 1\"."
+      ],
+      "granularity": {
+        "fitting": "all",
+        "valve": "all"
+      },
+      "rows": {
+        "pipe|GAS||1|N": "missing",
+        "pipe|GAS||0.75|N": "extra",
+        "fixture|*|lavatory||N": "over",
+        "valve|*|valve|0.5|N": "missing"
+      },
+      "not_compared": {}
+    },
+    "estimator_c_by_system.xlsx": {
+      "style": "Tab per system group, Material Description / Dia. / Service / Takeoff Qty / U/M, Summary tab.",
+      "deliberate": [
+        "Missed one water closet (8 of 9).",
+        "Added a 2\" CW gate valve that is not on the drawings.",
+        "Typed the 6\" storm pipe as 8."
+      ],
+      "granularity": {
+        "fitting": "system",
+        "valve": "system"
+      },
+      "rows": {
+        "pipe|STORM||8|N": "missing",
+        "pipe|STORM||6|N": "extra",
+        "fixture|*|water_closet||N": "over",
+        "valve|CW|valve|2|N": "missing"
+      },
+      "not_compared": {
+        "subtotal": 4
+      },
+      "excluded_worksheets": [
+        "Summary"
+      ]
+    }
+  }
+}
