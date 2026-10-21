@@ -3,14 +3,23 @@ from __future__ import annotations
 
 from typing import Annotated, TypeVar
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import Document, Fitting, Fixture, Job, Pipe, Project, Sheet
 from app.services.errors import NotFound
 
-DB = Annotated[Session, Depends(get_db)]
+
+def get_request_db(request: Request, session: Session = Depends(get_db)) -> Session:
+    """The request's DB session, with the signed-in user bound for the change history."""
+    from app.services.audit import bind_request
+
+    bind_request(session, request)
+    return session
+
+
+DB = Annotated[Session, Depends(get_request_db)]
 
 T = TypeVar("T", Project, Document, Sheet, Pipe, Fitting, Fixture, Job)
 

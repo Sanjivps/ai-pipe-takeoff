@@ -8,7 +8,7 @@ from app import storage
 from app.api.deps import DB, get_or_404
 from app.models import Project
 from app.schemas import ProjectCreate, ProjectOut, ProjectSettings, ProjectStats, ProjectUpdate
-from app.services import project_settings, validation
+from app.services import approval, history_events, project_settings, validation
 from app.services.errors import InvalidInput
 from app.services.serializers import project_out
 from app.services.stats import project_stats
@@ -32,14 +32,20 @@ def _clean(value: str | None, field: str, *, required: bool = False, limit: int 
 
 
 def _out(session, project: Project) -> ProjectOut:
-    return project_out(project, project_stats(session, [project.id])[project.id])
+    out = project_out(project, project_stats(session, [project.id])[project.id])
+    out.approval = approval.info(session, project)
+    return out
 
 
 @router.get("/projects", response_model=list[ProjectOut])
 def list_projects(session: DB) -> list[ProjectOut]:
     projects = list(session.scalars(select(Project).order_by(Project.created_at.desc(), Project.id)))
     stats = project_stats(session, [p.id for p in projects])
-    return [project_out(p, stats.get(p.id, ProjectStats())) for p in projects]
+    approvals = approval.infos(session, projects)
+    out = [project_out(p, stats.get(p.id, ProjectStats())) for p in projects]
+    for p in out:
+        p.approval = approvals.get(p.id)
+    return out
 
 
 @router.post("/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
@@ -51,6 +57,8 @@ def create_project(body: ProjectCreate, session: DB) -> ProjectOut:
         settings={},
     )
     session.add(project)
+    session.flush()
+    history_events.record_project_create(session, project)
     session.commit()
     return _out(session, project)
 
@@ -64,12 +72,14 @@ def get_project(project_id: str, session: DB) -> ProjectOut:
 def update_project(project_id: str, body: ProjectUpdate, session: DB) -> ProjectOut:
     project = get_or_404(session, Project, project_id)
     data = body.model_dump(exclude_unset=True)
+    before = history_events.project_state(project)
     if "name" in data:
         project.name = _clean(data["name"], "name", required=True)
     if "client" in data:
         project.client = _clean(data["client"], "client")
     if "notes" in data:
         project.notes = _clean(data["notes"], "notes", limit=20_000)
+    history_events.record_project_update(session, project, before)
     session.commit()
     return _out(session, project)
 
@@ -91,6 +101,10 @@ def read_settings(project_id: str, session: DB) -> ProjectSettings:
 @router.put("/projects/{project_id}/settings", response_model=ProjectSettings)
 def write_settings(project_id: str, body: ProjectSettings, session: DB) -> ProjectSettings:
     project = get_or_404(session, Project, project_id)
+    before = history_events.settings_state(project_settings.load_effective(project))
     project_settings.save(project, body)
+    history_events.record_settings(
+        session, project, before, history_events.settings_state(project_settings.load_effective(project))
+    )
     session.commit()
     return project_settings.load_effective(project)

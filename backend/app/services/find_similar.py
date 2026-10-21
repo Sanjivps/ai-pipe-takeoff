@@ -23,7 +23,7 @@ from app.models import Fixture, Sheet
 from app.pipeline import fixtures, pdf_extract
 from app.pipeline.types import PageData
 from app.schemas import FindSimilarRequest, FindSimilarResult, FixtureCreate
-from app.services import validation
+from app.services import audit, validation
 from app.services.errors import InvalidInput
 from app.services.geometry import bbox_iou, normalize_bbox
 from app.services.items import create_fixture
@@ -119,7 +119,7 @@ def _create_matches(
         r, c = linear_sum_assignment(cost)
         absorbed = {int(i) for i, j in zip(r, c) if cost[i, j] < big}
     created = [
-        create_fixture(session, sheet, FixtureCreate(bbox=tuple(b), type=ftype, tag=body.tag))
+        create_fixture(session, sheet, FixtureCreate(bbox=tuple(b), type=ftype, tag=body.tag), record=False)
         for i, b in enumerate(cand) if i not in absorbed
     ]
     return created, seen + len(absorbed)
@@ -175,7 +175,31 @@ def find_similar(session: Session, sheet: Sheet, body: FindSimilarRequest) -> Fi
             already += seen
             matched_sheets += bool(found)
 
+    _record(session, sheet, created, ftype, body)
     session.flush()
     return FindSimilarResult(
         created=[fixture_out(f) for f in created], matched_sheets=matched_sheets, already_counted=already
+    )
+
+
+def _record(session: Session, sheet: Sheet, created: list[Fixture], ftype: str, body: FindSimilarRequest) -> None:
+    """One history event for the whole count-by-example (linked to every fixture it added)."""
+    if not created:
+        return
+    sheets = list(dict.fromkeys(f.sheet_id for f in created))
+    name = audit.fixture_type_name(ftype)
+    tag = (created[0].tag or "").strip()
+    what = f"{audit.plural(len(created), name, name + 's' if not name.endswith('s') else name)}" + (f" ({tag})" if tag else "")
+    where = "" if sheets == [sheet.id] else f" across {audit.plural(len(sheets), 'sheet')}"
+    audit.record(
+        session,
+        project_id=sheet.project_id,
+        sheet=sheet,
+        entity_type="fixture",
+        entity_id=created[0].id if len(created) == 1 else None,
+        action="find_similar",
+        summary=f"Counted {what} by example{where}",
+        after={"type": ftype, "tag": tag or None, "created": len(created), "sheets": len(sheets),
+               "scope": body.scope, "example_bbox": list(body.bbox)},
+        items=[("fixture", f.id, f.sheet_id) for f in created],
     )

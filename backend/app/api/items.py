@@ -72,7 +72,7 @@ def update_fitting(fitting_id: str, body: FittingUpdate, session: DB) -> Fitting
 
 @router.delete("/fittings/{fitting_id}", status_code=NO_CONTENT)
 def delete_fitting(fitting_id: str, session: DB) -> Response:
-    session.delete(get_or_404(session, Fitting, fitting_id))
+    items.delete_fitting(session, get_or_404(session, Fitting, fitting_id))
     session.commit()
     return Response(status_code=NO_CONTENT)
 
@@ -96,7 +96,7 @@ def update_fixture(fixture_id: str, body: FixtureUpdate, session: DB) -> Fixture
 
 @router.delete("/fixtures/{fixture_id}", status_code=NO_CONTENT)
 def delete_fixture(fixture_id: str, session: DB) -> Response:
-    session.delete(get_or_404(session, Fixture, fixture_id))
+    items.delete_fixture(session, get_or_404(session, Fixture, fixture_id))
     session.commit()
     return Response(status_code=NO_CONTENT)
 

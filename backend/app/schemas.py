@@ -11,6 +11,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas_audit import ApprovalInfo, ItemRef
+
 Point = tuple[float, float]
 BBox = tuple[float, float, float, float]
 
@@ -83,6 +85,7 @@ class ProjectOut(ORM):
     created_at: datetime
     updated_at: datetime
     stats: ProjectStats = Field(default_factory=ProjectStats)
+    approval: Optional[ApprovalInfo] = None  # current takeoff approval (None = not approved)
 
 
 # ------------------------------------------------------------- docs / jobs
@@ -377,6 +380,7 @@ class TakeoffLine(BaseModel):
     tag: Optional[str] = None  # fixture lines: the plan tag, e.g. "WC-1"
     sheets: list[str] = Field(default_factory=list)  # sheet numbers contributing
     by_sheet: dict[str, float] = Field(default_factory=dict)  # sheet number -> quantity (LF / EA, before waste)
+    item_refs: list[ItemRef] = Field(default_factory=list)  # the drawing items counted in this line
 
 
 class TakeoffSummary(BaseModel):
@@ -395,3 +399,4 @@ class Takeoff(BaseModel):
     summary: TakeoffSummary
     warnings: list[str] = Field(default_factory=list)  # e.g. "P1.0B has no scale — pipe lengths excluded"
     sheets_included: list[str] = Field(default_factory=list)
+    approval: Optional[ApprovalInfo] = None  # current takeoff approval (None = not approved)

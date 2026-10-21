@@ -1,13 +1,13 @@
 """Create / update / delete takeoff items (pipes, fittings, fixtures) from estimator input."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import systems
-from app.models import Fitting, Fixture, Pipe, Sheet
+from app.models import Fitting, Fixture, Pipe, Sheet, new_id
 from app.schemas import (
     BulkItems,
     FittingCreate,
@@ -17,7 +17,7 @@ from app.schemas import (
     PipeCreate,
     PipeUpdate,
 )
-from app.services import fitting_sync, validation
+from app.services import audit, fitting_sync, validation
 from app.services.errors import InvalidInput
 from app.services.geometry import view_for_bbox, view_for_points
 from app.services.scales import ScaleResolver
@@ -39,6 +39,7 @@ def create_pipe(session: Session, sheet: Sheet, body: PipeCreate) -> Pipe:
     pts = validation.points(body.points, page=_page(sheet))
     view_id = view_for_points(pts, sheet.views or [])
     pipe = Pipe(
+        id=new_id(),  # known before the flush: the history event refers to it
         sheet_id=sheet.id,
         points=[list(p) for p in pts],
         system=validation.system_code(body.system),
@@ -54,20 +55,36 @@ def create_pipe(session: Session, sheet: Sheet, body: PipeCreate) -> Pipe:
     )
     session.add(pipe)
     # A pipe drawn onto a detected joint (or re-created by undo) re-derives its fittings.
-    fitting_sync.resync_fittings(session, sheet, [pipe.points])
+    followed = fitting_sync.resync_fittings(session, sheet, [pipe.points])
+    _record_create(session, sheet, "pipe", pipe, followed)
     return pipe
 
 
 def delete_pipe(session: Session, pipe: Pipe) -> None:
     """Delete a pipe; the auto fittings it joined are re-derived from the remaining pipes."""
     sheet, points = pipe.sheet, list(pipe.points or [])
+    before = audit.state_of("pipe", pipe)
     session.delete(pipe)
-    fitting_sync.resync_fittings(session, sheet, [points])
+    followed = fitting_sync.resync_fittings(session, sheet, [points])
+    _record_delete(session, sheet, "pipe", pipe.id, before, followed)
+
+
+def delete_fitting(session: Session, fitting: Fitting) -> None:
+    sheet, before = fitting.sheet, audit.state_of("fitting", fitting)
+    session.delete(fitting)
+    _record_delete(session, sheet, "fitting", fitting.id, before)
+
+
+def delete_fixture(session: Session, fixture: Fixture) -> None:
+    sheet, before = fixture.sheet, audit.state_of("fixture", fixture)
+    session.delete(fixture)
+    _record_delete(session, sheet, "fixture", fixture.id, before)
 
 
 def update_pipe(session: Session, pipe: Pipe, body: PipeUpdate) -> Pipe:
     data = body.model_dump(exclude_unset=True)
     old_points = list(pipe.points or [])
+    before = audit.state_of("pipe", pipe)
     if "points" in data:
         if data["points"] is None:
             raise InvalidInput("points cannot be null")
@@ -87,9 +104,11 @@ def update_pipe(session: Session, pipe: Pipe, body: PipeUpdate) -> Pipe:
     if "notes" in data:
         pipe.notes = data["notes"]
     pipe.status = data.get("status") or "edited"
+    followed = 0
     if any(k in data for k in ("points", "system", "size_in", "existing")):
         # Untouched auto fittings on this pipe follow the correction (old and new geometry).
-        fitting_sync.resync_fittings(session, pipe.sheet, [old_points, pipe.points])
+        followed = fitting_sync.resync_fittings(session, pipe.sheet, [old_points, pipe.points])
+    _record_update(session, pipe.sheet, "pipe", pipe, before, followed)
     return pipe
 
 
@@ -98,6 +117,7 @@ def update_pipe(session: Session, pipe: Pipe, body: PipeUpdate) -> Pipe:
 def create_fitting(session: Session, sheet: Sheet, body: FittingCreate) -> Fitting:
     validation.points([(body.x, body.y)], min_points=1, page=_page(sheet))
     fitting = Fitting(
+        id=new_id(),  # known before the flush: the history event refers to it
         sheet_id=sheet.id,
         x=float(body.x),
         y=float(body.y),
@@ -112,11 +132,13 @@ def create_fitting(session: Session, sheet: Sheet, body: FittingCreate) -> Fitti
         status=MANUAL_STATUS,
     )
     session.add(fitting)
+    _record_create(session, sheet, "fitting", fitting)
     return fitting
 
 
 def update_fitting(session: Session, fitting: Fitting, body: FittingUpdate) -> Fitting:
     data = body.model_dump(exclude_unset=True)
+    before = audit.state_of("fitting", fitting)
     if "x" in data or "y" in data:
         x = data.get("x", fitting.x)
         y = data.get("y", fitting.y)
@@ -138,6 +160,7 @@ def update_fitting(session: Session, fitting: Fitting, body: FittingUpdate) -> F
     if data.get("existing") is not None:
         fitting.existing = bool(data["existing"])
     fitting.status = data.get("status") or "edited"
+    _record_update(session, fitting.sheet, "fitting", fitting, before)
     return fitting
 
 
@@ -148,10 +171,13 @@ def _fixture_tag(tag: Any) -> Any:
     return text.upper()[:50] if text else None
 
 
-def create_fixture(session: Session, sheet: Sheet, body: FixtureCreate, *, confidence: float = 1.0) -> Fixture:
+def create_fixture(
+    session: Session, sheet: Sheet, body: FixtureCreate, *, confidence: float = 1.0, record: bool = True
+) -> Fixture:
     bbox = validation.bbox(body.bbox, page=_page(sheet))
     ftype = validation.fixture_type(body.type)
     fixture = Fixture(
+        id=new_id(),  # known before the flush: the history event refers to it
         sheet_id=sheet.id,
         bbox=list(bbox),
         type=ftype,
@@ -164,11 +190,14 @@ def create_fixture(session: Session, sheet: Sheet, body: FixtureCreate, *, confi
         meta={},
     )
     session.add(fixture)
+    if record:  # count-by-example records one event for all its matches
+        _record_create(session, sheet, "fixture", fixture)
     return fixture
 
 
 def update_fixture(session: Session, fixture: Fixture, body: FixtureUpdate) -> Fixture:
     data = body.model_dump(exclude_unset=True)
+    before = audit.state_of("fixture", fixture)
     if "bbox" in data:
         if data["bbox"] is None:
             raise InvalidInput("bbox cannot be null")
@@ -182,7 +211,38 @@ def update_fixture(session: Session, fixture: Fixture, body: FixtureUpdate) -> F
     if "tag" in data:
         fixture.tag = _fixture_tag(data["tag"])
     fixture.status = data.get("status") or "edited"
+    _record_update(session, fixture.sheet, "fixture", fixture, before)
     return fixture
+
+
+# ------------------------------------------------------------------------ history
+
+def _record_create(session: Session, sheet: Sheet, kind: str, item: Any, followed: int = 0) -> None:
+    state = audit.state_of(kind, item)
+    audit.record(
+        session, project_id=sheet.project_id, sheet=sheet, entity_type=kind, entity_id=item.id, action="create",
+        summary=audit.created_summary(kind, state) + audit.followed_suffix(followed), after=state,
+    )
+
+
+def _record_delete(session: Session, sheet: Sheet, kind: str, item_id: str, before: dict, followed: int = 0) -> None:
+    audit.record(
+        session, project_id=sheet.project_id, sheet=sheet, entity_type=kind, entity_id=item_id, action="delete",
+        summary=audit.deleted_summary(kind, before) + audit.followed_suffix(followed), before=before,
+    )
+
+
+def _record_update(session: Session, sheet: Sheet, kind: str, item: Any, before: dict, followed: int = 0) -> None:
+    after = audit.state_of(kind, item)
+    old, new = audit.diff(before, after)
+    if not old:
+        return  # nothing changed (e.g. the same value saved again)
+    meaningful = set(new) - {"status"}
+    action = "verify" if not meaningful and new.get("status") == "verified" else "update"
+    audit.record(
+        session, project_id=sheet.project_id, sheet=sheet, entity_type=kind, entity_id=item.id, action=action,
+        summary=audit.updated_summary(kind, before, after) + audit.followed_suffix(followed), before=old, after=new,
+    )
 
 
 # --------------------------------------------------------------------------- bulk
@@ -193,15 +253,25 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
     fittings = _select(session, Fitting, sheet.id, body.fitting_ids)
     fixtures = _select(session, Fixture, sheet.id, body.fixture_ids)
 
+    selected = {"pipe": pipes, "fitting": fittings, "fixture": fixtures}
     if body.op == "delete":
+        before = _bulk_states(selected)
         for item in (*pipes, *fittings, *fixtures):
             session.delete(item)
+        followed = 0
         if pipes:
-            fitting_sync.resync_fittings(session, sheet, [p.points for p in pipes], skip_ids=[f.id for f in fittings])
+            followed = fitting_sync.resync_fittings(
+                session, sheet, [p.points for p in pipes], skip_ids=[f.id for f in fittings]
+            )
+        _record_bulk(session, sheet, "delete", selected, f"Deleted {_counts(selected)}", before, None, followed)
         return
     if body.op == "verify":
+        todo = {k: [i for i in v if i.status != "verified"] for k, v in selected.items()}
+        before = {i.id: {"status": i.status} for v in todo.values() for i in v[:MAX_BULK_DETAILS]}
         for item in (*pipes, *fittings, *fixtures):
             item.status = "verified"
+        if any(todo.values()):
+            _record_bulk(session, sheet, "verify", todo, f"Verified {_counts(todo)}", before, {"status": "verified"})
         return
 
     # op == "update"
@@ -217,6 +287,7 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
             raise InvalidInput(f"'{body.type}' is not a valid type for the selected items")
     if all(v is None for v in (system, size, body.existing, body.type)):
         raise InvalidInput("Nothing to update: provide system, size_in, existing or type")
+    before = _bulk_states(selected)
 
     for p in pipes:
         if system is not None:
@@ -240,9 +311,111 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
         if fixture_type is not None:
             fx.type = fixture_type
         fx.status = "edited"
+    followed = 0
     if pipes and (system is not None or size is not None or body.existing is not None):
         # Fittings selected with the pipes were set explicitly; the others follow the pipes.
-        fitting_sync.resync_fittings(session, sheet, [p.points for p in pipes], skip_ids=[f.id for f in fittings])
+        followed = fitting_sync.resync_fittings(
+            session, sheet, [p.points for p in pipes], skip_ids=[f.id for f in fittings]
+        )
+    applied = {
+        k: v for k, v in (
+            ("system", system), ("size_in", size), ("existing", body.existing),
+            ("type", fitting_type or fixture_type),
+        ) if v is not None
+    }
+    changed = _bulk_changes(selected, before)
+    if any(changed.values()):
+        summary = _bulk_update_summary(selected, applied)
+        _record_bulk(session, sheet, "bulk", selected, summary, changed, applied, followed)
+
+
+#: Per-item before values kept on one bulk event (every item is still linked to it).
+MAX_BULK_DETAILS = audit.MAX_ITEM_DETAILS
+
+
+def _bulk_states(selected: dict[str, list]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for kind, rows in selected.items():
+        for item in rows:
+            state = audit.state_of(kind, item)
+            state.pop("points", None)  # geometry is not part of a bulk change
+            state["kind"] = kind
+            out[item.id] = state
+    return out
+
+
+def _bulk_changes(selected: dict[str, list], before: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Per item: the old values of the fields the bulk edit changed (capped)."""
+    out: dict[str, dict[str, Any]] = {}
+    for kind, rows in selected.items():
+        for item in rows:
+            after = audit.state_of(kind, item)
+            old, _ = audit.diff(before.get(item.id, {}), {k: v for k, v in after.items() if k != "points"})
+            old.pop("kind", None)
+            if old:
+                out[item.id] = old
+    return out if len(out) <= MAX_BULK_DETAILS else dict(list(out.items())[:MAX_BULK_DETAILS])
+
+
+def _counts(selected: dict[str, list]) -> str:
+    return audit.counts_phrase({k: len(v) for k, v in selected.items()})
+
+
+def _bulk_update_summary(selected: dict[str, list], applied: dict[str, Any]) -> str:
+    subject = _counts(selected)
+    keys = set(applied)
+    if keys <= {"system", "size_in"}:
+        target = " ".join(
+            t for t in (audit.size_text(applied.get("size_in")), audit.system_name(applied.get("system"))) if t
+        )
+        return f"Changed {subject} to {target}"
+    if keys == {"existing"}:
+        return f"Marked {subject} as {'existing' if applied['existing'] else 'new work'}"
+    if keys == {"type"}:
+        code = applied["type"]
+        name = audit.fitting_type_name(code) if code in systems.FITTING_TYPES else audit.fixture_type_name(code)
+        return f"Changed {subject} to {name}"
+    parts = []
+    if "size_in" in applied:
+        parts.append(f"size → {audit.size_text(applied['size_in'])}")
+    if "system" in applied:
+        parts.append(f"system → {audit.system_name(applied['system']) or 'none'}")
+    if "type" in applied:
+        code = applied["type"]
+        parts.append(f"type → {audit.fitting_type_name(code) if code in systems.FITTING_TYPES else audit.fixture_type_name(code)}")
+    if "existing" in applied:
+        parts.append("marked existing" if applied["existing"] else "marked new work")
+    return f"Changed {subject}: {', '.join(parts)}"
+
+
+def _record_bulk(
+    session: Session,
+    sheet: Sheet,
+    action: str,
+    selected: dict[str, list],
+    summary: str,
+    before: Optional[dict[str, Any]],
+    after: Optional[dict[str, Any]],
+    followed: int = 0,
+) -> None:
+    kinds = [k for k, v in selected.items() if v]
+    if not kinds:
+        return
+    items = [(k, i.id, sheet.id) for k in kinds for i in selected[k]]
+    if before is not None and len(before) > MAX_BULK_DETAILS:
+        before = dict(list(before.items())[:MAX_BULK_DETAILS])
+    audit.record(
+        session,
+        project_id=sheet.project_id,
+        sheet=sheet,
+        entity_type=kinds[0] if len(kinds) == 1 else "sheet",
+        entity_id=items[0][1] if len(items) == 1 else None,
+        action=action,
+        summary=summary + audit.followed_suffix(followed).replace(" on it ", " on them "),
+        before=before,
+        after=after,
+        items=items,
+    )
 
 
 def _select(session: Session, model, sheet_id: str, ids: list[str]) -> list:

@@ -37,8 +37,9 @@ Counting rules
   nothing is priced, so "not priced" is never confused with "$0".
 
 Every line carries ``by_sheet`` (sheet label -> quantity before waste; hangers are
-apportioned to sheets by pipe length so they add up exactly) and fixture lines
-carry their plan ``tag``. Sheet labels are unique per takeoff: when two included
+apportioned to sheets by pipe length so they add up exactly) and ``item_refs`` (the
+drawing items counted in it, for "show on drawing"; hanger lines list the pipes they
+were counted from), and fixture lines carry their plan ``tag``. Sheet labels are unique per takeoff: when two included
 sheets share a number (the same set uploaded twice, a revision next to the
 original) each gets its file name (see :func:`sheet_labels`) and a warning says
 the sheet is counted more than once.
@@ -69,6 +70,7 @@ from shapely.geometry import LineString
 
 from app.schemas import (
     FittingOut,
+    ItemRef,
     FixtureOut,
     MaterialRule,
     PipeOut,
@@ -299,11 +301,14 @@ class _PipeAcc:
     length_ft: float = 0.0
     sheets: set[str] = field(default_factory=set)
     by_sheet: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+    refs: list[ItemRef] = field(default_factory=list)
 
-    def add(self, label: str, length: float) -> None:
+    def add(self, label: str, length: float, ref: Optional[ItemRef] = None) -> None:
         self.length_ft += length
         self.sheets.add(label)
         self.by_sheet[label] += length
+        if ref is not None:
+            self.refs.append(ref)
 
 
 @dataclass
@@ -311,11 +316,14 @@ class _CountAcc:
     count: int = 0
     sheets: set[str] = field(default_factory=set)
     by_sheet: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+    refs: list[ItemRef] = field(default_factory=list)
 
-    def add(self, label: str) -> None:
+    def add(self, label: str, ref: Optional[ItemRef] = None) -> None:
         self.count += 1
         self.sheets.add(label)
         self.by_sheet[label] += 1
+        if ref is not None:
+            self.refs.append(ref)
 
 
 def _by_sheet(values: dict[str, float], digits: int) -> dict[str, float]:
@@ -372,6 +380,10 @@ class _Context:
 
     def in_repeat_view(self, sheet_id: str, view_id: Optional[int], source: str) -> bool:
         return source != "manual" and view_id is not None and view_id in self.repeat_views.get(sheet_id, ())
+
+    def ref(self, kind: str, item: PipeOut | FittingOut | FixtureOut) -> ItemRef:
+        """Traceability: the drawing item behind a quantity (``TakeoffLine.item_refs``)."""
+        return ItemRef(sheet_id=item.sheet_id, sheet_label=self.labels[item.sheet_id], kind=kind, id=item.id)
 
 
 # ------------------------------------------------------------------ main entry
@@ -489,7 +501,7 @@ def _pipe_lines(
             acc = groups.get(key)
             if acc is None:
                 acc = groups[key] = _PipeAcc(material=material, stick_length_ft=stick, unit_cost=unit_cost)
-            acc.add(ctx.labels[pipe.sheet_id], length)
+            acc.add(ctx.labels[pipe.sheet_id], length, ctx.ref("pipe", pipe))
             if system == "UNKNOWN":
                 unknown_runs += 1
                 unknown_ft += length
@@ -530,12 +542,15 @@ def _pipe_lines(
             )
             for label, lf in acc.by_sheet.items():
                 hanger.add(label, lf)
+            hanger.refs.extend(acc.refs)  # hangers are counted from these pipes
 
     hanger_lines: list[TakeoffLine] = []
     for (system, size, existing), acc in hanger_groups.items():
         count = _ceil(acc.length_ft / hanger_spacing)
         if count > 0:
-            hanger_lines.append(_hanger_line(system, size, existing, count, acc.sheets, _apportion(count, acc.by_sheet)))
+            hanger_lines.append(
+                _hanger_line(system, size, existing, count, acc.sheets, _apportion(count, acc.by_sheet), acc.refs)
+            )
     return pipe_lines, hanger_lines
 
 
@@ -594,11 +609,18 @@ def _pipe_line(system: str, size: Optional[float], existing: bool, acc: _PipeAcc
         existing=existing,
         sheets=sorted_sheet_labels(acc.sheets),
         by_sheet=_by_sheet(acc.by_sheet, 2),
+        item_refs=list(acc.refs),
     )
 
 
 def _hanger_line(
-    system: str, size: Optional[float], existing: bool, count: int, sheets: set[str], by_sheet: dict[str, float]
+    system: str,
+    size: Optional[float],
+    existing: bool,
+    count: int,
+    sheets: set[str],
+    by_sheet: dict[str, float],
+    refs: Sequence[ItemRef] = (),
 ) -> TakeoffLine:
     label = size_label(size)
     head = f"{label} {HANGER_DESCRIPTION}" if label else f"{HANGER_DESCRIPTION} (unsized pipe)"
@@ -618,6 +640,7 @@ def _hanger_line(
         existing=existing,
         sheets=sorted_sheet_labels(sheets),
         by_sheet=_by_sheet(by_sheet, 0),
+        item_refs=list(refs),
     )
 
 
@@ -650,7 +673,7 @@ def _fitting_lines(
                 type_code, _system_code(fitting.system), _clean_size(fitting.size_in), _clean_size(fitting.size2_in),
                 existing,
             )
-            groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id])
+            groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id], ctx.ref("fitting", fitting))
             counted.append(fitting)
             if needs_review("fitting", fitting):
                 ctx.tallies[fitting.sheet_id].flagged += 1
@@ -694,6 +717,7 @@ def _fitting_lines(
                 existing=existing,
                 sheets=sorted_sheet_labels(acc.sheets),
                 by_sheet=_by_sheet(acc.by_sheet, 0),
+                item_refs=list(acc.refs),
             )
         )
     return lines
@@ -771,7 +795,7 @@ def _fixture_lines(
                 continue
             type_code = (fixture.type or "").strip() or "other"
             tag = (fixture.tag or "").strip().upper() or None
-            groups.setdefault((type_code, tag), _CountAcc()).add(ctx.labels[fixture.sheet_id])
+            groups.setdefault((type_code, tag), _CountAcc()).add(ctx.labels[fixture.sheet_id], ctx.ref("fixture", fixture))
             if needs_review("fixture", fixture):
                 ctx.tallies[fixture.sheet_id].flagged += 1
         except Exception:
@@ -800,6 +824,7 @@ def _fixture_lines(
                 extended_cost=round(acc.count * unit_cost, 2) if unit_cost else None,
                 sheets=sorted_sheet_labels(acc.sheets),
                 by_sheet=_by_sheet(acc.by_sheet, 0),
+                item_refs=list(acc.refs),
             )
         )
     return lines

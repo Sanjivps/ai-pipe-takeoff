@@ -222,11 +222,13 @@ def apply_scale(session: Session, sheet: Sheet, req: ScaleSet) -> None:
     new = resolve_scale_request(req)
     views = [{**v, "scale": coerce_scale(v.get("scale"))} for v in (sheet.views or []) if isinstance(v, dict)]
     old_sheet_scale = coerce_scale(sheet.scale)
+    old_scale, view_title = old_sheet_scale, None
 
     if req.view_id is not None:
         target = next((v for v in views if v.get("id") == req.view_id), None)
         if target is None:
             raise InvalidInput(f"Sheet has no view {req.view_id}")
+        old_scale, view_title = dict(target["scale"]), (target.get("title") or "").strip()
         target["scale"] = dict(new)
         primary = _primary_view_scale(views)
         if primary is not None:
@@ -243,3 +245,52 @@ def apply_scale(session: Session, sheet: Sheet, req: ScaleSet) -> None:
             sheet.warnings = [w for w in (sheet.warnings or []) if w != old_warning]
     sheet.views = views
     recompute_sheet_lengths(session, sheet)
+    _record_scale(session, sheet, req, new, old_scale, view_title)
+
+
+def _scale_words(scale: dict[str, Any]) -> str:
+    if scale.get("nts"):
+        return "not to scale"
+    ppf = _positive(scale.get("pts_per_ft"))
+    if ppf is None:
+        return "no scale"
+    return (scale.get("text") or "").strip() or describe_scale(ppf)
+
+
+def _scale_fields(scale: dict[str, Any]) -> dict[str, Any]:
+    ppf = _positive(scale.get("pts_per_ft"))
+    return {
+        "scale": _scale_words(scale),
+        "pts_per_ft": None if ppf is None else round(ppf, 4),
+        "source": scale.get("source"),
+    }
+
+
+def _record_scale(
+    session: Session,
+    sheet: Sheet,
+    req: ScaleSet,
+    new: dict[str, Any],
+    old: dict[str, Any],
+    view_title: Optional[str],
+) -> None:
+    """History entry: 'Set the scale of P1.0A to 1/4" = 1'-0"'."""
+    from app.services import audit  # local import keeps this module free of the history tables
+
+    label = audit.sheet_label(sheet)
+    if req.view_id is None:
+        target = label
+    else:
+        target = f'view "{view_title}" on {label}' if view_title else f"a view on {label}"
+    words = _scale_words(new)
+    if new.get("nts"):
+        summary = f"Set {target} to not to scale"
+    elif req.p1 is not None and req.p2 is not None and req.distance_ft:
+        summary = f"Calibrated the scale of {target} to {words} (two points {req.distance_ft:g} ft apart)"
+    else:
+        summary = f"Set the scale of {target} to {words}"
+    view = {"view_id": req.view_id} if req.view_id is not None else {}
+    audit.record(
+        session, project_id=sheet.project_id, sheet=sheet, entity_type="scale", entity_id=sheet.id, action="scale",
+        summary=summary, before={**_scale_fields(old), **view}, after={**_scale_fields(new), **view},
+    )

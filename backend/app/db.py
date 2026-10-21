@@ -106,6 +106,7 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
 def init_db() -> None:
     """Create all tables and add columns introduced since the database was created (idempotent)."""
     from app import models  # noqa: F401  (register mappers)
+    from app import models_audit  # noqa: F401  (history and approval tables)
     from app.auth import models as _auth_models  # noqa: F401  (users and sign-in sessions)
 
     engine = get_engine()

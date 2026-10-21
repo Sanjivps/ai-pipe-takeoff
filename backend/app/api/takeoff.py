@@ -9,6 +9,7 @@ from fastapi import APIRouter, Response
 from app.api.deps import DB, get_or_404
 from app.models import Project
 from app.schemas import Takeoff
+from app.services import approval
 from app.services import takeoff as takeoff_service
 
 router = APIRouter(tags=["takeoff"])
@@ -31,7 +32,11 @@ def get_takeoff(
     project_id: str, session: DB, include_existing: Optional[bool] = None, sheet_ids: Optional[str] = None
 ) -> Takeoff:
     project = get_or_404(session, Project, project_id)
-    takeoff, _ = takeoff_service.build(session, project, include_existing, takeoff_service.parse_sheet_ids(sheet_ids))
+    ids = takeoff_service.parse_sheet_ids(sheet_ids)
+    takeoff, _ = takeoff_service.build(session, project, include_existing, ids)
+    # The approval covers the default takeoff: reuse this one's fingerprint when it is that one.
+    same = approval.is_default_request(include_existing, ids, project)
+    takeoff.approval = approval.info(session, project, current_hash=approval.takeoff_hash(takeoff) if same else None)
     return takeoff
 
 

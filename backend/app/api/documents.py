@@ -19,6 +19,7 @@ from app.models import Document, Job, Project, new_id
 from app.pipeline import orchestrator
 from app.pipeline.pdf_extract import MUPDF_LOCK
 from app.schemas import DocumentOut, JobOut, UploadResult
+from app.services import history_events
 from app.services.errors import Conflict, InvalidInput, NotFound, ServiceError
 from app.services.serializers import document_out, job_out
 
@@ -75,6 +76,14 @@ def _refuse_duplicate(session, project_id: str, sha256: str) -> None:
         )
 
 
+def _has_copy(session, doc: Document) -> bool:
+    return session.scalar(
+        select(Document.id)
+        .where(Document.project_id == doc.project_id, Document.sha256 == doc.sha256, Document.id != doc.id)
+        .limit(1)
+    ) is not None
+
+
 def _inspect_pdf(path: Path, max_pages: int) -> int:
     """Open the PDF once to reject encrypted / unreadable / oversized files early.
 
@@ -104,7 +113,12 @@ def _inspect_pdf(path: Path, max_pages: int) -> int:
 
 def _start_analysis(document_id: str):
     def run(progress) -> None:
-        orchestrator.analyze_document(document_id, progress)
+        try:
+            orchestrator.analyze_document(document_id, progress)
+        except BaseException as exc:
+            history_events.record_document_analysis(document_id, failed=exc)
+            raise
+        history_events.record_document_analysis(document_id)
 
     return run
 
@@ -139,6 +153,7 @@ def upload_document(
         job = jobs.create_job(
             session, "analyze_document", project.id, document_id=document_id, message="Waiting to start analysis"
         )
+        history_events.record_upload(session, doc, duplicate=allow_duplicate and _has_copy(session, doc))
         session.commit()
     except BaseException:
         session.rollback()
@@ -168,6 +183,7 @@ def reanalyze_document(document_id: str, session: DB) -> JobOut:
         raise Conflict("This file is already being analyzed — wait for that job to finish")
     if not storage.source_pdf_path(doc.project_id, doc.id).is_file():
         raise NotFound("The uploaded file is missing. Delete it and upload it again.")
+    history_events.record_document_retry(session, doc)
     doc.status, doc.error = "queued", None
     job = jobs.create_job(
         session, "analyze_document", doc.project_id, document_id=doc.id, message="Waiting to start analysis"
@@ -190,7 +206,9 @@ def list_documents(project_id: str, session: DB) -> list[DocumentOut]:
 def delete_document(document_id: str, session: DB) -> Response:
     doc = get_or_404(session, Document, document_id)
     project_id = doc.project_id
+    snapshot = history_events.document_snapshot(session, doc)
     session.delete(doc)
+    history_events.record_document_delete(session, project_id, document_id, snapshot)
     session.commit()
     storage.delete_document_dir(project_id, document_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
