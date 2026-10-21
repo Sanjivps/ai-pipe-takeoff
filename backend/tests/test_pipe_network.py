@@ -1,8 +1,8 @@
 """Tests for the pipe network engine (app.pipeline.pipe_network / pipe_graph / pipe_styles).
 
 * Geometry unit tests on hand-built pages (T-split, crossings, dash and label-gap
-  bridging, junction vs crossing, reducer split, elbow classes, iso riser views,
-  risers, wyes, leaders).
+  bridging, junction vs crossing, reducer split, elbow classes, filleted arc bends,
+  iso riser views, risers, wyes, leaders, sloppy joints, incompatible systems).
 * Style classification (layers, overrides, legend pens, one-pen piping, background).
 * Unlabeled branch sizes, robustness on junk / raster input, determinism, performance.
 * Accuracy on every generated synthetic variant against its ground truth.
@@ -212,6 +212,22 @@ def test_elbow_angle_classes():
     assert _types(res) == Counter({"elbow_90": 1, "elbow_45": 2, "elbow_other": 1})
     assert len(res.pipes) == 1 and res.pipes[0].size_in == 0.75
     assert all(f.size_in == 0.75 and f.system == "CW" for f in res.fittings)
+
+
+def test_filleted_arc_bend_is_one_elbow_and_loose_arcs_are_not_pipe():
+    pb = PageBuilder()
+    r, c = 12.0, (300.0, 288.0)  # quarter arc from (300, 300) to (312, 288)
+    arc = [(c[0] + r * math.sin(math.radians(a)), c[1] + r * math.cos(math.radians(a))) for a in range(0, 91, 10)]
+    pb.add_line((100, 300), (300, 300), CW)
+    pb.add_polyline(arc, CW, curve=True)
+    pb.add_line((312, 288), (312, 100), CW)
+    door = [(600 + 40 * math.cos(math.radians(a)), 500 - 40 * math.sin(math.radians(a))) for a in range(0, 91, 10)]
+    pb.add_polyline(door, CW, curve=True)  # a door swing drawn with the same pen
+    labels = [label(pb, '1"CW', (200, 294.4))]
+    res = _run(pb, labels)
+    assert _types(res) == Counter({"elbow_90": 1})
+    assert len(res.pipes) == 1
+    assert _length(res.pipes[0].points) == pytest.approx(200 + 188 + math.pi / 2 * r, abs=0.5)
 
 
 def test_wye_and_dead_ends():

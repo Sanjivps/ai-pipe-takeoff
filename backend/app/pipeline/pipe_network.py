@@ -14,7 +14,10 @@ How it works
 2. **Graph** (:mod:`.pipe_graph`). Pipe strokes inside the drawing views are clustered
    into lines, merged, bridged across dash gaps / inline-label breaks / crossing breaks
    (never across a pipe that a branch ends on), snapped and split at T-junctions into a
-   planar graph. Plain X-crossings stay crossings.
+   planar graph. Plain X-crossings stay crossings; pens of different system families
+   (water, drainage/vent, gas ...) never connect. Open arcs of a pipe pen are filleted
+   bends when they join straight pipe on both ends (one elbow, by their total turn);
+   other curves of a pipe pen (door swings, symbol arcs) are dropped.
 3. **Labels -> pipes.** Each label is attached to the graph edge it annotates (same
    evidence as above, preferring edges whose pen agrees with the label's system).
 4. **Lines.** Edges are chained into *lines*: through every degree-2 node (elbows,
@@ -56,8 +59,8 @@ from scipy.spatial import cKDTree
 
 from app.systems import SYSTEMS, TAG_TO_FIXTURE, size_label
 
-from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bridge_dash_runs, bridge_gaps, build_graph, \
-    cluster_lines, find_risers, merge_collinear
+from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bend_chains, bridge_dash_runs, bridge_gaps, \
+    build_graph, cluster_lines, find_risers, merge_collinear, subgraph
 from .pipe_styles import SegmentTable, StyleVerdict, classify_styles, style_stats
 from .types import (
     DetectedFitting,
@@ -451,11 +454,24 @@ class _Detector:
     def _build_graph(self, pipe_style: np.ndarray) -> PipeGraph:
         t = self.table
         tol = self.tol
-        sel = pipe_style[t.style] & ~t.curve & t.inside & ~t.small_closed
-        self.pipe_seg = sel
-        xy = t.xy[sel]
-        group = t.style[sel]
+        # straight pipe strokes, plus open arcs of a pipe pen (filleted bends) as one chord
+        # per arc; closed curves are riser circles / symbols and never pipe
+        straight = pipe_style[t.style] & t.inside & ~t.small_closed & ~t.curve
+        chords, chord_style, used_rows = self._arc_chords(pipe_style)
+        self.pipe_seg = straight.copy()
+        self.pipe_seg[used_rows] = True
+        xy = np.vstack([t.xy[straight], chords]) if len(chords) else t.xy[straight]
+        group = np.r_[t.style[straight], chord_style].astype(np.int64)
+        is_curve = np.r_[np.zeros(int(straight.sum()), bool), np.ones(len(chords), bool)]
         lines = cluster_lines(xy, group, tol)
+        k = len(lines)
+        seg_w = np.hypot(*(xy[:, 2:] - xy[:, :2]).T) if len(xy) else np.zeros(0)
+        curve_len = np.bincount(lines.seg_line, seg_w * is_curve, k) if k else np.zeros(0)
+        line_curve = curve_len > 0.5 * np.bincount(lines.seg_line, seg_w, k) if k else np.zeros(0, bool)
+        n_straight = int(straight.sum())
+        per_line = np.bincount(lines.seg_line, minlength=k) if k else np.zeros(0, np.int64)
+        self.arc_of_line = {int(lines.seg_line[n_straight + j]): arc for j, arc in enumerate(self.chord_arcs)
+                            if per_line[lines.seg_line[n_straight + j]] == 1}
         pieces0 = bridge_dash_runs(lines, merge_collinear(lines, tol), tol)
         judge = _GapJudge(self, lines, pieces0)
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
@@ -471,7 +487,51 @@ class _Detector:
         # inline devices (valves, backflow preventers ...) bridged in a pipe: run-boundary candidates
         self.device_pts = [(lines.points(np.array([pieces.line[p]]), np.array([0.5 * (t0 + t1)]))[0], 0.5 * (t1 - t0))
                            for p in range(len(pieces)) for t0, t1, why in pieces.bridged[p] if why == "symbol"]
-        return build_graph(lines, pieces, tol, rank, compat)
+        graph = build_graph(lines, pieces, tol, rank, compat)
+        if graph.n_edges == 0:
+            self.bends: list[list[int]] = []
+            return graph
+        keep, _b = bend_chains(graph, line_curve[graph.edge_line])
+        if not keep.all():
+            graph = subgraph(graph, keep)
+        _k, self.bends = bend_chains(graph, line_curve[graph.edge_line])
+        return graph
+
+    def _arc_chords(self, pipe_style: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """One chord per run of chained curve segments of an open pipe-pen path.
+
+        Returns (chords (n, 4), style index per chord, table rows consumed); the arcs'
+        own points are kept in ``self.chord_arcs`` for the output polylines."""
+        t = self.table
+        self.chord_arcs: list[np.ndarray] = []
+        cand = np.nonzero(t.curve & pipe_style[t.style] & t.inside & ~t.small_closed)[0]
+        if len(cand) == 0:
+            return np.zeros((0, 4)), np.zeros(0, np.int64), np.zeros(0, np.int64)
+        row_of = {int(t.seg_id[r]): int(r) for r in cand}
+        closed = {p.id for p in self.page.paths if p.closed}
+        chords: list[tuple[float, float, float, float]] = []
+        styles: list[int] = []
+        used: list[int] = []
+        for path_id in sorted({int(t.path[r]) for r in cand} - closed):
+            if not (0 <= path_id < len(self.page.paths)):
+                continue
+            run: list[int] = []
+            for sid in list(self.page.paths[path_id].seg_ids) + [-1]:
+                r = row_of.get(sid)
+                chained = r is not None and run and np.hypot(*(t.xy[r, :2] - t.xy[run[-1], 2:])) <= 0.05 * self.tol.text
+                if r is not None and (not run or chained):
+                    run.append(r)
+                    continue
+                if run:
+                    a, b = t.xy[run[0], :2], t.xy[run[-1], 2:]
+                    if np.hypot(*(b - a)) > 1e-6:
+                        chords.append((float(a[0]), float(a[1]), float(b[0]), float(b[1])))
+                        styles.append(int(t.style[run[0]]))
+                        used.extend(run)
+                        self.chord_arcs.append(np.vstack([t.xy[run[0], :2], t.xy[run, 2:]]))
+                run = [r] if r is not None else []
+        return (np.asarray(chords, dtype=float).reshape(-1, 4), np.asarray(styles, dtype=np.int64),
+                np.asarray(used, dtype=np.int64))
 
     # ------------------------------------------------------------------ association
     def _edge_arrays(self) -> tuple[np.ndarray, np.ndarray]:
@@ -1149,10 +1209,19 @@ class _Detector:
 
     def _run_points(self, ln: _Line, r: _Run) -> list[tuple[float, float]]:
         g = self.graph
+        eps = 1e-6
         pts = [self._point_at(ln, r.s0)]
-        for i in range(1, len(ln.nodes) - 1):
-            if r.s0 + 1e-6 < ln.cum[i] < r.s1 - 1e-6:
-                pts.append(tuple(g.nodes[ln.nodes[i]]))
+        for i, e in enumerate(ln.edges):
+            s_a, s_b = float(ln.cum[i]), float(ln.cum[i + 1])
+            if s_b <= r.s0 + eps or s_a >= r.s1 - eps:
+                continue
+            arc = self.arc_of_line.get(int(g.edge_line[e]))
+            if arc is not None and s_a >= r.s0 - eps and s_b <= r.s1 + eps:  # follow a filleted bend
+                start = g.nodes[ln.nodes[i]]
+                seq = arc if np.hypot(*(arc[0] - start)) <= np.hypot(*(arc[-1] - start)) else arc[::-1]
+                pts.extend((float(x), float(y)) for x, y in seq[1:-1])
+            if s_b < r.s1 - eps:
+                pts.append(tuple(g.nodes[ln.nodes[i + 1]]))
         pts.append(self._point_at(ln, r.s1))
         # riser circle at a line end: the pipe really ends at the circle's centre
         if r.s0 <= 1e-6 and not ln.closed and ln.nodes[0] in self.risers:
@@ -1221,8 +1290,28 @@ class _Detector:
         g = self.graph
         adj = g.adjacency()
         out: list[DetectedFitting] = []
+        in_bend: set[int] = set()
+        for path in self.bends:  # a filleted bend is ONE elbow, by its total turn
+            in_bend.update(path)
+            if self.edge_noise[adj[path[0]][0]]:
+                continue
+            a, b = path[0], path[-1]
+            ea = next(e for e in adj[a] if g.other(e, a) != path[1])
+            eb = next(e for e in adj[b] if g.other(e, b) != path[-2])
+            defl = 180.0 - angle_deg(g.direction(ea, a), g.direction(eb, b))
+            mid = path[len(path) // 2]
+            p = g.nodes[mid]
+            view = self._view_of(p)
+            ra, rb = self._arm_run(ea, a), self._arm_run(eb, b)
+            sizes = [r.size for r in (ra, rb) if r.size is not None]
+            out.append(DetectedFitting(
+                x=round(float(p[0]), 3), y=round(float(p[1]), 3), type=_elbow_type(defl),
+                system=(ra.system or rb.system or "UNKNOWN"), size_in=max(sizes) if sizes else None,
+                size2_in=min(sizes) if len(sizes) == 2 and sizes[0] != sizes[1] else None,
+                angle=round(_screen_angle(g.direction(ea, a)), 1), view_id=view.id if view is not None else None,
+                confidence=0.7))
         for nd, es in enumerate(adj):
-            if not es or self.edge_noise[es[0]]:
+            if not es or self.edge_noise[es[0]] or nd in in_bend:
                 continue
             p = g.nodes[nd]
             view = self._view_of(p)

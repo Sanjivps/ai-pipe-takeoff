@@ -23,7 +23,8 @@ Pipeline (all steps vectorized or spatially indexed; nothing is quadratic):
    become exact corners). Pieces crossing without an endpoint stay crossings. Overshoot
    stubs and tiny fragments are pruned.
 
-Risers (small empty circles at a pipe end) are found by :func:`find_risers`.
+Risers (small empty circles at a pipe end) are found by :func:`find_risers`; filleted
+bends (arc chords between two straight pipes) by :func:`bend_chains`.
 
 Coordinates are display-space PDF points (see ``types.py``).
 """
@@ -53,6 +54,8 @@ __all__ = [
     "bridge_dash_runs",
     "build_graph",
     "find_risers",
+    "subgraph",
+    "bend_chains",
     "angle_deg",
     "unit",
 ]
@@ -639,6 +642,66 @@ def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_
             pts[i] = x
             pts[j] = x
             used[i] = used[j] = True
+
+
+def subgraph(g: PipeGraph, keep: np.ndarray) -> PipeGraph:
+    """The graph restricted to edges ``keep`` (bool per edge), node ids compacted."""
+    edges = g.edges[keep]
+    if len(edges) == 0:
+        return PipeGraph(np.zeros((0, 2)), np.zeros((0, 2), np.int64), np.zeros(0, np.int64), np.zeros(0, np.int64),
+                         np.zeros(0, bool))
+    used = np.unique(edges.ravel())
+    remap = -np.ones(g.n_nodes, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    return PipeGraph(g.nodes[used], remap[edges], g.edge_line[keep], g.edge_group[keep], g.node_soft[used])
+
+
+def bend_chains(g: PipeGraph, edge_curve: np.ndarray) -> tuple[np.ndarray, list[list[int]]]:
+    """Arcs (flattened curve edges) that are pipe bends: straight - arc - straight.
+
+    Returns (edges to keep, bends as node paths). A chain of curve edges is a bend only
+    when it is a simple path whose inner nodes join two curve edges and whose two end
+    nodes each join exactly one straight pipe edge; any other curve linework (door
+    swings, symbol arcs touching a pipe) is dropped.
+    """
+    keep = np.ones(g.n_edges, dtype=bool)
+    if not edge_curve.any():
+        return keep, []
+    deg = g.degree()
+    adj = g.adjacency()
+    ce = np.nonzero(edge_curve)[0]
+    k = g.n_nodes
+    mat = coo_matrix((np.ones(len(ce)), (g.edges[ce, 0], g.edges[ce, 1])), shape=(k, k))
+    _n, comp = connected_components(mat, directed=False)
+    by_comp: dict[int, list[int]] = {}
+    for e in ce.tolist():
+        by_comp.setdefault(int(comp[g.edges[e, 0]]), []).append(e)
+    bends: list[list[int]] = []
+    for edges in by_comp.values():
+        nodes = np.unique(g.edges[edges].ravel())
+        ends = []
+        ok = len(nodes) == len(edges) + 1
+        for nd in nodes.tolist():
+            n_curve = sum(1 for e in adj[nd] if edge_curve[e])
+            if deg[nd] != 2:
+                ok = False
+                break
+            if n_curve == 1:
+                ends.append(nd)
+            elif n_curve != 2:
+                ok = False
+                break
+        if not ok or len(ends) != 2:
+            keep[edges] = False
+            continue
+        # order the chain from one end to the other
+        path, prev, cur = [ends[0]], -1, ends[0]
+        while cur != ends[1]:
+            nxt = next(e for e in adj[cur] if edge_curve[e] and g.other(e, cur) != prev)
+            prev, cur = cur, g.other(nxt, cur)
+            path.append(cur)
+        bends.append(path)
+    return keep, bends
 
 
 def _prune(g: PipeGraph, tol: Tolerances) -> PipeGraph:
