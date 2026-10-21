@@ -105,6 +105,8 @@ def _seed(*parts: str) -> int:
 
 def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
     """Build one variant in memory: (pdf bytes, truth dict)."""
+    if hasattr(variant, "render"):  # extended variants (synth/extended) render themselves
+        return variant.render()
     defs = _sheet_defs()
     w_sheet, h_sheet = SHEET_SIZES[variant.sheet_size]
     opts = variant.opts
@@ -262,3 +264,9 @@ def build_variant(name: str, out_dir: str | Path) -> Path:
 def build_set(out_dir: str | Path, names: list[str] | None = None) -> dict[str, Path]:
     """Generate every variant (or ``names``) into ``out_dir``. Returns {name: pdf path}."""
     return {n: build_variant(n, out_dir) for n in (names or list(VARIANTS))}
+
+
+# Extended set (risers, valves, materials, notes, enlarged-plan callouts): see synth/extended.
+from .extended import register as _register_extended  # noqa: E402
+
+_register_extended(VARIANTS)
