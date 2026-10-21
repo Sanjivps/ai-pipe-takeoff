@@ -1,0 +1,183 @@
+# Production install (one server, HTTPS, nightly backups)
+
+Everything needed to run Estimator for a team on a single Linux server:
+
+| Piece | What it does |
+|---|---|
+| `docker-compose.prod.yml` | Three containers: **app** (the Estimator image: API, web app, analysis workers; reachable only from Caddy), **caddy** (HTTPS reverse proxy on ports 80/443 with automatic Let's Encrypt certificates, HSTS, compression, upload size limit) and **backup** (nightly backup, verification, retention, optional off-site copy). Optional **db** (PostgreSQL) profile. |
+| `deploy/env.example` | Every setting, commented. Copied to `deploy/.env` (git-ignored, secrets). |
+| `deploy/bootstrap.sh` | One command from a fresh Ubuntu server to a running HTTPS site. |
+| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `restore`, `upgrade`, `rollback`, `reset-password`. |
+| `deploy/caddy/Caddyfile` | The proxy configuration. |
+| `deploy/backup/backup-loop.sh` | The backup schedule (runs inside the backup container). |
+
+Day-2 operations (alerts, logs, scaling, rotating keys, common failures) are in
+[`docs/OPERATIONS.md`](../docs/OPERATIONS.md); accounts, PostgreSQL and the backup tool
+itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
+
+## Server
+
+* **Ubuntu 22.04 or 24.04** (any Linux with Docker Engine 24+ and Compose v2.20+ works with
+  the manual route).
+* **4 vCPU, 8 GB RAM, 80 GB SSD** recommended for a team analysing 10–20 sheet sets. The
+  minimum is 2 vCPU / 4 GB (the bootstrap then adds 4 GB swap; analysis of large outlined-text
+  sets is slower). Drawings, sheet images and backups grow by roughly 50–150 MB per project.
+* A **host name** (for example `takeoff.yourcompany.com`) with a DNS **A** (and AAAA, if the
+  server has IPv6) record pointing at the server, and **ports 80 and 443** open to the internet
+  (Let's Encrypt validates over them; port 80 then only redirects to HTTPS).
+* Optional: an S3-compatible bucket for off-site backups (AWS S3, Backblaze B2, Wasabi,
+  Cloudflare R2, MinIO), an uptime monitor, a Sentry/GlitchTip project.
+
+## Install in about 10 minutes
+
+1. **DNS.** Create the A record for your host name → the server's public IP. Check with
+   `dig +short takeoff.yourcompany.com`.
+2. **Code on the server.** The repository is private: clone it with a read-only deploy key,
+   or copy a release archive.
+
+   ```bash
+   sudo mkdir -p /opt/estimator && sudo chown "$USER" /opt/estimator
+   git clone git@github.com:<org>/estimator.git /opt/estimator      # or: scp/rsync a release
+   cd /opt/estimator
+   ```
+3. **Bootstrap** (installs Docker, a firewall allowing only SSH/80/443, automatic security
+   updates, swap on small servers; writes `deploy/.env`; builds and starts everything):
+
+   ```bash
+   sudo deploy/bootstrap.sh --domain takeoff.yourcompany.com \
+        --email ops@yourcompany.com --admin you@yourcompany.com --admin-name "Your Name"
+   ```
+
+   The first build takes 3–6 minutes. At the end it prints the admin sign-in **once** (the
+   password is then removed from `deploy/.env`) and the health-check token.
+4. **Sign in** at `https://takeoff.yourcompany.com`, change the password (account menu), and
+   add the team under *Manage users* (admin, estimator or view-only).
+5. **Off-site backups** (strongly recommended: a backup on the same disk does not survive
+   losing the server). In `deploy/.env`:
+
+   ```ini
+   RCLONE_REMOTE=offsite:your-bucket/estimator
+   RCLONE_CONFIG_OFFSITE_TYPE=s3
+   RCLONE_CONFIG_OFFSITE_PROVIDER=AWS            # Backblaze: B2 type, or S3 provider "Other" + endpoint
+   RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=...
+   RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY=...
+   RCLONE_CONFIG_OFFSITE_REGION=us-east-1
+   # RCLONE_CONFIG_OFFSITE_ENDPOINT=https://<account>.r2.cloudflarestorage.com   # R2 / MinIO / Wasabi
+   ```
+
+   then `deploy/ctl.sh up` and `deploy/ctl.sh backup` to test it (`deploy/ctl.sh status`
+   then shows "copied off-site"). Use a key that can only write to that bucket; bucket
+   versioning or object lock protects against a compromised server deleting backups.
+6. **Uptime monitor.** Point any external monitor (Uptime Kuma, UptimeRobot, Better Stack,
+   Pingdom ...) at `https://takeoff.yourcompany.com/api/health?deep=1`, every 1–5 minutes,
+   alerting on any status other than 200. Optionally add a heartbeat check for the backups
+   (`BACKUP_HEARTBEAT_URL`, e.g. a Healthchecks.io check with a 1-day period and 2-hour grace).
+   See [`docs/OPERATIONS.md`](../docs/OPERATIONS.md) › Monitoring.
+
+`deploy/ctl.sh status` shows the containers and every health check:
+
+```
+overall: OK  (version 0.1.0, up 0.4 h)
+  database  ok    sqlite answered in 0.9 ms
+  disk      ok    71.3 GB free (89%) on the data disk
+  ocr       ok    OCR engine and 3 models present
+  jobs      ok    0 running, 0 queued, 0 failed in the last 24 h
+  backups   ok    Newest backup 0.4 h old (1 kept, copied off-site)
+  ai        ok    AI assists off (no_key)
+```
+
+### Manual route (any Linux with Docker)
+
+```bash
+cp deploy/env.example deploy/.env && chmod 600 deploy/.env
+$EDITOR deploy/.env          # DOMAIN, ACME_EMAIL, ADMIN_EMAIL, ADMIN_PASSWORD, HEALTH_TOKEN (openssl rand -hex 24)
+deploy/ctl.sh up             # builds, starts, waits until healthy
+# after the first start: blank ADMIN_PASSWORD in deploy/.env (the account exists now)
+```
+
+`deploy/ctl.sh compose <args>` runs any other `docker compose` command against the
+production file, e.g. `deploy/ctl.sh compose ps`.
+
+### Settings worth knowing
+
+All in `deploy/.env` (documented in `deploy/env.example`); apply changes with
+`deploy/ctl.sh up`.
+
+| Setting | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY`, `LLM_MAX_CALLS_PER_DAY` | empty, 300 | Vision-AI assists (docs/LLM.md). |
+| `MAX_UPLOAD_MB` / `MAX_REQUEST_BODY` | 200 / 210MB | Largest upload (keep the proxy limit a little higher). |
+| `WORKERS` | 2 | Parallel analysis jobs. |
+| `APP_CPUS`, `APP_MEMORY` | 4, 6g | Container limits for the app. |
+| `BACKUP_TIME`, `BACKUP_KEEP`, `OFFSITE_KEEP_DAYS` | 02:30, 14, 30 | Backup schedule (UTC) and retention. |
+| `HEALTH_TOKEN` | generated | Unlocks the detailed health report for remote monitors. |
+| `SENTRY_DSN` | empty | Error reporting (Sentry or GlitchTip). |
+| `COMPOSE_PROFILES=postgres`, `POSTGRES_PASSWORD`, `DATABASE_URL` | off | PostgreSQL instead of SQLite. |
+| `API_DOCS` | 0 | 1 serves the interactive API docs at `/api/docs`. |
+
+The compose file fixes the security settings for a hosted install: `AUTH_REQUIRED=true`,
+`ALLOWED_HOSTS=$DOMAIN`, secure cookies, the app's port not published, JSON logs.
+
+## Upgrade
+
+```bash
+cd /opt/estimator
+deploy/ctl.sh upgrade --pull     # git pull --ff-only, then the steps below
+```
+
+`upgrade` takes a backup first (and stops if that fails), keeps the running image as
+`estimator:previous`, builds the new one, restarts and waits for the health check. Database
+columns added by a new version are created at start-up. If the new version is not healthy:
+
+```bash
+deploy/ctl.sh rollback           # back to estimator:previous
+```
+
+If the failed version had already changed the database, restore the backup `upgrade` took
+(next section). Without git on the server, copy the new release over the checkout (keep
+`deploy/.env`) and run `deploy/ctl.sh upgrade`.
+
+## Backups and restore
+
+* **What:** the database (SQLite online snapshot with an integrity check, or `pg_dump`) and
+  every file in the data volume (uploaded drawings, sheet images, analysis and AI caches), in
+  one `estimator-backup-<UTC time>.tar.gz` with a checksum manifest. Accounts and history are
+  included.
+* **When:** nightly at `BACKUP_TIME`, at start-up when the newest backup is over a day old,
+  before every upgrade and restore, and on demand with `deploy/ctl.sh backup`.
+* **Where:** the `estimator_backups` Docker volume (newest `BACKUP_KEEP` kept), and the
+  off-site remote when configured (older than `OFFSITE_KEEP_DAYS` pruned).
+* **Checked:** each archive is re-read and verified after writing; the result (and the
+  off-site copy's) is in `last-run.json`, which the health check reads: a missing or
+  stale backup or a failed off-site copy raises an alert.
+
+```bash
+deploy/ctl.sh backups                                    # list archives + last run
+deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
+```
+
+`restore` asks for confirmation, takes a safety backup of the current data, stops the app,
+verifies and restores the archive, and starts the app again. Everyone signs in again.
+
+**From off-site** (the server's own copies are gone):
+
+```bash
+deploy/ctl.sh fetch estimator-backup-20261021-023000.tar.gz     # rclone copy into the backups volume
+deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
+```
+
+**Disaster recovery on a new server:** install with `bootstrap.sh` as above (same domain,
+re-point DNS), copy the old `deploy/.env` values you need (off-site remote, keys), then
+`fetch` and `restore`. The restored database replaces the bootstrap admin with the old
+accounts.
+
+**Test a restore** every few months: on a scratch machine, run the manual route with a
+throw-away domain (or `DOMAIN=localhost` behind `-p 8443:443`), `fetch` + `restore` the
+latest archive, and open a project.
+
+## Uninstall
+
+```bash
+deploy/ctl.sh down                         # stop, keep data
+deploy/ctl.sh compose down -v              # stop and DELETE all data, backups and certificates
+```

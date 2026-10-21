@@ -36,6 +36,7 @@ while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/health` | | `{"status":"ok","llm_available":bool,"version":str}` |
+| GET | `/health?deep=1` | | `HealthReport` (`app/schemas_ops.py`): `status` ok/warn/fail, `version`, `uptime_s`, `checks` (`database`, `disk`, `ocr`, `jobs`, `backups`, `ai`, each `{status, detail, data}`) and `alerts`; **503 when any check fails**. `detail`/`data`/`alerts` only for admins, loopback callers and header `X-Health-Token: $HEALTH_TOKEN` (others get statuses only). See docs/OPERATIONS.md |
 | GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "llm_reason": "no_key" \| "disabled_by_server" \| "key_rejected" \| null, "max_upload_mb": int, "max_pages": int}` |
 
 ## Accounts
@@ -80,7 +81,8 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | DELETE | `/documents/{did}` | | 204 (removes its sheets/items/files) |
 | GET | `/documents/{did}/file` | | original PDF (`application/pdf`); for a DXF / DWG, the PDF of its sheets written by the analysis (`<name>.pdf`) |
 | GET | `/jobs/{jid}` | | `JobOut` |
-| GET | `/projects/{pid}/jobs?active=true` | | `JobOut[]` |
+| GET | `/projects/{pid}/jobs?active=true` | | `JobOut[]` (with `active=true`: analysis jobs only; count-by-example jobs are followed with the endpoint below) |
+| GET | `/jobs/{jid}/find-similar` | | `{"job": JobOut, "result": FindSimilarResult \| null}` for a `find_similar` job (`result` once `done`); 404 for other job kinds |
 
 ## Sheets
 | Method | Path | Body | Returns |
@@ -107,6 +109,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | DELETE | `/fixtures/{id}` | | 204 |
 | POST | `/sheets/{sid}/items/bulk` | `BulkItems` | `SheetDetail` |
 | POST | `/sheets/{sid}/fixtures/find-similar` | `FindSimilarRequest` | `FindSimilarResult` — `created` (new manual fixtures) and `already_counted` (matches an existing fixture already stands for: same box, or a detected fixture placed at its tag next to the symbol) |
+| POST | `/sheets/{sid}/fixtures/find-similar/jobs` | `FindSimilarRequest` | `JobOut` (202, kind `find_similar`) — the same search as a background job with progress (the web app uses it for `scope: "project"`); poll `GET /jobs/{jid}/find-similar`. Bad input is refused up front (422); 409 while another count-by-example runs in the project. The history event names the person who started it |
 
 ## Takeoff & export
 | Method | Path | Query | Returns |

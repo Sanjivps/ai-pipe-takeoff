@@ -141,6 +141,14 @@ or key rejected).
 
 ## Deploying
 
+**On a server, use the production kit:** `sudo deploy/bootstrap.sh --domain takeoff.example.com
+--email ops@example.com --admin you@example.com` installs Docker and runs the app behind
+Caddy (automatic HTTPS, HSTS) with nightly verified backups (optional off-site copy), health
+checks and JSON logs, from `docker-compose.prod.yml`; `deploy/ctl.sh` handles status,
+backups, restore, upgrade and rollback. See [deploy/README.md](deploy/README.md) and the
+runbook [docs/OPERATIONS.md](docs/OPERATIONS.md) (monitoring with `GET /api/health?deep=1`,
+alerts, logs, scaling, key rotation). The steps below are what it does for you.
+
 Out of the box the app has no sign-in and answers only on `localhost`: right for one
 estimator on their own machine (`make dev` and `docker compose` both bind to `127.0.0.1`,
 and requests for any other host name are refused). Before putting it where others can reach
@@ -224,12 +232,17 @@ backend/                FastAPI service (Python 3.12)
   scripts/              evaluate.py (accuracy report), eval_pipes.py, eval_llm_models.py
 frontend/               React + TypeScript web app (Vite, Tailwind, TanStack Query)
 docs/                   USER_GUIDE.md, ADMIN_GUIDE.md, TRAINING.md, ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md, ACCEPTANCE.md
-Dockerfile, docker-compose.yml, Makefile
+deploy/                 production kit: bootstrap.sh, ctl.sh, Caddyfile, backup loop (docker-compose.prod.yml)
+scripts/                generate_licenses.py (THIRD_PARTY_LICENSES.md)
+.github/workflows/      CI: backend tests, accuracy gate, frontend checks, licence policy, Docker build
+Dockerfile, docker-compose.yml, docker-compose.prod.yml, Makefile
 ```
 
 All runtime dependencies are permissively licensed (PDFium via `pypdfium2`, `pikepdf`,
 `reportlab`; no GPL/AGPL), so the product can be sold closed-source; see
-[docs/ARCHITECTURE.md › Licensing](docs/ARCHITECTURE.md#licensing).
+[docs/ARCHITECTURE.md › Licensing](docs/ARCHITECTURE.md#licensing). Every third-party
+component and its licence is listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
+(regenerate with `python3 scripts/generate_licenses.py`; CI checks the policy).
 
 ## API
 

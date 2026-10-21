@@ -4,6 +4,14 @@ How to run Estimator for a team: user accounts, HTTPS, backups and (optionally) 
 For a single estimator on their own machine none of this is needed: `make dev` or
 `docker compose up` answer only on `localhost` and need no sign-in.
 
+**For a server, use the production kit:** [`deploy/README.md`](../deploy/README.md) installs
+Estimator on a fresh Ubuntu VPS with one command (`deploy/bootstrap.sh`): the app, Caddy with
+automatic HTTPS, nightly verified backups with an optional off-site copy, health checks,
+JSON logs and restart policies, all from `docker-compose.prod.yml`. It applies the checklist
+below for you. Running it day to day (monitoring, alerts, logs, scaling, key rotation):
+[`OPERATIONS.md`](OPERATIONS.md). This page explains the pieces underneath: accounts,
+PostgreSQL and the backup tool.
+
 ## 1. Checklist
 
 1. **Host name and HTTPS.** Put the app behind an HTTPS reverse proxy (Caddy, nginx, a cloud
@@ -144,7 +152,11 @@ cd backend
 .venv/bin/python scripts/backup.py verify /srv/backups/estimator-backup-20261021-020000.tar.gz
 ```
 
-Schedule it (cron, systemd timer) and copy the archives to another machine or bucket: a
+The production kit schedules this for you (the `backup` container: nightly at
+`BACKUP_TIME`, verified, `BACKUP_KEEP` kept, copied off-site with rclone when
+`RCLONE_REMOTE` is set, status in `last-run.json` for the health check; see
+[`deploy/README.md`](../deploy/README.md) › Backups and restore). Without it, schedule it
+yourself (cron, systemd timer) and copy the archives to another machine or bucket: a
 backup on the same disk doesn't survive losing the disk. Example crontab line:
 
 ```cron
@@ -178,3 +190,27 @@ existing data without `--force`. Accounts and passwords are part of the database
 everyone signs in as before (existing sessions from after the backup are gone).
 Test a restore into a scratch directory now and then: `DATA_DIR=/tmp/restore-test
 .venv/bin/python scripts/backup.py restore <archive>`.
+
+## 5. Monitoring and logs
+
+Everything is opt-in through the environment (the production compose file sets the first
+two); details and alert responses in [`OPERATIONS.md`](OPERATIONS.md).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LOG_FORMAT` | `text` | `json`: one JSON object per log line (app, uvicorn, one line per request with `request_id`, `status`, `duration_ms`, `user_id`; job start/done/failed with timings). Responses carry `X-Request-ID`. |
+| `LOG_LEVEL` | `INFO` | Root log level in JSON mode. |
+| `LOG_REQUESTS` | auto | Request log lines: on in JSON mode, off in text mode; `1`/`0` forces it. |
+| `BACKUP_DIR` | empty | Folder the health check watches for `estimator-backup-*.tar.gz` and `last-run.json`. |
+| `BACKUP_MAX_AGE_HOURS` | `26` | Warn when the newest backup is older (fail at 3×). |
+| `DISK_WARN_FREE_GB`, `DISK_FAIL_FREE_GB`, `DISK_WARN_FREE_PCT`, `DISK_FAIL_FREE_PCT` | `5`, `1`, `10`, `3` | Data-disk thresholds. |
+| `QUEUE_WAIT_WARN_MINUTES`, `JOB_STUCK_MINUTES` | `15`, `120` | Analysis-queue warnings. |
+| `HEALTH_TOKEN` | empty | Header `X-Health-Token` that unlocks the detailed `GET /api/health?deep=1` report for remote monitors. |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` | empty, `production`, `0` | Error reporting to Sentry or a Sentry-compatible service (needs `sentry-sdk`: in the Docker image, `pip install -r backend/requirements-monitoring.txt` otherwise). |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | uvicorn: proxies whose `X-Forwarded-*` headers are trusted (the production compose file sets `*`, as only Caddy can reach the app). |
+
+`GET /api/health` stays a cheap liveness check (Docker's health check uses it);
+`GET /api/health?deep=1` checks the database, disk space, OCR models, the job queue, backup
+age and off-site status, and the AI key/cap, and answers 503 when something fails, so any
+external uptime monitor can alert on it.
+
