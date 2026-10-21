@@ -4,10 +4,14 @@
  */
 import '@testing-library/jest-dom/vitest';
 
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 
 import { clearToasts } from '@/components/ui/toast-store';
+
+// The first render of a lazy route (the viewer) can take over a second on a busy machine
+// running the suite in parallel; the default 1 s findBy timeout made such tests flaky.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();
