@@ -756,8 +756,10 @@ def _analyze_any_page(page: PageData, meta: SheetMeta, legend: Optional[Legend],
     analysis = analyze_page(raster_extract.as_vector(page), meta, legend, settings, symbol_library=library,
                             progress=progress)
     if image_path is not None:  # a trained symbol detector, when one is installed
+        # its finds are review suggestions (not counted until accepted) unless DETECTOR_AUTO_COUNT
+        suggest = not bool(getattr(get_settings(), "DETECTOR_AUTO_COUNT", False))
         _guard(analysis.warnings, "looking for symbols",
-               lambda: raster_extract.add_detected_symbols(analysis, str(image_path), page), None)
+               lambda: raster_extract.add_detected_symbols(analysis, str(image_path), page, suggest=suggest), None)
     return raster_extract.adjust_analysis(analysis)
 
 

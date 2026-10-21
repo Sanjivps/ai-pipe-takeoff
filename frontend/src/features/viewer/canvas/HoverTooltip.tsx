@@ -54,7 +54,7 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
         break;
       }
     }
-    if (entry.item.source === 'auto')
+    if (entry.item.source !== 'manual')
       rows.push(['Confidence', formatPercent(entry.item.confidence * 100, 0)]);
     rows.push(['Status', ITEM_STATUS[entry.item.status].label]);
   }

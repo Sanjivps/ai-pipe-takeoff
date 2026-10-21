@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { makeFitting, makeFixture, makePipe } from '@/test/fixtures';
 
-import { buildReviewQueue, reviewReasons, stepReviewQueue } from './review';
+import { buildReviewQueue, isSuggestion, reviewReasons, stepReviewQueue } from './review';
 
 describe('reviewReasons', () => {
   it('flags pipes without size, unknown system, or low confidence', () => {
@@ -37,6 +37,21 @@ describe('reviewReasons', () => {
     expect(reviewReasons({ kind: 'fixture', item: makeFixture({ type: 'other' }) })).toEqual([
       'unknown-type',
     ]);
+  });
+
+  it('flags symbol-detector suggestions until they are accepted', () => {
+    const drain = makeFixture({ type: 'floor_drain', source: 'detector', confidence: 0.44 });
+    expect(isSuggestion(drain)).toBe(true);
+    expect(reviewReasons({ kind: 'fixture', item: drain })).toEqual([
+      'suggestion',
+      'low-confidence',
+    ]);
+    const valve = makeFitting({ type: 'ball_valve', source: 'detector', confidence: 0.9 });
+    expect(reviewReasons({ kind: 'fitting', item: valve })).toEqual(['suggestion']);
+    // Accepted: verified clears everything; edited keeps only the remaining problems.
+    expect(reviewReasons({ kind: 'fixture', item: { ...drain, status: 'verified' } })).toEqual([]);
+    expect(isSuggestion({ ...valve, status: 'edited' })).toBe(false);
+    expect(reviewReasons({ kind: 'fitting', item: { ...valve, status: 'edited' } })).toEqual([]);
   });
 });
 

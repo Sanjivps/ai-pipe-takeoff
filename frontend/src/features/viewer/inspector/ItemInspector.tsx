@@ -13,7 +13,7 @@ import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
 
 import { type AnyItem, itemKey } from '../lib/items';
 import { formatLengthFtIn, scaleAt } from '../lib/measure';
-import { REVIEW_REASON_LABEL, reviewReasons } from '../lib/review';
+import { REVIEW_REASON_LABEL, isSuggestion, reviewReasons } from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { fittingName, fixtureName } from '../vocabulary';
 import {
@@ -53,9 +53,13 @@ function Provenance({ entry }: { entry: AnyItem }) {
       </dd>
       <dt className="text-ink-subtle">Source</dt>
       <dd className="text-right text-ink">
-        {item.source === 'manual' ? 'Added by hand' : 'Detected automatically'}
+        {item.source === 'manual'
+          ? 'Added by hand'
+          : item.source === 'detector'
+            ? 'Symbol detector'
+            : 'Detected automatically'}
       </dd>
-      {item.source === 'auto' ? (
+      {item.source !== 'manual' ? (
         <>
           <dt className="text-ink-subtle">Confidence</dt>
           <dd className="num text-right text-ink">{formatPercent(item.confidence * 100, 0)}</dd>
@@ -263,6 +267,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
   const vocab = useVocabulary();
   const key = itemKey(entry.kind, entry.item.id);
   const verified = entry.item.status === 'verified';
+  const suggestion = isSuggestion(entry.item);
 
   let title: string;
   let color: string | null = null;
@@ -344,7 +349,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
             leftIcon={<CheckCircle2 />}
             onClick={() => actions.verifySelection()}
           >
-            {verified ? 'Verified' : 'Mark verified'}
+            {verified ? 'Verified' : suggestion ? 'Accept suggestion' : 'Mark verified'}
             {verified ? null : (
               <Kbd className="ml-1 [&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none">
                 ↵
@@ -352,7 +357,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
             )}
           </Button>
           <IconButton
-            label="Delete"
+            label={suggestion ? 'Dismiss suggestion' : 'Delete'}
             icon={<Trash2 />}
             variant="secondary"
             shortcut={<Kbd>Del</Kbd>}

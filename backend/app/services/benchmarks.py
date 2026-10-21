@@ -420,7 +420,7 @@ def flagged_items(items: takeoff_service.ProjectItems, include_existing: bool) -
     def counted(item) -> bool:
         if item.sheet_id not in sheets:
             return False
-        if item.source == "auto" and item.view_id is not None and item.view_id in repeat[item.sheet_id]:
+        if item.source != "manual" and item.view_id is not None and item.view_id in repeat[item.sheet_id]:
             return False
         return include_existing or not getattr(item, "existing", False)
 

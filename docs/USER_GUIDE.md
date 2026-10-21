@@ -129,6 +129,12 @@ The fastest way through a sheet is the review queue:
 3. If it is wrong, fix it in the inspector first (next section), then press **Enter**.
 4. **Shift+N** goes back to the previous flagged item.
 
+On scanned sheets, a symbol detector (when one is installed) may add fixtures and valves it
+recognized in the image. They are flagged *Suggested by the symbol detector, not counted until
+you accept it*, and they stay out of the takeoff until you do: **Accept suggestion** (Enter)
+counts it (fix the type first if needed), **Dismiss suggestion** (Del) deletes it. The takeoff
+says how many suggestions are still waiting.
+
 ![Reviewing flagged items](screenshots/viewer-review.png)
 
 When the counter reaches *Nothing to review*, look over the whole sheet once more for anything

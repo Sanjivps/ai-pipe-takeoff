@@ -268,11 +268,26 @@ _LOW_CONFIDENCE = 0.6
 _INFERRED_SIZE = re.compile(r"\bsize from\b", re.I)
 
 
+def is_suggestion(item: object) -> bool:
+    """A symbol-detector suggestion the estimator has not accepted yet (source ``"detector"``,
+    status ``"auto"``): flagged for review and left out of the takeoff. Accepting it (verify
+    or edit) counts it; dismissing it deletes it."""
+    return getattr(item, "source", "auto") == "detector" and getattr(item, "status", "auto") == "auto"
+
+
+def _suggestion_warning(n: int, kind: str) -> str:
+    return (f"{_plural(n, f'{kind} suggestion')} from the symbol detector {_verb(n, 'is', 'are')} not counted "
+            f"until accepted. Review {_verb(n, 'it on its sheet', 'them on their sheets')}: accept (mark verified) or "
+            f"delete {_verb(n, 'it', 'each one')}.")
+
+
 def needs_review(kind: str, item: object) -> bool:
     """True when the viewer still flags ``item`` (a pipe, fitting or fixture) for review."""
     if getattr(item, "status", "auto") == "verified":
         return False
-    if getattr(item, "source", "auto") == "auto" and (getattr(item, "confidence", 1.0) or 0.0) < _LOW_CONFIDENCE:
+    if is_suggestion(item):
+        return True
+    if getattr(item, "source", "auto") != "manual" and (getattr(item, "confidence", 1.0) or 0.0) < _LOW_CONFIDENCE:
         return True
     if kind in ("pipe", "fitting"):
         system = getattr(item, "system", None)
@@ -695,8 +710,12 @@ def _fitting_lines(
     bad = 0
     existing_skipped = 0
     counted: list[FittingOut] = []
+    suggestions = 0
     for fitting in fittings:
         if fitting.sheet_id not in ctx.sheets:
+            continue
+        if is_suggestion(fitting):
+            suggestions += 1
             continue
         try:
             ctx.tallies[fitting.sheet_id].items += 1
@@ -723,6 +742,8 @@ def _fitting_lines(
             bad += 1
     if existing_skipped:
         warnings.add(f"Existing (E) fittings are not included: {existing_skipped}.")
+    if suggestions:
+        warnings.add(_suggestion_warning(suggestions, "fitting"))
     if bad:
         warnings.add(
             f"{_plural(bad, 'fitting')} {_verb(bad, 'was', 'were')} left out because {_verb(bad, 'its', 'their')} "
@@ -827,8 +848,12 @@ def _fixture_lines(
 ) -> list[TakeoffLine]:
     groups: dict[tuple[str, Optional[str]], _CountAcc] = {}
     bad = 0
+    suggestions = 0
     for fixture in fixtures:
         if fixture.sheet_id not in ctx.sheets:
+            continue
+        if is_suggestion(fixture):
+            suggestions += 1
             continue
         try:
             ctx.tallies[fixture.sheet_id].items += 1
@@ -842,6 +867,8 @@ def _fixture_lines(
         except Exception:
             log.exception("takeoff: skipping fixture %s", getattr(fixture, "id", "?"))
             bad += 1
+    if suggestions:
+        warnings.add(_suggestion_warning(suggestions, "fixture"))
     if bad:
         warnings.add(
             f"{_plural(bad, 'fixture')} {_verb(bad, 'was', 'were')} left out because {_verb(bad, 'its', 'their')} "

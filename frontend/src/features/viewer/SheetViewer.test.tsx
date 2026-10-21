@@ -131,6 +131,52 @@ describe('SheetViewer', () => {
     expect(vent).not.toHaveTextContent(/0'-0"\s*\+/);
   });
 
+  it('shows symbol-detector suggestions in the review loop and accepts them', async () => {
+    const suggestion = makeFixture({
+      id: 'x-sugg',
+      type: 'floor_drain',
+      tag: null,
+      source: 'detector',
+      confidence: 0.44,
+      bbox: [600, 600, 620, 620],
+    });
+    const { user, api } = setup(
+      detail({
+        pipes: [makePipe({ id: 'p-ok', system: 'SAN', size_in: 4 })],
+        fixtures: [suggestion],
+      }),
+      {
+        'PATCH /api/fixtures/:id': ({ params, body }) => ({
+          ...suggestion,
+          id: params.id,
+          ...(body as object),
+        }),
+      },
+    );
+    expect(await screen.findByRole('button', { name: /needs review/i })).toHaveTextContent('1');
+    await user.keyboard('n');
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(
+      within(inspector).getByText(
+        /Suggested by the symbol detector, not counted until you accept it/,
+      ),
+    ).toBeInTheDocument();
+    expect(within(inspector).getByText('Symbol detector')).toBeInTheDocument();
+    expect(
+      within(inspector).getByRole('button', { name: /Dismiss suggestion/ }),
+    ).toBeInTheDocument();
+    await user.click(within(inspector).getByRole('button', { name: /Accept suggestion/ }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/fixtures/x-sugg',
+          body: { status: 'verified' },
+        }),
+      ),
+    );
+  });
+
   it('steps through flagged items with N and verifies with Enter, then undoes', async () => {
     const { user, api, state } = setup();
     await screen.findByRole('button', { name: /needs review/i });

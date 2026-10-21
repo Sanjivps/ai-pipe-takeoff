@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     #: Symbol detector model for scanned sheets (ONNX, docs/DETECTOR.md). Empty = automatic:
     #: ``$DATA_DIR/models/symbol_detector.onnx``, then ``backend/models/symbol_detector.onnx``.
     DETECTOR_MODEL: str = ""
+    #: Count the symbol detector's finds in the takeoff right away. Off (the default), they are
+    #: stored as suggestions (source "detector", flagged for review) that count only once an
+    #: estimator accepts them; turn on only after the model is validated on held-out projects.
+    DETECTOR_AUTO_COUNT: bool = False
 
     @field_validator("DATA_DIR", "FRONTEND_DIST", mode="after")
     @classmethod

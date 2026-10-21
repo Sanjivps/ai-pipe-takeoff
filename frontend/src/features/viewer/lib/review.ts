@@ -6,7 +6,9 @@
  *  - a pipe or fitting with an unclassified (UNKNOWN) system, or
  *  - any detection with confidence below `LOW_CONFIDENCE`, or
  *  - a detected pipe whose size was inferred rather than read from a label, or
- *  - a fixture of type "other".
+ *  - a fixture of type "other", or
+ *  - a symbol-detector suggestion (source `detector`) not yet accepted: it is not counted in
+ *    the takeoff until the estimator verifies (or edits) it; deleting it dismisses it.
  * Verified items never need review. Edited items still do if the problem remains (e.g. the
  * system was fixed but the size is still missing).
  */
@@ -22,7 +24,8 @@ export type ReviewReason =
   | 'inferred-size'
   | 'unknown-system'
   | 'low-confidence'
-  | 'unknown-type';
+  | 'unknown-type'
+  | 'suggestion';
 
 export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
   'no-size': 'No size',
@@ -30,7 +33,12 @@ export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
   'unknown-system': 'System not identified',
   'low-confidence': 'Low confidence',
   'unknown-type': 'Type not identified',
+  suggestion: 'Suggested by the symbol detector, not counted until you accept it',
 };
+
+/** A symbol-detector suggestion the estimator has not accepted (verified or edited) yet. */
+export const isSuggestion = (item: { source: string; status: string }): boolean =>
+  item.source === 'detector' && item.status === 'auto';
 
 const isUnknownSystem = (s: string | null | undefined) => !s || s.toUpperCase() === UNKNOWN_SYSTEM;
 
@@ -58,7 +66,8 @@ export function reviewReasons(entry: AnyItem): ReviewReason[] {
       if (entry.item.type === 'other') reasons.push('unknown-type');
       break;
   }
-  if (item.source === 'auto' && item.confidence < LOW_CONFIDENCE) reasons.push('low-confidence');
+  if (isSuggestion(item)) reasons.unshift('suggestion');
+  if (item.source !== 'manual' && item.confidence < LOW_CONFIDENCE) reasons.push('low-confidence');
   return reasons;
 }
 

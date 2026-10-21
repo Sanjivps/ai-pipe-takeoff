@@ -270,7 +270,7 @@ class DetectedFixture:
     system: Optional[str] = None
     view_id: Optional[int] = None
     confidence: float = 0.5
-    source: Literal["tag", "symbol", "example", "llm"] = "tag"
+    source: Literal["tag", "symbol", "example", "llm", "detector"] = "tag"  # detector: a symbol_detector suggestion
     #: Extra facts stored on the row, e.g. an in-line cleanout's pipe size ``{"size_in": 4}``.
     meta: dict[str, Any] = field(default_factory=dict)
 

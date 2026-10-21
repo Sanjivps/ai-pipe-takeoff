@@ -155,7 +155,7 @@ class _Assigner:
         return self.pipe_lines.get((system, size, self._materials[mkey], bool(p.existing)))
 
     def fitting(self, f: FittingOut) -> Optional[int]:
-        if f.sheet_id not in self.sheets or self._in_repeat(f):
+        if f.sheet_id not in self.sheets or self._in_repeat(f) or compute.is_suggestion(f):
             return None
         existing = bool(getattr(f, "existing", False))
         if existing and not self.include_existing:
@@ -166,7 +166,7 @@ class _Assigner:
         return self.fitting_lines.get(key)
 
     def fixture(self, fx: FixtureOut) -> Optional[int]:
-        if fx.sheet_id not in self.sheets or self._in_repeat(fx):
+        if fx.sheet_id not in self.sheets or self._in_repeat(fx) or compute.is_suggestion(fx):
             return None
         type_code = (fx.type or "").strip() or "other"
         tag = (fx.tag or "").strip().upper() or None

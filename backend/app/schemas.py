@@ -20,7 +20,7 @@ from app.schemas_views import ViewReference
 Point = tuple[float, float]
 BBox = tuple[float, float, float, float]
 
-ItemSource = Literal["auto", "manual"]
+ItemSource = Literal["auto", "manual", "detector"]  # detector: symbol-detector suggestion
 ItemStatus = Literal["auto", "verified", "edited"]  # auto = untouched detection
 JobStatus = Literal["queued", "running", "done", "error"]
 DocStatus = Literal["queued", "processing", "ready", "error"]

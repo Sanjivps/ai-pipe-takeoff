@@ -241,10 +241,21 @@ def fitting_row(sheet_id: str, d: DetectedFitting) -> Optional[Fitting]:
         existing=bool(getattr(d, "existing", False)),
         view_id=_opt_int(d.view_id),
         confidence=_clamp01(d.confidence),
-        source="auto",
+        source=item_source(getattr(d, "meta", None)),
         status="auto",
         meta=_json_meta(getattr(d, "meta", None)),  # component tag / riser facts (app.pipeline.components, risers)
     )
+
+
+#: Item source of a symbol-detector suggestion (``meta["suggestion"] == "detector"``, see
+#: ``raster_extract.add_detected_symbols``): flagged for review and left out of the takeoff
+#: until an estimator accepts it (status verified / edited).
+DETECTOR_SOURCE = "detector"
+
+
+def item_source(meta: Any) -> str:
+    """``"detector"`` for a symbol-detector suggestion, else ``"auto"``."""
+    return DETECTOR_SOURCE if isinstance(meta, dict) and meta.get("suggestion") == DETECTOR_SOURCE else "auto"
 
 
 def _json_meta(meta: Any) -> dict[str, Any]:
@@ -279,7 +290,7 @@ def fixture_row(sheet_id: str, d: DetectedFixture) -> Optional[Fixture]:
         system=sys_code if sys_code in systems.SYSTEMS else None,
         view_id=_opt_int(d.view_id),
         confidence=_clamp01(d.confidence),
-        source="auto",
+        source=item_source(getattr(d, "meta", None)),
         status="auto",
         # at_tag: the box is the tag, not the symbol (count-by-example must not count it twice)
         meta={**_json_meta(getattr(d, "meta", None)),  # e.g. an in-line cleanout's pipe size

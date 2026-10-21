@@ -34,7 +34,11 @@ export type Point = [number, number];
 /** `[x0, y0, x1, y1]` with x0 <= x1 and y0 <= y1, display-space PDF points. */
 export type BBox = [number, number, number, number];
 
-export type ItemSource = 'auto' | 'manual';
+/**
+ * `detector` = a suggestion of the symbol detector on a scanned sheet: flagged for review and
+ * not counted in the takeoff until the estimator accepts it (marks it verified or edits it).
+ */
+export type ItemSource = 'auto' | 'manual' | 'detector';
 /** `auto` = untouched detection, `verified` = confirmed by the estimator, `edited` = changed. */
 export type ItemStatus = 'auto' | 'verified' | 'edited';
 export type JobStatus = 'queued' | 'running' | 'done' | 'error';

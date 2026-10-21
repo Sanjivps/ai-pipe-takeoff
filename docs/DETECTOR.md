@@ -240,6 +240,15 @@ reviewed-tile mAP says otherwise. The model metadata records this
 Until then, callers should use the detector only on analyzable plan sheets (never legend,
 schedule, specification or cover sheets) and inside plan views.
 
+**How detections are stored.** On a traced scan, `raster_extract.add_detected_symbols` adds the
+detector's fixtures and in-line components as *suggestions*: source `detector`, confidence
+capped below the review bar, `meta.suggestion = "detector"` and `meta.score`. They are always in
+the sheet's review queue and are **not counted in the takeoff** until an estimator accepts one
+(marks it verified or edits it); deleting one dismisses it. The takeoff warns while
+suggestions are waiting. Set `DETECTOR_AUTO_COUNT=true` (backend setting, default off) to count
+them right away as ordinary low-confidence detections, only once a model has been validated on
+held-out reviewed projects.
+
 ## Tests
 
 `backend/tests/test_symbol_detector.py`: tile coverage and core ownership, NMS, heatmap
