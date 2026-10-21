@@ -1,0 +1,101 @@
+{
+  "plan_exploded": {
+    "fittings": "68/68",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "100.0%",
+    "system": "100.0%",
+    "truth_lf": "601.2"
+  },
+  "plan_halfsize": {
+    "fittings": "68/68",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "100.0%",
+    "system": "100.0%",
+    "truth_lf": "601.2"
+  },
+  "plan_layers": {
+    "fittings": "68/68",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "100.0%",
+    "system": "100.0%",
+    "truth_lf": "601.2"
+  },
+  "plan_outlined": {
+    "fittings": "68/68",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "100.0%",
+    "system": "100.0%",
+    "truth_lf": "601.2"
+  },
+  "plan_rotated": {
+    "fittings": "68/68",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "100.0%",
+    "system": "100.0%",
+    "truth_lf": "601.2"
+  },
+  "plan_samestyle": {
+    "fittings": "68/68",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "100.0%",
+    "system": "100.0%",
+    "truth_lf": "601.2"
+  },
+  "plan_shx": {
+    "fittings": "68/68",
+    "fixtures": "– / 0.0%",
+    "fp": "0.0%",
+    "lf_err": "no scale",
+    "recall": "100.0%",
+    "scale": "0/1",
+    "size": "99.6%",
+    "system": "100.0%",
+    "truth_lf": "601.2"
+  },
+  "set_basic": {
+    "fittings": "134/135",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "4/4",
+    "size": "99.6%",
+    "system": "100.0%",
+    "truth_lf": "1655.5"
+  },
+  "set_raster": {
+    "fittings": "–",
+    "fixtures": "manual",
+    "fp": "–",
+    "lf_err": "manual",
+    "recall": "–",
+    "scale": "–",
+    "size": "–",
+    "system": "–",
+    "truth_lf": "1655.5"
+  }
+}

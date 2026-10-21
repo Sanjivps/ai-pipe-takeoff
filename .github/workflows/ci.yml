@@ -1,0 +1,170 @@
+# Continuous integration: every push and pull request.
+#
+#   backend    pytest (vision LLM off; tests on the client's real drawings skip: samples/ is
+#              not in the repo)
+#   accuracy   evaluate.py on the synthetic sets, compared with backend/scripts/accuracy_baseline.json
+#              (fails on a regression; run check_accuracy.py --update to accept an improvement)
+#   frontend   typecheck, lint, unit tests, production build
+#   licences   third-party licence policy (no GPL/AGPL in the product)
+#   docker     builds the image (never pushed) and validates the production deploy kit
+#
+# Needs no secrets. Actions are pinned to release commits (the tag is in the comment).
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LLM_DISABLED: "1"
+  ANTHROPIC_API_KEY: ""
+  OMP_NUM_THREADS: "2"
+  PYTHONUNBUFFERED: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install
+        run: python -m pip install -r backend/requirements-dev.txt
+      - name: Guard against AGPL PDF libraries
+        run: |
+          if grep -rnE '^\s*(import (fitz|pymupdf)|from (fitz|pymupdf)\b)' backend/app backend/tests backend/scripts; then
+            echo "::error::PyMuPDF (AGPL) must not be imported; use app.pipeline.pdf_engine (PDFium)"; exit 1
+          fi
+      - name: pytest
+        working-directory: backend
+        run: python -m pytest -o addopts="" -q -p no:cacheprovider
+
+  accuracy:
+    name: Accuracy vs baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install
+        run: python -m pip install -r backend/requirements-dev.txt
+      - name: evaluate.py vs baseline
+        run: python backend/scripts/check_accuracy.py --save-rows accuracy-rows.json
+      - name: Upload measured rows
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: accuracy-rows
+          path: accuracy-rows.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  frontend:
+    name: Frontend checks and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test
+      - run: npm run build
+
+  licences:
+    name: Licence policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - name: No GPL/AGPL or unrecognised licences in the runtime dependencies
+        run: python scripts/generate_licenses.py --check --json licences.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: licences
+          path: licences.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  docker:
+    name: Docker image and deploy kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Shell scripts (shellcheck)
+        run: shellcheck -x deploy/*.sh deploy/backup/*.sh
+      - name: Production compose file
+        run: |
+          cp deploy/env.example deploy/.env
+          docker compose --env-file deploy/.env -f docker-compose.prod.yml config --quiet
+          COMPOSE_PROFILES=postgres docker compose --env-file deploy/.env -f docker-compose.prod.yml config --quiet
+          docker compose -f docker-compose.yml config --quiet
+      - name: Caddyfile
+        run: |
+          docker run --rm -e DOMAIN=takeoff.example.com -e ACME_EMAIL=ops@example.com \
+            -v "$PWD/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.7-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          load: true
+          tags: estimator:ci
+          build-args: APP_REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the image (health, deep health, backup)
+        run: |
+          docker run -d --name est -e ALLOWED_HOSTS=localhost,127.0.0.1 -e LLM_DISABLED=1 estimator:ci
+          for _ in $(seq 1 30); do
+            if docker exec est python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"; then break; fi
+            sleep 2
+          done
+          docker exec est python -c "import json, urllib.request; r = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health?deep=1', timeout=20)); print(json.dumps(r, indent=1)); assert r['checks']['database']['status'] == 'ok' and r['checks']['ocr']['status'] == 'ok'"
+          docker exec -e BACKUP_DIR=/tmp/b est estimator-backup-loop once
+          docker exec est sh -c 'cat /tmp/b/last-run.json && ls /tmp/b/estimator-backup-*.tar.gz'
+          docker logs est 2>&1 | tail -20
+          docker rm -f est
