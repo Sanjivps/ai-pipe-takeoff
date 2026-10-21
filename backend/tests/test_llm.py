@@ -504,6 +504,19 @@ def test_plan_tiles_cover_region_with_overlap_and_size_limit(region, max_tiles):
         assert a1 - b0 >= 0.12 * 1568 / tiles[0].scale - 2  # neighbours overlap
 
 
+def test_tiling_warns_only_when_forced_below_readability_floor(caplog):
+    import cv2
+
+    caplog.set_level(logging.WARNING, logger="app.pipeline.llm")
+    img = np.full((1650, 2550), 255, np.uint8)
+    cv2.rectangle(img, (60, 60), (2400, 1590), 0, 3)
+    cfg = llm.get_config()
+    _, tiles = llm._analysis_tiles(img, cfg, 150 / 72, min_dpi=10_000.0, max_tiles=9)
+    assert len(tiles) == 4 and "tiling" not in caplog.text  # native resolution, no warning
+    _, tiles = llm._analysis_tiles(img, cfg, 150 / 72, min_dpi=llm.MIN_READABLE_DPI, max_tiles=1)
+    assert len(tiles) == 1 and "small text may be unreadable" in caplog.text
+
+
 def test_find_title_block_picks_frame_line_not_table_rules(tmp_path):
     img = llm.load_image(make_sheet(tmp_path / "a.png", long_table_lines=True))
     regions = llm.find_title_block(img)

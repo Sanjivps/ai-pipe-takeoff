@@ -843,8 +843,8 @@ def _analysis_tiles(
     image_dpi = px_per_pt * 72.0
     min_scale = min(1.0, min_dpi / image_dpi) if image_dpi > 0 else 1.0
     tiles = plan_tiles(region, cfg.tile_max_px, max_tiles=max_tiles or cfg.max_tiles, min_scale=min_scale, overlap=overlap)
-    if tiles and tiles[0].scale * image_dpi < min_dpi * 0.75:
-        _log_event("tiling", logging.WARNING, note="sheet too large for tile budget; text may be hard to read",
+    if tiles and tiles[0].scale < min_scale * 0.95:  # max_tiles forced a shrink below the readability floor
+        _log_event("tiling", logging.WARNING, note="sheet too large for tile budget; small text may be unreadable",
                    effective_dpi=round(tiles[0].scale * image_dpi), tiles=len(tiles))
     return region, tiles
 
@@ -1023,7 +1023,7 @@ Drawing conventions you know:
 - Piping system codes and the label abbreviations that map to them:
 {systems}
   W and S both mean sanitary waste; T / TP (trap primer) is cold water; CWS/CWR are condenser water, never domestic CW.
-- Fixture and equipment tags appear in ovals, circles or hexagons (WC, LV, FD, WCO, EWC, JS, SINK, WH, ET, HU, RP, TS, TMV, DCV); numbered variants such as WC-1 or P-1 refer to schedule rows. Fixture type codes:
+- Fixture and equipment tags appear in ovals, circles or hexagons (WC, LV, FD, WCO, EWC, JS, SINK, WH, ET, HU, RP, TS, TMV, DCV); numbered variants such as WC-1 or P-1 refer to schedule rows. WHA (water hammer arrester), TS (time switch) and RTU / AHU / EF (HVAC equipment) tags are not plumbing fixtures: use fixture type "other" for them. RP may be a reduced-pressure backflow preventer or a recirculation pump; let the fixture schedule decide. Fixture type codes:
 {fixtures}
 - Vent piping is usually dashed; water and waste piping solid and heavier; architectural background thin and light. Keyed-note numbers in circles or hexagons, revision clouds, delta triangles, grid bubbles and room tags are not pipes or fixtures.
 - Sheets carry plan views with a scale such as 1/4" = 1'-0" and isometric riser diagrams marked SCALE: NONE or NTS.
@@ -1067,7 +1067,7 @@ For each row:
 - connections: one entry per pipe connection column that holds a size: system code for the column (WASTE / SOIL / SAN -> SAN, VENT -> VENT, CW / COLD WATER -> CW, HW / HOT WATER -> HW, HWR / RECIRC -> HWR, GAS -> GAS, CONDENSATE -> CD, TRAP PRIMER -> CW) and the size exactly as written (e.g. 1-1/4", 1/2"). Skip blank, "-" or "N/A" cells. For equipment with a single "connection size" column, use the system the equipment serves (e.g. recirculation pump -> HWR).
 If the same tag appears in several schedules, return one row per schedule; they are merged later."""
 
-CLASSIFY_SYMBOLS_PROMPT = """Each numbered image above is a crop of one symbol from a plumbing / mechanical drawing. For each symbol pick the single best matching candidate, or null if none fits or the crop is unreadable.
+CLASSIFY_SYMBOLS_PROMPT = """Each numbered image above is a crop of one symbol from a plumbing / mechanical drawing. For each crop classify the symbol at its centre (ignore neighbouring symbols, tags and text cut off at the edges) and pick the single best matching candidate, or null if none fits or the crop is unreadable.
 
 Candidates:
 {candidates}
