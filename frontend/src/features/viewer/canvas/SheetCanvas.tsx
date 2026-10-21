@@ -7,10 +7,11 @@ import { ImageOff } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { resolveApiUrl } from '@/api/client';
-import type { SheetOut } from '@/api/types';
+import type { BBox, SheetOut } from '@/api/types';
 import { Spinner } from '@/components/ui';
 import { useVocabulary } from '@/lib/systems';
 
+import { CULL_MIN_ITEMS, cullList, itemsInView, nextCullBox } from '../lib/cull';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
 import { DraftLayer } from './DraftLayer';
@@ -30,6 +31,33 @@ import { ZoomControls } from './ZoomControls';
 import './canvas.css';
 
 type ImageState = 'loading' | 'loaded' | 'error';
+
+/**
+ * The sheet rect the overlay renders (see lib/cull), or null for everything. Changes only
+ * when a committed view leaves the current box, so most pans and zooms don't re-render.
+ */
+function useCullBox(
+  controller: ReturnType<typeof useViewerServices>['controller'],
+  sheet: { width: number; height: number },
+  enabled: boolean,
+): BBox | null {
+  const [box, setBox] = useState<BBox | null>(null);
+  const { width, height } = sheet;
+  useEffect(() => {
+    if (!enabled) {
+      setBox(null);
+      return;
+    }
+    const update = () => {
+      const visible = controller.committedRect;
+      if (!visible) return;
+      setBox((current) => nextCullBox(current, visible, { width, height }));
+    };
+    update();
+    return controller.subscribeCommit(update);
+  }, [controller, enabled, width, height]);
+  return enabled ? box : null;
+}
 
 export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
   const services = useViewerServices();
@@ -94,10 +122,18 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
   const src = resolveApiUrl(sheet.image_url);
   const imageState = image.src === src ? image.state : 'loading';
   const colorOf = vocab.systemColor;
-  const { detail, lookup, visible } = model;
+  const { detail, lookup, visible, hitIndex } = model;
+  const cullBox = useCullBox(controller, sheet, hitIndex.count >= CULL_MIN_ITEMS);
+  const inView = useMemo(
+    () => (cullBox ? itemsInView(hitIndex, cullBox) : null),
+    [cullBox, hitIndex],
+  );
+  const pipes = useMemo(() => cullList(detail.pipes, inView), [detail.pipes, inView]);
+  const fittings = useMemo(() => cullList(detail.fittings, inView), [detail.fittings, inView]);
+  const fixtures = useMemo(() => cullList(detail.fixtures, inView), [detail.fixtures, inView]);
   const flagged = useMemo(
-    () => flaggedEntries(detail.pipes, detail.fittings, detail.fixtures, visible),
-    [detail.pipes, detail.fittings, detail.fixtures, visible],
+    () => flaggedEntries(pipes, fittings, fixtures, visible),
+    [pipes, fittings, fixtures, visible],
   );
 
   return (
@@ -145,16 +181,12 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
         />
         <SelectionHaloLayer lookup={lookup} />
         <HoverLayer lookup={lookup} />
-        {hiddenKinds.has('fixture') ? null : <FixtureLayer fixtures={detail.fixtures} />}
+        {hiddenKinds.has('fixture') ? null : <FixtureLayer fixtures={fixtures} />}
         {hiddenKinds.has('pipe') ? null : (
-          <PipeLayer pipes={detail.pipes} colorOf={colorOf} hiddenSystems={hiddenSystems} />
+          <PipeLayer pipes={pipes} colorOf={colorOf} hiddenSystems={hiddenSystems} />
         )}
         {hiddenKinds.has('fitting') ? null : (
-          <FittingLayer
-            fittings={detail.fittings}
-            colorOf={colorOf}
-            hiddenSystems={hiddenSystems}
-          />
+          <FittingLayer fittings={fittings} colorOf={colorOf} hiddenSystems={hiddenSystems} />
         )}
         <ReviewLayer entries={flagged} />
         <DraftLayer sheet={sheet} />

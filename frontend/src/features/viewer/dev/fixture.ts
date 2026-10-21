@@ -186,7 +186,7 @@ class PlanBuilder {
 
   constructor(
     readonly sheetId: string,
-    seed: number,
+    readonly seed: number,
     readonly offset: Point = [0, 0],
   ) {
     this.rand = mulberry32(seed);
@@ -194,7 +194,8 @@ class PlanBuilder {
 
   private id(prefix: string) {
     this.n += 1;
-    return `dev-${prefix}-${this.sheetId.slice(10)}-${this.n}`;
+    // The seed keeps ids unique across the stress sheet's tiles (React keys depend on it).
+    return `dev-${prefix}-${this.sheetId.slice(10)}-${this.seed}-${this.n}`;
   }
 
   private t = (p: Point): Point => [p[0] + this.offset[0], p[1] + this.offset[1]];

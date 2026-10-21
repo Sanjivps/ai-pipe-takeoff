@@ -8,7 +8,9 @@
  *    re-renders that group's `display` attribute only;
  *  - hover/selection live in their own small layers, so the big layers never re-render on
  *    pointer movement;
- *  - strokes use non-scaling-stroke and markers scale with --mk, so zooming re-renders nothing.
+ *  - strokes use non-scaling-stroke and markers scale with --mk, so zooming re-renders nothing;
+ *    --mk moves in zoom buckets, so most zooms don't restyle the markers either;
+ *  - on big sheets the canvas passes only the items near the view (lib/cull.ts).
  */
 import { memo, useMemo, useRef, type CSSProperties, type ReactElement } from 'react';
 

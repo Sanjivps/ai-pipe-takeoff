@@ -4,7 +4,7 @@
  * workflow, inspector edits, undo, and the empty/raster/error states.
  */
 import { screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { PipeOut, SheetDetail } from '@/api/types';
 import {
@@ -263,6 +263,40 @@ describe('SheetViewer', () => {
     const calibrate = within(panel).getByRole('button', { name: /calibrate from a dimension/i });
     expect(calibrate.className).not.toContain('bg-accent');
     expect(within(panel).getByText('Each is the paper length of 1′-0″.')).toBeInTheDocument();
+  });
+
+  it('renders only the pipes near the view on a big sheet once zoomed in', async () => {
+    // 40 x 40 short pipes spread over the 2592 x 1728 sheet: above the culling threshold.
+    const pipes = Array.from({ length: 1600 }, (_, i) => {
+      const x = 30 + (i % 40) * 63;
+      const y = 30 + Math.floor(i / 40) * 42;
+      return makePipe({
+        id: `p${i}`,
+        system: 'SAN',
+        size_in: 4,
+        points: [
+          [x, y],
+          [x + 20, y],
+        ],
+      });
+    });
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 1000, height: 700 }));
+    try {
+      const { user, container } = setup(detail({ pipes, fittings: [], fixtures: [] }));
+      await screen.findByRole('heading', { name: 'P1.0A' });
+      const count = () => container.querySelectorAll('.sv-pipe').length;
+      // Fit: the whole sheet is in view, every pipe is drawn.
+      await waitFor(() => expect(count()).toBe(1600));
+      const zoomIn = screen.getByRole('button', { name: 'Zoom in' });
+      for (let i = 0; i < 8; i += 1) await user.click(zoomIn);
+      // After the view settles, only pipes in (and near) the view are in the DOM.
+      await waitFor(() => expect(count()).toBeLessThan(800), { timeout: 3000 });
+      expect(count()).toBeGreaterThan(0);
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it('shows a clear message when the sheet no longer exists', async () => {

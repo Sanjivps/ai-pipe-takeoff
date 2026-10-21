@@ -32,6 +32,21 @@ const MARKER_FULL_SCALE = 0.9;
 const MARKER_MIN_SHRINK = 0.6;
 /** Re-render the SVG at the exact zoom once the view has been still this long. */
 const COMMIT_IDLE_MS = 140;
+/**
+ * Marker scale buckets per doubling of zoom. Changing --mk restyles every marker, so it moves
+ * in steps of 2^(1/4) (markers stay within about ±9% of their nominal screen size) and most
+ * commits leave it alone.
+ */
+const MK_STEPS_PER_OCTAVE = 4;
+
+/** The --mk value for a zoom: 1 / scale, quantized, with the far-zoom shrink. */
+export function markerScale(scale: number): number {
+  const q = 2 ** (Math.round(Math.log2(scale) * MK_STEPS_PER_OCTAVE) / MK_STEPS_PER_OCTAVE);
+  // Markers keep a constant screen size, shrinking a little when zoomed far out so dense
+  // sheets stay readable.
+  const shrink = Math.min(1, Math.max(MARKER_MIN_SHRINK, q / MARKER_FULL_SCALE));
+  return shrink / q;
+}
 
 const prefersReducedMotion = (): boolean => {
   try {
@@ -55,7 +70,9 @@ export class ViewportController {
   private animation = 0;
   private animationTarget: Viewport | null = null;
   private fitted = false;
+  private mk = '';
   private readonly listeners = new Set<() => void>();
+  private readonly commitListeners = new Set<() => void>();
 
   get viewport(): Viewport {
     return this.v;
@@ -77,6 +94,7 @@ export class ViewportController {
   attach(svg: SVGSVGElement | null): void {
     this.svg = svg;
     this.committed = null;
+    this.mk = '';
     if (svg) this.apply();
   }
 
@@ -216,12 +234,27 @@ export class ViewportController {
     return () => this.listeners.delete(listener);
   }
 
+  /** Sheet rect (x0, y0, x1, y1) of the viewBox last written to the SVG, or null before one. */
+  get committedRect(): BBox | null {
+    const c = this.committed;
+    if (!c) return null;
+    const [x, y, w, h] = viewBoxFor(c, this.committedSize);
+    return [x, y, x + w, y + h];
+  }
+
+  /** Called after each viewBox commit (the overlay culls to `committedRect`). */
+  subscribeCommit(listener: () => void): () => void {
+    this.commitListeners.add(listener);
+    return () => this.commitListeners.delete(listener);
+  }
+
   dispose(): void {
     this.cancelAnimation();
     if (this.rafId) cancelAnimationFrame(this.rafId);
     this.rafId = 0;
     window.clearTimeout(this.commitTimer);
     this.listeners.clear();
+    this.commitListeners.clear();
     this.svg = null;
   }
 
@@ -287,16 +320,16 @@ export class ViewportController {
     const [x, y, w, h] = viewBoxFor(this.v, this.size);
     svg.setAttribute('viewBox', `${x} ${y} ${w} ${h}`);
     svg.style.transform = '';
-    // Markers keep a constant screen size, shrinking a little when zoomed far out so dense
-    // sheets stay readable.
-    // Only touch --mk when the zoom changed: it restyles every marker (costly on big sheets).
-    if (!this.committed || this.committed.scale !== this.v.scale) {
-      const shrink = Math.min(1, Math.max(MARKER_MIN_SHRINK, this.v.scale / MARKER_FULL_SCALE));
-      svg.style.setProperty('--mk', String(shrink / this.v.scale));
-      const zoom = this.v.scale < LABEL_MIN_SCALE ? 'far' : 'near';
-      if (svg.dataset.zoom !== zoom) svg.dataset.zoom = zoom;
+    // Only touch --mk when its bucket changed: it restyles every marker (costly on big sheets).
+    const mk = String(markerScale(this.v.scale));
+    if (mk !== this.mk) {
+      svg.style.setProperty('--mk', mk);
+      this.mk = mk;
     }
+    const zoom = this.v.scale < LABEL_MIN_SCALE ? 'far' : 'near';
+    if (svg.dataset.zoom !== zoom) svg.dataset.zoom = zoom;
     this.committed = this.v;
     this.committedSize = this.size;
+    for (const listener of this.commitListeners) listener();
   }
 }

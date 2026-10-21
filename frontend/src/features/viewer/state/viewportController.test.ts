@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { screenToSheet } from '../lib/viewport';
-import { ViewportController } from './viewportController';
+import { markerScale, ViewportController } from './viewportController';
 
 const SHEET = { width: 1224, height: 792 };
 const RECT = { left: 100, top: 50, width: 1000, height: 700 };
@@ -90,6 +90,48 @@ describe('ViewportController', () => {
     vi.advanceTimersByTime(500);
     expect(svg.style.transform).toBe('');
     expect(svg.getAttribute('viewBox')).not.toBe(committed);
+  });
+
+  it('quantizes the marker scale so small zooms skip the marker restyle', () => {
+    // Within about ±9% of the exact 1 / scale (with the far-zoom shrink below 0.9).
+    for (const scale of [0.9, 1, 1.3, 2, 3.7, 8]) {
+      const onScreen = markerScale(scale) * scale;
+      expect(onScreen).toBeGreaterThan(0.91);
+      expect(onScreen).toBeLessThan(1.1);
+    }
+    expect(markerScale(1)).toBe(markerScale(1.05));
+    expect(markerScale(1)).not.toBe(markerScale(1.3));
+  });
+
+  it('writes --mk only when its bucket changes and tells commit listeners', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { c, svg } = setup();
+    await frames();
+    const onCommit = vi.fn();
+    c.subscribeCommit(onCommit);
+    const setProperty = vi.spyOn(svg.style, 'setProperty');
+
+    // Pan: commit, same zoom, no restyle.
+    c.panBy(30, 0);
+    await frames();
+    vi.advanceTimersByTime(500);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(setProperty).not.toHaveBeenCalled();
+    const rect = c.committedRect!;
+    expect(rect[2] - rect[0]).toBeCloseTo(RECT.width / c.viewport.scale, 6);
+
+    // A 2% zoom stays in the bucket: no restyle.
+    c.zoomAt(1.02, [500, 350]);
+    await frames();
+    vi.advanceTimersByTime(500);
+    expect(onCommit).toHaveBeenCalledTimes(2);
+    expect(setProperty).not.toHaveBeenCalled();
+
+    // A 2x zoom crosses buckets.
+    c.zoomAt(2, [500, 350]);
+    await frames();
+    vi.advanceTimersByTime(500);
+    expect(setProperty).toHaveBeenCalledWith('--mk', String(markerScale(c.viewport.scale)));
   });
 
   it('notifies subscribers after applying', async () => {
