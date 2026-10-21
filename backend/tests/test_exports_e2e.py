@@ -79,8 +79,8 @@ def test_items_trace_every_quantity(client, runs, name, include_existing):
 
     for line in takeoff["lines"]:
         mine = [i for i in items if i["Takeoff Line"] == line["description"]]
-        if line["category"] == "hanger":
-            assert not mine
+        if line["category"] == "hanger" or (line.get("basis") and line.get("item_type") in ("riser", "coupling")):
+            assert not mine  # derived from pipe length / riser marks: no drawing item rows of their own
             continue
         assert sum(i["Quantity"] for i in mine) == pytest.approx(line["quantity"], abs=0.05), line["description"]
         assert {i["Sheet"] for i in mine} == set(line["sheets"]), line["description"]
