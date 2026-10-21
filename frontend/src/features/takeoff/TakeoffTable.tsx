@@ -31,7 +31,7 @@ export function TakeoffTable({ groups, priced }: TakeoffTableProps) {
 
   return (
     <div className="rounded-md border border-line bg-surface print:border-0">
-      <Table className="takeoff-table">
+      <Table dense>
         <THead className="top-12 print:static">
           <TR>
             <TH className="rounded-tl-md">Description</TH>
@@ -69,7 +69,7 @@ export function TakeoffTable({ groups, priced }: TakeoffTableProps) {
                 scope="rowgroup"
                 colSpan={columns}
                 className={cn(
-                  'h-10 border-b border-line bg-muted px-3 text-left text-sm font-semibold text-ink',
+                  'h-9 border-b border-line bg-muted px-2 text-left text-sm font-semibold text-ink',
                   index > 0 && 'border-t',
                 )}
               >
@@ -86,7 +86,7 @@ export function TakeoffTable({ groups, priced }: TakeoffTableProps) {
                     <th
                       scope="rowgroup"
                       colSpan={columns}
-                      className="h-9 border-b border-line bg-surface px-3 text-left text-sm font-medium text-ink"
+                      className="h-8 border-b border-line bg-surface px-2 pt-1 text-left text-sm font-medium text-ink"
                     >
                       <span className="inline-flex items-center gap-2">
                         <ColorDot color={vocab.systemColor(system.system)} size="md" />
@@ -125,6 +125,10 @@ export function TakeoffTable({ groups, priced }: TakeoffTableProps) {
   );
 }
 
+/** Counted items (EA) carry no waste; their "with waste" cell stays empty. */
+const hasWaste = (line: TakeoffLine) =>
+  line.waste_pct > 0 || line.quantity_with_waste !== line.quantity;
+
 function LineRow({
   line,
   priced,
@@ -137,7 +141,7 @@ function LineRow({
   const sheets = summarizeSheets(line.sheets, 3);
   return (
     <TR className="hover:[&>td]:bg-subtle">
-      <TD className={cn(indent && 'pl-8')}>
+      <TD className={cn(indent && 'group-data-[dense]/table:pl-7')}>
         <span className="inline-flex items-center gap-2">
           {lineDescription(line)}
           {line.existing ? (
@@ -148,13 +152,23 @@ function LineRow({
         </span>
       </TD>
       <TD className="num whitespace-nowrap">{lineSize(line)}</TD>
-      <TD muted>{line.material ?? EMPTY}</TD>
+      <TD muted>{line.material ?? <span className="text-ink-faint">{EMPTY}</span>}</TD>
       <TD numeric>{formatQty(line.quantity, line.unit)}</TD>
       <TD muted>{line.unit}</TD>
       <TD numeric className="font-medium">
-        {formatQty(line.quantity_with_waste, line.unit)}
+        {hasWaste(line) ? (
+          formatQty(line.quantity_with_waste, line.unit)
+        ) : (
+          <span className="font-normal text-ink-faint">{EMPTY}</span>
+        )}
       </TD>
-      <TD numeric>{line.sticks != null ? formatInteger(line.sticks) : EMPTY}</TD>
+      <TD numeric>
+        {line.sticks != null ? (
+          formatInteger(line.sticks)
+        ) : (
+          <span className="text-ink-faint">{EMPTY}</span>
+        )}
+      </TD>
       <TD muted className="text-xs">
         {sheets.hidden > 0 ? (
           <Tooltip content={line.sheets.join(', ')}>
@@ -193,7 +207,7 @@ function SubtotalRow({
   const cell = cn(strong ? 'bg-subtle font-semibold' : 'font-medium text-ink-muted');
   return (
     <TR>
-      <TD colSpan={3} className={cn(cell, !strong && 'pl-8')}>
+      <TD colSpan={3} className={cn(cell, !strong && 'group-data-[dense]/table:pl-7')}>
         {label}
       </TD>
       <TD numeric className={cell}>
@@ -201,7 +215,9 @@ function SubtotalRow({
       </TD>
       <TD className={cn(cell, 'text-ink-muted')}>{subtotal.unit ?? ''}</TD>
       <TD numeric className={cell}>
-        {formatQty(subtotal.quantityWithWaste, subtotal.unit)}
+        {subtotal.quantityWithWaste !== subtotal.quantity
+          ? formatQty(subtotal.quantityWithWaste, subtotal.unit)
+          : ''}
       </TD>
       <TD numeric className={cell}>
         {subtotal.sticks != null ? formatInteger(subtotal.sticks) : ''}

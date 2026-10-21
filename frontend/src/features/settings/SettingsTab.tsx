@@ -126,32 +126,34 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
               hint="Added to measured pipe for cut-offs and scrap."
               error={errors.waste}
             >
-              <NumberInput
-                value={draft.waste_factor_pct}
-                onChange={(v) => set('waste_factor_pct', v ?? 0)}
-                min={0}
-                max={100}
-                precision={1}
-                suffix="%"
-                allowEmpty={false}
-                className="max-w-36"
-              />
+              <div className="w-36">
+                <NumberInput
+                  value={draft.waste_factor_pct}
+                  onChange={(v) => set('waste_factor_pct', v ?? 0)}
+                  min={0}
+                  max={100}
+                  precision={1}
+                  suffix="%"
+                  allowEmpty={false}
+                />
+              </div>
             </Field>
             <Field
               label="Hanger spacing"
               hint="One hanger per this many feet of pipe. Enter 0 to leave hangers out."
               error={errors.hanger}
             >
-              <NumberInput
-                value={draft.hanger_spacing_ft}
-                onChange={(v) => set('hanger_spacing_ft', v ?? 0)}
-                min={0}
-                max={100}
-                precision={2}
-                suffix="ft"
-                allowEmpty={false}
-                className="max-w-36"
-              />
+              <div className="w-36">
+                <NumberInput
+                  value={draft.hanger_spacing_ft}
+                  onChange={(v) => set('hanger_spacing_ft', v ?? 0)}
+                  min={0}
+                  max={100}
+                  precision={2}
+                  suffix="ft"
+                  allowEmpty={false}
+                />
+              </div>
             </Field>
           </div>
           <Switch

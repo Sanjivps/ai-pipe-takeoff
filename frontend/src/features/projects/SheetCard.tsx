@@ -41,6 +41,7 @@ import { sheetTypeLabel } from '@/lib/systems';
 import {
   hasCounts,
   scaleChip,
+  sheetGroupKey,
   sheetLabel,
   sheetStatus,
   showImageOnlyBadge,
@@ -113,7 +114,7 @@ function CountsLine({ sheet }: { sheet: SheetOut }) {
   }
   const { pipes, fixtures, pipe_ft } = sheet.counts;
   return (
-    <span className="flex items-baseline gap-3 text-xs text-ink-muted">
+    <span className="flex items-baseline gap-4 whitespace-nowrap text-xs text-ink-muted">
       <span>
         <span className="num font-semibold text-ink">{formatInteger(pipes)}</span>{' '}
         {pipes === 1 ? 'pipe' : 'pipes'}
@@ -150,6 +151,29 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
         )}
         <span className="num truncate">{chip.label}</span>
         <span className="sr-only">. {chip.hint}</span>
+      </span>
+    </Tooltip>
+  );
+}
+
+function WarningsBadge({ warnings }: { warnings: string[] }) {
+  return (
+    <Tooltip
+      content={
+        <ul className="flex list-disc flex-col gap-1 pl-4">
+          {warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      }
+    >
+      <span>
+        <Badge tone="warning" icon={<AlertTriangle />}>
+          <span className="num">{warnings.length}</span>
+          <span className="sr-only">
+            {warnings.length === 1 ? ' warning' : ' warnings'}: {warnings.join(' ')}
+          </span>
+        </Badge>
       </span>
     </Tooltip>
   );
@@ -195,6 +219,17 @@ function SheetCardImpl({
               Reviewed
             </Badge>
           ) : null}
+          <div className="absolute inset-x-2 bottom-2 flex items-end justify-between gap-2">
+            {/* Scale matters only where something is (or will be) measured. */}
+            {sheetGroupKey(sheet) !== 'other' || hasCounts(sheet) ? (
+              <ScaleChip sheet={sheet} />
+            ) : (
+              <span />
+            )}
+            {warnings.length > 0 && sheet.status !== 'skipped' ? (
+              <WarningsBadge warnings={warnings} />
+            ) : null}
+          </div>
         </div>
         {/* Title block: title on the left, sheet number in its own box on the right. */}
         <div className="flex min-h-[52px] items-stretch border-b border-line">
@@ -213,30 +248,8 @@ function SheetCardImpl({
         </div>
       </Link>
 
-      <div className="flex min-h-9 items-center justify-between gap-2 px-3 py-2">
+      <div className="flex min-h-9 items-center px-3 py-2">
         <CountsLine sheet={sheet} />
-        <div className="flex min-w-0 items-center gap-1.5">
-          {warnings.length > 0 && sheet.status !== 'skipped' ? (
-            <Tooltip
-              content={
-                <ul className="flex list-disc flex-col gap-1 pl-4">
-                  {warnings.map((w) => (
-                    <li key={w}>{w}</li>
-                  ))}
-                </ul>
-              }
-            >
-              <span className="inline-flex items-center gap-0.5 text-xs text-warning-fg">
-                <AlertTriangle className="size-3.5" aria-hidden="true" />
-                <span className="num">{warnings.length}</span>
-                <span className="sr-only">
-                  {warnings.length === 1 ? 'warning' : 'warnings'}: {warnings.join(' ')}
-                </span>
-              </span>
-            </Tooltip>
-          ) : null}
-          <ScaleChip sheet={sheet} />
-        </div>
       </div>
 
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-line px-3 py-1.5">

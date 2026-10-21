@@ -151,8 +151,17 @@ function FirstUpload({ onFiles }: { onFiles: (files: File[]) => void }) {
         maxSizeBytes={MAX_UPLOAD_BYTES}
         onFiles={onFiles}
         onReject={reportRejections}
-        title="Drop your PDF drawing set here, or click to browse"
-        hint="Vector PDFs exported from CAD give the best results. Scanned sets work too, with manual takeoff."
+        title={
+          <span className="text-lg font-semibold">
+            Drop your PDF drawing set here, or click to browse
+          </span>
+        }
+        hint={
+          <span className="text-sm">
+            Vector PDFs exported from CAD give the best results. Scanned sets work too, with manual
+            takeoff.
+          </span>
+        }
         className="py-20"
       />
       <p className="text-center text-sm text-ink-subtle">
