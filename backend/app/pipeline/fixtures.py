@@ -1499,6 +1499,110 @@ def _ncc(a: np.ndarray, b: np.ndarray) -> float:
     return float((a * b).sum() / den)
 
 
+def _raster_template_box(crop: np.ndarray) -> Optional[tuple[tuple[int, int, int, int], tuple[int, int, int, int]]]:
+    """Tighten an estimator's box (grayscale crop) to the symbol it is centred on.
+
+    Ink components touching the central region of the box are the symbol; stray
+    linework near the box edges is dropped so that it does not have to repeat at
+    every match. Returns ``(box, inner)`` in crop pixels: the tight template box
+    (with a small white pad) and, relative to it, the central part of the symbol
+    used for the second verification pass.
+    """
+    import cv2
+
+    ch, cw = crop.shape
+    ink = (crop < 200).astype(np.uint8)
+    if int(ink.sum()) < 6:
+        return None
+    centre = (int(cw * 0.3), int(ch * 0.3), int(math.ceil(cw * 0.7)), int(math.ceil(ch * 0.7)))
+
+    def central_boxes(mask: np.ndarray, min_area: int = 2) -> list[tuple[int, int, int, int]]:
+        n, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        out = []
+        for k in range(1, n):
+            x, y, w, h, area = (int(v) for v in stats[k])
+            if area >= min_area and x < centre[2] and x + w > centre[0] and y < centre[3] and y + h > centre[1]:
+                out.append((x, y, x + w, y + h))
+        return out
+
+    def hull(boxes: list[tuple[int, int, int, int]]) -> tuple[int, int, int, int]:
+        return min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+
+    sel = central_boxes(ink)
+    if not sel:  # nothing central: fall back to all ink
+        ys, xs = np.nonzero(ink)
+        sel = [(int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)]
+    ix0, iy0, ix1, iy1 = hull(sel)
+
+    # Closed symbols (tag ovals, circles, boxes): fill their central holes and open the mask
+    # so thin attachments (leader lines, pipes) do not stretch the template.
+    nb, blabels, bstats, _ = cv2.connectedComponentsWithStats((1 - ink).astype(np.uint8), connectivity=4)
+    hole_ids = []
+    for k in range(1, nb):
+        x, y, w, h, area = (int(v) for v in bstats[k])
+        touches_border = x == 0 or y == 0 or x + w >= cw or y + h >= ch
+        central = x < centre[2] and x + w > centre[0] and y < centre[3] and y + h > centre[1]
+        if not touches_border and central and area >= 6 and area <= 0.6 * cw * ch:
+            hole_ids.append(k)
+    if hole_ids:
+        biggest = max(hole_ids, key=lambda k: int(bstats[k][4]))
+        k = int(np.clip(0.5 * min(bstats[biggest][2], bstats[biggest][3]), 3, 25)) | 1
+        filled = (ink.astype(bool) | np.isin(blabels, hole_ids)).astype(np.uint8)
+        opened = cv2.morphologyEx(filled, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        core = central_boxes(opened, min_area=9)
+        if core:
+            ox0, oy0, ox1, oy1 = hull(core)
+            if (ox1 - ox0) >= 0.25 * (ix1 - ix0) and (oy1 - oy0) >= 0.25 * (iy1 - iy0):
+                # Opening also rounds off corners/tips: allow a small margin around the core.
+                m = max(1, min(k, int(math.ceil(0.02 * max(ox1 - ox0, oy1 - oy0)))))
+                ix0, iy0 = max(ix0, ox0 - m), max(iy0, oy0 - m)
+                ix1, iy1 = min(ix1, ox1 + m), min(iy1, oy1 + m)
+    pad_x, pad_y = max(1, int(0.03 * (ix1 - ix0))), max(1, int(0.03 * (iy1 - iy0)))
+    bx0, by0 = max(0, ix0 - pad_x), max(0, iy0 - pad_y)
+    bx1, by1 = min(cw, ix1 + pad_x), min(ch, iy1 + pad_y)
+    iw, ih = ix1 - ix0, iy1 - iy0
+    inner = (
+        ix0 - bx0 + int(0.22 * iw),
+        iy0 - by0 + int(0.2 * ih),
+        ix1 - bx0 - int(0.22 * iw),
+        iy1 - by0 - int(0.2 * ih),
+    )
+    return (bx0, by0, bx1, by1), inner
+
+
+def _looks_like_text(patch: np.ndarray) -> bool:
+    """>= 2 glyph-sized ink blobs side by side (e.g. the 'LV' inside a tag oval)."""
+    import cv2
+
+    if patch.size == 0:
+        return False
+    lo, hi = int(patch.min()), int(patch.max())
+    if hi - lo < 40:
+        return False
+    ink = (patch < (lo + hi) / 2).astype(np.uint8)
+    n, _, stats, cents = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    ph = patch.shape[0]
+    glyphs = [
+        (float(cents[k][0]), float(cents[k][1]))
+        for k in range(1, n)
+        if stats[k][4] >= 4 and 0.3 * ph <= stats[k][3] <= 1.0 * ph and stats[k][2] <= 1.2 * stats[k][3]
+    ]
+    for i, (xa, ya) in enumerate(glyphs):
+        for xb, yb in glyphs[i + 1 :]:
+            if abs(ya - yb) <= 0.25 * ph and abs(xa - xb) >= 0.15 * ph:
+                return True
+    return False
+
+
+def _rot_rect(r: tuple[int, int, int, int], w: int, h: int, k: int) -> tuple[int, int, int, int]:
+    """Rectangle ``r`` inside a ``w x h`` image after ``np.rot90(img, k)`` (counter-clockwise)."""
+    x0, y0, x1, y1 = r
+    for _ in range(k % 4):
+        x0, y0, x1, y1 = y0, w - x1, y1, w - x0
+        w, h = h, w
+    return (x0, y0, x1, y1)
+
+
 def _raster_find(
     src_img: str,
     src_size: tuple[float, float],
@@ -1523,19 +1627,17 @@ def _raster_find(
     x1, y1 = min(s_raw.shape[1], int(math.ceil(bbox[2] * sx))), min(s_raw.shape[0], int(math.ceil(bbox[3] * sy)))
     if x1 - x0 < 5 or y1 - y0 < 5:
         return []
-    crop = s_raw[y0:y1, x0:x1]
-    ink = crop < 200
-    if ink.sum() < 6:
+    cut = _raster_template_box(s_raw[y0:y1, x0:x1])
+    if cut is None:
         return []
-    # Trim blank margins, keeping a little white around the ink (it is discriminative).
-    ys, xs = np.nonzero(ink)
-    pad_x, pad_y = max(2, int(0.12 * (x1 - x0))), max(2, int(0.12 * (y1 - y0)))
-    x0, x1 = x0 + max(0, xs.min() - pad_x), x0 + min(crop.shape[1], xs.max() + 1 + pad_x)
-    y0, y1 = y0 + max(0, ys.min() - pad_y), y0 + min(crop.shape[0], ys.max() + 1 + pad_y)
+    (cx0, cy0, cx1, cy1), inner = cut
+    x0, y0, x1, y1 = x0 + cx0, y0 + cy0, x0 + cx1, y0 + cy1
     tmpl = s_blur[y0:y1, x0:x1]
+    text_like = _looks_like_text(s_raw[y0 + inner[1] : y0 + inner[3], x0 + inner[0] : x0 + inner[2]])
     rx, ry = tx / sx, ty / sy
     if abs(rx - 1) > 0.02 or abs(ry - 1) > 0.02:
         tmpl = cv2.resize(tmpl, None, fx=rx, fy=ry, interpolation=cv2.INTER_AREA if rx < 1 else cv2.INTER_LINEAR)
+        inner = (int(inner[0] * rx), int(inner[1] * ry), int(math.ceil(inner[2] * rx)), int(math.ceil(inner[3] * ry)))
     th, tw = tmpl.shape
     H, W = t_blur.shape
     if th < 5 or tw < 5 or th * tw > 0.25 * H * W or float(tmpl.std()) < 2.0:
@@ -1552,8 +1654,12 @@ def _raster_find(
         f, img_c, tmpl_c = 1.0, t_blur, tmpl
     coarse_thr = max(0.35, threshold - 0.3)
 
+    # CAD text is never drawn upside down (it reads from the bottom or the right), so a
+    # text-bearing example (tag oval) is only searched upright and at 90 deg; otherwise
+    # 'ET' matches an upside-down 'LV'.
+    rotations = (0, 1) if text_like else (0, 1, 2, 3)
     peaks: list[tuple[float, int, int, int]] = []  # (score, x, y, rot)
-    for rot in range(4):
+    for rot in rotations:
         tc = np.ascontiguousarray(np.rot90(tmpl_c, rot))
         if tc.shape[0] >= img_c.shape[0] or tc.shape[1] >= img_c.shape[1] or min(tc.shape) < 3:
             continue
@@ -1572,6 +1678,7 @@ def _raster_find(
     # Fine level: local search around each coarse peak at full resolution, then verify the
     # template's centre region (the text inside a tag oval) separately.
     rots = [np.ascontiguousarray(np.rot90(tmpl, r)) for r in range(4)]
+    inners = [_rot_rect(inner, tw, th, r) for r in range(4)]
     margin = int(math.ceil(1.5 / f)) + 2
     found: list[tuple[BBox, float]] = []
     for n_done, (_, px, py, rot) in enumerate(peaks):
@@ -1591,12 +1698,15 @@ def _raster_find(
         if not math.isfinite(score) or score < threshold:
             continue
         bx, by = ax0 + loc[0], ay0 + loc[1]
-        mx, my = int(fw * 0.22), int(fh * 0.22)
-        inner_t = tf[my : fh - my, mx : fw - mx]
-        if inner_t.size and float(inner_t.std()) >= 4.0:
-            inner_p = t_blur[by + my : by + fh - my, bx + mx : bx + fw - mx]
-            if inner_p.shape == inner_t.shape:
-                score = min(score, _ncc(inner_p, inner_t))
+        # Centre-region verification (+-2 px): the oval of an 'LV' tag also fits a 'WC' tag.
+        ix0, iy0, ix1, iy1 = inners[rot]
+        inner_t = tf[iy0:iy1, ix0:ix1]
+        if inner_t.shape[0] >= 3 and inner_t.shape[1] >= 3 and float(inner_t.std()) >= 4.0:
+            px0, py0 = max(0, bx + ix0 - 2), max(0, by + iy0 - 2)
+            patch = t_blur[py0 : by + iy1 + 2, px0 : bx + ix1 + 2]
+            if patch.shape[0] >= inner_t.shape[0] and patch.shape[1] >= inner_t.shape[1]:
+                inner_sc = float(cv2.minMaxLoc(cv2.matchTemplate(patch, inner_t, cv2.TM_CCOEFF_NORMED))[1])
+                score = min(score, inner_sc if math.isfinite(inner_sc) else 0.0)
         if score < threshold:
             continue
         found.append(((bx / tx, by / ty, (bx + fw) / tx, (by + fh) / ty), float(score)))
@@ -1664,7 +1774,9 @@ def find_similar_scored(
         log.exception("find_similar failed (mode=%s)", mode)
         results = []
 
-    if same and example is not None and not any(_iou(b, example) > 0.4 for b, _ in results):
+    if same and example is not None and not any(
+        _iou(b, example) > 0.4 or _contains_pt(example, *_center(b)) for b, _ in results
+    ):
         results.append((example, 1.0))
     results = [(tuple(round(float(v), 2) for v in b), round(float(s), 4)) for b, s in results]  # type: ignore[misc]
     results.sort(key=lambda r: -r[1])
