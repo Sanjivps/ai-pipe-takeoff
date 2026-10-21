@@ -308,6 +308,8 @@ def test_marked_pdf_page_counts_match_the_takeoff(client, runs, include_existing
     fittings: Counter = Counter()
     pipe_ft: Counter = Counter()
     for line in tk["lines"]:
+        if line.get("basis") and line.get("item_type") in ("coupling", "riser"):
+            continue  # computed couplings / vertical pipe: not drawn items, not in the page footers
         for label, qty in line["by_sheet"].items():
             if line["category"] == "fitting":
                 fittings[label] += qty

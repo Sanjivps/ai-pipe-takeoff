@@ -445,7 +445,7 @@ def coupling_lines(ctx: Any, pipe_lines: Sequence[TakeoffLine], counted_fittings
             category="fitting", system=system, system_name=_system_name(system),
             description=f"{head} ({rule.name}) — {_system_name(system)}", item_type=COUPLING, size_in=size,
             size_label=label, material=material or None, quantity=float(n), unit="EA", quantity_with_waste=float(n),
-            sheets=sorted(s for s in a.sheets if s), by_sheet=_apportion(n, a.weights),
+            sheets=sorted(_apportion(n, a.weights)), by_sheet=_apportion(n, a.weights),
             basis=f"{' + '.join(parts)} ({rule.name} rule)",
         ))
     warnings = []
