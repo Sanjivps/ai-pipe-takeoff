@@ -1,0 +1,647 @@
+"""Tests for app.pipeline.scale_views (scale parsing, viewports, dimension checks)."""
+from __future__ import annotations
+
+import math
+import random
+import time
+from pathlib import Path
+
+import pytest
+
+from app.pipeline import scale_views as sv
+from app.pipeline.scale_views import (
+    calibrate,
+    describe_scale,
+    detect_views,
+    half_size_format,
+    infer_scale_from_dimensions,
+    normalize_measure_text,
+    parse_dimension_text,
+    parse_scale_text,
+    primary_scale,
+)
+from app.pipeline.types import BBox, PageData, ScaleInfo, Segment, TextSpan, View
+
+from sheet_meta_helpers import ARCH_D, HALF_11X17, PageBuilder, plan_linework, riser_linework
+
+SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
+QUARTER = 'SCALE: 1/4" = 1\'-0"'
+
+
+# =============================================================================
+# parse_scale_text
+# =============================================================================
+
+@pytest.mark.parametrize("text,pts,canonical", [
+    ('SCALE: 1/4" = 1\'-0"', 18.0, '1/4" = 1\'-0"'),
+    ('1/4"=1\'-0"', 18.0, '1/4" = 1\'-0"'),
+    ('1/8" = 1\'-0"', 9.0, '1/8" = 1\'-0"'),
+    ('3/16"=1\'-0"', 13.5, '3/16" = 1\'-0"'),
+    ('3/32"=1\'-0"', 6.75, '3/32" = 1\'-0"'),
+    ('SCALE: 3/32"', 6.75, '3/32" = 1\'-0"'),
+    ('1/2" = 1\'-0"', 36.0, '1/2" = 1\'-0"'),
+    ('3/8" = 1\'-0"', 27.0, '3/8" = 1\'-0"'),
+    ('3/4" = 1\'-0"', 54.0, '3/4" = 1\'-0"'),
+    ('1 1/2" = 1\'-0"', 108.0, '1-1/2" = 1\'-0"'),
+    ('1-1/2"=1\'-0"', 108.0, '1-1/2" = 1\'-0"'),
+    ('3" = 1\'-0"', 216.0, '3" = 1\'-0"'),
+    ('1" = 1\'-0"', 72.0, '1" = 1\'-0"'),
+    ('1"=10\'', 7.2, '1" = 10\'-0"'),
+    ('1" = 20\'-0"', 3.6, '1" = 20\'-0"'),
+    ('SCALE 1" = 30\'', 2.4, '1" = 30\'-0"'),
+    ('1:50', 17.28, "1:50"),
+    ('1:100', 8.64, "1:100"),
+    ('SCALE 1:50', 17.28, "1:50"),
+    ('SCALE: 1 : 20', 43.2, "1:20"),
+    # typography and unicode
+    ('SCALE: ¼" = 1’-0”', 18.0, '1/4" = 1\'-0"'),
+    ('SCALE: 1/4” = 1’–0”', 18.0, '1/4" = 1\'-0"'),
+    ('SCALE: 1/8″ = 1′-0″', 9.0, '1/8" = 1\'-0"'),
+    ('SCALE: 3⁄16" = 1\'-0"', 13.5, '3/16" = 1\'-0"'),
+    ('½" = 1\'-0"', 36.0, '1/2" = 1\'-0"'),
+    ('1½" = 1\'-0"', 108.0, '1-1/2" = 1\'-0"'),
+    ('⅛"=1\'-0"', 9.0, '1/8" = 1\'-0"'),
+    ("1/4'' = 1'-0''", 18.0, '1/4" = 1\'-0"'),
+    ('SCALE: 1/4 IN = 1 FT', 18.0, '1/4" = 1\'-0"'),
+    ('scale: 1/4" = 1\'-0"', 18.0, '1/4" = 1\'-0"'),
+    ('SCALE: 1/4" = 1\'0"', 18.0, '1/4" = 1\'-0"'),
+    ('SCALE:1/4"=1\'-0"', 18.0, '1/4" = 1\'-0"'),
+    ('PLUMBING PLAN SCALE: 1/8"=1\'-0"', 9.0, '1/8" = 1\'-0"'),
+    ('1/4" = 1\'-0" (22x34)', 18.0, '1/4" = 1\'-0"'),
+])
+def test_parse_scale_numeric(text, pts, canonical):
+    s = parse_scale_text(text)
+    assert s is not None, text
+    assert s.pts_per_ft == pytest.approx(pts)
+    assert s.text == canonical
+    assert s.source == "text" and not s.nts
+    assert 0.7 <= s.confidence <= 1.0
+
+
+@pytest.mark.parametrize("text", [
+    "NTS", "N.T.S.", "N.T.S", "NOT TO SCALE", "SCALE: NONE", "SCALE NONE", "SCALE: N.T.S.", "NO SCALE",
+    "SCALE: NTS", "not to scale",
+])
+def test_parse_scale_nts(text):
+    s = parse_scale_text(text)
+    assert s is not None
+    assert s.nts and s.pts_per_ft is None and s.source == "text" and s.text == "NTS"
+
+
+@pytest.mark.parametrize("text", [
+    "AS NOTED", "SCALE: AS NOTED", "SCALE: AS SHOWN", "AS INDICATED", "SCALE: VARIES",
+    '12\'-0"', '24\'-6"', '1/2" CW', '2"V', '(E)4"S', '3/4" HW', '1 1/4"CD', '1/2"', '4" SAN',
+    "SLOPE 1:12", "MEETING AT 1:30 PM", "ELEV = 102'-6\"", "SEE SCALE BAR", "GRAPHIC SCALE",
+    "ACCOUNTS", "COMPONENTS", "WC = 2", "", "   ", "1/4\" =", "= 1'-0\"", "SCALE:",
+])
+def test_parse_scale_rejects(text):
+    assert parse_scale_text(text) is None
+
+
+@pytest.mark.parametrize("junk", [None, 42, b"1/4", ["1/4\""], "\x00\x01", "ÿ" * 500])
+def test_parse_scale_junk(junk):
+    assert parse_scale_text(junk) is None  # type: ignore[arg-type]
+
+
+def test_normalize_measure_text():
+    assert normalize_measure_text("1½” = 1’–0”") == '1 1/2" = 1\'-0"'
+    assert normalize_measure_text("3⁄16″") == '3/16"'
+    assert normalize_measure_text("  scale:  nts ") == "SCALE: NTS"
+
+
+# =============================================================================
+# Dimensions, describe, half-size, calibrate
+# =============================================================================
+
+@pytest.mark.parametrize("text,feet", [
+    ('24\'-0"', 24.0), ("12'-6\"", 12.5), ('8\'-10 1/2"', 8.875), ("10'", 10.0), ('±24\'-0"', 24.0),
+    ('3\'-4 3/4"', 3 + 4.75 / 12), ('0\'-6"', 0.5), ("12' - 6\"", 12.5), ("12’-6”", 12.5), ('8\'-10½"', 8.875),
+])
+def test_parse_dimension_text(text, feet):
+    assert parse_dimension_text(text) == pytest.approx(feet)
+
+
+@pytest.mark.parametrize("text", ['8\'-0" AFF', '12"', "12'-13\"", "0'", "PLAN", '1/4" = 1\'-0"', "", "EL. 102'-0\""])
+def test_parse_dimension_text_rejects(text):
+    assert parse_dimension_text(text) is None
+
+
+@pytest.mark.parametrize("pts,label", [
+    (18.0, '1/4" = 1\'-0"'), (9.0, '1/8" = 1\'-0"'), (17.8, '1/4" = 1\'-0"'), (7.2, '1" = 10\'-0"'),
+    (13.5, '3/16" = 1\'-0"'), (12.3, "12.30 pt/ft"), (0.0, "unknown scale"),
+])
+def test_describe_scale(pts, label):
+    assert describe_scale(pts) == label
+
+
+@pytest.mark.parametrize("w,h,fmt", [
+    (1224, 792, "11x17"), (792, 1224, "11x17"), (1225.5, 791, "11x17"), (864, 1296, "12x18"),
+    (1080, 1512, "15x21"), (2592, 1728, None), (2448, 1584, None), (612, 792, None), (0, 0, None),
+])
+def test_half_size_format(w, h, fmt):
+    assert half_size_format(w, h) == fmt
+
+
+def test_calibrate():
+    assert calibrate((0, 0), (18, 0), 1.0) == pytest.approx(18.0)
+    assert calibrate((10, 10), (10 + 30, 10 + 40), 10.0) == pytest.approx(5.0)
+    for bad in [((0, 0), (0, 0), 1.0), ((0, 0), (1, 0), 0.0), ((0, 0), (1, 0), -2.0),
+                ((0, 0), (1, 0), float("nan")), ((0, 0), (float("inf"), 0), 1.0), ((0,), (1, 0), 1.0)]:
+        with pytest.raises(ValueError):
+            calibrate(*bad)  # type: ignore[arg-type]
+
+
+# =============================================================================
+# Dimension-based scale inference
+# =============================================================================
+
+def _dims_page(ppf: float, style: str = "tick", break_line: bool = False, size=HALF_11X17,
+               values=(24, 12.5, 8.875, 30, 16), vertical: bool = True) -> PageData:
+    pb = PageBuilder(*size)
+    labels = {24: "24'-0\"", 12.5: "12'-6\"", 8.875: "8'-10 1/2\"", 30: "30'-0\"", 16: "16'", 20: "20'-0\"",
+              10: "10'-0\""}
+    x = 100.0
+    for ft in values:
+        pb.dimension(x, 120, x + ft * ppf, 120, labels[ft], style=style, break_line=break_line)
+        x += ft * ppf + 10
+    if vertical:
+        pb.dimension(80, 150, 80, 150 + 20 * ppf, labels[20])
+    plan_linework(pb, 100, 150, 100 + 60 * ppf, 150 + 40 * ppf)
+    return pb.build()
+
+
+@pytest.mark.parametrize("style", ["tick", "arrow"])
+@pytest.mark.parametrize("break_line", [False, True])
+@pytest.mark.parametrize("ppf", [9.0, 18.0])
+def test_infer_scale_from_dimensions(style, break_line, ppf):
+    page = _dims_page(ppf if ppf == 9.0 else ppf / 2, style, break_line)  # keep it on the page
+    expect = ppf if ppf == 9.0 else ppf / 2
+    assert infer_scale_from_dimensions(page) == pytest.approx(expect, rel=0.005)
+
+
+def test_infer_scale_needs_three_agreeing():
+    assert infer_scale_from_dimensions(_dims_page(9.0, values=(24, 12.5), vertical=False)) is None
+    # three dims drawn at three different scales -> no consensus
+    pb = PageBuilder(*HALF_11X17)
+    pb.dimension(100, 120, 100 + 24 * 9, 120, "24'-0\"")
+    pb.dimension(100, 200, 100 + 24 * 12, 200, "24'-0\"")
+    pb.dimension(100, 280, 100 + 24 * 15, 280, "24'-0\"")
+    assert infer_scale_from_dimensions(pb.build()) is None
+
+
+def test_infer_scale_is_robust_to_an_outlier():
+    pb = PageBuilder(*HALF_11X17)
+    for k, ft in enumerate((24, 10, 16, 20)):
+        pb.dimension(100, 100 + 60 * k, 100 + ft * 9, 100 + 60 * k, f"{ft}'-0\"")
+    pb.dimension(700, 100, 700 + 300, 100, "12'-0\"")  # "N.T.S." dimension: text overridden
+    assert infer_scale_from_dimensions(pb.build()) == pytest.approx(9.0)
+
+
+def test_infer_scale_region_filter():
+    pb = PageBuilder()
+    for k, ft in enumerate((24, 10, 16)):
+        pb.dimension(100, 100 + 60 * k, 100 + ft * 18, 100 + 60 * k, f"{ft}'-0\"")
+    for k, ft in enumerate((24, 10, 16)):
+        pb.dimension(1300, 100 + 60 * k, 1300 + ft * 36, 100 + 60 * k, f"{ft}'-0\"")
+    page = pb.build()
+    assert infer_scale_from_dimensions(page, (0, 0, 1000, 800)) == pytest.approx(18.0)
+    assert infer_scale_from_dimensions(page, (1200, 0, 2592, 800)) == pytest.approx(36.0)
+    assert infer_scale_from_dimensions(page, (0, 1000, 500, 1500)) is None
+
+
+def test_infer_scale_ignores_text_without_dimension_line():
+    pb = PageBuilder(*HALF_11X17)
+    for k in range(5):
+        pb.text("24'-0\"", 100, 100 + 40 * k, size=6)  # floating text, no line
+    pb.line(50, 500, 900, 500)
+    assert infer_scale_from_dimensions(pb.build()) is None
+
+
+def test_infer_scale_on_empty_and_raster_pages():
+    raster = PageData(index=0, width=1224, height=792, rotation=0, has_vector=False, is_raster=True,
+                      image="", image_dpi=150, thumb="")
+    assert infer_scale_from_dimensions(raster) is None
+    pb = PageBuilder(*HALF_11X17)
+    pb.text("24'-0\"", 100, 100)
+    assert infer_scale_from_dimensions(pb.build()) is None
+
+
+# =============================================================================
+# detect_views
+# =============================================================================
+
+def _contains(outer: BBox, inner: BBox, tol: float = 1.0) -> bool:
+    return (outer[0] <= inner[0] + tol and outer[1] <= inner[1] + tol
+            and outer[2] >= inner[2] - tol and outer[3] >= inner[3] - tol)
+
+
+def _iou(a: BBox, b: BBox) -> float:
+    inter = sv._inter_area(a, b)
+    return inter / max(sv._area(a) + sv._area(b) - inter, 1e-9)
+
+
+def _drawn_extent(pb: PageBuilder, since: int) -> BBox:
+    segs = pb.segments[since:]
+    return (min(min(s.x1, s.x2) for s in segs), min(min(s.y1, s.y2) for s in segs),
+            max(max(s.x1, s.x2) for s in segs), max(max(s.y1, s.y2) for s in segs))
+
+
+def _plan_and_two_risers(size=ARCH_D) -> tuple[PageData, dict[str, BBox]]:
+    pb = PageBuilder(*size)
+    pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    truth: dict[str, BBox] = {}
+    k = len(pb.segments)
+    plan_linework(pb, 100, 100, 1500, 1200)
+    truth["1"] = _drawn_extent(pb, k)
+    pb.view_title(100, 1240, "1", "PLUMBING PLAN", QUARTER)
+    k = len(pb.segments)
+    riser_linework(pb, 1700, 150, 2100, 700)
+    truth["2"] = _drawn_extent(pb, k)
+    pb.view_title(1700, 740, "2", "WASTE AND VENT RISER", "SCALE: NONE")
+    k = len(pb.segments)
+    riser_linework(pb, 1700, 900, 2100, 1400)
+    truth["3"] = _drawn_extent(pb, k)
+    pb.view_title(1700, 1440, "3", "WATER RISER DIAGRAM", "SCALE: NONE")
+    return pb.build(), truth
+
+
+def test_plan_and_two_iso_risers():
+    page, truth = _plan_and_two_risers()
+    views = detect_views(page)
+    assert len(views) == 3
+    by_no = {v.number: v for v in views}
+    assert set(by_no) == {"1", "2", "3"}
+    plan, r1, r2 = by_no["1"], by_no["2"], by_no["3"]
+    assert (plan.title, plan.kind) == ("PLUMBING PLAN", "plan")
+    assert plan.scale.pts_per_ft == pytest.approx(18.0) and plan.scale.source == "text"
+    assert (r1.title, r1.kind, r1.scale.nts, r1.scale.pts_per_ft) == ("WASTE AND VENT RISER", "riser", True, None)
+    assert (r2.title, r2.kind, r2.scale.nts) == ("WATER RISER DIAGRAM", "riser", True)
+    for no, v in by_no.items():
+        assert _contains(v.bbox, truth[no]), (no, v.bbox)
+        assert _iou(v.bbox, truth[no]) > 0.85, (no, v.bbox)
+    for a in views:
+        for b in views:
+            if a is not b:
+                assert sv._inter_area(a.bbox, b.bbox) == 0.0
+    assert [v.id for v in views] == list(range(3))
+    ps = primary_scale(views, page)
+    assert ps.pts_per_ft == pytest.approx(18.0) and ps.text == '1/4" = 1\'-0"'
+
+
+def test_single_plan_title_covers_the_drawing_area():
+    pb = PageBuilder()
+    da = pb.right_title_block("P1.0B", ["PLUMBING PLAN"])
+    plan_linework(pb, 300, 200, 1400, 1000)
+    pb.view_title(300, 1100, "1", "PLUMBING PLAN", QUARTER)
+    pb.text("PLUMBING PLAN NOTES:", 300, 1200, size=12)  # notes heading is not a view
+    pb.text("1. VERIFY ALL INVERTS IN FIELD.", 300, 1216, size=8)
+    views = detect_views(pb.build())
+    assert len(views) == 1
+    v = views[0]
+    assert v.bbox == pytest.approx(da)
+    assert (v.title, v.number, v.kind) == ("PLUMBING PLAN", "1", "plan")
+    assert v.scale.pts_per_ft == pytest.approx(18.0)
+    assert v.scale.warning is None  # full-size sheet, no dimensions to contradict it
+
+
+def test_sheet_title_in_title_block_is_not_a_view():
+    pb = PageBuilder()
+    da = pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 100, 1500, 1200)
+    # title block also carries a sheet-level scale
+    pb.text(QUARTER, da[2] + 20, 1600, size=8)
+    views = detect_views(pb.build())
+    assert len(views) == 1
+    assert views[0].title is None and views[0].kind == "plan"
+    assert views[0].bbox == pytest.approx(da)
+    assert views[0].scale.pts_per_ft == pytest.approx(18.0)
+
+
+def test_no_titles_and_no_scale_gives_no_views():
+    pb = PageBuilder()
+    pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 100, 1500, 1200)
+    page = pb.build()
+    assert detect_views(page) == []
+    assert primary_scale([], page) == ScaleInfo(source="none")
+
+
+def test_no_scale_text_but_dimensions_measure_one():
+    pb = PageBuilder()
+    da = pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 200, 1500, 1200)
+    for k, ft in enumerate((24, 10, 16, 30)):
+        pb.dimension(100 + 600 * (k % 2), 120 + 30 * (k // 2), 100 + 600 * (k % 2) + ft * 18,
+                     120 + 30 * (k // 2), f"{ft}'-0\"")
+    views = detect_views(pb.build())
+    assert len(views) == 1
+    s = views[0].scale
+    assert s.pts_per_ft == pytest.approx(18.0)
+    assert s.source == "default" and s.text == '1/4" = 1\'-0"'
+    assert "No scale text found" in (s.warning or "")
+
+
+def test_same_line_title_and_scale():
+    pb = PageBuilder()
+    pb.right_title_block("P1.2", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 100, 1500, 1200)
+    pb.text('PLUMBING PLAN   SCALE: 1/4"=1\'-0"', 100, 1240, size=12)
+    views = detect_views(pb.build())
+    assert len(views) == 1
+    assert views[0].title == "PLUMBING PLAN"
+    assert views[0].scale.pts_per_ft == pytest.approx(18.0)
+
+
+def test_leading_bubble_number_merged_into_title_line():
+    pb = PageBuilder()
+    pb.right_title_block("P1.2", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 100, 1500, 1200)
+    pb.text("1 PLUMBING PLAN", 100, 1240, size=12)
+    pb.text(QUARTER, 100, 1256, size=8)
+    views = detect_views(pb.build())
+    assert [(v.number, v.title) for v in views] == [("1", "PLUMBING PLAN")]
+
+
+def test_stacked_plans_with_different_scales():
+    pb = PageBuilder()
+    pb.right_title_block("P2.1", ["ENLARGED PLUMBING PLANS"])
+    plan_linework(pb, 100, 100, 1000, 650)
+    pb.view_title(100, 690, "1", "ENLARGED TOILET ROOM PLAN", 'SCALE: 1/2" = 1\'-0"')
+    plan_linework(pb, 100, 850, 1000, 1400)
+    pb.view_title(100, 1440, "2", "ENLARGED KITCHEN PLAN", QUARTER)
+    plan_linework(pb, 1200, 100, 2100, 650)
+    pb.view_title(1200, 690, "3", "ENLARGED JANITOR PLAN", 'SCALE: 3/8" = 1\'-0"')
+    views = detect_views(pb.build())
+    got = {v.number: (v.title, v.scale.pts_per_ft, v.bbox) for v in views}
+    assert got["1"][:2] == ("ENLARGED TOILET ROOM PLAN", 36.0)
+    assert got["2"][:2] == ("ENLARGED KITCHEN PLAN", 18.0)
+    assert got["3"][:2] == ("ENLARGED JANITOR PLAN", 27.0)
+    assert _iou(got["1"][2], (100, 100, 1000, 650)) > 0.9
+    assert _iou(got["2"][2], (100, 850, 1000, 1400)) > 0.9
+    assert _iou(got["3"][2], (1200, 100, 2100, 650)) > 0.9
+    # primary = largest plan; all equal size here -> any plan, but a plan's scale
+    assert primary_scale(views, None).pts_per_ft in (36.0, 18.0, 27.0)
+
+
+def test_multi_line_detail_titles_without_view_keywords():
+    pb = PageBuilder()
+    pb.right_title_block("P2.0", ["PLUMBING SCHEDULES", "AND DETAILS"])
+    for k, (l1, l2) in enumerate([("ELECTRIC WATER HEATER OVERHEAD", "WITH RECIRCULATION PUMP SYSTEM"),
+                                  ("SMALL EXPANSION TANK", None)]):
+        x = 100 + 700 * k
+        riser_linework(pb, x, 150, x + 400, 600)
+        pb.circle(x + 13, 655, 13)
+        pb.text(str(k + 1), x + 13, 655, size=12, center=True)
+        pb.text(l1, x + 40, 640, size=12)
+        y = 656
+        if l2:
+            pb.text(l2, x + 40, 656, size=12)
+            y = 672
+        pb.text("NO SCALE", x + 40, y + 3, size=8)
+    views = detect_views(pb.build())
+    titles = {v.number: v for v in views}
+    assert titles["1"].title == "ELECTRIC WATER HEATER OVERHEAD WITH RECIRCULATION PUMP SYSTEM"
+    assert titles["2"].title == "SMALL EXPANSION TANK"
+    assert all(v.scale.nts for v in views)
+
+
+def test_titles_without_scale_inherit_sheet_scale_and_risers_are_nts():
+    pb = PageBuilder()
+    da = pb.right_title_block("P1.1", ["PLUMBING PLAN"])
+    pb.text('SCALE: 1/8" = 1\'-0"', da[2] + 20, 1560, size=8)
+    plan_linework(pb, 100, 100, 1500, 1200)
+    pb.view_title(100, 1240, "1", "FIRST FLOOR PLAN", None, size=14)
+    riser_linework(pb, 1700, 300, 2100, 900)
+    pb.view_title(1700, 940, "2", "GAS RISER", None, size=14)
+    views = {v.number: v for v in detect_views(pb.build())}
+    assert views["1"].scale.pts_per_ft == pytest.approx(9.0)
+    assert views["1"].scale.source == "text" and views["1"].scale.confidence <= 0.75
+    assert views["2"].scale.nts and views["2"].scale.source == "default"
+    assert views["2"].kind == "riser"
+
+
+def test_keyword_text_without_cues_is_not_a_view():
+    pb = PageBuilder()
+    pb.right_title_block("P1.1", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 100, 1500, 1200)
+    pb.view_title(100, 1240, "1", "PLUMBING PLAN", QUARTER)
+    pb.text("SEE ENLARGED PLAN 2/P2.1", 600, 500, size=8)
+    pb.text("RISER", 900, 300, size=8)
+    pb.text("KEY PLAN", 1600, 1500, size=14)
+    views = detect_views(pb.build())
+    assert [v.title for v in views] == ["PLUMBING PLAN"]
+
+
+def test_riser_in_notch_of_l_shaped_plan_is_listed_first():
+    pb = PageBuilder()
+    pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    pb.polyline([(100, 100), (800, 100), (800, 900), (2000, 900), (2000, 1300), (100, 1300), (100, 100)], width=0.7)
+    for x in range(200, 800, 150):
+        pb.line(x, 100, x, 1300, width=0.35)
+    for x in range(900, 2000, 200):
+        pb.line(x, 900, x, 1300, width=0.35)
+    pb.view_title(100, 1340, "1", "PLUMBING PLAN", QUARTER)
+    riser_linework(pb, 1200, 150, 1700, 700)
+    pb.view_title(1200, 740, "2", "WATER RISER DIAGRAM", "SCALE: NONE")
+    views = detect_views(pb.build())
+    assert [v.number for v in views] == ["2", "1"]
+    riser, plan = views
+    assert _iou(riser.bbox, (1200, 150, 1700, 700)) > 0.85
+    assert _contains(plan.bbox, (100, 100, 2000, 1300))
+    # the first view containing a riser point is the riser
+    p = (1450, 400)
+    first = next(v for v in views if v.bbox[0] <= p[0] <= v.bbox[2] and v.bbox[1] <= p[1] <= v.bbox[3])
+    assert first.kind == "riser"
+
+
+def test_overlapping_boxes_are_cut_back():
+    """A plan whose stray linework reaches under a neighbouring view gets trimmed."""
+    pb = PageBuilder()
+    pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 100, 1300, 1200, rooms=8)
+    for k in range(12):  # dense plan
+        pb.line(100, 150 + 80 * k, 1300, 150 + 80 * k, width=0.25)
+    pb.line(1300, 600, 1650, 600, width=0.25)  # one long stray line into the riser area
+    pb.view_title(100, 1240, "1", "PLUMBING PLAN", QUARTER)
+    riser_linework(pb, 1500, 300, 1900, 900)
+    pb.view_title(1500, 940, "2", "WATER RISER DIAGRAM", "SCALE: NONE")
+    views = {v.number: v for v in detect_views(pb.build())}
+    a, b = views["1"].bbox, views["2"].bbox
+    assert sv._inter_area(a, b) <= 0.15 * min(sv._area(a), sv._area(b))
+
+
+# ------------------------------------------------------------------ half-size sets
+
+def _half_size_plan(dims_ppf: float | None, note: str = QUARTER) -> PageData:
+    pb = PageBuilder(*HALF_11X17)
+    pb.right_title_block("P1.0A", ["PLUMBING PLAN"], strip_w=150, number_size=20, title_size=9, project=False)
+    plan_linework(pb, 80, 150, 800, 600)
+    pb.view_title(80, 640, "1", "PLUMBING PLAN", note, size=9, scale_size=6)
+    if dims_ppf:
+        x = 80.0
+        for ft in (24, 10, 16, 20):
+            pb.dimension(x, 110, x + ft * dims_ppf, 110, f"{ft}'-0\"")
+            x += ft * dims_ppf + 12
+    return pb.build()
+
+
+def test_half_size_page_without_dimensions_warns():
+    views = detect_views(_half_size_plan(None))
+    s = views[0].scale
+    assert s.pts_per_ft == pytest.approx(18.0)
+    assert s.warning == ("Page is 11x17 — likely a half-size print; verify the scale by calibrating a known "
+                         "dimension")
+    assert s.confidence <= 0.6
+    assert primary_scale(views, None).warning == s.warning
+
+
+def test_half_size_page_dimensions_override_the_note():
+    s = detect_views(_half_size_plan(9.0))[0].scale
+    assert s.pts_per_ft == pytest.approx(9.0)
+    assert s.source == "text" and s.text == '1/4" = 1\'-0"'
+    assert s.warning == ('Scale text 1/4" = 1\'-0" but dimensions measure 1/8" = 1\'-0" (half-size set) '
+                         "— using measured")
+
+
+def test_half_size_page_drawn_true_to_scale_has_no_warning():
+    s = detect_views(_half_size_plan(18.0 * 0.5, note='SCALE: 1/8" = 1\'-0"'))[0].scale
+    assert s.pts_per_ft == pytest.approx(9.0)
+    assert s.warning is None
+    assert s.confidence >= 0.97
+
+
+def test_dimensions_disagreeing_by_another_factor():
+    s = detect_views(_half_size_plan(13.5))[0].scale  # drawn at 3/16"
+    assert s.pts_per_ft == pytest.approx(13.5)
+    assert s.warning == 'Scale text 1/4" = 1\'-0" but dimensions measure 3/16" = 1\'-0" — using measured'
+
+
+def test_full_size_sheet_agreeing_dimensions_raise_confidence():
+    pb = PageBuilder()
+    pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 200, 1500, 1200)
+    pb.view_title(100, 1240, "1", "PLUMBING PLAN", QUARTER)
+    x = 100.0
+    for ft in (24, 10, 16, 20):
+        pb.dimension(x, 150, x + ft * 18, 150, f"{ft}'-0\"")
+        x += ft * 18 + 12
+    s = detect_views(pb.build())[0].scale
+    assert s.pts_per_ft == pytest.approx(18.0) and s.confidence >= 0.97 and s.warning is None
+
+
+# ------------------------------------------------------------------ primary_scale
+
+def _v(i, kind, bbox, scale) -> View:
+    return View(id=i, bbox=bbox, title=None, kind=kind, scale=scale)
+
+
+def test_primary_scale_rules():
+    s18 = ScaleInfo(pts_per_ft=18.0, text='1/4" = 1\'-0"', source="text", confidence=0.95)
+    s36 = ScaleInfo(pts_per_ft=36.0, text='1/2" = 1\'-0"', source="text", confidence=0.95)
+    s9 = ScaleInfo(pts_per_ft=9.0, text='1/8" = 1\'-0"', source="text", confidence=0.95)
+    nts = ScaleInfo(nts=True, text="NTS", source="text", confidence=0.95)
+    # largest plan wins even if a detail is larger
+    views = [_v(0, "plan", (0, 0, 100, 100), s36), _v(1, "plan", (0, 0, 500, 500), s18),
+             _v(2, "detail", (0, 0, 900, 900), s9)]
+    assert primary_scale(views, None).pts_per_ft == 18.0
+    # no plan: most common scale among scaled views
+    views = [_v(0, "detail", (0, 0, 10, 10), s36), _v(1, "detail", (0, 0, 20, 20), s36),
+             _v(2, "other", (0, 0, 900, 900), s9)]
+    assert primary_scale(views, None).pts_per_ft == 36.0
+    # only NTS
+    assert primary_scale([_v(0, "riser", (0, 0, 10, 10), nts)], None).nts
+    # nothing at all
+    assert primary_scale([], None) == ScaleInfo(source="none")
+    # returns a copy
+    out = primary_scale([_v(0, "plan", (0, 0, 10, 10), s18)], None)
+    out.pts_per_ft = 1.0
+    assert s18.pts_per_ft == 18.0
+
+
+def test_primary_scale_page_fallback_with_half_size_warning():
+    pb = PageBuilder(*HALF_11X17)
+    pb.text('SCALE: 1/4" = 1\'-0"', 1100, 700, size=6)
+    s = primary_scale([], pb.build())
+    assert s.pts_per_ft == 18.0 and "11x17" in (s.warning or "")
+
+
+# ------------------------------------------------------------------ robustness
+
+def test_raster_page_has_no_views():
+    page = PageData(index=0, width=1224, height=792, rotation=0, has_vector=False, is_raster=True,
+                    image="", image_dpi=150, thumb="")
+    assert detect_views(page) == []
+    assert primary_scale([], page) == ScaleInfo(source="none")
+
+
+def test_detect_views_survives_junk():
+    rng = random.Random(3)
+    pb = PageBuilder(1224, 792)
+    for i in range(400):
+        txt = rng.choice(['SCALE: 1/4" = 1\'-0"', "PLAN", "1", "NTS", "24'-0\"", "RISER DIAGRAM", "", "½”"])
+        x, y = rng.uniform(-50, 1300), rng.uniform(-50, 850)
+        pb.texts.append(TextSpan(id=i, text=txt, bbox=(x, y, x + rng.uniform(-5, 80), y + rng.uniform(-5, 15)),
+                                 size=rng.choice([0, 6, 12, float("nan"), -1]), angle=rng.choice([0, 90, 45, 1e12])))
+    for i in range(2000):
+        x, y = rng.uniform(-50, 1300), rng.uniform(-50, 850)
+        pb.segments.append(Segment(id=i, x1=x, y1=y, x2=rng.choice([x, x + rng.uniform(-60, 60), float("inf")]),
+                                   y2=rng.choice([y, y + rng.uniform(-60, 60), float("nan")]),
+                                   style="", path_id=0, curve=rng.random() < 0.1))
+    views = detect_views(pb.build())
+    assert isinstance(views, list)
+    for v in views:
+        assert all(math.isfinite(c) for c in v.bbox)
+    primary_scale(views, pb.build())
+
+
+def test_detect_views_swallows_internal_errors(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(sv._ViewDetector, "run", boom)
+    page, _ = _plan_and_two_risers()
+    assert detect_views(page) == []
+
+
+def test_zero_size_page():
+    page = PageData(index=0, width=0, height=0, rotation=0, has_vector=False, is_raster=False,
+                    image="", image_dpi=150, thumb="", texts=[TextSpan(0, "PLAN", (0, 0, 0, 0), 8, 0)])
+    assert detect_views(page) == []
+
+
+def test_large_sheet_is_fast():
+    rng = random.Random(5)
+    page, _ = _plan_and_two_risers()
+    segs = list(page.segments)
+    texts = list(page.texts)
+    for _ in range(100_000):
+        x, y = rng.uniform(110, 1490), rng.uniform(110, 1190)
+        a = rng.choice([0.0, math.pi / 2, math.pi / 4])
+        L = rng.uniform(2, 30)
+        segs.append(Segment(id=len(segs), x1=x, y1=y, x2=x + L * math.cos(a), y2=y + L * math.sin(a),
+                            style="w0.25|#000000||", path_id=0))
+    for _ in range(10_000):
+        x, y = rng.uniform(110, 1490), rng.uniform(110, 1190)
+        t = rng.choice(['2"V', "WC", '3/4"CW', '4"S', "TOILET", "12'-0\""])
+        texts.append(TextSpan(id=len(texts), text=t, bbox=(x, y, x + 4 * len(t), y + 7), size=7.0, angle=0.0))
+    page.segments, page.texts = segs, texts
+    t0 = time.perf_counter()
+    views = detect_views(page)
+    elapsed = time.perf_counter() - t0
+    assert len(views) == 3
+    assert elapsed < 10.0, elapsed
+
+
+@pytest.mark.skipif(not SAMPLE.exists(), reason="client sample not present")
+def test_client_raster_set_has_no_views():
+    pdf_extract = pytest.importorskip("app.pipeline.pdf_extract")
+    pymupdf = pytest.importorskip("pymupdf")
+    doc = pymupdf.open(str(SAMPLE))
+    try:
+        for i, pg in enumerate(doc):
+            page = pdf_extract.extract_page(pg, i)
+            views = detect_views(page)
+            assert views == []
+            assert primary_scale(views, page) == ScaleInfo(source="none")
+    finally:
+        doc.close()

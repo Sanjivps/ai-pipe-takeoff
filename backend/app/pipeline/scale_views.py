@@ -768,7 +768,7 @@ class _ViewDetector:
             boxes = [self.layout.drawing_area]
         else:
             boxes = self._regions(anchors)
-        order = sorted(range(len(anchors)), key=lambda i: (round(boxes[i][1] / max(0.05 * self.H, 1.0)), boxes[i][0]))
+        order = _view_order(boxes, self.H)
         views: list[View] = []
         for vid, i in enumerate(order):
             a = anchors[i]
@@ -1117,6 +1117,36 @@ class _ViewDetector:
                 boxes.append(fallback[ai])
         boxes = _resolve_overlaps(boxes, pts, point_owner)
         return [_clip(_expand(b, cell), da) for b in boxes]
+
+
+def _view_order(boxes: Sequence[BBox], page_h: float) -> list[int]:
+    """Reading order (rows, then left to right), except that a view lying inside
+    another view's box (a riser drawn in the notch of an L-shaped plan) is listed
+    right before its container, so "first view containing the point" is the most
+    specific one."""
+    def reading(i: int) -> tuple[float, float]:
+        return (round(boxes[i][1] / max(0.05 * page_h, 1.0)), boxes[i][0])
+
+    n = len(boxes)
+    container: list[Optional[int]] = [None] * n
+    for i in range(n):
+        ai = _area(boxes[i])
+        best = None
+        for j in range(n):
+            if i != j and _area(boxes[j]) > ai and _inter_area(boxes[i], boxes[j]) >= 0.8 * max(ai, 1e-9):
+                if best is None or _area(boxes[j]) < _area(boxes[best]):
+                    best = j
+        container[i] = best
+    out: list[int] = []
+
+    def emit(i: int) -> None:
+        for k in sorted((k for k in range(n) if container[k] == i), key=reading):
+            emit(k)
+        out.append(i)
+
+    for i in sorted((i for i in range(n) if container[i] is None), key=reading):
+        emit(i)
+    return out if len(out) == n else sorted(range(n), key=reading)
 
 
 def _seen(lab: np.ndarray, ann: BBox, cell: float, max_gap: float, up: bool) -> dict[int, float]:
