@@ -25,13 +25,17 @@ How views are found
    font. The title block (and the sheet title / number found by ``sheet_meta``) is
    never searched.
 2. **Regions.** With a single anchor the view is the whole drawing area. Otherwise the
-   drawing area's linework (minus sheet rules and the anchors' own annotation) is
-   rasterized onto a coarse occupancy grid, dilated and split into connected blobs.
+   drawing area's linework (minus sheet rules, a corner title block and the anchors'
+   own annotation incl. north arrows) is rasterized onto a coarse occupancy grid.
+   Raw connected components that are text blocks - schedule tables, notes and
+   contractor boxes - are dropped first; the rest is dilated and split into blobs.
    Each title claims the blobs it "sees" directly above it (first significant blob in
    each grid column over the title, nearest wins); remaining blobs join the view
    whose blobs they touch (within a small gap). Views that still overlap heavily are
    cut back along the side facing the smaller view when that keeps >= 85 % of their
-   linework.
+   linework; a view that remains nested in another (a riser in the notch of an
+   L-shaped plan) is listed before its container, so "first view containing the
+   point" picks the most specific one.
 3. **Scales.** Each view takes its own scale note; views without one inherit the
    title-block scale (risers without a note are treated as NTS). Scaled views are
    cross-checked against dimension strings measured inside them: agreement raises
