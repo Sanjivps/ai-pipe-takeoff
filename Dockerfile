@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1
+# Estimator — AI pipe takeoff. One image: FastAPI backend + the built web app on :8000.
+#
+#   docker build -t estimator .
+#   docker run -p 8000:8000 -v estimator-data:/data --env-file backend/.env estimator
+#
+# Data (SQLite DB, uploaded PDFs, renders, LLM cache) lives in /data — mount a volume.
+
+# ---------------------------------------------------------------- 1. web app build
+FROM node:22-slim AS frontend
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# ---------------------------------------------------------------- 2. runtime
+FROM python:3.12-slim AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore \
+    DATA_DIR=/data
+WORKDIR /app/backend
+COPY backend/requirements.txt ./
+RUN pip install -r requirements.txt
+COPY backend/app ./app
+COPY --from=frontend /app/frontend/dist /app/frontend/dist
+RUN useradd --create-home --uid 10001 estimator \
+    && mkdir -p /data && chown estimator:estimator /data
+USER estimator
+VOLUME ["/data"]
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

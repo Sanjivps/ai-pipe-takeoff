@@ -1,0 +1,19 @@
+# docker compose up --build   ->  http://localhost:8000
+# Put ANTHROPIC_API_KEY (optional, enables the vision-LLM assists) in backend/.env.
+services:
+  estimator:
+    build: .
+    image: estimator:latest
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      DATA_DIR: /data  # always the volume, whatever backend/.env says
+    volumes:
+      - estimator-data:/data
+    restart: unless-stopped
+
+volumes:
+  estimator-data:
