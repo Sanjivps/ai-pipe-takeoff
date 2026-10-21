@@ -234,6 +234,19 @@ def test_detect_fixtures_leader_points_to_symbol(sheet):
     assert len(hits) == 1 and hits[0].tag == "WC" and hits[0].source == "tag"
 
 
+def test_leader_stopping_short_of_the_symbol():
+    from tests.fixtures_helpers import toilet
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=300)
+    t = toilet(page, 200, 100)  # tank 200..227 x 100..110, bowl ellipse below
+    tag_oval(page, 120, 150, "WC")
+    page.draw_line((129.8, 150), (198.0, 128.0), width=0.35)  # stops short of the bowl's bbox
+    pd = page_data_from_pdf(page)
+    out = detect_fixtures(pd, find_fixture_tags(pd), None, [])
+    assert len(out) == 1 and _near(out[0].bbox, (t.x0, t.y0, t.x1, t.y1), 1.0), out
+
+
 def test_detect_fixtures_multipliers(sheet):
     pd = sheet["page"]
     fixtures = detect_fixtures(pd, find_fixture_tags(pd), None, sheet["views"])

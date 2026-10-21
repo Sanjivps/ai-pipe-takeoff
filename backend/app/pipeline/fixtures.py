@@ -547,7 +547,9 @@ def _find_enclosure(idx: _PageIndex, span: TextSpan, frame: _TextFrame | None = 
     try:
         noded = shapely.union_all(lines)
         faces_gc = shapely.polygonize(shapely.get_parts(noded))
-        faces = [g for g in shapely.get_parts(faces_gc) if g.area > 1e-3]
+        # Holes (closed glyph loops of stroked SHX text, inner rings) must not break
+        # containment: work with the faces' outer boundaries.
+        faces = [shapely.Polygon(g.exterior) for g in shapely.get_parts(faces_gc) if g.area > 1e-3]
     except shapely.errors.GEOSException:  # pragma: no cover - defensive
         return None
     if not faces:
@@ -971,7 +973,16 @@ def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox
             return False
         return True
 
-    near = [int(p) for p in idx.path_query((tx - 1.5, ty - 1.5, tx + 1.5, ty + 1.5)) if usable(int(p))]
+    # Leaders end on, in, or just short of the symbol (drafters often stop at its
+    # bounding box): probe along the leader direction for the first usable path.
+    ux, uy = prev_dir / max(float(np.hypot(*prev_dir)), 1e-9)
+    near: list[int] = []
+    for t in np.arange(0.0, 3.01 * h, 0.5 * h):
+        px, py = tx + ux * t, ty + uy * t
+        near = [int(p) for p in idx.path_query((px - 1.5, py - 1.5, px + 1.5, py + 1.5)) if usable(int(p))]
+        if near:
+            tx, ty = px, py
+            break
     if not near:
         return None
     seed = min(near, key=lambda pi: float(idx.path_wh[pi][0] * idx.path_wh[pi][1]) + 1e-3 * max(idx.path_wh[pi]))
