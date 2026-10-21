@@ -45,3 +45,26 @@ function subscribe(listener: () => void): () => void {
 export function useSignInRequired(): boolean {
   return useSyncExternalStore(subscribe, isSignInRequired, isSignInRequired);
 }
+
+// ------------------------------------------------------------------ user accounts
+
+/**
+ * True while the install signs in with user accounts (`features/auth/AuthGate`). A 401 then
+ * means "session ended": the gate shows its sign-in page instead of the APP_PASSWORD
+ * "reload the page" screen, and brings the user back to the same page after signing in.
+ */
+let accountSignIn = false;
+
+export function setAccountSignIn(value: boolean): void {
+  if (accountSignIn === value) return;
+  accountSignIn = value;
+  emit();
+}
+
+export function isAccountSignIn(): boolean {
+  return accountSignIn;
+}
+
+export function useAccountSignIn(): boolean {
+  return useSyncExternalStore(subscribe, isAccountSignIn, isAccountSignIn);
+}

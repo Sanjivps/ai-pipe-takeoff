@@ -1,7 +1,7 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 
-import { useSignInRequired } from '@/api/auth';
+import { useAccountSignIn, useSignInRequired } from '@/api/auth';
 import { createQueryClient } from '@/api/queryClient';
 import { BreadcrumbsProvider } from '@/components/layout/BreadcrumbsProvider';
 import { SignInRequired } from '@/components/layout/SignInRequired';
@@ -29,11 +29,15 @@ export function AppProviders({ children, queryClient }: AppProvidersProps) {
       createQueryClient({ onMutationError: (title, detail) => toast.error(title, detail) }),
   );
   const signInRequired = useSignInRequired();
+  // With user accounts the sign-in page (features/auth/AuthGate, inside `children`) handles a 401.
+  const accountSignIn = useAccountSignIn();
   return (
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <BreadcrumbsProvider>
-          <ToastProvider>{signInRequired ? <SignInRequired /> : children}</ToastProvider>
+          <ToastProvider>
+            {signInRequired && !accountSignIn ? <SignInRequired /> : children}
+          </ToastProvider>
         </BreadcrumbsProvider>
       </TooltipProvider>
     </QueryClientProvider>
