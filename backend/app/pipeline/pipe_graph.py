@@ -233,13 +233,19 @@ class Pieces:
         return np.hstack([a, b])
 
 
-def merge_collinear(lines: Lines, tol: Tolerances) -> Pieces:
+def merge_collinear(lines: Lines, tol: Tolerances, seg_path: Optional[np.ndarray] = None,
+                    seg_id: Optional[np.ndarray] = None) -> Pieces:
     """Unite overlapping / touching intervals per line.
 
     Where one drawn segment ends and the next one starts (touching or overlapping by up
     to two snap tolerances) a *joint* is recorded: it is where a drafter ended a
     polyline, i.e. a run boundary candidate, and - when another pipe passes through it -
-    a junction (two branches meeting a main from opposite sides)."""
+    a junction (two branches meeting a main from opposite sides).
+
+    With ``seg_path`` / ``seg_id`` (PDF path and segment id of every input segment), a
+    collinear vertex *inside* one continuous path (consecutive segments of the same
+    path, e.g. a many-vertex LWPOLYLINE) is not a joint: the drafter did not end the
+    polyline there, and a pipe crossing near such a vertex must stay a plain crossing."""
     n = len(lines.seg_line)
     if n == 0:
         z = np.zeros(0)
@@ -266,6 +272,10 @@ def merge_collinear(lines: Lines, tol: Tolerances) -> Pieces:
     p_t1 = runmax[last]
     # end-to-start contacts (touching, or overlapping by a sloppy couple of points)
     joint_mask = (~start) & (a - prev <= tol.join) & (a - prev >= -2.0 * tol.snap)
+    if seg_path is not None and seg_id is not None and n > 1:
+        sp, si = seg_path[order], seg_id[order]
+        same_path = np.r_[False, (sp[1:] == sp[:-1]) & (sp[1:] >= 0) & (np.abs(si[1:] - si[:-1]) == 1)]
+        joint_mask &= ~same_path
     joints: list[list[float]] = [[] for _ in range(m)]
     for i in np.nonzero(joint_mask)[0]:
         t = 0.5 * (a[i] + prev[i])

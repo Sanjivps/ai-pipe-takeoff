@@ -30,7 +30,7 @@ def main(argv: list[str]) -> int:
         argv = argv[:i] + argv[i + 2:]
     names = argv or list(NAMES)
     tmp = tempfile.mkdtemp(prefix="holdout-eval-")
-    os.environ.update({"DATA_DIR": tmp, "DATABASE_URL": f"sqlite:///{tmp}/app.db", "LLM_DISABLED": "1",
+    os.environ.update({"DATA_DIR": tmp, "DATABASE_URL": f"sqlite:///{tmp}/app.db", "LLM_DISABLED": "1", "ALLOWED_HOSTS": "testserver,localhost",
                        "ANTHROPIC_API_KEY": "", "FRONTEND_DIST": str(Path(tmp) / "no-dist")})
     from fastapi.testclient import TestClient
 

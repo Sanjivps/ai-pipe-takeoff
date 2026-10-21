@@ -29,6 +29,7 @@ from app.pipeline.types import (
     Segment,
     Style,
     TextSpan,
+    VPath,
     to_json,
 )
 from tests.pipe_helpers import (
@@ -886,3 +887,66 @@ def test_label_on_an_unclassified_pen_names_the_pen_in_the_warning():
     # once the estimator marks the pen, the hint is gone
     res2 = _run(pb, [label(pb, '1/2" HWR', (250, 294.4))], settings=PipelineSettings(style_overrides={hwr: "HWR"}))
     assert {p.system for p in res2.pipes} == {"HWR"} and not any("Layers panel" in w for w in res2.warnings)
+
+
+@pytest.mark.parametrize("poche", ["stroked", "fill-only"])
+def test_pipe_trimmed_at_a_wall_is_bridged_and_keeps_its_size(poche):
+    """CAD convention: a pipe passing under a wall is trimmed at the wall faces. The short
+    gap crossed only by the wall's two faces is bridged (one run, one size)."""
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), CW)
+    pb.add_line((300, 300), (300, 396.25), CW)  # branch trimmed at a 4.5 pt wall (y 398.5..403)
+    pb.add_line((300, 403.75 + 1.5), (300, 520), CW)
+    corners = [(100, 398.5), (600, 398.5), (600, 403), (100, 403)]
+    if poche == "stroked":
+        pb.add_polyline(corners, style_key(0.3, "#808080"), closed=True)
+    else:  # filled poche without an outline: its fill outline crosses the gap
+        pid = len(pb.paths)
+        ids = []
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            ids.append(len(pb.segments))
+            pb.segments.append(Segment(len(pb.segments), a[0], a[1], b[0], b[1], "fill|#999999|", pid, False))
+        pb.paths.append(VPath(pid, (100, 398.5, 600, 403), "", "#999999", True, ids, 0, pid))
+    labels = [label(pb, '2"CW', (450, 294.4)), label(pb, '1"CW', (305.6, 350), angle=90)]
+    res = _run(pb, labels)
+    branch = _pipe_near(res, (300, 480))
+    assert (branch.system, branch.size_in) == ("CW", 1.0)
+    assert _length(branch.points) == pytest.approx(220, abs=0.5)
+    assert not any("without size" in w for w in res.warnings)
+
+
+def test_unexplained_short_gap_or_single_line_is_not_a_wall():
+    """No wall faces, or just one line (a grid / door line), across the gap: two pipes."""
+    for extra in ([], [((100, 401), (600, 401))]):
+        pb = PageBuilder()
+        pb.add_line((300, 300), (300, 396.25), CW)
+        pb.add_line((300, 405.25), (300, 520), CW)
+        for a, b in extra:
+            pb.add_line(a, b, style_key(0.3, "#808080"))
+        res = _run(pb, [label(pb, '1"CW', (305.6, 350), angle=90)])
+        assert len(res.pipes) == 2, extra
+
+
+def test_pipe_crossing_near_a_vertex_of_another_polyline_stays_a_crossing():
+    """A dashed vent drawn as one many-vertex polyline crosses a waste branch; one of its
+    collinear vertices happens to fall within snap distance of the branch. Same path:
+    not a drafter's joint, so no 'cross' fitting (it depended on the vertex phase)."""
+    for x0 in (400.0, 411.7):
+        pb = PageBuilder()
+        pts = [(x0 + k * (1930 - x0) / 42, 780.0) for k in range(43)]
+        pb.add_polyline(pts, VENT)
+        pb.add_line((580, 510), (580, 825), SAN)
+        pb.add_line((300, 825), (1000, 825), SAN)
+        labels = [label(pb, '3"V', (700, 774.4)), label(pb, '4"S', (585.6, 600), angle=90),
+                  label(pb, '6"S', (800, 819.4))]
+        res = _run(pb, labels, views=[plan_view((0, 0, 2400, 1200))])
+        assert "cross" not in _types(res), (x0, _types(res))
+        assert _types(res) == Counter({"tee": 1})
+    # two vent BRANCHES (separate polylines) meeting the waste branch from both sides are a cross
+    pb = PageBuilder()
+    pb.add_polyline([(400, 780), (500, 780), (580, 780)], VENT)
+    pb.add_polyline([(580, 780), (700, 780), (800, 780)], VENT)
+    pb.add_line((580, 510), (580, 825), SAN)
+    res = _run(pb, [label(pb, '3"V', (700, 774.4)), label(pb, '4"S', (585.6, 600), angle=90)],
+               views=[plan_view((0, 0, 2400, 1200))])
+    assert _types(res) == Counter({"cross": 1})

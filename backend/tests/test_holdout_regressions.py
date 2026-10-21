@@ -78,8 +78,23 @@ def test_h1_multileader_landings_dash_dot_legend_pens_and_legend_samples(holdout
     assert not [p for p in det["pipes"] if abs(p["points"][0][0] - 1960) < 2 or abs(p["points"][-1][0] - 2020) < 2]
     for system in ("SAN", "VENT", "HW"):
         assert by_sys.get(system, 0) == pytest.approx(truth_sys(truth, system), abs=1.0), (system, by_sys)
-    assert sheet["sys_acc"] >= 0.95 and sheet["size_acc"] >= 0.9, sheet
+    # the 1-1/2" x 1-1/4" reducer sits where the drafter ended the polyline (not at a vertex)
+    assert sheet["det_lf_by_key"].get("CW|1.25|N", 0) == pytest.approx(28.0, abs=1.0)
+    assert sheet["sys_acc"] >= 0.98 and sheet["size_acc"] >= 0.98, sheet
     assert not any("could not be matched" in w for w in run.sheets[0]["warnings"])
+
+
+def test_h3_pipes_trimmed_at_walls_and_unbroken_vent_crossings(holdout):
+    """CW branches trimmed where they pass under poche walls stay one sized run each; the
+    dashed vent crossing the waste branches (no break) makes no 'cross' fitting."""
+    run, truth = holdout("holdout_h3_dense")
+    sheet = score_document(run, truth).sheets[0]
+    det = _detail(run)
+    assert all(p["size_in"] is not None for p in det["pipes"]), [p for p in det["pipes"] if p["size_in"] is None]
+    assert sheet["det_lf_by_key"].get("CW|1|N", 0) == pytest.approx(124.0, abs=1.0)
+    assert "cross" not in [f["type"] for f in det["fittings"]]
+    assert sheet["det_fittings"] == sheet["truth_fittings"]
+    assert sheet["size_acc"] >= 0.99
 
 
 @pytest.mark.parametrize("name", ["holdout_h1_cad", "holdout_h2_metric", "holdout_h3_dense"])

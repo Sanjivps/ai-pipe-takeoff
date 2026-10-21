@@ -588,7 +588,11 @@ class _Detector:
         per_line = np.bincount(lines.seg_line, minlength=k) if k else np.zeros(0, np.int64)
         self.arc_of_line = {int(lines.seg_line[n_straight + j]): arc for j, arc in enumerate(self.chord_arcs)
                             if per_line[lines.seg_line[n_straight + j]] == 1}
-        pieces0 = bridge_dash_runs(lines, merge_collinear(lines, tol), tol)
+        # PDF path / segment id per clustered segment (arc chords: unique, never "same path")
+        n_chords = len(chords)
+        seg_path = np.r_[t.path[straight], -1 - np.arange(n_chords)].astype(np.int64)
+        seg_id = np.r_[t.seg_id[straight], -1 - np.arange(n_chords)].astype(np.int64)
+        pieces0 = bridge_dash_runs(lines, merge_collinear(lines, tol, seg_path, seg_id), tol)
         judge = _GapJudge(self, lines, pieces0)
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
         pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
@@ -1656,12 +1660,55 @@ class _GapJudge:
             return "label"
         if crossing:
             return "crossing" if g <= tol.cross_gap else None
-        # 4. exploded dashes / sloppy joints; an inline device (valve symbol, text) in the gap
+        # 4. a pipe trimmed where it passes under a wall: a short gap crossed only by a pair
+        # of parallel non-pipe lines (the wall's faces, or a filled poche's outline)
+        if g <= min(tol.bridge, 1.5 * tol.text) and self._wall_in_gap(a, b, u):
+            return "wall"
+        # 5. exploded dashes / sloppy joints; an inline device (valve symbol, text) in the gap
         if g <= tol.dash_gap:
             return "dash"
         if g <= tol.bridge and self._evidence(a, u, g, mid):
             return "symbol"
         return None
+
+    def _wall_in_gap(self, a: np.ndarray, b: np.ndarray, u: np.ndarray) -> bool:
+        """At least two parallel non-pipe straight strokes (stroked or fill outlines) cross
+        the gap ``a``-``b`` at a wall-like angle, at distinct positions."""
+        if not hasattr(self, "_wall_tree"):
+            det = self.det
+            t = det.table
+            rows = [t.xy[~det.pipe_seg & ~t.curve]]
+            fills = [(sg.x1, sg.y1, sg.x2, sg.y2) for sg in det.page.segments
+                     if sg.style.startswith("fill|") and not sg.curve]
+            if fills:
+                rows.append(np.asarray(fills, dtype=float).reshape(-1, 4))
+            self._wall_xy = np.vstack(rows) if rows else np.zeros((0, 4))
+            self._wall_tree = (shapely.STRtree(shapely.linestrings(self._wall_xy.reshape(-1, 2, 2)))
+                               if len(self._wall_xy) else None)
+        if self._wall_tree is None:
+            return False
+        gap = shapely.LineString([a, b])
+        hits: list[tuple[np.ndarray, float]] = []  # (direction, position along the gap)
+        for j in self._wall_tree.query(gap, predicate="intersects"):
+            x1, y1, x2, y2 = self._wall_xy[j]
+            d = np.array([x2 - x1, y2 - y1])
+            L = float(np.hypot(*d))
+            if L < 1e-6:
+                continue
+            d /= L
+            if abs(d[0] * u[1] - d[1] * u[0]) < math.sin(math.radians(30)):
+                continue  # runs along the pipe: not a wall face across it
+            # where the stroke crosses the gap's line
+            denom = u[0] * d[1] - u[1] * d[0]
+            w = np.array([x1, y1]) - a
+            s_ = (w[0] * d[1] - w[1] * d[0]) / denom
+            hits.append((d, float(s_)))
+        for i in range(len(hits)):
+            for j in range(i + 1, len(hits)):
+                (d1, s1), (d2, s2) = hits[i], hits[j]
+                if abs(d1[0] * d2[1] - d1[1] * d2[0]) <= 0.1 and abs(s1 - s2) >= 0.5:
+                    return True
+        return False
 
     def _label_in_gap(self, a: np.ndarray, u: np.ndarray, g: float) -> bool:
         det = self.det
