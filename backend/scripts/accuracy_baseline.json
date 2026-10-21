@@ -87,6 +87,17 @@
     "system": "100.0%",
     "truth_lf": "1655.5"
   },
+  "set_extended": {
+    "fittings": "78/78",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "3/3",
+    "size": "90.6%",
+    "system": "100.0%",
+    "truth_lf": "530.4"
+  },
   "set_raster": {
     "fittings": "–",
     "fixtures": "manual",

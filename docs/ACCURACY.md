@@ -29,10 +29,10 @@ Full-stack results of the automatic takeoff on the synthetic test sets, generate
 |   P1.0B | 758.3 | +96.9% | 99.3% | 98.0% | 78.4% | 97.8% | 1/1 | 45/20 | 100.0% / 85.7% | – |
 |   P1.1 | 169.1 | +40.0% | 90.3% | 86.5% | 60.7% | 50.7% | 1/1 | 121/38 | 92.3% / 85.7% | – |
 |   M1.0 | 126.9 | +321.8% | 99.8% | 99.8% | 89.8% | 322.1% | 1/1 | 98/9 | 100.0% / 100.0% | – |
-| set_extended | 530.4 | +56.3% | 100.0% | 100.0% | 90.6% | 56.1% | 3/3 | 100/78 | 59.5% / 100.0% | 1.8s |
-|   P1.0 | 242.3 | +39.0% | 100.0% | 100.0% | 100.0% | 38.8% | 1/1 | 31/19 | 40.0% / 100.0% | – |
+| set_extended | 530.4 | +0.0% | 100.0% | 100.0% | 90.6% | 0.0% | 3/3 | 78/78 | 100.0% / 100.0% | 2.6s |
+|   P1.0 | 242.3 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 19/19 | 100.0% / 100.0% | – |
 |   P1.1 | 239.1 | +0.0% | 100.0% | 100.0% | 79.2% | 0.0% | 1/1 | 55/55 | 100.0% / 100.0% | – |
-|   P1.2 | 49.0 | +416.6% | 100.0% | 100.0% | 100.0% | 415.7% | 1/1 | 14/4 | 0.0% / 100.0% | – |
+|   P1.2 | 49.0 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 4/4 | 100.0% / 100.0% | – |
 
 LF err = measured length vs. truth with the detected scale · Recall / System / Size = share
 of truth pipe length found / on the right system / of the right size · FP = detected length
@@ -50,8 +50,8 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
 * **plan_shx** — all text except pipe labels is stroked SHX linework (no text layer). Sheet info: 0/1 numbers, 0/1 titles, 0/1 types; takeoff new pipe 0.0 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 0 fixtures”
 * **plan_outlined** — half-size print with every glyph drawn as a filled outline, no text layer (read with OCR). Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 19 fixtures”
 * **set_raster** — the 7-sheet set as ~170 dpi scanned images (raster only), traced from the image. Sheet info: 7/7 numbers, 6/7 titles, 7/7 types; takeoff new pipe 3127.3 LF vs truth 1445.0 LF; job: “Done — 4 of 7 sheets analyzed: 494 pipe runs, 479 fittings, 41 fixtures (4 scanned sheets were traced from the image — check sizes and runs)”
-* **set_extended** — two-level 7-sheet set: risers, valves / in-line components, materials, keyed notes, enlarged-plan callouts (reference-only piping on the level plans). Sheet info: 7/7 numbers, 7/7 titles, 7/7 types; takeoff new pipe 664.1 LF vs truth 529.1 LF; job: “Done — 3 of 7 sheets analyzed: 80 pipe runs, 133 fittings, 37 fixtures”
-* **set_extended** risers, valves, couplings — valves / in-line components 17/17 found (17 right type, 17 right system, 17 right size, 0 false); riser marks 16/16; vertical pipe 112.0 LF vs truth 112.0 LF (exact by system and size); couplings 123 vs truth 96 (13/20 material / system / size rows equal)
+* **set_extended** — two-level 7-sheet set: risers, valves / in-line components, materials, keyed notes, enlarged-plan callouts (reference-only piping on the level plans). Sheet info: 7/7 numbers, 7/7 titles, 7/7 types; takeoff new pipe 529.1 LF vs truth 529.1 LF; job: “Done — 3 of 7 sheets analyzed: 70 pipe runs, 129 fittings, 37 fixtures”. Pipe drawn across a callout boundary is split on it (the part outside counts); items inside the callouts are reference-only and are not scored as detections.
+* **set_extended** risers, valves, couplings — valves / in-line components 17/17 found (17 right type, 17 right system, 17 right size, 0 false); riser marks 16/16; vertical pipe 112.0 LF vs truth 112.0 LF (exact by system and size); couplings 95 vs truth 96 (14/20 material / system / size rows equal)
 
 * **plan_shx**: the title block, scale notes, dimensions and fixture tags are stroked
   linework with no text layer, so geometry alone cannot read them: pipes are still traced and
@@ -83,6 +83,10 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
 * **Fittings.** Detected vs. truth counts inside counted views (per type in the tests).
 * **Fixtures.** One-to-one matching (same type, detection centred on the truth symbol or its
   tag) inside counted plan views; tags repeated on riser diagrams are not counted.
+* **Reference-only views.** Detected pipe, fittings and fixtures in a view the API marks
+  reference-only (an enlarged-plan callout on a level plan while the enlarged sheet is in the
+  takeoff, a repeated plan) are left out of every column, exactly as the takeoff leaves them
+  out; pipe drawn across a callout boundary is split on it, so the part outside counts.
 * **Takeoff.** The project takeoff endpoint (new work; existing `(E)` reported separately)
   is compared with the truth totals by system.
 
