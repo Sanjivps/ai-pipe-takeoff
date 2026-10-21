@@ -109,9 +109,25 @@ def test_fresh_database_is_migrated_to_exactly_the_models():
     before, after = db.upgrade_db()
     assert (before, after) == (None, db.head_revision())
     _assert_schema_matches_models()
-    # The models' own schema too: the same DDL as the pre-Alembic create_all.
+    # Every model table and nothing else (besides Alembic's own).
     tables = set(inspect(db.get_engine()).get_table_names())
     assert set(db.model_metadata().tables) | {"alembic_version"} == tables
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
+def test_baseline_is_the_last_create_all_schema(dialect):
+    """Statement for statement (defaults included, which the check above ignores), the
+    baseline creates what create_all created at the last commit before migrations."""
+    from sqlalchemy import create_mock_engine
+
+    statements: list[str] = []
+    url = {"sqlite": "sqlite://", "postgresql": "postgresql+psycopg://"}[dialect]
+    engine = create_mock_engine(url, lambda sql, *a, **k: statements.append(str(sql.compile(dialect=engine.dialect)).strip()))
+    db._baseline_metadata().create_all(engine, checkfirst=False)
+    sql = (LEGACY / f"0b08b31_{dialect}.sql").read_text()
+    body = "\n".join(line for line in sql.splitlines() if not line.startswith("--"))
+    expected = {s.strip().rstrip(";").strip() for s in body.split("\n\n") if s.strip()}
+    assert set(statements) == expected
 
 
 def test_schema_check_notices_a_difference():
