@@ -16,13 +16,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Optional
+import threading
+import time
+from collections import OrderedDict
+from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Project, new_id, utcnow
-from app.models_audit import TakeoffApproval
+from app.models import Job, Project, Sheet, new_id, utcnow
+from app.models_audit import AuditEvent, TakeoffApproval
 from app.schemas import Takeoff
 from app.schemas_audit import ApprovalInfo, ApproveResult
 from app.services import audit, project_settings, validation
@@ -85,17 +88,106 @@ def _info(row: TakeoffApproval, current_hash: str) -> ApprovalInfo:
     )
 
 
+# ------------------------------------------------------------- current-hash cache
+#
+# Telling "approved" from "changed since approval" needs the hash of the project's current
+# takeoff, i.e. a full takeoff build per approved project: the project list paid that for
+# every approved project on every load. The hash is cached per project, keyed on what any
+# quantity change also changes: the newest history event (every edit, scale, sheet
+# include/exclude, settings change, upload and re-analysis records one), the newest sheet
+# update, the newest finished job, the project row and its settings. Entries also expire
+# after ``_HASH_TTL_S`` as a backstop for a change that records none of these.
+
+_HASH_TTL_S = 300.0
+_HASH_CACHE_MAX = 1024
+_hash_cache: "OrderedDict[str, tuple[tuple, float, str]]" = OrderedDict()
+_hash_lock = threading.Lock()
+
+
+def _version_keys(session: Session, projects: list[Project]) -> dict[str, tuple]:
+    """A cheap fingerprint of each project's data version (three grouped queries in all)."""
+    ids = [p.id for p in projects]
+    if not ids:
+        return {}
+    audit_max = dict(session.execute(
+        select(AuditEvent.project_id, func.max(AuditEvent.id))
+        .where(AuditEvent.project_id.in_(ids)).group_by(AuditEvent.project_id)
+    ).all())
+    sheet_max = {
+        pid: (latest, n) for pid, latest, n in session.execute(
+            select(Sheet.project_id, func.max(Sheet.updated_at), func.count(Sheet.id))
+            .where(Sheet.project_id.in_(ids)).group_by(Sheet.project_id)
+        ).all()
+    }
+    job_max = dict(session.execute(
+        select(Job.project_id, func.max(Job.finished_at))
+        .where(Job.project_id.in_(ids)).group_by(Job.project_id)
+    ).all())
+    url = str(session.get_bind().url)
+    out: dict[str, tuple] = {}
+    for p in projects:
+        settings = json.dumps(p.settings or {}, sort_keys=True, default=str)
+        out[p.id] = (url, audit_max.get(p.id), str(sheet_max.get(p.id)), str(job_max.get(p.id)),
+                     str(p.updated_at), settings)
+    return out
+
+
+def _cached_hash(project_id: str, key: tuple) -> Optional[str]:
+    with _hash_lock:
+        hit = _hash_cache.get(project_id)
+        if hit is None:
+            return None
+        hit_key, stored_at, digest = hit
+        if hit_key != key or time.monotonic() - stored_at > _HASH_TTL_S:
+            _hash_cache.pop(project_id, None)
+            return None
+        _hash_cache.move_to_end(project_id)
+        return digest
+
+
+def _store_hash(project_id: str, key: tuple, digest: str) -> None:
+    with _hash_lock:
+        _hash_cache[project_id] = (key, time.monotonic(), digest)
+        _hash_cache.move_to_end(project_id)
+        while len(_hash_cache) > _HASH_CACHE_MAX:
+            _hash_cache.popitem(last=False)
+
+
+def clear_cache() -> None:
+    """Forget every cached takeoff hash (tests; never needed for correctness)."""
+    with _hash_lock:
+        _hash_cache.clear()
+
+
+def cache_stats() -> dict[str, Any]:
+    with _hash_lock:
+        return {"entries": len(_hash_cache), "ttl_s": _HASH_TTL_S}
+
+
+def _current_hash(session: Session, project: Project, key: Optional[tuple]) -> str:
+    if key is not None and (digest := _cached_hash(project.id, key)) is not None:
+        return digest
+    digest = takeoff_hash(default_takeoff(session, project)[0])
+    if key is not None:
+        _store_hash(project.id, key, digest)
+    return digest
+
+
 def info(session: Session, project: Project, *, current_hash: Optional[str] = None) -> Optional[ApprovalInfo]:
     """The project's approval status, or ``None`` when the takeoff is not approved.
 
     ``current_hash`` (the hash of the default takeoff) saves rebuilding it when the caller
-    already has it.
+    already has it; it also refreshes the cache. Otherwise the cached hash is used while
+    the project's data version is unchanged.
     """
     row = current(session, project.id)
     if row is None:
         return None
+    key = _version_keys(session, [project]).get(project.id)
     if current_hash is None:
-        current_hash = takeoff_hash(default_takeoff(session, project)[0])
+        current_hash = _current_hash(session, project, key)
+    elif key is not None:
+        _store_hash(project.id, key, current_hash)
     return _info(row, current_hash)
 
 
@@ -197,10 +289,21 @@ def withdraw(session: Session, project: Project) -> bool:
 
 
 def infos(session: Session, projects: list[Project]) -> dict[str, ApprovalInfo]:
-    """Approval status of several projects (the takeoff is rebuilt only for approved ones)."""
-    out: dict[str, ApprovalInfo] = {}
-    for project in projects:
-        status = info(session, project)
-        if status is not None:
-            out[project.id] = status
-    return out
+    """Approval status of several projects.
+
+    The takeoff is rebuilt only for approved projects whose data changed since the last
+    look (see the hash cache above); unchanged ones cost a few grouped queries in all.
+    """
+    if not projects:
+        return {}
+    ids = [p.id for p in projects]
+    rows: dict[str, TakeoffApproval] = {}
+    for row in session.scalars(
+        select(TakeoffApproval)
+        .where(TakeoffApproval.project_id.in_(ids), TakeoffApproval.withdrawn_at.is_(None))
+        .order_by(TakeoffApproval.approved_at.desc(), TakeoffApproval.id.desc())
+    ):
+        rows.setdefault(row.project_id, row)  # newest first: keep the first per project
+    approved = [p for p in projects if p.id in rows]
+    keys = _version_keys(session, approved)
+    return {p.id: _info(rows[p.id], _current_hash(session, p, keys.get(p.id))) for p in approved}
