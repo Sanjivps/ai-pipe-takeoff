@@ -3,10 +3,23 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api import auth, benchmarks, documents, exports, history, items, meta, projects, sheets, takeoff, users
+from app.api import (
+    auth,
+    benchmarks,
+    documents,
+    exports,
+    find_similar,
+    history,
+    items,
+    meta,
+    projects,
+    sheets,
+    takeoff,
+    users,
+)
 
 api_router = APIRouter()
-for _module in (meta, auth, users, projects, documents, sheets, items, takeoff, exports, history, benchmarks):
+for _module in (meta, auth, users, projects, documents, sheets, items, find_similar, takeoff, exports, history, benchmarks):
     api_router.include_router(_module.router)
 
 __all__ = ["api_router"]

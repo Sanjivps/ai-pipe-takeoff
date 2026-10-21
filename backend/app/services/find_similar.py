@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import logging
 import math
+import os
+import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -18,13 +22,14 @@ from scipy.optimize import linear_sum_assignment
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import storage
-from app.models import Fixture, Sheet
+from app import db, jobs, storage
+from app.jobs import ProgressFn
+from app.models import Fixture, Job, Sheet
 from app.pipeline import fixtures, pdf_extract
-from app.pipeline.types import PageData
+from app.pipeline.types import BBox, PageData
 from app.schemas import FindSimilarRequest, FindSimilarResult, FixtureCreate
 from app.services import audit, validation
-from app.services.errors import InvalidInput
+from app.services.errors import Conflict, InvalidInput
 from app.services.geometry import bbox_iou, normalize_bbox
 from app.services.items import create_fixture
 from app.services.serializers import fixture_out
@@ -41,6 +46,9 @@ _TAG_BOX_AREA = 6.0
 #: Sheets never searched in project scope.
 _SKIP_SHEET_TYPES = frozenset({"cover", "specs", "schedule", "legend"})
 MAX_MATCHES_PER_SHEET = 2000
+#: Threads searching other sheets in project scope (matching is NumPy/OpenCV work that
+#: releases the GIL). ``FIND_SIMILAR_WORKERS`` overrides it.
+PROJECT_SEARCH_WORKERS = max(1, min(8, int(os.environ.get("FIND_SIMILAR_WORKERS") or 3)))
 
 
 def _sheet_paths(sheet: Sheet) -> tuple[Path, Path]:
@@ -125,7 +133,35 @@ def _create_matches(
     return created, seen + len(absorbed)
 
 
-def find_similar(session: Session, sheet: Sheet, body: FindSimilarRequest) -> FindSimilarResult:
+@dataclass(frozen=True)
+class _Target:
+    """What a worker thread needs to search one sheet (plain data, no ORM objects)."""
+
+    sheet_id: str
+    project_id: str
+    document_id: str
+    page_index: int
+    image_path: str
+    label: str
+
+
+def _target(sheet: Sheet) -> _Target:
+    return _Target(sheet.id, sheet.project_id, sheet.document_id, int(sheet.page_index or 0),
+                   sheet.image_path or "", audit.sheet_label(sheet) or "sheet")
+
+
+def _search(t: _Target, page: PageData, example: BBox, threshold: float, image_path: str):
+    """Match the example on one other sheet (CPU only, safe in a worker thread)."""
+    doc_dir = storage.document_dir(t.project_id, t.document_id)
+    target_page = pdf_extract.load_page(str(doc_dir), t.page_index)
+    target_image = str(storage.resolve_inside(doc_dir, t.image_path))
+    boxes = fixtures.find_similar(page, example, threshold=threshold, image_path=image_path,
+                                  target_page=target_page, target_image_path=target_image)
+    return target_page, list(boxes or [])
+
+
+def _prepare(sheet: Sheet, body: FindSimilarRequest) -> tuple[str, BBox, PageData, str]:
+    """Validate a request and load the example's sheet (raises ``InvalidInput``)."""
     ftype = validation.fixture_type(body.type)
     example = normalize_bbox(validation.bbox(body.bbox))
     if not 0.0 < body.threshold <= 1.0:
@@ -134,52 +170,154 @@ def find_similar(session: Session, sheet: Sheet, body: FindSimilarRequest) -> Fi
         page, image_path = _load_page(sheet)
     except (OSError, ValueError) as exc:
         raise InvalidInput(f"Sheet data is not available for matching: {exc}") from exc
+    return ftype, example, page, image_path
 
+
+def _project_targets(session: Session, sheet: Sheet) -> list[Sheet]:
+    others = session.scalars(
+        select(Sheet)
+        .where(
+            Sheet.project_id == sheet.project_id,
+            Sheet.id != sheet.id,
+            Sheet.included.is_(True),
+            Sheet.status != "error",
+        )
+        .order_by(Sheet.document_id, Sheet.page_index)
+    )
+    return [t for t in others if t.sheet_type not in _SKIP_SHEET_TYPES]
+
+
+def find_similar(
+    session: Session, sheet: Sheet, body: FindSimilarRequest, progress: Optional[ProgressFn] = None
+) -> FindSimilarResult:
+    """Count-by-example on ``sheet`` (and, for ``scope="project"``, every other sheet).
+
+    Matching runs first (read-only; other sheets on ``PROJECT_SEARCH_WORKERS`` threads),
+    then every new fixture is written in one short transaction, so a background job never
+    holds the database's write lock while it searches. ``progress(fraction, message)`` is
+    called as sheets finish.
+    """
+    ftype, example, page, image_path = _prepare(sheet, body)
+    report = progress or (lambda _f, _m=None: None)
+    targets = _project_targets(session, sheet) if body.scope == "project" else []
+    total = len(targets) + 1
+    report(0.0, f"Searching {audit.sheet_label(sheet)}")
+
+    same_boxes = list(fixtures.find_similar(page, example, threshold=body.threshold, image_path=image_path) or [])
+    found: list[tuple[str, Optional[PageData], list]] = [(sheet.id, page, same_boxes)]
+    report(1 / total * 0.95, f"Searched 1 of {total} sheets")
+
+    if targets:
+        plain = [_target(t) for t in targets]
+        workers = max(1, min(PROJECT_SEARCH_WORKERS, len(plain)))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="find-similar") as pool:
+            futures = {pool.submit(_search, t, page, example, body.threshold, image_path): t for t in plain}
+            results: dict[str, tuple[Optional[PageData], list]] = {}
+            for done, fut in enumerate(as_completed(futures), start=2):
+                t = futures[fut]
+                try:
+                    results[t.sheet_id] = fut.result()
+                except Exception:  # one unreadable sheet must not sink the whole search
+                    log.warning("find-similar failed on sheet %s", t.sheet_id, exc_info=True)
+                report(done / total * 0.95, f"Searched {done} of {total} sheets ({t.label})")
+        found += [(t.sheet_id, *results[t.sheet_id]) for t in plain if t.sheet_id in results]
+
+    report(0.96, "Adding the matches")
+    by_id = {sheet.id: sheet, **{t.id: t for t in targets}}
     created: list[Fixture] = []
     matched_sheets = 0
-
-    boxes = fixtures.find_similar(page, example, threshold=body.threshold, image_path=image_path)
-    same, already = _create_matches(session, sheet, list(boxes or []), body, ftype, page)
-    created += same
-    matched_sheets += bool(same)
-
-    if body.scope == "project":
-        others = session.scalars(
-            select(Sheet)
-            .where(
-                Sheet.project_id == sheet.project_id,
-                Sheet.id != sheet.id,
-                Sheet.included.is_(True),
-                Sheet.status != "error",
-            )
-            .order_by(Sheet.document_id, Sheet.page_index)
-        )
-        for target in others:
-            if target.sheet_type in _SKIP_SHEET_TYPES:
-                continue
-            try:
-                target_page, target_image = _load_page(target)
-                boxes = fixtures.find_similar(
-                    page,
-                    example,
-                    threshold=body.threshold,
-                    image_path=image_path,
-                    target_page=target_page,
-                    target_image_path=target_image,
-                )
-                found, seen = _create_matches(session, target, list(boxes or []), body, ftype, target_page)
-            except Exception:  # one unreadable sheet must not sink the whole search
-                log.warning("find-similar failed on sheet %s", target.id, exc_info=True)
-                continue
-            created += found
-            already += seen
-            matched_sheets += bool(found)
+    already = 0
+    for sheet_id, target_page, boxes in found:
+        made, seen = _create_matches(session, by_id[sheet_id], boxes, body, ftype, target_page)
+        created += made
+        already += seen
+        matched_sheets += bool(made)
 
     _record(session, sheet, created, ftype, body)
     session.flush()
     return FindSimilarResult(
         created=[fixture_out(f) for f in created], matched_sheets=matched_sheets, already_counted=already
     )
+
+
+# --------------------------------------------------------------- background job
+
+JOB_KIND = "find_similar"
+BUSY_MESSAGE = "A count-by-example is already running on this project. Wait for it to finish."
+
+
+def summarize(result: FindSimilarResult) -> str:
+    """One line for the job's final message."""
+    added = len(result.created)
+    found = added + result.already_counted
+    if found == 0:
+        return "No matches found"
+    where = f" on {audit.plural(result.matched_sheets, 'sheet')}" if result.matched_sheets > 1 else ""
+    text = f"Found {audit.plural(found, 'match', 'matches')}{where}"
+    if result.already_counted:
+        text += f" ({result.already_counted} already counted)"
+    return text
+
+
+def start_job(session: Session, sheet: Sheet, body: FindSimilarRequest) -> Job:
+    """Queue a count-by-example as a background job (for project scope: many sheets).
+
+    The request is validated first (bad input is refused before anything is queued); one
+    such job runs per project at a time. The new fixtures, the history event (attributed to
+    the person who asked) and the result are written when it finishes; the result is read
+    back with :func:`job_result`.
+    """
+    _prepare(sheet, body)
+    busy = session.scalar(
+        select(Job.id).where(Job.project_id == sheet.project_id, Job.kind == JOB_KIND,
+                             Job.status.in_(jobs.ACTIVE_STATUSES)).limit(1)
+    )
+    if busy:
+        raise Conflict(BUSY_MESSAGE)
+    actor = audit.current_actor(session)
+    job = jobs.create_job(
+        session, JOB_KIND, sheet.project_id, sheet_id=sheet.id,  # type: ignore[arg-type]
+        params={"request": body.model_dump(mode="json")}, message="Queued",
+    )
+    session.commit()
+    jobs.submit(job.id, _worker(job.id, sheet.id, body, actor))
+    log.info("find-similar job %s queued", job.id,
+             extra={"job_id": job.id, "project_id": sheet.project_id, "scope": body.scope})
+    return job
+
+
+def _worker(job_id: str, sheet_id: str, body: FindSimilarRequest, actor: audit.Actor):
+    def run(progress: ProgressFn) -> None:
+        t0 = time.perf_counter()
+        with db.session_scope() as s:
+            audit.bind_actor(s, actor)
+            sheet = s.get(Sheet, sheet_id)
+            if sheet is None:
+                raise RuntimeError("The sheet was deleted before the search started")
+            result = find_similar(s, sheet, body, progress=progress)
+            job = s.get(Job, job_id)
+            if job is not None:
+                job.params = {**(job.params or {}), "result": result.model_dump(mode="json")}
+        # Through the progress writer: the runner flushes it last, so it is the final message.
+        progress(1.0, summarize(result))
+        log.info("find-similar job %s done in %.1fs: %d created", job_id, time.perf_counter() - t0,
+                 len(result.created), extra={"job_id": job_id, "duration_s": round(time.perf_counter() - t0, 3)})
+
+    return run
+
+
+def job_result(job: Job) -> Optional[FindSimilarResult]:
+    """The finished job's result (``None`` while it runs or when it failed)."""
+    if job.kind != JOB_KIND or job.status != "done":
+        return None
+    raw = (job.params or {}).get("result")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return FindSimilarResult.model_validate(raw)
+    except Exception:
+        log.warning("Stored find-similar result of job %s is unreadable", job.id, exc_info=True)
+        return None
 
 
 def _record(session: Session, sheet: Sheet, created: list[Fixture], ftype: str, body: FindSimilarRequest) -> None:

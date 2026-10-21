@@ -245,6 +245,8 @@ def list_jobs(project_id: str, session: DB, active: bool = False, limit: int = 5
     get_or_404(session, Project, project_id)
     q = select(Job).where(Job.project_id == project_id)
     if active:
-        q = q.where(Job.status.in_(jobs.ACTIVE_STATUSES))
+        # The active list drives the project page's analysis strip; a count-by-example job
+        # is followed by the viewer that started it (GET /jobs/{id}/find-similar).
+        q = q.where(Job.status.in_(jobs.ACTIVE_STATUSES), Job.kind != "find_similar")
     q = q.order_by(Job.created_at.desc(), Job.id).limit(max(1, min(limit, 500)))
     return [job_out(j) for j in session.scalars(q)]

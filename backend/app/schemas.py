@@ -113,7 +113,7 @@ class JobOut(ORM):
     project_id: str
     document_id: Optional[str] = None
     sheet_id: Optional[str] = None
-    kind: Literal["analyze_document", "reanalyze_sheet"]
+    kind: Literal["analyze_document", "reanalyze_sheet", "find_similar"]
     status: JobStatus
     progress: float = 0.0  # 0..1
     message: Optional[str] = None
