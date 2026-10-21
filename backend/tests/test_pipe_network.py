@@ -1,0 +1,625 @@
+"""Tests for the pipe network engine (app.pipeline.pipe_network / pipe_graph / pipe_styles).
+
+* Geometry unit tests on hand-built pages (T-split, crossings, dash and label-gap
+  bridging, junction vs crossing, reducer split, elbow classes, iso riser views,
+  risers, wyes, leaders).
+* Style classification (layers, overrides, legend pens, one-pen piping, background).
+* Unlabeled branch sizes, robustness on junk / raster input, determinism, performance.
+* Accuracy on every generated synthetic variant against its ground truth.
+"""
+from __future__ import annotations
+
+import math
+import time
+from collections import Counter
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from app.pipeline.pipe_network import detect_pipes
+from app.pipeline.pipe_styles import classify_layer
+from app.pipeline.types import (
+    Legend,
+    LegendLineType,
+    PageData,
+    PipeDetectionResult,
+    PipelineSettings,
+    Segment,
+    Style,
+    TextSpan,
+    to_json,
+)
+from tests.pipe_helpers import (
+    GENERATED,
+    VECTOR_VARIANTS,
+    PageBuilder,
+    analyze_variant,
+    big_page,
+    combine,
+    fitting_errors,
+    label,
+    plan_view,
+    score_page,
+    style_key,
+)
+
+SAN = style_key(1.4)
+VENT = style_key(0.7, "#000000", "6 3")
+CW = style_key(0.7, "#1f3fbf")
+HW = style_key(0.7, "#bf1f1f")
+PEN = style_key(0.7)  # "one pen for all piping"
+WALL = style_key(0.5, "#7a7a7a")
+
+
+def _length(points) -> float:
+    return sum(math.dist(points[i], points[i + 1]) for i in range(len(points) - 1))
+
+
+def _types(res: PipeDetectionResult) -> Counter:
+    return Counter(f.type for f in res.fittings)
+
+
+def _pipe_near(res: PipeDetectionResult, p, tol: float = 1.0):
+    """The detected pipe passing within ``tol`` of point ``p``."""
+    for pipe in res.pipes:
+        pts = pipe.points
+        for a, b in zip(pts[:-1], pts[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L2 = dx * dx + dy * dy
+            t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+            if math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy)) <= tol:
+                return pipe
+    raise AssertionError(f"no pipe at {p}: {[x.points for x in res.pipes]}")
+
+
+def _run(pb: PageBuilder, labels, views=None, legend=None, settings=None) -> PipeDetectionResult:
+    return detect_pipes(pb.page(), labels, views if views is not None else [plan_view()], legend, settings)
+
+
+# =========================================================================== geometry
+
+def test_t_junction_splits_main_and_sizes_both_runs():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), CW)
+    pb.add_line((300, 300), (300, 120), CW)
+    labels = [label(pb, '2"CW', (450, 294.4)), label(pb, '1"CW', (305.6, 200), angle=90)]
+    res = _run(pb, labels)
+    assert _types(res) == Counter({"tee": 1})
+    tee = res.fittings[0]
+    assert (tee.x, tee.y) == pytest.approx((300, 300), abs=0.01)
+    assert (tee.system, tee.size_in, tee.size2_in) == ("CW", 2.0, 1.0)
+    main = _pipe_near(res, (500, 300))
+    branch = _pipe_near(res, (300, 200))
+    assert (main.system, main.size_in, main.size_label) == ("CW", 2.0, '2"')
+    assert _length(main.points) == pytest.approx(500, abs=0.01)  # one run straight through the tee
+    assert (branch.system, branch.size_in) == ("CW", 1.0)
+    assert _length(branch.points) == pytest.approx(180, abs=0.01)
+    assert branch.view_id == 0 and branch.confidence > 0.8 and branch.label_ids
+
+
+def test_broken_crossing_is_bridged_and_not_a_fitting():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), CW)
+    # waste line drawn UNDER the water line: ~8 pt break at the crossing
+    pb.add_line((350, 100), (350, 296.1), SAN)
+    pb.add_line((350, 303.9), (350, 500), SAN)
+    labels = [label(pb, '1"CW', (200, 294.4)), label(pb, '4"S', (355.6, 420), angle=90)]
+    res = _run(pb, labels)
+    assert res.fittings == []
+    san = _pipe_near(res, (350, 150))
+    assert (san.system, san.size_in) == ("SAN", 4.0)
+    assert _length(san.points) == pytest.approx(400, abs=0.01)
+    assert len(res.pipes) == 2
+
+
+def test_unbroken_crossing_without_endpoints_is_not_a_junction():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), PEN)
+    pb.add_line((350, 100), (350, 500), PEN)
+    labels = [label(pb, '1"CW', (200, 294.4)), label(pb, '3/4"HW', (355.6, 150), angle=90)]
+    res = _run(pb, labels)
+    assert res.fittings == []
+    assert sorted((p.system, p.size_in) for p in res.pipes) == [("CW", 1.0), ("HW", 0.75)]
+
+
+def test_exploded_dashes_bridge_into_one_vent_even_through_a_crossing():
+    pb = PageBuilder()
+    solid = style_key(0.7)  # exploded dashes lose their dash attribute
+    pb.add_dashes((100, 400), (700, 400), solid)
+    # a water line running exactly through one of the vent's dash gaps (403..406)
+    pb.add_line((404.5, 200), (404.5, 600), CW)
+    labels = [label(pb, '2"V', (250, 394.4)), label(pb, '1"CW', (410.1, 250), angle=90)]
+    res = _run(pb, labels)
+    assert res.fittings == []
+    vent = _pipe_near(res, (150, 400))
+    assert (vent.system, vent.size_in) == ("VENT", 2.0)
+    assert _length(vent.points) == pytest.approx(600, abs=0.01)
+    assert _pipe_near(res, (404.5, 300)).system == "CW"
+
+
+def test_inline_label_gap_is_bridged():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (397, 300), CW)
+    pb.add_line((433, 300), (700, 300), CW)
+    labels = [label(pb, '1"CW', (415, 300))]  # written inside the break
+    res = _run(pb, labels)
+    assert len(res.pipes) == 1
+    assert _length(res.pipes[0].points) == pytest.approx(600, abs=0.01)
+    assert (res.pipes[0].system, res.pipes[0].size_in) == ("CW", 1.0)
+
+
+def test_unexplained_gap_is_not_bridged():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (380, 300), CW)
+    pb.add_line((410, 300), (700, 300), CW)  # 30 pt of nothing: two different pipes
+    labels = [label(pb, '1"CW', (200, 294.4))]
+    res = _run(pb, labels)
+    assert len(res.pipes) == 2
+
+
+def test_branches_meeting_a_main_from_both_sides_make_a_cross():
+    for gap in (0.0, 1.0):  # exact, and sloppy ends 1 pt short of the main
+        pb = PageBuilder()
+        pb.add_line((100, 300), (600, 300), SAN)
+        pb.add_line((350, 300 - gap), (350, 150), SAN)
+        pb.add_line((350, 300 + gap), (350, 450), SAN)
+        labels = [label(pb, '4"S', (200, 294.4)), label(pb, '3"W', (355.6, 200), 90),
+                  label(pb, '3"W', (355.6, 400), 90)]
+        res = _run(pb, labels)
+        assert _types(res) == Counter({"cross": 1}), gap
+        f = res.fittings[0]
+        assert (f.size_in, f.size2_in, f.system) == (4.0, 3.0, "SAN")
+
+
+def test_size_change_splits_at_the_drawn_joint_and_makes_a_reducer():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (350, 300), CW)  # drafter's first polyline ...
+    pb.add_line((350, 300), (600, 300), CW)  # ... and the next one
+    pb.add_line((250, 300), (250, 200), CW)  # tees on both sides of the joint
+    pb.add_line((450, 300), (450, 200), CW)
+    labels = [label(pb, '1 1/4"CW', (150, 294.4)), label(pb, '1"CW', (550, 294.4))]
+    res = _run(pb, labels)
+    assert _types(res) == Counter({"tee": 2, "reducer": 1})
+    red = next(f for f in res.fittings if f.type == "reducer")
+    assert (red.x, red.y, red.size_in, red.size2_in) == pytest.approx((350, 300, 1.25, 1.0))
+    big = _pipe_near(res, (200, 300))
+    small = _pipe_near(res, (500, 300))
+    assert big.size_in == 1.25 and _length(big.points) == pytest.approx(250, abs=0.01)
+    assert small.size_in == 1.0 and _length(small.points) == pytest.approx(250, abs=0.01)
+    tees = {round(f.x): (f.size_in, f.size2_in) for f in res.fittings if f.type == "tee"}
+    assert tees[250][0] == 1.25 and tees[450][0] == 1.0  # each tee takes its main's size
+
+
+def test_existing_label_marks_the_existing_part():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (400, 300), SAN)
+    pb.add_line((400, 300), (600, 300), SAN)
+    labels = [label(pb, '4"S', (200, 294.4)), label(pb, '(E)4"S', (520, 294.4))]
+    res = _run(pb, labels)
+    assert res.fittings == []  # new continuing existing at the same size: plain joint
+    new, old = _pipe_near(res, (200, 300)), _pipe_near(res, (500, 300))
+    assert (new.existing, old.existing) == (False, True)
+    assert _length(old.points) == pytest.approx(200, abs=0.01)
+
+
+def test_elbow_angle_classes():
+    pb = PageBuilder()
+    pts = [(100, 500), (300, 500), (300, 300), (400, 200), (500, 200), (550, 200 - 86.6)]
+    pb.add_polyline(pts, CW)
+    labels = [label(pb, '3/4"CW', (200, 494.4))]
+    res = _run(pb, labels)
+    assert _types(res) == Counter({"elbow_90": 1, "elbow_45": 2, "elbow_other": 1})
+    assert len(res.pipes) == 1 and res.pipes[0].size_in == 0.75
+    assert all(f.size_in == 0.75 and f.system == "CW" for f in res.fittings)
+
+
+def test_wye_and_dead_ends():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), SAN)
+    pb.add_line((300, 300), (400, 200), SAN)  # 45 degree branch
+    labels = [label(pb, '4"S', (150, 294.4)), label(pb, '2"W', (360, 230), angle=-45)]
+    res = _run(pb, labels)
+    assert _types(res) == Counter({"wye": 1})
+    assert (res.fittings[0].size_in, res.fittings[0].size2_in) == (4.0, 2.0)
+
+
+def test_iso_riser_view_fittings_are_read_in_3d():
+    pb = PageBuilder()
+    c30, s30 = math.cos(math.radians(30)), 0.5
+    a = (200.0, 500.0)
+    b = (a[0] + 200 * c30, a[1] - 200 * s30)  # main along the iso x axis (30 deg on paper)
+    m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    pb.add_line(a, b, SAN)
+    pb.add_line(m, (m[0], m[1] - 120), SAN)  # vertical branch: a tee in 3-D (looks 60/120 on paper)
+    pb.add_line(b, (b[0], b[1] - 80), SAN)  # rise at the end: a 90 degree elbow in 3-D
+    q = (a[0] + 50 * c30 + 5.6 * s30, a[1] - 50 * s30 + 5.6 * c30)
+    labels = [label(pb, '4"S', q, angle=30)]
+    view = plan_view((100, 200, 500, 600), kind="riser")
+    view.scale = replace(view.scale, pts_per_ft=None, nts=True)
+    res = _run(pb, labels, views=[view])
+    assert _types(res) == Counter({"tee": 1, "elbow_90": 1})
+    main = _pipe_near(res, (a[0] + 20 * c30, a[1] - 20 * s30))
+    assert main.system == "SAN" and main.size_in == 4.0
+
+
+def test_riser_circle_at_a_pipe_end_is_a_90_elbow_but_fixture_circles_are_not():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (296.6, 300), CW)  # stops at the circle's edge
+    pb.add_circle((300, 300), 3.4, CW)
+    pb.add_line((100, 400), (294, 400), SAN)  # ends at a floor drain (circle with a grid inside)
+    pb.add_circle((300, 400), 6.0, style_key(0.45, "#3c3c3c"))
+    pb.add_line((297, 400), (303, 400), style_key(0.45, "#3c3c3c"))
+    pb.add_line((300, 397), (300, 403), style_key(0.45, "#3c3c3c"))
+    labels = [label(pb, '1"CW', (150, 294.4)), label(pb, '2"W', (150, 394.4))]
+    res = _run(pb, labels)
+    assert _types(res) == Counter({"elbow_90": 1})
+    elbow = res.fittings[0]
+    assert (elbow.x, elbow.y, elbow.size_in) == pytest.approx((300, 300, 1.0))
+    cw = _pipe_near(res, (200, 300))
+    assert _length(cw.points) == pytest.approx(200, abs=0.01)  # runs to the riser centre
+
+
+def test_leader_label_follows_its_arrow_not_the_nearby_main():
+    pb = PageBuilder()
+    pb.add_line((300, 300), (700, 300), SAN)
+    pb.add_line((500, 300), (500, 200), SAN)
+    lead = label(pb, '1 1/2"W', (545, 293.5))  # sits right beside the main ...
+    pb.add_arrow((528, 288), (500, 250))  # ... but its leader points at the branch
+    labels = [label(pb, '3"W', (380, 294.4)), lead]
+    res = _run(pb, labels)
+    assert _pipe_near(res, (500, 230)).size_in == 1.5
+    assert _pipe_near(res, (650, 300)).size_in == 3.0
+
+
+def test_snapping_sloppy_joints_and_elbow_gaps():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (298.8, 300), CW)  # 1.2 pt short of the corner
+    pb.add_line((300, 301.3), (300, 500), CW)  # 1.3 pt short on the other leg
+    pb.add_line((200, 301.0), (200, 420), CW)  # tee branch with a 1 pt gap
+    labels = [label(pb, '1"CW', (150, 294.4)), label(pb, '1/2"CW', (205.6, 380), 90)]
+    res = _run(pb, labels)
+    assert _types(res) == Counter({"elbow_90": 1, "tee": 1})
+    elbow = next(f for f in res.fittings if f.type == "elbow_90")
+    assert (elbow.x, elbow.y) == pytest.approx((300, 300), abs=0.01)  # exact corner
+
+
+def test_incompatible_systems_never_connect():
+    pb = PageBuilder()
+    gas = style_key(0.85, "#7a5c00")
+    pb.add_line((100, 300), (600, 300), gas)
+    pb.add_line((350, 100), (350, 300), SAN)  # waste polyline split exactly on the gas line
+    pb.add_line((350, 300), (350, 500), SAN)
+    labels = [label(pb, '1"G', (200, 294.4)), label(pb, '4"S', (355.6, 150), 90),
+              label(pb, '4"S', (355.6, 450), 90)]
+    res = _run(pb, labels)
+    assert res.fittings == []
+    assert _length(_pipe_near(res, (350, 200)).points) == pytest.approx(400, abs=0.01)
+
+
+# =========================================================================== styles
+
+@pytest.mark.parametrize("layer,expected", [
+    ("P-SANR-PIPE", (True, "SAN")), ("P-VENT-PIPE", (True, "VENT")), ("P-DOMW-CPIP", (True, "CW")),
+    ("P-DOMW-HPIP", (True, "HW")), ("P-DOMW-RPIP", (True, "HWR")), ("P-NGAS-PIPE", (True, "GAS")),
+    ("P-STRM-PIPE", (True, "STORM")), ("P-COND-PIPE", (True, "CD")), ("M-HOTW-PIPE", (True, "HHW")),
+    ("M-CHIL-SUPP", (True, "CHW")), ("M-REFG", (True, "RL")), ("P-SANR-ANNO", (False, None)),
+    ("A-WALL", (False, None)), ("E-LITE", (False, None)), ("S-GRID", (False, None)),
+    ("M-HVAC-DUCT", (False, None)), ("G-ANNO-TTLB", (False, None)), ("P-ANNO-TEXT", (False, None)),
+    ("A-ANNO-DIMS", (False, None)), ("M-HVAC-PIPE", (True, None)), ("0", (None, None)), ("", (None, None)),
+])
+def test_layer_names(layer, expected):
+    assert classify_layer(layer) == expected
+
+
+def _two_unlabeled_pipes() -> PageBuilder:
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), PEN)
+    pb.add_line((300, 300), (300, 150), PEN)
+    return pb
+
+
+def test_overrides_force_pipe_or_ignore():
+    pb = _two_unlabeled_pipes()
+    assert _run(pb, []).pipes == []  # no evidence at all: not treated as pipe
+    res = _run(pb, [], settings=PipelineSettings(style_overrides={PEN: "GAS"}))
+    assert {p.system for p in res.pipes} == {"GAS"} and _types(res) == Counter({"tee": 1})
+    assert any("without size" in w for w in res.warnings)
+    labels = [label(pb, '1"CW', (450, 294.4))]
+    res = _run(pb, labels, settings=PipelineSettings(style_overrides={PEN: None}))
+    assert res.pipes == [] and any("No pipe linework" in w for w in res.warnings)
+    stat = next(s for s in res.style_stats if s.style == PEN)
+    assert stat.classification is None
+
+
+def test_legend_pen_classifies_unlabeled_linework():
+    pb = _two_unlabeled_pipes()
+    legend = Legend(line_types=[LegendLineType("STORM", "STORM DRAIN", (0, 0, 50, 5), style=PEN)])
+    res = _run(pb, [], legend=legend)
+    assert {p.system for p in res.pipes} == {"STORM"}
+    stat = next(s for s in res.style_stats if s.style == PEN)
+    assert stat.classification == "STORM"
+
+
+def test_layer_classifies_unlabeled_linework():
+    pb = PageBuilder()
+    key = style_key(0.7, "#000000", "", "P-DOMW-HPIP")
+    pb.add_line((100, 300), (600, 300), key)
+    pb.add_line((100, 400), (600, 400), style_key(0.7, "#000000", "", "A-WALL"))
+    res = _run(pb, [])
+    assert [p.system for p in res.pipes] == ["HW"]
+
+
+def test_one_pen_for_all_piping_takes_systems_from_labels():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), PEN)
+    pb.add_line((100, 316), (600, 316), PEN)
+    pb.add_line((100, 400), (600, 400), PEN)
+    labels = [label(pb, '1"CW', (300, 294.4)), label(pb, '3/4"HW', (300, 321.6)),
+              label(pb, '1 1/4"G', (300, 394.4))]
+    res = _run(pb, labels)
+    got = sorted((round(p.points[0][1]), p.system, p.size_in) for p in res.pipes)
+    assert got == [(300, "CW", 1.0), (316, "HW", 0.75), (400, "GAS", 1.25)]
+    stat = next(s for s in res.style_stats if s.style == PEN)
+    assert stat.classification == "UNKNOWN" and stat.label_hits == 3
+
+
+def test_walls_ducts_and_grid_are_not_pipes():
+    pb = PageBuilder()
+    for y in (200, 207):  # wall: gray double line
+        pb.add_line((100, y), (900, y), WALL)
+    duct = style_key(0.6)
+    for y in (300, 330):  # duct: black double line with a size note
+        pb.add_line((100, y), (900, y), duct)
+    pb.add_text("24x12", (500, 315))
+    pb.add_line((100, 500), (900, 500), style_key(0.3, "#7a7a7a", "18 4 3 4"))  # grid line
+    pb.add_line((100, 600), (900, 600), CW)
+    labels = [label(pb, '1"CW', (500, 594.4))]
+    res = _run(pb, labels)
+    assert [p.system for p in res.pipes] == ["CW"]
+    by = {s.style: s for s in res.style_stats}
+    assert by[WALL].classification is None and by[duct].classification is None
+    assert by[CW].classification == "CW" and by[CW].label_hits == 1 and by[CW].sample is not None
+
+
+def test_linework_outside_the_views_is_ignored():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (500, 300), CW)
+    pb.add_line((900, 300), (1100, 300), CW)  # in the title block area
+    labels = [label(pb, '1"CW', (200, 294.4)), label(pb, '1"CW', (1000, 294.4))]
+    res = _run(pb, labels, views=[plan_view((50, 50, 700, 700))])
+    assert len(res.pipes) == 1 and res.pipes[0].points[0][0] < 600
+
+
+# =========================================================================== unlabeled branches
+
+def _restroom(label_first: bool = True) -> tuple[PageBuilder, list]:
+    pb = PageBuilder()
+    pb.add_line((100, 300), (700, 300), CW)
+    labels = [label(pb, '1 1/2"CW', (150, 294.4))]
+    for k, x in enumerate((250, 350, 450, 550)):
+        pb.add_line((x, 300), (x, 240), CW)  # four identical fixture branches
+        if k == 0 and label_first:
+            labels.append(label(pb, '3/4"CW', (x + 5.6, 270), 90))
+    return pb, labels
+
+
+def test_identical_branches_take_the_labeled_siblings_size():
+    pb, labels = _restroom()
+    res = _run(pb, labels)
+    sizes = sorted(_pipe_near(res, (x, 260)).size_in for x in (250, 350, 450, 550))
+    assert sizes == [0.75] * 4
+    inferred = _pipe_near(res, (450, 260))
+    assert "identical labeled branch" in inferred.notes and inferred.confidence < 0.9
+    assert any("inferred" in w for w in res.warnings)
+
+
+def test_unlabeled_branch_is_never_bigger_than_its_main():
+    pb, labels = _restroom(label_first=False)
+    res = _run(pb, labels)
+    assert {_pipe_near(res, (x, 260)).size_in for x in (250, 350, 450, 550)} == {1.5}
+    assert "no larger than the pipe it branches from" in _pipe_near(res, (250, 260)).notes
+
+
+def test_hot_and_cold_connections_of_one_fixture_share_a_size():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (700, 300), CW)
+    pb.add_line((100, 316), (700, 316), HW)
+    pb.add_line((400, 300), (400, 250), CW)  # cold branch to the lavatory (unlabeled)
+    pb.add_line((414, 316), (414, 250), HW)  # hot branch, labeled
+    pb.add_text("LV", (440, 240))
+    labels = [label(pb, '1"CW', (150, 294.4)), label(pb, '3/4"HW', (150, 321.6)),
+              label(pb, '1/2"HW', (419.6, 280), 90)]
+    res = _run(pb, labels, views=[plan_view(pts_per_ft=18.0)])
+    cold = _pipe_near(res, (400, 270))
+    assert cold.size_in == 0.5 and "hot/cold" in cold.notes
+
+
+def test_typical_fixture_size_from_its_tag_when_nothing_else_tells():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (700, 300), CW)
+    pb.add_line((400, 300), (400, 250), CW)
+    pb.add_text("UR", (420, 232))
+    labels = [label(pb, '1"CW', (150, 294.4))]
+    res = _run(pb, labels)
+    ur = _pipe_near(res, (400, 270))
+    assert ur.size_in == 0.75 and "typical UR" in ur.notes
+
+
+# =========================================================================== robustness
+
+def test_raster_page_returns_immediately_with_a_warning():
+    page = PageData(0, 1224, 792, 0, False, True, "", 0, "")
+    res = detect_pipes(page, [], [])
+    assert res.pipes == [] and res.fittings == [] and "raster" in res.warnings[0]
+
+
+def test_page_without_vector_linework():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), CW)
+    page = replace(pb.page(), has_vector=False)
+    res = detect_pipes(page, [], [])
+    assert res.pipes == [] and res.warnings
+    empty = PageData(0, 100, 100, 0, True, False, "", 0, "")
+    assert detect_pipes(empty, [], []).warnings
+
+
+def test_junk_input_never_raises():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), CW)
+    pb.add_line((300, 300), (300, 150), CW)
+    labels = [label(pb, '1"CW', (450, 294.4))]
+    page = pb.page()
+    page.segments += [
+        Segment(9001, float("nan"), 1, 2, 3, CW, 0),
+        Segment(9002, 5, 5, 5, 5, CW, 0),  # zero length
+        Segment(9003, 1e9, 1e9, -1e9, 1e9, "w9.99|#zzzzzz||", 99999),  # unknown style, bad path id
+        Segment(9004, 10, 10, 20, 20, "", -1),
+        Segment(9005, 10, 10, 20, 20, "fill|#000000|", 0),
+    ]
+    page.texts.append(TextSpan(9999, "", (0, 0, 0, 0), 0.0, 0.0))
+    bad = [replace(labels[0], bbox=(5, 5, 1, 1)), replace(labels[0], text_ids=[123456]),
+           replace(labels[0], angle=float("nan")), replace(labels[0], size_in=None, system=None)]
+    views = [plan_view((600, 600, 0, 0)), plan_view()]
+    res = detect_pipes(page, labels + bad, views)
+    assert isinstance(res, PipeDetectionResult)
+    assert any(p.system == "CW" for p in res.pipes)
+
+
+def test_output_is_deterministic():
+    runs = analyze_variant("plan_exploded") if (GENERATED / "plan_exploded.pdf").exists() else None
+    if runs is None:
+        pytest.skip("generated fixtures missing")
+    page, labels, views = runs[0].page, runs[0].labels, runs[0].views
+    a = detect_pipes(page, labels, views)
+    b = detect_pipes(page, list(labels), list(views))
+    assert to_json(a) == to_json(b)
+
+
+def test_50k_pipe_segments_under_5_seconds():
+    page, labels, n_pipe = big_page()
+    assert n_pipe >= 50_000
+    t0 = time.perf_counter()
+    res = detect_pipes(page, labels, [])
+    dt = time.perf_counter() - t0
+    assert dt < 5.0, f"{dt:.2f}s"
+    san = [p for p in res.pipes if p.system == "SAN"]
+    assert len(san) == 100 and all(p.size_in == 4.0 for p in san)
+    assert len([p for p in res.pipes if p.system == "CW"]) == 60
+    assert res.fittings == []  # the water risers only cross the waste mains
+
+
+# =========================================================================== real / generated sets
+
+SCAN_SET = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
+
+
+@pytest.mark.skipif(not SCAN_SET.exists(), reason="client sample set not present")
+def test_client_raster_set_is_flagged_fast():
+    import pymupdf
+
+    from app.pipeline.pdf_extract import extract_page
+
+    doc = pymupdf.open(str(SCAN_SET))
+    try:
+        for i in range(doc.page_count):
+            page = extract_page(doc[i], i)
+            t0 = time.perf_counter()
+            res = detect_pipes(page, [], [])
+            assert time.perf_counter() - t0 < 0.5
+            assert res.pipes == [] and res.fittings == [] and res.warnings
+    finally:
+        doc.close()
+
+
+def _variant_runs(name: str):
+    if not (GENERATED / f"{name}.pdf").exists():
+        pytest.skip("generated fixtures missing")
+    return analyze_variant(name)
+
+
+@pytest.fixture(scope="module")
+def variant_metrics() -> dict:
+    cache: dict = {}
+
+    def get(name: str):
+        if name not in cache:
+            runs = _variant_runs(name)
+            cache[name] = (runs, [score_page(r) for r in runs])
+        return cache[name]
+
+    return get
+
+
+@pytest.mark.parametrize("name", VECTOR_VARIANTS)
+def test_accuracy_on_generated_variants(name, variant_metrics):
+    runs, metrics = variant_metrics(name)
+    tot = combine(metrics)
+    assert tot, "no counted views"
+    assert tot["recall"] >= 0.99
+    assert abs(tot["lf_err"]) <= 0.03, tot["lf_err"]
+    assert tot["sys_acc"] >= 0.95, tot["sys_acc"]
+    assert tot["size_acc"] >= 0.90, tot["size_acc"]
+    assert tot["fp_ratio"] < 0.02, tot["fp_ratio"]
+    assert not fitting_errors(tot["truth_fittings"], tot["det_fittings"]) or name == "set_basic"
+    if name == "set_basic":  # one reducer on P1.1 has no label on its reduced side (11 of 12)
+        bad = fitting_errors(tot["truth_fittings"], tot["det_fittings"])
+        assert set(bad) <= {"reducer"} and abs(bad.get("reducer", (0, 0))[0] - bad.get("reducer", (0, 0))[1]) <= 1
+    # LF by (system, size, existing) within 3 % for >= 90 % of the truth LF. plan_shx is exempt
+    # (glyph text: no fixture tags to read); plan_exploded's random collinear splits make one
+    # new->existing boundary ambiguous between two drawn joints (see report).
+    floor = {"plan_shx": 0.85, "plan_exploded": 0.85}.get(name, 0.90)
+    assert tot["keys_within_3pct"] >= floor, tot["keys_within_3pct"]
+    for r in runs:
+        assert r.seconds < 2.0
+
+
+def test_pages_per_sheet_on_the_full_set(variant_metrics):
+    runs, metrics = variant_metrics("set_basic")
+    by_sheet = {m["sheet"]: m for m in metrics}
+    for sheet in ("P1.0A", "P1.0B", "M1.0"):
+        m = by_sheet[sheet]
+        assert m["keys_within_3pct"] >= 0.98 and m["size_acc"] >= 0.99 and m["sys_acc"] == 1.0, sheet
+        assert not fitting_errors(m["truth_fittings"], m["det_fittings"]), sheet
+    # MP1.0 legend samples, G0.0 cover and P2.0 schedules produce nothing counted
+    stats = {r.truth["sheet_number"]: r.result for r in runs}
+    assert stats["P2.0"].pipes == []
+
+
+def test_riser_views_fittings_match_truth(variant_metrics):
+    runs, _ = variant_metrics("set_basic")
+    r = next(x for x in runs if x.truth["sheet_number"] == "P1.1")
+    riser_views = [v for v in r.views if v.kind == "riser"]
+    assert len(riser_views) == 2
+
+    def kind_of(x, y):
+        for v in r.views:
+            if v.bbox[0] <= x <= v.bbox[2] and v.bbox[1] <= y <= v.bbox[3]:
+                return v.kind
+        return None
+
+    truth_kinds = {v["index"]: v["kind"] for v in r.truth["views"]}
+    t = Counter(f["type"] for f in r.truth["fittings"] if truth_kinds[f["view_index"]] == "riser")
+    d = Counter(f.type for f in r.result.fittings if kind_of(f.x, f.y) == "riser")
+    assert d == t
+
+
+def test_set_raster_returns_empty_with_warnings():
+    if not (GENERATED / "set_raster.pdf").exists():
+        pytest.skip("generated fixtures missing")
+    for r in analyze_variant("set_raster"):
+        assert r.result.pipes == [] and r.result.warnings
+
+
+def test_style_stats_on_the_plan(variant_metrics):
+    runs, _ = variant_metrics("set_basic")
+    r = next(x for x in runs if x.truth["sheet_number"] == "P1.0A")
+    cls = {s.style: s.classification for s in r.result.style_stats}
+    assert cls["w1.40|#000000||"] == "SAN"
+    assert cls["w0.70|#000000|6 3|"] == "VENT"
+    assert cls["w0.70|#1f3fbf||"] == "CW"
+    assert cls["w0.55|#a0186a||"] == "HWR"
+    assert cls["w0.50|#7a7a7a||"] is None  # walls
+    assert cls["w0.30|#7a7a7a|18 4 3 4|"] is None  # grid
+    pipes_first = [s.classification is not None for s in r.result.style_stats]
+    assert pipes_first == sorted(pipes_first, reverse=True)

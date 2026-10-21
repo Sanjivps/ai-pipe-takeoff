@@ -102,6 +102,28 @@ class PageBuilder:
         self.texts.append(TextSpan(tid, text, bbox, size, angle))
         return tid
 
+    def add_dashes(self, a: tuple[float, float], b: tuple[float, float], style: str, on: float = 6.0,
+                   off: float = 3.0) -> int:
+        """An *exploded* dashed line: every dash its own path, no dash attribute."""
+        L = math.dist(a, b)
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        n = 0
+        t = 0.0
+        while t < L - 1e-9:
+            t1 = min(L, t + on)
+            self.add_line((a[0] + ux * t, a[1] + uy * t), (a[0] + ux * t1, a[1] + uy * t1), style)
+            n += 1
+            t = t1 + off
+        return n
+
+    def add_arrow(self, tail: tuple[float, float], tip: tuple[float, float], style: str = "w0.35|#000000||") -> None:
+        """Leader line with a closed arrowhead at ``tip``."""
+        self.add_line(tail, tip, style)
+        L = math.dist(tail, tip)
+        ux, uy = (tip[0] - tail[0]) / L, (tip[1] - tail[1]) / L
+        bx, by = tip[0] - ux * 4.0, tip[1] - uy * 4.0
+        self.add_polyline([tip, (bx - uy * 1.4, by + ux * 1.4), (bx + uy * 1.4, by - ux * 1.4)], style, closed=True)
+
     def filler(self, n: int = 160) -> None:
         """Enough unrelated linework for ``has_vector`` semantics (gray tick marks off to the side)."""
         st = style_key(0.25, "#7a7a7a")
@@ -134,6 +156,39 @@ def label(pb: PageBuilder, text: str, center: tuple[float, float], angle: float 
 def plan_view(bbox: tuple[float, float, float, float] = (0, 0, 1224, 792), pts_per_ft: float = 18.0,
               kind: str = "plan", vid: int = 0) -> View:
     return View(vid, bbox, "PLAN", "1", kind, ScaleInfo(pts_per_ft=pts_per_ft, source="text"))
+
+
+def big_page(n_mains: int = 100, n_branches: int = 60, dash: bool = True) -> tuple[PageData, list[PipeLabel], int]:
+    """A large synthetic sheet: ``n_mains`` labeled horizontal mains (exploded into short
+    pieces when ``dash``) crossed by ``n_branches`` labeled vertical pipes. Returns
+    (page, labels, number of pipe segments)."""
+    from app.pipeline.labels import parse_pipe_label
+
+    pb = PageBuilder(width=12000.0, height=8000.0)
+    san = style_key(1.4)
+    cw = style_key(0.7, "#1f3fbf")
+    labels: list[PipeLabel] = []
+    n_pipe = 0
+    for i in range(n_mains):
+        y = 100.0 + i * 70.0
+        x0, x1 = 100.0, 11800.0
+        if dash:  # sloppy exploded pipe: 20 pt pieces with 1 pt gaps
+            x = x0
+            while x < x1:
+                pb.add_line((x, y), (min(x + 20.0, x1), y), san)
+                n_pipe += 1
+                x += 21.0
+        else:
+            pb.add_line((x0, y), (x1, y), san)
+            n_pipe += 1
+        lab = label(pb, '4"S', (300.0, y - 5.6))
+        labels.append(lab)
+    for j in range(n_branches):
+        x = 250.0 + j * 190.0
+        pb.add_line((x, 60.0), (x, 100.0 + (n_mains - 1) * 70.0 + 30.0), cw)
+        n_pipe += 1
+        labels.append(label(pb, '1"CW', (x + 5.6, 80.0), angle=90.0))
+    return pb.page(), labels, n_pipe
 
 
 # =========================================================================== evaluation

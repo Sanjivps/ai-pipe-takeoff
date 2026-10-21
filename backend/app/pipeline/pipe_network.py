@@ -371,7 +371,9 @@ class _Detector:
         perp = np.abs(rel[:, 0] * u[:, 1] - rel[:, 1] * u[:, 0])
         axial_gap = np.maximum(0.0, np.maximum((t - lb.half) - L, -(t + lb.half)))
         h = lb.size
-        good = ok & (cross <= PARALLEL_SIN) & (perp <= max_perp * h) & (axial_gap <= 0.8 * h)
+        # beside the pipe: must overlap it; on its centre line (inline break): may sit in a gap
+        axial_lim = np.where(perp <= 0.5 * h, 2.0 * h, 0.8 * h)
+        good = ok & (cross <= PARALLEL_SIN) & (perp <= max_perp * h) & (axial_gap <= axial_lim)
         score = perp + 0.6 * axial_gap
         if penalty is not None:
             score = score + penalty
@@ -1235,13 +1237,13 @@ class _Detector:
                 dirs = dirs3
         sizes = [r.size for r in runs]
         known = [s for s in sizes if s is not None]
-        existing = all(bool(r.existing) for r in runs)
 
         def make(ftype: str, system: Optional[str], s1: Optional[float], s2: Optional[float], ang: Optional[float],
-                 conf: float) -> DetectedFitting:
+                 conf: float, at: Optional[Sequence[float]] = None) -> DetectedFitting:
             if s2 is not None and s1 is not None and abs(s2 - s1) < 1e-9 and ftype not in ("tee", "wye", "cross"):
                 s2 = None
-            return DetectedFitting(x=round(float(p[0]), 3), y=round(float(p[1]), 3), type=ftype,
+            q = p if at is None else at
+            return DetectedFitting(x=round(float(q[0]), 3), y=round(float(q[1]), 3), type=ftype,
                                    system=system or "UNKNOWN", size_in=s1, size2_in=s2,
                                    angle=None if ang is None else round(ang, 1), view_id=vid,
                                    confidence=round(conf * (1.0 if len(known) == n else 0.8), 3))
@@ -1253,9 +1255,9 @@ class _Detector:
             return max(cands, key=lambda r: (r.size or 0.0)).system
 
         if n == 1:
-            if nd in self.risers:
-                d = arms[0][0]
-                return make("elbow_90", runs[0].system, sizes[0], None, _screen_angle(d), 0.75)
+            if nd in self.risers:  # the pipe turns vertical at the riser circle's centre
+                return make("elbow_90", runs[0].system, sizes[0], None, _screen_angle(arms[0][0]), 0.75,
+                            at=self.risers[nd])
             return None
         if n == 2:
             defl = 180.0 - _angle_nd(dirs[0], dirs[1])
