@@ -9,6 +9,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useDeleteProject, useProjects } from '@/api/hooks';
 import type { ProjectOut } from '@/api/types';
 import { ErrorPanel, PageContainer, PageHeader, useBreadcrumbs } from '@/components/layout';
+import { useCanEdit } from '@/features/auth';
 import {
   Button,
   ConfirmDialog,
@@ -52,6 +53,8 @@ export function ProjectsPage() {
   const [creating, setCreating] = useState(false);
   const [toDelete, setToDelete] = useState<ProjectOut | null>(null);
   const remove = useDeleteProject();
+  // View-only accounts see every project but can't create or delete one.
+  const canEdit = useCanEdit();
 
   const list = projects.data ?? [];
   const firstRun = projects.isSuccess && list.length === 0;
@@ -64,7 +67,7 @@ export function ProjectsPage() {
           firstRun ? undefined : 'Each project holds one job’s drawings, sheets and takeoff.'
         }
         actions={
-          firstRun ? undefined : (
+          firstRun || !canEdit ? undefined : (
             <Button variant="primary" leftIcon={<Plus />} onClick={() => setCreating(true)}>
               New project
             </Button>
@@ -82,9 +85,9 @@ export function ProjectsPage() {
           showHomeLink={false}
         />
       ) : firstRun ? (
-        <FirstRun onCreate={() => setCreating(true)} />
+        <FirstRun onCreate={canEdit ? () => setCreating(true) : undefined} />
       ) : (
-        <ProjectsTable projects={list} onDelete={setToDelete} />
+        <ProjectsTable projects={list} onDelete={canEdit ? setToDelete : undefined} />
       )}
 
       <NewProjectDialog open={creating} onOpenChange={setCreating} />
@@ -122,7 +125,8 @@ const STEPS = [
   },
 ] as const;
 
-function FirstRun({ onCreate }: { onCreate: () => void }) {
+/** `onCreate` is left out for view-only accounts: they wait for a project to be shared. */
+function FirstRun({ onCreate }: { onCreate?: () => void }) {
   return (
     <section
       aria-labelledby="first-run-title"
@@ -151,9 +155,16 @@ function FirstRun({ onCreate }: { onCreate: () => void }) {
           </li>
         ))}
       </ol>
-      <Button variant="primary" size="lg" leftIcon={<Plus />} onClick={onCreate} className="mt-8">
-        New project
-      </Button>
+      {onCreate ? (
+        <Button variant="primary" size="lg" leftIcon={<Plus />} onClick={onCreate} className="mt-8">
+          New project
+        </Button>
+      ) : (
+        <p className="mt-8 text-sm text-ink-muted">
+          Your account is view-only. Projects appear here once an estimator or an admin creates
+          them.
+        </p>
+      )}
     </section>
   );
 }
@@ -165,7 +176,8 @@ function ProjectsTable({
   onDelete,
 }: {
   projects: ProjectOut[];
-  onDelete: (project: ProjectOut) => void;
+  /** Left out for view-only accounts (no delete action). */
+  onDelete?: (project: ProjectOut) => void;
 }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
@@ -231,7 +243,7 @@ function ProjectsTable({
                 key={project.id}
                 project={project}
                 onClick={(e) => openRow(e, project)}
-                onDelete={() => onDelete(project)}
+                onDelete={onDelete ? () => onDelete(project) : undefined}
               />
             ))}
           </TBody>
@@ -261,7 +273,7 @@ function ProjectRow({
 }: {
   project: ProjectOut;
   onClick: (event: MouseEvent<HTMLTableRowElement>) => void;
-  onDelete: () => void;
+  onDelete?: () => void;
 }) {
   const navigate = useNavigate();
   const { stats } = project;
@@ -331,10 +343,14 @@ function ProjectRow({
             >
               Open project
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem icon={<Trash2 />} danger onSelect={onDelete}>
-              Delete project
-            </DropdownMenuItem>
+            {onDelete ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem icon={<Trash2 />} danger onSelect={onDelete}>
+                  Delete project
+                </DropdownMenuItem>
+              </>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       </TD>

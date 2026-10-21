@@ -27,6 +27,7 @@ import { useAuth } from '@/features/auth/auth-context';
 import { formatDateTime, formatRelativeDate } from '@/lib/format';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
+import { AccountActivity } from './AccountActivity';
 import { useDeactivateUser, useUpdateUser, useUsers, type UserOut, type UserResult } from './api';
 import { ROLE_OPTIONS } from './roles';
 import { AddUserDialog, TemporaryPasswordDialog } from './UserDialogs';
@@ -163,6 +164,8 @@ export function UsersPage() {
           </Table>
         </TableContainer>
       )}
+
+      <AccountActivity />
 
       <AddUserDialog
         open={adding}

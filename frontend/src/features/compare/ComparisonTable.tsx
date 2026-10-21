@@ -59,9 +59,12 @@ export function StatusBadge({ status }: { status: RowStatus }) {
 export function ComparisonTable({
   sections,
   projectId,
+  benchmarkId = null,
 }: {
   sections: CategorySection[];
   projectId: string;
+  /** The manual takeoff compared: "Show on drawing" links back to it. */
+  benchmarkId?: string | null;
 }) {
   return (
     <div className="overflow-x-auto rounded-md border border-line bg-surface">
@@ -106,7 +109,7 @@ export function ComparisonTable({
               <Fragment key={group.key}>
                 {section.groups.length > 1 || group.system ? <GroupHeader group={group} /> : null}
                 {group.rows.map((row) => (
-                  <Row key={row.key} row={row} projectId={projectId} />
+                  <Row key={row.key} row={row} projectId={projectId} benchmarkId={benchmarkId} />
                 ))}
               </Fragment>
             ))}
@@ -141,7 +144,15 @@ function GroupHeader({ group }: { group: RowGroup }) {
   );
 }
 
-function Row({ row, projectId }: { row: ComparisonRow; projectId: string }) {
+function Row({
+  row,
+  projectId,
+  benchmarkId,
+}: {
+  row: ComparisonRow;
+  projectId: string;
+  benchmarkId: string | null;
+}) {
   const tone =
     row.status === 'missing'
       ? 'text-danger-fg'
@@ -175,7 +186,7 @@ function Row({ row, projectId }: { row: ComparisonRow; projectId: string }) {
         <Sources row={row} />
       </TD>
       <TD align="right">
-        <ShowRowOnDrawing row={row} projectId={projectId} />
+        <ShowRowOnDrawing row={row} projectId={projectId} benchmarkId={benchmarkId} />
       </TD>
     </TR>
   );
@@ -247,18 +258,28 @@ function Sources({ row }: { row: ComparisonRow }) {
   );
 }
 
-function ShowRowOnDrawing({ row, projectId }: { row: ComparisonRow; projectId: string }) {
+function ShowRowOnDrawing({
+  row,
+  projectId,
+  benchmarkId,
+}: {
+  row: ComparisonRow;
+  projectId: string;
+  benchmarkId: string | null;
+}) {
   const navigate = useNavigate();
   const groups = refsBySheet(row.our_items);
   if (groups.length === 0) return null;
   const label = row.label;
+  const href = (g: { sheetId: string; ids: string[] }) =>
+    highlightHref(projectId, g.sheetId, g.ids, { label, source: 'compare', ref: benchmarkId });
   const name = `Show ${label} on the drawing`;
   if (groups.length === 1) {
     const g = groups[0]!;
     return (
       <Tooltip content={`Show on drawing (${g.label})`}>
         <Link
-          to={highlightHref(projectId, g.sheetId, g.ids, { label })}
+          to={href(g)}
           aria-label={name}
           className={buttonClasses({ variant: 'ghost', size: 'sm', iconOnly: true })}
         >
@@ -275,10 +296,7 @@ function ShowRowOnDrawing({ row, projectId }: { row: ComparisonRow; projectId: s
       <DropdownMenuContent align="end">
         <DropdownMenuLabel>Show on which sheet?</DropdownMenuLabel>
         {groups.map((g) => (
-          <DropdownMenuItem
-            key={g.sheetId}
-            onSelect={() => navigate(highlightHref(projectId, g.sheetId, g.ids, { label }))}
-          >
+          <DropdownMenuItem key={g.sheetId} onSelect={() => navigate(href(g))}>
             <span className="num flex w-full items-center justify-between gap-6">
               <span className="font-medium">{g.label}</span>
               <span className="text-xs text-ink-subtle">

@@ -35,7 +35,7 @@ export function MultiInspector({
   entries: readonly AnyItem[];
   keys: readonly ItemKey[];
 }) {
-  const { actions, editor } = useViewerServices();
+  const { actions, editor, readOnly = false } = useViewerServices();
   const sizeId = useId();
   const typeId = useId();
 
@@ -86,6 +86,7 @@ export function MultiInspector({
             <SystemChips
               value={system ?? null}
               mixed={system === undefined}
+              disabled={readOnly}
               onChange={(code) => void editor.updateMany(keys, { system: code }, 'Change system')}
             />
           </InspectorSection>
@@ -95,7 +96,7 @@ export function MultiInspector({
           <InspectorSection title="Properties">
             <div className="flex flex-col gap-3">
               {withSize.length > 0 ? (
-                <Field label="Size" id={sizeId}>
+                <Field label="Size" id={sizeId} disabled={readOnly}>
                   <SizeSelect
                     id={sizeId}
                     value={size ?? null}
@@ -108,7 +109,7 @@ export function MultiInspector({
                 </Field>
               ) : null}
               {onlyFittings ? (
-                <Field label="Fitting type" id={typeId}>
+                <Field label="Fitting type" id={typeId} disabled={readOnly}>
                   <FittingTypeSelect
                     id={typeId}
                     value={fittingType ?? null}
@@ -120,7 +121,7 @@ export function MultiInspector({
                 </Field>
               ) : null}
               {onlyFixtures ? (
-                <Field label="Fixture type" id={typeId}>
+                <Field label="Fixture type" id={typeId} disabled={readOnly}>
                   <FixtureTypeSelect
                     id={typeId}
                     value={fixtureType ?? null}
@@ -135,6 +136,7 @@ export function MultiInspector({
                 <Checkbox
                   checked={existing === true}
                   indeterminate={existing === undefined}
+                  disabled={readOnly}
                   onCheckedChange={(checked) =>
                     void editor.updateMany(
                       keys,
@@ -151,20 +153,26 @@ export function MultiInspector({
         ) : null}
       </div>
 
-      <div className="flex items-center gap-2 border-t border-line px-4 py-3">
-        <Button
-          variant={unverified > 0 ? 'primary' : 'secondary'}
-          className="flex-1"
-          disabled={unverified === 0}
-          leftIcon={<CheckCircle2 />}
-          onClick={() => actions.verifySelection()}
-        >
-          {unverified > 0 ? `Verify ${formatInteger(unverified)}` : 'All verified'}
-        </Button>
-        <Button variant="secondary" leftIcon={<Trash2 />} onClick={() => void editor.remove(keys)}>
-          Delete
-        </Button>
-      </div>
+      {readOnly ? null : (
+        <div className="flex items-center gap-2 border-t border-line px-4 py-3">
+          <Button
+            variant={unverified > 0 ? 'primary' : 'secondary'}
+            className="flex-1"
+            disabled={unverified === 0}
+            leftIcon={<CheckCircle2 />}
+            onClick={() => actions.verifySelection()}
+          >
+            {unverified > 0 ? `Verify ${formatInteger(unverified)}` : 'All verified'}
+          </Button>
+          <Button
+            variant="secondary"
+            leftIcon={<Trash2 />}
+            onClick={() => void editor.remove(keys)}
+          >
+            Delete
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

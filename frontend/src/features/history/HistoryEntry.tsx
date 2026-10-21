@@ -12,6 +12,8 @@ import {
   Plus,
   RefreshCw,
   Ruler,
+  UserCheck,
+  UserX,
   ScanSearch,
   Trash2,
   Upload,
@@ -40,6 +42,8 @@ const ICONS: Record<AuditAction, LucideIcon> = {
   upload: Upload,
   approve: BadgeCheck,
   unapprove: BadgeX,
+  deactivate: UserX,
+  reactivate: UserCheck,
 };
 
 const TONES: Partial<Record<AuditAction, string>> = {
@@ -47,6 +51,8 @@ const TONES: Partial<Record<AuditAction, string>> = {
   verify: 'text-success',
   approve: 'text-success',
   unapprove: 'text-warning',
+  deactivate: 'text-warning',
+  reactivate: 'text-success',
 };
 
 export function ChangeTable({ rows, className }: { rows: ChangeRow[]; className?: string }) {

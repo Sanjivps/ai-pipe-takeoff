@@ -542,7 +542,11 @@ function ComparisonView({
       </div>
 
       {sections.length > 0 ? (
-        <ComparisonTable sections={sections} projectId={projectId} />
+        <ComparisonTable
+          sections={sections}
+          projectId={projectId}
+          benchmarkId={comparison.benchmark_id}
+        />
       ) : (
         <p className="rounded-md border border-dashed border-line-strong bg-surface px-4 py-8 text-center text-sm text-ink-muted">
           No row matches these filters.{' '}

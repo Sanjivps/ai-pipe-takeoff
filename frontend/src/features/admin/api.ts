@@ -1,8 +1,15 @@
 /** User management API (`/api/users`, admins only) and its TanStack Query hooks. */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
 
 import { apiFetch } from '@/api/client';
 import type { Role } from '@/features/auth/api';
+import type { AuditEventOut } from '@/features/history/types';
 
 export interface UserOut {
   id: string;
@@ -49,9 +56,40 @@ export const updateUser = (userId: string, body: UserUpdate) =>
 export const deactivateUser = (userId: string) =>
   apiFetch<void>(`/users/${enc(userId)}`, { method: 'DELETE' });
 
+/** Account changes (added, role, password reset, deactivated…), newest first. */
+export const listAccountHistory = (
+  page: { limit?: number; before?: number | null } = {},
+  signal?: AbortSignal,
+) =>
+  apiFetch<AuditEventOut[]>('/users/history', {
+    query: { limit: page.limit ?? ACCOUNT_HISTORY_PAGE, before: page.before ?? undefined },
+    signal,
+  });
+
+export const ACCOUNT_HISTORY_PAGE = 20;
+
+/** Every key starts with `users`, so a change to any account refreshes the history too. */
 export const userKeys = {
   all: ['users'] as const,
+  history: ['users', 'history'] as const,
 };
+
+export function useAccountHistory(enabled = true) {
+  return useInfiniteQuery<
+    AuditEventOut[],
+    Error,
+    InfiniteData<AuditEventOut[], number | null>,
+    readonly unknown[],
+    number | null
+  >({
+    queryKey: userKeys.history,
+    queryFn: ({ pageParam, signal }) => listAccountHistory({ before: pageParam }, signal),
+    initialPageParam: null,
+    getNextPageParam: (last) =>
+      last.length < ACCOUNT_HISTORY_PAGE ? undefined : (last[last.length - 1]?.id ?? undefined),
+    enabled,
+  });
+}
 
 export function useUsers(enabled = true) {
   return useQuery({

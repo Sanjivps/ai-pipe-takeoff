@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   changeRows,
+  entityLabel,
   eventItemIds,
   groupByDay,
   typeFilter,
@@ -187,6 +188,40 @@ describe('approval entries', () => {
       { label: 'Pipe', before: null, after: '527.7 LF' },
       { label: 'Fittings', before: null, after: '66' },
       { label: 'Fixtures', before: null, after: '19' },
+    ]);
+  });
+});
+
+describe('template, manual takeoff and account entries', () => {
+  it('files manual takeoffs with the files and names the new kinds', () => {
+    expect(typeFilter('document').types).toBe('document,benchmark');
+    expect(entityLabel('benchmark')).toBe('Manual takeoff');
+    expect(entityLabel('user')).toBe('Account');
+  });
+
+  it('shows readable before → after values', () => {
+    const template = makeEvent({
+      entity_type: 'settings',
+      action: 'update',
+      sheet_id: null,
+      before: { header_row: 7, add_items_sheet: true },
+      after: { header_row: 8, add_items_sheet: false },
+    });
+    expect(changeRows(template, names)).toEqual([
+      { label: 'Header row', before: '7', after: '8' },
+      { label: 'Items tab', before: 'Added', after: 'Left out' },
+    ]);
+    const account = makeEvent({
+      project_id: null,
+      sheet_id: null,
+      entity_type: 'user',
+      action: 'update',
+      before: { role: 'viewer' },
+      after: { role: 'estimator', password_reset: true },
+    });
+    expect(changeRows(account, names)).toEqual([
+      { label: 'Role', before: 'Viewer', after: 'Estimator' },
+      { label: 'Password', before: null, after: 'Reset' },
     ]);
   });
 });

@@ -19,6 +19,8 @@ export interface InlineEditProps {
   /** An empty value is not saved (the edit reverts). */
   required?: boolean;
   maxLength?: number;
+  /** Show the value only, with no way to edit it (view-only accounts). */
+  readOnly?: boolean;
   inputClassName?: string;
   className?: string;
 }
@@ -37,6 +39,7 @@ export function InlineEdit({
   emptyLabel,
   required = false,
   maxLength = 200,
+  readOnly = false,
   inputClassName,
   className,
 }: InlineEditProps) {
@@ -111,6 +114,11 @@ export function InlineEdit({
   }
 
   const shown = pending ?? value;
+  if (readOnly) {
+    return shown ? (
+      <div className={cn('flex min-w-0 items-center gap-1', className)}>{renderValue(shown)}</div>
+    ) : null;
+  }
   if (!shown && emptyLabel) {
     return (
       <Button

@@ -72,7 +72,7 @@ function Provenance({ entry }: { entry: AnyItem }) {
 }
 
 function PipeFields({ pipe }: { pipe: PipeOut }) {
-  const { editor } = useViewerServices();
+  const { editor, readOnly = false } = useViewerServices();
   const { detail } = useViewerModel();
   const sizeId = useId();
   const scale = scaleAt(detail.sheet, pipe.points[0] ?? [0, 0]);
@@ -81,6 +81,7 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
       <InspectorSection title="System">
         <SystemChips
           value={pipe.system}
+          disabled={readOnly}
           onChange={(system) => {
             if (system !== pipe.system)
               void editor.updateItem('pipe', pipe.id, { system }, 'Change system');
@@ -89,7 +90,7 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
       </InspectorSection>
       <InspectorSection title="Pipe">
         <div className="flex flex-col gap-3">
-          <Field label="Size" id={sizeId}>
+          <Field label="Size" id={sizeId} disabled={readOnly}>
             <SizeSelect
               id={sizeId}
               value={pipe.size_in}
@@ -102,6 +103,7 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
           <Switch
             size="sm"
             checked={pipe.existing}
+            disabled={readOnly}
             onCheckedChange={(existing) =>
               void editor.updateItem(
                 'pipe',
@@ -136,14 +138,14 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
 }
 
 function FittingFields({ fitting }: { fitting: FittingOut }) {
-  const { editor } = useViewerServices();
+  const { editor, readOnly = false } = useViewerServices();
   const typeId = useId();
   const sizeId = useId();
   return (
     <>
       <InspectorSection title="Fitting">
         <div className="flex flex-col gap-3">
-          <Field label="Type" id={typeId}>
+          <Field label="Type" id={typeId} disabled={readOnly}>
             <FittingTypeSelect
               id={typeId}
               value={fitting.type}
@@ -153,7 +155,7 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
               }
             />
           </Field>
-          <Field label="Size" id={sizeId}>
+          <Field label="Size" id={sizeId} disabled={readOnly}>
             <SizeSelect
               id={sizeId}
               value={fitting.size_in}
@@ -166,6 +168,7 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
           <Switch
             size="sm"
             checked={fitting.existing}
+            disabled={readOnly}
             onCheckedChange={(existing) =>
               void editor.updateItem(
                 'fitting',
@@ -182,6 +185,7 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
       <InspectorSection title="System">
         <SystemChips
           value={fitting.system}
+          disabled={readOnly}
           onChange={(system) =>
             system !== fitting.system &&
             void editor.updateItem('fitting', fitting.id, { system }, 'Change system')
@@ -193,7 +197,7 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
 }
 
 function FixtureFields({ fixture }: { fixture: FixtureOut }) {
-  const { editor } = useViewerServices();
+  const { editor, readOnly = false } = useViewerServices();
   const typeId = useId();
   const tagId = useId();
   const [tag, setTag] = useState(fixture.tag ?? '');
@@ -206,7 +210,7 @@ function FixtureFields({ fixture }: { fixture: FixtureOut }) {
   return (
     <InspectorSection title="Fixture">
       <div className="flex flex-col gap-3">
-        <Field label="Type" id={typeId}>
+        <Field label="Type" id={typeId} disabled={readOnly}>
           <FixtureTypeSelect
             id={typeId}
             value={fixture.type}
@@ -216,7 +220,7 @@ function FixtureFields({ fixture }: { fixture: FixtureOut }) {
             }
           />
         </Field>
-        <Field label="Tag" id={tagId} hint="As written on the plan, e.g. WC-1.">
+        <Field label="Tag" id={tagId} hint="As written on the plan, e.g. WC-1." disabled={readOnly}>
           <Input
             id={tagId}
             size="sm"
@@ -243,7 +247,7 @@ function FixtureFields({ fixture }: { fixture: FixtureOut }) {
 }
 
 export function ItemInspector({ entry }: { entry: AnyItem }) {
-  const { actions, editor } = useViewerServices();
+  const { actions, editor, readOnly = false } = useViewerServices();
   const vocab = useVocabulary();
   const key = itemKey(entry.kind, entry.item.id);
   const verified = entry.item.status === 'verified';
@@ -304,29 +308,31 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
         </InspectorSection>
       </div>
 
-      <div className="flex items-center gap-2 border-t border-line px-4 py-3">
-        <Button
-          variant={verified ? 'secondary' : 'primary'}
-          className="flex-1"
-          disabled={verified}
-          leftIcon={<CheckCircle2 />}
-          onClick={() => actions.verifySelection()}
-        >
-          {verified ? 'Verified' : 'Mark verified'}
-          {verified ? null : (
-            <Kbd className="ml-1 [&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none">
-              ↵
-            </Kbd>
-          )}
-        </Button>
-        <IconButton
-          label="Delete"
-          icon={<Trash2 />}
-          variant="secondary"
-          shortcut={<Kbd>Del</Kbd>}
-          onClick={() => void editor.remove([key])}
-        />
-      </div>
+      {readOnly ? null : (
+        <div className="flex items-center gap-2 border-t border-line px-4 py-3">
+          <Button
+            variant={verified ? 'secondary' : 'primary'}
+            className="flex-1"
+            disabled={verified}
+            leftIcon={<CheckCircle2 />}
+            onClick={() => actions.verifySelection()}
+          >
+            {verified ? 'Verified' : 'Mark verified'}
+            {verified ? null : (
+              <Kbd className="ml-1 [&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none">
+                ↵
+              </Kbd>
+            )}
+          </Button>
+          <IconButton
+            label="Delete"
+            icon={<Trash2 />}
+            variant="secondary"
+            shortcut={<Kbd>Del</Kbd>}
+            onClick={() => void editor.remove([key])}
+          />
+        </div>
+      )}
     </div>
   );
 }

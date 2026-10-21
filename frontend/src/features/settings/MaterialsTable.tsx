@@ -36,6 +36,8 @@ export interface MaterialsTableProps {
   onMove: (index: number, to: number) => void;
   onDuplicate: (index: number) => void;
   onRemove: (index: number) => void;
+  /** View-only accounts: every field disabled, no row actions. */
+  readOnly?: boolean;
 }
 
 export function MaterialsTable({
@@ -47,6 +49,7 @@ export function MaterialsTable({
   onMove,
   onDuplicate,
   onRemove,
+  readOnly = false,
 }: MaterialsTableProps) {
   const vocab = useVocabulary();
   const systemOptions = vocab.systems.map((s) => ({
@@ -74,9 +77,11 @@ export function MaterialsTable({
               $ per ft
             </TH>
           ) : null}
-          <TH width={44}>
-            <span className="sr-only">Row actions</span>
-          </TH>
+          {readOnly ? null : (
+            <TH width={44}>
+              <span className="sr-only">Row actions</span>
+            </TH>
+          )}
         </TR>
       </THead>
       <TBody>
@@ -90,6 +95,7 @@ export function MaterialsTable({
                   size="sm"
                   aria-label={`${row} system`}
                   value={rule.system}
+                  disabled={readOnly}
                   onValueChange={(system) => onChange(index, { system })}
                   options={
                     systemOptions.some((o) => o.value === rule.system)
@@ -111,6 +117,7 @@ export function MaterialsTable({
                   aria-label={`${row} smallest size`}
                   invalid={Boolean(err?.size)}
                   value={String(rule.min_size_in)}
+                  disabled={readOnly}
                   onValueChange={(v) => onChange(index, { min_size_in: Number(v) })}
                   options={minOptions}
                 />
@@ -121,6 +128,7 @@ export function MaterialsTable({
                   aria-label={`${row} largest size`}
                   invalid={Boolean(err?.size)}
                   value={String(rule.max_size_in)}
+                  disabled={readOnly}
                   onValueChange={(v) => onChange(index, { max_size_in: Number(v) })}
                   options={maxOptions}
                 />
@@ -131,6 +139,7 @@ export function MaterialsTable({
                   aria-label={`${row} material`}
                   invalid={Boolean(err?.material)}
                   value={rule.material}
+                  disabled={readOnly}
                   placeholder="e.g. Cast Iron No-Hub"
                   maxLength={120}
                   onChange={(e) => onChange(index, { material: e.target.value })}
@@ -149,6 +158,7 @@ export function MaterialsTable({
                   aria-label={`${row} stick length in feet`}
                   invalid={Boolean(err?.stick)}
                   value={rule.stick_length_ft}
+                  disabled={readOnly}
                   onChange={(v) => onChange(index, { stick_length_ft: v ?? 0 })}
                   min={0}
                   max={100}
@@ -164,6 +174,7 @@ export function MaterialsTable({
                     aria-label={`${row} price per foot in dollars`}
                     invalid={Boolean(err?.cost)}
                     value={rule.unit_cost_per_ft > 0 ? rule.unit_cost_per_ft : null}
+                    disabled={readOnly}
                     placeholder="Not priced"
                     onChange={(v) => onChange(index, { unit_cost_per_ft: v ?? 0 })}
                     min={0}
@@ -172,41 +183,43 @@ export function MaterialsTable({
                   />
                 </TD>
               ) : null}
-              <TD className="px-1">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <IconButton
-                      size="sm"
-                      label={`${row} actions`}
-                      tooltip={false}
-                      icon={<MoreHorizontal />}
-                    />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent>
-                    <DropdownMenuItem
-                      icon={<ArrowUp />}
-                      disabled={index === 0}
-                      onSelect={() => onMove(index, index - 1)}
-                    >
-                      Move up
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      icon={<ArrowDown />}
-                      disabled={index === rules.length - 1}
-                      onSelect={() => onMove(index, index + 1)}
-                    >
-                      Move down
-                    </DropdownMenuItem>
-                    <DropdownMenuItem icon={<Copy />} onSelect={() => onDuplicate(index)}>
-                      Duplicate
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem icon={<Trash2 />} danger onSelect={() => onRemove(index)}>
-                      Remove
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </TD>
+              {readOnly ? null : (
+                <TD className="px-1">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <IconButton
+                        size="sm"
+                        label={`${row} actions`}
+                        tooltip={false}
+                        icon={<MoreHorizontal />}
+                      />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                      <DropdownMenuItem
+                        icon={<ArrowUp />}
+                        disabled={index === 0}
+                        onSelect={() => onMove(index, index - 1)}
+                      >
+                        Move up
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        icon={<ArrowDown />}
+                        disabled={index === rules.length - 1}
+                        onSelect={() => onMove(index, index + 1)}
+                      >
+                        Move down
+                      </DropdownMenuItem>
+                      <DropdownMenuItem icon={<Copy />} onSelect={() => onDuplicate(index)}>
+                        Duplicate
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem icon={<Trash2 />} danger onSelect={() => onRemove(index)}>
+                        Remove
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TD>
+              )}
             </TR>
           );
         })}

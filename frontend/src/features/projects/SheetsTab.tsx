@@ -6,7 +6,7 @@
  * analysis progresses (the sheet list polls while anything is busy). Clicking a sheet
  * opens it in the viewer. Drawings (PDF, DXF, DWG) can also be dropped anywhere on the tab.
  */
-import { ChevronDown, FileUp, ListChecks, Upload } from 'lucide-react';
+import { ChevronDown, FileText, FileUp, ListChecks, Upload } from 'lucide-react';
 import {
   useCallback,
   useMemo,
@@ -40,6 +40,7 @@ import {
   toast,
   type FileRejection,
 } from '@/components/ui';
+import { useCanEdit } from '@/features/auth';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatInteger } from '@/lib/format';
 
@@ -102,6 +103,8 @@ export function SheetsTab() {
   const sheets = useSheets(projectId);
   const uploads = useUploads();
   const maxBytes = useMaxUploadBytes();
+  // View-only accounts browse the sheets but can't upload, include, review or edit them.
+  const canEdit = useCanEdit();
 
   const addFiles = useCallback(
     (files: readonly File[]) => {
@@ -129,15 +132,24 @@ export function SheetsTab() {
       />
     );
   } else if (documents.data.length === 0 && uploads.items.length === 0) {
-    body = <FirstUpload onFiles={addFiles} maxBytes={maxBytes} />;
+    body = canEdit ? (
+      <FirstUpload onFiles={addFiles} maxBytes={maxBytes} />
+    ) : (
+      <EmptyState
+        icon={<FileText />}
+        title="No drawings yet"
+        description="Sheets appear here once an estimator uploads the drawing set."
+        className="rounded-md border border-dashed border-line-strong bg-surface py-16"
+      />
+    );
   } else {
-    dropEnabled = true;
+    dropEnabled = canEdit;
     body = (
       <SheetsOverview
         projectId={projectId}
         documents={documents.data}
         sheets={sheets.data}
-        onAddFiles={addFiles}
+        onAddFiles={canEdit ? addFiles : undefined}
       />
     );
   }
@@ -298,9 +310,11 @@ function SheetsOverview({
   projectId: string;
   documents: DocumentOut[];
   sheets: SheetOut[];
-  onAddFiles: (files: File[]) => void;
+  /** Left out for view-only accounts: no uploads, and the sheet cards are read-only. */
+  onAddFiles?: (files: File[]) => void;
 }) {
   const uploads = useUploads();
+  const readOnly = !onAddFiles;
   const filters = useSheetFilters();
   const [collapsed, setCollapsed] = useState<Partial<Record<SheetGroupKey, boolean>>>({});
   const [editing, setEditing] = useState<SheetOut | null>(null);
@@ -393,6 +407,14 @@ function SheetsOverview({
     (key === 'other' ? !(noTakeoffGroups || otherNeedsWork) : DEFAULT_COLLAPSED[key]);
 
   const scanned = documents.filter((d) => d.kind === 'raster' || d.kind === 'mixed');
+  // Scanned pages traced from the image (has_vector) carry detections to check.
+  const traced = sheets.some(
+    (s) =>
+      s.is_raster &&
+      s.has_vector &&
+      s.status !== 'skipped' &&
+      scanned.some((d) => d.id === s.document_id),
+  );
   const preparing = documents.filter(
     (d) => isDocumentBusy(d) && !sheets.some((s) => s.document_id === d.id),
   );
@@ -405,7 +427,7 @@ function SheetsOverview({
   const nothingVisible = SHEET_GROUPS.every((g) => visible[g.key].length === 0);
 
   const onFileInput = (event: ChangeEvent<HTMLInputElement>) => {
-    onAddFiles(Array.from(event.target.files ?? []));
+    onAddFiles?.(Array.from(event.target.files ?? []));
     event.target.value = '';
   };
 
@@ -435,19 +457,23 @@ function SheetsOverview({
             label={<FilterLabel text="Needs review" count={reviewQueue} />}
           />
         </div>
-        <Button leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
-          Add drawings
-        </Button>
-        <input
-          ref={fileInput}
-          type="file"
-          accept={DRAWING_ACCEPT}
-          multiple
-          className="sr-only"
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={onFileInput}
-        />
+        {readOnly ? null : (
+          <>
+            <Button leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
+              Add drawings
+            </Button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={DRAWING_ACCEPT}
+              multiple
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={onFileInput}
+            />
+          </>
+        )}
       </div>
 
       <DocumentsPanel
@@ -457,7 +483,18 @@ function SheetsOverview({
         uploads={uploads}
       />
 
-      {scanned.length > 0 ? (
+      {scanned.length > 0 && traced ? (
+        <Callout
+          tone="warning"
+          title="Scanned drawings: detected from the images — check sizes and runs"
+        >
+          {scanned.length === 1 ? scanned[0]?.filename : `${scanned.length} files`}{' '}
+          {scanned.length === 1 ? 'contains' : 'contain'} image-only pages. Pipes, labels and tags
+          were traced from the pictures, so expect missed or misread items, especially on
+          low-resolution scans: calibrate each sheet’s scale and check every item before marking it
+          reviewed. The PDF exported from CAD gives far better results.
+        </Callout>
+      ) : scanned.length > 0 ? (
         <Callout tone="warning" title="Scanned drawings: pipes can’t be detected automatically">
           {scanned.length === 1 ? scanned[0]?.filename : `${scanned.length} files`}{' '}
           {scanned.length === 1 ? 'contains' : 'contain'} image-only pages. Open a sheet to set its
@@ -481,7 +518,7 @@ function SheetsOverview({
         >
           The takeoff is ready to export.
         </Callout>
-      ) : noneReviewed ? (
+      ) : noneReviewed && !readOnly ? (
         <Callout title="Next: review each sheet">
           {takeoffSheets.every((sheet) => sheet.is_raster)
             ? 'Open a sheet to set its scale, then trace pipe and count fittings and fixtures by hand. Mark it reviewed when it’s complete; the takeoff updates as you go.'
@@ -545,6 +582,7 @@ function SheetsOverview({
                 source={shared.get(sheet.id)?.source}
                 countedTwice={shared.get(sheet.id)?.countedTwice}
                 href={`/projects/${projectId}/sheets/${sheet.id}`}
+                readOnly={readOnly}
                 onIncludedChange={onIncludedChange}
                 onReviewedChange={onReviewedChange}
                 onEdit={onEdit}
@@ -556,7 +594,9 @@ function SheetsOverview({
         );
       })}
 
-      <EditSheetDialog projectId={projectId} sheet={editing} onClose={() => setEditing(null)} />
+      {readOnly ? null : (
+        <EditSheetDialog projectId={projectId} sheet={editing} onClose={() => setEditing(null)} />
+      )}
     </div>
   );
 }

@@ -24,7 +24,7 @@ import { FittingGlyph } from '../canvas/symbols';
 import { useViewerServices } from '../state/context';
 import { useViewer, type Tool } from '../state/store';
 import { useUndoSnapshot } from '../state/useEditor';
-import { TOOLS } from '../tools';
+import { TOOLS, VIEW_ONLY_TOOLS } from '../tools';
 import { fittingTypesOf, fixtureTypesOf } from '../vocabulary';
 import { TypePicker } from './TypePicker';
 
@@ -89,7 +89,7 @@ export function FittingTypePicker({ onPicked }: { onPicked?: () => void }) {
 }
 
 export function Toolbar() {
-  const { store, actions, editor } = useViewerServices();
+  const { store, actions, editor, readOnly = false } = useViewerServices();
   const tool = useViewer((s) => s.tool);
   const picker = useViewer((s) => s.toolPicker);
   const undo = useUndoSnapshot(editor.undoStack);
@@ -144,30 +144,38 @@ export function Toolbar() {
       aria-label="Tools"
       className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-2"
     >
-      {GROUPS.map((group, gi) => (
-        <div key={gi} className="flex flex-col items-center gap-1">
-          {gi > 0 ? <span aria-hidden="true" className="my-1 h-px w-6 bg-line" /> : null}
-          {group.map((id) => (id === 'fixture' || id === 'fitting' ? withPicker(id) : button(id)))}
-        </div>
-      ))}
+      {GROUPS.map((all) => (readOnly ? all.filter((t) => VIEW_ONLY_TOOLS.has(t)) : all))
+        .filter((group) => group.length > 0)
+        .map((group, gi) => (
+          <div key={gi} className="flex flex-col items-center gap-1">
+            {gi > 0 ? <span aria-hidden="true" className="my-1 h-px w-6 bg-line" /> : null}
+            {group.map((id) =>
+              id === 'fixture' || id === 'fitting' ? withPicker(id) : button(id),
+            )}
+          </div>
+        ))}
       <div className="mt-auto flex flex-col items-center gap-1">
-        <IconButton
-          label={undo.undoLabel ? `Undo: ${undo.undoLabel}` : 'Undo'}
-          icon={<Undo2 />}
-          tooltipSide="right"
-          shortcut={<Kbd combo="mod+z" />}
-          disabled={!undo.canUndo}
-          onClick={() => void editor.undo()}
-        />
-        <IconButton
-          label={undo.redoLabel ? `Redo: ${undo.redoLabel}` : 'Redo'}
-          icon={<Redo2 />}
-          tooltipSide="right"
-          shortcut={<Kbd combo="shift+mod+z" />}
-          disabled={!undo.canRedo}
-          onClick={() => void editor.redo()}
-        />
-        <span aria-hidden="true" className="my-1 h-px w-6 bg-line" />
+        {readOnly ? null : (
+          <>
+            <IconButton
+              label={undo.undoLabel ? `Undo: ${undo.undoLabel}` : 'Undo'}
+              icon={<Undo2 />}
+              tooltipSide="right"
+              shortcut={<Kbd combo="mod+z" />}
+              disabled={!undo.canUndo}
+              onClick={() => void editor.undo()}
+            />
+            <IconButton
+              label={undo.redoLabel ? `Redo: ${undo.redoLabel}` : 'Redo'}
+              icon={<Redo2 />}
+              tooltipSide="right"
+              shortcut={<Kbd combo="shift+mod+z" />}
+              disabled={!undo.canRedo}
+              onClick={() => void editor.redo()}
+            />
+            <span aria-hidden="true" className="my-1 h-px w-6 bg-line" />
+          </>
+        )}
         <IconButton
           label="Keyboard shortcuts"
           icon={<CircleHelp />}

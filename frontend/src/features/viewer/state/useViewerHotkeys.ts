@@ -19,7 +19,7 @@ export interface HotkeyNav {
 }
 
 export function useViewerHotkeys(services: ViewerServices, nav: HotkeyNav): void {
-  const { store, controller, actions, editor, projectId, sheetId } = services;
+  const { store, controller, actions, editor, projectId, sheetId, readOnly = false } = services;
   const navigate = useNavigate();
   const { data: sheets } = useSheets(projectId);
   const modal = useViewer((s) => Boolean(s.calibration || s.exampleBox || s.helpOpen));
@@ -54,8 +54,12 @@ export function useViewerHotkeys(services: ViewerServices, nav: HotkeyNav): void
       'delete, backspace': () => {
         if (!actions.removeLastPoint()) actions.deleteSelection();
       },
-      'mod+z': () => void editor.undo(),
-      'shift+mod+z, mod+y': () => void editor.redo(),
+      'mod+z': () => {
+        if (!readOnly) void editor.undo();
+      },
+      'shift+mod+z, mod+y': () => {
+        if (!readOnly) void editor.redo();
+      },
       'mod+a': () => actions.selectAll(),
       '0, shift+1': () => controller.fit(),
       'plus, =': () => controller.zoomBy(ZOOM_STEP),

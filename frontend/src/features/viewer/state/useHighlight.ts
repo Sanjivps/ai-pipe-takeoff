@@ -19,7 +19,7 @@ export function useApplyHighlight(
   const modelRef = useRef(model);
   modelRef.current = model;
   const signature = request
-    ? `${request.source}|${request.label ?? ''}|${request.ids.join(',')}`
+    ? `${request.source}|${request.ref ?? ''}|${request.label ?? ''}|${request.ids.join(',')}`
     : '';
 
   useEffect(() => {
@@ -32,6 +32,7 @@ export function useApplyHighlight(
         requested: request.ids.length,
         label: request.label,
         source: request.source,
+        ref: request.ref,
       },
       selection: new Set(keys),
       tool: 'select',

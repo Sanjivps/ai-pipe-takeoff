@@ -13,7 +13,11 @@ export type AuditEntityType =
   | 'project'
   | 'settings'
   | 'document'
-  | 'approval';
+  | 'approval'
+  /** A manual takeoff uploaded on the Compare tab. */
+  | 'benchmark'
+  /** A user account (install-wide; listed for admins on the Users page). */
+  | 'user';
 
 export type AuditAction =
   | 'create'
@@ -27,13 +31,16 @@ export type AuditAction =
   | 'analyze'
   | 'upload'
   | 'approve'
-  | 'unapprove';
+  | 'unapprove'
+  | 'deactivate'
+  | 'reactivate';
 
 /** One entry of the change history, newest first in every list. */
 export interface AuditEventOut {
   /** Increasing id; page backwards with `before=<last id>`. */
   id: number;
-  project_id: string;
+  /** Null for account administration events (install-wide). */
+  project_id: string | null;
   sheet_id: string | null;
   /** Sheet label when the event was recorded (the sheet may be gone since). */
   sheet_label: string | null;

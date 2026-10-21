@@ -22,6 +22,7 @@ import {
   Switch,
   toast,
 } from '@/components/ui';
+import { useCanEdit } from '@/features/auth';
 import { ExcelTemplateCard } from '@/features/exports/ExcelTemplateCard';
 import { Callout } from '@/features/projects/Callout';
 import { useVocabulary } from '@/lib/systems';
@@ -63,6 +64,8 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
   const [draft, setDraft] = useState<ProjectSettings>(saved);
   const [showErrors, setShowErrors] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  // View-only accounts see the settings with every control disabled.
+  const readOnly = !useCanEdit();
 
   // The Excel template saves itself (its own card); only the form's fields count as edits.
   const dirty = !deepEqual(
@@ -122,6 +125,12 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
   return (
     <div className="flex flex-col gap-8 pb-4">
       <h2 className="sr-only">Settings</h2>
+      {readOnly ? (
+        <Callout title="View only">
+          Your account can see this project’s settings but not change them. Ask an estimator or an
+          admin to change them.
+        </Callout>
+      ) : null}
 
       <Section
         title="Takeoff defaults"
@@ -133,6 +142,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
               label="Waste factor"
               hint="Added to measured pipe for cut-offs and scrap."
               error={errors.waste}
+              disabled={readOnly}
             >
               <div className="w-36">
                 <NumberInput
@@ -150,6 +160,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
               label="Hanger spacing"
               hint="One hanger per this many feet of pipe. Enter 0 to leave hangers out."
               error={errors.hanger}
+              disabled={readOnly}
             >
               <div className="w-36">
                 <NumberInput
@@ -167,6 +178,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
           <Switch
             checked={draft.include_existing}
             onCheckedChange={(v) => set('include_existing', v)}
+            disabled={readOnly}
             label="Include existing work in totals"
             description="Pipe and fittings marked (E) on the drawings. Leave off when bidding new work only. The Takeoff tab can still show it on demand."
           />
@@ -181,7 +193,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
           <Switch
             checked={draft.use_llm && !llmUnavailable}
             onCheckedChange={(v) => set('use_llm', v)}
-            disabled={llmUnavailable}
+            disabled={llmUnavailable || readOnly}
             label="Use AI assist when analyzing drawings"
             description="Reads title blocks, legends and fixture schedules on unclear sheets and double-checks pipe labels. Applies the next time drawings are analyzed."
           />
@@ -195,23 +207,25 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
         title="Materials"
         description={`Material${draft.show_pricing ? ', stick length and price' : ' and stick length'} by system and size. Rules are checked top to bottom and the first match is used, so put specific rules above general ones.`}
         actions={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<RotateCcw />}
-              onClick={() => setConfirmReset(true)}
-            >
-              Reset to defaults
-            </Button>
-            <Button
-              size="sm"
-              leftIcon={<Plus />}
-              onClick={() => setMaterials((rules) => [...rules, newMaterialRule()])}
-            >
-              Add material
-            </Button>
-          </>
+          readOnly ? undefined : (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<RotateCcw />}
+                onClick={() => setConfirmReset(true)}
+              >
+                Reset to defaults
+              </Button>
+              <Button
+                size="sm"
+                leftIcon={<Plus />}
+                onClick={() => setMaterials((rules) => [...rules, newMaterialRule()])}
+              >
+                Add material
+              </Button>
+            </>
+          )
         }
       >
         {draft.materials.length === 0 ? (
@@ -227,6 +241,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
               errors={errors.materials}
               showErrors={showErrors}
               showPricing={draft.show_pricing}
+              readOnly={readOnly}
               onChange={(index, patch) =>
                 setMaterials((rules) => rules.map((r, i) => (i === index ? { ...r, ...patch } : r)))
               }
@@ -249,7 +264,11 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
         title="Excel template"
         description="Export straight into your company’s own takeoff form. Upload it once: its columns are matched to the takeoff automatically, and changes here are saved right away."
       >
-        <ExcelTemplateCard projectId={projectId} template={saved.export_template} />
+        <ExcelTemplateCard
+          projectId={projectId}
+          template={saved.export_template}
+          readOnly={readOnly}
+        />
       </Section>
 
       <Section
@@ -260,6 +279,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
           <Switch
             checked={draft.show_pricing}
             onCheckedChange={(v) => set('show_pricing', v)}
+            disabled={readOnly}
             label="Enable pricing columns (optional, not part of the takeoff scope)"
             description="Adds $ per foot to the material rules, prices for fittings and fixtures, and cost columns to the takeoff and its exports."
           />
@@ -269,6 +289,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
               fixtureCosts={draft.fixture_unit_cost}
               onFittingChange={(costs) => set('fitting_unit_cost', costs)}
               onFixtureChange={(costs) => set('fixture_unit_cost', costs)}
+              readOnly={readOnly}
             />
           ) : null}
         </div>

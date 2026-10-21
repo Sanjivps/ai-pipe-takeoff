@@ -19,12 +19,15 @@ export function SystemChips({
   onChange,
   mixed = false,
   label = 'System',
+  disabled = false,
 }: {
   /** Current system code; null when the selection has several. */
   value: string | null;
   onChange: (code: string) => void;
   mixed?: boolean;
   label?: string;
+  /** View-only: the current system is shown, the chips can't be clicked. */
+  disabled?: boolean;
 }) {
   const vocab = useVocabulary();
   const current = value ? vocab.system(value) : null;
@@ -41,13 +44,14 @@ export function SystemChips({
                 role="radio"
                 aria-checked={selected}
                 aria-label={s.name}
+                disabled={disabled}
                 onClick={() => onChange(s.code)}
                 className={cn(
-                  'focus-ring flex h-7 min-w-0 items-center gap-1.5 rounded border px-1.5 text-xs font-medium transition-colors duration-100',
+                  'focus-ring flex h-7 min-w-0 items-center gap-1.5 rounded border px-1.5 text-xs font-medium transition-colors duration-100 disabled:cursor-not-allowed',
                   unknown && 'col-span-2',
                   selected
                     ? 'border-accent bg-accent-subtle text-accent-fg'
-                    : 'border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink',
+                    : 'border-line bg-surface text-ink-muted enabled:hover:border-line-strong enabled:hover:text-ink disabled:opacity-60',
                 )}
               >
                 <span

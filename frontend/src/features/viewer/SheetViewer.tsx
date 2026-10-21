@@ -14,6 +14,7 @@ import { useSheetDetail } from '@/api/hooks';
 import type { ItemKind, SheetDetail } from '@/api/types';
 import { ErrorPanel } from '@/components/layout';
 import { buttonClasses, EmptyState, Skeleton, Spinner } from '@/components/ui';
+import { useCanEdit } from '@/features/auth';
 
 import { CalibrateDialog, ExampleDialog } from './components/ToolDialogs';
 import { FirstRunHints } from './components/FirstRunHints';
@@ -281,10 +282,11 @@ function ViewerWorkspace({
     [detail, indexes, reviewQueue, visible],
   );
 
-  const actions = useViewerActions(store, controller, editor, model);
+  const readOnly = !useCanEdit();
+  const actions = useViewerActions(store, controller, editor, model, readOnly);
   const services = useMemo<ViewerServices>(
-    () => ({ sheetId, projectId, store, controller, editor, actions }),
-    [sheetId, projectId, store, controller, editor, actions],
+    () => ({ sheetId, projectId, store, controller, editor, actions, readOnly }),
+    [sheetId, projectId, store, controller, editor, actions, readOnly],
   );
 
   return (

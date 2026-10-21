@@ -61,6 +61,8 @@ export interface SheetCardProps {
   countedTwice?: boolean;
   /** Viewer route for this sheet. */
   href: string;
+  /** View-only accounts: show whether the sheet is included, with no controls to change it. */
+  readOnly?: boolean;
   onIncludedChange: (sheet: SheetOut, included: boolean) => void;
   onReviewedChange: (sheet: SheetOut, reviewed: boolean) => void;
   onEdit: (sheet: SheetOut) => void;
@@ -232,6 +234,7 @@ function SheetCardImpl({
   source,
   countedTwice = false,
   href,
+  readOnly = false,
   onIncludedChange,
   onReviewedChange,
   onEdit,
@@ -315,28 +318,36 @@ function SheetCardImpl({
       </div>
 
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-line px-3 py-1.5">
-        <Switch
-          size="sm"
-          checked={sheet.included}
-          onCheckedChange={(included) => onIncludedChange(sheet, included)}
-          label={<span className="text-xs font-normal text-ink-muted">Include in takeoff</span>}
-          aria-label={`Include ${label} in takeoff`}
-        />
-        <div className="flex items-center gap-0.5">
-          <IconButton
+        {readOnly ? (
+          <span className="py-1 text-xs text-ink-muted">
+            {sheet.included ? 'Included in takeoff' : 'Not in takeoff'}
+          </span>
+        ) : (
+          <Switch
             size="sm"
-            label={sheet.reviewed ? `Mark ${label} as not reviewed` : `Mark ${label} as reviewed`}
-            tooltip={sheet.reviewed ? 'Reviewed. Click to undo.' : 'Mark as reviewed'}
-            pressed={sheet.reviewed}
-            disabled={busy}
-            icon={<Check />}
-            onClick={() => onReviewedChange(sheet, !sheet.reviewed)}
-            className={
-              sheet.reviewed
-                ? 'bg-success-subtle text-success-fg hover:bg-success-subtle hover:text-success-fg'
-                : undefined
-            }
+            checked={sheet.included}
+            onCheckedChange={(included) => onIncludedChange(sheet, included)}
+            label={<span className="text-xs font-normal text-ink-muted">Include in takeoff</span>}
+            aria-label={`Include ${label} in takeoff`}
           />
+        )}
+        <div className="flex items-center gap-0.5">
+          {readOnly ? null : (
+            <IconButton
+              size="sm"
+              label={sheet.reviewed ? `Mark ${label} as not reviewed` : `Mark ${label} as reviewed`}
+              tooltip={sheet.reviewed ? 'Reviewed. Click to undo.' : 'Mark as reviewed'}
+              pressed={sheet.reviewed}
+              disabled={busy}
+              icon={<Check />}
+              onClick={() => onReviewedChange(sheet, !sheet.reviewed)}
+              className={
+                sheet.reviewed
+                  ? 'bg-success-subtle text-success-fg hover:bg-success-subtle hover:text-success-fg'
+                  : undefined
+              }
+            />
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton
@@ -353,10 +364,12 @@ function SheetCardImpl({
               >
                 Open in new tab
               </DropdownMenuItem>
-              <DropdownMenuItem icon={<PencilLine />} onSelect={() => onEdit(sheet)}>
-                Edit sheet details…
-              </DropdownMenuItem>
-              {inOther && !busy ? (
+              {readOnly ? null : (
+                <DropdownMenuItem icon={<PencilLine />} onSelect={() => onEdit(sheet)}>
+                  Edit sheet details…
+                </DropdownMenuItem>
+              )}
+              {inOther && !busy && !readOnly ? (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -373,7 +386,7 @@ function SheetCardImpl({
                   </DropdownMenuItem>
                 </>
               ) : null}
-              {canReanalyze && !inOther ? (
+              {canReanalyze && !inOther && !readOnly ? (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem icon={<RotateCw />} onSelect={() => onReanalyze(sheet)}>

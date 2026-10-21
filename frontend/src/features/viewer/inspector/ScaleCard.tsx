@@ -29,7 +29,7 @@ const SOURCE_LABEL: Record<ScaleSource, string> = {
 };
 
 export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => void }) {
-  const { actions } = useViewerServices();
+  const { actions, readOnly = false } = useViewerServices();
   const setScale = useSetSheetScale(sheet.project_id);
   const s = sheet.scale;
   const text = scaleShortText(sheet);
@@ -114,39 +114,41 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
         </ul>
       ) : null}
 
-      {scanned ? calibrate : null}
+      {scanned && !readOnly ? calibrate : null}
 
-      <div>
-        <p className="mb-1.5 text-xs font-medium text-ink-muted">
-          {scanned ? 'Or pick a scale' : 'Set the sheet scale'}
-        </p>
-        <div className="grid grid-cols-3 gap-1">
-          {SCALE_PRESETS.map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              disabled={setScale.isPending}
-              onClick={() => applyPreset(p.label)}
-              aria-pressed={current?.label === p.label}
-              className={cn(
-                'focus-ring num h-7 whitespace-nowrap rounded border px-1 text-xs transition-colors duration-100 disabled:opacity-50',
-                current?.label === p.label
-                  ? 'border-accent bg-accent-subtle font-medium text-accent-fg'
-                  : 'border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink',
-              )}
-            >
-              {p.label.replace(' = 1\'-0"', '')}
-            </button>
-          ))}
+      {readOnly ? null : (
+        <div>
+          <p className="mb-1.5 text-xs font-medium text-ink-muted">
+            {scanned ? 'Or pick a scale' : 'Set the sheet scale'}
+          </p>
+          <div className="grid grid-cols-3 gap-1">
+            {SCALE_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                disabled={setScale.isPending}
+                onClick={() => applyPreset(p.label)}
+                aria-pressed={current?.label === p.label}
+                className={cn(
+                  'focus-ring num h-7 whitespace-nowrap rounded border px-1 text-xs transition-colors duration-100 disabled:opacity-50',
+                  current?.label === p.label
+                    ? 'border-accent bg-accent-subtle font-medium text-accent-fg'
+                    : 'border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink',
+                )}
+              >
+                {p.label.replace(' = 1\'-0"', '')}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-2xs text-ink-subtle">
+            {scanned
+              ? 'Half-size print? Use half the printed scale (1/4″ printed → 1/8″).'
+              : 'Each is the paper length of 1′-0″.'}
+          </p>
         </div>
-        <p className="mt-1 text-2xs text-ink-subtle">
-          {scanned
-            ? 'Half-size print? Use half the printed scale (1/4″ printed → 1/8″).'
-            : 'Each is the paper length of 1′-0″.'}
-        </p>
-      </div>
+      )}
 
-      {scanned ? null : calibrate}
+      {scanned || readOnly ? null : calibrate}
     </div>
   );
 }

@@ -57,9 +57,15 @@ export interface ExcelTemplateCardProps {
   projectId: string;
   /** The saved template (`ProjectSettings.export_template`). */
   template: ExportTemplate | null;
+  /** View-only accounts: see the template and download a filled copy; no upload or changes. */
+  readOnly?: boolean;
 }
 
-export function ExcelTemplateCard({ projectId, template }: ExcelTemplateCardProps) {
+export function ExcelTemplateCard({
+  projectId,
+  template,
+  readOnly = false,
+}: ExcelTemplateCardProps) {
   const upload = useUploadExportTemplate(projectId);
   const info = useExportTemplate(projectId, template !== null);
 
@@ -76,6 +82,14 @@ export function ExcelTemplateCard({ projectId, template }: ExcelTemplateCardProp
       },
     });
   };
+
+  if (template === null && !info.data && readOnly) {
+    return (
+      <p className="px-4 py-4 text-sm text-ink-muted">
+        No Excel template is set for this project. Exports use the standard workbook.
+      </p>
+    );
+  }
 
   if (template === null && !info.data) {
     return (
@@ -115,20 +129,30 @@ export function ExcelTemplateCard({ projectId, template }: ExcelTemplateCardProp
     return (
       <div className="flex flex-col gap-4 px-4 py-4">
         <Callout tone="danger" title="The template file couldn’t be read">
-          Upload it again to keep exporting to your form.
+          {readOnly
+            ? 'An estimator or an admin needs to upload it again.'
+            : 'Upload it again to keep exporting to your form.'}
         </Callout>
-        <FileDropzone
-          compact
-          accept={TEMPLATE_ACCEPT}
-          maxSizeBytes={MAX_TEMPLATE_BYTES}
-          onFiles={([file]) => file && onFile(file)}
-          title="Upload the template again"
-        />
+        {readOnly ? null : (
+          <FileDropzone
+            compact
+            accept={TEMPLATE_ACCEPT}
+            maxSizeBytes={MAX_TEMPLATE_BYTES}
+            onFiles={([file]) => file && onFile(file)}
+            title="Upload the template again"
+          />
+        )}
       </div>
     );
   }
 
-  return <TemplateMapping projectId={projectId} info={info.data} onReplace={onFile} />;
+  return (
+    <TemplateMapping
+      projectId={projectId}
+      info={info.data}
+      onReplace={readOnly ? undefined : onFile}
+    />
+  );
 }
 
 function UploadProgress({ name }: { name: string | undefined }) {
@@ -146,15 +170,17 @@ function TemplateMapping({
 }: {
   projectId: string;
   info: ExportTemplateInfo;
-  onReplace: (file: File) => void;
+  /** Left out for view-only accounts: the mapping is shown, not editable. */
+  onReplace?: (file: File) => void;
 }) {
+  const readOnly = !onReplace;
   const update = useUpdateExportTemplate(projectId);
   const remove = useDeleteExportTemplate(projectId);
   const exporter = useExtraExport(projectId);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const { template } = info;
-  const busy = update.isPending;
+  const busy = update.isPending || readOnly;
 
   const onPick = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -165,7 +191,7 @@ function TemplateMapping({
     } else if (file.size > MAX_TEMPLATE_BYTES) {
       toast.warning('Template too large', `The limit is ${formatBytes(MAX_TEMPLATE_BYTES)}.`);
     } else {
-      onReplace(file);
+      onReplace?.(file);
     }
   };
 
@@ -197,7 +223,7 @@ function TemplateMapping({
               {template.uploaded_at
                 ? `Uploaded ${formatRelativeDate(template.uploaded_at)}`
                 : 'Uploaded'}
-              {busy ? (
+              {update.isPending ? (
                 <span className="ml-2 inline-flex items-center gap-1">
                   <Spinner size="xs" /> Saving
                 </span>
@@ -215,25 +241,29 @@ function TemplateMapping({
           >
             Download filled copy
           </Button>
-          <Button size="sm" leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
-            Replace
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            leftIcon={<Trash2 />}
-            onClick={() => setConfirmRemove(true)}
-          >
-            Remove
-          </Button>
-          <input
-            ref={fileInput}
-            type="file"
-            accept={TEMPLATE_ACCEPT}
-            className="hidden"
-            aria-label="Replace the Excel template"
-            onChange={onPick}
-          />
+          {readOnly ? null : (
+            <>
+              <Button size="sm" leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
+                Replace
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                leftIcon={<Trash2 />}
+                onClick={() => setConfirmRemove(true)}
+              >
+                Remove
+              </Button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept={TEMPLATE_ACCEPT}
+                className="hidden"
+                aria-label="Replace the Excel template"
+                onChange={onPick}
+              />
+            </>
+          )}
         </div>
       </div>
 

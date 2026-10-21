@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import { errorMessage } from '@/api/queryClient';
 import type { ApprovalInfo } from '@/api/types';
 import { Button, ConfirmDialog, Field, Textarea, toast } from '@/components/ui';
+import { useCanEdit } from '@/features/auth';
 import { cn } from '@/lib/cn';
 import { formatDateTime } from '@/lib/format';
 
@@ -35,6 +36,8 @@ export function ApprovalPanel({ projectId, approval, warnings }: ApprovalPanelPr
   const [note, setNote] = useState('');
   const approve = useApproveTakeoff(projectId);
   const withdraw = useWithdrawApproval(projectId);
+  // Admins and estimators approve; a view-only account sees the approval only.
+  const canApprove = useCanEdit();
   const open = openReviewWarnings(warnings);
   const approved = Boolean(approval?.approved);
   const stale = approved && Boolean(approval?.stale);
@@ -77,7 +80,11 @@ export function ApprovalPanel({ projectId, approval, warnings }: ApprovalPanelPr
         </h3>
         <p className="text-sm text-ink-muted">
           {!approved ? (
-            'When the quantities are checked, approve the takeoff to record who signed off and when.'
+            canApprove ? (
+              'When the quantities are checked, approve the takeoff to record who signed off and when.'
+            ) : (
+              'An estimator or an admin approves the takeoff once the quantities are checked.'
+            )
           ) : stale ? (
             <>
               Approved by {approvedByText(approval!)}. The quantities have changed since.{' '}
@@ -96,31 +103,33 @@ export function ApprovalPanel({ projectId, approval, warnings }: ApprovalPanelPr
           <p className="mt-1 whitespace-pre-line text-sm text-ink">“{approval.note}”</p>
         ) : null}
       </div>
-      <div className="flex items-center gap-2 print:hidden">
-        {approved ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              withdraw.reset();
-              setWithdrawing(true);
-            }}
-          >
-            Withdraw approval
-          </Button>
-        ) : null}
-        {!approved || stale ? (
-          <Button
-            variant="primary"
-            onClick={() => {
-              approve.reset();
-              setConfirming(true);
-            }}
-          >
-            {stale ? 'Re-approve takeoff' : 'Approve takeoff'}
-          </Button>
-        ) : null}
-      </div>
+      {canApprove ? (
+        <div className="flex items-center gap-2 print:hidden">
+          {approved ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                withdraw.reset();
+                setWithdrawing(true);
+              }}
+            >
+              Withdraw approval
+            </Button>
+          ) : null}
+          {!approved || stale ? (
+            <Button
+              variant="primary"
+              onClick={() => {
+                approve.reset();
+                setConfirming(true);
+              }}
+            >
+              {stale ? 'Re-approve takeoff' : 'Approve takeoff'}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <ConfirmDialog
         open={confirming}

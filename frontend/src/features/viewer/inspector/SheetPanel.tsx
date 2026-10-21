@@ -212,7 +212,7 @@ const LayersSection = memo(function LayersSection({
   sheetId: string;
   styleStats: readonly StyleStatOut[];
 }) {
-  const { projectId, store } = useViewerServices();
+  const { projectId, store, readOnly = false } = useViewerServices();
   const vocab = useVocabulary();
   const reanalyze = useReanalyzeSheet(projectId);
   const job = useJobProgress();
@@ -258,8 +258,9 @@ const LayersSection = memo(function LayersSection({
   return (
     <InspectorSection title="Line styles">
       <p className="mb-3 text-xs text-ink-subtle">
-        Each kind of line on the drawing and what it was read as. If pipe was missed, or walls were
-        picked up as pipe, change the line here. The sheet is re-checked and your edits are kept.
+        {readOnly
+          ? 'Each kind of line on the drawing and what it was read as.'
+          : 'Each kind of line on the drawing and what it was read as. If pipe was missed, or walls were picked up as pipe, change the line here. The sheet is re-checked and your edits are kept.'}
       </p>
       {busy ? (
         <div className="mb-3 flex flex-col gap-1.5">
@@ -291,7 +292,7 @@ const LayersSection = memo(function LayersSection({
             <Select
               size="sm"
               aria-label={`What the ${describeLineStyle(style).toLowerCase()} is`}
-              disabled={busy}
+              disabled={busy || readOnly}
               value={style.classification ?? NOT_PIPE}
               options={options}
               onValueChange={(v) => classify(style, v)}
@@ -319,6 +320,7 @@ const isRasterNotice = (warning: string) => /vector pdf|image-only/i.test(warnin
 
 export function SheetPanel() {
   const { detail } = useViewerModel();
+  const { readOnly = false } = useViewerServices();
   const sheet = detail.sheet;
   const [editing, setEditing] = useState(false);
   const kind = sheetKindText(sheet.discipline, sheet.sheet_type);
@@ -339,18 +341,22 @@ export function SheetPanel() {
               {sheet.title ?? 'Untitled sheet'}
             </p>
           </div>
-          <IconButton
-            size="sm"
-            label="Edit sheet number and title"
-            icon={<PencilLine />}
-            onClick={() => setEditing(true)}
-          />
+          {readOnly ? null : (
+            <IconButton
+              size="sm"
+              label="Edit sheet number and title"
+              icon={<PencilLine />}
+              onClick={() => setEditing(true)}
+            />
+          )}
         </div>
-        <EditSheetDialog
-          projectId={sheet.project_id}
-          sheet={editing ? sheet : null}
-          onClose={() => setEditing(false)}
-        />
+        {readOnly ? null : (
+          <EditSheetDialog
+            projectId={sheet.project_id}
+            sheet={editing ? sheet : null}
+            onClose={() => setEditing(false)}
+          />
+        )}
         {warnings.length > 0 ? (
           <ul className="mt-2 flex flex-col gap-1">
             {warnings.map((w) => (

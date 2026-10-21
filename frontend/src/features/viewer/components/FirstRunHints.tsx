@@ -7,7 +7,7 @@ import { useState } from 'react';
 
 import { Button, IconButton, Kbd } from '@/components/ui';
 
-import { useViewerModel } from '../state/context';
+import { useViewerModel, useViewerServices } from '../state/context';
 
 const STORAGE_KEY = 'estimator.viewer.hints.v1';
 
@@ -52,6 +52,26 @@ function DetectedSteps() {
   );
 }
 
+/** A view-only account: look, measure, follow the history. */
+function ViewOnlySteps() {
+  return (
+    <ol className="flex list-decimal flex-col gap-1.5 pl-4 marker:text-ink-subtle">
+      <li>
+        Pipe, fittings and fixtures found on the drawing are drawn over it in each system’s color.
+      </li>
+      <li>
+        Click an item to see its system, size, review state and history on the right. Click{' '}
+        <span className="font-medium text-ink">Needs review</span> (or press <Kbd>N</Kbd>) to step
+        through the items still to be checked.
+      </li>
+      <li>
+        Use <span className="font-medium text-ink">Measure</span> (<Kbd>M</Kbd>) to check a length.
+        Your account is view-only, so nothing you do here changes the takeoff.
+      </li>
+    </ol>
+  );
+}
+
 /** Steps for an image-only sheet, taken off by hand. */
 function ManualSteps() {
   return (
@@ -77,6 +97,7 @@ function ManualSteps() {
 
 export function FirstRunHints() {
   const { detail } = useViewerModel();
+  const { readOnly = false } = useViewerServices();
   const [open, setOpen] = useState(() => !readDismissed());
   if (!open) return null;
 
@@ -93,11 +114,15 @@ export function FirstRunHints() {
     >
       <div className="mb-2 flex items-start justify-between gap-2">
         <h2 className="text-sm font-semibold text-ink">
-          {manual ? 'Taking off a scanned sheet' : 'Reviewing a sheet'}
+          {readOnly
+            ? 'Viewing a sheet'
+            : manual
+              ? 'Taking off a scanned sheet'
+              : 'Reviewing a sheet'}
         </h2>
         <IconButton label="Close" icon={<X />} size="sm" tooltip={false} onClick={dismiss} />
       </div>
-      {manual ? <ManualSteps /> : <DetectedSteps />}
+      {readOnly ? <ViewOnlySteps /> : manual ? <ManualSteps /> : <DetectedSteps />}
       <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-ink-subtle">
           Press <Kbd>?</Kbd> for all shortcuts.

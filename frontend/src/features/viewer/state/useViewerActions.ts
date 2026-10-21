@@ -9,6 +9,7 @@ import { bboxesUnion, distance } from '@/lib/geometry';
 
 import { anyItemBBox, itemKey, type AnyItem, type ItemKey } from '../lib/items';
 import { stepReviewQueue } from '../lib/review';
+import { VIEW_ONLY_TOOLS } from '../tools';
 import type { ViewerModel } from './context';
 import { EMPTY_DRAFT, type Tool, type ViewerStore } from './store';
 import type { Editor } from './useEditor';
@@ -38,6 +39,8 @@ export function useViewerActions(
   controller: ViewportController,
   editor: Editor,
   model: ViewerModel | null,
+  /** View-only account: editing tools, verify and delete do nothing. */
+  readOnly = false,
 ): ViewerActions {
   const modelRef = useRef(model);
   useEffect(() => {
@@ -60,6 +63,7 @@ export function useViewerActions(
 
     const actions: ViewerActions = {
       setTool(tool) {
+        if (readOnly && !VIEW_ONLY_TOOLS.has(tool)) return;
         const s = store.get();
         const needsType =
           (tool === 'fixture' && !s.fixtureType) || (tool === 'fitting' && !s.fittingType);
@@ -95,7 +99,7 @@ export function useViewerActions(
 
       finishDraft() {
         const s = store.get();
-        if (s.tool === 'pipe' && s.draft.points.length > 0) {
+        if (s.tool === 'pipe' && s.draft.points.length > 0 && !readOnly) {
           const points = s.draft.points;
           store.set({ draft: EMPTY_DRAFT });
           if (points.length >= 2) void editor.drawPipe(points);
@@ -153,11 +157,13 @@ export function useViewerActions(
       },
 
       deleteSelection() {
+        if (readOnly) return;
         const keys = [...store.get().selection];
         if (keys.length > 0) void editor.remove(keys);
       },
 
       verifySelection() {
+        if (readOnly) return;
         const m = modelRef.current;
         const s = store.get();
         const keys = [...s.selection];
@@ -186,7 +192,7 @@ export function useViewerActions(
       },
     };
     return actions;
-  }, [store, controller, editor]);
+  }, [store, controller, editor, readOnly]);
 }
 
 /** Two clicks this close (screen px) count as a double click on the same spot. */

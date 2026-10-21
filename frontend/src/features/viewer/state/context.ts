@@ -23,6 +23,11 @@ export interface ViewerServices {
   controller: ViewportController;
   editor: Editor;
   actions: ViewerActions;
+  /**
+   * View-only account: the drawing, items, history and measure tool only. Edit controls are
+   * hidden or disabled and the actions refuse edits (the server refuses them too).
+   */
+  readOnly?: boolean;
 }
 
 export interface ViewerModel {

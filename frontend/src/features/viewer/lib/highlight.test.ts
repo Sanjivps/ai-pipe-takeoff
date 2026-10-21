@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  BACK_LABELS,
+  highlightBackHref,
   highlightHref,
   highlightMessage,
   MAX_URL_IDS,
@@ -22,7 +24,43 @@ describe('highlight links', () => {
       ids: ['a1', 'b2'],
       label: '4" PVC — Sanitary',
       source: 'takeoff',
+      ref: null,
     });
+  });
+
+  it('remembers a comparison row and the manual takeoff it came from', () => {
+    const href = highlightHref('p1', 's1', ['a1'], {
+      label: '3" Vent',
+      source: 'compare',
+      ref: 'b1',
+    });
+    expect(query(href).get('from')).toBe('compare');
+    expect(query(href).get('ref')).toBe('b1');
+    expect(parseHighlight(query(href))).toEqual({
+      ids: ['a1'],
+      label: '3" Vent',
+      source: 'compare',
+      ref: 'b1',
+    });
+    // A ref that isn't an id is dropped, both ways.
+    expect(
+      query(highlightHref('p1', 's1', ['a1'], { source: 'compare', ref: '../x' })).has('ref'),
+    ).toBe(false);
+    expect(
+      parseHighlight(new URLSearchParams('highlight=a1&from=compare&ref=%3Cb%3E'))?.ref,
+    ).toBeNull();
+    // Unknown sources fall back to the takeoff.
+    expect(parseHighlight(new URLSearchParams('highlight=a1&from=elsewhere'))?.source).toBe(
+      'takeoff',
+    );
+  });
+
+  it('links back to the tab the items were opened from', () => {
+    expect(highlightBackHref('p1', 'takeoff')).toBe('/projects/p1/takeoff');
+    expect(highlightBackHref('p1', 'activity')).toBe('/projects/p1/activity');
+    expect(highlightBackHref('p1', 'compare', 'b1')).toBe('/projects/p1/compare?takeoff=b1');
+    expect(highlightBackHref('p1', 'compare', null)).toBe('/projects/p1/compare');
+    expect(BACK_LABELS.compare).toBe('Back to comparison');
   });
 
   it('keeps a long list in session storage', () => {
@@ -46,7 +84,7 @@ describe('highlight links', () => {
 
   it('drops only the highlight parameters', () => {
     const next = withoutHighlight(
-      new URLSearchParams('highlight=a&label=x&from=activity&review=1'),
+      new URLSearchParams('highlight=a&label=x&from=compare&ref=b1&review=1'),
     );
     expect(next.toString()).toBe('review=1');
   });
@@ -66,5 +104,6 @@ describe('highlight links', () => {
       'Showing 3 of 5 items from the activity log. The others were changed or removed since.',
     );
     expect(highlightMessage(0, 2, 'takeoff')).toMatch(/^None of the 2 items from the takeoff/);
+    expect(highlightMessage(2, 2, 'compare')).toBe('Showing 2 items from the comparison');
   });
 });

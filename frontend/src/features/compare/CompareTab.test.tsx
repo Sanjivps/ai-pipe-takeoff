@@ -97,7 +97,7 @@ describe('CompareTab', () => {
 
     const show = within(table).getByRole('link', { name: 'Show 3" Vent on the drawing' });
     expect(show.getAttribute('href')).toBe(
-      `/projects/${PROJECT_ID}/sheets/s1?highlight=pipe1&label=3%22+Vent`,
+      `/projects/${PROJECT_ID}/sheets/s1?highlight=pipe1&label=3%22+Vent&from=compare&ref=b1`,
     );
     expect(router.state.location.pathname).toBe(URL);
   });

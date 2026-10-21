@@ -23,7 +23,7 @@ export const TYPE_FILTERS: readonly TypeFilter[] = [
   { value: 'fitting', label: 'Fittings', types: 'fitting' },
   { value: 'fixture', label: 'Fixtures', types: 'fixture' },
   { value: 'sheet', label: 'Sheets and scales', types: 'sheet,scale' },
-  { value: 'document', label: 'Files and analysis', types: 'document' },
+  { value: 'document', label: 'Files and analysis', types: 'document,benchmark' },
   { value: 'approval', label: 'Approvals', types: 'approval' },
   { value: 'project', label: 'Project and settings', types: 'project,settings' },
 ];
@@ -142,6 +142,17 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
   pipes: { label: 'Pipes', format: (v) => formatNumber(num(v)) },
   fittings: { label: 'Fittings', format: (v) => formatNumber(num(v)) },
   fixtures: { label: 'Fixtures', format: (v) => formatNumber(num(v)) },
+  filename: { label: 'File', format: text },
+  sheet: { label: 'Worksheet', format: text },
+  header_row: { label: 'Header row', format: text },
+  start_row: { label: 'First data row', format: text },
+  columns_mapped: { label: 'Columns matched', format: (v) => formatNumber(num(v)) },
+  add_items_sheet: { label: 'Items tab', format: yesNo('Added', 'Left out') },
+  lines_compared: { label: 'Lines compared', format: (v) => formatNumber(num(v)) },
+  email: { label: 'Email', format: text },
+  role: { label: 'Role', format: (v) => humanize(v as string) },
+  active: { label: 'Access', format: yesNo('Active', 'Deactivated') },
+  password_reset: { label: 'Password', format: yesNo('Reset', '—') },
 };
 
 /** Geometry is described by the summary ("Moved", "Redrew"); it has no readable value. */
@@ -234,5 +245,9 @@ export function entityLabel(type: AuditEntityType): string {
       return 'File';
     case 'approval':
       return 'Approval';
+    case 'benchmark':
+      return 'Manual takeoff';
+    case 'user':
+      return 'Account';
   }
 }

@@ -12,6 +12,8 @@ export interface UnitPricesProps {
   fixtureCosts: Record<string, number>;
   onFittingChange: (costs: Record<string, number>) => void;
   onFixtureChange: (costs: Record<string, number>) => void;
+  /** View-only accounts: prices shown, not editable. */
+  readOnly?: boolean;
 }
 
 export function UnitPrices({
@@ -19,6 +21,7 @@ export function UnitPrices({
   fixtureCosts,
   onFittingChange,
   onFixtureChange,
+  readOnly = false,
 }: UnitPricesProps) {
   const vocab = useVocabulary();
   return (
@@ -27,12 +30,14 @@ export function UnitPrices({
         title="Fittings"
         items={vocab.fittingTypes.map((f) => ({ code: f.code, name: f.name }))}
         costs={fittingCosts}
+        readOnly={readOnly}
         onChange={(code, value) => onFittingChange(withPrice(fittingCosts, code, value))}
       />
       <PriceList
         title="Fixtures and equipment"
         items={vocab.fixtureTypes.map((f) => ({ code: f.code, name: f.name }))}
         costs={fixtureCosts}
+        readOnly={readOnly}
         onChange={(code, value) => onFixtureChange(withPrice(fixtureCosts, code, value))}
       />
     </div>
@@ -44,11 +49,13 @@ function PriceList({
   items,
   costs,
   onChange,
+  readOnly,
 }: {
   title: string;
   items: { code: string; name: string }[];
   costs: Record<string, number>;
   onChange: (code: string, value: number | null) => void;
+  readOnly: boolean;
 }) {
   if (items.length === 0) return null;
   return (
@@ -73,6 +80,7 @@ function PriceList({
                     size="sm"
                     aria-label={`${item.name} price in dollars`}
                     value={cost > 0 ? cost : null}
+                    disabled={readOnly}
                     placeholder="Not priced"
                     onChange={(v) => onChange(item.code, v)}
                     min={0}

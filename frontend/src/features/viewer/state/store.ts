@@ -82,7 +82,9 @@ export interface HighlightInfo {
   /** Ids asked for (some may no longer be on the sheet). */
   requested: number;
   label: string | null;
-  source: 'takeoff' | 'activity';
+  source: 'takeoff' | 'activity' | 'compare';
+  /** Manual takeoff id when opened from the Compare tab (for the back link). */
+  ref?: string | null;
 }
 
 export const EMPTY_DRAFT: Draft = { points: [], cursor: null, snap: 'none' };

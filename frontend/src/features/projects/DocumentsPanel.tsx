@@ -18,6 +18,7 @@ import {
   toast,
   Tooltip,
 } from '@/components/ui';
+import { useCanEdit } from '@/features/auth';
 import { formatBytes, formatDateTime, formatFraction, formatRelativeDate } from '@/lib/format';
 
 import type { UploadItem, UploadQueue } from './api';
@@ -59,6 +60,7 @@ export function DocumentsPanel({
   const reanalyze = useReanalyzeDocument(projectId);
   const [toDelete, setToDelete] = useState<DocumentOut | null>(null);
   const [toRetry, setToRetry] = useState<DocumentOut | null>(null);
+  const canEdit = useCanEdit();
 
   if (documents.length === 0 && uploads.items.length === 0) return null;
 
@@ -83,8 +85,8 @@ export function DocumentsPanel({
             key={doc.id}
             doc={doc}
             retrying={reanalyze.isPending && reanalyze.variables === doc.id}
-            onRetry={() => onRetry(doc)}
-            onDelete={() => setToDelete(doc)}
+            onRetry={canEdit ? () => onRetry(doc) : undefined}
+            onDelete={canEdit ? () => setToDelete(doc) : undefined}
           />
         ))}
       </ul>
@@ -224,8 +226,9 @@ function DocumentRow({
 }: {
   doc: DocumentOut;
   retrying: boolean;
-  onRetry: () => void;
-  onDelete: () => void;
+  /** Left out for view-only accounts, like `onDelete`. */
+  onRetry?: () => void;
+  onDelete?: () => void;
 }) {
   const busy = isDocumentBusy(doc);
   const failed = doc.status === 'error';
@@ -273,19 +276,23 @@ function DocumentRow({
         ) : failed ? (
           <>
             <Badge tone="danger">Failed</Badge>
-            <Button size="sm" leftIcon={<RotateCw />} loading={retrying} onClick={onRetry}>
-              Retry analysis
-            </Button>
+            {onRetry ? (
+              <Button size="sm" leftIcon={<RotateCw />} loading={retrying} onClick={onRetry}>
+                Retry analysis
+              </Button>
+            ) : null}
           </>
         ) : (
           <Badge tone="success">Ready</Badge>
         )}
-        <IconButton
-          size="sm"
-          label={`Delete ${doc.filename}`}
-          icon={<Trash2 />}
-          onClick={onDelete}
-        />
+        {onDelete ? (
+          <IconButton
+            size="sm"
+            label={`Delete ${doc.filename}`}
+            icon={<Trash2 />}
+            onClick={onDelete}
+          />
+        ) : null}
       </div>
     </li>
   );

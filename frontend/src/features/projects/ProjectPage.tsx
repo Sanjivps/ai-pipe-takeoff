@@ -19,6 +19,7 @@ import {
   useBreadcrumbs,
 } from '@/components/layout';
 import { ProgressBar, Skeleton, Spinner } from '@/components/ui';
+import { useCanEdit } from '@/features/auth';
 import { formatDateTime, formatFraction, formatInteger, formatRelativeDate } from '@/lib/format';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
@@ -98,6 +99,7 @@ function ProjectHeader({ project }: { project: ProjectOut | undefined }) {
 
 function LoadedProjectHeader({ project }: { project: ProjectOut }) {
   const update = useUpdateProject(project.id);
+  const canEdit = useCanEdit();
   const progress = reviewProgress(project.stats);
 
   return (
@@ -108,6 +110,7 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
           label="Project name"
           editLabel="Rename project"
           required
+          readOnly={!canEdit}
           onSave={(name) => update.mutateAsync({ name })}
           inputClassName="h-9 max-w-xl text-2xl font-semibold"
           renderValue={(name) => (
@@ -120,6 +123,7 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
             label="Client"
             editLabel="Edit client"
             emptyLabel="Add client"
+            readOnly={!canEdit}
             onSave={(client) => update.mutateAsync({ client: client || null })}
             inputClassName="h-7 w-72 text-sm"
             renderValue={(client) => <span className="truncate text-ink-muted">{client}</span>}

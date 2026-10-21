@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { setAccountSignIn } from '@/api/auth';
 import { makeAuthStatus, makeAuthUser, renderApp } from '@/features/auth/testUtils';
+import { makeEvent } from '@/features/history/testData';
+import type { AuditEventOut } from '@/features/history/types';
 import { makeHealth, makeMeta } from '@/test/fixtures';
 import { mockApi } from '@/test/mockApi';
 
@@ -28,9 +30,14 @@ function makeUser(overrides: Partial<UserOut> = {}): UserOut {
   };
 }
 
-function usersServer(initial: UserOut[], me = makeAuthUser()) {
+function usersServer(initial: UserOut[], me = makeAuthUser(), history: AuditEventOut[] = []) {
   let users = [...initial];
   const api = mockApi({
+    'GET /api/users/history': ({ query }) => {
+      const before = Number(query.get('before') ?? Infinity);
+      const limit = Number(query.get('limit') ?? 20);
+      return history.filter((e) => e.id < before).slice(0, limit);
+    },
     'GET /api/auth/status': makeAuthStatus({ user: me }),
     'GET /api/health': makeHealth(),
     'GET /api/meta': makeMeta(),
@@ -168,10 +175,75 @@ describe('UsersPage', () => {
     expect(await screen.findByText('Deactivated')).toBeInTheDocument();
   });
 
+  it('lists account changes, newest first, with older ones on request', async () => {
+    const account = (n: number, summary: string, overrides: Partial<AuditEventOut> = {}) =>
+      makeEvent({
+        id: n,
+        project_id: null,
+        sheet_id: null,
+        sheet_label: null,
+        entity_type: 'user',
+        entity_id: 'u2',
+        action: 'update',
+        summary,
+        before: null,
+        after: null,
+        actor_id: 'u1',
+        actor_name: 'Avery Admin',
+        ...overrides,
+      });
+    const history = [
+      account(
+        30,
+        'Deactivated Erin Estimator’s account (signed out everywhere; kept for the history)',
+        {
+          action: 'deactivate',
+          before: { active: true },
+          after: { active: false },
+        },
+      ),
+      account(29, 'Changed Erin Estimator’s role from estimator to viewer', {
+        before: { role: 'estimator' },
+        after: { role: 'viewer' },
+      }),
+      ...Array.from({ length: 19 }, (_, i) =>
+        account(28 - i, `Renamed someone ${i}`, {
+          before: { name: `A${i}` },
+          after: { name: `B${i}` },
+        }),
+      ),
+      account(
+        9,
+        'Added Erin Estimator (erin@example.com) as an estimator, with a temporary password',
+        {
+          action: 'create',
+        },
+      ),
+    ];
+    const api = usersServer([makeUser(), ERIN], makeAuthUser(), history);
+    const { user } = renderApp('/admin/users');
+
+    const list = await screen.findByRole('list', { name: 'Account changes' });
+    const entries = within(list).getAllByRole('listitem');
+    expect(entries).toHaveLength(20);
+    expect(entries[0]).toHaveTextContent(/^Account: Deactivated Erin Estimator’s account/);
+    expect(entries[0]).toHaveTextContent('Avery Admin');
+    expect(entries[0]).toHaveTextContent('AccessActive→Deactivated');
+    expect(entries[1]).toHaveTextContent('RoleEstimator→Viewer');
+
+    await user.click(screen.getByRole('button', { name: 'Show older changes' }));
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(22));
+    expect(within(list).getByText(/^Added Erin Estimator/)).toBeInTheDocument();
+    expect(
+      api.calls.filter((c) => c.path === '/api/users/history').map((c) => c.query.get('before')),
+    ).toEqual([null, '11']);
+  });
+
   it('tells non-admins to ask an admin', async () => {
     const api = usersServer([], makeAuthUser({ role: 'estimator', name: 'Erin Estimator' }));
     renderApp('/admin/users');
     expect(await screen.findByText('Only admins can manage users')).toBeInTheDocument();
     expect(api.calls.some((c) => c.path === '/api/users')).toBe(false);
+    expect(api.calls.some((c) => c.path === '/api/users/history')).toBe(false);
   });
 });

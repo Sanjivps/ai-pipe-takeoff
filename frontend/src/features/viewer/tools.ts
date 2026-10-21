@@ -59,6 +59,9 @@ export const TOOLS: readonly ToolInfo[] = [
   },
 ];
 
+/** Tools that change nothing: all a view-only account gets. */
+export const VIEW_ONLY_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['select', 'pan', 'measure']);
+
 export const TOOL_BY_ID: Record<Tool, ToolInfo> = Object.fromEntries(
   TOOLS.map((t) => [t.id, t]),
 ) as Record<Tool, ToolInfo>;

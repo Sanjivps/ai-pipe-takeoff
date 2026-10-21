@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  Eye,
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useReanalyzeSheet, useSheets, useUpdateSheet } from '@/api/hooks';
 import type { SheetOut } from '@/api/types';
 import {
+  Badge,
   Button,
   buttonClasses,
   ConfirmDialog,
@@ -264,6 +266,7 @@ function ReanalyzeMenu({ sheet }: { sheet: SheetOut }) {
 
 export function ViewerHeader({ nav }: { nav: SheetNav }) {
   const { detail } = useViewerModel();
+  const { readOnly = false } = useViewerServices();
   const sheet = detail.sheet;
   const updateSheet = useUpdateSheet(sheet.project_id);
   const job = useJobProgress();
@@ -284,21 +287,37 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <ReviewButton />
         <ScaleChip sheet={sheet} />
-        <Button
-          size="sm"
-          variant={sheet.reviewed ? 'secondary' : 'ghost'}
-          aria-pressed={sheet.reviewed}
-          leftIcon={sheet.reviewed ? <CircleCheck className="text-success" /> : <Check />}
-          onClick={() =>
-            updateSheet.mutate({ sheetId: sheet.id, patch: { reviewed: !sheet.reviewed } })
-          }
-          className={cn(sheet.reviewed && 'border-success/40 text-success-fg')}
-        >
-          <span className="max-md:hidden">
-            {sheet.reviewed ? 'Sheet reviewed' : 'Mark sheet reviewed'}
-          </span>
-        </Button>
-        <ReanalyzeMenu sheet={sheet} />
+        {readOnly ? (
+          <>
+            {sheet.reviewed ? (
+              <span className="flex h-8 items-center gap-1.5 px-1 text-sm text-success-fg">
+                <CircleCheck className="size-4" aria-hidden="true" />
+                <span className="max-md:hidden">Sheet reviewed</span>
+              </span>
+            ) : null}
+            <Badge tone="neutral" outline icon={<Eye />}>
+              View only
+            </Badge>
+          </>
+        ) : (
+          <>
+            <Button
+              size="sm"
+              variant={sheet.reviewed ? 'secondary' : 'ghost'}
+              aria-pressed={sheet.reviewed}
+              leftIcon={sheet.reviewed ? <CircleCheck className="text-success" /> : <Check />}
+              onClick={() =>
+                updateSheet.mutate({ sheetId: sheet.id, patch: { reviewed: !sheet.reviewed } })
+              }
+              className={cn(sheet.reviewed && 'border-success/40 text-success-fg')}
+            >
+              <span className="max-md:hidden">
+                {sheet.reviewed ? 'Sheet reviewed' : 'Mark sheet reviewed'}
+              </span>
+            </Button>
+            <ReanalyzeMenu sheet={sheet} />
+          </>
+        )}
       </div>
 
       {job.active ? (
