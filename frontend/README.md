@@ -121,7 +121,9 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
 - **Uploads**: `upload.mutate({ file, onProgress })`. The result has the `job`; follow it with
   `useJob(job.id)` or rely on `useActiveJobs`. A file already in the project is refused with 409
   (`isDuplicateUpload(error)`); `allowDuplicate: true` uploads it anyway. The upload queue in
-  `features/projects/api.ts` reports upload failures itself (the hook is `silent`).
+  `features/projects/api.ts` reports upload failures itself (the hook is `silent`). Drawings
+  are PDF, DXF or DWG (`DRAWING_ACCEPT` in `features/projects/cad.ts`); a document with
+  `source_format` `dxf` / `dwg` gets a CAD badge and counts sheets (layouts), not pages.
 - **Exports**: `downloadExport(projectId, 'xlsx' | 'csv' | 'pdf', opts)` fetches the file and
   saves it under the server's filename (it rejects with `ApiError`), and `exportUrl(...)` gives a plain link.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
