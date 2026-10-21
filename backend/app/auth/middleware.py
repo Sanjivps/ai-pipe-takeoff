@@ -36,8 +36,8 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 HEALTH_PATH = "/api/health"
 #: Answer without a session (each checks what it needs itself).
 PUBLIC_API_PATHS = frozenset({HEALTH_PATH, "/api/auth/status", "/api/auth/login", "/api/auth/setup", "/api/auth/logout"})
-#: The only changes a view-only account may make.
-VIEWER_WRITABLE_PATHS = frozenset({"/api/auth/logout", "/api/auth/password"})
+#: The only changes a view-only account may make (signing in again switches accounts).
+VIEWER_WRITABLE_PATHS = frozenset({"/api/auth/logout", "/api/auth/password", "/api/auth/login"})
 #: Sign-in endpoints get the same-site check even with no credentials (login CSRF).
 SIGN_IN_PATHS = frozenset({"/api/auth/login", "/api/auth/setup"})
 
@@ -172,7 +172,9 @@ class AuthMiddleware:
             state["user"] = resolved.user
             state["auth_session_id"] = resolved.session_id
         stale_cookie = bool(token) and resolved is None
-        if is_api and path not in PUBLIC_API_PATHS and resolved is None and service.sign_in_required(mode, settings):
+        # CORS preflights never carry cookies: let them through to the CORS middleware.
+        needs_session = is_api and path not in PUBLIC_API_PATHS and method != "OPTIONS"
+        if needs_session and resolved is None and service.sign_in_required(mode, settings):
             await deny(401, SETUP_DETAIL if mode == "setup" else SIGN_IN_DETAIL, clear_cookie=stale_cookie)
             return
         if is_api and unsafe and (resolved is not None or path in SIGN_IN_PATHS) and not same_site_request(headers):

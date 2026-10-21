@@ -420,6 +420,8 @@ def test_viewer_is_read_only(client):
     # A viewer may still change their own password and sign out.
     r = viewer.post("/api/auth/password", json={"current_password": "viewer password 1", "new_password": "viewer password 2"})
     assert r.status_code == 204
+    # ...and sign in again (e.g. as someone else) without signing out first.
+    assert _login(viewer, "vic@example.com", "viewer password 2").status_code == 200
     assert viewer.post("/api/auth/logout").status_code == 204
 
 
@@ -652,3 +654,13 @@ def test_old_database_gets_new_columns_on_any_backend():
     db.init_db()
     columns = {c["name"] for c in inspect(db.get_engine()).get_columns("fittings")}
     assert "existing" in columns
+
+
+def test_cors_preflight_is_not_blocked_by_sign_in(client):
+    _setup(client)
+    anon = TestClient(client.app)
+    r = anon.options("/api/projects", headers={
+        "Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
+    })
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert r.headers["access-control-allow-credentials"] == "true"

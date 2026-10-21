@@ -27,6 +27,7 @@ frontend/coverage
 # not needed at runtime
 backend/tests/
 backend/scripts/
+!backend/scripts/backup.py
 docs/
 *.md
 !frontend/**/*.md
