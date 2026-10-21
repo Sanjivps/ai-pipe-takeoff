@@ -7,6 +7,8 @@
 /samples/
 /data/
 /backend/data/
+/backend/backups/
+estimator-backup-*.tar.gz
 *.pdf
 !backend/tests/fixtures/generated/*.pdf
 
