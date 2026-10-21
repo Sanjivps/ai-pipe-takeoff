@@ -305,6 +305,24 @@ def test_reanalyze_with_real_pipeline_is_stable(client, runs):
     assert after["sheet"]["status"] == "ready"
 
 
+def test_style_override_reanalysis(client, runs):
+    """Estimator marks the dashed pen as 'not a pipe' -> its runs disappear; clearing restores them."""
+    run = runs("plan_samestyle")
+    sid = run.sheets[0]["id"]
+    stats = run.details[sid]["style_stats"]
+    vent = next(x["style"] for x in stats if x["classification"] == "VENT")
+    n_before = len(run.details[sid]["pipes"])
+    n_vent = sum(1 for p in run.details[sid]["pipes"] if p["style"] == vent)
+    assert n_vent > 0
+    job = client.post(f"/api/sheets/{sid}/reanalyze", json={"style_overrides": {vent: None}}).json()
+    assert wait_job(client, job["id"])["status"] == "done"
+    after = client.get(f"/api/sheets/{sid}").json()
+    assert not any(p["style"] == vent for p in after["pipes"]) and len(after["pipes"]) < n_before
+    job = client.post(f"/api/sheets/{sid}/reanalyze", json={"style_overrides": {vent: ""}}).json()
+    assert wait_job(client, job["id"])["status"] == "done"
+    assert len(client.get(f"/api/sheets/{sid}").json()["pipes"]) == n_before
+
+
 def test_count_by_example_with_real_matcher(client, runs):
     run = runs("plan_layers")
     sheet = run.sheets[0]
@@ -338,6 +356,12 @@ def test_raster_set_is_handled_gracefully(client, runs):
     assert pipe["length_ft"] == pytest.approx(10.0)
     tk = client.get(f"/api/projects/{run.project_id}/takeoff").json()
     assert tk["summary"]["total_pipe_ft"] == pytest.approx(10.0)
+
+    # count-by-example on the scan (raster template matching)
+    truth = load_truth("set_raster")["pages"][2]
+    wcs = [f for f in truth["fixtures"] if f["type"] == "water_closet"]
+    r = client.post(f"/api/sheets/{s['id']}/fixtures/find-similar", json={"bbox": wcs[0]["bbox"], "type": "water_closet"})
+    assert r.status_code == 200 and len(r.json()["created"]) >= len(wcs) - 1
 
 
 @pytest.mark.skipif(not os.environ.get("E2E_CLIENT_SET"), reason="set E2E_CLIENT_SET=1 to run on samples/scan_set.pdf")
