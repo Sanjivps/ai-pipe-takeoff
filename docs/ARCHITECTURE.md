@@ -14,11 +14,15 @@ for review. Manual takeoff tools (calibrate, draw pipe, count) work on every she
 
 | Layer | Choice |
 |---|---|
-| Backend | Python 3.12, FastAPI, SQLAlchemy 2 (SQLite), PDFium via `pypdfium2` (page content, text, rendering) + `pikepdf` (PDF structure, writing), numpy, shapely, networkx, opencv-headless — every dependency permissively licensed, see [Licensing](#licensing) |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2 (SQLite, or PostgreSQL via `DATABASE_URL`), PDFium via `pypdfium2` (page content, text, rendering) + `pikepdf` (PDF structure, writing), `ezdxf` + matplotlib (DXF / DWG intake), numpy, scipy, shapely, opencv-headless, openpyxl — every dependency permissively licensed, see [Licensing](#licensing) |
+| Local OCR | RapidOCR with the PP-OCR models bundled in its wheel, on onnxruntime; nothing leaves the server. Reads "Print to PDF" sheets whose text is drawn as outlines, and scanned sheets |
+| Symbol detector | optional ONNX model run on onnxruntime (`symbol_detector.py`), off until a model file is installed; trained offline with PyTorch (`backend/detector`, training only) — see docs/DETECTOR.md |
 | Vision LLM | Anthropic Claude (`anthropic` SDK), optional — enabled when `ANTHROPIC_API_KEY` is set |
-| Jobs | In-process worker thread pool, job rows in DB, polled by the UI |
+| Jobs | In-process worker thread pool (`WORKERS` documents at once), job rows in DB, polled by the UI; OCR and scanned-page tracing on one shared pool of `OCR_WORKERS` processes; count-by-example over a project as a job of its own |
 | Frontend | React 18 + TypeScript + Vite, Tailwind CSS, React Router, TanStack Query; SVG overlay viewer |
-| Packaging | one Docker image (FastAPI serves the API and the built SPA on :8000) via `docker compose up`; `make dev` for development |
+| Packaging | one Docker image (FastAPI serves the API and the built SPA on :8000) via `docker compose up`; `make dev` for development; production kit in `deploy/` + `docker-compose.prod.yml` (Caddy HTTPS, nightly backups, health checks) |
+| Operations | JSON logs with request ids, deep health check (`GET /api/health?deep=1`), optional Sentry (`app/observability.py`, `services/health.py`); runbook docs/OPERATIONS.md |
+| CI | GitHub Actions (`.github/workflows/ci.yml`): backend tests, accuracy gate against `backend/scripts/accuracy_baseline.json`, frontend checks and build, licence policy, Docker image + deploy kit validation; Dependabot update PRs |
 | Access | single-user by default (answers only on `localhost`, published on `127.0.0.1`); a hosted install turns on user accounts (`AUTH_REQUIRED`; roles admin / estimator / viewer, server-side sessions in an HttpOnly cookie, Argon2id passwords), sets `ALLOWED_HOSTS` and runs behind an HTTPS proxy — see docs/DEPLOYMENT.md. The legacy shared `APP_PASSWORD` (HTTP Basic) applies only while no account exists |
 
 ## Coordinate convention (critical)
@@ -57,6 +61,7 @@ upload PDF ─► documents row + job ─► worker: orchestrator.analyze_docume
      notes.read_sheet_text()             → general / keyed notes + keyed-note markers, and on
                                            specification sheets the CSI sections and material
                                            rules (specs.parse_specs) → sheets.meta notes / specs
+     risers.find_levels() / find_diagram_labels() → floor elevations, riser-diagram tag → label
   3. legend.build_legend() per page, merged → abbreviations, line types, symbols, schedule tags
      (+ llm.read_legend / llm.read_schedule ONLY on legend / schedule sheets the vector
       parser found nothing on; drawn schedule rows always win)
@@ -74,8 +79,16 @@ upload PDF ─► documents row + job ─► worker: orchestrator.analyze_docume
        materials.annotate_pipes()        → the material a pipe's own label names (pipe meta)
        schedule_check.check_connections() → labelled branches vs the fixture connection schedule;
                                            mismatches flagged for review (size kept)
+       components.detect_components()    → valves / unions / strainers / P/T ports ON the pipes
+                                           (fittings with the pipe's system and size)
+       risers.find_riser_marks()         → riser fittings (UP / DN / VTR, tag, level)
+     a scanned sheet goes through the same analyze_page() on raster_extract.as_vector(page),
+     then raster_extract.add_detected_symbols() (only with a detector model installed) and
+     raster_extract.adjust_analysis() (every item below the review bar)
   5. persist → sheets / pipes / fittings / fixtures rows (sheet by sheet; UI fills in live)
-UI review/edit ─► REST CRUD ─► takeoff.compute.build_takeoff() ─► exports
+UI review/edit ─► REST CRUD ─► services/takeoff.build: spec_materials.prepare_takeoff (materials)
+              ─► takeoff.compute.build_takeoff() (+ takeoff.vertical: vertical pipe per riser,
+                 couplings per material rule) ─► exports
 ```
 
 Vision-LLM assists run only when `llm.is_available()` (API key set, `LLM_DISABLED` not 1,
@@ -111,10 +124,10 @@ PDFium is not thread-safe: every PDF engine call (extraction, upload inspection,
 crops for the LLM, marked-PDF export) runs under `pdf_extract.PDF_LOCK` (the re-entrant
 `pdf_engine.PDF_LOCK`).
 
-## Module map & ownership
+## Module map
 
-Every module below is owned by exactly one builder. Don't edit files you don't own;
-if you need a change in someone else's module, note it in your final report.
+Public API per module. Pipeline modules are pure functions over `PageData` (no DB access);
+the orchestrator is the only pipeline file that touches the database.
 
 ### `backend/app/pipeline/` (pure functions, no DB access)
 
@@ -126,11 +139,14 @@ if you need a change in someone else's module, note it in your final report.
 | `dxf_extract.py` | CAD intake (ezdxf + matplotlib rendering). `extract_document(cad_path, out_dir, render_dpi=150, thumb_width=480, progress=None, *, keep_geometry=True) -> list[PageData]` — same artifacts and contract as `pdf_extract`, plus `out_dir/source.pdf` (one page per sheet in the same display space, used by the marked-up export and the file download); a `.dwg` is converted first (`dwg_converter()`: `DWG_CONVERTER`, `ODAFileConverter` or `dwg2dxf`). One sheet per paper-space layout with viewports (model space through each VIEWPORT's transform, clip and frozen layers, plus the layout's own entities); otherwise model space fitted on a sheet. INSERTs exploded recursively (BYBLOCK / layer-0 inheritance, MINSERT, ATTRIBs); linetypes → `Style.dashes`, layers → `Style.layer`; TEXT / MTEXT / ATTRIB / dimension text → `TextSpan`. Exact view scales in `PageData.cad_views`; `with_cad_views(cad_views, detected_views)` merges them with the text-detected views (titles, NTS risers) in `orchestrator.analyze_page`. `sniff_format(head, filename)` |
 | `ocr_text.py` | Text recovery for vector pages whose text is drawn as shapes, and the parallel page reader. `needs_ocr(page) -> bool` (many glyph-sized fill-only paths, little real text); `recover_drawn_text(pdf_path, page, *, enabled=True, dpi=300, workdir=None, cache_dir=None) -> int \| None` (in place: appends `TextSpan`s with `font="OCR"`, strips the glyph outlines they replace, adds a sheet warning; never raises); `read_page_image(gray, px_per_pt, glyphs=None) -> list[TextSpan]`; `read_page_image_cached(gray, px_per_pt, glyphs=None, cache_dir=None)` (keyed by the image itself, `$DATA_DIR/ocr_cache`); `read_glyph_lines(gray, px_per_pt, boxes, cap=0, cache_dir=None)`; `clean_text(raw) -> str`. `PageReader(pdf_path, out_dir, ReadOptions, workers=None, on_start=None, on_done=None)`: `.hook` for `extract_document`, `.finish(stubs)`, `.close()` — pages needing OCR or tracing (`page_work`) go to one shared pool of `default_workers()` spawned processes (`OCR_WORKERS`, default min(4, cores - 2); each keeps its engine with cores/workers onnxruntime threads; at most `workers` pages in flight) and are written back to the page cache; one worker or a one-page document reads in place. `complete_page(pdf_path, page, options)` does one page's work. Local RapidOCR (PP-OCR models bundled in the wheel, onnxruntime): two passes (0° and 90°) over full-width strips, plus direct recognition of glyph lines the detector missed; `python -m app.pipeline.ocr_text` is a self-check |
 | `raster_extract.py` | Scanned pages -> the `PageData` contract. `trace_raster_page(pdf_path, page, *, enabled=True, ocr=None, glyph_ocr=None) -> TraceStats \| None` (in place; never raises; pages without a placed image are left alone); `trace_image(gray, width_pt, height_pt, *, dpi=None, ocr=None, glyph_ocr=None, spans=None) -> TraceResult`; `scan_info(pdf_path, index) -> (has_image, dpi)`; `load_page_image(pdf_path, page, *, dpi=None)`; `is_traced(page)`, `as_vector(page)`; `adjust_analysis(analysis)` (confidence cap `CONFIDENCE_CAP`, `WARN_RASTER_TRACED`); `add_detected_symbols(analysis, image_path, page) -> int` (optional `symbol_detector.detect_symbols(image_path, page) -> [{bbox_pt, type, score}]`); `repair_label_text`, `repair_scale_text`. Native-resolution render, adaptive darkness / binarization, OCR at 2x below 250 dpi, text erased, closed shapes (tag circles / ovals / hexagons), deskew, oriented morphology for 0/90° and the 30/45/60° families, staircase removal, collinear merge, dash classes, per-page pen classes from the ink-width histogram (`PenClasses`), reading of labels in dashed-line breaks |
+| `symbol_detector.py` | Learned symbol detector for drawing images (scanned sheets), inference only, numpy + onnxruntime: `available()`, `model_info()`, `default_model_path()` (`DETECTOR_MODEL`, then `$DATA_DIR/models/symbol_detector.onnx`, then `backend/models/symbol_detector.onnx`), `detect_symbols(image, page, threshold=None, *, classes=None, region=None) -> [{bbox_pt, type, score}]` (640 px tiles with 160 px overlap, per-class and class-agnostic NMS), `to_detected_fixtures(dets, views)`. No model installed → `[]`, nothing fails. The model is trained offline (`backend/detector`, below); none is installed by default (docs/DETECTOR.md) |
 | `sheet_meta.py` | `analyze_sheet_meta(page: PageData) -> SheetMeta` (title-block parsing: sheet number like `P1.0A`, `P-101`, `M2.01`; title; discipline from prefix+title; sheet type) |
 | `scale_views.py` | `parse_scale_text(text: str) -> ScaleInfo \| None` (`1/4" = 1'-0"`, `1/8"=1'-0"`, `3/16" = 1'-0"`, `1" = 10'`, `1:50`, `NTS`, `SCALE: NONE`); `detect_views(page: PageData) -> list[View]`; `primary_scale(views, page) -> ScaleInfo`; `calibrate(p1, p2, distance_ft) -> float`; `half_size_format(w, h)`, `scanned_half_size_warning(w, h)`. View kinds from titles: RISER / ISOMETRIC / DIAGRAM → `riser`; a title with PLAN is a `plan` (`PLUMBING PLAN - SECTION A`, `FLOOR PLAN SECTION`) unless it ends in DETAIL; otherwise SECTION / DETAIL / ELEVATION → `detail`. Views without a title of their own are added too: an isometric riser drawn inside a plan's region (linework along both 30° and 150° axes) becomes an NTS `riser` view; an enlarged-plan callout (a closed dashed outline next to `1/P1.1` bubbles or holding `SEE ENLARGED PLAN 1/P1.1`) becomes a reference-only `plan` view per band of the outline (`View.reference = {"kind": "enlarged", "sheet": "P1.1", ...}`). Two plans of the same rooms on one sheet (same texts at the same relative places) mark the second one `{"kind": "duplicate", "view": <id>, "items": "fixtures" \| "all", "tags": [...]}` - fixtures only when the titles name different systems (water vs waste & vent). The takeoff skips auto items of reference views (`app/schemas_views.py`, `takeoff.compute`; enlarged areas only while the enlarged sheet is included). Side-by-side views tied into one linework blob (a grid line) are split between their titles. Reduced prints: an 11x17-type page with no dimension strings whose lettering is far below 3/32" (cap height < 0.65 x 6.75 pt) gets half the noted scale, `source="measured"`, confidence 0.45 and a warning asking for a calibration |
 | `labels.py` | `parse_pipe_label(text: str, aliases: dict[str,str] \| None = None) -> PipeLabel \| None`; `find_pipe_labels(page: PageData, legend: Legend \| None = None) -> list[PipeLabel]` (merges adjacent spans, e.g. `2"` + `V`; a fraction glued to a system token with its inch mark lost by OCR, `1/2CW`, still reads; on a sheet with 6+ rectangular duct callouts a bare size of 5" or more is a duct size, not a label) |
 | `legend.py` | `parse_legend_page(page: PageData) -> Legend`; `parse_schedule_page(page: PageData) -> dict[str, FixtureTagInfo]`; `build_legend(pages: list[PageData], metas: list[SheetMeta]) -> Legend`; `merge_legends(a: Legend, b: Legend) -> Legend` |
 | `pipe_network.py` | `detect_pipes(page: PageData, labels: list[PipeLabel], views: list[View], legend: Legend \| None = None, settings: PipelineSettings \| None = None) -> PipeDetectionResult` (style classification, segment graph, gap bridging, label association, size propagation, runs, fitting inference). HVAC ductwork is taken out first (`pipe_styles.duct_segments`: double lines 3-40 pt apart with a `24x12` / `12"Ø` callout between or beside them, spread through the duct's own pen; a long single stroke stops it, so condensate / gas / refrigerant piping drawn with the same pen stays). Leader arrows that stop short of a pipe are extended to the arrowhead's point; a stroke running along the leader or a light-gray one is a worse target. Reference-view notes become sheet warnings |
+| `pipe_graph.py` | Geometry core of pipe detection, no system / size semantics: `cluster_lines`, `merge_collinear`, `bridge_gaps`, `bridge_dash_runs`, `build_graph` (clean planar graph from raw CAD segments), `bend_chains`, `find_circles`, `find_risers` |
+| `pipe_styles.py` | Which pens draw pipe and which system each pen defaults to: `classify_styles(...)` (CAD layer, legend line type, dash pattern, weight, lightness), `classify_layer(layer)`, `style_stats(...)`, and the ductwork filter `duct_size_texts(page)` / `duct_segments(page, table, text)` |
 | `fixtures.py` | `find_fixture_tags(page: PageData, legend: Legend \| None = None) -> list[FixtureTag]`; `detect_fixtures(page: PageData, tags: list[FixtureTag], legend: Legend \| None, views: list[View]) -> list[DetectedFixture]` (tags inside `riser`/`detail` views are NOT returned — iso diagrams repeat plan tags; HVAC equipment / air-device tags such as `RTU-1`, `SD-1`, `EF-2` are never fixtures, nor a lone letter unless it names a fixture type; legend symbols smaller than 6 pt or 1.25x the lettering, or flat, are not matched, and symbol hits inside a block of text such as a consultant's logo are ignored); `find_similar(page: PageData, bbox: BBox, threshold: float = 0.8, image_path: str \| None = None, target_page: PageData \| None = None, target_image_path: str \| None = None) -> list[BBox]` (count-by-example: the example is cut from `page`/`image_path` at `bbox`; matches are searched on the target page if given, else on the same page; vector signature match, raster template-match fallback; the example's own bbox is included in same-page results) |
 | `components.py` | `detect_components(page, pipes, fixtures, views, legend=None, symbol_library=None) -> ComponentResult` (in-line valves and specialties ON the traced pipes, from the linework in each run's own frame: bow-tie gate / ball / check / balancing valves, unions, Y-strainers, P/T ports; legend valve symbols and valve tags fold in, so a valve counts once; each takes its pipe's system and size; in-line cleanouts stay fixtures and get the pipe's system and `meta.size_in`); `type_from_words(label)` |
 | `risers.py` | `find_riser_marks(page, views, pipes, meta) -> list[DetectedFitting]` (type `riser`: a riser circle with an UP / DN / VTR note and its tag, `meta.riser` = note, direction, turn / pass, level of the plan, roof); `find_levels(page)` (`LEVEL 2 FF EL 14'-0"` -> name + elevation); `find_diagram_labels(page)` (riser diagram: tag -> label, e.g. `WS-1` -> `4"S CI`); `resolve_levels(...)`, `riser_runs(marks, levels)` (group marks per riser by tag / place, bottom and top level, floor-to-floor length, plain warnings); `level_name(text)` canonical level names |
@@ -145,8 +161,15 @@ if you need a change in someone else's module, note it in your final report.
 
 | File | Purpose |
 |---|---|
-| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `OCR_ENABLED` (1), `OCR_DPI` (300), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `AUTH_REQUIRED` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_DAYS` / `SESSION_COOKIE_SECURE` / `LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES` (accounts, docs/DEPLOYMENT.md), `APP_PASSWORD` (legacy HTTP Basic while no account exists), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md) |
-| `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). `init_db()` creates tables and adds columns introduced later (`_ADDED_COLUMNS`, e.g. `fittings.existing`) to older databases |
+| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `OCR_ENABLED` (1), `OCR_DPI` (300), `OCR_WORKERS` (0 = automatic), `SCAN_DETECTION` (1), `DETECTOR_MODEL` (empty = automatic), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `AUTH_REQUIRED` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_DAYS` / `SESSION_COOKIE_SECURE` / `LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES` (accounts, docs/DEPLOYMENT.md), `APP_PASSWORD` (legacy HTTP Basic while no account exists), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md), the monitoring ones by `observability.OpsSettings`; see [Settings reference](#settings-reference) |
+| `observability.py` | `OpsSettings` (`LOG_FORMAT`, `LOG_LEVEL`, `LOG_REQUESTS`, `SENTRY_*`, `HEALTH_TOKEN`, `BACKUP_DIR`, disk and queue thresholds), `setup(app)`: JSON logging (`JsonFormatter`), `RequestLogMiddleware` (one line per request, `X-Request-ID`), optional Sentry (`init_sentry`; no request bodies, cookies or emails) |
+| `services/health.py`, `schemas_ops.py` | deep health check `report(details=)` for `GET /api/health?deep=1`: `database`, `disk`, `ocr`, `jobs`, `backups`, `ai` checks (ok / warn / fail, 503 on fail); `schemas_ops.py` also holds the count-by-example job models |
+| `schemas_views.py` | reference-only views (`ViewOut.reference`: enlarged-plan areas, a second plan of the same rooms) and the takeoff rule for them (`reference_view_ids`, `fixture_repeats`) |
+| `schemas_risers.py`, `services/risers.py`, `api/risers.py` | floor levels and riser-diagram labels on `sheets.meta`, riser / component fields on fittings, the project riser report (`GET /projects/{pid}/risers`) |
+| `services/find_similar.py`, `api/find_similar.py` | count-by-example on one sheet (synchronous) or across the project as a `find_similar` job on `FIND_SIMILAR_WORKERS` (default 3) threads |
+| `services/cad_intake.py` | DXF / DWG recognition at upload (first bytes), the DWG converter check and the refusal sentences |
+| `services/project_settings.py`, `fitting_sync.py`, `scales.py`, `items.py`, `persistence.py`, `takeoff.py`, `stats.py`, `validation.py`, `serializers.py` | project settings JSON; detected fittings kept in step with their pipes; scale changes and length recomputation; item CRUD; persisting `SheetAnalysis` (detector output treated as untrusted); takeoff / export assembly; grouped project stats; vocabulary validation; ORM → schema |
+| `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). `init_db()` creates tables and adds columns introduced later (`_ADDED_COLUMNS`, e.g. `fittings.existing`) to older databases. TODO(lead): Alembic migrations are being added in parallel; describe them here (and in [Deployment, operations and CI](#deployment-operations-and-ci)) once committed |
 | `services/` | ORM → schema serializers (`sheet_out`, `pipe_out`, …), persistence of `SheetAnalysis`, length recomputation |
 | `schemas_specs.py`, `services/spec_materials.py`, `api/specs.py` | notes and specifications: `store_sheet_text(sheet, data)`, `derived_rules` / `rules_out` / `effective_rules` (every sheet's specification rules + `ProjectSettings.spec_rule_edits`), `update_rule` / `reset_rule`, `prepare_takeoff(session, project, settings, pipes, sheets)` (called by `services/takeoff.build`: each pipe's drawing-derived material + basis + location, and the rule list with those materials' stick lengths), `sheet_notes(session, sheet)`; routes `GET /sheets/{sid}/notes`, `GET/PATCH/DELETE /projects/{pid}/material-rules` |
 | `models_audit.py`, `schemas_audit.py` | history and approval tables (`audit_events`, `audit_event_items`, `takeoff_approvals`) and their API models (`AuditEventOut`, `ApprovalInfo`, `ItemRef`, `ApproveRequest`, `ApproveResult`) |
@@ -165,8 +188,6 @@ if you need a change in someone else's module, note it in your final report.
 
 ### `backend/app/takeoff/`
 
-| File | Public API |
-|---|---|
 Pure functions over API schema objects — no DB access. `api/takeoff.py` (service) queries
 the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 
@@ -190,6 +211,29 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 | `report.py` | `build(ReportInput) -> (title, blocks)` (Phase 1 feasibility report), `to_markdown`, `to_html` (standalone, escaped, no scripts), `text_kind(sheet, SheetText)` (text layer / outlined / SHX / image only) |
 | `workbook.py` | `to_xlsx(comparison, lines, project_name, benchmark_name) -> bytes` (Summary, Comparison, Manual lines, Correction effort) |
 
+### `backend/detector/` (symbol detector training; PyTorch, never loaded by the server)
+
+| File | Purpose |
+|---|---|
+| `classes.py` | class vocabulary: fixture types plus in-line component types (shared with `app.pipeline.components`) |
+| `symbols.py`, `synth.py` | symbol library as vector primitives and synthetic training tiles (uses the synthetic drawing generator in `tests/fixtures/synth`) |
+| `export.py` | reviewed projects → COCO-style training tiles (`scripts/export_training_data.py`); verified / edited / hand-drawn items on reviewed sheets only |
+| `dataset.py`, `model.py`, `train.py`, `metrics.py`, `configs/` | tile datasets, the CenterNet-style network (own implementation, no pretrained weights), training + ONNX export (`scripts/train_detector.py`), mAP@0.5 |
+
+### `backend/scripts/`
+
+| Script | Purpose |
+|---|---|
+| `evaluate.py` | full-stack accuracy report on the synthetic sets (`--write` → docs/ACCURACY.md; `make eval`) |
+| `check_accuracy.py` | CI gate: runs `evaluate.py` and fails on a regression against `accuracy_baseline.json` (`--update` accepts new numbers) |
+| `eval_pipes.py`, `eval_risers.py`, `eval_specs.py` | pipe engine alone; risers / valves / couplings; materials, specifications, notes and schedule checks (`set_extended`) |
+| `eval_llm_models.py` | picks the cheapest Claude model per AI task (docs/LLM.md) |
+| `generate_samples.py` | regenerates the synthetic sets and their truth in `tests/fixtures/generated/` |
+| `backup.py` | `backup --out <dir> --keep N` / `restore` (database snapshot + `DATA_DIR` files; SQLite or PostgreSQL) |
+| `export_training_data.py`, `train_detector.py` | detector training data from reviewed projects; training and ONNX export (docs/DETECTOR.md) |
+
+Repository root: `scripts/generate_licenses.py` writes `THIRD_PARTY_LICENSES.md` (`--check` is the CI policy check).
+
 ### Storage layout
 
 ```
@@ -202,10 +246,62 @@ $DATA_DIR/projects/{project_id}/documents/{document_id}/source.pdf   (CAD upload
 $DATA_DIR/projects/{project_id}/export_template.xlsx     the client's Excel form (mapping in project settings)
 $DATA_DIR/projects/{project_id}/benchmarks/{benchmark_id}/source.xlsx | source.csv   manual takeoffs for validation
 $DATA_DIR/projects/{project_id}/benchmarks/sheet_text.json   text statistics per page (feasibility report)
+$DATA_DIR/ocr_cache/                                     OCR readings keyed by the page image (re-reading a set costs a render, not an OCR run)
+$DATA_DIR/models/symbol_detector.onnx (+ .json)          optional symbol detector model (DETECTOR_MODEL; not in git)
+/backups/estimator-backup-<UTC>.tar.gz, last-run.json    production backups (backup container, BACKUP_DIR; read by the health check)
 ```
 
 `cache/page_NNN.json.gz` is the extracted page (`PageData`), gzip-compressed and stored
 column by column (`format` 2); legacy row-by-row `page_NNN.json` files are still read.
+
+## Settings reference
+
+Environment variables, read from the process environment or `backend/.env` (production:
+`deploy/.env`, see `deploy/env.example`). Defaults in brackets.
+
+| Group | Variables |
+|---|---|
+| Storage and database | `DATA_DIR` [`backend/data`], `DATABASE_URL` [SQLite in `DATA_DIR`; `postgresql+psycopg://…` with `requirements-postgres.txt`] |
+| Limits and workers | `MAX_UPLOAD_MB` [200], `MAX_PAGES` [500], `WORKERS` [2] documents analyzed at once, `RENDER_DPI` [150], `FIND_SIMILAR_WORKERS` [3] threads for project-wide count-by-example |
+| Text recovery and scans | `OCR_ENABLED` [1], `OCR_DPI` [300], `OCR_WORKERS` [0 = min(4, cores - 2)] page-reading processes, `OCR_THREADS` [0 = cores / workers] onnxruntime threads per process, `SCAN_DETECTION` [1] trace scanned sheets (0 = scans left for manual takeoff) |
+| Symbol detector | `DETECTOR_MODEL` [empty = `$DATA_DIR/models/symbol_detector.onnx`, then `backend/models/symbol_detector.onnx`]; no model = detector off. An installed model's detections (score ≥ 0.5) are added to scanned sheets as review items (docs/DETECTOR.md) |
+| CAD | `DWG_CONVERTER` [found on `PATH`: `ODAFileConverter` or `dwg2dxf`] |
+| Access | `AUTH_REQUIRED` [auto], `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME`, `SESSION_DAYS` [14], `SESSION_COOKIE_SECURE` [auto], `LOGIN_MAX_FAILURES` [5], `LOGIN_LOCKOUT_MINUTES` [15], `APP_PASSWORD` (legacy), `ALLOWED_HOSTS` [`localhost,127.0.0.1,[::1]`], `CORS_ORIGINS`, `API_DOCS` [1] |
+| AI assists | `ANTHROPIC_API_KEY`, `LLM_DISABLED`, `LLM_MAX_CALLS_PER_DOC` [40], `LLM_MAX_CALLS_PER_DAY` [300], `LLM_MODEL_<TASK>` / `LLM_EFFORT_<TASK>` and the operational `LLM_*` settings (docs/LLM.md) |
+| Monitoring | `LOG_FORMAT` [`text`; production `json`], `LOG_LEVEL` [INFO], `LOG_REQUESTS`, `SENTRY_DSN` [off], `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` [0], `HEALTH_TOKEN`, `BACKUP_DIR`, `BACKUP_MAX_AGE_HOURS` [26], `DISK_WARN_FREE_PCT` / `DISK_FAIL_FREE_PCT` / `DISK_WARN_FREE_GB` / `DISK_FAIL_FREE_GB`, `QUEUE_WAIT_WARN_MINUTES` [15], `JOB_STUCK_MINUTES` [120] (docs/OPERATIONS.md) |
+| Production kit only (`deploy/.env`) | `DOMAIN`, `ACME_EMAIL` (Caddy HTTPS), `MAX_REQUEST_BODY`, `APP_CPUS`, `APP_MEMORY`, `BACKUP_TIME`, `BACKUP_KEEP`, `RCLONE_REMOTE` + `RCLONE_CONFIG_*`, `OFFSITE_KEEP_DAYS`, `BACKUP_HEARTBEAT_URL`, `COMPOSE_PROFILES=postgres` / `POSTGRES_PASSWORD`, `ESTIMATOR_IMAGE` (deploy/README.md) |
+
+Per-project settings are not environment variables: they are edited in the app's **Settings**
+tab and stored as JSON on the project (`ProjectSettings`): waste factor, include existing work,
+hanger spacing, the material catalog, AI on/off, pricing, the client Excel template, material
+rules from the specifications (`spec_rule_edits`), floor levels (`levels`, win over the
+drawings) and `typical_floor_height_ft` for vertical pipe, and `couplings` / `coupling_rules`
+(empty = defaults: no-hub cast iron 10 ft sticks plus one per fitting end; copper, steel and
+plastic one per stick).
+
+## Deployment, operations and CI
+
+* **Local:** `make install && make dev` (API on :8000 with reload, web app on :5173), or
+  `docker compose up --build` (one container on `127.0.0.1:8000`, data in the
+  `estimator-data` volume).
+* **Production kit** (`deploy/`, `docker-compose.prod.yml`; deploy/README.md, docs/DEPLOYMENT.md):
+  `deploy/bootstrap.sh` installs Docker and starts the app container (JSON logs, CPU / memory
+  limits, health check), Caddy in front (automatic HTTPS for `DOMAIN`, HSTS, request-size limit)
+  and a backup container (`deploy/backup/backup-loop.sh`: nightly `scripts/backup.py`, verified
+  archives, optional rclone off-site copy, heartbeat URL, `last-run.json` for the health check);
+  PostgreSQL is an optional compose profile. `deploy/ctl.sh` covers status, logs, backup,
+  restore, upgrade and rollback.
+* **Monitoring** (docs/OPERATIONS.md): `GET /api/health` for uptime pingers, `?deep=1` for the
+  per-check report (503 on `fail`; details for admins, loopback callers or `X-Health-Token`),
+  structured logs with request ids, optional Sentry.
+* **Database schema:** `init_db()` (`create_all` plus `_ADDED_COLUMNS`) at start-up.
+  TODO(lead): replace with the Alembic description once that work is committed.
+* **CI** (`.github/workflows/ci.yml`, every push and pull request, no secrets): backend tests
+  (`LLM_DISABLED=1`; real-set tests skip because `samples/` is not in the repository),
+  `check_accuracy.py` against the committed baseline, frontend typecheck / lint / tests / build,
+  `generate_licenses.py --check`, Docker image build plus a smoke test (health, deep health,
+  one backup) and validation of the compose files, Caddyfile and shell scripts.
+  `.github/dependabot.yml` opens weekly pip / npm and monthly Actions / Docker update PRs.
 
 ## Licensing
 
@@ -214,9 +310,15 @@ licensed (no GPL / AGPL): PDFium (`pypdfium2`, BSD-3-Clause + Apache-2.0) parses
 renders PDFs, `pikepdf` (MPL-2.0, on qpdf: Apache-2.0) reads PDF structure and writes the
 marked-up PDF, `reportlab` (BSD) supplies the standard Helvetica metrics, `fontTools`
 (MIT) reads embedded font tables. The other runtime dependencies are permissive too
-(CAD intake: `ezdxf` MIT, `matplotlib` PSF-based; OCR: `rapidocr` Apache-2.0,
-`onnxruntime` MIT; `argon2-cffi` MIT, `pillow` MIT-CMU). MPL-2.0 is file-level copyleft:
-using pikepdf unmodified places no obligation on this code.
+(CAD intake: `ezdxf` MIT, `matplotlib` PSF-based; OCR: `rapidocr` Apache-2.0 with the
+PP-OCR models (Apache-2.0) in its wheel, `onnxruntime` MIT, which also runs the optional symbol
+detector; `argon2-cffi` MIT, `pillow` MIT-CMU; the web app's Inter typeface is OFL-1.1).
+MPL-2.0 is file-level copyleft: using pikepdf unmodified places no obligation on this code.
+Training the symbol detector uses PyTorch (BSD-3-Clause), ONNX (Apache-2.0) and onnxscript
+(MIT) on a training machine only (`requirements-train.txt`); they are never shipped. The
+detector is our own implementation trained from scratch (no Ultralytics / AGPL code, no
+pretrained weights). Every component and its licence: `THIRD_PARTY_LICENSES.md`, regenerated
+by `scripts/generate_licenses.py`.
 
 PyMuPDF (AGPL-3.0) was used until October 2026 and replaced by PDFium + pikepdf without
 changing what the pipeline sees: `pdf_engine.py` reproduces its line-art and text rules,
@@ -256,20 +358,35 @@ fixture types (`water_closet`, `lavatory`, `floor_drain`, `cleanout`, …), fitt
   `SCALE: NONE` (no lengths measured from NTS views).
 - Sets may be printed half-size (11x17 page of a 22x34 sheet) → scale text is then off by 2×.
   When dimension strings are present the measured scale is used (`source: "measured"`) with a
-  warning; otherwise the sheet is flagged and the estimator calibrates.
+  warning. Without dimensions, lettering far below 3/32" on an 11x17-type page gives half the
+  noted scale at low confidence with a warning; the estimator confirms it by calibrating.
+- Two partial plans of the same rooms (water / waste & vent), enlarged-plan callouts over a main
+  plan, untitled isometric risers inside a plan, HVAC ductwork on mechanical sheets: see
+  `scale_views.py` (reference-only views) and `pipe_styles.duct_segments`.
 
 ## Testing
 
 `backend/tests/fixtures/synth/` generates vector plumbing sheets with exact ground truth
 (LF per system/size, fittings, fixtures, scale); variants cover rotation, CAD layers, exploded
 linework, one pen for all systems, half-size prints, SHX text, text drawn as glyph outlines
-(`plan_outlined`, read back with OCR) and a scanned copy.
+(`plan_outlined`, read back with OCR) and a ~170 dpi scanned copy (`set_raster`).
+`set_extended` (with outlined-text and scanned copies) adds a two-level building: risers with
+UP / DN / VTR and floor elevations, in-line valves and components, materials in labels, a
+specification sheet, keyed notes, an enlarged-plan callout and one schedule mismatch; it backs
+`test_synth_extended.py`, `scripts/eval_risers.py` and `scripts/eval_specs.py`.
+
+Tests on the client's drawings (`test_realset*.py`) read `samples/*.pdf` and **skip** when the
+folder is absent (it is git-ignored and never committed; the expected numbers are counts in
+`tests/fixtures/realset/`). `test_realacc.py` reproduces each real-set convention (partial
+plans, callouts, untitled isometrics, reduced prints, ductwork) with made-up geometry, so it
+runs everywhere. Backend run: `cd backend && LLM_DISABLED=1 .venv/bin/pytest -o addopts="" -q`.
 `pytest` runs unit tests per module, API tests against fake detectors (`tests/api_helpers.py`)
 and **end-to-end tests of the real pipeline through the API** (`tests/test_e2e.py`, thresholds:
 total LF within 3 % with the detected scale, ≥ 95 % LF on the right system, ≥ 90 % right size,
 fittings within 10 % per type, fixtures ≥ 95 % precision/recall, overlays on rotated pages).
-`scripts/evaluate.py` (`make eval`) writes the full-stack report `docs/ACCURACY.md`;
-`scripts/eval_pipes.py` evaluates the pipe engine alone.
+`scripts/evaluate.py` (`make eval`) writes the full-stack report `docs/ACCURACY.md`, and
+`scripts/check_accuracy.py` (CI) fails when a variant regresses against
+`scripts/accuracy_baseline.json`; `scripts/eval_pipes.py` evaluates the pipe engine alone.
 
 `backend/tests/fixtures/manual_takeoffs/` holds three estimator-style manual takeoffs of
 `set_basic.pdf` generated from its ground truth by `make_manual_takeoffs.py` (one worksheet
