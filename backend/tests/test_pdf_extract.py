@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 from pathlib import Path
 
@@ -494,7 +495,7 @@ def test_style_keys_layers_and_dashes():
         "w0.70|#008000|6 3|P-VENT/PIPE",
         "w0.35|#ff0000|12 3 2 3|",
     ], "hidden layer content must not be extracted (it is not rendered either)"
-    assert all(__import__("re").match(STYLE_KEY_RE, k) for k in keys)
+    assert all(re.match(STYLE_KEY_RE, k) for k in keys)
     assert data.layers == ["P-SANR-PIPE", "P-VENT/PIPE"]
     st = data.styles["w0.70|#008000|6 3|P-VENT/PIPE"]
     assert (st.width, st.color, st.dashes, st.layer) == (0.7, "#008000", "6 3", "P-VENT/PIPE")
@@ -1019,9 +1020,20 @@ GENERATED_PDFS = sorted(GENERATED.glob("*.pdf")) if GENERATED.is_dir() else []
 @pytest.mark.skipif(not GENERATED_PDFS, reason="no generated fixtures yet")
 @pytest.mark.parametrize("pdf", GENERATED_PDFS, ids=[p.name for p in GENERATED_PDFS])
 def test_generated_fixtures_smoke(pdf, tmp_path):
-    pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=50, thumb_width=120)
+    """Synthetic CAD sets (rotated / half-size / OCG / SHX variants): sane and aligned."""
+    pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=72, thumb_width=120)
     assert pages
+    rng = np.random.default_rng(0)
+    doc = pymupdf.open(str(pdf))
     for p in pages:
         check_invariants(p)
         assert (tmp_path / "o" / p.image).is_file()
+        stroked = [s for s in p.segments if not s.style.startswith("fill|")
+                   and math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 3 and not p.styles[s.style].color == "#ffffff"]
+        if not stroked:
+            continue
+        img = gray_render(doc[p.index], 144)
+        sample = [stroked[i] for i in rng.choice(len(stroked), size=min(300, len(stroked)), replace=False)]
+        inked = sum(darkest_near(img, (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, 144, radius_px=2) < 200 for s in sample)
+        assert inked >= 0.95 * len(sample), f"page {p.index}: only {inked}/{len(sample)} midpoints on ink"
     assert any(p.has_vector for p in pages)
