@@ -308,6 +308,7 @@ class FindSimilarRequest(BaseModel):
 class FindSimilarResult(BaseModel):
     created: list[FixtureOut]
     matched_sheets: int
+    already_counted: int = 0  # matches an existing fixture already stands for (not created again)
 
 
 class BulkItems(BaseModel):

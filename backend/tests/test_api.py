@@ -1163,12 +1163,27 @@ def test_find_similar_sheet_scope(client, analyzed, pipeline):
 
     # running it again creates nothing new (all overlap existing fixtures of that type)
     again = client.post(f"/api/sheets/{sid}/fixtures/find-similar", json={"bbox": example, "type": "water_closet"})
-    assert again.json() == {"created": [], "matched_sheets": 0}
+    assert again.json() == {"created": [], "matched_sheets": 0, "already_counted": 3}
 
     assert client.post(f"/api/sheets/{sid}/fixtures/find-similar",
                        json={"bbox": example, "type": "spaceship"}).status_code == 422
     assert client.post(f"/api/sheets/{sid}/fixtures/find-similar",
                        json={"bbox": example, "type": "water_closet", "threshold": 0}).status_code == 422
+
+
+def test_find_similar_does_not_recount_fixtures_counted_at_their_tag(client, analyzed, pipeline):
+    """A detected fixture whose box is its tag stands for the nearest matching symbol."""
+    sid = analyzed["plan"]["id"]
+    with db.session_scope() as s:
+        fx = s.scalars(select(Fixture).where(Fixture.sheet_id == sid)).one()  # WC box (300,300)-(320,320)
+        fx.meta = {"detector": "tag", "at_tag": True}
+    symbols = [(330, 290, 360, 330), (420, 290, 450, 330), (900, 600, 930, 640)]  # 1st beside the tag
+    pipeline.similar = lambda page, bbox, target: symbols
+    res = client.post(f"/api/sheets/{sid}/fixtures/find-similar",
+                      json={"bbox": symbols[0], "type": "water_closet", "tag": "WC"}).json()
+    assert [tuple(f["bbox"]) for f in res["created"]] == [symbols[1], symbols[2]]
+    assert res["already_counted"] == 1
+    assert sum(1 for f in _detail(client, sid)["fixtures"] if f["type"] == "water_closet") == 3
 
 
 def test_find_similar_project_scope(client, analyzed, pipeline):

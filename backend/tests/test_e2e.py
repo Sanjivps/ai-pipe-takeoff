@@ -335,6 +335,34 @@ def test_count_by_example_with_real_matcher(client, runs):
     assert len(r.json()["created"]) >= len(wcs) - 1
 
 
+def test_count_by_example_does_not_recount_fixtures_detected_at_their_tag(client):
+    """On set_basic P1.0A two water closets and every lavatory are detected at their tag;
+    boxing a symbol must not add them a second time."""
+    run = run_document(client, GENERATED / "set_basic.pdf", "set_basic count-by-example")
+    try:
+        sid = next(s["id"] for s in run.sheets if s["sheet_number"] == "P1.0A")
+        truth = next(p for p in load_truth("set_basic")["pages"] if p.get("sheet_number") == "P1.0A")
+
+        def count(ftype: str) -> int:
+            return sum(1 for f in client.get(f"/api/sheets/{sid}").json()["fixtures"] if f["type"] == ftype)
+
+        wc = next(f for f in truth["fixtures"] if f["type"] == "water_closet")
+        r = client.post(f"/api/sheets/{sid}/fixtures/find-similar",
+                        json={"bbox": wc["bbox"], "type": "water_closet", "tag": "WC", "scope": "sheet"})
+        assert r.status_code == 200, r.text
+        assert count("water_closet") == sum(1 for f in truth["fixtures"] if f["type"] == "water_closet") == 5
+        lv = next(f for f in truth["fixtures"] if f["type"] == "lavatory")
+        r = client.post(f"/api/sheets/{sid}/fixtures/find-similar",
+                        json={"bbox": lv["bbox"], "type": "lavatory", "tag": "LV", "scope": "project"})
+        ewc = [f["bbox"] for f in truth["fixtures"] if f["type"] == "drinking_fountain"]
+        lavs = [f for f in client.get(f"/api/sheets/{sid}").json()["fixtures"] if f["type"] == "lavatory"]
+        # the electric water cooler looks like a lavatory to the matcher: that one is a separate (known) miss
+        lavs = [f for f in lavs if not any(abs(f["bbox"][0] - b[0]) < 2 and abs(f["bbox"][1] - b[1]) < 2 for b in ewc)]
+        assert len(lavs) == 4
+    finally:
+        client.delete(f"/api/projects/{run.project_id}")
+
+
 # ======================================================================= raster
 
 def test_raster_set_is_handled_gracefully(client, runs):

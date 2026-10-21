@@ -245,7 +245,8 @@ def fixture_row(sheet_id: str, d: DetectedFixture) -> Optional[Fixture]:
         confidence=_clamp01(d.confidence),
         source="auto",
         status="auto",
-        meta={"detector": d.source},
+        # at_tag: the box is the tag, not the symbol (count-by-example must not count it twice)
+        meta={"detector": d.source, **({"at_tag": True} if getattr(d, "at_tag", False) else {})},
     )
 
 
