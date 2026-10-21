@@ -2,6 +2,8 @@
 #
 #   backend    pytest (vision LLM off; tests on the client's real drawings skip: samples/ is
 #              not in the repo)
+#   postgres   database migrations (fresh, adopting pre-Alembic databases, concurrent upgrades)
+#              and the account / history API on PostgreSQL 17
 #   accuracy   evaluate.py on the synthetic sets, compared with backend/scripts/accuracy_baseline.json
 #              (fails on a regression; run check_accuracy.py --update to accept an improvement)
 #   frontend   typecheck, lint, unit tests, production build
@@ -53,6 +55,38 @@ jobs:
       - name: pytest
         working-directory: backend
         run: python -m pytest -o addopts="" -q -p no:cacheprovider
+
+  postgres:
+    name: Migrations on PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: estimator
+          POSTGRES_PASSWORD: pgtest
+          POSTGRES_DB: estimator
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U estimator" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install
+        run: python -m pip install -r backend/requirements-dev.txt -r backend/requirements-postgres.txt
+      - name: Migrations, accounts and history on PostgreSQL (tests.postgres_plugin)
+        working-directory: backend
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://estimator:pgtest@127.0.0.1:55432/estimator
+        run: >-
+          python -m pytest -o addopts="" -q -p no:cacheprovider -p tests.postgres_plugin
+          tests/test_migrations.py tests/test_auth.py tests/test_history_admin.py
 
   accuracy:
     name: Accuracy vs baseline
@@ -156,7 +190,7 @@ jobs:
           build-args: APP_REVISION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Smoke test the image (health, deep health, backup)
+      - name: Smoke test the image (health, deep health, migrations, backup)
         run: |
           docker run -d --name est -e ALLOWED_HOSTS=localhost,127.0.0.1 -e LLM_DISABLED=1 estimator:ci
           for _ in $(seq 1 30); do
@@ -164,6 +198,7 @@ jobs:
             sleep 2
           done
           docker exec est python -c "import json, urllib.request; r = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health?deep=1', timeout=20)); print(json.dumps(r, indent=1)); assert r['checks']['database']['status'] == 'ok' and r['checks']['ocr']['status'] == 'ok'"
+          docker exec est python -m app.db check
           docker exec -e BACKUP_DIR=/tmp/b est estimator-backup-loop once
           docker exec est sh -c 'cat /tmp/b/last-run.json && ls /tmp/b/estimator-backup-*.tar.gz'
           docker logs est 2>&1 | tail -20

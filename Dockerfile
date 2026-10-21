@@ -42,6 +42,9 @@ COPY backend/requirements.txt backend/requirements-postgres.txt backend/requirem
 # optional Sentry client (active only when SENTRY_DSN is set).
 RUN pip install -r requirements-postgres.txt -r requirements-monitoring.txt
 COPY backend/app ./app
+# Database migrations: applied by the app at startup (app/db.py).
+COPY backend/alembic.ini ./alembic.ini
+COPY backend/alembic ./alembic
 COPY backend/scripts/backup.py ./scripts/backup.py
 COPY deploy/backup/backup-loop.sh /usr/local/bin/estimator-backup-loop
 # OCR self-check: the bundled models load and read a test label (fails the build otherwise).

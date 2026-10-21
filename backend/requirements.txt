@@ -9,6 +9,8 @@ fonttools==4.67.0
 fastapi==0.156.4
 uvicorn[standard]==0.54.0
 SQLAlchemy==2.1.5
+# Schema migrations (backend/alembic; applied at startup and by `python -m app.db upgrade`). MIT.
+alembic==1.20.0
 pydantic==2.14.1
 pydantic-settings==2.16.1
 python-multipart==0.0.32

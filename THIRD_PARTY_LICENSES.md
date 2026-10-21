@@ -31,13 +31,14 @@ Flagged for awareness (all allowed under the policy above unless marked otherwis
 * **GEOS**: LGPL-2.1-or-later (allowed: used unmodified / dynamically linked and replaceable)
 * **libgfortran, libquadmath, libgcc_s**: GPL-3.0-with-GCC-exception (allowed: used unmodified / dynamically linked and replaceable)
 
-## Python packages (backend runtime, 70)
+## Python packages (backend runtime, 73)
 
 Installed from `backend/requirements-postgres.txt` and `backend/requirements-monitoring.txt`
 (the Docker image's set; `psycopg` and `sentry-sdk` are optional at run time).
 
 | Package | Version | Licence | Policy | URL |
 |---|---|---|---|---|
+| alembic | 1.20.0 | MIT | ok | https://alembic.sqlalchemy.org |
 | annotated-doc | 0.0.5 | MIT | ok | https://github.com/fastapi/annotated-doc |
 | annotated-types | 0.8.0 | MIT | ok | https://github.com/annotated-types/annotated-types |
 | anthropic | 1.17.0 | MIT | ok | https://github.com/anthropics/anthropic-sdk-python |
@@ -65,6 +66,8 @@ Installed from `backend/requirements-postgres.txt` and `backend/requirements-mon
 | jiter | 0.17.0 | MIT | ok | https://github.com/pydantic/jiter/ |
 | kiwisolver | 1.5.1 | BSD-3-Clause | ok | https://github.com/nucleic/kiwi |
 | lxml | 6.1.3 | BSD-3-Clause | ok | https://lxml.de/ |
+| Mako | 1.4.3 | MIT | ok | https://www.makotemplates.org/ |
+| MarkupSafe | 3.0.4 | BSD-3-Clause | ok | https://github.com/pallets/markupsafe/ |
 | matplotlib | 3.11.2 | PSF-2.0 | ok | https://matplotlib.org |
 | numpy | 2.5.4 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | ok | https://numpy.org |
 | omegaconf | 2.4.0 | BSD-3-Clause | ok | https://github.com/hydra-ecosystem/omegaconf |
@@ -181,7 +184,7 @@ The production dependency tree of `frontend/package.json`, bundled into the buil
 | use-callback-ref | 1.3.3 | MIT | ok | https://github.com/theKashey/use-callback-ref/ |
 | use-sidecar | 1.1.3 | MIT | ok | https://github.com/theKashey/use-sidecar |
 
-## Training-only Python packages (symbol detector, not shipped, 12)
+## Training-only Python packages (symbol detector, not shipped, 11)
 
 `backend/requirements-train.txt`: PyTorch (BSD-3-Clause; its wheel also bundles components under
 the other licences in its expression), ONNX (Apache-2.0) and onnxscript (MIT), with their
@@ -196,7 +199,6 @@ x86-64 also pulls NVIDIA's CUDA runtime packages (NVIDIA licence, training machi
 | filelock | 4.2.4 | MIT | ok | https://github.com/tox-dev/py-filelock |
 | fsspec | 2026.9.0 | BSD-3-Clause | ok | https://github.com/fsspec/filesystem_spec |
 | Jinja2 | 3.1.6 | BSD-3-Clause | ok | https://github.com/pallets/jinja/ |
-| MarkupSafe | 3.0.4 | BSD-3-Clause | ok | https://github.com/pallets/markupsafe/ |
 | ml_dtypes | 0.6.0 | Apache-2.0 | ok | https://github.com/jax-ml/ml_dtypes |
 | mpmath | 1.3.0 | BSD-3-Clause | ok | https://github.com/fredrik-johansson/mpmath |
 | networkx | 3.7 | BSD-3-Clause | ok | https://networkx.org/ |

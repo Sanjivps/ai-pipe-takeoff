@@ -3,10 +3,12 @@
 Opt-in pytest plugin (docs/DEPLOYMENT.md > PostgreSQL)::
 
     docker run -d --name estimator-pg -e POSTGRES_USER=estimator -e POSTGRES_PASSWORD=pgtest \\
-        -e POSTGRES_DB=estimator -p 127.0.0.1:55432:5432 postgres:16-alpine
+        -e POSTGRES_DB=estimator -p 127.0.0.1:55432:5432 postgres:17-alpine
     cd backend
     TEST_POSTGRES_URL=postgresql+psycopg://estimator:pgtest@127.0.0.1:55432/estimator \\
-        .venv/bin/python -m pytest -p tests.postgres_plugin tests/test_api.py tests/test_auth.py
+        .venv/bin/python -m pytest -p tests.postgres_plugin tests/test_migrations.py tests/test_api.py tests/test_auth.py
+
+(CI runs tests/test_migrations.py, test_auth.py and test_history_admin.py this way.)
 
 Every test that uses the ``data_dir`` fixture gets an empty ``public`` schema in that database
 (so use a throwaway database: its contents are dropped).
@@ -26,11 +28,11 @@ def pytest_configure(config) -> None:
 
 
 #: Tests that open the SQLite file directly (they check SQLite-specific behaviour).
-SQLITE_ONLY = {"test_old_database_gets_new_columns"}
+SQLITE_ONLY = {"test_old_database_gets_new_columns", "test_old_database_without_nullable_project_skips_account_events"}
 
 
 def pytest_collection_modifyitems(config, items) -> None:
-    skip = pytest.mark.skip(reason="SQLite-specific (checked against PostgreSQL by test_auth.py)")
+    skip = pytest.mark.skip(reason="SQLite-specific (checked against PostgreSQL by test_migrations.py)")
     for item in items:
         if item.name in SQLITE_ONLY:
             item.add_marker(skip)
