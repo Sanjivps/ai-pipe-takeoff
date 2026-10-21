@@ -6,6 +6,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 
+import type { FindSimilarProgress } from '@/api/findSimilarJob';
 import { queryKeys, useFindSimilar } from '@/api/hooks';
 import type {
   BBox,
@@ -82,7 +83,7 @@ const swallow = () => undefined;
 export function useEditor(sheetId: string, projectId: string, store: ViewerStore): Editor {
   const qc = useQueryClient();
   const ops = useItemOps(sheetId, projectId);
-  const findSimilarMutation = useFindSimilar(sheetId);
+  const findSimilarMutation = useFindSimilar(sheetId, { onProgress: showFindSimilarProgress });
   const findSimilarRef = useRef(findSimilarMutation);
   findSimilarRef.current = findSimilarMutation;
 
@@ -281,6 +282,8 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
           result = await findSimilarRef.current.mutateAsync(request);
         } catch {
           return null;
+        } finally {
+          toast.dismiss(FIND_SIMILAR_PROGRESS_TOAST);
         }
         if (result.created.length > 0) {
           const command = foundSimilarCommand(ctx, result.created, 'Count by example');
@@ -311,6 +314,17 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
     };
     return editor;
   }, [qc, ops, sheetId, store, stack, aliases]);
+}
+
+const FIND_SIMILAR_PROGRESS_TOAST = 'find-similar-progress';
+
+/** Progress of a project-wide count-by-example (a server job): one toast, updated in place. */
+function showFindSimilarProgress({ progress, message }: FindSimilarProgress): void {
+  const pct = Math.round(Math.min(1, Math.max(0, progress)) * 100);
+  toast.info('Counting by example…', `${pct}%${message ? ` · ${message}` : ''}`, {
+    id: FIND_SIMILAR_PROGRESS_TOAST,
+    duration: Infinity,
+  });
 }
 
 export interface FindSimilarSummary {

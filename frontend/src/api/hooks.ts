@@ -29,6 +29,7 @@ import { useEffect, useRef } from 'react';
 import { formatSize } from '@/lib/format';
 
 import * as api from './client';
+import { runFindSimilar, type FindSimilarProgress } from './findSimilarJob';
 import { queryKeys } from './queryKeys';
 import type {
   BulkItems,
@@ -926,13 +927,20 @@ export function useBulkItems(sheetId: string) {
 
 /**
  * Count-by-example: box one symbol, create fixtures for all similar ones (on this sheet or
- * across the project). New fixtures on this sheet are added to its cache; other sheets are
- * refetched.
+ * across the project; the project-wide search is a background job reporting `onProgress`).
+ * New fixtures on this sheet are added to its cache; other sheets are refetched.
  */
-export function useFindSimilar(sheetId: string) {
+export function useFindSimilar(
+  sheetId: string,
+  { onProgress }: { onProgress?: (progress: FindSimilarProgress) => void } = {},
+) {
   const qc = useQueryClient();
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
   return useMutation({
-    mutationFn: (body: FindSimilarRequest) => api.findSimilar(sheetId, body),
+    // Project scope runs as a server job that is polled until done (see ./findSimilarJob).
+    mutationFn: (body: FindSimilarRequest) =>
+      runFindSimilar(sheetId, body, { onProgress: (p) => onProgressRef.current?.(p) }),
     meta: { errorMessage: 'Couldn’t find similar symbols' },
     onSuccess: (result) => {
       const here = result.created.filter((f) => f.sheet_id === sheetId);
