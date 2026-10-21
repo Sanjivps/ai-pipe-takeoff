@@ -37,7 +37,7 @@ from sqlalchemy import delete, func, select
 from app import db, storage
 from app.config import get_settings
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
-from app.pipeline import fixtures, labels, llm, pdf_extract, pipe_network, scale_views, sheet_meta
+from app.pipeline import fixtures, labels, llm, ocr_text, pdf_extract, pipe_network, scale_views, sheet_meta
 from app.pipeline import legend as legend_parser
 from app.pipeline.types import (
     Legend,
@@ -427,6 +427,25 @@ def _extract_progress(progress: Progress) -> Callable[[float, str], None]:
     return report
 
 
+def _text_recovery_hook(pdf_path: Path, doc_dir: Path, progress: Progress) -> Callable[[PageData, int], None]:
+    """pdf_extract page hook: OCR the pages whose text is drawn as shapes (see ocr_text)."""
+    settings = get_settings()
+    sub = _span(progress, *_P_EXTRACT)
+
+    flush = getattr(progress, "flush", None)  # the job writer throttles; OCR takes a while
+
+    def hook(page: PageData, n_pages: int) -> None:
+        if settings.OCR_ENABLED and ocr_text.needs_ocr(page):
+            sub(page.index / max(1, n_pages), f"Reading the text on page {page.index + 1} of {n_pages}")
+            if callable(flush):
+                flush()
+        ocr_text.recover_drawn_text(
+            str(pdf_path), page, enabled=settings.OCR_ENABLED, dpi=settings.OCR_DPI, workdir=str(doc_dir)
+        )
+
+    return hook
+
+
 def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> None:
     with db.session_scope() as s:
         doc = s.get(Document, document_id)
@@ -452,6 +471,7 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
                 render_dpi=get_settings().RENDER_DPI,
                 progress=_extract_progress(progress),
                 keep_geometry=False,
+                page_hook=_text_recovery_hook(pdf_path, doc_dir, progress),
             )
             or []
         )
@@ -673,8 +693,12 @@ def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageD
         log.warning("Page cache unusable for %s/%d; re-extracting", document_id, page_index, exc_info=True)
     import pymupdf
 
-    with pdf_extract.MUPDF_LOCK, pymupdf.open(str(storage.source_pdf_path(project_id, document_id))) as pdf:
-        return pdf_extract.extract_page(pdf[page_index], page_index)
+    pdf_path = str(storage.source_pdf_path(project_id, document_id))
+    with pdf_extract.MUPDF_LOCK, pymupdf.open(pdf_path) as pdf:
+        page = pdf_extract.extract_page(pdf[page_index], page_index)
+    settings = get_settings()
+    ocr_text.recover_drawn_text(pdf_path, page, enabled=settings.OCR_ENABLED, dpi=settings.OCR_DPI)
+    return page
 
 
 def _legend_pages(project_id: str, document_id: str, legend: Optional[Legend]) -> list[PageData]:

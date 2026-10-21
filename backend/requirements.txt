@@ -13,3 +13,7 @@ scipy==1.18.1
 opencv-python-headless==5.0.0.93
 shapely==2.2.0
 openpyxl==3.1.5
+# Local OCR for sheets whose text is drawn as shapes (app/pipeline/ocr_text.py). The PP-OCR
+# models ship inside the rapidocr wheel; nothing is downloaded at run time.
+rapidocr==3.10.0
+onnxruntime==1.31.0

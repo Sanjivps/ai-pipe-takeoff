@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     #: Empty = per-task model routing (see docs/LLM.md); set only to force ONE model for every task.
     LLM_MODEL: str = ""
     RENDER_DPI: int = 150
+    #: Read text back with local OCR on vector pages whose text is drawn as shapes
+    #: (e.g. sets printed with "Microsoft Print to PDF"); see app/pipeline/ocr_text.py.
+    OCR_ENABLED: bool = True
+    #: Resolution the OCR reads such pages at (300 suits 3/32" text printed half size).
+    OCR_DPI: int = 300
     MAX_UPLOAD_MB: int = 200
     #: Pages per uploaded PDF (checked at upload, before any analysis starts).
     MAX_PAGES: int = 500
@@ -61,6 +66,13 @@ class Settings(BaseSettings):
     def _dpi(cls, v: int) -> int:
         if not 36 <= v <= 600:
             raise ValueError("RENDER_DPI must be between 36 and 600")
+        return v
+
+    @field_validator("OCR_DPI")
+    @classmethod
+    def _ocr_dpi(cls, v: int) -> int:
+        if not 150 <= v <= 600:
+            raise ValueError("OCR_DPI must be between 150 and 600")
         return v
 
     @field_validator("WORKERS", "MAX_UPLOAD_MB", "MAX_PAGES")
