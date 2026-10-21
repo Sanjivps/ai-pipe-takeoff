@@ -671,6 +671,19 @@ _BUBBLE_RE = re.compile(r"^(?:[A-Z]?\d{1,3}[A-Z]?|[A-Z])$")
 _LEADING_NUMBER_RE = re.compile(r"^(\d{1,2}[A-Z]?)\s+(.*[A-Z]{2}.*)$")
 
 
+def _nts_stands_alone(up: str) -> bool:
+    """An NTS phrase is a scale note only on its own ("SCALE: NONE", "N.T.S.") or
+    after a view title on the same line ("WATER RISER DIAGRAM  NTS") - never inside
+    a sentence such as "DRAWINGS ARE NOT TO SCALE"."""
+    rest = _NTS_RE.sub(" ", up)
+    rest = _SCALE_LABEL_RE.sub(" ", rest)
+    rest = re.sub(r"[^A-Z0-9 ]+", " ", rest).strip()
+    if not rest:
+        return True
+    return len(rest) <= 60 and bool(_VIEW_WORD_RE.search(rest)) and not re.search(
+        r"\b(?:ARE|IS|BE|SHALL|DO|DRAWINGS?|ALL|THE)\b", rest)
+
+
 def _view_kind(title: Optional[str]) -> str:
     if not title:
         return "other"
@@ -796,8 +809,8 @@ class _ViewDetector:
                 continue
             up = normalize_measure_text(L.text)
             labelled = bool(_SCALE_LABEL_RE.search(up))
-            if info.nts and ((not labelled and len(up) > 16) or len(up) > 40):
-                continue  # "PIPING IS DIAGRAMMATIC AND NOT TO SCALE" - a note, not a scale
+            if info.nts and not _nts_stands_alone(up):
+                continue  # "DRAWINGS ARE DIAGRAMMATIC AND NOT TO SCALE" - a note, not a scale
             out.append(_ScaleLine(L, info, labelled, self.excluded(L) or not self.in_drawing_area(L)))
         return out
 
@@ -890,10 +903,16 @@ class _ViewDetector:
         L = sl.line
         s = L.size
         up = normalize_measure_text(L.text)
-        if "SCALE" in up:
+        if _SCALE_LABEL_RE.search(up):
             pre = re.split(r"\bSCALE\b", up, maxsplit=1)[0].strip(" :-")
             if re.search(r"[A-Z]{3}", pre):
                 return _clean_title(pre), []
+        else:
+            # "WATER RISER DIAGRAM  NTS", "PLUMBING PLAN 1/4"=1'-0"": the title is the rest.
+            rest = _ARCH_RE.sub(" ", up)
+            rest = _RATIO_RE.sub(" ", _NTS_RE.sub(" ", rest)).strip(" :-")
+            if _VIEW_WORD_RE.search(rest):
+                return _clean_title(rest), []
 
         def usable(T: TextLine) -> bool:
             return (

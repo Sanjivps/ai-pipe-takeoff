@@ -420,6 +420,19 @@ def test_titles_without_scale_inherit_sheet_scale_and_risers_are_nts():
     assert views["2"].kind == "riser"
 
 
+def test_nts_sentence_in_notes_is_not_a_scale_note():
+    pb = PageBuilder()
+    pb.right_title_block("P1.1", ["PLUMBING PLAN"])
+    plan_linework(pb, 100, 100, 1500, 1200)
+    pb.view_title(100, 1240, "1", "PLUMBING PLAN", QUARTER)
+    pb.text("2. DRAWINGS ARE DIAGRAMMATIC.", 1700, 300, size=8)
+    pb.text("3. DRAWINGS ARE NOT TO SCALE.", 1700, 312, size=8)
+    pb.text("WATER RISER DIAGRAM  NTS", 1700, 900, size=10)
+    riser_linework(pb, 1700, 500, 2100, 860)
+    views = detect_views(pb.build())
+    assert sorted((v.title, v.scale.nts) for v in views) == [("PLUMBING PLAN", False), ("WATER RISER DIAGRAM", True)]
+
+
 def test_keyword_text_without_cues_is_not_a_view():
     pb = PageBuilder()
     pb.right_title_block("P1.1", ["PLUMBING PLAN"])
