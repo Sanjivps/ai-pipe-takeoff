@@ -1,0 +1,966 @@
+"""Service / HTTP API tests (FastAPI TestClient, fake pipeline — see tests/api_helpers.py)."""
+from __future__ import annotations
+
+import io
+import math
+import sys
+from pathlib import Path
+
+import pymupdf
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from api_helpers import (
+    QUARTER_INCH,
+    FakePipeline,
+    make_pdf,
+    standard_pipeline,
+    upload,
+    wait_job,
+)
+from app import db, jobs, storage
+from app.main import create_app
+from app.models import Document, Fitting, Fixture, Job, Pipe, Project, Sheet
+from app.pipeline.types import PipeDetectionResult, SheetMeta
+from app.services import scales
+
+RASTER_WARNING = "Image-only sheet — automatic detection requires a vector PDF; use manual tools."
+
+
+# ------------------------------------------------------------------------ fixtures
+
+@pytest.fixture(autouse=True)
+def _no_spa(monkeypatch, tmp_path):
+    """Never serve a real frontend build in these tests (another engineer may have built one)."""
+    monkeypatch.setenv("FRONTEND_DIST", str(tmp_path / "no-dist"))
+
+
+@pytest.fixture()
+def pipeline(monkeypatch) -> FakePipeline:
+    fp = standard_pipeline()
+    fp.install(monkeypatch)
+    return fp
+
+
+@pytest.fixture()
+def client(data_dir, pipeline):
+    app = create_app()
+    with TestClient(app) as c:
+        yield c
+    jobs.wait_all(10)
+    jobs.shutdown(wait=True)
+
+
+def _project(client, name: str = "Client Clinic") -> str:
+    r = client.post("/api/projects", json={"name": name, "client": "ACME Mechanical"})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+@pytest.fixture()
+def analyzed(client):
+    """A project with one analyzed 2-page document (page 0 vector plan, page 1 raster)."""
+    pid = _project(client)
+    r = upload(client, pid, make_pdf(2), filename="../../Plumbing Set.pdf")
+    assert r.status_code == 201, r.text
+    body = r.json()
+    job = wait_job(client, body["job"]["id"])
+    assert job["status"] == "done", job
+    sheets = client.get(f"/api/projects/{pid}/sheets").json()
+    return {"pid": pid, "doc": body["document"], "job": job, "sheets": sheets, "plan": sheets[0], "raster": sheets[1]}
+
+
+def _detail(client, sheet_id: str) -> dict:
+    r = client.get(f"/api/sheets/{sheet_id}")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _pipe_by_system(detail: dict, system: str) -> dict:
+    return next(p for p in detail["pipes"] if p["system"] == system)
+
+
+# ---------------------------------------------------------------------------- meta
+
+def test_health_and_meta(client):
+    h = client.get("/api/health").json()
+    assert h["status"] == "ok" and h["llm_available"] is False and h["version"]
+    m = client.get("/api/meta").json()
+    assert {s["code"] for s in m["systems"]} >= {"SAN", "VENT", "CW", "UNKNOWN"}
+    assert m["llm_available"] is False
+    assert any(s["label"] == '3/4"' for s in m["nominal_sizes"])
+
+
+def test_llm_available_reflects_module(client, pipeline):
+    pipeline.llm_available = True
+    assert client.get("/api/health").json()["llm_available"] is True
+
+
+# ------------------------------------------------------------------------ projects
+
+def test_project_crud(client):
+    a = _project(client, "First")
+    b = _project(client, "Second")
+    listed = client.get("/api/projects").json()
+    assert [p["id"] for p in listed][:2] == [b, a]  # newest first
+    assert listed[0]["stats"]["documents"] == 0
+    assert listed[0]["created_at"].endswith("Z") or "+00:00" in listed[0]["created_at"]
+
+    assert client.post("/api/projects", json={"name": "   "}).status_code == 422
+    assert client.post("/api/projects", json={}).status_code == 422
+
+    r = client.patch(f"/api/projects/{a}", json={"name": " Renamed ", "notes": "bid 11/3"})
+    assert r.status_code == 200
+    assert r.json()["name"] == "Renamed" and r.json()["notes"] == "bid 11/3" and r.json()["client"] == "ACME Mechanical"
+    assert client.patch(f"/api/projects/{a}", json={"name": ""}).status_code == 422
+    assert client.patch(f"/api/projects/{a}", json={"client": None}).json()["client"] is None
+
+    assert client.delete(f"/api/projects/{a}").status_code == 204
+    assert client.get(f"/api/projects/{a}").status_code == 404
+    assert client.delete(f"/api/projects/{a}").status_code == 404
+
+
+def test_settings_defaults_and_roundtrip(client):
+    pid = _project(client)
+    s = client.get(f"/api/projects/{pid}/settings").json()
+    assert s["waste_factor_pct"] == 10.0 and s["use_llm"] is True
+    try:
+        import app.takeoff.catalog  # noqa: F401
+
+        assert s["materials"], "empty materials should be filled with the catalog defaults"
+    except ImportError:
+        assert s["materials"] == []
+
+    body = {
+        **s,
+        "waste_factor_pct": 5,
+        "include_existing": True,
+        "materials": [{"system": "san", "material": "Cast Iron No-Hub", "stick_length_ft": 10}],
+        "style_overrides": {"w0.50|#808080||A-WALL": None, "w1.40|#000000||P": "cw", "w2|#000000||X": "auto"},
+    }
+    r = client.put(f"/api/projects/{pid}/settings", json=body)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["waste_factor_pct"] == 5 and out["include_existing"] is True
+    assert out["materials"] == [
+        {"system": "SAN", "min_size_in": 0.0, "max_size_in": 99.0, "material": "Cast Iron No-Hub",
+         "stick_length_ft": 10.0, "unit_cost_per_ft": 0.0}
+    ]
+    assert out["style_overrides"] == {"w0.50|#808080||A-WALL": None, "w1.40|#000000||P": "CW"}
+    assert client.get(f"/api/projects/{pid}/settings").json() == out
+
+    assert client.put(f"/api/projects/{pid}/settings", json={**body, "waste_factor_pct": -1}).status_code == 422
+    bad_mat = {**body, "materials": [{"system": "LAVA", "material": "x"}]}
+    assert client.put(f"/api/projects/{pid}/settings", json=bad_mat).status_code == 422
+    assert client.put(f"/api/projects/{pid}/settings", json={**body, "style_overrides": {"k": "NOPE"}}).status_code == 422
+    assert client.get("/api/projects/0123/settings").status_code == 404
+
+
+# ------------------------------------------------------------------------- uploads
+
+def test_upload_validation(client):
+    pid = _project(client)
+    r = upload(client, pid, b"hello, not a pdf" * 100, filename="notes.pdf")
+    assert r.status_code == 415
+    assert upload(client, pid, b"", filename="empty.pdf").status_code == 422
+    r = upload(client, pid, b"%PDF-1.7\nthis is not really a pdf\n%%EOF", filename="broken.pdf")
+    assert r.status_code == 422
+    assert upload(client, "f" * 32, make_pdf(1)).status_code == 404
+    # nothing was left behind
+    assert client.get(f"/api/projects/{pid}/documents").json() == []
+    docs_dir = storage.project_dir(pid) / "documents"
+    assert not docs_dir.exists() or not any(docs_dir.iterdir())
+
+
+def test_upload_rejects_encrypted_pdf(client):
+    pid = _project(client)
+    doc = pymupdf.open()
+    doc.new_page()
+    data = doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="o", user_pw="u")
+    r = upload(client, pid, data)
+    assert r.status_code == 422 and "Password" in r.json()["detail"]
+
+
+def test_upload_size_limit(data_dir, pipeline, monkeypatch):
+    monkeypatch.setenv("MAX_UPLOAD_MB", "1")
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        pdf = make_pdf(1)
+        # 1.5 MB: passes the Content-Length guard (limit + framing slack), stopped while streaming
+        r = upload(c, pid, pdf + b"0" * (1536 * 1024))
+        assert r.status_code == 413
+        # 3 MB: rejected from the Content-Length header before the body is read
+        r = upload(c, pid, pdf + b"0" * (3 * 1024 * 1024))
+        assert r.status_code == 413 and "1 MB" in r.json()["detail"]
+        assert c.get(f"/api/projects/{pid}/documents").json() == []
+
+
+# ------------------------------------------------------------------------ analysis
+
+def test_upload_analyzes_document(client, analyzed, pipeline):
+    pid, plan, raster = analyzed["pid"], analyzed["plan"], analyzed["raster"]
+    job = analyzed["job"]
+    assert job["kind"] == "analyze_document" and job["progress"] == 1.0 and job["finished_at"]
+    assert job["message"].startswith("Analyzed 1 of 2 sheets")
+
+    docs = client.get(f"/api/projects/{pid}/documents").json()
+    assert len(docs) == 1
+    assert docs[0]["filename"] == "Plumbing Set.pdf"
+    assert docs[0]["status"] == "ready" and docs[0]["kind"] == "mixed" and docs[0]["page_count"] == 2
+
+    assert [s["page_index"] for s in analyzed["sheets"]] == [0, 1]
+    assert plan["status"] == "ready" and plan["sheet_number"] == "P1.0" and plan["discipline"] == "plumbing"
+    assert plan["image_url"] == f"/api/sheets/{plan['id']}/image"
+    assert plan["thumb_url"] == f"/api/sheets/{plan['id']}/thumb"
+    assert plan["scale"]["pts_per_ft"] == QUARTER_INCH
+    assert [v["kind"] for v in plan["views"]] == ["plan", "riser"]
+    assert plan["views"][1]["scale"]["nts"] is True
+    assert plan["counts"]["pipes"] == 4 and plan["counts"]["fittings"] == 2 and plan["counts"]["fixtures"] == 1
+    assert "2 malformed detection(s) were discarded" in plan["warnings"]
+
+    assert raster["status"] == "skipped" and raster["is_raster"] is True
+    assert RASTER_WARNING in raster["warnings"]
+    assert raster["included"] is True
+
+    detail = _detail(client, plan["id"])
+    san = _pipe_by_system(detail, "SAN")
+    assert san["length_ft"] == pytest.approx(10.0) and san["size_label"] == '4"'
+    assert san["source"] == "auto" and san["status"] == "auto" and san["view_id"] == 1
+    vent = _pipe_by_system(detail, "VENT")
+    assert vent["size_in"] == 2.0 and vent["length_ft"] == pytest.approx(5.0)
+    assert _pipe_by_system(detail, "CW")["length_ft"] is None  # NTS riser
+    unknown = _pipe_by_system(detail, "UNKNOWN")
+    assert unknown["length_ft"] == pytest.approx(math.hypot(10, 10) / QUARTER_INCH, abs=1e-3)
+    tee = next(f for f in detail["fittings"] if f["type"] == "tee")
+    assert tee["size_label"] == '4" x 2"'
+    assert detail["fixtures"][0]["type"] == "water_closet" and detail["fixtures"][0]["tag"] == "WC"
+    assert detail["style_stats"][0]["classification"] == "SAN"
+    assert detail["sheet"]["counts"]["pipe_ft"] == pytest.approx(15.0 + math.hypot(10, 10) / QUARTER_INCH, abs=0.01)
+
+    stats = client.get(f"/api/projects/{pid}").json()["stats"]
+    assert stats["documents"] == 1 and stats["sheets"] == 2 and stats["sheets_analyzed"] == 1
+    assert stats["pipes"] == 4 and stats["fittings"] == 2 and stats["fixtures"] == 1
+    assert stats["total_pipe_ft"] == pytest.approx(15.79, abs=0.01)
+
+    # project overrides reach detection
+    assert pipeline.detect_calls[0][1].style_overrides == {}
+
+    jobs_list = client.get(f"/api/projects/{pid}/jobs").json()
+    assert [j["id"] for j in jobs_list] == [job["id"]]
+    assert client.get(f"/api/projects/{pid}/jobs?active=true").json() == []
+
+    # legend cache written
+    legend = storage.legend_path(pid, analyzed["doc"]["id"])
+    assert legend.is_file() and "DOMESTIC COLD WATER" in legend.read_text()
+
+
+def test_sheet_images_and_document_file(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    r = client.get(f"/api/sheets/{sid}/image")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert "max-age" in r.headers["cache-control"]
+    etag = r.headers["etag"]
+    r2 = client.get(f"/api/sheets/{sid}/image", headers={"If-None-Match": etag})
+    assert r2.status_code == 304 and r2.content == b""
+    assert client.get(f"/api/sheets/{sid}/thumb").status_code == 200
+    assert client.get(f"/api/sheets/{'a' * 32}/image").status_code == 404
+
+    f = client.get(f"/api/documents/{analyzed['doc']['id']}/file")
+    assert f.status_code == 200 and f.headers["content-type"] == "application/pdf"
+    assert f.content.startswith(b"%PDF-")
+
+
+def test_image_path_traversal_is_refused(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    with db.session_scope() as s:
+        s.get(Sheet, sid).image_path = "../../../../app.db"
+    assert client.get(f"/api/sheets/{sid}/image").status_code == 404
+
+
+def test_llm_classifies_raster_sheets(data_dir, monkeypatch):
+    fp = standard_pipeline()
+    fp.llm_available = True
+    fp.llm_metas[1] = SheetMeta(sheet_number="P2.0", title="PLUMBING RISERS", discipline="plumbing",
+                                sheet_type="riser", confidence=0.8)
+    fp.install(monkeypatch)
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        job = wait_job(c, upload(c, pid, make_pdf(2)).json()["job"]["id"])
+        assert job["status"] == "done"
+        raster = c.get(f"/api/projects/{pid}/sheets").json()[1]
+        assert raster["sheet_number"] == "P2.0" and raster["sheet_type"] == "riser"
+        assert raster["status"] == "skipped" and RASTER_WARNING in raster["warnings"]
+        assert any(p.endswith("page_001.png") for p in fp.llm_calls)
+        # vector sheet had a confident title block: no LLM call for it
+        assert not any(p.endswith("page_000.png") for p in fp.llm_calls)
+
+        # use_llm=False in project settings disables it
+        fp.llm_calls.clear()
+        settings = c.get(f"/api/projects/{pid}/settings").json()
+        c.put(f"/api/projects/{pid}/settings", json={**settings, "use_llm": False})
+        wait_job(c, upload(c, pid, make_pdf(2)).json()["job"]["id"])
+        assert fp.llm_calls == []
+    jobs.shutdown(wait=True)
+
+
+def test_detector_failures_degrade_to_warnings(data_dir, monkeypatch):
+    fp = standard_pipeline()
+    fp.raster_pages = set()
+    fp.fail = {("detect_pipes", 0), ("views", 1), ("meta", 1)}
+    fp.install(monkeypatch)
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        job = wait_job(c, upload(c, pid, make_pdf(2)).json()["job"]["id"])
+        assert job["status"] == "done"
+        s0, s1 = c.get(f"/api/projects/{pid}/sheets").json()
+        assert s0["status"] == "ready"
+        assert any(w.startswith("Pipe detection failed") for w in s0["warnings"])
+        assert s0["counts"]["pipes"] == 0 and s0["counts"]["fixtures"] == 1  # fixtures still found
+        assert s1["status"] == "ready"
+        assert any(w.startswith("Title block reading failed") for w in s1["warnings"])
+        assert any(w.startswith("View detection failed") for w in s1["warnings"])
+    jobs.shutdown(wait=True)
+
+
+def test_sheet_crash_marks_only_that_sheet(data_dir, monkeypatch):
+    fp = standard_pipeline()
+    fp.raster_pages = set()
+    fp.install(monkeypatch)
+    real = fp.detect_pipes
+
+    def flaky(page, *a, **kw):
+        return object() if page.index == 1 else real(page, *a, **kw)  # garbage result object
+
+    monkeypatch.setattr(sys.modules["app.pipeline.pipe_network"], "detect_pipes", flaky)
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        job = wait_job(c, upload(c, pid, make_pdf(2)).json()["job"]["id"])
+        assert job["status"] == "done"
+        s0, s1 = c.get(f"/api/projects/{pid}/sheets").json()
+        assert s0["status"] == "ready" and s0["counts"]["pipes"] == 4
+        assert s1["status"] == "error"
+        assert any(w.startswith("Automatic analysis failed") for w in s1["warnings"])
+        assert c.get(f"/api/projects/{pid}/documents").json()[0]["status"] == "ready"
+    jobs.shutdown(wait=True)
+
+
+def test_extraction_failure_fails_job_and_document(data_dir, monkeypatch):
+    fp = standard_pipeline()
+    fp.fail = {("extract", -1)}
+    fp.install(monkeypatch)
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        job = wait_job(c, upload(c, pid, make_pdf(1)).json()["job"]["id"])
+        assert job["status"] == "error" and "fake extract failure" in job["error"]
+        doc = c.get(f"/api/projects/{pid}/documents").json()[0]
+        assert doc["status"] == "error" and "fake extract failure" in doc["error"]
+    jobs.shutdown(wait=True)
+
+
+def test_real_pipeline_never_crashes_on_raster_sample(data_dir, monkeypatch):
+    """Robustness on the client's raster-only set with whatever real pipeline exists."""
+    sample = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
+    if not sample.is_file():
+        pytest.skip("samples/scan_set.pdf not available")
+    try:
+        import app.pipeline.pdf_extract  # noqa: F401
+    except ImportError:
+        pytest.skip("real pdf_extract not available yet")
+    # Only the first pages, to keep the test quick.
+    src = pymupdf.open(str(sample))
+    small = pymupdf.open()
+    small.insert_pdf(src, from_page=0, to_page=min(2, src.page_count - 1))
+    data = small.tobytes()
+    monkeypatch.setenv("RENDER_DPI", "36")
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+        r = upload(c, pid, data, filename="scan-excerpt.pdf")
+        assert r.status_code == 201
+        job = wait_job(c, r.json()["job"]["id"], timeout=180)
+        sheets = c.get(f"/api/projects/{pid}/sheets").json()
+        if job["status"] == "done":
+            assert sheets and all(s["is_raster"] for s in sheets)
+            assert all(s["status"] in ("skipped", "ready") for s in sheets)
+            assert all(RASTER_WARNING in s["warnings"] for s in sheets)
+            assert c.get(sheets[0]["image_url"]).status_code == 200
+        else:  # a broken in-progress pipeline module must still fail cleanly
+            assert job["error"]
+    jobs.shutdown(wait=True)
+
+
+# --------------------------------------------------------------------------- items
+
+def test_pipe_crud_and_validation(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    r = client.post(f"/api/sheets/{sid}/pipes", json={"points": [[100, 500], [100, 680], [190, 680]], "system": "hw",
+                                                      "size_in": 0.8, "notes": "per RFI 12"})
+    assert r.status_code == 201, r.text
+    p = r.json()
+    assert p["source"] == "manual" and p["status"] == "edited" and p["system"] == "HW"
+    assert p["size_in"] == 0.75 and p["size_label"] == '3/4"'
+    assert p["view_id"] == 1 and p["length_ft"] == pytest.approx(270 / QUARTER_INCH)
+
+    # drawn inside the NTS riser view -> no length
+    riser = client.post(f"/api/sheets/{sid}/pipes", json={"points": [[900, 500], [900, 600]], "system": "CW"}).json()
+    assert riser["view_id"] == 2 and riser["length_ft"] is None
+
+    assert client.post(f"/api/sheets/{sid}/pipes", json={"points": [[1, 1]]}).status_code == 422
+    assert client.post(f"/api/sheets/{sid}/pipes", json={"points": [[1, 1], [2, 2]], "system": "LAVA"}).status_code == 422
+    assert client.post(f"/api/sheets/{sid}/pipes", json={"points": [[1, 1], [2, 2]], "size_in": -2}).status_code == 422
+    assert client.post(f"/api/sheets/{sid}/pipes", json={"points": [[1, 1], [2, 2]], "size_in": 100}).status_code == 422
+    assert client.post(f"/api/sheets/{'b' * 32}/pipes", json={"points": [[1, 1], [2, 2]]}).status_code == 404
+
+    auto = _pipe_by_system(_detail(client, sid), "SAN")
+    r = client.patch(f"/api/pipes/{auto['id']}", json={"points": [[100, 100], [460, 100]], "existing": True})
+    assert r.status_code == 200
+    assert r.json()["status"] == "edited" and r.json()["existing"] is True
+    assert r.json()["length_ft"] == pytest.approx(20.0)
+    r = client.patch(f"/api/pipes/{auto['id']}", json={"status": "verified", "size_in": None})
+    assert r.json()["status"] == "verified" and r.json()["size_in"] is None and r.json()["size_label"] is None
+    assert client.patch(f"/api/pipes/{auto['id']}", json={"system": "XX"}).status_code == 422
+    assert client.patch(f"/api/pipes/{auto['id']}", json={"points": None}).status_code == 422
+    assert client.patch(f"/api/pipes/{auto['id']}", json={"status": "bogus"}).status_code == 422
+
+    assert client.delete(f"/api/pipes/{p['id']}").status_code == 204
+    assert client.delete(f"/api/pipes/{p['id']}").status_code == 404
+    assert client.patch(f"/api/pipes/{p['id']}", json={"system": "CW"}).status_code == 404
+
+
+def test_fitting_and_fixture_crud(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    r = client.post(f"/api/sheets/{sid}/fittings", json={"x": 50, "y": 60, "type": "wye", "system": "SAN",
+                                                         "size_in": 4, "size2_in": 2})
+    assert r.status_code == 201
+    f = r.json()
+    assert f["source"] == "manual" and f["size_label"] == '4" x 2"' and f["view_id"] == 1
+    assert client.post(f"/api/sheets/{sid}/fittings", json={"x": 1, "y": 1, "type": "spigot"}).status_code == 422
+    r = client.patch(f"/api/fittings/{f['id']}", json={"type": "tee", "x": 900})
+    assert r.json()["type"] == "tee" and r.json()["status"] == "edited" and r.json()["view_id"] == 2
+    assert client.patch(f"/api/fittings/{f['id']}", json={"type": "nope"}).status_code == 422
+    assert client.delete(f"/api/fittings/{f['id']}").status_code == 204
+    assert client.delete(f"/api/fittings/{f['id']}").status_code == 404
+
+    r = client.post(f"/api/sheets/{sid}/fixtures", json={"bbox": [420, 410, 400, 400], "type": "floor_drain",
+                                                         "tag": " fd "})
+    assert r.status_code == 201
+    fx = r.json()
+    assert fx["bbox"] == [400, 400, 420, 410] and fx["tag"] == "FD" and fx["source"] == "manual"
+    assert client.post(f"/api/sheets/{sid}/fixtures", json={"bbox": [1, 1, 1, 5], "type": "floor_drain"}).status_code == 422
+    assert client.post(f"/api/sheets/{sid}/fixtures", json={"bbox": [1, 1, 3, 5], "type": "toaster"}).status_code == 422
+    r = client.patch(f"/api/fixtures/{fx['id']}", json={"type": "floor_sink", "status": "verified"})
+    assert r.json()["type"] == "floor_sink" and r.json()["status"] == "verified"
+    assert client.delete(f"/api/fixtures/{fx['id']}").status_code == 204
+    assert client.get(f"/api/sheets/{sid}").json()["sheet"]["counts"]["fixtures"] == 1
+
+
+def test_bulk_operations(client, analyzed):
+    sid, rid = analyzed["plan"]["id"], analyzed["raster"]["id"]
+    d = _detail(client, sid)
+    pipe_ids = [p["id"] for p in d["pipes"]]
+    fit_ids = [f["id"] for f in d["fittings"]]
+    fix_ids = [f["id"] for f in d["fixtures"]]
+    other = client.post(f"/api/sheets/{rid}/pipes", json={"points": [[0, 0], [10, 0]], "system": "SAN"}).json()
+
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "update", "pipe_ids": pipe_ids[:2] + [other["id"]],
+                                                           "fitting_ids": fit_ids, "system": "STORM", "size_in": 3.1})
+    assert r.status_code == 200, r.text
+    detail = r.json()
+    changed = [p for p in detail["pipes"] if p["id"] in pipe_ids[:2]]
+    assert all(p["system"] == "STORM" and p["size_in"] == 3.0 and p["status"] == "edited" for p in changed)
+    assert all(f["system"] == "STORM" and f["size_in"] == 3.0 for f in detail["fittings"])
+    assert _detail(client, rid)["pipes"][0]["system"] == "SAN"  # other sheet untouched
+
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "update", "fixture_ids": fix_ids, "type": "urinal"})
+    assert r.json()["fixtures"][0]["type"] == "urinal"
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "update", "fitting_ids": fit_ids, "type": "cap"})
+    assert {f["type"] for f in r.json()["fittings"]} == {"cap"}
+    assert client.post(f"/api/sheets/{sid}/items/bulk",
+                       json={"op": "update", "fitting_ids": fit_ids, "type": "urinal"}).status_code == 422
+    assert client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "update", "pipe_ids": pipe_ids}).status_code == 422
+    assert client.post(f"/api/sheets/{sid}/items/bulk",
+                       json={"op": "update", "pipe_ids": pipe_ids, "system": "LAVA"}).status_code == 422
+
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "verify", "pipe_ids": pipe_ids, "fixture_ids": fix_ids})
+    assert all(p["status"] == "verified" for p in r.json()["pipes"])
+    assert r.json()["fixtures"][0]["status"] == "verified"
+
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "delete", "pipe_ids": pipe_ids[:3], "fitting_ids": fit_ids})
+    assert len(r.json()["pipes"]) == 1 and r.json()["fittings"] == []
+    assert r.json()["sheet"]["counts"]["pipes"] == 1
+    assert client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "explode"}).status_code == 422
+
+
+# --------------------------------------------------------------------------- scale
+
+def test_scale_presets_and_calibration(client, analyzed):
+    sid = analyzed["plan"]["id"]
+
+    def lengths() -> dict[str, float | None]:
+        return {p["system"]: p["length_ft"] for p in _detail(client, sid)["pipes"]}
+
+    # whole sheet 1/8" -> 9 pt/ft; the NTS riser stays NTS
+    r = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/8" = 1\'-0"'})
+    assert r.status_code == 200, r.text
+    sheet = r.json()
+    assert sheet["scale"]["pts_per_ft"] == pytest.approx(9.0) and sheet["scale"]["source"] == "calibrated"
+    assert sheet["views"][0]["scale"]["pts_per_ft"] == pytest.approx(9.0)
+    assert sheet["views"][1]["scale"]["nts"] is True
+    assert lengths()["SAN"] == pytest.approx(20.0) and lengths()["CW"] is None
+    assert sheet["counts"]["pipe_ft"] == pytest.approx(20 + 10 + math.hypot(10, 10) / 9, abs=0.01)
+
+    # give the riser view its own scale
+    r = client.post(f"/api/sheets/{sid}/scale", json={"view_id": 2, "preset": '1/4" = 1\'-0"'})
+    assert r.json()["views"][1]["scale"]["pts_per_ft"] == pytest.approx(18.0)
+    assert lengths()["CW"] == pytest.approx(300 / 18.0, abs=1e-3)
+    assert lengths()["SAN"] == pytest.approx(20.0)
+
+    # two-point calibration on the whole sheet: 360 pt == 10 ft -> 36 pt/ft (1/2" scale)
+    r = client.post(f"/api/sheets/{sid}/scale", json={"p1": [100, 100], "p2": [460, 100], "distance_ft": 10})
+    sc = r.json()["scale"]
+    assert sc["pts_per_ft"] == pytest.approx(36.0) and sc["text"] == '1/2" = 1\'-0"' and sc["source"] == "calibrated"
+    assert lengths()["SAN"] == pytest.approx(5.0)
+
+    # direct pts_per_ft on the plan view only
+    r = client.post(f"/api/sheets/{sid}/scale", json={"view_id": 1, "pts_per_ft": 18})
+    assert lengths()["SAN"] == pytest.approx(10.0)
+
+    # mark the plan view NTS -> its pipes lose their length
+    client.post(f"/api/sheets/{sid}/scale", json={"view_id": 1, "preset": "NTS"})
+    assert lengths()["SAN"] is None
+
+    bad = [
+        {},
+        {"preset": "about a quarter inch"},
+        {"pts_per_ft": -3},
+        {"pts_per_ft": 18, "preset": "NTS"},
+        {"p1": [0, 0], "p2": [0, 0.5], "distance_ft": 4},
+        {"p1": [0, 0], "p2": [100, 0], "distance_ft": 0},
+        {"p1": [0, 0], "distance_ft": 3},
+        {"view_id": 99, "pts_per_ft": 18},
+    ]
+    for body in bad:
+        assert client.post(f"/api/sheets/{sid}/scale", json=body).status_code == 422, body
+    assert client.post(f"/api/sheets/{'c' * 32}/scale", json={"pts_per_ft": 1}).status_code == 404
+
+
+def test_calibrating_raster_sheet_enables_manual_lengths(client, analyzed):
+    rid = analyzed["raster"]["id"]
+    p = client.post(f"/api/sheets/{rid}/pipes", json={"points": [[0, 0], [0, 240]], "system": "SAN"}).json()
+    assert p["length_ft"] is None and p["view_id"] is None
+    r = client.post(f"/api/sheets/{rid}/scale", json={"p1": [10, 10], "p2": [10, 130], "distance_ft": 5})
+    assert r.json()["scale"]["pts_per_ft"] == pytest.approx(24.0)
+    assert _detail(client, rid)["pipes"][0]["length_ft"] == pytest.approx(10.0)
+
+
+def test_scale_clears_detector_warning(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    warning = "Page is 11x17 — may be a half-size set; verify by calibrating"
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        sheet.scale = {**sheet.scale, "warning": warning}
+        sheet.warnings = [*sheet.warnings, warning]
+    out = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/4" = 1\'-0"'}).json()
+    assert warning not in out["warnings"] and out["scale"]["warning"] is None
+
+
+@pytest.mark.parametrize(
+    ("text", "ppf", "nts"),
+    [
+        ('1/4" = 1\'-0"', 18.0, False),
+        ("1/8\"=1'-0\"", 9.0, False),
+        ('3/16" = 1\'-0"', 13.5, False),
+        ('1 1/2" = 1\'-0"', 108.0, False),
+        ("1\" = 10'", 7.2, False),
+        ("1:50", 864 / 50, False),
+        ("NTS", None, True),
+        ("SCALE: NONE", None, True),
+    ],
+)
+def test_fallback_scale_parser(text, ppf, nts):
+    d = scales._fallback_parse(text)
+    assert d is not None and d["nts"] is nts
+    if ppf is None:
+        assert d["pts_per_ft"] is None
+    else:
+        assert d["pts_per_ft"] == pytest.approx(ppf)
+
+
+def test_parse_preset_without_scale_views_module(monkeypatch):
+    monkeypatch.setitem(sys.modules, "app.pipeline.scale_views", None)  # -> ImportError
+    assert scales.parse_preset('1/4" = 1\'-0"')["pts_per_ft"] == pytest.approx(18.0)
+    assert scales._fallback_parse("banana") is None
+
+
+def test_describe_scale():
+    assert scales.describe_scale(18.0) == '1/4" = 1\'-0"'
+    assert scales.describe_scale(108.0) == '1-1/2" = 1\'-0"'
+    assert scales.describe_scale(7.2) == "1\" = 10'"
+    assert scales.describe_scale(20.0) == "20.00 pt/ft"
+
+
+# ---------------------------------------------------------------------- sheet edit
+
+def test_sheet_patch_and_user_fields_survive_reanalysis(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    r = client.patch(f"/api/sheets/{sid}", json={"sheet_number": " P-101 ", "title": "LEVEL 1 PLUMBING",
+                                                 "sheet_type": "enlarged_plan", "reviewed": True})
+    assert r.status_code == 200
+    s = r.json()
+    assert s["sheet_number"] == "P-101" and s["sheet_type"] == "enlarged_plan" and s["reviewed"] is True
+    assert client.patch(f"/api/sheets/{sid}", json={"discipline": "plumbingish"}).status_code == 422
+    assert client.patch(f"/api/sheets/{sid}", json={"sheet_type": "poster"}).status_code == 422
+    assert client.patch(f"/api/sheets/{analyzed['raster']['id']}", json={"included": False}).json()["included"] is False
+    assert client.get(f"/api/projects/{analyzed['pid']}").json()["stats"]["sheets_reviewed"] == 1
+
+    job = wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={}).json()["id"])
+    assert job["status"] == "done"
+    s = _detail(client, sid)["sheet"]
+    assert s["sheet_number"] == "P-101" and s["title"] == "LEVEL 1 PLUMBING" and s["sheet_type"] == "enlarged_plan"
+    assert s["discipline"] == "plumbing"  # untouched field refreshed from the detector
+
+
+# ----------------------------------------------------------------------- reanalyze
+
+def test_reanalyze_keeps_reviewed_items(client, analyzed, pipeline):
+    pid, sid = analyzed["pid"], analyzed["plan"]["id"]
+    d = _detail(client, sid)
+    san = _pipe_by_system(d, "SAN")
+    client.patch(f"/api/pipes/{san['id']}", json={"status": "verified"})
+    manual = client.post(f"/api/sheets/{sid}/pipes", json={"points": [[50, 700], [150, 700]], "system": "GAS"}).json()
+    fx = d["fixtures"][0]
+    client.patch(f"/api/fixtures/{fx['id']}", json={"tag": "WC-1"})  # edited
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    client.put(f"/api/projects/{pid}/settings", json={**settings, "style_overrides": {"w9|#ff0000||X": "GAS"}})
+
+    r = client.post(f"/api/sheets/{sid}/reanalyze",
+                    json={"style_overrides": {"w1.00|#000000|6 3|": None, "w1.40|#000000||P-SAN": "san"}})
+    assert r.status_code == 202, r.text
+    assert r.json()["kind"] == "reanalyze_sheet" and r.json()["sheet_id"] == sid
+    job = wait_job(client, r.json()["id"])
+    assert job["status"] == "done", job
+    assert job["message"].startswith("Re-analyzed P1.0")
+
+    _, used = pipeline.detect_calls[-1]
+    assert used.style_overrides == {"w9|#ff0000||X": "GAS", "w1.00|#000000|6 3|": None, "w1.40|#000000||P-SAN": "SAN"}
+
+    d2 = _detail(client, sid)
+    ids = {p["id"] for p in d2["pipes"]}
+    assert san["id"] in ids and manual["id"] in ids
+    # 4 fresh detections, the SAN one duplicates the verified pipe -> dropped
+    assert len(d2["pipes"]) == 2 + 3
+    assert sum(1 for p in d2["pipes"] if p["system"] == "SAN") == 1
+    assert [f["id"] for f in d2["fixtures"]] == [fx["id"]]  # edited fixture kept, duplicate dropped
+    assert len(d2["fittings"]) == 2
+
+    # overrides persisted on the sheet; "" clears one
+    with db.session_scope() as s:
+        assert s.get(Sheet, sid).style_overrides == {"w1.00|#000000|6 3|": None, "w1.40|#000000||P-SAN": "SAN"}
+    wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze",
+                                 json={"style_overrides": {"w1.00|#000000|6 3|": ""}, "keep_reviewed": False}).json()["id"])
+    with db.session_scope() as s:
+        assert s.get(Sheet, sid).style_overrides == {"w1.40|#000000||P-SAN": "SAN"}
+    d3 = _detail(client, sid)
+    assert len(d3["pipes"]) == 4 and all(p["source"] == "auto" for p in d3["pipes"])
+
+    bad = client.post(f"/api/sheets/{sid}/reanalyze", json={"style_overrides": {"k": "LAVA"}})
+    assert bad.status_code == 422
+    assert client.post(f"/api/sheets/{'d' * 32}/reanalyze", json={}).status_code == 404
+
+
+def test_reanalyze_raster_sheet_and_conflict(client, analyzed):
+    rid, sid = analyzed["raster"]["id"], analyzed["plan"]["id"]
+    job = wait_job(client, client.post(f"/api/sheets/{rid}/reanalyze", json={}).json()["id"])
+    assert job["status"] == "done"
+    s = _detail(client, rid)["sheet"]
+    assert s["status"] == "skipped" and s["warnings"].count(RASTER_WARNING) == 1
+
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        s.add(Job(project_id=sheet.project_id, sheet_id=sid, kind="reanalyze_sheet", status="running"))
+    r = client.post(f"/api/sheets/{sid}/reanalyze", json={})
+    assert r.status_code == 409
+    active = client.get(f"/api/projects/{analyzed['pid']}/jobs?active=true").json()
+    assert len(active) == 1 and active[0]["status"] == "running"
+
+
+def test_reanalyze_falls_back_when_page_cache_missing(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    cache = storage.cache_dir(analyzed["pid"], analyzed["doc"]["id"]) / "page_000.json"
+    cache.unlink()
+    job = wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={"keep_reviewed": False}).json()["id"])
+    assert job["status"] == "done", job
+    assert _detail(client, sid)["sheet"]["counts"]["pipes"] == 4
+
+
+# --------------------------------------------------------------------- find similar
+
+def test_find_similar_sheet_scope(client, analyzed, pipeline):
+    sid = analyzed["plan"]["id"]
+    example = (500.0, 500.0, 520.0, 520.0)
+    pipeline.similar = lambda page, bbox, target: [bbox, (600, 500, 620, 520), (301, 301, 321, 321), (5, 5, 5, 9)]
+    # (301..) overlaps the detected water closet only if same type -> request water_closet
+    r = client.post(f"/api/sheets/{sid}/fixtures/find-similar", json={"bbox": example, "type": "water_closet",
+                                                                      "tag": "wc"})
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert res["matched_sheets"] == 1
+    assert [tuple(f["bbox"]) for f in res["created"]] == [example, (600, 500, 620, 520)]
+    assert all(f["source"] == "manual" and f["status"] == "edited" and f["tag"] == "WC" for f in res["created"])
+    call = pipeline.similar_calls[-1]
+    assert call["page"] == 0 and call["target"] is None and call["image"].endswith("page_000.png")
+
+    # running it again creates nothing new (all overlap existing fixtures of that type)
+    again = client.post(f"/api/sheets/{sid}/fixtures/find-similar", json={"bbox": example, "type": "water_closet"})
+    assert again.json() == {"created": [], "matched_sheets": 0}
+
+    assert client.post(f"/api/sheets/{sid}/fixtures/find-similar",
+                       json={"bbox": example, "type": "spaceship"}).status_code == 422
+    assert client.post(f"/api/sheets/{sid}/fixtures/find-similar",
+                       json={"bbox": example, "type": "water_closet", "threshold": 0}).status_code == 422
+
+
+def test_find_similar_project_scope(client, analyzed, pipeline):
+    sid, rid = analyzed["plan"]["id"], analyzed["raster"]["id"]
+
+    def similar(page, bbox, target):
+        if target is None:
+            return [bbox]
+        return [(100, 100, 110, 110), (200, 100, 210, 110)]
+
+    pipeline.similar = similar
+    r = client.post(f"/api/sheets/{sid}/fixtures/find-similar",
+                    json={"bbox": [700, 700, 712, 712], "type": "floor_drain", "scope": "project", "threshold": 0.7})
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert res["matched_sheets"] == 2 and len(res["created"]) == 3
+    assert {f["sheet_id"] for f in res["created"]} == {sid, rid}
+    target_call = next(c for c in pipeline.similar_calls if c["target"] == 1)
+    assert target_call["target_image"].endswith("page_001.png") and target_call["threshold"] == 0.7
+
+    # excluded sheets are not searched
+    client.patch(f"/api/sheets/{rid}", json={"included": False})
+    pipeline.similar_calls.clear()
+    client.post(f"/api/sheets/{sid}/fixtures/find-similar",
+                json={"bbox": [700, 700, 712, 712], "type": "cleanout", "scope": "project"})
+    assert [c["target"] for c in pipeline.similar_calls] == [None]
+
+
+# ------------------------------------------------------------------------- deletes
+
+def _count(model) -> int:
+    with db.session_scope() as s:
+        return s.scalar(select(func.count()).select_from(model)) or 0
+
+
+def test_delete_document_cascades(client, analyzed):
+    pid, did = analyzed["pid"], analyzed["doc"]["id"]
+    doc_dir = storage.document_dir(pid, did)
+    assert (doc_dir / "source.pdf").is_file()
+    assert _count(Pipe) == 4
+    assert client.delete(f"/api/documents/{did}").status_code == 204
+    assert not doc_dir.exists()
+    assert client.get(f"/api/projects/{pid}/sheets").json() == []
+    assert client.get(f"/api/sheets/{analyzed['plan']['id']}").status_code == 404
+    assert (_count(Sheet), _count(Pipe), _count(Fitting), _count(Fixture)) == (0, 0, 0, 0)
+    # job history survives with the document reference cleared
+    assert client.get(f"/api/jobs/{analyzed['job']['id']}").json()["document_id"] is None
+    assert client.delete(f"/api/documents/{did}").status_code == 404
+    assert client.get(f"/api/documents/{did}/file").status_code == 404
+
+
+def test_delete_project_cascades(client, analyzed):
+    pid = analyzed["pid"]
+    keep = _project(client, "Other")
+    assert storage.project_dir(pid).exists()
+    assert client.delete(f"/api/projects/{pid}").status_code == 204
+    assert not storage.project_dir(pid).exists()
+    assert (_count(Document), _count(Sheet), _count(Pipe), _count(Job)) == (0, 0, 0, 0)
+    assert client.get(f"/api/jobs/{analyzed['job']['id']}").status_code == 404
+    assert [p["id"] for p in client.get("/api/projects").json()] == [keep]
+
+
+def test_not_found_routes(client):
+    missing = "e" * 32
+    for method, path in [
+        ("get", f"/api/projects/{missing}"),
+        ("get", f"/api/projects/{missing}/documents"),
+        ("get", f"/api/projects/{missing}/sheets"),
+        ("get", f"/api/projects/{missing}/jobs"),
+        ("get", f"/api/jobs/{missing}"),
+        ("get", f"/api/sheets/{missing}"),
+        ("get", f"/api/sheets/{missing}/thumb"),
+        ("patch", f"/api/sheets/{missing}"),
+        ("delete", f"/api/fixtures/{missing}"),
+        ("get", f"/api/projects/{missing}/takeoff"),
+    ]:
+        kwargs = {"json": {}} if method == "patch" else {}
+        r = getattr(client, method)(path, **kwargs)
+        assert r.status_code == 404, (method, path, r.status_code)
+        assert "detail" in r.json()
+
+
+# ------------------------------------------------------------------- job recovery
+
+def test_interrupted_jobs_are_recovered_on_startup(data_dir, pipeline):
+    with TestClient(create_app()) as c:
+        pid = _project(c)
+    with db.session_scope() as s:
+        doc = Document(project_id=pid, filename="x.pdf", status="processing")
+        s.add(doc)
+        s.flush()
+        sheet = Sheet(project_id=pid, document_id=doc.id, page_index=0, width=10, height=10, image_path="p.png",
+                      thumb_path="t.png", status="analyzing")
+        s.add(sheet)
+        s.flush()
+        running = Job(project_id=pid, document_id=doc.id, kind="analyze_document", status="running")
+        queued = Job(project_id=pid, sheet_id=sheet.id, kind="reanalyze_sheet", status="queued")
+        s.add_all([running, queued])
+        s.flush()
+        ids = (running.id, queued.id, doc.id)
+    with TestClient(create_app()) as c:
+        for jid in ids[:2]:
+            j = c.get(f"/api/jobs/{jid}").json()
+            assert j["status"] == "error" and j["error"] == "Interrupted by server restart" and j["finished_at"]
+        doc = c.get(f"/api/projects/{pid}/documents").json()[0]
+        assert doc["status"] == "error" and doc["error"] == "Interrupted by server restart"
+        s = c.get(f"/api/projects/{pid}/sheets").json()[0]
+        assert s["status"] == "error"
+        assert c.get(f"/api/projects/{pid}/jobs?active=true").json() == []
+
+
+def test_job_runner_records_failures(data_dir, pipeline):
+    with TestClient(create_app()):
+        with db.session_scope() as s:
+            p = Project(name="x")
+            s.add(p)
+            s.flush()
+            job = jobs.create_job(s, "analyze_document", p.id)
+            jid = job.id
+
+        def boom(progress):
+            progress(0.4, "Halfway")
+            progress(0.2, "Going backwards")  # progress is monotonic
+            raise ValueError("kaput")
+
+        jobs.submit(jid, boom).result(timeout=10)
+        with db.session_scope() as s:
+            j = s.get(Job, jid)
+            assert j.status == "error" and j.error == "ValueError: kaput" and j.progress == pytest.approx(0.4)
+
+
+# ------------------------------------------------------------------------- storage
+
+def test_storage_path_safety(data_dir):
+    base = data_dir / "x"
+    base.mkdir()
+    assert storage.resolve_inside(base, "pages/page_000.png") == (base / "pages/page_000.png").resolve()
+    for bad in ["../secret", "/etc/passwd", "pages/../../../y", ""]:
+        with pytest.raises(storage.UnsafePathError):
+            storage.resolve_inside(base, bad)
+    with pytest.raises(storage.UnsafePathError):
+        storage.project_dir("../../etc")
+    assert storage.safe_filename("C:\\Users\\me\\Plans Rev 3.pdf") == "Plans Rev 3.pdf"
+    assert storage.safe_filename("../../evil\x00.pdf") == "evil_.pdf"
+    assert storage.safe_filename(None) == "drawings.pdf"
+    assert len(storage.safe_filename("a" * 400 + ".pdf")) <= 200
+
+
+# ----------------------------------------------------------------------------- SPA
+
+def test_spa_is_served_with_fallback(data_dir, pipeline, monkeypatch, tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>app</title>")
+    (dist / "assets" / "app.js").write_text("console.log(1)")
+    monkeypatch.setenv("FRONTEND_DIST", str(dist))
+    with TestClient(create_app()) as c:
+        assert "<title>app</title>" in c.get("/").text
+        assert "<title>app</title>" in c.get("/projects/123/sheets/4").text
+        js = c.get("/assets/app.js")
+        assert js.text == "console.log(1)" and "immutable" in js.headers["cache-control"]
+        assert c.get("/api/nothing-here").status_code == 404
+        assert c.get("/api/health").json()["status"] == "ok"
+        assert "<title>app</title>" in c.get("/../../etc/passwd").text
+
+
+# ------------------------------------------------------------------------- takeoff
+
+def test_takeoff_and_exports(client, analyzed):
+    pytest.importorskip("app.takeoff.compute")
+    pytest.importorskip("app.takeoff.export")
+    pid, sid = analyzed["pid"], analyzed["plan"]["id"]
+    client.post(f"/api/sheets/{sid}/pipes", json={"points": [[100, 600], [280, 600]], "system": "SAN", "size_in": 4,
+                                                  "existing": True})
+    r = client.get(f"/api/projects/{pid}/takeoff")
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert t["project_id"] == pid and t["lines"]
+    assert t["summary"]["total_pipe_ft"] > 0
+    with_existing = client.get(f"/api/projects/{pid}/takeoff?include_existing=true").json()
+    assert with_existing["summary"]["total_pipe_ft"] >= t["summary"]["total_pipe_ft"]
+    only_raster = client.get(f"/api/projects/{pid}/takeoff?sheet_ids={analyzed['raster']['id']}").json()
+    assert only_raster["summary"]["total_pipe_ft"] == 0
+    assert client.get(f"/api/projects/{pid}/takeoff?sheet_ids=../x").status_code == 422
+
+    csv = client.get(f"/api/projects/{pid}/export.csv")
+    assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
+    assert "attachment" in csv.headers["content-disposition"] and ".csv" in csv.headers["content-disposition"]
+
+    xlsx = client.get(f"/api/projects/{pid}/export.xlsx")
+    assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx.content))
+    assert wb.sheetnames
+
+    pdf = client.get(f"/api/projects/{pid}/export.pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+    with pymupdf.open(stream=pdf.content, filetype="pdf") as marked:
+        assert marked.page_count >= 2  # summary + the marked plan sheet
+
+
+def test_takeoff_unavailable_returns_503(client, analyzed, monkeypatch):
+    monkeypatch.setitem(sys.modules, "app.takeoff.compute", None)
+    r = client.get(f"/api/projects/{analyzed['pid']}/takeoff")
+    assert r.status_code == 503 and "takeoff" in r.json()["detail"].lower()
+
+
+def test_unhandled_errors_return_json_500(client, analyzed, monkeypatch, pipeline):
+    def explode(*a, **kw):
+        raise RuntimeError("matcher bug")
+
+    monkeypatch.setattr(sys.modules["app.pipeline.fixtures"], "find_similar", explode)
+    c = TestClient(client.app, raise_server_exceptions=False)
+    r = c.post(f"/api/sheets/{analyzed['plan']['id']}/fixtures/find-similar",
+               json={"bbox": [1, 1, 5, 5], "type": "floor_drain"})
+    assert r.status_code == 500 and r.json() == {"detail": "Internal server error"}
+
+
+def test_detected_items_ignore_bad_detector_output(client, analyzed):
+    """Persistence-level guard: detector output that is not even the right type."""
+    from app.services import persistence
+
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, analyzed["plan"]["id"])
+        res = persistence.apply_analysis(
+            s,
+            sheet,
+            persistence.SheetAnalysis(
+                meta=SheetMeta(),
+                views=[{"id": "x"}, None],
+                scale=None,
+                pipes=[object()],
+                fittings=[None],
+                fixtures=[],
+            ),
+            keep_reviewed=False,
+        )
+        assert res.dropped == 2 and res.pipes == 0
+        assert sheet.views == [] and sheet.scale["pts_per_ft"] is None
+
+
+def test_pipe_detection_result_contract():
+    """Guard against drifting from the shared contract used by the fakes."""
+    assert {"pipes", "fittings", "style_stats", "warnings"} <= set(PipeDetectionResult.__dataclass_fields__)

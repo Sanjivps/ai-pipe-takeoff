@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -75,8 +75,8 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
     if not index.is_file():
         return
 
-    @app.get("/{full_path:path}", include_in_schema=False)
-    def spa(full_path: str) -> FileResponse | JSONResponse:
+    @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
+    def spa(full_path: str) -> Response:
         if full_path == "api" or full_path.startswith("api/"):
             return JSONResponse({"detail": "Not Found"}, status_code=404)
         if full_path:

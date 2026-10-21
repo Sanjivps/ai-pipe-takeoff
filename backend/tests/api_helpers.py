@@ -1,0 +1,266 @@
+"""Helpers for tests/test_api.py: tiny in-test PDFs and a fully fake analysis pipeline.
+
+The service is tested against fakes of every ``app.pipeline.*`` detector so the API tests
+do not depend on (or break with) the real detection modules. ``FakePipeline.install``
+puts fake modules into ``sys.modules`` — the orchestrator imports pipeline modules via
+``importlib.import_module`` so the fakes win even if the real modules were imported.
+"""
+from __future__ import annotations
+
+import io
+import sys
+import time
+import types
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import pymupdf
+
+from app.pipeline.types import (
+    BBox,
+    DetectedFitting,
+    DetectedFixture,
+    DetectedPipe,
+    FixtureTagInfo,
+    Legend,
+    PageData,
+    PipeDetectionResult,
+    PipelineSettings,
+    ScaleInfo,
+    SheetMeta,
+    StyleStat,
+    View,
+    page_from_json,
+    to_json,
+)
+
+PAGE_W, PAGE_H = 1224.0, 792.0
+QUARTER_INCH = 18.0  # pts per ft at 1/4" = 1'-0"
+
+
+def make_pdf(n_pages: int = 2, *, width: float = PAGE_W, height: float = PAGE_H) -> bytes:
+    """A small vector PDF: one line and a label per page."""
+    doc = pymupdf.open()
+    for i in range(n_pages):
+        page = doc.new_page(width=width, height=height)
+        page.draw_line((100, 100), (460, 100), width=1.4)
+        page.insert_text((100, 90), f'2"V  SHEET {i + 1}', fontsize=8)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def wait_job(client, job_id: str, timeout: float = 30.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while True:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in ("done", "error"):
+            return job
+        if time.monotonic() > deadline:
+            raise AssertionError(f"job did not finish: {job}")
+        time.sleep(0.02)
+
+
+def upload(client, project_id: str, data: bytes, filename: str = "set.pdf"):
+    return client.post(
+        f"/api/projects/{project_id}/documents", files={"file": (filename, io.BytesIO(data), "application/pdf")}
+    )
+
+
+@dataclass
+class FakePipeline:
+    """Configurable stand-in for every pipeline module, keyed by page index."""
+
+    raster_pages: set[int] = field(default_factory=set)
+    metas: dict[int, SheetMeta] = field(default_factory=dict)
+    views: dict[int, list[View]] = field(default_factory=dict)
+    scales: dict[int, ScaleInfo] = field(default_factory=dict)
+    pipes: dict[int, list[DetectedPipe]] = field(default_factory=dict)
+    fittings: dict[int, list[DetectedFitting]] = field(default_factory=dict)
+    fixtures: dict[int, list[DetectedFixture]] = field(default_factory=dict)
+    style_stats: dict[int, list[StyleStat]] = field(default_factory=dict)
+    #: (stage, page index) pairs that raise, e.g. ("detect_pipes", 1) or ("extract", -1)
+    fail: set[tuple[str, int]] = field(default_factory=set)
+    llm_available: bool = False
+    llm_metas: dict[int, SheetMeta] = field(default_factory=dict)
+    similar: Optional[Callable[[PageData, BBox, Optional[PageData]], list[BBox]]] = None
+    detect_calls: list[tuple[int, PipelineSettings]] = field(default_factory=list)
+    similar_calls: list[dict[str, Any]] = field(default_factory=list)
+    llm_calls: list[str] = field(default_factory=list)
+
+    # ------------------------------------------------------------------ install
+    def install(self, monkeypatch) -> None:
+        for name, mod in self.modules().items():
+            monkeypatch.setitem(sys.modules, f"app.pipeline.{name}", mod)
+
+    def modules(self) -> dict[str, types.ModuleType]:
+        def module(name: str, **attrs: Any) -> types.ModuleType:
+            m = types.ModuleType(f"app.pipeline.{name}")
+            m.__dict__.update(attrs)
+            return m
+
+        return {
+            "pdf_extract": module(
+                "pdf_extract",
+                extract_document=self.extract_document,
+                load_page=self.load_page,
+                extract_page=self.extract_page,
+            ),
+            "sheet_meta": module("sheet_meta", analyze_sheet_meta=self.analyze_sheet_meta),
+            "legend": module("legend", build_legend=self.build_legend, merge_legends=self.merge_legends),
+            "scale_views": module(
+                "scale_views",
+                detect_views=self.detect_views,
+                primary_scale=self.primary_scale,
+                parse_scale_text=self.parse_scale_text,
+            ),
+            "labels": module("labels", find_pipe_labels=lambda page, legend=None: []),
+            "fixtures": module(
+                "fixtures",
+                find_fixture_tags=lambda page, legend=None: [],
+                detect_fixtures=self.detect_fixtures,
+                find_similar=self.find_similar,
+            ),
+            "pipe_network": module("pipe_network", detect_pipes=self.detect_pipes),
+            "llm": module(
+                "llm",
+                is_available=lambda: self.llm_available,
+                classify_sheet=self.classify_sheet,
+                read_legend=lambda image_path: Legend(abbreviations={"HWR": "HOT WATER RETURN"}),
+                read_schedule=lambda image_path: {"WC-1": FixtureTagInfo(tag="WC-1", fixture_type="water_closet")},
+            ),
+        }
+
+    def _check(self, stage: str, index: int) -> None:
+        if (stage, index) in self.fail:
+            raise RuntimeError(f"fake {stage} failure on page {index}")
+
+    # -------------------------------------------------------------- pdf_extract
+    def extract_page(self, page: pymupdf.Page, index: int) -> PageData:
+        raster = index in self.raster_pages
+        return PageData(
+            index=index,
+            width=page.rect.width,
+            height=page.rect.height,
+            rotation=page.rotation,
+            has_vector=not raster,
+            is_raster=raster,
+            image=f"pages/page_{index:03d}.png",
+            image_dpi=10,
+            thumb=f"pages/thumb_{index:03d}.png",
+        )
+
+    def extract_document(self, pdf_path, out_dir, render_dpi=150, thumb_width=480, progress=None):
+        self._check("extract", -1)
+        out = Path(out_dir)
+        (out / "pages").mkdir(parents=True, exist_ok=True)
+        (out / "cache").mkdir(parents=True, exist_ok=True)
+        pages: list[PageData] = []
+        with pymupdf.open(pdf_path) as doc:
+            for i, page in enumerate(doc):
+                pd = self.extract_page(page, i)
+                pix = page.get_pixmap(dpi=10)
+                pix.save(str(out / pd.image))
+                pix.save(str(out / pd.thumb))
+                (out / "cache" / f"page_{i:03d}.json").write_text(to_json(pd))
+                pages.append(pd)
+                if progress:
+                    progress((i + 1) / doc.page_count, f"Rendering page {i + 1} of {doc.page_count}")
+        return pages
+
+    def load_page(self, out_dir, index: int) -> PageData:
+        return page_from_json((Path(out_dir) / "cache" / f"page_{index:03d}.json").read_text())
+
+    # --------------------------------------------------------------- detectors
+    def analyze_sheet_meta(self, page: PageData) -> SheetMeta:
+        self._check("meta", page.index)
+        return self.metas.get(
+            page.index,
+            SheetMeta(
+                sheet_number=f"P{page.index + 1}.0",
+                title="PLUMBING PLAN",
+                discipline="plumbing",
+                sheet_type="plan",
+                confidence=0.9,
+            ),
+        )
+
+    def classify_sheet(self, image_path: str) -> Optional[SheetMeta]:
+        self.llm_calls.append(image_path)
+        index = int(Path(image_path).stem.split("_")[-1])
+        return self.llm_metas.get(index)
+
+    def build_legend(self, pages, metas) -> Legend:
+        return Legend(abbreviations={"CW": "DOMESTIC COLD WATER"}, source_pages=[0])
+
+    def merge_legends(self, a: Legend, b: Legend) -> Legend:
+        return Legend(abbreviations={**a.abbreviations, **b.abbreviations}, fixture_tags=dict(a.fixture_tags))
+
+    def detect_views(self, page: PageData) -> list[View]:
+        self._check("views", page.index)
+        return list(self.views.get(page.index, []))
+
+    def primary_scale(self, views, page: PageData) -> ScaleInfo:
+        return self.scales.get(page.index, ScaleInfo(pts_per_ft=QUARTER_INCH, text='1/4" = 1\'-0"', source="text"))
+
+    def parse_scale_text(self, text: str) -> Optional[ScaleInfo]:
+        from app.services.scales import _fallback_parse
+
+        d = _fallback_parse(text)
+        return None if d is None else ScaleInfo(**d)
+
+    def detect_pipes(self, page, labels, views, legend=None, settings=None) -> PipeDetectionResult:
+        self._check("detect_pipes", page.index)
+        self.detect_calls.append((page.index, settings))
+        return PipeDetectionResult(
+            pipes=list(self.pipes.get(page.index, [])),
+            fittings=list(self.fittings.get(page.index, [])),
+            style_stats=list(self.style_stats.get(page.index, [])),
+            warnings=[],
+        )
+
+    def detect_fixtures(self, page, tags, legend, views) -> list[DetectedFixture]:
+        return list(self.fixtures.get(page.index, []))
+
+    def find_similar(self, page, bbox, threshold=0.8, image_path=None, target_page=None, target_image_path=None):
+        self.similar_calls.append(
+            {"page": page.index, "target": None if target_page is None else target_page.index, "image": image_path,
+             "target_image": target_image_path, "threshold": threshold}
+        )
+        if self.similar is None:
+            return []
+        return self.similar(page, bbox, target_page)
+
+
+def standard_pipeline() -> FakePipeline:
+    """Two-page set: page 0 a plan (1/4" scale) with a plan view + an NTS riser view,
+    page 1 a raster scan."""
+    plan_view = View(id=1, bbox=(0, 0, 800, 792), title="PLUMBING PLAN", kind="plan",
+                     scale=ScaleInfo(pts_per_ft=QUARTER_INCH, text='1/4" = 1\'-0"', source="text", confidence=0.9))
+    riser_view = View(id=2, bbox=(800, 0, 1224, 792), title="WATER RISER", kind="riser",
+                      scale=ScaleInfo(nts=True, text="SCALE: NONE", source="text", confidence=0.9))
+    fp = FakePipeline(raster_pages={1})
+    fp.views[0] = [plan_view, riser_view]
+    fp.pipes[0] = [
+        # 180 pt in the plan view -> 10 ft
+        DetectedPipe(points=[(100, 100), (280, 100)], system="SAN", size_in=4.0, view_id=1, style="w1.40|#000000||P-SAN"),
+        # 90 pt in the plan view -> 5 ft, odd size snapped to 2"
+        DetectedPipe(points=[(100, 200), (100, 290)], system="VENT", size_in=2.05, view_id=1, style="w1.00|#000000|6 3|"),
+        # in the NTS riser -> no length
+        DetectedPipe(points=[(900, 100), (900, 400)], system="CW", size_in=0.75, view_id=2),
+        # bogus detections are dropped
+        DetectedPipe(points=[(1, 1)], system="CW"),
+        DetectedPipe(points=[(10, 10), (20, 20)], system="NOT_A_SYSTEM", size_in=1.0, view_id=1),
+    ]
+    fp.fittings[0] = [
+        DetectedFitting(x=100, y=100, type="elbow_90", system="SAN", size_in=4.0, view_id=1),
+        DetectedFitting(x=280, y=100, type="tee", system="SAN", size_in=4.0, size2_in=2.0, view_id=1),
+        DetectedFitting(x=5, y=5, type="bogus", system="SAN"),
+    ]
+    fp.fixtures[0] = [DetectedFixture(bbox=(300, 300, 320, 320), type="water_closet", tag="WC", view_id=1)]
+    fp.style_stats[0] = [
+        StyleStat(style="w1.40|#000000||P-SAN", width=1.4, color="#000000", dashes="", layer="P-SAN", n_segments=4,
+                  total_length=180.0, ortho_ratio=1.0, label_hits=2, classification="SAN", score=0.9)
+    ]
+    return fp

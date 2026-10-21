@@ -170,8 +170,7 @@ def _detect_meta(page: PageData, image_path: Path, use_llm: bool, warnings: list
 
 def _build_legend(pages: list[PageData], metas: list[SheetMeta], doc_dir: Path, use_llm: bool) -> Optional[Legend]:
     warnings: list[str] = []
-    legend_mod = _mod("legend")
-    legend: Legend = _guard(warnings, "Legend reading", lambda: legend_mod.build_legend(pages, metas), Legend())
+    legend: Legend = _guard(warnings, "Legend reading", lambda: _mod("legend").build_legend(pages, metas), Legend())
     if use_llm:
         llm = _mod("llm")
         for page, meta in zip(pages, metas):
@@ -180,7 +179,7 @@ def _build_legend(pages: list[PageData], metas: list[SheetMeta], doc_dir: Path, 
             image = str(doc_dir / page.image)
             extra = _guard(warnings, "AI legend reading", lambda: llm.read_legend(image), None)
             if extra is not None:
-                legend = _guard(warnings, "Legend merge", lambda: legend_mod.merge_legends(legend, extra), legend)
+                legend = _guard(warnings, "Legend merge", lambda: _mod("legend").merge_legends(legend, extra), legend)
             if meta.sheet_type == "schedule":
                 tags = _guard(warnings, "AI schedule reading", lambda: llm.read_schedule(image), {})
                 for tag, info in tags.items():
