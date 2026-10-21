@@ -1,0 +1,154 @@
+"""Pens (stroke styles), CAD layer names and per-variant pen palettes.
+
+Every drawn entity is drawn with a *role* (``"pipe:SAN"``, ``"wall"``, ``"tag"`` ...).
+The active :class:`RenderOptions` decide which :class:`Pen` a role maps to, so the
+same sheet geometry can be emitted as a color-coded export, a monochrome export, a
+"same pen for every pipe" export, or a layered (OCG) export without touching the
+sheet builders.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+RGB = tuple[float, float, float]
+PenMode = Literal["distinct", "mono", "same"]
+
+
+def hex_rgb(h: str) -> RGB:
+    h = h.lstrip("#")
+    return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+
+
+@dataclass(frozen=True)
+class Pen:
+    width: float
+    color: RGB = (0.0, 0.0, 0.0)
+    dashes: tuple[float, ...] = ()  # () = solid; e.g. (6, 3)
+    layer: str | None = None
+
+    @property
+    def dash_str(self) -> str | None:
+        if not self.dashes:
+            return None
+        return "[" + " ".join(f"{d:g}" for d in self.dashes) + "] 0"
+
+
+BLACK: RGB = (0.0, 0.0, 0.0)
+GRAY: RGB = hex_rgb("#7a7a7a")
+DARK: RGB = hex_rgb("#3c3c3c")
+VENT_DASH = (6.0, 3.0)
+GRID_DASH = (18.0, 4.0, 3.0, 4.0)
+HIDDEN_DASH = (4.0, 3.0)
+
+# AIA / NCS layer names used by the layered variant.
+LAYERS: dict[str, str] = {
+    "pipe:SAN": "P-SANR-PIPE",
+    "pipe:VENT": "P-VENT-PIPE",
+    "pipe:CW": "P-DOMW-CPIP",
+    "pipe:HW": "P-DOMW-HPIP",
+    "pipe:HWR": "P-DOMW-RPIP",
+    "pipe:GAS": "P-NGAS-PIPE",
+    "pipe:CD": "P-COND-PIPE",
+    "pipe:STORM": "P-STRM-PIPE",
+    "riser": "P-ANNO-SYMB",
+    "fixture": "P-FIXT",
+    "tag": "P-ANNO-TEXT",
+    "label": "P-ANNO-TEXT",
+    "leader": "P-ANNO-TEXT",
+    "anno": "P-ANNO-TEXT",
+    "note": "P-ANNO-NOTE",
+    "cloud": "G-ANNO-REVS",
+    "wall": "A-WALL",
+    "door": "A-DOOR",
+    "grid": "A-GRID",
+    "dim": "A-ANNO-DIMS",
+    "room": "A-ANNO-TEXT",
+    "arch": "A-FLOR-EVTR",
+    "border": "G-ANNO-TTLB",
+    "titleblock": "G-ANNO-TTLB",
+    "duct": "M-HVAC-DUCT",
+    "equip": "M-HVAC-EQPM",
+    "table": "P-ANNO-SCHD",
+    "detail": "P-DETL",
+    "legend": "P-ANNO-LGND",
+}
+
+# Pipe pens of the color-coded ("distinct") export: each system has its own pen.
+_DISTINCT_PIPES: dict[str, Pen] = {
+    "SAN": Pen(1.40, BLACK),
+    "VENT": Pen(0.70, BLACK, VENT_DASH),
+    "CW": Pen(0.70, hex_rgb("#1f3fbf")),
+    "HW": Pen(0.70, hex_rgb("#bf1f1f")),
+    "HWR": Pen(0.55, hex_rgb("#a0186a")),
+    "GAS": Pen(0.85, hex_rgb("#7a5c00")),
+    "CD": Pen(0.60, hex_rgb("#00706a")),
+    "STORM": Pen(1.20, hex_rgb("#3a2a8c")),
+}
+# Monochrome export: heavier soil/waste/storm, everything else one pen; vents dashed.
+_MONO_PIPES: dict[str, Pen] = {
+    "SAN": Pen(1.40, BLACK),
+    "STORM": Pen(1.40, BLACK),
+    "VENT": Pen(0.70, BLACK, VENT_DASH),
+}
+_SAME_PIPE = Pen(0.70, BLACK)
+
+_ROLE_PENS: dict[str, Pen] = {
+    "riser": Pen(0.60, BLACK),
+    "fixture": Pen(0.45, DARK),
+    "tag": Pen(0.50, BLACK),
+    "leader": Pen(0.35, BLACK),
+    "anno": Pen(0.50, BLACK),
+    "note": Pen(0.50, BLACK),
+    "cloud": Pen(0.80, BLACK),
+    "wall": Pen(0.50, GRAY),
+    "door": Pen(0.30, GRAY),
+    "grid": Pen(0.30, GRAY, GRID_DASH),
+    "dim": Pen(0.25, GRAY),
+    "room": Pen(0.30, GRAY),
+    "arch": Pen(0.30, GRAY),
+    "border": Pen(1.60, BLACK),
+    "titleblock": Pen(0.60, BLACK),
+    "duct": Pen(0.60, BLACK),
+    "equip": Pen(0.50, BLACK),
+    "table": Pen(0.45, BLACK),
+    "detail": Pen(0.45, BLACK),
+    "legend": Pen(0.45, BLACK),
+}
+
+TEXT_COLORS: dict[str, RGB] = {"room": GRAY, "dim": GRAY, "grid": GRAY}
+
+
+@dataclass(frozen=True)
+class RenderOptions:
+    """How one PDF variant is emitted. Geometry/truth never depend on these, except
+    ``scale`` (display = sheet * scale) and ``rotation`` (page /Rotate)."""
+
+    pen_mode: PenMode = "distinct"
+    layers: bool = False
+    exploded: bool = False
+    shx: bool = False
+    rotation: int = 0
+    scale: float = 1.0
+    seed: int = 1234
+    extras: dict[str, str] = field(default_factory=dict)
+
+    def pen(self, role: str) -> Pen:
+        if role.startswith("pipe:"):
+            system = role.split(":", 1)[1]
+            if self.pen_mode == "distinct":
+                base = _DISTINCT_PIPES.get(system, Pen(0.7, BLACK))
+            elif self.pen_mode == "mono":
+                base = _MONO_PIPES.get(system, _SAME_PIPE)
+            else:
+                base = Pen(_SAME_PIPE.width, _SAME_PIPE.color, VENT_DASH if system == "VENT" else ())
+        else:
+            base = _ROLE_PENS.get(role, Pen(0.5, BLACK))
+        layer = LAYERS.get(role) if self.layers else None
+        return Pen(base.width, base.color, base.dashes, layer)
+
+    def text_color(self, role: str) -> RGB:
+        return TEXT_COLORS.get(role, BLACK)
+
+    def layer(self, role: str) -> str | None:
+        return LAYERS.get(role) if self.layers else None
