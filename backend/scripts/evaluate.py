@@ -106,7 +106,7 @@ def evaluate(names: list[str], verbose: bool) -> tuple[list[dict[str, str]], lis
     with tempfile.TemporaryDirectory(prefix="takeoff-eval-") as data:
         os.environ.update({
             "DATA_DIR": data, "DATABASE_URL": f"sqlite:///{data}/app.db", "LLM_DISABLED": "1",
-            "ANTHROPIC_API_KEY": "", "FRONTEND_DIST": str(Path(data) / "no-dist"),
+            "ANTHROPIC_API_KEY": "", "ALLOWED_HOSTS": "localhost,127.0.0.1,testserver", "APP_PASSWORD": "", "FRONTEND_DIST": str(Path(data) / "no-dist"),
         })
         with TestClient(create_app()) as client:
             for name in names:
