@@ -50,6 +50,8 @@ from typing import Optional, Sequence
 
 import numpy as np
 import shapely
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from app.systems import SYSTEMS, TAG_TO_FIXTURE, size_label
@@ -227,6 +229,7 @@ class _Detector:
         self._deg = self.graph.degree()
         self.risers = find_risers(self.graph, self.page, self.tol, t.xy, t.path)
         attachments = self._associate()
+        self._mark_noise(attachments)
         self._trace_lines()
         self._assign(attachments)
         pipes = self._emit_pipes()
@@ -552,6 +555,24 @@ class _Detector:
             if d <= 1.0 * lb.size and (best is None or d < best[0]):
                 best = (d, int(e))
         return None if best is None else best[1]
+
+    def _mark_noise(self, attachments: list[_Attach]) -> None:
+        """Flag connected fragments that are probably not piping: no label reaches them,
+        they are short, and their pen has no system of its own (one pen shared by all
+        piping, which on real sets also draws fixture details and notes)."""
+        g = self.graph
+        k = g.n_nodes
+        mat = coo_matrix((np.ones(g.n_edges), (g.edges[:, 0], g.edges[:, 1])), shape=(k, k))
+        _n, comp = connected_components(mat, directed=False)
+        edge_comp = comp[g.edges[:, 0]]
+        labeled = np.zeros(comp.max() + 1, dtype=bool)
+        labeled[edge_comp[[a.edge for a in attachments]]] = True
+        strong = np.array([v.system is not None or v.source in ("override", "legend", "layer")
+                           for v in self.verdicts], dtype=bool)
+        comp_len = np.bincount(edge_comp, g.edge_length(), comp.max() + 1)
+        comp_strong = np.bincount(edge_comp, strong[g.edge_group].astype(float), comp.max() + 1) > 0
+        noise = ~labeled & ~comp_strong & (comp_len < 12.0 * self.tol.text)
+        self.edge_noise = noise[edge_comp]
 
     # ------------------------------------------------------------------ lines
     def _trace_lines(self) -> None:
@@ -1152,6 +1173,8 @@ class _Detector:
         out: list[DetectedPipe] = []
         style_keys = self.table.keys
         for ln in self.lines:
+            if self.edge_noise[ln.edges[0]]:
+                continue
             for r in ln.runs:
                 if r.s1 - r.s0 <= 1e-6:
                     continue
@@ -1199,7 +1222,7 @@ class _Detector:
         adj = g.adjacency()
         out: list[DetectedFitting] = []
         for nd, es in enumerate(adj):
-            if not es:
+            if not es or self.edge_noise[es[0]]:
                 continue
             p = g.nodes[nd]
             view = self._view_of(p)
@@ -1209,6 +1232,8 @@ class _Detector:
                 out.append(fit)
         # size changes in the middle of an edge (no drawn node between two labels)
         for ln in self.lines:
+            if self.edge_noise[ln.edges[0]]:
+                continue
             for k in range(1, len(ln.runs)):
                 a, b = ln.runs[k - 1], ln.runs[k]
                 if abs(a.s1 - b.s0) > 1e-6:

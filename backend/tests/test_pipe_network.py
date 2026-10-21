@@ -364,6 +364,25 @@ def test_one_pen_for_all_piping_takes_systems_from_labels():
     assert stat.classification == "UNKNOWN" and stat.label_hits == 3
 
 
+def test_stray_strokes_of_a_shared_pipe_pen_are_ignored():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), PEN)
+    pb.add_line((100, 400), (600, 400), PEN)
+    pb.add_line((800, 600), (830, 600), PEN)  # a fixture detail drawn with the same pen
+    pb.add_line((830, 600), (830, 620), PEN)
+    labels = [label(pb, '1"CW', (300, 294.4)), label(pb, '1"G', (300, 394.4))]
+    res = _run(pb, labels)
+    assert sorted(p.system for p in res.pipes) == ["CW", "GAS"]
+    assert res.fittings == []
+    # the same short unlabeled stroke on a pipe LAYER is real piping and is kept
+    pb2 = PageBuilder()
+    gas_layer = style_key(0.7, "#000000", "", "P-NGAS-PIPE")
+    pb2.add_line((800, 600), (830, 600), gas_layer)
+    pb2.add_line((830, 600), (830, 620), gas_layer)
+    res2 = _run(pb2, [])
+    assert [p.system for p in res2.pipes] == ["GAS"] and _types(res2) == Counter({"elbow_90": 1})
+
+
 def test_walls_ducts_and_grid_are_not_pipes():
     pb = PageBuilder()
     for y in (200, 207):  # wall: gray double line
