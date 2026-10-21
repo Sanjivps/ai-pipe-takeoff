@@ -1,6 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createQueryClient } from '@/api/queryClient';
+import { toast } from '@/components/ui';
 import { makeDocument, makeJob, makeMeta, makeSheet } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
@@ -145,6 +147,186 @@ describe('SheetsTab: upload', () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(xhr).toHaveLength(2));
+  });
+
+  it('holds back a file that is already in the project, with Upload anyway', async () => {
+    const xhr = installFakeXhr();
+    mockProjectServer({ documents: [makeDocument({ id: 'd0', filename: 'Set.pdf' })] });
+    const { container, user } = renderRoute(SHEETS_URL);
+    await screen.findByText('Set.pdf');
+
+    const file = new File(['%PDF'], 'Set copy.pdf', { type: 'application/pdf' });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => expect(xhr).toHaveLength(1));
+    const detail =
+      'This file is already in the project as Set.pdf (uploaded Oct 20, 2026). Uploading it again would count every sheet twice.';
+    act(() => xhr[0]?.respond(409, { detail }));
+
+    // A plain explanation on the file's row and in a toast; no "Upload failed".
+    expect(await screen.findByText('Already in this project')).toBeInTheDocument();
+    expect(screen.getAllByText(detail)).toHaveLength(2);
+    expect(screen.getByText('Not uploaded')).toBeInTheDocument();
+    expect(screen.queryByText(/Upload failed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+
+    const files = screen.getByRole('region', { name: 'Drawing files' });
+    await user.click(within(files).getByRole('button', { name: 'Upload anyway' }));
+    await waitFor(() => expect(xhr).toHaveLength(2));
+    expect(xhr[1]?.url).toBe(`/api/projects/${PROJECT_ID}/documents?allow_duplicate=true`);
+    expect(screen.queryByText('Not uploaded')).not.toBeInTheDocument();
+    expect(screen.queryByText('Already in this project')).not.toBeInTheDocument();
+  });
+
+  it('drops a refused duplicate when dismissed', async () => {
+    const xhr = installFakeXhr();
+    mockProjectServer({ documents: [makeDocument({ id: 'd0', filename: 'Set.pdf' })] });
+    const { container, user } = renderRoute(SHEETS_URL);
+    await screen.findByText('Set.pdf');
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, {
+      target: { files: [new File(['%PDF'], 'Set.pdf', { type: 'application/pdf' })] },
+    });
+    await waitFor(() => expect(xhr).toHaveLength(1));
+    act(() => xhr[0]?.respond(409, { detail: 'This file is already in the project as Set.pdf.' }));
+    await user.click(await screen.findByRole('button', { name: 'Dismiss Set.pdf' }));
+    expect(screen.queryByText('Not uploaded')).not.toBeInTheDocument();
+    expect(screen.queryByText('Already in this project')).not.toBeInTheDocument();
+    expect(xhr).toHaveLength(1);
+  });
+});
+
+describe('SheetsTab: failed analysis', () => {
+  const failed = () =>
+    makeDocument({
+      id: 'd1',
+      project_id: PROJECT_ID,
+      filename: 'Set.pdf',
+      status: 'error',
+      error: 'The analysis stopped on page 3: the page could not be read.',
+    });
+
+  function server(sheets: ReturnType<typeof makeSheet>[] = []) {
+    let documents = [failed()];
+    let jobs: ReturnType<typeof makeJob>[] = [];
+    const job = makeJob({
+      id: 'j7',
+      project_id: PROJECT_ID,
+      document_id: 'd1',
+      kind: 'analyze_document',
+      status: 'running',
+      progress: 0.2,
+      message: 'Reading page 2 of 7',
+    });
+    return mockProjectServer(
+      { sheets },
+      {
+        'GET /api/projects/:pid/documents': () => documents,
+        'GET /api/projects/:pid/jobs': () => jobs,
+        'POST /api/documents/:did/reanalyze': () => {
+          documents = [{ ...failed(), status: 'processing', error: null }];
+          jobs = [job];
+          return { status: 202, body: job };
+        },
+      },
+    );
+  }
+
+  it('says why the file failed and analyzes it again with progress', async () => {
+    const { api } = server();
+    const { user } = renderRoute(SHEETS_URL);
+    expect(
+      await screen.findByText('The analysis stopped on page 3: the page could not be read.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry analysis' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ method: 'POST', path: '/api/documents/d1/reanalyze' }),
+      ),
+    );
+    // The job strip follows the analysis; the row no longer offers a retry.
+    expect(await screen.findByText('Analyzing Set.pdf')).toBeInTheDocument();
+    expect(screen.getByText('Reading page 2 of 7')).toBeInTheDocument();
+    expect(await screen.findByText('Analyzing Set.pdf again')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Retry analysis' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('asks first when the retry would replace work on the file’s sheets', async () => {
+    const { api } = server([
+      makeSheet({ id: 's1', document_id: 'd1', sheet_number: 'P1.0A', reviewed: true }),
+    ]);
+    const { user } = renderRoute(SHEETS_URL);
+    await user.click(await screen.findByRole('button', { name: 'Retry analysis' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Analyze Set.pdf again?' });
+    expect(dialog).toHaveTextContent('1 of its sheets has takeoff items or a review mark');
+    expect(api.calls.some((c) => c.path.endsWith('/reanalyze'))).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Retry analysis' }));
+    await waitFor(() =>
+      expect(api.calls.some((c) => c.path === '/api/documents/d1/reanalyze')).toBe(true),
+    );
+  });
+
+  it('shows the server’s reason when the file can’t be analyzed again', async () => {
+    mockProjectServer(
+      { documents: [failed()] },
+      {
+        'POST /api/documents/:did/reanalyze': {
+          status: 404,
+          body: { detail: 'The uploaded file is missing. Delete it and upload it again.' },
+        },
+      },
+    );
+    // The app's client: failed mutations raise a toast.
+    const queryClient = createQueryClient({ onMutationError: (t, d) => toast.error(t, d) });
+    const { user } = renderRoute(SHEETS_URL, { queryClient });
+    await user.click(await screen.findByRole('button', { name: 'Retry analysis' }));
+    expect(await screen.findByText('Couldn’t analyze the file again')).toBeInTheDocument();
+    expect(
+      screen.getByText('The uploaded file is missing. Delete it and upload it again.'),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('SheetsTab: the same sheet number in two files', () => {
+  it('names the file on each copy and warns when both count', async () => {
+    mockProjectServer({
+      documents: [
+        makeDocument({ id: 'a', project_id: PROJECT_ID, filename: 'Set rev A.pdf' }),
+        makeDocument({ id: 'b', project_id: PROJECT_ID, filename: 'Set rev B.pdf' }),
+      ],
+      sheets: [
+        makeSheet({ id: 's1', document_id: 'a', sheet_number: 'P1.0A' }),
+        makeSheet({ id: 's2', document_id: 'a', sheet_number: 'P1.0B' }),
+        makeSheet({ id: 's3', document_id: 'b', sheet_number: 'P1.0A' }),
+      ],
+    });
+    renderRoute(SHEETS_URL);
+    const first = await screen.findByRole('article', { name: 'Sheet P1.0A (Set rev A.pdf)' });
+    const second = screen.getByRole('article', { name: 'Sheet P1.0A (Set rev B.pdf)' });
+    expect(first).toHaveTextContent('Set rev A.pdf');
+    expect(second).toHaveTextContent('Set rev B.pdf');
+    expect(first).toHaveTextContent(/the takeoff counts this sheet twice/);
+    // A sheet number used once needs no file name.
+    expect(screen.getByRole('article', { name: 'Sheet P1.0B' })).not.toHaveTextContent('.pdf');
+  });
+
+  it('only notes the other copy when one of them is excluded', async () => {
+    mockProjectServer({
+      documents: [
+        makeDocument({ id: 'a', project_id: PROJECT_ID, filename: 'Set rev A.pdf' }),
+        makeDocument({ id: 'b', project_id: PROJECT_ID, filename: 'Set rev B.pdf' }),
+      ],
+      sheets: [
+        makeSheet({ id: 's1', document_id: 'a', sheet_number: 'P1.0A', included: false }),
+        makeSheet({ id: 's3', document_id: 'b', sheet_number: 'P1.0A' }),
+      ],
+    });
+    renderRoute(SHEETS_URL);
+    const kept = await screen.findByRole('article', { name: 'Sheet P1.0A (Set rev B.pdf)' });
+    expect(kept).toHaveTextContent('Another sheet in this project is also numbered P1.0A');
+    expect(kept).not.toHaveTextContent(/counts this sheet twice/);
   });
 });
 

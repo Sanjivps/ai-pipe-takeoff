@@ -478,13 +478,17 @@ function findSimilar(detail: SheetDetail, req: FindSimilarRequest) {
     .sort((a, b) => b.o - a.o)[0]?.s;
   const created: FixtureOut[] = [];
   const matchedSheets = new Set<string>();
+  let alreadyCounted = 0;
   const targets = req.scope === 'project' ? [...d.details.values()] : [detail];
   for (const target of targets) {
     const symbols = d.symbols.get(target.sheet.id) ?? [];
     for (const s of symbols) {
       if (!example || s.type !== example.type) continue;
-      // Already counted?
-      if (target.fixtures.some((f) => bboxIntersects(f.bbox, s.bbox))) continue;
+      if (target.fixtures.some((f) => bboxIntersects(f.bbox, s.bbox))) {
+        alreadyCounted += 1;
+        matchedSheets.add(target.sheet.id);
+        continue;
+      }
       const fixture = createFixture(target, { bbox: s.bbox, type: req.type, tag: req.tag ?? null });
       created.push({ ...fixture, source: 'auto', status: 'auto', confidence: 0.9 });
       target.fixtures = target.fixtures.map((f) =>
@@ -493,5 +497,5 @@ function findSimilar(detail: SheetDetail, req: FindSimilarRequest) {
       matchedSheets.add(target.sheet.id);
     }
   }
-  return { created, matched_sheets: matchedSheets.size };
+  return { created, matched_sheets: matchedSheets.size, already_counted: alreadyCounted };
 }

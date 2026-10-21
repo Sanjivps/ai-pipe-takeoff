@@ -49,12 +49,14 @@ import { DocumentsPanel } from './DocumentsPanel';
 import { EditSheetDialog } from './EditSheetDialog';
 import { SheetCard } from './SheetCard';
 import {
+  fileNamesOf,
   groupSheets,
   matchesFilters,
   moveToGroupPatch,
   needsAnalysisAfterMove,
   needsReview,
   SHEET_GROUPS,
+  sharedSheetNumbers,
   sheetGroupKey,
   sheetLabel,
   type DisciplineFilter,
@@ -305,6 +307,11 @@ function SheetsOverview({
   const { mutate: reanalyze } = useReanalyzeSheet(projectId);
 
   const groups = useMemo(() => groupSheets(sheets), [sheets]);
+  // Sheet numbers that appear in more than one file (or twice in one): cards name the file.
+  const shared = useMemo(
+    () => sharedSheetNumbers(sheets, fileNamesOf(documents)),
+    [sheets, documents],
+  );
   const { discipline, needsReviewOnly } = filters;
   const visible = useMemo(
     () => groupSheets(sheets.filter((s) => matchesFilters(s, { discipline, needsReviewOnly }))),
@@ -440,7 +447,12 @@ function SheetsOverview({
         />
       </div>
 
-      <DocumentsPanel projectId={projectId} documents={documents} uploads={uploads} />
+      <DocumentsPanel
+        projectId={projectId}
+        documents={documents}
+        sheets={sheets}
+        uploads={uploads}
+      />
 
       {scanned.length > 0 ? (
         <Callout tone="warning" title="Scanned drawings: pipes can’t be detected automatically">
@@ -527,6 +539,8 @@ function SheetsOverview({
               <SheetCard
                 key={sheet.id}
                 sheet={sheet}
+                source={shared.get(sheet.id)?.source}
+                countedTwice={shared.get(sheet.id)?.countedTwice}
                 href={`/projects/${projectId}/sheets/${sheet.id}`}
                 onIncludedChange={onIncludedChange}
                 onReviewedChange={onReviewedChange}

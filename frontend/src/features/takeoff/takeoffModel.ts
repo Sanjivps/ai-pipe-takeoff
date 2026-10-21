@@ -5,7 +5,8 @@
  * The server already sorts lines (category, then system in `systems.py` order, then size);
  * grouping preserves that order and never re-sorts lines.
  */
-import type { Takeoff, TakeoffCategory, TakeoffLine, TakeoffUnit } from '@/api/types';
+import type { SheetOut, Takeoff, TakeoffCategory, TakeoffLine, TakeoffUnit } from '@/api/types';
+import { sharedSheetNumbers, sheetLabel, type FileNames } from '@/features/projects/sheetModel';
 import { EMPTY, formatNumber } from '@/lib/format';
 
 /** Display order of categories; unknown categories (if the server adds any) follow. */
@@ -233,4 +234,73 @@ export function lineTag(line: Pick<TakeoffLine, 'tag' | 'description'>): string 
   const tag: string | null | undefined = line.tag;
   if (!tag?.trim()) return null;
   return line.description.toUpperCase().includes(tag.trim().toUpperCase()) ? null : tag.trim();
+}
+
+// ------------------------------------------------------------------ sheet labels in warnings
+
+/**
+ * The takeoff's label of each counted sheet (`backend/app/takeoff/compute.py` `sheet_labels`):
+ * its number, plus the file name (or copy number) when two counted sheets share it. Maps
+ * label -> sheet id, so warnings and sheet lists can link to the sheet.
+ */
+export function takeoffSheetIds(
+  sheets: readonly SheetOut[],
+  fileNames: FileNames,
+): Map<string, string> {
+  const shared = sharedSheetNumbers(sheets, fileNames);
+  return new Map(sheets.map((s) => [sheetLabel(s) + (shared.get(s.id)?.suffix ?? ''), s.id]));
+}
+
+export type WarningPart = string | { label: string };
+
+const LABEL_CHAR = /[A-Za-z0-9]/;
+
+/**
+ * Split a takeoff warning into text and the sheet labels it names, so the labels can link to
+ * their sheet. Longer labels win (`P1.0A (Set B.pdf)` over `P1.0A`), and a label only matches
+ * on its own (`P1` doesn't match inside `P1.0A`; a sentence's final period is fine).
+ *
+ *   ('P1.0A has no scale.', ['P1.0A'])  ->  [{ label: 'P1.0A' }, ' has no scale.']
+ */
+export function splitWarning(text: string, labels: Iterable<string>): WarningPart[] {
+  const sorted = [...labels].filter(Boolean).sort((a, b) => b.length - a.length);
+  if (sorted.length === 0) return [text];
+  const parts: WarningPart[] = [];
+  let plain = '';
+  let i = 0;
+  const standsAlone = (start: number, end: number) => {
+    const before = text[start - 1];
+    if (before !== undefined && (LABEL_CHAR.test(before) || before === '.' || before === '-'))
+      return false;
+    const after = text[end];
+    if (after === undefined) return true;
+    if (LABEL_CHAR.test(after)) return false;
+    // "P1." ends a sentence; "P1.0A" / "P1-2" continue the number.
+    if (after === '.' || after === '-') return !LABEL_CHAR.test(text[end + 1] ?? '');
+    return true;
+  };
+  while (i < text.length) {
+    const label = sorted.find((l) => text.startsWith(l, i) && standsAlone(i, i + l.length));
+    if (label) {
+      if (plain) parts.push(plain);
+      plain = '';
+      parts.push({ label });
+      i += label.length;
+    } else {
+      plain += text[i];
+      i += 1;
+    }
+  }
+  if (plain) parts.push(plain);
+  return parts;
+}
+
+/** Warnings about items the viewer still flags: their sheet links open its review list. */
+export function isFlaggedItemsWarning(text: string): boolean {
+  return /\bflagged for review\b/i.test(text);
+}
+
+/** Warnings about sheets not marked reviewed: the Sheets tab can list just those. */
+export function isUnreviewedSheetsWarning(text: string): boolean {
+  return /\bnot marked reviewed\b/i.test(text);
 }

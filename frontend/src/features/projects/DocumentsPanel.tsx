@@ -1,12 +1,13 @@
 /**
- * The project's drawing files: uploads in flight (with progress, cancel and retry) and
- * uploaded documents (pages, kind, analysis status, delete).
+ * The project's drawing files: uploads in flight (with progress, cancel and retry; a file
+ * that is already in the project waits for "Upload anyway") and uploaded documents (pages,
+ * kind, analysis status, retry a failed analysis, delete).
  */
-import { FileText, RotateCw, Trash2, X } from 'lucide-react';
+import { CopyX, FileText, RotateCw, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 
-import { isDocumentBusy, useDeleteDocument } from '@/api/hooks';
-import type { DocumentOut } from '@/api/types';
+import { isDocumentBusy, useDeleteDocument, useReanalyzeDocument } from '@/api/hooks';
+import type { DocumentOut, SheetOut } from '@/api/types';
 import {
   Badge,
   Button,
@@ -33,14 +34,42 @@ const KIND_LABEL: Record<string, { label: string; hint: string }> = {
 export interface DocumentsPanelProps {
   projectId: string;
   documents: DocumentOut[];
+  /** The project's sheets: a retry warns when it would replace work on a file's sheets. */
+  sheets?: readonly SheetOut[];
   uploads: UploadQueue;
 }
 
-export function DocumentsPanel({ projectId, documents, uploads }: DocumentsPanelProps) {
+/** Sheets of `doc` with takeoff items or marked reviewed: a fresh analysis replaces them. */
+function sheetsWithWork(doc: DocumentOut, sheets: readonly SheetOut[]): number {
+  return sheets.filter(
+    (s) =>
+      s.document_id === doc.id &&
+      (s.reviewed || s.counts.pipes + s.counts.fittings + s.counts.fixtures > 0),
+  ).length;
+}
+
+export function DocumentsPanel({
+  projectId,
+  documents,
+  sheets = [],
+  uploads,
+}: DocumentsPanelProps) {
   const remove = useDeleteDocument(projectId);
+  const reanalyze = useReanalyzeDocument(projectId);
   const [toDelete, setToDelete] = useState<DocumentOut | null>(null);
+  const [toRetry, setToRetry] = useState<DocumentOut | null>(null);
 
   if (documents.length === 0 && uploads.items.length === 0) return null;
+
+  const startRetry = async (doc: DocumentOut) => {
+    await reanalyze.mutateAsync(doc.id);
+    toast.info(`Analyzing ${doc.filename} again`, 'Its sheets appear as the analysis goes.');
+  };
+  const onRetry = (doc: DocumentOut) => {
+    if (sheetsWithWork(doc, sheets) > 0) setToRetry(doc);
+    else void startRetry(doc).catch(() => {}); // failures are toasted by the mutation
+  };
+  const retryWork = toRetry ? sheetsWithWork(toRetry, sheets) : 0;
 
   return (
     <section aria-label="Drawing files" className="rounded-md border border-line bg-surface">
@@ -49,9 +78,27 @@ export function DocumentsPanel({ projectId, documents, uploads }: DocumentsPanel
           <UploadRow key={item.id} item={item} uploads={uploads} />
         ))}
         {documents.map((doc) => (
-          <DocumentRow key={doc.id} doc={doc} onDelete={() => setToDelete(doc)} />
+          <DocumentRow
+            key={doc.id}
+            doc={doc}
+            retrying={reanalyze.isPending && reanalyze.variables === doc.id}
+            onRetry={() => onRetry(doc)}
+            onDelete={() => setToDelete(doc)}
+          />
         ))}
       </ul>
+      <ConfirmDialog
+        open={toRetry !== null}
+        onOpenChange={(open) => !open && setToRetry(null)}
+        title={`Analyze ${toRetry?.filename ?? 'this file'} again?`}
+        description={`The file is read again from the start. ${
+          retryWork === 1 ? '1 of its sheets has' : `${retryWork} of its sheets have`
+        } takeoff items or a review mark; they are replaced by the new analysis, including pipes, fittings and fixtures you added or corrected.`}
+        confirmLabel="Retry analysis"
+        onConfirm={async () => {
+          if (toRetry) await startRetry(toRetry);
+        }}
+      />
       <ConfirmDialog
         open={toDelete !== null}
         onOpenChange={(open) => !open && setToDelete(null)}
@@ -82,6 +129,7 @@ function FileIcon() {
 }
 
 function UploadRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }) {
+  if (item.status === 'duplicate') return <DuplicateRow item={item} uploads={uploads} />;
   const failed = item.status === 'failed';
   return (
     <li className="flex items-center gap-3 px-4 py-2.5">
@@ -134,8 +182,50 @@ function UploadRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }
   );
 }
 
-function DocumentRow({ doc, onDelete }: { doc: DocumentOut; onDelete: () => void }) {
+/** A file the server refused because the same file is already in the project. */
+function DuplicateRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }) {
+  return (
+    <li className="flex items-center gap-3 bg-warning-subtle/60 px-4 py-2.5">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded border border-warning/30 bg-surface text-warning-fg">
+        <CopyX className="size-4" aria-hidden="true" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex items-baseline gap-3">
+          <span className="truncate text-sm font-medium text-ink">{item.file.name}</span>
+          <span className="shrink-0 text-xs font-medium text-warning-fg">Not uploaded</span>
+        </div>
+        <p className="text-xs text-ink-muted">
+          {item.error ?? 'This file is already in the project.'}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button size="sm" onClick={() => uploads.uploadAnyway(item.id)}>
+          Upload anyway
+        </Button>
+        <IconButton
+          size="sm"
+          label={`Dismiss ${item.file.name}`}
+          icon={<X />}
+          onClick={() => uploads.cancel(item.id)}
+        />
+      </div>
+    </li>
+  );
+}
+
+function DocumentRow({
+  doc,
+  retrying,
+  onRetry,
+  onDelete,
+}: {
+  doc: DocumentOut;
+  retrying: boolean;
+  onRetry: () => void;
+  onDelete: () => void;
+}) {
   const busy = isDocumentBusy(doc);
+  const failed = doc.status === 'error';
   const kind = doc.kind ? KIND_LABEL[doc.kind] : undefined;
   return (
     <li className="flex items-center gap-3 px-4 py-2.5">
@@ -151,6 +241,11 @@ function DocumentRow({ doc, onDelete }: { doc: DocumentOut; onDelete: () => void
             {formatRelativeDate(doc.created_at)}
           </time>
         </span>
+        {failed ? (
+          <p className="mt-0.5 text-xs text-danger-fg">
+            {doc.error?.trim() || 'The analysis stopped before it finished.'}
+          </p>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {kind ? (
@@ -166,12 +261,13 @@ function DocumentRow({ doc, onDelete }: { doc: DocumentOut; onDelete: () => void
           <Badge tone="accent" icon={<Spinner size="xs" />}>
             {doc.status === 'queued' ? 'Queued' : 'Analyzing'}
           </Badge>
-        ) : doc.status === 'error' ? (
-          <Tooltip content={doc.error ?? 'The file couldn’t be read.'}>
-            <span>
-              <Badge tone="danger">Failed</Badge>
-            </span>
-          </Tooltip>
+        ) : failed ? (
+          <>
+            <Badge tone="danger">Failed</Badge>
+            <Button size="sm" leftIcon={<RotateCw />} loading={retrying} onClick={onRetry}>
+              Retry analysis
+            </Button>
+          </>
         ) : (
           <Badge tone="success">Ready</Badge>
         )}

@@ -6,7 +6,7 @@
  * and the derived model (indexes, review queue).
  */
 import { ArrowLeft, FileQuestion } from 'lucide-react';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 
 import { isApiError } from '@/api/client';
@@ -59,6 +59,8 @@ export interface SheetViewerProps {
   projectId: string;
   sheetId: string;
   nav: SheetNav;
+  /** Open on the first item that needs review (as if N was pressed). */
+  startReview?: boolean;
 }
 
 /**
@@ -78,7 +80,7 @@ function carry(state: ViewerState): Partial<ViewerState> {
   };
 }
 
-export function SheetViewer({ projectId, sheetId, nav }: SheetViewerProps) {
+export function SheetViewer({ projectId, sheetId, nav, startReview = false }: SheetViewerProps) {
   const query = useSheetDetail(sheetId);
 
   useEffect(() => {
@@ -128,6 +130,7 @@ export function SheetViewer({ projectId, sheetId, nav }: SheetViewerProps) {
       projectId={projectId}
       sheetId={sheetId}
       nav={nav}
+      startReview={startReview}
     />
   );
 }
@@ -200,13 +203,24 @@ function ViewerWorkspace({
   projectId,
   sheetId,
   nav,
+  startReview,
 }: {
   detail: SheetDetail;
   projectId: string;
   sheetId: string;
   nav: SheetNav;
+  startReview: boolean;
 }) {
-  const [store] = useState(() => createStore(initialViewerState({ ...loadPrefs(), ...carryOver })));
+  const [store] = useState(() =>
+    createStore(
+      initialViewerState({
+        ...loadPrefs(),
+        ...carryOver,
+        // The table shows the flagged item's row (its filter stays the estimator's choice).
+        ...(startReview ? { tableOpen: true } : {}),
+      }),
+    ),
+  );
   const [controller] = useState(() => new ViewportController());
   useEffect(() => () => controller.dispose(), [controller]);
 
@@ -257,18 +271,41 @@ function ViewerWorkspace({
     <ViewerStoreContext.Provider value={store}>
       <ViewerServicesContext.Provider value={services}>
         <ViewerModelContext.Provider value={model}>
-          <WorkspaceLayout nav={nav} />
+          <WorkspaceLayout nav={nav} startReview={startReview} />
         </ViewerModelContext.Provider>
       </ViewerServicesContext.Provider>
     </ViewerStoreContext.Provider>
   );
 }
 
-function WorkspaceLayout({ nav }: { nav: SheetNav }) {
+/** Go to the first flagged item once the drawing is fitted on screen (`?review=1`). */
+function useStartReview(enabled: boolean, services: ViewerServices) {
+  const started = useRef(false);
+  const { actions, controller } = services;
+  useEffect(() => {
+    if (!enabled || started.current) return;
+    let frame = 0;
+    let tries = 0;
+    const tick = () => {
+      // Framing needs the measured canvas; give up waiting after about a second.
+      if (!controller.ready && tries++ < 60) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      started.current = true;
+      actions.stepReview(1);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [enabled, actions, controller]);
+}
+
+function WorkspaceLayout({ nav, startReview }: { nav: SheetNav; startReview: boolean }) {
   const services = useViewerServices();
   const { detail } = useViewerModel();
   useViewerHotkeys(services, nav);
   useJobWatcher();
+  useStartReview(startReview, services);
   const tool = useViewer((s) => s.tool);
   const sheet = detail.sheet;
 

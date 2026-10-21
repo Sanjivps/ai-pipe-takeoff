@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import type { TakeoffLine } from '@/api/types';
 import { EMPTY } from '@/lib/format';
-import { makeTakeoff } from '@/test/fixtures';
+import { makeSheet, makeTakeoff } from '@/test/fixtures';
 
 import {
   categoryLabel,
+  isFlaggedItemsWarning,
+  isUnreviewedSheetsWarning,
+  splitWarning,
+  takeoffSheetIds,
   formatLF,
   formatQty,
   groupTakeoffLines,
@@ -291,5 +295,70 @@ describe('per-sheet breakdown and tags', () => {
     expect(lineTag(line({ tag: 'WC-1', description: 'Water Closet' }))).toBe('WC-1');
     expect(lineTag(line({ tag: 'WC-1', description: 'Water Closet (WC-1)' }))).toBeNull();
     expect(lineTag(line({ tag: null }))).toBeNull();
+  });
+});
+
+describe('sheet labels in warnings', () => {
+  it('labels counted sheets the way the takeoff does', () => {
+    const names = new Map([
+      ['a', 'Set rev A.pdf'],
+      ['b', 'Set rev B.pdf'],
+    ]);
+    const ids = takeoffSheetIds(
+      [
+        makeSheet({ id: '1', document_id: 'a', sheet_number: 'P1.0A' }),
+        makeSheet({ id: '2', document_id: 'a', sheet_number: null, page_index: 2 }),
+        makeSheet({ id: '3', document_id: 'b', sheet_number: 'P1.0A' }),
+      ],
+      names,
+    );
+    expect([...ids]).toEqual([
+      ['P1.0A (Set rev A.pdf)', '1'],
+      ['Page 3', '2'],
+      ['P1.0A (Set rev B.pdf)', '3'],
+    ]);
+  });
+
+  it('splits out the sheet labels a warning names', () => {
+    expect(splitWarning('P1.0A has no scale. Set the sheet scale.', ['P1.0A'])).toEqual([
+      { label: 'P1.0A' },
+      ' has no scale. Set the sheet scale.',
+    ]);
+    expect(
+      splitWarning('3 items are still flagged for review (P1.0A: 2, P1.0B: 1).', [
+        'P1.0A',
+        'P1.0B',
+      ]),
+    ).toEqual([
+      '3 items are still flagged for review (',
+      { label: 'P1.0A' },
+      ': 2, ',
+      { label: 'P1.0B' },
+      ': 1).',
+    ]);
+    // A sentence may end on a label.
+    expect(splitWarning('Not reviewed: P1.', ['P1'])).toEqual([
+      'Not reviewed: ',
+      { label: 'P1' },
+      '.',
+    ]);
+  });
+
+  it('matches whole labels only, longest first', () => {
+    expect(splitWarning('P1.0A and P10 and XP1', ['P1'])).toEqual(['P1.0A and P10 and XP1']);
+    expect(splitWarning('Page 30 is a scan', ['Page 3'])).toEqual(['Page 30 is a scan']);
+    expect(splitWarning('P1.0A (Set B.pdf) has no scale', ['P1.0A', 'P1.0A (Set B.pdf)'])).toEqual([
+      { label: 'P1.0A (Set B.pdf)' },
+      ' has no scale',
+    ]);
+    expect(splitWarning('Nothing to link', [])).toEqual(['Nothing to link']);
+  });
+
+  it('recognizes the review warnings', () => {
+    expect(isFlaggedItemsWarning('1 item is still flagged for review (P1: 1).')).toBe(true);
+    expect(
+      isUnreviewedSheetsWarning('2 sheets with takeoff items are not marked reviewed yet'),
+    ).toBe(true);
+    expect(isFlaggedItemsWarning('P1 has no scale.')).toBe(false);
   });
 });

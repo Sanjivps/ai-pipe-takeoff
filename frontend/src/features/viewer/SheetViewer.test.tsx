@@ -61,10 +61,13 @@ function detail(overrides: Partial<SheetDetail> = {}): SheetDetail {
 }
 
 /** Mock API with an in-memory pipe list so PATCH/DELETE round-trip. */
-function setup(initial: SheetDetail = detail(), extra: Parameters<typeof mockApi>[0] = {}) {
+function setup(
+  initial: SheetDetail = detail(),
+  extra: Parameters<typeof mockApi>[0] = {},
+  path = PATH,
+) {
   const state = { detail: structuredClone(initial) };
   const api = mockApi({
-    ...extra,
     'GET /api/meta': makeMeta(),
     [`GET /api/sheets/${SHEET_ID}`]: () => state.detail,
     'GET /api/projects/proj/sheets': () => [state.detail.sheet],
@@ -85,8 +88,10 @@ function setup(initial: SheetDetail = detail(), extra: Parameters<typeof mockApi
       };
       return { status: 204 };
     },
+    // Extra routes, or replacements for the defaults above.
+    ...extra,
   });
-  const view = renderRoute(PATH);
+  const view = renderRoute(path);
   return { ...view, api, state };
 }
 
@@ -156,6 +161,42 @@ describe('SheetViewer', () => {
       expect(state.detail.pipes.find((p) => p.id === 'p-unknown')?.status).toBe('auto'),
     );
     expect(await screen.findByText('Undid: Mark verified')).toBeInTheDocument();
+  });
+
+  it('opens on the first flagged item from the takeoff’s review link', async () => {
+    setup(detail(), {}, `${PATH}?review=1`);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument();
+    expect(within(inspector).getByText('Needs review')).toBeInTheDocument();
+  });
+
+  it('refreshes the fittings on a pipe after its system changes', async () => {
+    const { user, api, state } = setup(detail(), {
+      'PATCH /api/pipes/:id': ({ params, body }) => {
+        const patch = body as Partial<PipeOut>;
+        const pipes = state.detail.pipes.map((p) =>
+          p.id === params.id ? { ...p, ...patch, status: 'edited' as const } : p,
+        );
+        // The server re-derives the elbow at the end of the edited pipe.
+        const fittings = state.detail.fittings.map((f) =>
+          patch.system ? { ...f, system: patch.system } : f,
+        );
+        state.detail = { ...state.detail, pipes, fittings };
+        return pipes.find((p) => p.id === params.id);
+      },
+    });
+    const sheetGets = () =>
+      api.calls.filter((c) => c.method === 'GET' && c.path === `/api/sheets/${SHEET_ID}`).length;
+    const table = await screen.findByRole('region', { name: 'Items' });
+    expect(sheetGets()).toBe(1);
+    await user.click(within(table).getAllByText('Sanitary / Waste')[0]!);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    await user.click(within(inspector).getByRole('radio', { name: 'Vent' }));
+    await waitFor(() => expect(sheetGets()).toBe(2));
+
+    await user.click(within(table).getByRole('tab', { name: /Fittings/ }));
+    await waitFor(() => expect(within(table).getByText('Vent')).toBeInTheDocument());
+    await user.click(within(table).getByRole('tab', { name: /Pipes/ })); // the tab carries over
   });
 
   it('edits a pipe from the inspector and deletes it with the keyboard', async () => {

@@ -1,16 +1,17 @@
 /**
  * Project-feature hooks built on the shared API layer:
  *
- * - `useUploadQueue(projectId)`: uploads PDFs with per-file progress, cancel and retry.
- *   ProjectPage owns the queue (so uploads survive switching tabs) and shares it through
- *   `UploadsContext`; `useUploads()` reads it.
+ * - `useUploadQueue(projectId)`: uploads PDFs with per-file progress, cancel and retry. A file
+ *   that is already in the project is held back (the server refuses duplicates) with an
+ *   "Upload anyway" choice. ProjectPage owns the queue (so uploads survive switching tabs)
+ *   and shares it through `UploadsContext`; `useUploads()` reads it.
  * - `useJobNotifications(projectId, activeJobs)`: a toast when an analysis job finishes.
  * - `jobTitle(job, ...)`: "Analyzing plans.pdf" / "Re-analyzing P1.0A".
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
-import { getJob } from '@/api/client';
+import { getJob, isApiError, isDuplicateUpload } from '@/api/client';
 import { queryKeys, useMeta, useUploadDocument } from '@/api/hooks';
 import { errorMessage, isAbortError } from '@/api/queryClient';
 import type { DocumentOut, JobOut, SheetOut } from '@/api/types';
@@ -36,7 +37,9 @@ export interface UploadItem {
   file: File;
   /** Bytes sent, 0..1. */
   progress: number;
-  status: 'uploading' | 'failed';
+  /** `duplicate`: refused because the same file is already in the project. */
+  status: 'uploading' | 'failed' | 'duplicate';
+  /** Why it failed or was refused, from the server (a sentence). */
   error?: string;
 }
 
@@ -44,27 +47,35 @@ export interface UploadQueue {
   items: UploadItem[];
   /** Start uploading each file (in parallel). */
   add: (files: readonly File[]) => void;
-  /** Abort an upload in flight, or drop a failed one from the list. */
+  /** Abort an upload in flight, or drop a failed / refused one from the list. */
   cancel: (id: string) => void;
   retry: (id: string) => void;
+  /** Upload a file refused as a duplicate after all (its sheets then count twice). */
+  uploadAnyway: (id: string) => void;
 }
 
 let uploadSeq = 0;
+
+const duplicateToastId = (id: string) => `upload-duplicate-${id}`;
 
 export function useUploadQueue(projectId: string): UploadQueue {
   const { mutateAsync } = useUploadDocument(projectId);
   const [items, setItems] = useState<UploadItem[]>([]);
   const controllers = useRef(new Map<string, AbortController>());
+  // `start` reports a refused duplicate with an "Upload anyway" action, defined below.
+  const uploadAnywayRef = useRef<(id: string) => void>(() => {});
 
   const patch = useCallback((id: string, change: Partial<UploadItem>) => {
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...change } : item)));
   }, []);
   const remove = useCallback((id: string) => {
     setItems((prev) => prev.filter((item) => item.id !== id));
+    toast.dismiss(duplicateToastId(id));
   }, []);
 
+  // The upload mutation is silent: failures are reported here, on the row and in a toast.
   const start = useCallback(
-    (file: File) => {
+    (file: File, { allowDuplicate = false }: { allowDuplicate?: boolean } = {}) => {
       const id = `upload-${++uploadSeq}`;
       const controller = new AbortController();
       controllers.current.set(id, controller);
@@ -73,20 +84,41 @@ export function useUploadQueue(projectId: string): UploadQueue {
       mutateAsync({
         file,
         signal: controller.signal,
+        allowDuplicate,
         onProgress: (fraction) => patch(id, { progress: fraction }),
       })
         // On success the document appears in the documents list and the job strip.
         .then(() => remove(id))
         .catch((error: unknown) => {
-          if (isAbortError(error)) remove(id);
-          else patch(id, { status: 'failed', error: errorMessage(error) });
+          if (isAbortError(error)) {
+            remove(id);
+            return;
+          }
+          const detail = errorMessage(error);
+          if (isDuplicateUpload(error)) {
+            patch(id, { status: 'duplicate', error: detail });
+            toast.warning('Already in this project', detail, {
+              id: duplicateToastId(id),
+              duration: 12_000,
+              action: { label: 'Upload anyway', onClick: () => uploadAnywayRef.current(id) },
+            });
+            return;
+          }
+          patch(id, { status: 'failed', error: detail });
+          // A missing password shows the sign-in screen instead.
+          if (!(isApiError(error) && error.isUnauthorized)) {
+            toast.error(`Couldn’t upload ${file.name}`, detail);
+          }
         })
         .finally(() => controllers.current.delete(id));
     },
     [mutateAsync, patch, remove],
   );
 
-  const add = useCallback((files: readonly File[]) => files.forEach(start), [start]);
+  const add = useCallback(
+    (files: readonly File[]) => files.forEach((file) => start(file)),
+    [start],
+  );
 
   const cancel = useCallback(
     (id: string) => {
@@ -113,10 +145,29 @@ export function useUploadQueue(projectId: string): UploadQueue {
     [remove, start],
   );
 
-  return { items, add, cancel, retry };
+  const uploadAnyway = useCallback(
+    (id: string) => {
+      const item = itemsRef.current.find((i) => i.id === id);
+      if (!item || item.status !== 'duplicate') return;
+      remove(id);
+      start(item.file, { allowDuplicate: true });
+    },
+    [remove, start],
+  );
+  useEffect(() => {
+    uploadAnywayRef.current = uploadAnyway;
+  });
+
+  return { items, add, cancel, retry, uploadAnyway };
 }
 
-const EMPTY_QUEUE: UploadQueue = { items: [], add: () => {}, cancel: () => {}, retry: () => {} };
+const EMPTY_QUEUE: UploadQueue = {
+  items: [],
+  add: () => {},
+  cancel: () => {},
+  retry: () => {},
+  uploadAnyway: () => {},
+};
 
 /** Provided by ProjectPage. */
 export const UploadsContext = createContext<UploadQueue>(EMPTY_QUEUE);

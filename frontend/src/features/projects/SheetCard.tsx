@@ -8,6 +8,7 @@ import {
   Check,
   Clock,
   FileImage,
+  Files,
   FolderInput,
   ImageOff,
   MoreHorizontal,
@@ -51,6 +52,13 @@ import {
 
 export interface SheetCardProps {
   sheet: SheetOut;
+  /**
+   * When another sheet has the same number (the set uploaded twice, a revision next to the
+   * original): what tells this one apart, usually its file name.
+   */
+  source?: string;
+  /** This sheet and another with its number are both included: the takeoff counts it twice. */
+  countedTwice?: boolean;
   /** Viewer route for this sheet. */
   href: string;
   onIncludedChange: (sheet: SheetOut, included: boolean) => void;
@@ -190,8 +198,39 @@ function WarningsBadge({ warnings }: { warnings: string[] }) {
   );
 }
 
+/** The file a sheet comes from, shown when its number is shared with another sheet. */
+function SourceLine({
+  label,
+  source,
+  countedTwice,
+}: {
+  label: string;
+  source: string;
+  countedTwice: boolean;
+}) {
+  const hint = countedTwice
+    ? `Another sheet ${label} is included too, so the takeoff counts this sheet twice. Exclude the copy you don’t need.`
+    : `Another sheet in this project is also numbered ${label}.`;
+  return (
+    <Tooltip content={hint}>
+      <span
+        className={cn(
+          'flex min-w-0 items-center gap-1 text-2xs leading-4 [&_svg]:size-3 [&_svg]:shrink-0',
+          countedTwice ? 'font-medium text-warning-fg' : 'text-ink-subtle',
+        )}
+      >
+        {countedTwice ? <AlertTriangle aria-hidden="true" /> : <Files aria-hidden="true" />}
+        <span className="truncate">{source}</span>
+        <span className="sr-only">. {hint}</span>
+      </span>
+    </Tooltip>
+  );
+}
+
 function SheetCardImpl({
   sheet,
+  source,
+  countedTwice = false,
   href,
   onIncludedChange,
   onReviewedChange,
@@ -200,7 +239,9 @@ function SheetCardImpl({
   onMoveToGroup,
 }: SheetCardProps) {
   const status = sheetStatus(sheet);
-  const label = sheetLabel(sheet);
+  const number = sheetLabel(sheet);
+  // Names for links and buttons: the file tells apart sheets that share a number.
+  const label = source ? `${number} (${source})` : number;
   const busy = isSheetBusy(sheet);
   const warnings = sheet.warnings.filter(Boolean);
   const canReanalyze = !busy && !sheet.is_raster;
@@ -248,17 +289,23 @@ function SheetCardImpl({
         </div>
         {/* Title block: title on the left, sheet number in its own box on the right. */}
         <div className="flex min-h-[52px] items-stretch border-b border-line">
-          <p
-            className={cn(
-              'line-clamp-2 min-w-0 flex-1 self-center px-3 py-2 text-xs font-medium leading-4',
-              sheet.title ? 'text-ink' : 'text-ink-subtle',
-              'group-hover/link:text-accent',
-            )}
-          >
-            {sheet.title || 'Untitled sheet'}
-          </p>
+          <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 px-3 py-2">
+            <p
+              className={cn(
+                source ? 'line-clamp-1' : 'line-clamp-2',
+                'text-xs font-medium leading-4',
+                sheet.title ? 'text-ink' : 'text-ink-subtle',
+                'group-hover/link:text-accent',
+              )}
+            >
+              {sheet.title || 'Untitled sheet'}
+            </p>
+            {source ? (
+              <SourceLine label={number} source={source} countedTwice={countedTwice} />
+            ) : null}
+          </div>
           <span className="num flex min-w-[76px] max-w-[45%] shrink-0 items-center justify-center truncate border-l border-line px-2 text-base font-semibold text-ink">
-            {label}
+            {number}
           </span>
         </div>
       </Link>

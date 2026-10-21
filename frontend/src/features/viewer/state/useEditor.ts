@@ -313,16 +313,59 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
   }, [qc, ops, sheetId, store, stack, aliases]);
 }
 
-/** "Found 12 matches" style summary for count-by-example. */
-export function describeFindSimilar(result: FindSimilarResult, sheetId: string): string {
-  const here = result.created.filter((f) => f.sheet_id === sheetId).length;
-  const elsewhere = result.created.length - here;
-  if (result.created.length === 0) return 'No new matches found';
-  if (elsewhere === 0) return `Found ${pluralize(here, 'match', 'matches')}`;
-  return `Found ${pluralize(result.created.length, 'match', 'matches')} on ${pluralize(
-    result.matched_sheets,
-    'sheet',
-  )}`;
+export interface FindSimilarSummary {
+  /** e.g. "Found 12 matches — 3 were already counted". */
+  title: string;
+  description?: string;
+  /** Fixtures created (0 when every match was already counted). */
+  added: number;
+}
+
+/**
+ * Toast text for count-by-example. "Found" counts every match, new or not; matches an
+ * existing fixture already stands for are not counted again, and the title says how many.
+ *
+ *   12 new                         -> "Found 12 matches"
+ *   9 new, 3 already counted       -> "Found 12 matches — 3 were already counted"
+ *   0 new, 3 already counted       -> "All 3 matches were already counted"
+ *   new ones on other sheets too   -> "Found 30 matches on 4 sheets"
+ */
+export function describeFindSimilar(
+  result: FindSimilarResult,
+  sheetId: string,
+): FindSimilarSummary {
+  const added = result.created.length;
+  // Older servers don't report it.
+  const counted = (result.already_counted as number | undefined) ?? 0;
+  const already = Number.isFinite(counted) ? Math.max(0, Math.round(counted)) : 0;
+  const found = added + already;
+
+  if (found === 0) {
+    return {
+      title: 'No matches found',
+      description: 'Draw a tighter box around a single symbol and try again.',
+      added,
+    };
+  }
+  if (added === 0) {
+    return {
+      title:
+        found === 1
+          ? 'That symbol is already counted'
+          : `All ${found} matches were already counted`,
+      description: 'Nothing new was added. To count a different symbol, box just that one.',
+      added,
+    };
+  }
+  const elsewhere = result.created.some((f) => f.sheet_id !== sheetId);
+  const where = elsewhere ? ` on ${pluralize(result.matched_sheets, 'sheet')}` : '';
+  const title = `Found ${pluralize(found, 'match', 'matches')}${where}`;
+  if (already === 0) return { title, added };
+  return {
+    title: `${title} — ${already} ${already === 1 ? 'was' : 'were'} already counted`,
+    description: `${pluralize(added, 'new fixture')} added.`,
+    added,
+  };
 }
 
 /** Reactive undo/redo availability and labels. */

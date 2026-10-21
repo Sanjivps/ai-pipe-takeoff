@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ProjectStats, ScaleOut, SheetOut } from '@/api/types';
-import { makeProject, makeSheet } from '@/test/fixtures';
+import { makeDocument, makeProject, makeSheet } from '@/test/fixtures';
 
 import {
   DEFAULT_PROJECT_SORT,
@@ -12,6 +12,7 @@ import {
 } from './projectsModel';
 import {
   architecturalScale,
+  fileNamesOf,
   groupSheets,
   hasCounts,
   matchesFilters,
@@ -19,6 +20,7 @@ import {
   needsAnalysisAfterMove,
   needsReview,
   scaleChip,
+  sharedSheetNumbers,
   sheetGroupKey,
   sheetLabel,
   sheetStatus,
@@ -288,5 +290,65 @@ describe('projects list', () => {
     } as ProjectStats);
     // Capped at the base: never "11 of 5".
     expect(p).toMatchObject({ reviewed: 5, base: 5 });
+  });
+});
+
+describe('sharedSheetNumbers', () => {
+  const names = fileNamesOf([
+    makeDocument({ id: 'a', filename: 'Set rev A.pdf' }),
+    makeDocument({ id: 'b', filename: 'Set rev B.pdf' }),
+    makeDocument({ id: 'c', filename: 'Set rev A.pdf' }),
+  ]);
+
+  it('names the file of each sheet whose number appears in another file', () => {
+    const shared = sharedSheetNumbers(
+      [
+        makeSheet({ id: '1', document_id: 'a', sheet_number: 'P1.0A' }),
+        makeSheet({ id: '2', document_id: 'a', sheet_number: 'P1.0B' }),
+        makeSheet({ id: '3', document_id: 'b', sheet_number: ' P1.0A ' }),
+      ],
+      names,
+    );
+    expect([...shared.keys()]).toEqual(['1', '3']);
+    expect(shared.get('1')).toEqual({
+      source: 'Set rev A.pdf',
+      suffix: ' (Set rev A.pdf)',
+      countedTwice: true,
+    });
+    expect(shared.get('3')?.source).toBe('Set rev B.pdf');
+  });
+
+  it('numbers the files when their names match, and the pages within one file', () => {
+    const sameName = sharedSheetNumbers(
+      [
+        makeSheet({ id: '1', document_id: 'a', sheet_number: 'P1' }),
+        makeSheet({ id: '2', document_id: 'c', sheet_number: 'P1', included: false }),
+      ],
+      names,
+    );
+    expect(sameName.get('1')).toEqual({
+      source: 'Set rev A.pdf (file 1)',
+      suffix: ' (file 1)',
+      countedTwice: false,
+    });
+    expect(sameName.get('2')?.suffix).toBe(' (file 2)');
+
+    const sameFile = sharedSheetNumbers(
+      [
+        makeSheet({ id: '1', document_id: 'a', sheet_number: 'P1', page_index: 0 }),
+        makeSheet({ id: '2', document_id: 'a', sheet_number: 'P1', page_index: 4 }),
+      ],
+      names,
+    );
+    expect(sameFile.get('2')).toMatchObject({ source: 'Page 5 of Set rev A.pdf', suffix: ' #2' });
+  });
+
+  it('leaves unique numbers alone', () => {
+    expect(
+      sharedSheetNumbers(
+        [makeSheet({ id: '1', sheet_number: 'P1' }), makeSheet({ id: '2', sheet_number: null })],
+        names,
+      ).size,
+    ).toBe(0);
   });
 });

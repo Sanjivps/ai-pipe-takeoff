@@ -7,6 +7,11 @@ import { sheetLabel } from '@/features/projects/sheetModel';
 export interface SheetFilterProps {
   /** Sheets that count toward the takeoff (included). */
   sheets: SheetOut[];
+  /**
+   * What tells apart included sheets that share a number (usually the file name), by sheet
+   * id; see `sharedSheetNumbers`.
+   */
+  sources?: ReadonlyMap<string, { source: string }>;
   /** Selected sheet ids, or `null` for all of them. */
   value: string[] | null;
   onChange: (value: string[] | null) => void;
@@ -16,7 +21,7 @@ export interface SheetFilterProps {
  * Restrict the takeoff (and CSV / Excel exports) to some sheets. At least one sheet stays
  * selected; selecting every sheet returns to "all".
  */
-export function SheetFilter({ sheets, value, onChange }: SheetFilterProps) {
+export function SheetFilter({ sheets, sources, value, onChange }: SheetFilterProps) {
   const ids = sheets.map((s) => s.id);
   const selected = new Set(value ?? ids);
   const count = ids.filter((id) => selected.has(id)).length;
@@ -54,6 +59,7 @@ export function SheetFilter({ sheets, value, onChange }: SheetFilterProps) {
         <ul className="max-h-72 overflow-y-auto p-2">
           {sheets.map((sheet) => {
             const checked = selected.has(sheet.id);
+            const source = sources?.get(sheet.id)?.source;
             return (
               <li key={sheet.id} className="rounded px-1 py-1 hover:bg-subtle">
                 <Checkbox
@@ -62,9 +68,17 @@ export function SheetFilter({ sheets, value, onChange }: SheetFilterProps) {
                   disabled={checked && count === 1}
                   onCheckedChange={(on) => toggle(sheet.id, on)}
                   label={
-                    <span className="flex min-w-0 gap-2">
-                      <span className="num shrink-0 font-medium text-ink">{sheetLabel(sheet)}</span>
-                      <span className="truncate text-ink-muted">{sheet.title ?? ''}</span>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex min-w-0 gap-2">
+                        <span className="num shrink-0 font-medium text-ink">
+                          {sheetLabel(sheet)}
+                        </span>
+                        <span className="truncate text-ink-muted">{sheet.title ?? ''}</span>
+                      </span>
+                      {/* Two sheets with this number: say which file each one is from. */}
+                      {source ? (
+                        <span className="truncate text-xs text-ink-subtle">{source}</span>
+                      ) : null}
                     </span>
                   }
                 />

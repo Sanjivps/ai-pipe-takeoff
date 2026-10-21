@@ -1052,7 +1052,7 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
       ...scale(null, null),
       warning: 'No scale found on this sheet. Set it before measuring.',
     },
-    warnings: ['Flattened image: no vector linework or text to analyze.'],
+    warnings: ['Image-only sheet — automatic detection requires a vector PDF; use manual tools.'],
   });
   const legendSheet = sheetOut(DEV_SHEET_IDS.legend, 0, {
     sheet_number: 'P0.0',

@@ -11,7 +11,7 @@ import { AlertTriangle, FileDown, FileSpreadsheet, FileText, Printer, Upload } f
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
-import { isSheetBusy, useProjectSettings, useSheets, useTakeoff } from '@/api/hooks';
+import { isSheetBusy, useDocuments, useProjectSettings, useSheets, useTakeoff } from '@/api/hooks';
 import type { SheetOut, Takeoff } from '@/api/types';
 import { ErrorPanel } from '@/components/layout';
 import {
@@ -35,15 +35,27 @@ import {
 } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
 
+import { fileNamesOf, sharedSheetNumbers } from '@/features/projects/sheetModel';
+
 import { useExport } from './api';
 import { SheetFilter } from './SheetFilter';
 import { TakeoffTable } from './TakeoffTable';
-import { formatLF, groupTakeoffLines, isPriced, systemBars } from './takeoffModel';
+import {
+  formatLF,
+  groupTakeoffLines,
+  isFlaggedItemsWarning,
+  isPriced,
+  isUnreviewedSheetsWarning,
+  splitWarning,
+  systemBars,
+  takeoffSheetIds,
+} from './takeoffModel';
 
 export function TakeoffTab() {
   const { projectId = '' } = useParams();
   const settings = useProjectSettings(projectId);
   const sheets = useSheets(projectId);
+  const documents = useDocuments(projectId);
   const [includeExisting, setIncludeExisting] = useState<boolean | undefined>(undefined);
   const [sheetIds, setSheetIds] = useState<string[] | null>(null);
 
@@ -55,9 +67,21 @@ export function TakeoffTab() {
     () => (sheets.data ?? []).filter((s) => s.included),
     [sheets.data],
   );
-  const countedSheets = sheetIds
-    ? includedSheets.filter((s) => sheetIds.includes(s.id))
-    : includedSheets;
+  const countedSheets = useMemo(
+    () => (sheetIds ? includedSheets.filter((s) => sheetIds.includes(s.id)) : includedSheets),
+    [includedSheets, sheetIds],
+  );
+  const fileNames = useMemo(() => fileNamesOf(documents.data), [documents.data]);
+  // Included sheets that share a number are told apart by their file, as the takeoff does.
+  const sources = useMemo(
+    () => sharedSheetNumbers(includedSheets, fileNames),
+    [includedSheets, fileNames],
+  );
+  // The takeoff's sheet labels -> sheet ids, to link the sheets its warnings name.
+  const sheetLinks = useMemo(
+    () => takeoffSheetIds(countedSheets, fileNames),
+    [countedSheets, fileNames],
+  );
   // Sheet count from the sheet list (sheets_included holds sheet numbers, which can repeat).
   const sheetCount = sheets.data
     ? countedSheets.length
@@ -137,6 +161,7 @@ export function TakeoffTab() {
           takeoff={takeoff.data}
           sheets={sheets.data}
           countedSheets={countedSheets}
+          sheetLinks={sheetLinks}
           hasIncludedSheets={includedSheets.length > 0}
           controls={
             <div className="flex flex-wrap items-center gap-4 print:hidden">
@@ -146,7 +171,12 @@ export function TakeoffTab() {
                 label="Include existing work"
                 description="Pipe and fittings marked (E). Listed on separate lines."
               />
-              <SheetFilter sheets={includedSheets} value={sheetIds} onChange={setSheetIds} />
+              <SheetFilter
+                sheets={includedSheets}
+                sources={sources}
+                value={sheetIds}
+                onChange={setSheetIds}
+              />
               {updating ? (
                 <span className="inline-flex items-center gap-2 text-sm text-ink-subtle">
                   <Spinner size="xs" /> Updating
@@ -167,6 +197,7 @@ function TakeoffBody({
   takeoff,
   sheets,
   countedSheets,
+  sheetLinks,
   hasIncludedSheets,
   controls,
 }: {
@@ -175,9 +206,14 @@ function TakeoffBody({
   sheets: SheetOut[] | undefined;
   /** Included sheets within the sheet filter: the ones this takeoff is built from. */
   countedSheets: SheetOut[];
+  /** Takeoff sheet label -> sheet id. */
+  sheetLinks: ReadonlyMap<string, string>;
   hasIncludedSheets: boolean;
   controls: ReactNode;
 }) {
+  const warnings = (
+    <Warnings projectId={projectId} warnings={takeoff.warnings} sheetLinks={sheetLinks} />
+  );
   const groups = useMemo(() => groupTakeoffLines(takeoff.lines), [takeoff.lines]);
   const priced = isPriced(takeoff);
   const { summary } = takeoff;
@@ -187,7 +223,7 @@ function TakeoffBody({
     const noSheets = (sheets?.length ?? 0) === 0;
     return (
       <div className="flex flex-col gap-6">
-        <Warnings warnings={takeoff.warnings} />
+        {warnings}
         {hasIncludedSheets ? controls : null}
         <EmptyState
           icon={analyzing ? <Spinner size="md" /> : <FileSpreadsheet />}
@@ -269,7 +305,7 @@ function TakeoffBody({
         className={cn('grid items-start gap-4', takeoff.warnings.length > 0 && 'lg:grid-cols-2')}
       >
         <SystemBars bySystem={summary.by_system_ft} />
-        <Warnings warnings={takeoff.warnings} />
+        {warnings}
       </div>
 
       {controls}
@@ -346,7 +382,20 @@ function SystemBars({ bySystem }: { bySystem: Record<string, number> }) {
 
 const WARNINGS_SHOWN = 4;
 
-function Warnings({ warnings }: { warnings: string[] }) {
+/**
+ * What to check before exporting, most important first (the server's order): sheets counted
+ * twice, items still flagged for review, sheets not marked reviewed, then per-sheet notes.
+ * Each sheet a warning names links to it; flagged items open the sheet's review list.
+ */
+function Warnings({
+  projectId,
+  warnings,
+  sheetLinks,
+}: {
+  projectId: string;
+  warnings: string[];
+  sheetLinks: ReadonlyMap<string, string>;
+}) {
   const [expanded, setExpanded] = useState(false);
   if (warnings.length === 0) return null;
   const shown = expanded ? warnings : warnings.slice(0, WARNINGS_SHOWN);
@@ -361,9 +410,11 @@ function Warnings({ warnings }: { warnings: string[] }) {
           ? 'Check before exporting'
           : `${warnings.length} things to check before exporting`}
       </h3>
-      <ul className="mt-2 flex list-disc flex-col gap-1 pl-10 text-sm text-ink-muted">
+      <ul className="mt-2 flex list-disc flex-col gap-1.5 break-words pl-10 text-sm leading-5 text-ink-muted">
         {shown.map((w) => (
-          <li key={w}>{w}</li>
+          <li key={w}>
+            <WarningText projectId={projectId} text={w} sheetLinks={sheetLinks} />
+          </li>
         ))}
       </ul>
       {warnings.length > WARNINGS_SHOWN ? (
@@ -377,6 +428,49 @@ function Warnings({ warnings }: { warnings: string[] }) {
         </Button>
       ) : null}
     </section>
+  );
+}
+
+const LINK = 'focus-ring rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline';
+
+/** One warning sentence with the sheets it names linked to the viewer. */
+function WarningText({
+  projectId,
+  text,
+  sheetLinks,
+}: {
+  projectId: string;
+  text: string;
+  sheetLinks: ReadonlyMap<string, string>;
+}) {
+  const parts = splitWarning(text, sheetLinks.keys());
+  const review = isFlaggedItemsWarning(text);
+  return (
+    <>
+      {parts.map((part, i) => {
+        if (typeof part === 'string') return part;
+        const sheetId = sheetLinks.get(part.label);
+        if (!sheetId) return part.label;
+        return (
+          <Link
+            key={i}
+            to={`/projects/${projectId}/sheets/${sheetId}${review ? '?review=1' : ''}`}
+            className={LINK}
+            title={review ? `Review the flagged items on ${part.label}` : `Open ${part.label}`}
+          >
+            {part.label}
+          </Link>
+        );
+      })}
+      {isUnreviewedSheetsWarning(text) ? (
+        <>
+          {' '}
+          <Link to={`/projects/${projectId}/sheets?review=1`} className={cn(LINK, 'print:hidden')}>
+            Show sheets to review
+          </Link>
+        </>
+      ) : null}
+    </>
   );
 }
 

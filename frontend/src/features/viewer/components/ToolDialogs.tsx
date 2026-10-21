@@ -260,15 +260,12 @@ function ExampleForm({
     setPending(false);
     if (!result) return;
     store.set({ fixtureType: type, exampleBox: null });
-    const title = describeFindSimilar(result, sheetId);
-    if (result.created.length === 0) {
-      toast.info(
-        title,
-        'Symbols that are already counted are skipped. For new ones, try a tighter box around a single symbol.',
-      );
+    const summary = describeFindSimilar(result, sheetId);
+    if (summary.added === 0) {
+      toast.info(summary.title, summary.description);
       return;
     }
-    toast.success(title, undefined, {
+    toast.success(summary.title, summary.description, {
       action: { label: 'Undo', onClick: () => void editor.undo() },
       duration: 8000,
     });

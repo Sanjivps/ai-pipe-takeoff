@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 import type { Takeoff, TakeoffLine } from '@/api/types';
 import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
-import { makeSheet, makeTakeoff } from '@/test/fixtures';
+import { makeDocument, makeSheet, makeTakeoff } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 const URL = `/projects/${PROJECT_ID}/takeoff`;
@@ -92,7 +92,12 @@ function takeoff(overrides: Partial<Takeoff> = {}): Takeoff {
       by_system_ft: { SAN: 150, VENT: 40 },
       total_cost: null,
     },
-    warnings: ['P1.1: 21 pipe runs in NTS/unscaled views not measured'],
+    // The server's wording (backend/app/takeoff/compute.py), most important first.
+    warnings: [
+      '3 items are still flagged for review (P1.0A: 2, P1.0B: 1). Open the sheet and check them before you export.',
+      '1 sheet with takeoff items is not marked reviewed yet (P1.0B).',
+      'P1.0B: 21 pipe runs are in not-to-scale views (risers, details) and have no length.',
+    ],
     sheets_included: ['P1.0A', 'P1.0B'],
     ...overrides,
   });
@@ -140,8 +145,78 @@ describe('TakeoffTab', () => {
         .map((li) => li.textContent),
     ).toEqual(['Sanitary / Waste150 LF', 'Vent40 LF']);
 
-    const warnings = screen.getByRole('region', { name: /Check before exporting/ });
-    expect(warnings).toHaveTextContent('P1.1: 21 pipe runs in NTS/unscaled views not measured');
+    const warnings = screen.getByRole('region', { name: '3 things to check before exporting' });
+    expect(
+      within(warnings)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual([
+      '3 items are still flagged for review (P1.0A: 2, P1.0B: 1). Open the sheet and check them before you export.',
+      '1 sheet with takeoff items is not marked reviewed yet (P1.0B). Show sheets to review',
+      'P1.0B: 21 pipe runs are in not-to-scale views (risers, details) and have no length.',
+    ]);
+  });
+
+  it('links the sheets its warnings name', async () => {
+    mockProjectServer({ sheets, takeoff: takeoff() });
+    renderRoute(URL);
+    const warnings = await screen.findByRole('region', { name: /things to check/ });
+    const [flagged, unreviewed, unscaled] = within(warnings).getAllByRole('listitem');
+
+    // Flagged items open the sheet on its review list.
+    expect(within(flagged!).getByRole('link', { name: 'P1.0A' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/s1?review=1`,
+    );
+    expect(within(flagged!).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/s2?review=1`,
+    );
+    // Unreviewed sheets: the sheet, and the Sheets tab filtered to what needs review.
+    expect(within(unreviewed!).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/s2`,
+    );
+    expect(
+      within(unreviewed!).getByRole('link', { name: 'Show sheets to review' }),
+    ).toHaveAttribute('href', `/projects/${PROJECT_ID}/sheets?review=1`);
+    expect(within(unscaled!).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/s2`,
+    );
+    // Numbers inside other words aren't links ("P1.0A: 2" links P1.0A only).
+    expect(within(flagged!).getAllByRole('link')).toHaveLength(2);
+  });
+
+  it('tells apart sheets that share a number by their file', async () => {
+    mockProjectServer({
+      documents: [
+        makeDocument({ id: 'a', project_id: PROJECT_ID, filename: 'Set rev A.pdf' }),
+        makeDocument({ id: 'b', project_id: PROJECT_ID, filename: 'Set rev B.pdf' }),
+      ],
+      sheets: [
+        makeSheet({ id: 'sa', document_id: 'a', sheet_number: 'P1.0A', title: 'PLUMBING PLAN' }),
+        makeSheet({ id: 'sb', document_id: 'b', sheet_number: 'P1.0A', title: 'PLUMBING PLAN' }),
+      ],
+      takeoff: takeoff({
+        warnings: [
+          'Sheet P1.0A is included 2 times (in Set rev A.pdf, Set rev B.pdf), so its quantities are counted 2 times. Exclude the copy you don’t need on the Sheets tab.',
+          'P1.0A (Set rev B.pdf) has no scale. Set the sheet scale before measuring pipe.',
+        ],
+        sheets_included: ['P1.0A (Set rev A.pdf)', 'P1.0A (Set rev B.pdf)'],
+      }),
+    });
+    const { user } = renderRoute(URL);
+    const warnings = await screen.findByRole('region', { name: /things to check/ });
+    expect(within(warnings).getByRole('link', { name: 'P1.0A (Set rev B.pdf)' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/sb`,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Sheets: All included sheets (2)' }));
+    const panel = await screen.findByRole('dialog', { name: 'Sheets in the takeoff' });
+    expect(within(panel).getByRole('checkbox', { name: /Set rev A\.pdf/ })).toBeInTheDocument();
+    expect(within(panel).getByRole('checkbox', { name: /Set rev B\.pdf/ })).toBeInTheDocument();
   });
 
   it('groups lines by category and system with subtotals', async () => {

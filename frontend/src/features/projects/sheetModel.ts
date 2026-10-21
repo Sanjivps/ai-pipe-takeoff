@@ -3,7 +3,7 @@
  * filtering, and the text for scale and status chips.
  */
 import { isSheetBusy } from '@/api/hooks';
-import type { SheetOut, SheetUpdate } from '@/api/types';
+import type { DocumentOut, SheetOut, SheetUpdate } from '@/api/types';
 
 // ------------------------------------------------------------------ groups
 
@@ -112,6 +112,75 @@ export function matchesFilters(sheet: SheetOut, filters: SheetFilters): boolean 
 /** `P1.0A`, or `Page 3` when the title block couldn't be read. */
 export function sheetLabel(sheet: Pick<SheetOut, 'sheet_number' | 'page_index'>): string {
   return sheet.sheet_number?.trim() || `Page ${sheet.page_index + 1}`;
+}
+
+type LabelledSheet = Pick<
+  SheetOut,
+  'id' | 'document_id' | 'page_index' | 'sheet_number' | 'included'
+>;
+
+/** File names by document id. */
+export type FileNames = ReadonlyMap<string, string>;
+
+export function fileNamesOf(documents: readonly Pick<DocumentOut, 'id' | 'filename'>[] = []) {
+  return new Map(documents.map((d) => [d.id, d.filename]));
+}
+
+export interface SharedNumber {
+  /** What tells this sheet apart from the others: `Set rev A.pdf`, `Set.pdf (file 2)`, `page 4`. */
+  source: string;
+  /**
+   * What the takeoff appends to the sheet number (`backend/app/takeoff/compute.py`
+   * `sheet_labels`): ` (Set rev A.pdf)`, ` (file 2)` or ` #2`.
+   */
+  suffix: string;
+  /** The sheet is included and so is another sheet with its number: it counts twice. */
+  countedTwice: boolean;
+}
+
+/**
+ * Sheets whose number (label) is shared with another of `sheets`: the same set uploaded
+ * twice, or a revision next to the original. Each gets what tells it apart, the way the
+ * takeoff labels it: the file name when every copy is in a different file with a different
+ * name, else the file's position (`file 2`), else the page. Sheets are in server order
+ * (upload order, then page), which numbers the copies.
+ */
+export function sharedSheetNumbers(
+  sheets: readonly LabelledSheet[],
+  fileNames: FileNames,
+): Map<string, SharedNumber> {
+  const groups = new Map<string, LabelledSheet[]>();
+  for (const sheet of sheets) {
+    const label = sheetLabel(sheet);
+    const group = groups.get(label);
+    if (group) group.push(sheet);
+    else groups.set(label, [sheet]);
+  }
+  const out = new Map<string, SharedNumber>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const names = group.map((s) => fileNames.get(s.document_id));
+    const distinctNames = names.every(Boolean) && new Set(names).size === group.length;
+    const distinctFiles = new Set(group.map((s) => s.document_id)).size === group.length;
+    const included = group.filter((s) => s.included).length;
+    group.forEach((sheet, i) => {
+      const name = names[i];
+      let source: string;
+      let suffix: string;
+      if (distinctNames && name) {
+        source = name;
+        suffix = ` (${name})`;
+      } else if (distinctFiles) {
+        source = name ? `${name} (file ${i + 1})` : `File ${i + 1}`;
+        suffix = ` (file ${i + 1})`;
+      } else {
+        source = `Page ${sheet.page_index + 1}${name ? ` of ${name}` : ''}`;
+        suffix = ` #${i + 1}`;
+      }
+      out.set(sheet.id, { source, suffix, countedTwice: sheet.included && included > 1 });
+    });
+  }
+  return out;
 }
 
 export type ChipTone = 'ok' | 'muted' | 'warning';
