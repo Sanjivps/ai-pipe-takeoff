@@ -640,3 +640,23 @@ def test_merge_sanitizes_aliases_from_any_source():
     merged = merge_legends(Legend(), llm_read)
     assert merged.system_aliases == {"CWS": "CHW", "SCW": "CW"}
     assert merge_legends(llm_read, Legend()).system_aliases == {"CWS": "CHW", "SCW": "CW"}
+
+
+def test_symbol_header_and_tag_fallback():
+    doc = pymupdf.open()
+    page = new_page(doc)
+    table(page, 60, 80, "PLUMBING FIXTURE SCHEDULE", ["SYMBOL", "DESCRIPTION", "COLD WATER", "WASTE", "VENT"], [
+        ["HB-1", "FROST PROOF, KEYED", '3/4"', "", ""],  # no keyword: the tag decides (hose bibb)
+        ["RP", "WATTS LF909, 2 INCH", '2"', "", ""],  # backflow preventer by tag
+        ["SH-1", "SHOWER, ADA, PRESSURE BALANCE", '1/2"', '2"', '1-1/2"'],
+        ["UR-1", "URINAL, WALL HUNG, 0.125 GPF", '3/4"', '2"', '1-1/2"'],
+        ["BF-1", "BOTTLE FILLER WITH EWC", '1/2"', '1-1/4"', '1-1/4"'],
+        ["XQ-9", "SPECIAL ITEM", "", "", ""],
+    ], [40, 150, 50, 40, 40])
+    tags = parse_schedule_page(extract(doc[0], 0))
+    assert {k: v.fixture_type for k, v in tags.items()} == {
+        "HB-1": "hose_bibb", "RP": "backflow_preventer", "SH-1": "shower", "UR-1": "urinal",
+        "BF-1": "drinking_fountain", "XQ-9": "other",
+    }
+    assert tags["RP"].connections == {"CW": 2.0}
+    assert tags["UR-1"].connections == {"CW": 0.75, "SAN": 2.0, "VENT": 1.5}
