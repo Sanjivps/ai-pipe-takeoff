@@ -185,6 +185,15 @@ sheet is re-checked and your own edits are kept.
 **Re-analyze** at the top runs the detection again: *Re-analyze, keep my edits* keeps verified,
 edited and drawn items; *Start over from detection* replaces everything on the sheet.
 
+### Valves and in-line components
+
+Valves, unions, strainers and P/T ports drawn on a pipe are found on the drawing and take the
+pipe's system and size (a ball valve on a 1-1/4" cold water line is a 1-1/4" CW ball valve). They
+show on the drawing with their own markers and in the takeoff as fitting lines of their own type;
+select one to change its type or tag (`BV-1`). A valve already counted through its tag or the
+legend counts once; the check valves inside a backflow assembly (`DCV`, `RPZ`) are left to that
+fixture. In-line cleanouts stay with the fixtures and take the pipe's system.
+
 ## 5. Check the scale
 
 Lengths are only as good as the scale. The scale chip at the top of the viewer (for example
@@ -293,6 +302,17 @@ click **Save changes** in the bar at the bottom.
   these changes save at once. The takeoff gives each pipe the first of: a material you set on
   the pipe, a material written in its label (`4"S PVC`), these rules, then the Materials list.
   Sanitary and storm piping on the lowest floor plan counts as below grade (under the slab).
+- **Vertical pipe**: risers are counted floor to floor. The plans show where a pipe turns up or
+  down (a riser circle with a tag and a note such as `WS-1` / `4"S UP`, `3"V UP TO ROOF (VTR)`);
+  the floor elevations come from the drawings (a riser diagram's `LEVEL 2 FF EL 14'-0"`), are
+  listed here, and any you enter here win. A **typical floor-to-floor height** fills levels
+  neither gives. Each riser adds a separate *vertical* pipe line to the takeoff with its basis
+  (`WS-1: LEVEL 1 0'-0" to LEVEL 2 14'-0" = 14 LF`); risers that can't be measured yet are listed
+  with the reason. On the drawing a riser marker shows its tag, direction and length; select it
+  to set its level, its lowest / highest level, or type its length.
+- **Couplings**: worked out per material (no-hub cast iron: one band per 10 ft stick plus one per
+  fitting end; copper, steel and plastic: one per stick, no waste). Each coupling line shows how
+  it was counted. Turn them off, or change a rule's words, stick length or fitting-end setting.
 - **Excel template**: upload your company's takeoff form once. Its columns are matched to the
   takeoff automatically; check them, change any that are wrong, and see the first rows as they
   will be written. Choose which lines to write and whether to add the Items tab. Changes here
