@@ -129,18 +129,15 @@ export function InlineEdit({
   return (
     <div className={cn('group/inline flex min-w-0 items-center gap-1', className)}>
       {renderValue(shown)}
-      {pending !== null ? (
-        <Spinner size="xs" label="Saving" className="text-ink-subtle" />
-      ) : (
-        <IconButton
-          ref={editButtonRef}
-          label={editLabel}
-          icon={<Pencil />}
-          size="sm"
-          onClick={begin}
-          className="text-ink-faint opacity-60 hover:opacity-100 focus-visible:opacity-100 group-hover/inline:opacity-100 print:hidden"
-        />
-      )}
+      {pending !== null ? <Spinner size="xs" label="Saving" className="text-ink-subtle" /> : null}
+      <IconButton
+        ref={editButtonRef}
+        label={editLabel}
+        icon={<Pencil />}
+        size="sm"
+        onClick={begin}
+        className="text-ink-faint opacity-60 hover:opacity-100 focus-visible:opacity-100 group-hover/inline:opacity-100 print:hidden"
+      />
     </div>
   );
 }

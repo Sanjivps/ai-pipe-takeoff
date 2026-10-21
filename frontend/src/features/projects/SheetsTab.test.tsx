@@ -1,0 +1,321 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { makeDocument, makeJob, makeSheet } from '@/test/fixtures';
+import { renderRoute } from '@/test/utils';
+
+import { installFakeXhr, mockProjectServer, PROJECT_ID } from './testServer';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const SHEETS_URL = `/projects/${PROJECT_ID}/sheets`;
+
+function setOfSheets() {
+  return [
+    makeSheet({ id: 'p10a', sheet_number: 'P1.0A', title: 'PLUMBING PLAN', page_index: 0 }),
+    makeSheet({
+      id: 'p10b',
+      sheet_number: 'P1.0B',
+      title: 'PLUMBING PLAN - AREA B',
+      page_index: 1,
+      reviewed: true,
+      scale: {
+        pts_per_ft: null,
+        text: null,
+        source: 'none',
+        nts: false,
+        confidence: 0,
+        warning: null,
+      },
+    }),
+    makeSheet({
+      id: 'm10',
+      sheet_number: 'M1.0',
+      title: 'MECHANICAL PLAN',
+      discipline: 'mechanical',
+      page_index: 2,
+      counts: { pipes: 6, fittings: 4, fixtures: 0, pipe_ft: 127 },
+    }),
+    makeSheet({
+      id: 'mp10',
+      sheet_number: 'MP1.0',
+      title: 'SYMBOLS LEGEND',
+      sheet_type: 'legend',
+      status: 'skipped',
+      included: false,
+      page_index: 3,
+    }),
+  ];
+}
+
+describe('SheetsTab: upload', () => {
+  it('starts with a drop zone and uploads a PDF with progress', async () => {
+    const xhr = installFakeXhr();
+    const { state } = mockProjectServer();
+    const { container } = renderRoute(SHEETS_URL);
+
+    expect(
+      await screen.findByText('Drop your PDF drawing set here, or click to browse'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Vector PDFs exported from CAD give the best results/)).toBeVisible();
+
+    const file = new File(['%PDF-1.7'], 'Client_Plans.pdf', { type: 'application/pdf' });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => expect(xhr).toHaveLength(1));
+    expect(xhr[0]?.url).toBe(`/api/projects/${PROJECT_ID}/documents`);
+    expect((xhr[0]?.body?.get('file') as File).name).toBe('Client_Plans.pdf');
+
+    act(() => xhr[0]?.progress(0.5));
+    expect(await screen.findByText('Uploading 50%')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Uploading Client_Plans.pdf' })).toHaveAttribute(
+      'aria-valuenow',
+      '50',
+    );
+
+    const document = makeDocument({
+      id: 'd1',
+      project_id: PROJECT_ID,
+      filename: 'Client_Plans.pdf',
+      status: 'processing',
+      page_count: 18,
+    });
+    const job = makeJob({
+      id: 'j1',
+      project_id: PROJECT_ID,
+      document_id: 'd1',
+      message: 'Reading sheet 3 of 18',
+      progress: 0.1,
+    });
+    state.documents = [document];
+    state.jobs = [job];
+    act(() => xhr[0]?.respond(201, { document, job }));
+
+    // The upload row gives way to the document, the job strip and placeholder cards.
+    expect(await screen.findByText('Analyzing Client_Plans.pdf')).toBeInTheDocument();
+    expect(screen.getByText('Reading sheet 3 of 18')).toBeInTheDocument();
+    expect(screen.queryByText(/Uploading/)).not.toBeInTheDocument();
+    expect(screen.getByText('Reading pages of Client_Plans.pdf…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete Client_Plans.pdf' })).toBeInTheDocument();
+  });
+
+  it('rejects files that are not PDFs', async () => {
+    const xhr = installFakeXhr();
+    mockProjectServer();
+    renderRoute(SHEETS_URL);
+    const zone = await screen.findByRole('button', { name: /Drop your PDF drawing set here/ });
+    const notes = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.drop(zone, { dataTransfer: { files: [notes], types: ['Files'] } });
+    expect(await screen.findByText('File not added')).toBeInTheDocument();
+    expect(screen.getByText(/notes\.txt isn’t a supported file type/)).toBeInTheDocument();
+    expect(xhr).toHaveLength(0);
+  });
+
+  it('keeps a failed upload with a retry', async () => {
+    const xhr = installFakeXhr();
+    mockProjectServer({ documents: [makeDocument({ id: 'd0', filename: 'Old.pdf' })] });
+    const { container, user } = renderRoute(SHEETS_URL);
+    await screen.findByText('Old.pdf');
+
+    const file = new File(['%PDF'], 'Big.pdf', { type: 'application/pdf' });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => expect(xhr).toHaveLength(1));
+    act(() => xhr[0]?.respond(413, { detail: 'File exceeds the 200 MB upload limit' }));
+
+    expect(
+      await screen.findByText('Upload failed: File exceeds the 200 MB upload limit'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(xhr).toHaveLength(2));
+  });
+});
+
+describe('SheetsTab: sheets', () => {
+  it('groups sheets by discipline with Other sheets collapsed', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets(),
+    });
+    const { user } = renderRoute(SHEETS_URL);
+
+    const plumbing = await screen.findByRole('region', { name: /Plumbing/ });
+    expect(within(plumbing).getByRole('button', { name: /Plumbing 2 sheets/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(within(plumbing).getByText('1 of 2 reviewed')).toBeInTheDocument();
+    expect(
+      within(plumbing)
+        .getAllByRole('article')
+        .map((a) => a.getAttribute('aria-label')),
+    ).toEqual(['Sheet P1.0A', 'Sheet P1.0B']);
+
+    const p10a = within(plumbing).getByRole('article', { name: 'Sheet P1.0A' });
+    expect(within(p10a).getByRole('link')).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/p10a`,
+    );
+    expect(p10a).toHaveTextContent('42 pipes');
+    expect(p10a).toHaveTextContent('12 fixtures');
+    expect(p10a).toHaveTextContent('318 LF');
+    expect(p10a).toHaveTextContent('1/4" = 1\'-0"');
+
+    const p10b = within(plumbing).getByRole('article', { name: 'Sheet P1.0B' });
+    expect(p10b).toHaveTextContent('Reviewed');
+    expect(p10b).toHaveTextContent('No scale');
+
+    const other = screen.getByRole('region', { name: /Other sheets/ });
+    const toggle = within(other).getByRole('button', { name: /Other sheets 1 sheet/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(other).queryByRole('article')).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(within(other).getByRole('article', { name: 'Sheet MP1.0' })).toHaveTextContent(
+      'Not analyzed',
+    );
+  });
+
+  it('filters by discipline and by sheets that need review', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets(),
+    });
+    const { user, router } = renderRoute(SHEETS_URL);
+    await screen.findByRole('region', { name: /Plumbing/ });
+
+    await user.click(screen.getByRole('radio', { name: /Mechanical/ }));
+    expect(screen.queryByRole('region', { name: /Plumbing/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Sheet M1.0' })).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?discipline=mechanical');
+
+    await user.click(screen.getByRole('radio', { name: /All/ }));
+    await user.click(screen.getByRole('switch', { name: /Needs review/ }));
+    expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual([
+      'Sheet P1.0A',
+      'Sheet M1.0',
+    ]);
+  });
+
+  it('includes, excludes and marks sheets reviewed from the card', async () => {
+    const { api } = mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets(),
+    });
+    const { user } = renderRoute(SHEETS_URL);
+    const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
+
+    await user.click(within(card).getByRole('switch', { name: 'Include P1.0A in takeoff' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/sheets/p10a',
+          body: { included: false },
+        }),
+      ),
+    );
+
+    await user.click(within(card).getByRole('button', { name: 'Mark P1.0A as reviewed' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/sheets/p10a',
+          body: { reviewed: true },
+        }),
+      ),
+    );
+    expect(
+      await within(card).findByRole('button', { name: 'Mark P1.0A as not reviewed' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('edits sheet details, which can move a sheet into a takeoff group', async () => {
+    const { api } = mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID, kind: 'raster' })],
+      sheets: [
+        makeSheet({
+          id: 'r1',
+          sheet_number: null,
+          title: null,
+          discipline: 'unknown',
+          sheet_type: 'other',
+          status: 'skipped',
+          is_raster: true,
+          has_vector: false,
+          counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0 },
+        }),
+      ],
+    });
+    const { user } = renderRoute(SHEETS_URL);
+
+    // A scanned set: explained, and "Other sheets" opens by default since it's all there is.
+    expect(
+      await screen.findByText('Scanned drawings: pipes can’t be detected automatically'),
+    ).toBeInTheDocument();
+    const card = await screen.findByRole('article', { name: 'Sheet Page 1' });
+    expect(card).toHaveTextContent('Image-only');
+    expect(card).toHaveTextContent('Take off by hand');
+
+    await user.click(within(card).getByRole('button', { name: 'More actions for Page 1' }));
+    expect(screen.queryByRole('menuitem', { name: 'Re-analyze sheet' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: /Edit sheet details/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit sheet Page 1' });
+    await user.type(within(dialog).getByLabelText('Sheet number'), 'P1.0A');
+    await user.click(within(dialog).getByRole('button', { name: 'Save sheet' }));
+
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/sheets/r1',
+          body: { sheet_number: 'P1.0A' },
+        }),
+      ),
+    );
+    expect(await screen.findByText('Sheet updated')).toBeInTheDocument();
+  });
+
+  it('deletes a drawing file after confirmation', async () => {
+    let documents = [
+      makeDocument({ id: 'd1', project_id: PROJECT_ID, filename: 'Set.pdf', page_count: 7 }),
+    ];
+    const { api } = mockProjectServer(
+      { sheets: setOfSheets() },
+      {
+        'GET /api/projects/:pid/documents': () => documents,
+        'DELETE /api/documents/:did': () => {
+          documents = [];
+          return { status: 204 };
+        },
+      },
+    );
+    const { user } = renderRoute(SHEETS_URL);
+    await user.click(await screen.findByRole('button', { name: 'Delete Set.pdf' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Set.pdf?' });
+    expect(dialog).toHaveTextContent('Its 7 sheets and every pipe, fitting and fixture');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete file' }));
+    await waitFor(() =>
+      expect(api.calls.some((c) => c.method === 'DELETE' && c.path === '/api/documents/d1')).toBe(
+        true,
+      ),
+    );
+    expect(await screen.findByText('File deleted')).toBeInTheDocument();
+  });
+
+  it('points to the takeoff once every sheet is reviewed', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets().map((s) => ({ ...s, reviewed: true })),
+    });
+    renderRoute(SHEETS_URL);
+    expect(await screen.findByText('Every takeoff sheet is reviewed')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View takeoff' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/takeoff`,
+    );
+  });
+});
