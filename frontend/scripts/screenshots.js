@@ -14,6 +14,8 @@
 // admin, an estimator, a viewer; random passwords that are never printed), walks the
 // estimator flows signed in as the estimator, approves the takeoff, then takes the admin and
 // view-only screens. Run it against a throwaway data directory: it changes the install.
+// The committed guide images were then reduced to a 256-color palette to keep the repository
+// small, e.g. with Pillow: Image.open(p).convert('RGB').quantize(256, dither=0).save(p, optimize=True).
 //
 // CHROME (path to Chrome) and CDP_PORT (default 9334) can be set in the environment.
 // Needs Node 22+ (global fetch and WebSocket).
