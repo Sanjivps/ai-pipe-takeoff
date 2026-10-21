@@ -32,6 +32,7 @@ from sheet_meta_helpers import (
     has_text_layer,
     plan_linework,
     riser_linework,
+    write_vector_pdf,
 )
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
@@ -783,3 +784,39 @@ def test_generated_view_scales_match_truth(pdf, index, truth):
         else:
             assert match.kind in ("detail", "other")
         assert _coverage(match.bbox, tuple(tv["bbox"])) >= 0.85, (match.bbox, tv["bbox"])
+
+
+# =============================================================================
+# Through the real extractor (PyMuPDF -> pdf_extract -> scale_views)
+# =============================================================================
+
+def test_real_pdf_through_extractor_including_rotated_page(tmp_path):
+    pdf_extract = pytest.importorskip("app.pipeline.pdf_extract")
+    pymupdf = pytest.importorskip("pymupdf")
+    from app.pipeline.sheet_meta import analyze_sheet_meta
+
+    path = tmp_path / "sheet.pdf"
+    write_vector_pdf(path, rotations=(0, 90))
+    doc = pymupdf.open(str(path))
+    try:
+        results = []
+        for i, pg in enumerate(doc):
+            page = pdf_extract.extract_page(pg, i)
+            meta = analyze_sheet_meta(page)
+            views = detect_views(page)
+            results.append((meta, views))
+            assert (meta.sheet_number, meta.title, meta.sheet_type) == ("P1.0A", "PLUMBING PLAN", "plan")
+            by_no = {v.number: v for v in views}
+            assert set(by_no) == {"1", "2"}
+            plan, riser = by_no["1"], by_no["2"]
+            assert plan.kind == "plan" and riser.kind == "riser" and riser.scale.nts
+            assert plan.scale.pts_per_ft == pytest.approx(9.0, rel=0.01)
+            assert "half-size set" in (plan.scale.warning or "")
+            assert _contains(plan.bbox, (60, 60, 700, 500), tol=2.0)
+            assert _contains(riser.bbox, (820, 100, 980, 450), tol=2.0)
+        # display space makes the rotated page identical
+        (_, v0), (_, v1) = results
+        assert len(v0) == len(v1)
+        assert all(_iou(a.bbox, b.bbox) > 0.98 for a, b in zip(v0, v1))
+    finally:
+        doc.close()

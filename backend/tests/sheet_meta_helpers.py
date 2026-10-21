@@ -301,3 +301,74 @@ def has_text_layer(page_truth: dict) -> bool:
     """False for flattened (raster) pages and SHX-text variants: nothing to read."""
     v = page_truth.get("_variant", {})
     return not page_truth.get("raster") and not v.get("raster_dpi") and not v.get("shx_text")
+
+
+# ----------------------------------------------------------------------------- real PDFs
+
+def write_vector_pdf(path: Path, rotations: tuple[int, ...] = (0, 90)) -> None:
+    """A small 11x17 vector sheet per rotation, drawn in DISPLAY space through
+    ``page.derotation_matrix`` (so every page looks identical when displayed):
+    right title strip "P1.0A / PLUMBING PLAN", a plan titled 1/4" = 1'-0" whose
+    dimension strings measure 1/8" = 1'-0" (half-size print), and an NTS riser."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for rot in rotations:
+        W, H = HALF_11X17
+        page = doc.new_page(width=H, height=W) if rot in (90, 270) else doc.new_page(width=W, height=H)
+        if rot:
+            page.set_rotation(rot)
+        M = page.derotation_matrix
+
+        def P(x: float, y: float) -> "pymupdf.Point":
+            return pymupdf.Point(x, y) * M
+
+        sh = page.new_shape()
+
+        def line(x1: float, y1: float, x2: float, y2: float, w: float = 0.5) -> None:
+            sh.draw_line(P(x1, y1), P(x2, y2))
+            sh.finish(width=w, color=(0, 0, 0))
+
+        def text(x: float, y: float, s: str, size: float = 8.0) -> None:
+            page.insert_text(P(x, y + size * 0.8), s, fontsize=size, rotate=page.rotation)
+
+        for a, b, c, d in [(18, 18, 1206, 18), (1206, 18, 1206, 774), (1206, 774, 18, 774), (18, 774, 18, 18)]:
+            line(a, b, c, d, 1.4)
+        line(1060, 18, 1060, 774, 1.4)
+        line(1060, 600, 1206, 600)
+        text(1066, 606, "SHEET TITLE:", 5)
+        text(1080, 630, "PLUMBING PLAN", 9)
+        line(1060, 700, 1206, 700)
+        text(1066, 706, "SHEET NO.", 5)
+        text(1100, 730, "P1.0A", 20)
+        for a, b, c, d in [(60, 60, 700, 60), (700, 60, 700, 500), (700, 500, 60, 500), (60, 500, 60, 60),
+                           (300, 60, 300, 500), (60, 250, 300, 250)]:
+            line(a, b, c, d, 0.7)
+        sh.draw_circle(P(72, 536), 11)
+        sh.finish(width=0.5, color=(0, 0, 0))
+        text(68, 530, "1", 10)
+        text(90, 530, "PLUMBING PLAN", 10)
+        line(90, 543, 170, 543, 1)
+        text(90, 546, 'SCALE: 1/4" = 1\'-0"', 6)
+        x = 60.0
+        for ft in (24, 10, 16, 20):
+            L = ft * 9.0
+            line(x - 3, 40, x + L + 3, 40, 0.25)
+            for xe in (x, x + L):
+                line(xe, 28, xe, 42, 0.25)
+                line(xe - 2.5, 42.5, xe + 2.5, 37.5, 0.7)
+            label = f"{ft}'-0\""
+            text(x + L / 2 - len(label) * 1.8, 31, label, 6)
+            x += L + 12
+        line(900, 100, 900, 450, 1.4)
+        for k in range(4):
+            line(900, 150 + k * 80, 980, 110 + k * 80, 1.4)
+            line(900, 150 + k * 80, 820, 110 + k * 80, 1.4)
+        sh.draw_circle(P(832, 486), 11)
+        sh.finish(width=0.5, color=(0, 0, 0))
+        text(828, 480, "2", 10)
+        text(850, 480, "WATER RISER DIAGRAM", 10)
+        text(850, 496, "SCALE: NONE", 6)
+        sh.commit()
+    doc.save(str(path))
+    doc.close()
