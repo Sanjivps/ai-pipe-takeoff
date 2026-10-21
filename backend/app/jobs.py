@@ -9,7 +9,7 @@ Crash safety:
 * an exception in the worker marks the job ``error`` and puts the affected document /
   sheets into an ``error`` state with a readable message;
 * on startup ``recover_interrupted_jobs()`` marks jobs left ``queued``/``running`` by a
-  previous process as failed ("Interrupted by server restart").
+  previous process as failed (:data:`INTERRUPTED_MESSAGE`).
 
 Every worker thread uses its own SQLAlchemy session (``db.session_scope``).
 """
@@ -36,7 +36,7 @@ ProgressFn = Callable[[float, Optional[str]], None]
 JobFn = Callable[[ProgressFn], None]
 JobKind = Literal["analyze_document", "reanalyze_sheet"]
 
-INTERRUPTED_MESSAGE = "Interrupted by server restart"
+INTERRUPTED_MESSAGE = "The server restarted before the analysis finished."
 ACTIVE_STATUSES = ("queued", "running")
 _PROGRESS_MIN_INTERVAL_S = 0.25
 
@@ -136,18 +136,29 @@ def _propagate_failure(s: Session, job: Job, error: str) -> None:
             select(Sheet).where(Sheet.document_id == job.document_id, Sheet.status.in_(("pending", "analyzing")))
         ):
             sheet.status = "error"
-            sheet.warnings = [*(sheet.warnings or []), f"Analysis did not complete: {error}"]
+            sheet.warnings = [*(sheet.warnings or []), f"This sheet was not analyzed. {error}"]
     elif job.kind == "reanalyze_sheet" and job.sheet_id:
         sheet = s.get(Sheet, job.sheet_id)
         if sheet is not None and sheet.status in ("pending", "analyzing"):
             sheet.status = "error"
-            sheet.warnings = [*(sheet.warnings or []), f"Re-analysis did not complete: {error}"]
+            sheet.warnings = [*(sheet.warnings or []), f"The re-analysis did not finish. {error} Re-analyze the sheet to try again."]
+
+
+#: Shown when a worker fails in a way that has no message meant for the estimator.
+UNEXPECTED_MESSAGE = "The analysis stopped because of an unexpected error."
 
 
 def _describe(exc: BaseException) -> str:
+    """A sentence the estimator can read (the technical details go to the server log)."""
+    if isinstance(exc, MemoryError):
+        return "The server ran out of memory while analyzing this file."
     text = str(exc).strip()
-    name = type(exc).__name__
-    return f"{name}: {text}"[:1000] if text else name
+    # Our own failures (e.g. "No pages could be read from the PDF") are written for people;
+    # anything else (KeyError: 'x', ...) is not.
+    if text and type(exc) in (RuntimeError, ValueError) and len(text) <= 300 and "\n" not in text:
+        text = text[0].upper() + text[1:]
+        return text if text.endswith((".", "!", "?")) else f"{text}."
+    return UNEXPECTED_MESSAGE
 
 
 class JobRunner:

@@ -350,7 +350,7 @@ def test_upload_analyzes_document(client, analyzed, pipeline):
     assert [v["kind"] for v in plan["views"]] == ["plan", "riser"]
     assert plan["views"][1]["scale"]["nts"] is True
     assert plan["counts"]["pipes"] == 4 and plan["counts"]["fittings"] == 2 and plan["counts"]["fixtures"] == 1
-    assert "2 malformed detection(s) were discarded" in plan["warnings"]
+    assert "2 detected items could not be read and were left out." in plan["warnings"]
 
     assert raster["status"] == "skipped" and raster["is_raster"] is True
     assert RASTER_WARNING in raster["warnings"]
@@ -500,9 +500,9 @@ def test_extraction_failure_fails_job_and_document(data_dir, monkeypatch):
     with TestClient(create_app()) as c:
         pid = _project(c)
         job = wait_job(c, upload(c, pid, make_pdf(1)).json()["job"]["id"])
-        assert job["status"] == "error" and "fake extract failure" in job["error"]
+        assert job["status"] == "error" and job["error"] == "Fake extract failure on page -1."
         doc = c.get(f"/api/projects/{pid}/documents").json()[0]
-        assert doc["status"] == "error" and "fake extract failure" in doc["error"]
+        assert doc["status"] == "error" and doc["error"] == "Fake extract failure on page -1."
     jobs.shutdown(wait=True)
 
 
@@ -1272,9 +1272,9 @@ def test_interrupted_jobs_are_recovered_on_startup(data_dir, pipeline):
     with TestClient(create_app()) as c:
         for jid in ids[:2]:
             j = c.get(f"/api/jobs/{jid}").json()
-            assert j["status"] == "error" and j["error"] == "Interrupted by server restart" and j["finished_at"]
+            assert j["status"] == "error" and j["error"] == "The server restarted before the analysis finished." and j["finished_at"]
         doc = c.get(f"/api/projects/{pid}/documents").json()[0]
-        assert doc["status"] == "error" and doc["error"] == "Interrupted by server restart"
+        assert doc["status"] == "error" and doc["error"] == "The server restarted before the analysis finished."
         s = c.get(f"/api/projects/{pid}/sheets").json()[0]
         assert s["status"] == "error"
         assert c.get(f"/api/projects/{pid}/jobs?active=true").json() == []
@@ -1297,7 +1297,14 @@ def test_job_runner_records_failures(data_dir, pipeline):
         jobs.submit(jid, boom).result(timeout=10)
         with db.session_scope() as s:
             j = s.get(Job, jid)
-            assert j.status == "error" and j.error == "ValueError: kaput" and j.progress == pytest.approx(0.4)
+            assert j.status == "error" and j.error == "Kaput." and j.progress == pytest.approx(0.4)
+
+
+def test_job_errors_are_plain_sentences():
+    assert jobs._describe(RuntimeError("No pages could be read from the PDF")) == "No pages could be read from the PDF."
+    assert jobs._describe(KeyError("x")) == jobs.UNEXPECTED_MESSAGE
+    assert jobs._describe(RuntimeError("line 1\nline 2")) == jobs.UNEXPECTED_MESSAGE
+    assert jobs._describe(MemoryError()) == "The server ran out of memory while analyzing this file."
 
 
 # ------------------------------------------------------------------------- storage

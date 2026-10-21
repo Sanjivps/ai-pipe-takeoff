@@ -399,6 +399,7 @@ def apply_analysis(session: Session, sheet: Sheet, analysis: SheetAnalysis, *, k
     if ScaleResolver.for_sheet(sheet).has_scale():
         warnings = [w for w in warnings if w != _no_scale_warning()]
     if result.dropped:
-        warnings.append(f"{result.dropped} malformed detection(s) were discarded")
+        n = result.dropped
+        warnings.append(f"{n} detected {'item' if n == 1 else 'items'} could not be read and {'was' if n == 1 else 'were'} left out.")
     sheet.warnings = dedupe(str(w) for w in warnings)
     return result
