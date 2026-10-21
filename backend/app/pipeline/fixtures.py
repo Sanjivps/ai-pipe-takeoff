@@ -207,6 +207,18 @@ def _nms(items: list[tuple[BBox, float]], iou_thr: float = 0.3) -> list[tuple[BB
 # ----------------------------------------------------------------------------- page index
 
 
+_WIPEOUT_RE = re.compile(r"^fill\|#([0-9a-fA-F]{6})\|")
+
+
+def _is_wipeout_style(style: str) -> bool:
+    """Fill-only paths painted (near) white are masks behind text, not drawing content."""
+    m = _WIPEOUT_RE.match(style or "")
+    if not m:
+        return False
+    v = int(m.group(1), 16)
+    return min((v >> 16) & 255, (v >> 8) & 255, v & 255) >= 240
+
+
 class _PageIndex:
     """Vectorized geometry/text indexes over one page (built once, cached).
 
@@ -219,6 +231,8 @@ class _PageIndex:
         segs = page.segments or []
         raw = np.array([(s.x1, s.y1, s.x2, s.y2) for s in segs], dtype=float).reshape(-1, 4)
         ok = np.isfinite(raw).all(axis=1) if len(raw) else np.zeros(0, bool)
+        if len(raw):  # invisible linework: outlines of white "wipeout" masks behind text
+            ok &= np.array([not _is_wipeout_style(s.style) for s in segs], dtype=bool)
         self.seg_rows = np.nonzero(ok)[0]
         self.xy = raw[ok]
         self.path_ids = np.array([segs[i].path_id for i in self.seg_rows], dtype=np.int64)
@@ -555,13 +569,26 @@ def _find_enclosure(idx: _PageIndex, span: TextSpan, frame: _TextFrame | None = 
         along, across = _local_extent(f, b)
         return 0.8 * L <= along <= max_along and 1.0 * h <= across <= max_across
 
-    # Group the face with faces sharing an edge with it (e.g. hexagon split by a divider).
+    # Group the face with faces sharing an edge with it (e.g. hexagon split by a divider),
+    # but never with a neighbouring face holding its own lettered text (stacked tags).
+    def holds_other_tag(g: shapely.Geometry) -> bool:
+        b = _norm_bbox(g.bounds)
+        for i in idx.texts_in(b):
+            t = idx.texts[i]
+            if t.id != span.id and re.search(r"[A-Za-z]", t.text or "") and shapely.contains_xy(g, *idx.text_ctr[i]):
+                return True
+        return False
+
     group = [face]
     frontier = [face]
     rest = [g for g in faces if g is not face]
     while frontier and rest:
         cur = frontier.pop()
-        touching = [g for g in rest if shapely.intersection(cur.boundary, g.boundary).length > 0.5 * tol]
+        touching = [
+            g
+            for g in rest
+            if shapely.intersection(cur.boundary, g.boundary).length > 0.5 * tol and not holds_other_tag(g)
+        ]
         for g in touching:
             rest.remove(g)
             group.append(g)
@@ -650,7 +677,7 @@ def _in_list_context(idx: _PageIndex, i: int, h: float, encl: Optional[_Enclosur
 def _is_isolated(idx: _PageIndex, i: int, h: float) -> bool:
     """No other text on the same line within ~1.5 glyph heights (i.e. not a word in a note)."""
     x0, y0, x1, y1 = idx.text_boxes[i]
-    for j in idx.texts_near((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + 3 * h):
+    for j in idx.texts_touching((x0 - 1.5 * h, y0, x1 + 1.5 * h, y1)):
         if j == i:
             continue
         a0, b0, a1, b1 = idx.text_boxes[j]
@@ -879,6 +906,12 @@ def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox
             starts.append((int(pos), idx.xy[pos, 2:].copy()))
         elif d2[k] <= tol and not in1[k] and d1[k] >= 0.6 * h:
             starts.append((int(pos), idx.xy[pos, :2].copy()))
+    # The same leader may be emitted twice (forward + reversed path items).
+    unique: list[tuple[int, np.ndarray]] = []
+    for st in starts:
+        if all(np.hypot(*(st[1] - u[1])) > 0.5 for u in unique):
+            unique.append(st)
+    starts = unique
     if len(starts) != 1:  # none, or ambiguous (pipes passing by, several leaders)
         return None
 
@@ -977,10 +1010,9 @@ def _resample(xy: np.ndarray, step: float) -> tuple[np.ndarray, np.ndarray]:
         return np.zeros((0, 2)), np.zeros(0, dtype=np.int64)
     d = xy[:, 2:] - xy[:, :2]
     seg_len = np.hypot(d[:, 0], d[:, 1])
-    n = np.maximum(1, np.ceil(seg_len / max(step, 1e-6))).astype(np.int64)
+    step = max(step, 1e-6, float(seg_len.sum()) / 8000.0)  # keep huge selections bounded
+    n = np.maximum(1, np.ceil(seg_len / step)).astype(np.int64)
     total = int((n + 1).sum())
-    if total > 8000:  # keep signatures bounded for huge selections
-        return _resample(xy, step * total / 8000.0)
     owner = np.repeat(np.arange(len(xy)), n + 1)
     starts = np.repeat(np.cumsum(n + 1) - (n + 1), n + 1)
     t = (np.arange(total) - starts) / np.repeat(n, n + 1)

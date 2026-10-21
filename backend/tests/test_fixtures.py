@@ -160,6 +160,8 @@ def test_unenclosed_schedule_tags(tmp_path):
     page.insert_text((100, 200), "SEE", fontsize=6, fontname="helv")  # schedule tag inside a sentence
     page.insert_text((114, 200), "WC-1", fontsize=6, fontname="helv")
     page.insert_text((132, 200), "FOR MOUNTING", fontsize=6, fontname="helv")
+    page.insert_text((300, 300), "WC-1", fontsize=6, fontname="helv")  # followed by a long note span
+    page.insert_text((318, 300), "SHALL BE WALL HUNG WITH CARRIER", fontsize=6, fontname="helv")
     text_centered(page, 300, 100, "(FD)")  # parenthesised tag text
     text_centered(page, 400, 100, "WC")  # bare short tag: needs an enclosure
     pd = page_data_from_pdf(page)
@@ -168,6 +170,32 @@ def test_unenclosed_schedule_tags(tmp_path):
     assert sorted((t.tag, round(_center(t.bbox)[1])) for t in tags) == [("FD", 100), ("WC-1", 100)]
     assert all(t.enclosure_bbox is None for t in tags)
     assert [t.tag for t in find_fixture_tags(pd)] == ["FD"]  # without the schedule only '(FD)' remains
+
+
+def test_stacked_tags_sharing_an_edge_keep_their_own_enclosures():
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    page.draw_rect(pymupdf.Rect(40, 40, 64, 51), width=0.5)
+    page.draw_rect(pymupdf.Rect(40, 51, 64, 62), width=0.5)
+    text_centered(page, 52, 45.5, "WH")
+    text_centered(page, 52, 56.5, "ET")
+    tags = {t.tag: t for t in find_fixture_tags(page_data_from_pdf(page))}
+    assert set(tags) == {"WH", "ET"}
+    assert tags["WH"].enclosure_bbox[3] < 52 and tags["ET"].enclosure_bbox[1] > 50
+
+
+def test_text_wipeouts_are_not_enclosures():
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    for x, t in ((40, "V"), (80, "FD"), (120, "S")):
+        page.draw_rect(pymupdf.Rect(x - 6, 44, x + 6, 56), color=None, fill=(1, 1, 1))  # wipeout
+        text_centered(page, x, 50, t)
+    tag_oval(page, 160, 50, "WC")
+    page.draw_rect(pymupdf.Rect(154, 46, 166, 54), color=None, fill=(1, 1, 1))
+    text_centered(page, 160, 50, "WC")
+    pd = page_data_from_pdf(page)
+    assert any(s.style.startswith("fill|#ffffff") for s in pd.segments)
+    assert [t.tag for t in find_fixture_tags(pd)] == ["WC"]
 
 
 def test_duplicate_spans_are_merged():
