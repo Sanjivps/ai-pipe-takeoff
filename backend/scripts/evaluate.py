@@ -137,8 +137,35 @@ def evaluate(names: list[str], verbose: bool) -> tuple[list[dict[str, str]], lis
                     f"takeoff new pipe {tk['takeoff_new_lf']:.1f} LF vs truth {tk['truth_new_lf']:.1f} LF; "
                     f"job: “{run.job['message']}”"
                 )
+                if (extra := _extended_note(name, run)) is not None:
+                    notes.append(extra)
         jobs.shutdown(wait=True)
     return rows, notes
+
+
+def _extended_note(name: str, run) -> "str | None":
+    """Risers, valves and couplings for a set whose truth has them (scripts/eval_risers.py)."""
+    import json
+
+    from e2e_helpers import GENERATED
+
+    truth = json.loads((GENERATED / f"{name}.truth.json").read_text(encoding="utf-8"))
+    if "extended" not in truth:
+        return None
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from eval_risers import score as score_extended
+
+    r = score_extended(truth, run)
+    c, m, v, k = r["components"], r["risers"], r["vertical"], r["couplings"]
+    return (f"**{name}** risers, valves, couplings — valves / in-line components "
+            f"{c.get('found', 0)}/{c.get('truth', 0)} found ({c.get('type_ok', 0)} right type, "
+            f"{c.get('system_ok', 0)} right system, {c.get('size_ok', 0)} right size, "
+            f"{c.get('false_positive', 0)} false); riser marks {m.get('found', 0)}/{m.get('truth', 0)}; "
+            f"vertical pipe {v['takeoff_total']:.1f} LF vs truth {v['truth_total']:.1f} LF "
+            f"({'exact by system and size' if v['exact'] else 'differs'}); couplings {k['takeoff_total']} vs truth "
+            f"{k['truth_total']} ({k['rows_matching']}/{k['rows']} material / system / size rows equal)")
 
 
 METHODOLOGY = """## Methodology
