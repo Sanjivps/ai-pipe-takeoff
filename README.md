@@ -140,7 +140,7 @@ team can spend.
 ## How it works (pipeline)
 
 ```
-PDF ─► extract linework, text, layers per page (PyMuPDF) + render sheet images
+PDF ─► extract linework, text, layers per page (PDFium) + render sheet images
     ─► title blocks → sheet number / title / discipline / type
     ─► project legend: abbreviations, line types, symbols, fixture schedules
     ─► per plan sheet: views and scales (checked against dimension strings)
@@ -189,6 +189,10 @@ frontend/               React + TypeScript web app (Vite, Tailwind, TanStack Que
 docs/                   ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md
 Dockerfile, docker-compose.yml, Makefile
 ```
+
+All dependencies are permissively licensed (PDFium via `pypdfium2`, `pikepdf`, `reportlab`,
+no GPL/AGPL), so the software can be delivered with its source code; see
+[docs/ARCHITECTURE.md › Licensing](docs/ARCHITECTURE.md#licensing).
 
 ## API
 

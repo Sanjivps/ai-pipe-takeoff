@@ -14,7 +14,7 @@ reuse everything downstream.
 
 | Layer | Choice |
 |---|---|
-| Backend | Python 3.12, FastAPI, SQLAlchemy 2 (SQLite), PyMuPDF 2.x (`import pymupdf`, never `fitz`), numpy, shapely, networkx, opencv-headless |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2 (SQLite), PDFium via `pypdfium2` (page content, text, rendering) + `pikepdf` (PDF structure, writing), numpy, shapely, networkx, opencv-headless — every dependency permissively licensed, see [Licensing](#licensing) |
 | Vision LLM | Anthropic Claude (`anthropic` SDK), optional — enabled when `ANTHROPIC_API_KEY` is set |
 | Jobs | In-process worker thread pool, job rows in DB, polled by the UI |
 | Frontend | React 18 + TypeScript + Vite, Tailwind CSS, React Router, TanStack Query; SVG overlay viewer |
@@ -24,9 +24,10 @@ reuse everything downstream.
 ## Coordinate convention (critical)
 
 All geometry everywhere (pipeline, DB, API, UI) is in **display-space PDF points**: origin
-top-left of the page as displayed (after `/Rotate`), y down, 1 unit = 1/72 inch. PyMuPDF
-returns drawings/text in *unrotated* space — `pipeline/pdf_extract.py` transforms every
-point by `page.rotation_matrix`. The rendered sheet PNG at `dpi` maps by `px = pt * dpi/72`.
+top-left of the page as displayed (after `/Rotate`), y down, 1 unit = 1/72 inch. The PDF
+engine (`pipeline/pdf_engine.py`) returns drawings/text in *unrotated* space (top-left of
+the visible page box, y down) — `pipeline/pdf_extract.py` transforms every point by the
+page's `rotation_matrix`. The rendered sheet PNG at `dpi` maps by `px = pt * dpi/72`.
 The UI overlay is an `<svg viewBox="0 0 {width} {height}">` with the sheet image stretched
 to the full viewBox, so items are drawn in points directly.
 
@@ -82,14 +83,15 @@ do next; exception types and other technical detail go to the server log only (a
 detector step becomes "Automatic analysis could not finish <step> on this sheet …").
 
 **Abuse limits.** Uploads are refused above `MAX_UPLOAD_MB` (streamed, 413) and above
-`MAX_PAGES` pages (page tree only, read under `MUPDF_LOCK` at upload, 413). Pages are
+`MAX_PAGES` pages (page tree only, read under `PDF_LOCK` at upload, 413). Pages are
 processed one at a time; a page with more than `MAX_DRAWINGS_PER_PAGE` drawing items or
 `MAX_SEGMENTS_PER_PAGE` segments keeps no geometry and goes to the manual tools, a page with
 more than `MAX_TEXTS_PER_PAGE` text spans keeps the first ones (both with a sheet warning),
 and huge pages are rendered at a lower dpi (`MAX_RENDER_PIXELS`). None of these fails the job.
 
-MuPDF is not thread-safe: every PyMuPDF call (extraction, upload inspection, marked-PDF
-export) runs under `pdf_extract.MUPDF_LOCK`.
+PDFium is not thread-safe: every PDF engine call (extraction, upload inspection, sheet
+crops for the LLM, marked-PDF export) runs under `pdf_extract.PDF_LOCK` (the re-entrant
+`pdf_engine.PDF_LOCK`).
 
 ## Module map & ownership
 
@@ -101,7 +103,8 @@ if you need a change in someone else's module, note it in your final report.
 | File | Public API |
 |---|---|
 | `types.py` (contract, fixed) | dataclasses; `to_json`, `page_from_json`, `legend_from_dict` |
-| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None, *, keep_geometry: bool = True) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json.gz` (gzip, column-by-column JSON, `format` 2; paths in PageData are relative to `out_dir`); `keep_geometry=False` returns light stubs (no styles / paths / segments / texts / layers) for callers that process one page at a time. `extract_page(page: pymupdf.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData` (reads the `.json.gz` cache, or a legacy `page_NNN.json`). `render_page(pdf_path, index, out_path, dpi)`. Per-page caps: `MAX_DRAWINGS_PER_PAGE`, `MAX_SEGMENTS_PER_PAGE`, `MAX_TEXTS_PER_PAGE`. |
+| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None, *, keep_geometry: bool = True) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json.gz` (gzip, column-by-column JSON, `format` 2; paths in PageData are relative to `out_dir`); `keep_geometry=False` returns light stubs (no styles / paths / segments / texts / layers) for callers that process one page at a time. `open_pdf(pdf_path: str) -> pdf_engine.PdfFile` (UI-friendly `ValueError`s; pages via `.load_page(i)`); `extract_page(page: pdf_engine.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData` (reads the `.json.gz` cache, or a legacy `page_NNN.json`). `render_page(pdf_path, index, out_path, dpi)`. Per-page caps: `MAX_DRAWINGS_PER_PAGE`, `MAX_SEGMENTS_PER_PAGE`, `MAX_TEXTS_PER_PAGE`. |
+| `pdf_engine.py` | The only module that talks to the PDF libraries: `PdfFile(source)` / `Page` (boxes, rotation matrices, `render(dpi, gray=, clip=)`), `line_art(page)`, `text_lines(page)`, `image_boxes(page)`, `annotations(file, index)`, `PDF_LOCK`. Reproduces the line-art / structured-text rules the pipeline was tuned on (see its docstring and [Licensing](#licensing)). |
 | `sheet_meta.py` | `analyze_sheet_meta(page: PageData) -> SheetMeta` (title-block parsing: sheet number like `P1.0A`, `P-101`, `M2.01`; title; discipline from prefix+title; sheet type) |
 | `scale_views.py` | `parse_scale_text(text: str) -> ScaleInfo \| None` (`1/4" = 1'-0"`, `1/8"=1'-0"`, `3/16" = 1'-0"`, `1" = 10'`, `1:50`, `NTS`, `SCALE: NONE`); `detect_views(page: PageData) -> list[View]`; `primary_scale(views, page) -> ScaleInfo`; `calibrate(p1, p2, distance_ft) -> float`; `half_size_format(w, h)`, `scanned_half_size_warning(w, h)`. View kinds from titles: RISER / ISOMETRIC / DIAGRAM → `riser`; a title with PLAN is a `plan` (`PLUMBING PLAN - SECTION A`, `FLOOR PLAN SECTION`) unless it ends in DETAIL; otherwise SECTION / DETAIL / ELEVATION → `detail` |
 | `labels.py` | `parse_pipe_label(text: str, aliases: dict[str,str] \| None = None) -> PipeLabel \| None`; `find_pipe_labels(page: PageData, legend: Legend \| None = None) -> list[PipeLabel]` (merges adjacent spans, e.g. `2"` + `V`) |
@@ -123,6 +126,7 @@ if you need a change in someone else's module, note it in your final report.
 | `api/*.py` | routers per resource (see `docs/API.md`) |
 | `main.py` | app factory, routers, CORS, password check, trusted hosts, gzip for responses over 1 KB, optional API docs, SPA fallback in prod |
 | `systems.py` (contract) | system / fixture / fitting / size vocabularies |
+| `pdfdraw.py` | vector drawing + standard-font text on PDF pages with pikepdf (`Shape`, `text_width`); used by the marked-up PDF export and the synthetic test drawings |
 | `schemas.py` (contract) | API models |
 
 ### `backend/app/takeoff/`
@@ -136,7 +140,7 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 |---|---|
 | `catalog.py` | `default_materials() -> list[MaterialRule]`; `material_for(system: str, size_in: float \| None, rules: list[MaterialRule]) -> MaterialRule \| None` |
 | `compute.py` | `build_takeoff(project_id: str, sheets: list[SheetOut], pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut], settings: ProjectSettings, include_existing: bool \| None = None, *, filenames: Mapping[str, str] \| None = None) -> Takeoff` — only `included` sheets count; auto-detected pipe, fittings and fixtures in `riser`/`detail` views are ignored (hand-drawn ones count); pipes with `length_ft is None` are excluded with a warning; sheets sharing a number are labelled with their file name (`sheet_labels`); warnings list what the estimator still has to check (flagged items, unreviewed sheets, fittings off their pipe) |
-| `export.py` | `to_csv(t: Takeoff) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → convert with `page.derotation_matrix` before drawing). XLSX tabs: Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet (per-sheet quantities from `TakeoffLine.by_sheet`), Sheets (index) |
+| `export.py` | `to_csv(t: Takeoff) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → converted to unrotated page space before drawing; pages are copied with pikepdf and marked up through `app/pdfdraw.py`). XLSX tabs: Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet (per-sheet quantities from `TakeoffLine.by_sheet`), Sheets (index) |
 
 ### Storage layout
 
@@ -151,6 +155,24 @@ $DATA_DIR/projects/{project_id}/documents/{document_id}/source.pdf
 
 `cache/page_NNN.json.gz` is the extracted page (`PageData`), gzip-compressed and stored
 column by column (`format` 2); legacy row-by-row `page_NNN.json` files are still read.
+
+## Licensing
+
+The product may be sold with its source code, so every runtime dependency is permissively
+licensed (no GPL / AGPL): PDFium (`pypdfium2`, BSD-3-Clause + Apache-2.0) parses and
+renders PDFs, `pikepdf` (MPL-2.0, on qpdf: Apache-2.0) reads PDF structure and writes the
+marked-up PDF, `reportlab` (BSD) supplies the standard Helvetica metrics, `fontTools`
+(MIT) reads embedded font tables. MPL-2.0 is file-level copyleft: using pikepdf
+unmodified places no obligation on this code.
+
+PyMuPDF (AGPL-3.0) was used until October 2026 and replaced by PDFium + pikepdf without
+changing what the pipeline sees: `pdf_engine.py` reproduces its line-art and text rules,
+the synthetic drawings regenerate to files that extract to identical `PageData`, and
+`scripts/evaluate.py` scores are unchanged. Known small differences on real files: an
+explicit closing line followed by `h` is reported like `re` (segment order of such
+4-gons), text printed exactly on top of itself is reported once, word spacing (`Tw`) is
+not visible to the space-run recovery, and spacings exactly at a line/space threshold can
+fall either way.
 
 ## Style keys
 
