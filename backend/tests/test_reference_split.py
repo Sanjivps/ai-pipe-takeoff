@@ -63,6 +63,19 @@ def test_pipe_across_the_callout_boundary_is_split_on_it():
     assert elbow.view_id == 0  # the fitting inside the callout is reference only
 
 
+def test_pipe_end_overshooting_the_callout_outline_stays_outside():
+    pb = PageBuilder()
+    pb.add_line((394.6, 300), (900, 300), CW)  # dead end 5.4 pt (0.3 ft) past the outline
+    pb.add_line((300, 200), (300, 380), CW)  # inside piping (not connected)
+    pb.add_line((410, 380), (380, 380), CW)  # crosses into the callout by 20 pt, ends there
+    labels = [label(pb, '2"CW', (700, 294.4)), label(pb, '1"CW', (305.6, 250), angle=90)]
+    res = detect_pipes(pb.page(), labels, _views())
+    main = next(p for p in res.pipes if abs(p.points[0][1] - 300) < 0.1)
+    assert main.view_id == 1 and _length(main.points) == pytest.approx(505.4, abs=0.01)
+    short = sorted((p for p in res.pipes if abs(p.points[0][1] - 380) < 0.1), key=lambda p: p.view_id)
+    assert [round(_length(p.points), 2) for p in short] == [20.0, 10.0]  # > 1 ft inside: split
+
+
 def test_run_grazing_a_callout_corner_is_not_cut_into_slivers():
     pb = PageBuilder()
     pb.add_line((399.6, 50), (399.6, 700), CW)  # runs just inside the right edge... then past the box

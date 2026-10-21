@@ -1568,7 +1568,9 @@ class _Detector:
                 if _poly_len(pts) < self.tol.min_len and self._isolated(ln, r):
                     continue
                 mid = self._point_at(ln, 0.5 * (r.s0 + r.s1))
-                pieces = self._split_at_reference(pts)
+                pieces = self._split_at_reference(
+                    pts, start_free=not ln.closed and r.s0 <= 1e-6 and self._deg[ln.nodes[0]] == 1,
+                    end_free=not ln.closed and r.s1 >= ln.length - 1e-6 and self._deg[ln.nodes[-1]] == 1)
                 if len(pieces) == 1:
                     pieces = [(pts, self._view_of(mid))]
                 sys_c ={"label": 1.0, "line": 0.9, "style": 0.8, "main": 0.6, "branch": 0.55}.get(r.sys_src, 0.0)
@@ -1598,12 +1600,13 @@ class _Detector:
                     ))
         return out
 
-    def _split_at_reference(self, pts: list[tuple[float, float]]
-                            ) -> list[tuple[list[tuple[float, float]], Optional[View]]]:
+    def _split_at_reference(self, pts: list[tuple[float, float]], start_free: bool = False,
+                            end_free: bool = False) -> list[tuple[list[tuple[float, float]], Optional[View]]]:
         """A run drawn across the boundary of a reference-only view (an enlarged-plan
         callout) is cut exactly on the boundary: the part outside counts on this plan, the
         part inside is reference only. ``[(points, view)]`` in drawing order; one piece
-        when the run stays on one side (its view is then decided by the caller)."""
+        when the run stays on one side (its view is then decided by the caller).
+        ``start_free`` / ``end_free``: the run's first / last point is a dead end."""
         boxes = [tuple(v.bbox) for v in self.views if getattr(v, "reference", None)]
         if not boxes or len(pts) < 2:
             return [(pts, None)]
@@ -1632,6 +1635,23 @@ class _Detector:
                 merged[-1] = (merged[-1][0] + piece[1:], view)
             else:
                 merged.append((list(piece), view))
+        # A free pipe end poking just past the boundary (the drafter overshot the callout
+        # outline; the pipe goes on only on the enlarged plan) belongs to the pipe outside.
+        for first in (True, False):
+            if len(merged) < 2:
+                break
+            k, nb = (0, 1) if first else (len(merged) - 1, len(merged) - 2)
+            piece, view = merged[k]
+            free = start_free if first else end_free
+            if not free or view is None or not getattr(view, "reference", None):
+                continue
+            end = piece[0] if first else piece[-1]
+            if _poly_len(piece) >= self._feet(end, 1.0, 3.0):
+                continue
+            other = merged[nb][0]
+            joined = piece + other[1:] if first else other + piece[1:]
+            merged[nb] = (joined, merged[nb][1])
+            merged.pop(k)
         return [(_simplify(p), v) for p, v in merged]
 
     def _isolated(self, ln: _Line, r: _Run) -> bool:
