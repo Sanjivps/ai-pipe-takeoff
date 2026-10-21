@@ -498,6 +498,37 @@ def test_north_arrow_and_note_boxes_do_not_inflate_views():
     assert _iou(views["2"].bbox, riser_box) > 0.85
 
 
+def _schedule_table(pb: PageBuilder, x0: float, y0: float, title: str, rows: int = 8, cols: int = 6) -> None:
+    pb.text(title, x0, y0 - 16, size=9)
+    pb.line(x0, y0 - 3, x0 + 150, y0 - 3)
+    for r in range(rows + 1):
+        pb.line(x0, y0 + r * 14, x0 + cols * 60, y0 + r * 14, width=0.35)
+    for c in range(cols + 1):
+        pb.line(x0 + c * 60, y0, x0 + c * 60, y0 + rows * 14, width=0.35)
+    for r in range(rows):
+        for c in range(cols):
+            pb.text(["WH-1", "A.O. SMITH", "50 GAL", '3/4"', "120V", "GAS"][c], x0 + c * 60 + 4, y0 + r * 14 + 4, size=6)
+
+
+def test_schedule_tables_next_to_details_stay_out_of_views():
+    pb = PageBuilder()
+    pb.right_title_block("P2.0", ["PLUMBING SCHEDULES", "AND DETAILS"])
+    truth = {}
+    for k, t in enumerate(["ELECTRIC WATER HEATER", "SMALL EXPANSION TANK"]):
+        x = 100 + 420 * k
+        n0 = len(pb.segments)
+        riser_linework(pb, x, 120, x + 300, 500)
+        truth[str(k + 1)] = _drawn_extent(pb, n0)
+        pb.view_title(x, 540, str(k + 1), t, "NO SCALE")
+    _schedule_table(pb, 840, 160, "WATER HEATER SCHEDULE")  # 35 pt from detail 2
+    _schedule_table(pb, 840, 380, "EXPANSION TANK SCHEDULE", rows=4)
+    views = {v.number: v for v in detect_views(pb.build())}
+    assert set(views) == {"1", "2"}
+    for no, v in views.items():
+        assert _iou(v.bbox, truth[no]) > 0.85, (no, v.bbox)
+        assert v.scale.nts and v.kind == "other"
+
+
 def test_overlapping_boxes_are_cut_back():
     """A plan whose stray linework reaches under a neighbouring view gets trimmed."""
     pb = PageBuilder()

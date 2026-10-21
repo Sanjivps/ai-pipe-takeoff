@@ -667,6 +667,10 @@ _NOT_VIEW_TITLE_RE = re.compile(
     r"\bNOTES?\b|\bLEGENDS?\b|\bSCHEDULES?\b|\bKEY\s*PLAN\b|\bKEYPLAN\b|\bSEE\b|\bREFER\b|^(?:FOR|PER|TO|AND)\b"
     r"|\bNORTH\b|\bMATCH\s*LINE\b|\bABBREVIATIONS?\b|\bSYMBOLS?\b|:\s*$"
 )
+# Headings of tables / text blocks that share the drawing area with views.
+_HEADING_RE = re.compile(
+    r"\b(?:SCHEDULES?|LEGENDS?|NOTES?|ABBREVIATIONS?|SYMBOLS?|INDEX|SPECIFICATIONS?)\b"
+)
 _BUBBLE_RE = re.compile(r"^(?:[A-Z]?\d{1,3}[A-Z]?|[A-Z])$")
 _LEADING_NUMBER_RE = re.compile(r"^(\d{1,2}[A-Z]?)\s+(.*[A-Z]{2}.*)$")
 
@@ -1065,6 +1069,19 @@ class _ViewDetector:
         gy = np.clip((pts[:, 1] / cell).astype(np.int64), 0, gh - 1)
         occ = np.zeros((gh, gw), dtype=bool)
         occ[gy, gx] = True
+
+        # Tables, notes boxes and other text blocks are recognised on the raw
+        # (undilated) components - before dilation can fuse them with a view drawn
+        # next to them - and taken out.
+        raw, nraw = ndimage.label(occ, structure=np.ones((3, 3), dtype=int))
+        drop = self._non_view_components(raw, nraw, raw[gy, gx], pt_seg, pts, cell)
+        keep_pts = ~drop[raw[gy, gx]]
+        if not keep_pts.any():
+            return fallback
+        pts, gx, gy = pts[keep_pts], gx[keep_pts], gy[keep_pts]
+        occ[:] = False
+        occ[gy, gx] = True
+
         r = max(1, int(round(dil / cell)))
         grown = ndimage.binary_dilation(occ, structure=np.ones((1, 2 * r + 1), dtype=bool))
         grown = ndimage.binary_dilation(grown, structure=np.ones((2 * r + 1, 1), dtype=bool))
@@ -1073,20 +1090,12 @@ class _ViewDetector:
             return fallback
         plab = lab[gy, gx]
 
-        bx0 = np.full(nlab + 1, np.inf)
-        by0 = np.full(nlab + 1, np.inf)
-        bx1 = np.full(nlab + 1, -np.inf)
-        by1 = np.full(nlab + 1, -np.inf)
-        np.minimum.at(bx0, plab, pts[:, 0])
-        np.minimum.at(by0, plab, pts[:, 1])
-        np.maximum.at(bx1, plab, pts[:, 0])
-        np.maximum.at(by1, plab, pts[:, 1])
-        blob_box = np.column_stack([bx0, by0, bx1, by1])
+        blob_box = _label_boxes(plab, pts, nlab)
+        bx0, by0, bx1, by1 = blob_box.T
         counts = np.bincount(plab, minlength=nlab + 1)
         significant = (counts >= 20) | (((bx1 - bx0) * (by1 - by0)) >= (3 * dil) ** 2)
         significant[0] = False
         sig_lab = np.where(significant[lab], lab, 0)
-        text_box = self._text_boxes(lab, nlab, plab, pt_seg, blob_box, cell)
 
         # Pass 1: each title claims the blobs it sees directly above it.
         max_gap = 0.4 * dah
@@ -1122,8 +1131,6 @@ class _ViewDetector:
             A = blob_box[asg]
             changed = False
             for b in un:
-                if text_box[b]:
-                    continue  # notes / contractor boxes never join a view by proximity
                 gaps = _box_gaps(blob_box[b], A)
                 k = int(np.argmin(gaps))
                 if gaps[k] <= attach:
@@ -1144,38 +1151,83 @@ class _ViewDetector:
         boxes = _resolve_overlaps(boxes, pts, point_owner)
         return [_clip(_expand(b, cell), da) for b in boxes]
 
-    def _text_boxes(self, lab: np.ndarray, nlab: int, plab: np.ndarray, pt_seg: np.ndarray,
-                    blob_box: np.ndarray, cell: float) -> np.ndarray:
-        """Blobs that are boxes around text (general notes, contractor notes, keyed
-        note lists): text covers >= 30 % of the box, or >= 15 % with only a handful
-        of strokes. Risers and plans carry labels too, but sparsely."""
-        n_segs = np.zeros(nlab + 1, dtype=np.int64)
+    def _non_view_components(self, raw: np.ndarray, nraw: int, praw: np.ndarray, pt_seg: np.ndarray,
+                             pts: np.ndarray, cell: float) -> np.ndarray:
+        """Raw linework components that are text blocks rather than drawings.
+
+        * a table / box right under (or around) a SCHEDULE / LEGEND / NOTES heading
+          with text covering >= 10 % of it;
+        * any box whose area is >= 30 % text, or >= 15 % text with only a handful
+          of strokes (general notes, contractor notes, keyed-note lists).
+
+        Plans and risers carry labels too, but sparsely. Returns a bool per label.
+        """
+        drop = np.zeros(nraw + 1, dtype=bool)
+        if nraw == 0:
+            return drop
+        box = _label_boxes(praw, pts, nraw)
+        n_segs = np.zeros(nraw + 1, dtype=np.int64)
         if len(pt_seg):
             m = int(pt_seg.max()) + 1
-            pairs = np.unique(plab.astype(np.int64) * m + pt_seg)  # distinct (blob, segment)
-            n_segs = np.bincount(pairs // m, minlength=nlab + 1)
-        w = np.maximum(blob_box[:, 2] - blob_box[:, 0], cell)
-        h = np.maximum(blob_box[:, 3] - blob_box[:, 1], cell)
-        frac = _blob_text_fraction(self.lines, lab, nlab, cell, w * h)
-        out = (frac >= 0.3) | ((n_segs <= 12) & (frac >= 0.15))
-        out[0] = False
-        return out
+            pairs = np.unique(praw.astype(np.int64) * m + pt_seg)  # distinct (component, segment)
+            n_segs = np.bincount(pairs // m, minlength=nraw + 1)
+        frac = _text_fraction(self.lines, box, raw.shape, cell)
+        headed = np.zeros(nraw + 1, dtype=bool)
+        gh, gw = raw.shape
+        for L in self.lines:
+            if not L.horizontal or not _HEADING_RE.search(L.text.upper()):
+                continue
+            gx = min(max(int(L.cx // cell), 0), gw - 1)
+            gy = min(max(int(L.cy // cell), 0), gh - 1)
+            enclosing = (box[:, 0] <= L.cx) & (box[:, 2] >= L.cx) & (box[:, 1] <= L.cy) & (box[:, 3] >= L.cy)
+            headed |= enclosing
+            headed[raw[gy, gx]] = True
+            headed[list(_seen(raw, L.bbox, cell, 4.0 * L.size, up=False))] = True
+        drop = (headed & (frac >= 0.1)) | (frac >= 0.3) | ((n_segs <= 12) & (frac >= 0.15))
+        drop[0] = False
+        return drop
 
 
-def _blob_text_fraction(lines: Sequence[TextLine], lab: np.ndarray, nlab: int, cell: float,
-                        blob_area: np.ndarray) -> np.ndarray:
-    """Fraction of each blob's bbox area covered by text lines centred in it."""
-    acc = np.zeros(nlab + 1)
+def _label_boxes(plab: np.ndarray, pts: np.ndarray, nlab: int) -> np.ndarray:
+    """Per-label bounding boxes ``(nlab + 1, 4)`` of the points carrying each label
+    (``inf`` rows for labels without points)."""
+    bx0 = np.full(nlab + 1, np.inf)
+    by0 = np.full(nlab + 1, np.inf)
+    bx1 = np.full(nlab + 1, -np.inf)
+    by1 = np.full(nlab + 1, -np.inf)
+    np.minimum.at(bx0, plab, pts[:, 0])
+    np.minimum.at(by0, plab, pts[:, 1])
+    np.maximum.at(bx1, plab, pts[:, 0])
+    np.maximum.at(by1, plab, pts[:, 1])
+    return np.column_stack([bx0, by0, bx1, by1])
+
+
+def _text_fraction(lines: Sequence[TextLine], boxes: np.ndarray, shape: tuple[int, int], cell: float) -> np.ndarray:
+    """Fraction of each box's area covered by text lines centred inside it, using an
+    integral image of text area so each box costs O(1)."""
+    gh, gw = shape
+    grid = np.zeros((gh + 1, gw + 1))
     if lines:
-        gh, gw = lab.shape
         cx = np.array([L.cx for L in lines])
         cy = np.array([L.cy for L in lines])
         area = np.array([L.width * L.height for L in lines])
-        gx = np.clip((cx / cell).astype(np.int64), 0, gw - 1)
-        gy = np.clip((cy / cell).astype(np.int64), 0, gh - 1)
-        np.add.at(acc, lab[gy, gx], area)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(blob_area > 0, acc / blob_area, 0.0)
+        ix = np.clip((cx / cell).astype(np.int64), 0, gw - 1)
+        iy = np.clip((cy / cell).astype(np.int64), 0, gh - 1)
+        np.add.at(grid, (iy + 1, ix + 1), area)
+    integ = grid.cumsum(axis=0).cumsum(axis=1)
+    ok = np.isfinite(boxes).all(axis=1)
+    out = np.zeros(len(boxes))
+    if not ok.any():
+        return out
+    b = boxes[ok]
+    c0 = np.clip((b[:, 0] / cell).astype(np.int64), 0, gw - 1)
+    r0 = np.clip((b[:, 1] / cell).astype(np.int64), 0, gh - 1)
+    c1 = np.clip((b[:, 2] / cell).astype(np.int64), 0, gw - 1) + 1
+    r1 = np.clip((b[:, 3] / cell).astype(np.int64), 0, gh - 1) + 1
+    total = integ[r1, c1] - integ[r0, c1] - integ[r1, c0] + integ[r0, c0]
+    area = np.maximum(b[:, 2] - b[:, 0], cell) * np.maximum(b[:, 3] - b[:, 1], cell)
+    out[ok] = total / area
+    return out
 
 
 def _view_order(boxes: Sequence[BBox], page_h: float) -> list[int]:
