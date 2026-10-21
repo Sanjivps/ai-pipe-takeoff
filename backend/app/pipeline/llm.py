@@ -49,6 +49,7 @@ python-dotenv, never written into ``os.environ``) -> ``app.config`` settings -> 
 ``LLM_FALLBACKS``          ``1``: server-side refusal fallbacks (Opus / Sonnet only; Haiku has none)
 ``LLM_TILE_MAX_PX``        ``1568`` long edge of each image tile
 ``LLM_MAX_TILES``          ``6`` tiles per sheet
+``LLM_LEGEND_DPI``         ``220`` effective dpi legend sheets are upsampled towards (max 1.6x)
 ``LLM_CONCURRENCY``        ``4`` parallel requests per sheet (tiles / symbol batches)
 ``RENDER_DPI``             ``150`` assumed dpi of page images when no geometry is given
 =========================  ================================================================
@@ -67,8 +68,10 @@ Design notes
   nominal sizes). Raw model JSON is what gets cached, so validation fixes apply to old
   cache entries too.
 * Large sheets are tiled (overlapping tiles, long edge <= ``LLM_TILE_MAX_PX``, kept above
-  ~130 dpi so 3/32" drawing text stays legible) and per-tile results are merged with
-  de-duplication. The title-block strip is located with a long-line morphology pass.
+  ~130 dpi so 3/32" drawing text stays legible; legend sheets are upsampled towards 220 dpi)
+  and per-tile results are merged with de-duplication. Tiles cover the drawn content only:
+  the drawing frame, margin notes and the title-block strip (located with a long-line
+  morphology pass) are trimmed, so a legend filling half a sheet is not sent half blank.
 * Routing: each task has its own model + effort (``DEFAULT_ROUTES``). An answer that
   fails (bad JSON, truncation, refusal, API error) or that its task's check rejects (no
   sheet number, low confidence, unreadable schedule sizes, missing answers) is retried
@@ -194,16 +197,24 @@ TASKS: dict[str, str] = {
     "describe_sheet": "RASTER",
 }
 
-#: The cheapest model + effort per task that met the accuracy floor on the client's real
-#: drawing set (docs/LLM.md has the eval, the numbers and the rationale). Override per
-#: task with LLM_MODEL_<TASK> / LLM_EFFORT_<TASK>.
+#: The cheapest model + effort per task whose accuracy on the client's real 18-sheet set was
+#: within ~1 point of the best model and met the task's floor (docs/LLM.md has the eval,
+#: the numbers and the rationale; scripts/eval_llm_models.py re-runs it). Override per task
+#: with LLM_MODEL_<TASK> / LLM_EFFORT_<TASK>.
 DEFAULT_ROUTES: dict[str, Route] = {
-    "classify_sheet": Route(OPUS, "low"),
-    "read_legend": Route(OPUS, "medium"),
-    "read_schedule": Route(OPUS, "medium"),
+    # 100% sheet numbers / titles / types on 18 sheets, same as Sonnet and Opus, at 1/45 of Opus.
+    "classify_sheet": Route(HAIKU, "low"),
+    # The only model with >= 90% recall and no invented systems (98% line types, 97% codes).
+    "read_legend": Route(OPUS, "low"),
+    # 100% of schedule cells, same as Sonnet and Opus.
+    "read_schedule": Route(HAIKU, "low"),
+    # 100% vs Sonnet 91% / Haiku 82% (Haiku and Sonnet miss drawn symbols, not tags).
     "classify_symbols": Route(OPUS, "low"),
-    "review_labels": Route(OPUS, "medium"),
-    "describe_sheet": Route(OPUS, "medium"),
+    # 100% verdicts (twice), like Opus at half the price; Haiku 96% (misreads a neighbour).
+    "review_labels": Route(SONNET, "low"),
+    # Unscored for precision; best label recall of all models (64%, Opus 48%). Raster
+    # detection is out of MVP scope: re-run the eval before relying on it.
+    "describe_sheet": Route(HAIKU, "medium"),
 }
 
 
@@ -221,6 +232,13 @@ def next_tier(model: str) -> str | None:
 MAX_IMAGE_BYTES = 3_500_000  # stay well under the API's per-image limit after base64
 OVERVIEW_PX = 1200  # long edge of whole-sheet overview images
 MIN_READABLE_DPI = 130.0  # effective dpi below which 3/32" drawing text gets unreliable
+# Legend sheets are the densest text on a set (and on half-size prints, 11x17 of a 22x34
+# original, their text is ~5 px tall at 150 dpi): upsample them to this effective dpi, up to
+# LEGEND_MAX_UPSCALE, within the tile budget. Measured on the client's raster legend: 1.5x
+# lifted Haiku's line-type recall from 65% to 90% at ~$0.01 more (docs/LLM.md).
+LEGEND_MIN_DPI = 220.0
+LEGEND_MAX_UPSCALE = 1.6
+LEGEND_MAX_TILES = 4  # a full-width sheet (e.g. a schedule sheet read for its legend) upsamples less
 TILE_OVERLAP = 0.12  # fraction of the tile edge shared by neighbouring tiles (small annotations)
 TABLE_OVERLAP = 0.35  # legends / schedules: wide enough that a legend entry or a schedule fits whole
 GRID = 1000.0  # normalized coordinate grid used in prompts and in describe_sheet_for_raster
@@ -262,6 +280,7 @@ class LLMConfig:
     render_dpi: float = 150.0
     tile_max_px: int = 1568
     max_tiles: int = 6
+    legend_dpi: float = 220.0
     concurrency: int = 4
     symbol_batch: int = 16
 
@@ -455,6 +474,7 @@ def get_config() -> LLMConfig:
         render_dpi=_float_setting("RENDER_DPI", 150.0),
         tile_max_px=max(256, _int_setting("LLM_TILE_MAX_PX", 1568)),
         max_tiles=max(1, _int_setting("LLM_MAX_TILES", 6)),
+        legend_dpi=_float_setting("LLM_LEGEND_DPI", LEGEND_MIN_DPI),
         concurrency=max(1, _int_setting("LLM_CONCURRENCY", 4)),
         symbol_batch=max(1, _int_setting("LLM_SYMBOL_BATCH", 16)),
     )
@@ -832,8 +852,38 @@ def find_title_block(img: np.ndarray) -> TitleBlockRegions:
     return TitleBlockRegions(right=right, bottom=bottom)
 
 
+def _frame_free_ink(mask: np.ndarray) -> np.ndarray:
+    """Ink inside the drawing frame, without the frame itself.
+
+    The drawing frame and the title-block border are straight lines spanning most of the
+    sheet: they bound the content but are not content, and keeping them makes every tile of a
+    legend sheet whose legend fills only the right half half blank. Lines longer than 60% of
+    the sheet are removed, and ink outside the outermost such lines near the edges (margin
+    notes, plot stamps) is dropped. Returns ``mask`` unchanged when nothing would remain.
+    """
+    h, w = mask.shape
+    vert = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(3, int(0.6 * h)))))
+    horiz = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, int(0.6 * w)), 1)))
+    lines = cv2.dilate(np.maximum(vert, horiz), np.ones((3, 3), np.uint8))
+    ink = np.where(lines > 0, 0, mask).astype(np.uint8)
+    vcols = np.nonzero(vert.any(axis=0))[0]
+    hrows = np.nonzero(horiz.any(axis=1))[0]
+    # Outermost long lines only: a legend box or schedule border can also span 60% of the
+    # sheet near an edge, and the text inside it is content.
+    left = int(vcols[vcols < 0.2 * w].min()) + 2 if (vcols < 0.2 * w).any() else 0
+    right = int(vcols[vcols > 0.8 * w].max()) - 1 if (vcols > 0.8 * w).any() else w
+    top = int(hrows[hrows < 0.2 * h].min()) + 2 if (hrows < 0.2 * h).any() else 0
+    bottom = int(hrows[hrows > 0.8 * h].max()) - 1 if (hrows > 0.8 * h).any() else h
+    ink[:, :left] = 0
+    ink[:, max(left, right):] = 0
+    ink[:top, :] = 0
+    ink[max(top, bottom):, :] = 0
+    return ink if int(ink.sum()) >= 50 else mask
+
+
 def content_bbox(img: np.ndarray, exclude: TitleBlockRegions | None = None) -> tuple[int, int, int, int]:
-    """Pixel bbox of the inked area (white margins trimmed, title-block strips excluded)."""
+    """Pixel bbox of the drawn content: white margins, the drawing frame, ink outside the
+    frame and title-block strips (``exclude``) are trimmed."""
     H, W = img.shape[:2]
     x0, y0, x1, y1 = 0, 0, W, H
     if exclude is not None:
@@ -844,6 +894,7 @@ def content_bbox(img: np.ndarray, exclude: TitleBlockRegions | None = None) -> t
     mask, factor = _ink_mask(img[y0:y1, x0:x1])
     if mask.size == 0:
         return x0, y0, x1, y1
+    mask = _frame_free_ink(mask)
     cols = np.nonzero(mask.sum(axis=0) >= 2)[0]
     rows = np.nonzero(mask.sum(axis=1) >= 2)[0]
     if cols.size == 0 or rows.size == 0:
@@ -896,16 +947,20 @@ def plan_tiles(
     """Cover ``region`` with the fewest overlapping tiles whose long edge is <= ``tile_px``.
 
     The image may be shrunk by a factor down to ``min_scale`` (readability floor) when that
-    saves tiles; if ``max_tiles`` still cannot be met, it is shrunk further (legibility is
-    then traded for coverage, and the caller's logs say so). The region is split evenly:
+    saves tiles; ``min_scale > 1`` upsamples it to that factor instead (small text). If
+    ``max_tiles`` still cannot be met, it is shrunk further (legibility is then traded for
+    coverage, and the caller's logs say so). The region is split evenly:
     tiles are only as large as needed and neighbours share exactly ``overlap * tile_px``
     (sent) pixels, so any entry narrower than the overlap is whole in at least one tile.
     """
     x0, y0, x1, y1 = region
     rw, rh = max(1, x1 - x0), max(1, y1 - y0)
     ov = overlap * tile_px
-    min_scale = min(1.0, max(0.05, min_scale))
-    candidates = [1.0 - 0.05 * i for i in range(20) if 1.0 - 0.05 * i >= min_scale - 1e-9] + [min_scale]
+    min_scale = min(4.0, max(0.05, min_scale))
+    if min_scale > 1.0:
+        candidates = [min_scale]
+    else:
+        candidates = [1.0 - 0.05 * i for i in range(20) if 1.0 - 0.05 * i >= min_scale - 1e-9] + [min_scale]
     best: tuple[int, float] | None = None
     for s in candidates:
         n = _axis_count(rw * s, tile_px, ov) * _axis_count(rh * s, tile_px, ov)
@@ -927,7 +982,7 @@ def plan_tiles(
         for c, tx in enumerate(xs):
             tx0, ty0 = int(round(tx)), int(round(ty))
             tiles.append(
-                Tile(len(tiles), r, c, n_rows, n_cols, tx0, ty0, min(x1, int(round(tx0 + tw))), min(y1, int(round(ty0 + th))), min(1.0, s))
+                Tile(len(tiles), r, c, n_rows, n_cols, tx0, ty0, min(x1, int(round(tx0 + tw))), min(y1, int(round(ty0 + th))), s)
             )
     return tiles
 
@@ -964,13 +1019,20 @@ def _analysis_tiles(
     min_dpi: float,
     max_tiles: int | None = None,
     overlap: float = TILE_OVERLAP,
+    max_upscale: float = 1.0,
 ) -> tuple[tuple[int, int, int, int], list[Tile]]:
-    """Content region of a sheet (title block excluded) and its tile plan."""
+    """Content region of a sheet (title block excluded) and its tile plan.
+
+    ``min_dpi`` is the effective resolution to keep (shrink no further than that); with
+    ``max_upscale > 1`` a lower-resolution image is upsampled towards it.
+    """
     region = content_bbox(img, find_title_block(img))
     image_dpi = px_per_pt * 72.0
-    min_scale = min(1.0, min_dpi / image_dpi) if image_dpi > 0 else 1.0
+    min_scale = min(max(1.0, max_upscale), min_dpi / image_dpi) if image_dpi > 0 else 1.0
     tiles = plan_tiles(region, cfg.tile_max_px, max_tiles=max_tiles or cfg.max_tiles, min_scale=min_scale, overlap=overlap)
-    if tiles and tiles[0].scale < min_scale * 0.95:  # max_tiles forced a shrink below the readability floor
+    floor = min(min_dpi, MIN_READABLE_DPI)
+    if tiles and tiles[0].scale * image_dpi < floor * 0.95 and tiles[0].scale < min_scale * 0.95:
+        # max_tiles forced a shrink below the readability floor
         _log_event("tiling", logging.WARNING, note="sheet too large for tile budget; small text may be unreadable",
                    effective_dpi=round(tiles[0].scale * image_dpi), tiles=len(tiles))
     return region, tiles
@@ -1774,12 +1836,14 @@ def _tiled_requests(
     min_dpi: float = MIN_READABLE_DPI,
     max_tiles: int | None = None,
     overlap: float = TABLE_OVERLAP,
+    max_upscale: float = 1.0,
 ) -> tuple[list[tuple[Tile, _Answer]], float, np.ndarray] | None:
     """Tile a sheet, run one request per tile (parallel), return successful (tile, answer)."""
     cfg = get_config()
     img = load_image(image_path)
     px_per_pt = _px_per_pt(img, page_size, dpi, cfg)
-    region, tiles = _analysis_tiles(img, cfg, px_per_pt, min_dpi=min_dpi, max_tiles=max_tiles, overlap=overlap)
+    region, tiles = _analysis_tiles(img, cfg, px_per_pt, min_dpi=min_dpi, max_tiles=max_tiles, overlap=overlap,
+                                    max_upscale=max_upscale)
     budget = _current_budget(image_path)
 
     def one(tile: Tile) -> tuple[Tile, _Answer] | None:
@@ -1809,7 +1873,8 @@ def read_legend(
         return None
     try:
         out = _tiled_requests(image_path, "read_legend", READ_LEGEND_PROMPT, LEGEND_SCHEMA, "legend sheet",
-                              page_size=page_size, dpi=dpi)
+                              page_size=page_size, dpi=dpi, min_dpi=get_config().legend_dpi,
+                              max_upscale=LEGEND_MAX_UPSCALE, max_tiles=min(LEGEND_MAX_TILES, get_config().max_tiles))
         if out is None:
             return None
         results, px_per_pt, _ = out

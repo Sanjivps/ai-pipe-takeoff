@@ -656,7 +656,8 @@ def _tile_no(params) -> int:
     return int(m.group(1)) if m else 1
 
 
-def test_read_legend_tiles_merges_and_validates(fake, tmp_path):
+def test_read_legend_tiles_merges_and_validates(fake, tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_LEGEND_DPI", "130")  # no upsampling: the sheet is read as two tiles
     path = make_sheet(tmp_path / "doc" / "pages" / "page_010.png", sheet_number="MP1.0")
     tile_payloads = {
         1: {
@@ -724,8 +725,10 @@ def test_read_legend_never_moves_known_tokens_across_system_categories(fake, tmp
     assert legend.abbreviations["HWR"] == "HEATING HOT WATER RETURN"  # meaning still recorded
 
 
-def test_read_legend_bbox_uses_page_size(fake, tmp_path):
+def test_read_legend_bbox_uses_page_size(fake, tmp_path, monkeypatch):
     import cv2
+
+    monkeypatch.setenv("LLM_LEGEND_DPI", "130")  # one tile
 
     img = np.full((800, 1200), 255, np.uint8)
     cv2.rectangle(img, (0, 0), (1199, 799), 0, 2)
@@ -737,6 +740,36 @@ def test_read_legend_bbox_uses_page_size(fake, tmp_path):
     legend = llm.read_legend(path, page_size=(600.0, 400.0))  # 2 px per point
     x0, y0, x1, y1 = legend.line_types[0].bbox
     assert x0 >= 0 and y0 >= 0 and x1 <= 600 and y1 <= 400 and x1 - x0 > 550
+
+
+def test_legend_sheets_are_upsampled_within_the_tile_budget(fake, tmp_path, monkeypatch):
+    """Legend text on half-size prints is ~5 px tall at 150 dpi: tiles are sent at ~220 dpi."""
+    import cv2
+
+    img = np.full((1650, 2550), 255, np.uint8)
+    cv2.rectangle(img, (40, 40), (2510, 1610), 0, 3)  # drawing frame: not content
+    cv2.line(img, (2150, 40), (2150, 1610), 0, 3)  # title-block border
+    for y in range(100, 1500, 30):  # a legend filling the right half of the drawing area
+        cv2.line(img, (1000, y), (1150, y), 0, 2)
+        cv2.putText(img, "DOMESTIC COLD WATER", (1170, y + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, 0, 1)
+    path = tmp_path / "doc" / "pages" / "page_010.png"
+    path.parent.mkdir(parents=True)
+    cv2.imwrite(str(path), img)
+    client = fake(lambda p: response({"abbreviations": [], "line_types": [], "symbols": []}))
+    llm.read_legend(path, page_size=(1224.0, 792.0))
+    images = [im for c in client.calls for im in request_images(c)]
+    assert 2 <= len(images) <= 6
+    region = llm.content_bbox(img, llm.find_title_block(img))
+    assert 900 < region[0] < 1000 and region[2] <= 2150 and region[1] > 40  # frame and blank half trimmed
+    sent_px = sum(im.shape[0] * im.shape[1] for im in images)
+    area = (region[2] - region[0]) * (region[3] - region[1])
+    assert sent_px > (220 / 150) ** 2 * area  # upsampled ~1.47x (plus tile overlap), not shrunk
+    assert all(max(im.shape[:2]) <= 1568 for im in images)
+    monkeypatch.setenv("LLM_LEGEND_DPI", "100")
+    monkeypatch.setenv("LLM_CACHE", "0")
+    before = len(client.calls)
+    llm.read_legend(path, page_size=(1224.0, 792.0))
+    assert len(client.calls) - before == 1  # upsampling off: the legend fits one tile
 
 
 def test_read_legend_partial_and_total_failure(fake, tmp_path):
@@ -924,7 +957,7 @@ def test_describe_sheet_maps_tile_coordinates_and_dedupes(fake, tmp_path):
     client = fake(handler)
     out = llm.describe_sheet_for_raster(path)
     n = len(client.calls)
-    assert n >= 2 and out["tiles"] == n and out["grid"] == 1000 and out["model"] == "claude-opus-5-5"
+    assert n >= 2 and out["tiles"] == n and out["grid"] == 1000 and out["model"] == llm.DEFAULT_ROUTES["describe_sheet"].model
     assert all(0 <= p["x"] <= 1000 and 0 <= p["y"] <= 1000 for p in out["pipe_labels"] + out["fixture_tags"])
     vent = [p for p in out["pipe_labels"] if p["text"] == '2"V']
     assert vent and vent[0]["size_in"] == 2.0 and vent[0]["system"] == "VENT"
