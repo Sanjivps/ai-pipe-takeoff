@@ -860,8 +860,13 @@ def parse_multiplier(text: str) -> Optional[int]:
 
 
 class _ViewLocator:
-    def __init__(self, views: Sequence[View]) -> None:
+    """Assigns page points to views: the smallest containing view, else the nearest view
+    within ``margin`` (detected view extents often stop just short of edge annotations,
+    e.g. a riser's outermost tags)."""
+
+    def __init__(self, views: Sequence[View], margin: float = 36.0) -> None:
         self.views = [v for v in (views or []) if _bbox_ok(v.bbox)]
+        self.margin = margin
 
     def view_at(self, x: float, y: float) -> Optional[View]:
         best: Optional[View] = None
@@ -869,7 +874,11 @@ class _ViewLocator:
             b = _norm_bbox(v.bbox)
             if _contains_pt(b, x, y) and (best is None or _area(b) < _area(_norm_bbox(best.bbox))):
                 best = v
-        return best
+        if best is not None:
+            return best
+        near = [(_bbox_gap(_norm_bbox(v.bbox), (x, y, x, y)), i) for i, v in enumerate(self.views)]
+        near = [t for t in near if t[0] <= self.margin]
+        return self.views[min(near)[1]] if near else None
 
     @staticmethod
     def excluded(v: Optional[View]) -> bool:
@@ -918,6 +927,7 @@ def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox
         return None
 
     pos, far = starts[0]
+    leader_style = idx.paths[int(idx.path_ids[pos])].style if 0 <= idx.path_ids[pos] < len(idx.paths) else None
     visited = {pos}
     chain_paths = {int(idx.path_ids[pos])}
     total = float(idx.length[pos])
@@ -928,6 +938,9 @@ def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox
         for q in nxt:
             if q in visited or q in ring:
                 continue
+            pid = int(idx.path_ids[q])
+            if leader_style is None or not (0 <= pid < len(idx.paths)) or idx.paths[pid].style != leader_style:
+                continue  # a leader continues with its own pen; anything else is the target
             a, b = idx.xy[q, :2], idx.xy[q, 2:]
             if np.hypot(*(a - far)) <= 0.6:
                 other = b
@@ -990,16 +1003,20 @@ def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox
     bb: BBox = tuple(float(v) for v in sb)  # type: ignore[assignment]
     if _bbox_gap(bb, eb) < 0.5 or _iou(bb, eb) > 0:
         return None
+    # Grow to the rest of the block: touching paths drawn with the same pen (a fixture's
+    # pieces share a layer/pen; walls, partitions and pipes touching it do not).
+    seed_style = idx.paths[seed].style
+    cap = min(limit, 3.0 * max(bb[2] - bb[0], bb[3] - bb[1]) + 2.0)
     grown = bb
-    for _ in range(3):
+    for _ in range(4):
         added = False
         for pi in idx.path_query(_expand(grown, 0.75)):
             pi = int(pi)
-            if not usable(pi):
+            if not usable(pi) or idx.paths[pi].style != seed_style:
                 continue
             pb: BBox = (*idx.path_lo[pi], *idx.path_hi[pi])  # type: ignore[assignment]
             nb = _union(grown, pb)
-            if nb != grown and max(nb[2] - nb[0], nb[3] - nb[1]) <= limit and _iou(nb, eb) == 0:
+            if nb != grown and max(nb[2] - nb[0], nb[3] - nb[1]) <= cap and _iou(nb, eb) == 0:
                 grown, added = nb, True
         if not added:
             break
