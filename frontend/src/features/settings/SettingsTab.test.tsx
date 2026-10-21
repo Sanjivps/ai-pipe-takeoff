@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProjectSettings } from '@/api/types';
 import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
-import { makeSettings } from '@/test/fixtures';
+import { makeMeta, makeSettings } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 afterEach(() => {
@@ -83,6 +83,29 @@ describe('SettingsTab', () => {
         screen.getByRole('switch', { name: 'Use AI assist when analyzing drawings' }),
       ).toBeDisabled(),
     );
+  });
+
+  it('says AI assist is turned off, not that the key is missing, under LLM_DISABLED', async () => {
+    mockProjectServer(
+      { llmAvailable: false },
+      {
+        'GET /api/meta': () => makeMeta({ llm_available: false, llm_reason: 'disabled_by_server' }),
+      },
+    );
+    renderRoute(URL);
+    expect(
+      await screen.findByText(/turned off on this server \(LLM_DISABLED\)/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No Anthropic API key is configured/)).not.toBeInTheDocument();
+  });
+
+  it('names the missing key only when the server says so', async () => {
+    mockProjectServer(
+      { llmAvailable: false },
+      { 'GET /api/meta': () => makeMeta({ llm_available: false, llm_reason: 'no_key' }) },
+    );
+    renderRoute(URL);
+    expect(await screen.findByText(/No Anthropic API key is configured/)).toBeInTheDocument();
   });
 
   it('lets AI assist be switched off when the server supports it', async () => {

@@ -142,3 +142,20 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): T[] 
   if (item !== undefined) next.splice(target, 0, item);
   return next;
 }
+
+/**
+ * Why AI assist is off, in words that point at the right fix. An unknown or missing reason
+ * (older server) names both settings rather than guessing.
+ */
+export function llmOffMessage(reason: string | null | undefined): string {
+  switch (reason) {
+    case 'no_key':
+      return 'No Anthropic API key is configured. Ask whoever runs the server to set ANTHROPIC_API_KEY and restart it. Everything else works without it.';
+    case 'disabled_by_server':
+      return 'AI assist is turned off on this server (LLM_DISABLED). An API key is set; ask whoever runs the server to unset LLM_DISABLED and restart it if you want AI assist. Everything else works without it.';
+    case 'key_rejected':
+      return 'The server’s Anthropic API key was rejected. Ask whoever runs the server to check ANTHROPIC_API_KEY and restart it. Everything else works without it.';
+    default:
+      return 'Either no Anthropic API key is set (ANTHROPIC_API_KEY) or AI assist is turned off (LLM_DISABLED). Ask whoever runs the server to check both and restart it. Everything else works without it.';
+  }
+}

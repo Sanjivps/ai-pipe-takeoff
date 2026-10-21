@@ -9,7 +9,7 @@ import { Plus, RotateCcw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBlocker, useParams } from 'react-router-dom';
 
-import { useProjectSettings, useUpdateProjectSettings } from '@/api/hooks';
+import { useMeta, useProjectSettings, useUpdateProjectSettings } from '@/api/hooks';
 import type { MaterialRule, ProjectSettings } from '@/api/types';
 import { ErrorPanel } from '@/components/layout';
 import {
@@ -30,6 +30,7 @@ import {
   deepEqual,
   errorCount,
   hasErrors,
+  llmOffMessage,
   moveItem,
   newMaterialRule,
   validateSettings,
@@ -55,6 +56,7 @@ export function SettingsTab() {
 
 function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectSettings }) {
   const vocab = useVocabulary();
+  const llmReason = useMeta().data?.llm_reason;
   const save = useUpdateProjectSettings(projectId);
   const [draft, setDraft] = useState<ProjectSettings>(saved);
   const [showErrors, setShowErrors] = useState(false);
@@ -178,10 +180,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
             description="Reads title blocks, legends and fixture schedules on unclear sheets and double-checks pipe labels. Applies the next time drawings are analyzed."
           />
           {llmUnavailable ? (
-            <Callout title="AI assist is off on this server">
-              No Anthropic API key is configured. Ask whoever runs the server to set
-              ANTHROPIC_API_KEY and restart it. Everything else works without it.
-            </Callout>
+            <Callout title="AI assist is off on this server">{llmOffMessage(llmReason)}</Callout>
           ) : null}
         </div>
       </Section>

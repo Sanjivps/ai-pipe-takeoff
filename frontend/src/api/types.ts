@@ -542,6 +542,8 @@ export interface NominalSizeMeta {
   label: string;
 }
 
+export type LlmUnavailableReason = 'no_key' | 'disabled_by_server' | 'key_rejected' | (string & {});
+
 /** `GET /api/meta` */
 export interface Meta {
   systems: SystemMeta[];
@@ -549,6 +551,11 @@ export interface Meta {
   fitting_types: FittingTypeMeta[];
   nominal_sizes: NominalSizeMeta[];
   llm_available: boolean;
+  /**
+   * Why AI assist is unavailable, when it is: no API key, turned off with LLM_DISABLED, or the
+   * key was rejected. Absent on servers that don't report it.
+   */
+  llm_reason?: LlmUnavailableReason | null;
   /** Upload size limit in MB. */
   max_upload_mb: number;
 }
