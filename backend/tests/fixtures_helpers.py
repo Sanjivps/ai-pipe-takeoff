@@ -372,7 +372,7 @@ def build_tag_sheet(path: str) -> SheetTruth:
     pf: dict[str, int] = {}
     for k, n in {
         "water_closet": 3, "lavatory": 4, "floor_drain": 1 + 2 + 1 + 2, "drinking_fountain": 1, "water_heater": 1,
-        "mixing_valve": 1, "sink": 1, "humidifier": 1, "cleanout": 1, "backflow_preventer": 2, "other": 2,
+        "mixing_valve": 1, "sink": 1, "humidifier": 1, "cleanout": 1, "backflow_preventer": 2,
         "urinal": 2, "mop_sink": 3,
     }.items():
         pf[k] = n

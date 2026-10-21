@@ -86,6 +86,10 @@ EXCLUDED_VIEW_KINDS = frozenset({"riser", "detail"})
 #: View titles that mark non-drawing areas (legends, schedules, note blocks).
 _EXCLUDED_VIEW_TITLE = re.compile(r"\b(LEGEND|SCHEDULE|ABBREVIATION|SYMBOLS?|GENERAL NOTES|KEYED NOTES)\b", re.I)
 
+#: Count enclosed tags whose fixture type cannot be resolved (as type 'other').
+INCLUDE_UNKNOWN_TAGS = False
+_GENERIC_FIXTURE_TAG = re.compile(r"P-?\d{1,3}[A-Z]?")
+
 _MAX_WINDOW_SEGMENTS = 900  # more linework than this around a text = hatch/clutter, not a tag
 _MAX_MULTIPLIER = 99
 _SYMBOL_MATCH_THRESHOLD = 0.82
@@ -650,6 +654,8 @@ def _is_isolated(idx: _PageIndex, i: int, h: float) -> bool:
         if j == i:
             continue
         a0, b0, a1, b1 = idx.text_boxes[j]
+        if _iou((x0, y0, x1, y1), (a0, b0, a1, b1)) > 0.5 and _clean(idx.texts[j].text) == _clean(idx.texts[i].text):
+            continue  # the same text emitted twice (CAD 'bold')
         if min(y1, b1) - max(y0, b0) > 0.3 * h and _bbox_gap((x0, y0, x1, y1), (a0, b0, a1, b1)) < 1.5 * h:
             return False
     return True
@@ -712,7 +718,7 @@ def _find_fixture_tags(page: PageData, legend: Legend | None) -> list[FixtureTag
                 ok_paren = token.paren and known and len(token.base) >= 2 and _is_isolated(idx, i, frame.h)
                 if not (ok_sched or ok_paren):
                     continue
-            elif not known:
+            elif not known and not _GENERIC_FIXTURE_TAG.fullmatch(token.tag):
                 # Unknown enclosed tokens: equipment tags like 'WHA' in an oval. Keep only
                 # multi-letter tokens in curved (oval/circle) enclosures.
                 if len(token.base) < 2 or not encl.curved:
@@ -1100,27 +1106,36 @@ def match_signature(
     if idx.n_segments == 0 or not sig.anchors:
         return []
 
-    # 1. Pick the anchor whose size is rarest on the target page.
+    # 1. Rank template anchors (whole paths, long segments) by how rare their size is on
+    #    the target page; the rarest generates candidates, the next one verifies them.
     seg_d = np.abs(idx.xy[:, 2:] - idx.xy[:, :2])
     seg_c = (idx.xy[:, :2] + idx.xy[:, 2:]) / 2
-    best: Optional[tuple[int, _Anchor, np.ndarray, np.ndarray]] = None
+    a_tol = 0.5 + 0.01 * math.hypot(sig.w, sig.h)
+    ranked: list[tuple[int, _Anchor, np.ndarray, np.ndarray]] = []
     for a in sig.anchors:
-        if a.kind == "path":
-            W, H, C = idx.path_wh[:, 0], idx.path_wh[:, 1], idx.path_ctr
-        else:
-            W, H, C = seg_d[:, 0], seg_d[:, 1], seg_c
+        W, H = (idx.path_wh[:, 0], idx.path_wh[:, 1]) if a.kind == "path" else (seg_d[:, 0], seg_d[:, 1])
         if len(W) == 0:
             continue
         with np.errstate(invalid="ignore"):
-            direct = _dims_match(W, H, a.w, a.h, sig.atol)
-            swapped = _dims_match(W, H, a.h, a.w, sig.atol)
+            direct = _dims_match(W, H, a.w, a.h, a_tol)
+            swapped = _dims_match(W, H, a.h, a.w, a_tol)
         n = int(direct.sum() + swapped.sum())
-        if n and (best is None or n < best[0]):
-            best = (n, a, direct, swapped)
-    if best is None:
+        if n:
+            ranked.append((n, a, direct, swapped))
+    if not ranked:
         return []
-    _, anchor, direct, swapped = best
+    ranked.sort(key=lambda r: r[0])
+    _, anchor, direct, swapped = ranked[0]
     C = idx.path_ctr if anchor.kind == "path" else seg_c
+    verifier = next(
+        (r for r in ranked[1:] if float(np.hypot(*(r[1].off - anchor.off))) > max(sig.tol, 1.0)), None
+    )
+    v_tree: Optional[cKDTree] = None
+    if verifier is not None:
+        vC = idx.path_ctr if verifier[1].kind == "path" else seg_c
+        ok = verifier[2] | verifier[3]
+        v_ids = np.nonzero(ok & np.isfinite(vC).all(axis=1))[0]
+        v_tree = cKDTree(vC[v_ids]) if len(v_ids) else None
 
     # 2. Candidate centres = anchor position minus transformed anchor offset.
     cand: dict[tuple[int, int, int], tuple[np.ndarray, int]] = {}
@@ -1131,6 +1146,15 @@ def match_signature(
         if len(js) == 0:
             continue
         centres = C[js] - (m @ anchor.off)
+        if verifier is not None:
+            if v_tree is None:
+                break
+            vm = verifier[3] if _SWAPS[k] else verifier[2]
+            vpred = centres + (m @ verifier[1].off)
+            r = 1.0 + a_tol + 0.1 * float(np.hypot(*verifier[1].off))
+            hits = v_tree.query_ball_point(vpred, r)
+            keep = np.array([any(vm[v_ids[h]] for h in hs) for hs in hits], dtype=bool)
+            centres = centres[keep] if len(keep) else centres[:0]
         for c in centres:
             key = (int(round(c[0] / q)), int(round(c[1] / q)), k)
             if key not in cand:
@@ -1326,7 +1350,12 @@ def _detect_fixtures(
             token = _parse_token(t.tag, schedule)
             in_sched = token is not None and _schedule_lookup(token, schedule) is not None
             if ftype is None:
-                conf = 0.35
+                # Unknown tags ('RTU', 'WHA' without a legend entry) are equipment we cannot
+                # type; they are not counted unless they follow the generic plumbing-fixture
+                # designation 'P-n' (typed 'other' for the estimator to classify).
+                if not (INCLUDE_UNKNOWN_TAGS or _GENERIC_FIXTURE_TAG.fullmatch(t.tag or "")):
+                    continue
+                conf = 0.4
             elif in_sched:
                 conf = 0.95 if t.enclosure_bbox else 0.75
             else:
