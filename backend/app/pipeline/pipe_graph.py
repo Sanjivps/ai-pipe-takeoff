@@ -320,8 +320,7 @@ def bridge_gaps(lines: Lines, pieces: Pieces, tol: Tolerances, judge: GapJudge, 
         if reason:
             root_of[j] = root_of[i]
             bridged_at.setdefault(int(root_of[i]), []).append((float(pieces.t1[i]), float(pieces.t0[j]), reason))
-    roots = root_of
-    uniq, new_id = np.unique(roots, return_inverse=True)
+    uniq, new_id = np.unique(root_of, return_inverse=True)
     k = len(uniq)
     t0 = np.full(k, np.inf)
     t1 = np.full(k, -np.inf)
@@ -381,7 +380,7 @@ class PipeGraph:
 
     nodes: np.ndarray  # (k, 2)
     edges: np.ndarray  # (E, 2) node ids
-    edge_line: np.ndarray  # (E,) line id (-1 for edges added later)
+    edge_line: np.ndarray  # (E,) line (collinear cluster) id the edge lies on
     edge_group: np.ndarray  # (E,) style group
     node_soft: np.ndarray  # (k,) True where the node came from a soft joint only
     _adj: Optional[list[list[int]]] = None
