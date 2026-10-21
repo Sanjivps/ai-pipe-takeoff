@@ -126,3 +126,20 @@ def test_exports_on_the_real_set(client, comparisons):
     assert "Text layer" in page and "Not checked" not in page  # text read from the page cache
     md = client.get(f"/api/benchmarks/{bench['id']}/report?format=md").text
     assert "| 8\" Storm / Roof Drain | 0.0 LF | 113.0 LF |" in md
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "csv"])
+def test_our_own_export_reads_back_as_a_perfect_match(client, project, fmt):
+    """Self-consistency on the real pipeline: the takeoff's own export, uploaded as the manual
+    takeoff, matches on every row (its repeated tabs, hangers and subtotals are left out)."""
+    export = client.get(f"/api/projects/{project}/export.{fmt}")
+    assert export.status_code == 200
+    r = client.post(f"/api/projects/{project}/benchmarks", files={"file": (f"own.{fmt}", io.BytesIO(export.content))})
+    assert r.status_code == 201, r.text
+    bench = r.json()
+    c = client.get(f"/api/benchmarks/{bench['id']}/comparison").json()
+    assert c["rows"] and {row["status"] for row in c["rows"]} == {"match"}, Counter(row["status"] for row in c["rows"])
+    takeoff = client.get(f"/api/projects/{project}/takeoff").json()
+    counted = [line for line in takeoff["lines"] if line["category"] != "hanger"]
+    assert bench["stats"]["compared"] == len(counted)
+    assert c["pipe_agreement_pct"] == 100.0

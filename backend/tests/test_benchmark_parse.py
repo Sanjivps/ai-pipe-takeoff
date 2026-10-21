@@ -426,3 +426,49 @@ def test_long_files_are_capped(monkeypatch):
     data = ("Description,Qty,Unit\n" + "".join(f'2" CW,{i},LF\n' for i in range(1, 20))).encode()
     grids, warnings = read_file(data, "t.csv")
     assert len(grids[0].rows) == 5 and warnings and "first 5" in warnings[0]
+
+
+# ===================================================================== workbooks
+
+def _grid(name, rows):
+    return Grid(name, [["Description", "Qty", "Unit"]] + rows)
+
+
+def test_worksheets_repeating_others_are_left_out():
+    pipe = _grid("Pipe", [['2" CW', 10, "LF"], ['3" SAN', 20, "LF"], ['4" SAN', 30, "LF"]])
+    fixtures = _grid("Fixtures", [["WATER CLOSET", 3, "EA"], ["LAVATORY", 2, "EA"]])
+    by_sheet = _grid("By sheet", [
+        ['2" CW', 4, "LF"], ['2" CW', 6, "LF"], ['3" SAN', 20, "LF"], ['4" SAN', 30, "LF"],
+        ["WATER CLOSET", 3, "EA"], ["LAVATORY", 2, "EA"],
+    ])
+    mappings = detect_mappings([pipe, fixtures, by_sheet])
+    assert [m.included for m in mappings] == [True, True, False]
+    assert "Repeats the quantities of Pipe, Fixtures" in (mappings[2].note or "")
+
+
+def test_floor_by_floor_worksheets_are_all_read():
+    level1 = _grid("Level 1", [['2" CW', 10, "LF"], ['3" SAN', 20, "LF"], ['4" SAN', 30, "LF"]])
+    level2 = _grid("Level 2", [['2" CW', 12, "LF"], ['3" SAN', 25, "LF"], ['4" SAN', 30, "LF"]])
+    assert [m.included for m in detect_mappings([level1, level2])] == [True, True]
+
+
+def test_worksheets_with_nothing_to_compare_are_left_out():
+    takeoff = _grid("Takeoff", [['2" CW', 10, "LF"]])
+    sheets = _grid("Drawings", [["PLUMBING PLAN", 120, "LF"], ["MECHANICAL PLAN", 40, "LF"]])
+    mappings = detect_mappings([takeoff, sheets])
+    assert [m.included for m in mappings] == [True, False]
+    assert "No line on this worksheet can be compared" in (mappings[1].note or "")
+    # Alone, the worksheet is still read so its reasons can be seen.
+    assert detect_mappings([_grid("Drawings", [["PLUMBING PLAN", 120, "LF"]])])[0].included
+
+
+def test_a_length_needs_something_that_says_pipe():
+    assert _one("PLUMBING PLAN", 120, "LF").reason_code == "not_recognized"
+    assert _one("COPPER", 120, "LF").category == "pipe"
+    assert _one("MAIN", 120, "LF").category == "pipe"
+
+
+def test_fittings_named_with_a_system_that_sounds_like_a_fixture():
+    tee = _one('6" x 4" Tee — Storm / Roof Drain', 5, "EA")
+    assert (tee.category, tee.item_type, tee.system, tee.size_in) == ("fitting", "tee", "STORM", 6.0)
+    assert _one("ROOF DRAIN RD-1", 7, "EA").item_type == "roof_drain"

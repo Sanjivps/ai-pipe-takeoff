@@ -108,6 +108,15 @@ def systems_in(ws: list[str]) -> list[str]:
     return seen
 
 
+def without_system_names(ws: list[str]) -> list[str]:
+    """The words minus multi-word system names ('STORM / ROOF DRAIN', 'TRAP PRIMER LINE')."""
+    drop: set[int] = set()
+    for start, end, _ in find_phrases(ws, SYSTEM_PHRASES):
+        if end - start > 1:
+            drop.update(range(start, end))
+    return [w for i, w in enumerate(ws) if i not in drop]
+
+
 def system_from_cell(text: str) -> Optional[str]:
     """System named by a System / Service cell (``CW``, ``Domestic Cold Water``, ``S``, ``Sanitary``)."""
     t = " ".join(words(text))

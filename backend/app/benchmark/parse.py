@@ -583,6 +583,7 @@ def detect_mapping(grid: Grid) -> WorksheetMapping:
 
 
 def detect_mappings(grids: Sequence[Grid]) -> list[WorksheetMapping]:
+    """Mappings of every worksheet; summaries and worksheets repeating others are left out."""
     mappings = [detect_mapping(g) for g in grids]
     if mappings and not any(m.included for m in mappings):
         # Nothing qualified: read the summary-looking sheets after all rather than nothing.
@@ -590,7 +591,63 @@ def detect_mappings(grids: Sequence[Grid]) -> list[WorksheetMapping]:
             if any(r in m.columns for r in _QTY_ROLES):
                 m.included = True
                 m.note = None
+    _exclude_repeats(grids, mappings)
     return mappings
+
+
+def _exclude_unrecognized(grids: Sequence[Grid], mappings: list[WorksheetMapping], compared: dict[str, int]) -> None:
+    """Leave out worksheets where nothing was recognized, when other worksheets were read."""
+    if not any(compared.get(m.name, 0) for m in mappings if m.included):
+        return
+    for m in mappings:
+        if m.included and compared.get(m.name, 0) == 0:
+            m.included = False
+            m.note = (
+                "No line on this worksheet can be compared (pipe, fittings, valves or fixtures), so it is not read. "
+                "Check its columns if it holds takeoff lines."
+            )
+
+
+#: A worksheet repeats the ones before it when at least this share of its comparison keys
+#: (and at least REPEAT_MIN_KEYS of them) carry the same total as those worksheets together.
+REPEAT_MIN_SHARE = 0.9
+REPEAT_MIN_KEYS = 3
+
+
+def _line_key(line: ManualLine) -> tuple:
+    return (line.category, line.system, line.item_type, line.size_in, line.existing, line.unit)
+
+
+def _exclude_repeats(grids: Sequence[Grid], mappings: list[WorksheetMapping]) -> None:
+    """Leave out worksheets that only repeat quantities already read ('By sheet', 'All items')."""
+    kept: dict[tuple, float] = {}
+    kept_names: list[str] = []
+    compared: dict[str, int] = {}
+    for grid, mapping in zip(grids, mappings):
+        if not mapping.included:
+            continue
+        totals: dict[tuple, float] = {}
+        for line in _sheet_lines(grid, mapping):
+            if line.compared and line.quantity is not None:
+                key = _line_key(line)
+                totals[key] = totals.get(key, 0.0) + line.quantity
+                compared[mapping.name] = compared.get(mapping.name, 0) + 1
+        if not totals:
+            continue
+        same = sum(
+            1 for k, q in totals.items() if k in kept and abs(kept[k] - q) <= max(0.02 * abs(q), 0.51)
+        )
+        if kept and same >= REPEAT_MIN_KEYS and same >= REPEAT_MIN_SHARE * len(totals):
+            mapping.included = False
+            mapping.note = (
+                f"Repeats the quantities of {', '.join(kept_names)}, so it is not read (they would count twice). "
+                "Include it if it holds other lines."
+            )
+            continue
+        for k, q in totals.items():
+            kept[k] = kept.get(k, 0.0) + q
+        kept_names.append(mapping.name)
+    _exclude_unrecognized(grids, mappings, compared)
 
 
 # ============================================================================== lines
@@ -829,7 +886,8 @@ def _interpret(
         line.category = "other"
         return _skip(line, oos)
     cat_cell = vocab.category_from_cell(_text_of(grid.cell(r, cols.get("category")))) if cols.get("category") is not None else None
-    fixture = vocab.fixture_in(ws)
+    # '6" Tee — Storm / Roof Drain': with a fitting named, 'ROOF DRAIN' is the system, not a fixture.
+    fixture = vocab.fixture_in(vocab.without_system_names(ws) if vocab.fitting_in(ws, strict=True) else ws)
     tag_cell = _text_of(grid.cell(r, cols.get("tag")))
     if fixture is None and tag_cell:
         t = vocab.fixture_tag(normalize_label_text(tag_cell).replace(" ", ""))
@@ -846,8 +904,11 @@ def _interpret(
         category = "fixture"
     elif valve:
         category = "valve"
-    elif hint == "LF" and not vocab.fitting_in(ws, strict=True):
-        category = "pipe"
+    elif hint == "LF" and not vocab.fitting_in(ws, strict=True) and (
+        size is not None or system or material or several or _names_pipe(ws) or ctx.system or tab.system
+        or ctx.category == "pipe" or tab.category == "pipe"
+    ):
+        category = "pipe"  # a length with something that says pipe (not a sheet title such as 'PLUMBING PLAN')
     elif strong_fixture:
         category = "fixture"
     elif fitting:
@@ -984,6 +1045,13 @@ def _compact_label_system(norm: str) -> Optional[str]:
             if label is not None and label.system:
                 return label.system
     return None
+
+
+_PIPE_WORDS = frozenset({"PIPE", "PIPING", "PIPES", "TUBE", "TUBING", "LINE", "MAIN", "RISER", "BRANCH", "RUNOUT"})
+
+
+def _names_pipe(ws: list[str]) -> bool:
+    return any(w in _PIPE_WORDS for w in ws)
 
 
 def _multiword_fixture(ws: list[str]) -> bool:
