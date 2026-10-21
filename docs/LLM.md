@@ -12,7 +12,8 @@ client's real drawings**. A failed or unsure answer is retried once on the next 
 | `read_schedule` | Reads fixture / equipment schedules: tag → fixture type and branch sizes (CW / HW / waste / vent) | Sheets typed schedule |
 | `review_labels` | Checks parsed pipe labels against the image: confirmed, corrected (size, system, (E)) or not a label | Not called yet (available to the review tools) |
 | `classify_symbols` | Picks the fixture type of symbol crops | Not called yet (available to count-by-example) |
-| `describe_sheet_for_raster` | Lists pipe labels and fixture tags with positions on a raster sheet | Not called yet (seed of a future raster front-end) |
+| `structure_spec` | Turns one specification section the parser could not structure into pipe material rules (text only, no image) | Piping sections on specification sheets that name a material but yield no rule (`specs.structure_with_llm`) |
+| `describe_sheet_for_raster` | Lists pipe labels and fixture tags with positions on a raster sheet | Not called: scanned sheets are traced locally (`raster_extract.py`, geometry + local OCR, no AI) |
 
 ## Routing (defaults)
 
@@ -239,7 +240,8 @@ Latency is per request; legend and schedule sheets send their tiles in parallel.
 * Small truth sets (24 cells, 27 labels, 22 symbols, 49 mapped line types): one item is
   4-5 points. Close calls were repeated; differences of one item are noise.
 * `describe_sheet_for_raster` precision is not measured, and 64-80% recall is not good
-  enough for automatic takeoff; the MVP flags raster sheets and keeps them manual.
+  enough for automatic takeoff, so it is not used: scanned sheets are traced locally
+  (`raster_extract.py`, local OCR) and every item on them goes to review (docs/SCANNED.md).
 * Prices are list prices for prompts under 100K tokens (Haiku's higher rate card above
   that never applies to these requests).
 
