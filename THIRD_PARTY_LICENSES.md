@@ -181,6 +181,31 @@ The production dependency tree of `frontend/package.json`, bundled into the buil
 | use-callback-ref | 1.3.3 | MIT | ok | https://github.com/theKashey/use-callback-ref/ |
 | use-sidecar | 1.1.3 | MIT | ok | https://github.com/theKashey/use-sidecar |
 
+## Training-only Python packages (symbol detector, not shipped, 12)
+
+`backend/requirements-train.txt`: PyTorch (BSD-3-Clause; its wheel also bundles components under
+the other licences in its expression), ONNX (Apache-2.0) and onnxscript (MIT), with their
+dependencies, minus what the runtime already lists. They train the scanned-sheet symbol detector
+and export it to ONNX (docs/DETECTOR.md) on a training machine; the server never imports them and
+the Docker image does not install them. Production inference runs the exported model on
+onnxruntime (MIT, listed above). Resolved for Darwin arm64, Python 3.12; the default PyPI PyTorch wheel for Linux
+x86-64 also pulls NVIDIA's CUDA runtime packages (NVIDIA licence, training machines only).
+
+| Package | Version | Licence | Policy | URL |
+|---|---|---|---|---|
+| filelock | 4.2.4 | MIT | ok | https://github.com/tox-dev/py-filelock |
+| fsspec | 2026.9.0 | BSD-3-Clause | ok | https://github.com/fsspec/filesystem_spec |
+| Jinja2 | 3.1.6 | BSD-3-Clause | ok | https://github.com/pallets/jinja/ |
+| MarkupSafe | 3.0.4 | BSD-3-Clause | ok | https://github.com/pallets/markupsafe/ |
+| ml_dtypes | 0.6.0 | Apache-2.0 | ok | https://github.com/jax-ml/ml_dtypes |
+| mpmath | 1.3.0 | BSD-3-Clause | ok | https://github.com/fredrik-johansson/mpmath |
+| networkx | 3.7 | BSD-3-Clause | ok | https://networkx.org/ |
+| onnx | 1.23.2 | Apache-2.0 | ok | https://onnx.ai/ |
+| onnx-ir | 1.1.0 | Apache-2.0 | ok | https://onnx.ai/ir-py |
+| onnxscript | 0.7.2 | MIT | ok | https://microsoft.github.io/onnxscript/ |
+| sympy | 1.14.0 | BSD-3-Clause | ok | https://github.com/sympy/sympy |
+| torch | 2.14.1 | Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT | ok | https://pytorch.org |
+
 ## Bundled native libraries, models, fonts and system components
 
 | Component | Shipped in | Licence | Policy | URL |

@@ -11,6 +11,12 @@ include ``requirements.txt``) are installed into a throw-away virtualenv togethe
 ``pip-licenses`` (a dev tool: it never reaches the product), and every installed
 distribution except the tool itself and pip is listed.
 
+Training only: ``backend/requirements-train.txt`` (PyTorch, ONNX, onnxscript for the symbol
+detector, docs/DETECTOR.md) is resolved with ``pip install --dry-run --report`` in the same
+throw-away virtualenv (package metadata only, nothing large is downloaded) and listed in a
+section of its own: those packages run on a training machine and are never shipped, so the
+policy check does not apply to them (``--no-train`` leaves the section out).
+
 npm: the production dependency tree of the web app (``npm ls --omit=dev --all``; run
 ``npm ci`` in ``frontend/`` first), each package's licence and URL read from its own
 ``package.json``. These are what the built web app bundles.
@@ -41,6 +47,7 @@ BACKEND = REPO / "backend"
 FRONTEND = REPO / "frontend"
 OUT = REPO / "THIRD_PARTY_LICENSES.md"
 REQUIREMENTS = [BACKEND / "requirements-postgres.txt", BACKEND / "requirements-monitoring.txt"]
+TRAIN_REQUIREMENTS = BACKEND / "requirements-train.txt"
 PIP_LICENSES = "pip-licenses==5.5.5"
 #: The tool and its own dependencies (installed after the snapshot, never listed).
 TOOL_PACKAGES = {"pip", "setuptools", "wheel", "pip-licenses", "prettytable", "wcwidth", "tomli"}
@@ -49,7 +56,7 @@ PERMISSIVE = {
     "MIT", "MIT-0", "MIT-CMU", "BSD-2-Clause", "BSD-3-Clause", "BSD-4-Clause", "0BSD", "Apache-2.0", "ISC",
     "PSF-2.0", "Python-2.0", "Unlicense", "CC0-1.0", "Zlib", "HPND", "PostgreSQL", "OFL-1.1", "BlueOak-1.0.0",
     "CC-BY-4.0", "Public-Domain", "BSL-1.0", "FTL", "IJG", "Libpng", "libtiff", "Bitstream-Vera", "curl",
-    "OpenSSL", "X11", "NCSA", "bzip2-1.0.6", "OLDAP-2.8",
+    "OpenSSL", "X11", "NCSA", "bzip2-1.0.6", "OLDAP-2.8", "Apache-2.0 WITH LLVM-exception",
 }
 WEAK_COPYLEFT = {"MPL-2.0", "LGPL-2.1-or-later", "LGPL-2.1-only", "LGPL-3.0-or-later", "LGPL-3.0-only", "EPL-2.0",
                  "GPL-3.0-with-GCC-exception"}
@@ -140,7 +147,47 @@ def normalize_expr(raw: str) -> str:
 
 # ------------------------------------------------------------------------------ Python
 
-def python_packages(python: str | None, keep_venv: Path | None = None) -> list[dict]:
+def _meta_license(meta: dict) -> str:
+    """Licence of a package from its core metadata (as in a ``pip --report``)."""
+    expr = str(meta.get("license_expression") or "").strip()
+    if expr:
+        return normalize_expr(expr)
+    text = " ".join(str(meta.get("license") or "").split())
+    if text and len(text) <= 60 and classify(normalize_expr(text)) != "unknown":
+        return normalize_expr(text)
+    classifiers = [c.split("::")[-1].strip() for c in meta.get("classifier") or [] if c.startswith("License ::")]
+    classifiers = [c for c in classifiers if c != "OSI Approved"]
+    return normalize_expr(";".join(classifiers)) if classifiers else "UNKNOWN"
+
+
+def training_packages(pip: list[str], runtime: set[str]) -> tuple[list[dict], str]:
+    """Training-only packages (``requirements-train.txt`` minus the runtime set) and the
+    platform they were resolved for. Resolution only: nothing is installed."""
+    with tempfile.TemporaryDirectory(prefix="licenses-train-") as tmp:
+        report = Path(tmp) / "report.json"
+        # pip reports License-Expression (core metadata 2.4) from 25.1 on.
+        subprocess.run([*pip, "install", "-q", "--upgrade", "pip>=25.1"], check=True)
+        print(f"resolving {TRAIN_REQUIREMENTS.relative_to(REPO)} (dry run) ...", file=sys.stderr)
+        subprocess.run([*pip, "install", "-q", "--dry-run", "--ignore-installed", "--report", str(report),
+                        "-r", str(TRAIN_REQUIREMENTS)], check=True)
+        data = json.loads(report.read_text(encoding="utf-8"))
+    env = data.get("environment") or {}
+    platform = f"{env.get('platform_system', '?')} {env.get('platform_machine', '?')}, Python {env.get('python_version', '?')}"
+    rows = []
+    for item in data.get("install") or []:
+        meta = item.get("metadata") or {}
+        name = meta.get("name", "?")
+        if name.lower() in runtime or name.lower() in TOOL_PACKAGES:
+            continue
+        url = next((u.split(",", 1)[1].strip() for u in meta.get("project_url") or []
+                    if u.lower().startswith(("homepage", "source", "repository"))), None)
+        rows.append({"name": name, "version": meta.get("version", "?"), "license": OVERRIDES.get(name) or _meta_license(meta),
+                     "url": url or meta.get("home_page") or f"https://pypi.org/project/{name}/"})
+    return sorted(rows, key=lambda r: r["name"].lower()), platform
+
+
+def python_packages(python: str | None, keep_venv: Path | None = None, *, train: bool = False
+                    ) -> tuple[list[dict], list[dict], str]:
     with tempfile.TemporaryDirectory(prefix="licenses-venv-") as tmp:
         env_dir = keep_venv or Path(tmp) / "venv"
         if not (env_dir / "pyvenv.cfg").is_file():
@@ -156,6 +203,7 @@ def python_packages(python: str | None, keep_venv: Path | None = None) -> list[d
         listed = json.loads(subprocess.run([*pip, "list", "--format=json"], check=True, capture_output=True,
                                            text=True).stdout)
         runtime = sorted({p["name"] for p in listed} - TOOL_PACKAGES, key=str.lower)
+        train_rows, platform = (training_packages(pip, {n.lower() for n in runtime}) if train else ([], ""))
         subprocess.run([*pip, "install", "-q", PIP_LICENSES], check=True)
         out = subprocess.run(
             [py, "-m", "piplicenses", "--format=json", "--with-urls", "--from=mixed", "--packages", *runtime],
@@ -166,7 +214,7 @@ def python_packages(python: str | None, keep_venv: Path | None = None) -> list[d
         lic = OVERRIDES.get(p["Name"]) or normalize_expr(p.get("License", ""))
         rows.append({"name": p["Name"], "version": p["Version"], "license": lic,
                      "url": p.get("URL") if p.get("URL") not in (None, "UNKNOWN") else f"https://pypi.org/project/{p['Name']}/"})
-    return sorted(rows, key=lambda r: r["name"].lower())
+    return sorted(rows, key=lambda r: r["name"].lower()), train_rows, platform
 
 
 # --------------------------------------------------------------------------------- npm
@@ -268,13 +316,30 @@ def _curated_class(lic: str) -> str:
     return classify(lic)
 
 
-def render(py: list[dict], npm: list[dict]) -> str:
-    def table(rows: list[dict]) -> str:
+def render(py: list[dict], npm: list[dict], train: list[dict] | None = None, platform: str = "") -> str:
+    def table(rows: list[dict], *, shipped: bool = True) -> str:
         lines = ["| Package | Version | Licence | Policy | URL |", "|---|---|---|---|---|"]
         for r in rows:
             c = classify(r["license"])
-            lines.append(f"| {r['name']} | {r['version']} | {r['license']} | {'ok' if c == 'permissive' else _NOTES[c]} | {r['url']} |")
+            note = "ok" if c == "permissive" else _NOTES[c] if shipped else "training only, not shipped: review"
+            lines.append(f"| {r['name']} | {r['version']} | {r['license']} | {note} | {r['url']} |")
         return "\n".join(lines)
+
+    train_section = ""
+    if train:
+        train_section = f"""
+## Training-only Python packages (symbol detector, not shipped, {len(train)})
+
+`backend/requirements-train.txt`: PyTorch (BSD-3-Clause; its wheel also bundles components under
+the other licences in its expression), ONNX (Apache-2.0) and onnxscript (MIT), with their
+dependencies, minus what the runtime already lists. They train the scanned-sheet symbol detector
+and export it to ONNX (docs/DETECTOR.md) on a training machine; the server never imports them and
+the Docker image does not install them. Production inference runs the exported model on
+onnxruntime (MIT, listed above). Resolved for {platform}; the default PyPI PyTorch wheel for Linux
+x86-64 also pulls NVIDIA's CUDA runtime packages (NVIDIA licence, training machines only).
+
+{table(train, shipped=False)}
+"""
 
     curated = ["| Component | Shipped in | Licence | Policy | URL |", "|---|---|---|---|---|"]
     for comp, where, lic, url in CURATED:
@@ -325,7 +390,7 @@ Installed from `backend/requirements-postgres.txt` and `backend/requirements-mon
 The production dependency tree of `frontend/package.json`, bundled into the built web app.
 
 {table(npm)}
-
+{train_section}
 ## Bundled native libraries, models, fonts and system components
 
 {chr(10).join(curated)}
@@ -345,15 +410,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--python", help="interpreter for the throw-away venv (default: this one; use 3.12)")
     ap.add_argument("--json", type=Path, help="also write the raw package lists as JSON here")
     ap.add_argument("--venv", type=Path, help="reuse (or create) this virtualenv instead of a throw-away one")
+    ap.add_argument("--no-train", action="store_true", help="leave out the training-only section")
     args = ap.parse_args(argv)
-    py = python_packages(args.python, args.venv)
+    py, train, platform = python_packages(args.python, args.venv, train=not (args.check or args.no_train))
     npm = npm_packages()
     if args.json:
-        args.json.write_text(json.dumps({"python": py, "npm": npm}, indent=2), encoding="utf-8")
+        args.json.write_text(json.dumps({"python": py, "npm": npm, "training": train}, indent=2), encoding="utf-8")
     bad = check(py, npm)
-    print(f"{len(py)} Python packages, {len(npm)} npm packages, {len(CURATED)} curated components", file=sys.stderr)
+    print(f"{len(py)} Python packages, {len(npm)} npm packages, {len(train)} training-only packages, "
+          f"{len(CURATED)} curated components", file=sys.stderr)
     if not args.check:
-        OUT.write_text(render(py, npm), encoding="utf-8")
+        OUT.write_text(render(py, npm, train, platform), encoding="utf-8")
         print(f"wrote {OUT.relative_to(REPO)}", file=sys.stderr)
     if bad:
         print("Licences that are not allowed or not recognised:\n  " + "\n  ".join(bad), file=sys.stderr)
