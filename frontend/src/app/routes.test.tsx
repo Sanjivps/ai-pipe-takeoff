@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { makeHealth, makeProject } from '@/test/fixtures';
+import { makeHealth, makeProject, makeSheet, makeSheetDetail } from '@/test/fixtures';
 import { mockApi } from '@/test/mockApi';
 import { renderRoute } from '@/test/utils';
 
@@ -48,9 +48,14 @@ describe('app routes', () => {
   });
 
   it('opens the viewer full screen without the top bar', async () => {
-    mockServer();
+    mockApi({
+      'GET /api/health': makeHealth(),
+      'GET /api/sheets/s1': makeSheetDetail({
+        sheet: makeSheet({ id: 's1', project_id: 'p1', sheet_number: 'P1.0A' }),
+      }),
+    });
     renderRoute('/projects/p1/sheets/s1');
-    expect(await screen.findByRole('heading', { name: 'Sheet viewer' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'P1.0A' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Estimator' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Back to sheets/ })).toHaveAttribute(
       'href',

@@ -104,7 +104,7 @@ export function SheetViewer({ projectId, sheetId, nav }: SheetViewerProps) {
               description="It may have been removed with its document. Go back to the sheet list to pick another one."
               action={
                 <Link to={nav.backHref} className={buttonClasses({ variant: 'primary' })}>
-                  Back to sheets
+                  Open the sheet list
                 </Link>
               }
             />
@@ -134,7 +134,11 @@ export function SheetViewer({ projectId, sheetId, nav }: SheetViewerProps) {
 function BareHeader({ nav }: { nav: SheetNav }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
-      <Link to={nav.backHref} className={buttonClasses({ variant: 'ghost', size: 'sm' })}>
+      <Link
+        to={nav.backHref}
+        aria-label="Back to sheets"
+        className={buttonClasses({ variant: 'ghost', size: 'sm' })}
+      >
         <ArrowLeft aria-hidden="true" />
         Sheets
       </Link>
@@ -146,7 +150,11 @@ function ViewerSkeleton({ nav }: { nav: SheetNav }) {
   return (
     <div className="flex h-dvh flex-col bg-canvas" aria-busy="true">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
-        <Link to={nav.backHref} className={buttonClasses({ variant: 'ghost', size: 'sm' })}>
+        <Link
+          to={nav.backHref}
+          aria-label="Back to sheets"
+          className={buttonClasses({ variant: 'ghost', size: 'sm' })}
+        >
           <ArrowLeft aria-hidden="true" />
           Sheets
         </Link>

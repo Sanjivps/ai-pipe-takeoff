@@ -266,6 +266,7 @@ export function ItemsTable() {
     if (!el) return;
     const measure = () => setViewportH(el.clientHeight || TABLE_HEIGHT);
     measure();
+    if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();

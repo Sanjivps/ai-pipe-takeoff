@@ -129,8 +129,10 @@ function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
 
 function ReviewButton() {
   const { actions } = useViewerServices();
-  const { reviewQueue } = useViewerModel();
+  const { reviewQueue, detail } = useViewerModel();
   const n = reviewQueue.length;
+  const empty = detail.pipes.length + detail.fittings.length + detail.fixtures.length === 0;
+  if (n === 0 && empty) return null;
   if (n === 0) {
     return (
       <span className="flex h-8 items-center gap-1.5 rounded px-2.5 text-sm font-medium text-success-fg">
@@ -251,6 +253,7 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
     <header className="relative flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
       <Link
         to={nav.backHref}
+        aria-label="Back to sheets"
         className={buttonClasses({ variant: 'ghost', size: 'sm', className: 'shrink-0' })}
       >
         <ArrowLeft aria-hidden="true" />

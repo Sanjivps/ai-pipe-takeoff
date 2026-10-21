@@ -1,0 +1,216 @@
+/**
+ * Integration tests: the full viewer route through the real query hooks, with the API mocked
+ * at fetch level. Canvas geometry is covered by the lib/ unit tests; here we check the review
+ * workflow, inspector edits, undo, and the empty/raster/error states.
+ */
+import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import type { PipeOut, SheetDetail } from '@/api/types';
+import {
+  makeFitting,
+  makeFixture,
+  makeMeta,
+  makePipe,
+  makeSheet,
+  makeSheetDetail,
+} from '@/test/fixtures';
+import { mockApi } from '@/test/mockApi';
+import { renderRoute } from '@/test/utils';
+
+const SHEET_ID = 'sheet';
+const PATH = `/projects/proj/sheets/${SHEET_ID}`;
+
+function detail(overrides: Partial<SheetDetail> = {}): SheetDetail {
+  return makeSheetDetail({
+    sheet: makeSheet({ id: SHEET_ID, sheet_number: 'P1.0A', title: 'FIRST FLOOR PLUMBING PLAN' }),
+    pipes: [
+      makePipe({
+        id: 'p-ok',
+        system: 'SAN',
+        size_in: 4,
+        points: [
+          [100, 100],
+          [300, 100],
+        ],
+      }),
+      makePipe({
+        id: 'p-nosize',
+        system: 'CW',
+        size_in: null,
+        size_label: null,
+        points: [
+          [100, 400],
+          [300, 400],
+        ],
+      }),
+      makePipe({
+        id: 'p-unknown',
+        system: 'UNKNOWN',
+        size_in: 2,
+        points: [
+          [500, 50],
+          [700, 50],
+        ],
+      }),
+    ],
+    fittings: [makeFitting({ id: 'f1', x: 300, y: 100 })],
+    fixtures: [makeFixture({ id: 'x1', tag: 'WC' })],
+    ...overrides,
+  });
+}
+
+/** Mock API with an in-memory pipe list so PATCH/DELETE round-trip. */
+function setup(initial: SheetDetail = detail()) {
+  const state = { detail: structuredClone(initial) };
+  const api = mockApi({
+    'GET /api/meta': makeMeta(),
+    [`GET /api/sheets/${SHEET_ID}`]: () => state.detail,
+    'GET /api/projects/proj/sheets': () => [state.detail.sheet],
+    'GET /api/projects/proj/jobs': [],
+    'GET /api/projects/proj': { status: 404, body: { detail: 'not needed' } },
+    'PATCH /api/pipes/:id': ({ params, body }) => {
+      const patch = body as Partial<PipeOut>;
+      const pipes = state.detail.pipes.map((p) =>
+        p.id === params.id ? { ...p, ...patch, status: patch.status ?? 'edited' } : p,
+      );
+      state.detail = { ...state.detail, pipes };
+      return pipes.find((p) => p.id === params.id);
+    },
+    'DELETE /api/pipes/:id': ({ params }) => {
+      state.detail = {
+        ...state.detail,
+        pipes: state.detail.pipes.filter((p) => p.id !== params.id),
+      };
+      return { status: 204 };
+    },
+  });
+  const view = renderRoute(PATH);
+  return { ...view, api, state };
+}
+
+describe('SheetViewer', () => {
+  it('shows the sheet, the review counter and the items table', async () => {
+    setup();
+    expect(await screen.findByRole('heading', { name: 'P1.0A' })).toBeInTheDocument();
+    // Two flagged pipes: no size, unknown system.
+    const review = await screen.findByRole('button', { name: /needs review/i });
+    expect(review).toHaveTextContent('2');
+    // Sheet panel when nothing is selected.
+    expect(screen.getByRole('complementary', { name: 'Sheet details' })).toBeInTheDocument();
+    expect(screen.getByText('Read from the drawing')).toBeInTheDocument();
+    // Items table lists the pipes.
+    const table = screen.getByRole('region', { name: 'Items' });
+    expect(within(table).getAllByRole('row').length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('steps through flagged items with N and verifies with Enter, then undoes', async () => {
+    const { user, api, state } = setup();
+    await screen.findByRole('button', { name: /needs review/i });
+
+    await user.keyboard('n');
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    // Reading order: the unknown-system pipe at the top of the sheet comes first.
+    expect(within(inspector).getByText('Needs review')).toBeInTheDocument();
+    expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument();
+
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/pipes/p-unknown',
+          body: { status: 'verified' },
+        }),
+      ),
+    );
+    expect(state.detail.pipes.find((p) => p.id === 'p-unknown')?.status).toBe('verified');
+    // The loop moved on to the remaining flagged pipe.
+    await waitFor(() => expect(within(inspector).getByText(/No size/)).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /needs review/i })).toHaveTextContent('1');
+
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() =>
+      expect(state.detail.pipes.find((p) => p.id === 'p-unknown')?.status).toBe('auto'),
+    );
+    expect(await screen.findByText('Undid: Mark verified')).toBeInTheDocument();
+  });
+
+  it('edits a pipe from the inspector and deletes it with the keyboard', async () => {
+    const { user, api, state } = setup();
+    const table = await screen.findByRole('region', { name: 'Items' });
+    // Rows are sorted as returned; click the sanitary pipe.
+    await user.click(within(table).getAllByText('Sanitary / Waste')[0]!);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+
+    await user.click(within(inspector).getByRole('radio', { name: 'Vent' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/pipes/p-ok',
+          body: { system: 'VENT' },
+        }),
+      ),
+    );
+    expect(state.detail.pipes.find((p) => p.id === 'p-ok')?.system).toBe('VENT');
+
+    await user.keyboard('{Delete}');
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ method: 'DELETE', path: '/api/pipes/p-ok' }),
+      ),
+    );
+    // Selection cleared: back to the sheet panel.
+    expect(await screen.findByRole('complementary', { name: 'Sheet details' })).toBeInTheDocument();
+  });
+
+  it('explains flattened (raster) sheets and keeps the manual tools', async () => {
+    setup(
+      makeSheetDetail({
+        sheet: makeSheet({
+          id: SHEET_ID,
+          is_raster: true,
+          has_vector: false,
+          status: 'skipped',
+          scale: {
+            pts_per_ft: null,
+            text: null,
+            source: 'none',
+            nts: false,
+            confidence: 0,
+            warning: null,
+          },
+        }),
+      }),
+    );
+    expect(await screen.findByText('This sheet is a flattened image')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Draw pipe' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Calibrate scale' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /scale: not set/i })).toBeInTheDocument();
+    // No items at all: no review counter.
+    expect(screen.queryByRole('button', { name: /needs review/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a clear message when the sheet no longer exists', async () => {
+    mockApi({
+      'GET /api/meta': makeMeta(),
+      [`GET /api/sheets/${SHEET_ID}`]: { status: 404, body: { detail: 'Sheet not found' } },
+      'GET /api/projects/proj/sheets': [],
+      'GET /api/projects/proj/jobs': [],
+    });
+    renderRoute(PATH);
+    expect(await screen.findByText('This sheet doesn’t exist anymore')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open the sheet list' })).toHaveAttribute(
+      'href',
+      '/projects/proj/sheets',
+    );
+  });
+
+  it('opens the shortcuts dialog with ?', async () => {
+    const { user } = setup();
+    await screen.findByRole('heading', { name: 'P1.0A' });
+    await user.keyboard('?');
+    expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+  });
+});

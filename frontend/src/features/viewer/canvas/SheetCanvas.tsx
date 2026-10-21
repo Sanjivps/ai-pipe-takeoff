@@ -65,11 +65,13 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
     if (!el) return;
     const measure = () => controller.setContainer(el.getBoundingClientRect());
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
+    // ResizeObserver catches panel changes (table collapse, inspector); window resize is the
+    // fallback where it's unavailable.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(el);
     window.addEventListener('resize', measure);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
   }, [controller]);
