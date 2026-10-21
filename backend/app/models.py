@@ -89,6 +89,8 @@ class Document(Base):
     #: SHA-256 of the uploaded bytes: the same file uploaded twice into a project is refused.
     sha256: Mapped[Optional[str]] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    #: Uploaded format: "pdf", or "dxf" / "dwg" (CAD drawing, see pipeline/dxf_extract.py).
+    source_format: Mapped[str] = mapped_column(String(8), default="pdf", server_default="pdf")
 
     project: Mapped[Project] = relationship(back_populates="documents")
     sheets: Mapped[list[Sheet]] = relationship(

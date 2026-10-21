@@ -104,6 +104,8 @@ class DocumentOut(ORM):
     kind: Optional[Literal["vector", "raster", "mixed"]] = None
     error: Optional[str] = None
     created_at: datetime
+    #: The uploaded file's format: a PDF set, or a CAD drawing (DXF, or DWG converted to DXF).
+    source_format: Literal["pdf", "dxf", "dwg"] = "pdf"
 
 
 class JobOut(ORM):

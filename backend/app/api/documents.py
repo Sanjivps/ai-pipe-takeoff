@@ -19,7 +19,7 @@ from app.models import Document, Job, Project, new_id
 from app.pipeline import orchestrator
 from app.pipeline.pdf_extract import MUPDF_LOCK
 from app.schemas import DocumentOut, JobOut, UploadResult
-from app.services import history_events
+from app.services import cad_intake, history_events
 from app.services.errors import Conflict, InvalidInput, NotFound, ServiceError
 from app.services.serializers import document_out, job_out
 
@@ -38,10 +38,10 @@ class UnsupportedMedia(ServiceError):
     status_code = 415
 
 
-def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> tuple[int, str]:
-    """Stream the upload to ``dest`` enforcing the size limit and the %PDF magic.
+def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> tuple[int, str, str]:
+    """Stream the upload to ``dest`` enforcing the size limit and the file type (PDF, DXF, DWG).
 
-    Returns (size in bytes, SHA-256 hex digest).
+    Returns (size in bytes, SHA-256 hex digest, source format "pdf" | "dxf" | "dwg").
     """
     size = 0
     head = b""
@@ -50,8 +50,8 @@ def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> tuple[int, str]:
         while chunk := upload.file.read(_CHUNK):
             if len(head) < _MAGIC_WINDOW:
                 head += chunk[: _MAGIC_WINDOW - len(head)]
-                if len(head) >= _MAGIC_WINDOW and b"%PDF-" not in head:
-                    raise UnsupportedMedia("File is not a PDF")
+                if len(head) >= _MAGIC_WINDOW:
+                    cad_intake.check_head(head, upload.filename)  # 415 early for unsupported files
             size += len(chunk)
             if size > max_bytes:
                 raise PayloadTooLarge(f"File exceeds the {max_bytes // (1024 * 1024)} MB upload limit")
@@ -59,9 +59,7 @@ def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> tuple[int, str]:
             digest.update(chunk)
     if size == 0:
         raise InvalidInput("Uploaded file is empty")
-    if b"%PDF-" not in head:
-        raise UnsupportedMedia("File is not a PDF")
-    return size, digest.hexdigest()
+    return size, digest.hexdigest(), cad_intake.source_format(head, upload.filename)
 
 
 def _refuse_duplicate(session, project_id: str, sha256: str) -> None:
@@ -133,11 +131,14 @@ def upload_document(
     doc_dir = storage.ensure_document_dir(project.id, document_id)
     try:
         part = doc_dir / "upload.part"
-        size, sha256 = _receive(file, part, settings.max_upload_bytes)
+        size, sha256, source_format = _receive(file, part, settings.max_upload_bytes)
         if not allow_duplicate:
             _refuse_duplicate(session, project.id, sha256)
-        page_count = _inspect_pdf(part, settings.MAX_PAGES)
-        os.replace(part, storage.source_pdf_path(project.id, document_id))
+        if source_format == "pdf":
+            page_count = _inspect_pdf(part, settings.MAX_PAGES)
+            os.replace(part, storage.source_pdf_path(project.id, document_id))
+        else:  # DXF / DWG: kept as source.dxf / source.dwg; the job writes source.pdf
+            page_count = cad_intake.accept(part, doc_dir, source_format, settings.MAX_PAGES)
 
         doc = Document(
             id=document_id,
@@ -147,6 +148,7 @@ def upload_document(
             page_count=page_count,
             status="queued",
             sha256=sha256,
+            source_format=source_format,
         )
         session.add(doc)
         session.flush()
@@ -181,7 +183,8 @@ def reanalyze_document(document_id: str, session: DB) -> JobOut:
     )
     if busy:  # also covers sheet re-analysis jobs, which carry the document id
         raise Conflict("This file is already being analyzed — wait for that job to finish")
-    if not storage.source_pdf_path(doc.project_id, doc.id).is_file():
+    doc_dir = storage.document_dir(doc.project_id, doc.id)
+    if not cad_intake.source_file(doc_dir, doc.source_format).is_file():
         raise NotFound("The uploaded file is missing. Delete it and upload it again.")
     history_events.record_document_retry(session, doc)
     doc.status, doc.error = "queued", None
@@ -223,7 +226,8 @@ def document_file(document_id: str, session: DB) -> FileResponse:
     return FileResponse(
         path,
         media_type="application/pdf",
-        filename=doc.filename,
+        # a CAD upload is served as the PDF of its sheets (written by the analysis)
+        filename=doc.filename if doc.source_format in (None, "pdf") else f"{Path(doc.filename).stem}.pdf",
         content_disposition_type="inline",
         headers={"Cache-Control": "private, max-age=3600"},
     )

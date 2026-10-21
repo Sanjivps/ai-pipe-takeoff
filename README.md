@@ -8,7 +8,8 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
 ## How it works for the estimator
 
 1. **Create a project and upload the drawing set** (PDF, up to 200 MB and 500 pages by
-   default). Uploading the same file to a project twice is caught (it would count every
+   default — or the CAD file itself: DXF, or DWG when the ODA File Converter or LibreDWG's
+   `dwg2dxf` is installed; each layout becomes a sheet with its exact viewport scale). Uploading the same file to a project twice is caught (it would count every
    sheet twice); a file whose analysis failed or was interrupted can be re-analyzed from the
    project page.
 2. **Sheets are classified automatically**: sheet number, title, discipline and type are

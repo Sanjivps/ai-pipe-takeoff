@@ -100,6 +100,7 @@ def get_db() -> Iterator[Session]:
 _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("fittings", "existing", "BOOLEAN NOT NULL DEFAULT 0"),
     ("documents", "sha256", "VARCHAR(64)"),
+    ("documents", "source_format", "VARCHAR(8) NOT NULL DEFAULT 'pdf'"),
 )
 
 

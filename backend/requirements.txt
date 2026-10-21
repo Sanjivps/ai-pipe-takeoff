@@ -14,5 +14,8 @@ opencv-python-headless==5.0.0.93
 shapely==2.2.0
 openpyxl==3.1.5
 pillow==13.0.0  # lets openpyxl keep pictures (logos) in client Excel templates
+# CAD intake (DXF / DWG via a converter): reading (MIT) and sheet rendering (PSF-based).
+ezdxf==1.4.5
+matplotlib==3.11.2
 # Password hashing for user accounts (Argon2id).
 argon2-cffi==25.1.0

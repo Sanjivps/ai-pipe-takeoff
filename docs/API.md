@@ -29,11 +29,11 @@ client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOC
 ## Documents & jobs
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/projects/{pid}/documents` | multipart `file` (PDF); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`; the message names the earlier upload); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) or over `MAX_PAGES` pages; 415 not a PDF; 422 damaged, password-protected or empty PDF |
+| POST | `/projects/{pid}/documents` | multipart `file` (PDF, DXF or DWG — recognized from the file's first bytes); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`; the message names the earlier upload); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) or over `MAX_PAGES` pages (sheets for a DXF); 415 not a PDF / DXF / DWG, a DWG while no converter is installed ("DWG files need conversion — save as DXF or PDF from AutoCAD/Revit, or ask your administrator to install the ODA File Converter."), or an IFC model ("IFC models are not supported yet; export sheets as PDF or DXF."); 422 damaged, password-protected or empty PDF, unreadable or empty DXF. `DocumentOut.source_format` is `pdf`, `dxf` or `dwg`; a DXF's `page_count` is its sheet count (0 for a DWG, or a DXF over 40 MB, until the analysis has read it) |
 | GET | `/projects/{pid}/documents` | | `DocumentOut[]` |
 | POST | `/documents/{did}/reanalyze` | | `JobOut` (202) — analyzes a file again from scratch, rebuilding its sheets. Only for a document with status `error` (failed or interrupted by a restart; 409 otherwise, and 409 while a job for it is active); 404 when the uploaded file is gone |
 | DELETE | `/documents/{did}` | | 204 (removes its sheets/items/files) |
-| GET | `/documents/{did}/file` | | original PDF (`application/pdf`) |
+| GET | `/documents/{did}/file` | | original PDF (`application/pdf`); for a DXF / DWG, the PDF of its sheets written by the analysis (`<name>.pdf`) |
 | GET | `/jobs/{jid}` | | `JobOut` |
 | GET | `/projects/{pid}/jobs?active=true` | | `JobOut[]` |
 
@@ -76,6 +76,12 @@ In production the backend also serves the built SPA from `frontend/dist` with an
 `index.html` fallback for client-side routes.
 
 ## Field notes
+
+* **CAD uploads** (DXF; DWG through the ODA File Converter or LibreDWG's `dwg2dxf`, found on
+  `PATH` or via `DWG_CONVERTER`): each paper-space layout with a viewport is a sheet (model
+  space alone is fitted on an ARCH D sheet at a standard scale, with a warning). View scales
+  come from the viewports exactly (`source: "text"`, confidence 1); everything else (sheets,
+  pipes, review, exports) works as for a PDF.
 
 * **Scale** (`ScaleOut.source`): `text` (scale note), `measured` (from dimension strings —
   e.g. a half-size print whose note says 1/4" but whose dimensions measure 1/8"; comes with

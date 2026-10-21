@@ -37,7 +37,7 @@ from sqlalchemy import delete, func, select
 from app import db, storage
 from app.config import get_settings
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
-from app.pipeline import fixtures, labels, llm, pdf_extract, pipe_network, scale_views, sheet_meta
+from app.pipeline import dxf_extract, fixtures, labels, llm, pdf_extract, pipe_network, scale_views, sheet_meta
 from app.pipeline import legend as legend_parser
 from app.pipeline.types import (
     Legend,
@@ -175,6 +175,9 @@ def analyze_page(
 
     report(0.05, f"{label}: finding views and scale")
     views: list[View] = _guard(warnings, "finding the drawing views", lambda: list(scale_views.detect_views(page)), [])
+    if getattr(page, "cad_views", None):  # CAD viewports: exact scales (DXF / DWG)
+        views = _guard(warnings, "reading the CAD viewports", lambda: dxf_extract.with_cad_views(page.cad_views, views),
+                       views)
     scale = _guard(warnings, "reading the drawing scale", lambda: scale_views.primary_scale(views, page), ScaleInfo())
     if not isinstance(scale, ScaleInfo):
         warnings.append(INVALID_SCALE_WARNING)
@@ -434,11 +437,15 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
             return
         settings = project_settings.load(doc.project)
         project_id = doc.project_id
+        source_format = getattr(doc, "source_format", None) or "pdf"
         doc.status = "processing"
         doc.error = None
 
     doc_dir = storage.ensure_document_dir(project_id, document_id)
     pdf_path = storage.source_pdf_path(project_id, document_id)
+    extract = pdf_extract.extract_document
+    if source_format in ("dxf", "dwg"):  # CAD upload: same PageData + artifacts (incl. source.pdf)
+        extract, pdf_path = dxf_extract.extract_document, dxf_extract.cad_source_path(doc_dir, source_format)
 
     # 1. Extraction + rendering --------------------------------------------------------
     # Pages come back as geometry-free stubs; each step below loads one page's geometry
@@ -446,7 +453,7 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     progress(_P_EXTRACT[0], "Opening the drawing set")
     try:
         stubs: list[PageData] = list(
-            pdf_extract.extract_document(
+            extract(
                 str(pdf_path),
                 str(doc_dir),
                 render_dpi=get_settings().RENDER_DPI,

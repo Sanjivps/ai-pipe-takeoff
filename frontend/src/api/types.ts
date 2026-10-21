@@ -170,7 +170,11 @@ export interface DocumentOut {
   kind: DocumentKind | null;
   error: string | null;
   created_at: IsoDateTime;
+  /** Uploaded format: a PDF set, or a CAD drawing (DXF, or DWG converted to DXF). */
+  source_format?: DocumentSourceFormat;
 }
+
+export type DocumentSourceFormat = 'pdf' | 'dxf' | 'dwg';
 
 export interface JobOut {
   id: string;
