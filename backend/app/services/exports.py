@@ -140,8 +140,10 @@ def _stored(project: Project) -> tuple[ProjectSettings, ExportTemplate, bytes]:
     settings = project_settings.load(project)
     tpl = settings.export_template
     path = template_path(project.id)
-    if tpl is None or not path.is_file():
+    if tpl is None:
         raise NotFound("No Excel template is set for this project. Upload one in Settings.")
+    if not path.is_file():
+        raise NotFound("The Excel template file is missing from the server. Upload it again in Settings.")
     return settings, tpl, path.read_bytes()
 
 
@@ -337,8 +339,10 @@ def _fill_template(project: Project, settings: ProjectSettings, t: Takeoff,
                    rows: list[export_items.ItemRow]) -> bytes:
     path = template_path(project.id)
     tpl = settings.export_template
-    if tpl is None or not path.is_file():
+    if tpl is None:
         raise NotFound("No Excel template is set for this project. Upload one in Settings.")
+    if not path.is_file():
+        raise NotFound("The Excel template file is missing from the server. Upload it again in Settings.")
     stamp = approval_stamp(getattr(t, "approval", None))
     ctx = export_template.FillContext(
         project_name=project.name,

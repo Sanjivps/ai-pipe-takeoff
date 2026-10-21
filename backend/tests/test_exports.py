@@ -865,6 +865,16 @@ class TestTemplateApi:
         assert r.status_code == status and message in r.json()["detail"], r.text
         assert client.get(f"/api/projects/{analyzed.pid}/settings").json()["export_template"] is None
 
+    def test_a_missing_file_is_reported_plainly(self, client, analyzed, data_dir):
+        pid = analyzed.pid
+        assert self._upload(client, pid).status_code == 201
+        (data_dir / "projects" / pid / "export_template.xlsx").unlink()
+        for r in (client.get(f"/api/projects/{pid}/export-template"),
+                  client.get(f"/api/projects/{pid}/export.xlsx?template=1")):
+            assert r.status_code == 404 and "missing" in r.json()["detail"]
+        assert client.delete(f"/api/projects/{pid}/export-template").status_code == 204
+        assert client.get(f"/api/projects/{pid}/settings").json()["export_template"] is None
+
     def test_unrecognizable_template_is_kept_for_manual_mapping(self, client, analyzed):
         wb = Workbook()
         wb.active.title = "Form"
