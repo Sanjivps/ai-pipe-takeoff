@@ -624,3 +624,31 @@ def test_cli_create_admin_and_reset(capsys):
     assert cli.main(["reset-password", "nobody@example.com"]) == 1
     with TestClient(_app()) as c:
         assert c.get("/api/auth/status").json()["mode"] == "accounts"
+
+
+# ------------------------------------------------------------------------ database portability
+
+def test_added_columns_ddl_is_portable():
+    """Columns added to existing tables (db._ADDED_COLUMNS) must also apply on PostgreSQL."""
+    from types import SimpleNamespace
+
+    def engine(name):
+        return SimpleNamespace(dialect=SimpleNamespace(name=name))
+
+    assert db._portable_ddl("BOOLEAN NOT NULL DEFAULT 0", engine("sqlite")) == "BOOLEAN NOT NULL DEFAULT 0"
+    assert db._portable_ddl("BOOLEAN NOT NULL DEFAULT 0", engine("postgresql")) == "BOOLEAN NOT NULL DEFAULT false"
+    assert db._portable_ddl("BOOLEAN DEFAULT 1", engine("postgresql")) == "BOOLEAN DEFAULT true"
+    assert db._portable_ddl("VARCHAR(64)", engine("postgresql")) == "VARCHAR(64)"
+
+
+def test_old_database_gets_new_columns_on_any_backend():
+    """An install upgraded in place gets the added columns (runs on PostgreSQL with
+    tests.postgres_plugin, on SQLite otherwise)."""
+    from sqlalchemy import inspect, text
+
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE fittings (id VARCHAR(32) PRIMARY KEY, sheet_id VARCHAR(32), x FLOAT)"))
+    db.init_db()
+    columns = {c["name"] for c in inspect(db.get_engine()).get_columns("fittings")}
+    assert "existing" in columns
