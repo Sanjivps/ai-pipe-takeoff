@@ -1,0 +1,519 @@
+{
+ "schema_version": 1,
+ "generator": "holdout/gen_holdout.py",
+ "name": "holdout_h3_dense",
+ "pdf": "holdout_h3_dense.pdf",
+ "description": "H3: 1/8\" dense architecture, poche walls over pipes, trimmed pipes at walls, Type3 text",
+ "variant": "holdout_h3_dense",
+ "page_count": 1,
+ "pages": [
+  {
+   "index": 0,
+   "sheet_number": "P-102",
+   "title": "LEVEL 1 PLUMBING PLAN - OVERALL",
+   "discipline": "plumbing",
+   "sheet_type": "plan",
+   "page_width": 2592.0,
+   "page_height": 1728.0,
+   "rotation": 0,
+   "views": [
+    {
+     "index": 0,
+     "title": "OVERALL PLUMBING PLAN",
+     "number": "1",
+     "kind": "plan",
+     "bbox": [
+      76.0,
+      96.0,
+      2236.0,
+      1536.0
+     ],
+     "pts_per_ft": 9.0,
+     "nts": false,
+     "scale_text": "1/8\" = 1'-0\"",
+     "counted": true
+    }
+   ],
+   "pipes": [
+    {
+     "id": "san3_main",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 6.0,
+     "existing": false,
+     "points": [
+      [
+       220.0,
+       825.0
+      ],
+      [
+       2110.0,
+       825.0
+      ]
+     ],
+     "length_ft": 210.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san3_b0",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 4.0,
+     "existing": false,
+     "points": [
+      [
+       580.0,
+       510.0
+      ],
+      [
+       580.0,
+       825.0
+      ]
+     ],
+     "length_ft": 35.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san3_b1",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 4.0,
+     "existing": false,
+     "points": [
+      [
+       940.0,
+       1140.0
+      ],
+      [
+       940.0,
+       825.0
+      ]
+     ],
+     "length_ft": 35.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san3_b2",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 4.0,
+     "existing": false,
+     "points": [
+      [
+       1300.0,
+       510.0
+      ],
+      [
+       1300.0,
+       825.0
+      ]
+     ],
+     "length_ft": 35.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san3_b3",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 4.0,
+     "existing": false,
+     "points": [
+      [
+       1660.0,
+       1140.0
+      ],
+      [
+       1660.0,
+       825.0
+      ]
+     ],
+     "length_ft": 35.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "cw3_main",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 2.0,
+     "existing": false,
+     "points": [
+      [
+       2155.0,
+       870.0
+      ],
+      [
+       256.0,
+       870.0
+      ]
+     ],
+     "length_ft": 211.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "cw3_b0",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "existing": false,
+     "points": [
+      [
+       616.0,
+       870.0
+      ],
+      [
+       616.0,
+       546.0
+      ]
+     ],
+     "length_ft": 36.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "cw3_b1",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "existing": false,
+     "points": [
+      [
+       976.0,
+       870.0
+      ],
+      [
+       976.0,
+       1104.0
+      ]
+     ],
+     "length_ft": 26.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "cw3_b2",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "existing": false,
+     "points": [
+      [
+       1336.0,
+       870.0
+      ],
+      [
+       1336.0,
+       546.0
+      ]
+     ],
+     "length_ft": 36.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "cw3_b3",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "existing": false,
+     "points": [
+      [
+       1696.0,
+       870.0
+      ],
+      [
+       1696.0,
+       1104.0
+      ]
+     ],
+     "length_ft": 26.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "vent3",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 3.0,
+     "existing": false,
+     "points": [
+      [
+       400.0,
+       780.0
+      ],
+      [
+       1930.0,
+       780.0
+      ]
+     ],
+     "length_ft": 170.0,
+     "counted": true,
+     "labeled": true
+    }
+   ],
+   "fittings": [
+    {
+     "x": 580.0,
+     "y": 825.0,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san3_b0"
+     ]
+    },
+    {
+     "x": 940.0,
+     "y": 825.0,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san3_b1"
+     ]
+    },
+    {
+     "x": 1300.0,
+     "y": 825.0,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san3_b2"
+     ]
+    },
+    {
+     "x": 1660.0,
+     "y": 825.0,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san3_b3"
+     ]
+    },
+    {
+     "x": 616.0,
+     "y": 870.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw3_b0"
+     ]
+    },
+    {
+     "x": 976.0,
+     "y": 870.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw3_b1"
+     ]
+    },
+    {
+     "x": 1336.0,
+     "y": 870.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw3_b2"
+     ]
+    },
+    {
+     "x": 1696.0,
+     "y": 870.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw3_b3"
+     ]
+    }
+   ],
+   "fixtures": [],
+   "labels": [
+    {
+     "text": "6\" SAN",
+     "mode": "above0",
+     "pipe_id": "san3_main",
+     "system": "SAN",
+     "size_in": 6.0,
+     "x": 418.0,
+     "y": 825.0
+    },
+    {
+     "text": "6\" SAN",
+     "mode": "above0",
+     "pipe_id": "san3_main",
+     "system": "SAN",
+     "size_in": 6.0,
+     "x": 1480.0,
+     "y": 825.0
+    },
+    {
+     "text": "4\" SAN",
+     "mode": "rot90",
+     "pipe_id": "san3_b0",
+     "system": "SAN",
+     "size_in": 4.0,
+     "x": 580.0,
+     "y": 739.5
+    },
+    {
+     "text": "4\" SAN",
+     "mode": "rot90",
+     "pipe_id": "san3_b1",
+     "system": "SAN",
+     "size_in": 4.0,
+     "x": 940.0,
+     "y": 910.5
+    },
+    {
+     "text": "4\" SAN",
+     "mode": "rot90",
+     "pipe_id": "san3_b2",
+     "system": "SAN",
+     "size_in": 4.0,
+     "x": 1300.0,
+     "y": 739.5
+    },
+    {
+     "text": "4\" SAN",
+     "mode": "rot90",
+     "pipe_id": "san3_b3",
+     "system": "SAN",
+     "size_in": 4.0,
+     "x": 1660.0,
+     "y": 910.5
+    },
+    {
+     "text": "2\" CW",
+     "mode": "below0",
+     "pipe_id": "cw3_main",
+     "system": "CW",
+     "size_in": 2.0,
+     "x": 1210.0,
+     "y": 870.0
+    },
+    {
+     "text": "2\" CW",
+     "mode": "below0",
+     "pipe_id": "cw3_main",
+     "system": "CW",
+     "size_in": 2.0,
+     "x": 490.0,
+     "y": 870.0
+    },
+    {
+     "text": "1\" CW",
+     "mode": "rot90",
+     "pipe_id": "cw3_b0",
+     "system": "CW",
+     "size_in": 1.0,
+     "x": 616.0,
+     "y": 762.0
+    },
+    {
+     "text": "1\" CW",
+     "mode": "rot90",
+     "pipe_id": "cw3_b1",
+     "system": "CW",
+     "size_in": 1.0,
+     "x": 976.0,
+     "y": 933.0
+    },
+    {
+     "text": "1\" CW",
+     "mode": "rot90",
+     "pipe_id": "cw3_b2",
+     "system": "CW",
+     "size_in": 1.0,
+     "x": 1336.0,
+     "y": 762.0
+    },
+    {
+     "text": "1\" CW",
+     "mode": "rot90",
+     "pipe_id": "cw3_b3",
+     "system": "CW",
+     "size_in": 1.0,
+     "x": 1696.0,
+     "y": 933.0
+    },
+    {
+     "text": "3\" V",
+     "mode": "above0",
+     "pipe_id": "vent3",
+     "system": "VENT",
+     "size_in": 3.0,
+     "x": 724.0,
+     "y": 780.0
+    },
+    {
+     "text": "3\" V",
+     "mode": "above0",
+     "pipe_id": "vent3",
+     "system": "VENT",
+     "size_in": 3.0,
+     "x": 1444.0,
+     "y": 780.0
+    }
+   ],
+   "crossings": [],
+   "aggregates": {
+    "lf_by_system": {
+     "SAN": 350.0,
+     "CW": 335.0,
+     "VENT": 170.0
+    }
+   }
+  }
+ ],
+ "aggregates": {
+  "lf_by_system": {
+   "SAN": 350.0,
+   "CW": 335.0,
+   "VENT": 170.0
+  }
+ }
+}

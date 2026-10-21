@@ -1,0 +1,750 @@
+{
+ "schema_version": 1,
+ "generator": "holdout/gen_holdout.py",
+ "name": "holdout_h2_metric",
+ "pdf": "holdout_h2_metric.pdf",
+ "description": "H2: 42x30 sheet, 1:50 + 1:20 views, colour pens without legend, sleeves, break symbols, P-n tags",
+ "variant": "holdout_h2_metric",
+ "page_count": 1,
+ "pages": [
+  {
+   "index": 0,
+   "sheet_number": "P-201",
+   "title": "LEVEL 2 PLUMBING PLANS",
+   "discipline": "plumbing",
+   "sheet_type": "plan",
+   "page_width": 3024.0,
+   "page_height": 2160.0,
+   "rotation": 0,
+   "views": [
+    {
+     "index": 0,
+     "title": "LEVEL 2 PLUMBING PLAN",
+     "number": "1",
+     "kind": "plan",
+     "bbox": [
+      98.16,
+      148.16,
+      1791.6,
+      1496.0
+     ],
+     "pts_per_ft": 17.28,
+     "nts": false,
+     "scale_text": "1 : 50",
+     "counted": true
+    },
+    {
+     "index": 1,
+     "title": "ENLARGED TOILET ROOM PLAN",
+     "number": "2",
+     "kind": "plan",
+     "bbox": [
+      1885.2,
+      195.2,
+      2662.8,
+      1232.0
+     ],
+     "pts_per_ft": 43.2,
+     "nts": false,
+     "scale_text": "1 : 20",
+     "counted": true
+    }
+   ],
+   "pipes": [
+    {
+     "id": "sd_main",
+     "view_index": 0,
+     "system": "STORM",
+     "size_in": 6.0,
+     "existing": false,
+     "points": [
+      [
+       288.24,
+       303.68
+      ],
+      [
+       1601.52,
+       303.68
+      ],
+      [
+       1601.52,
+       1340.48
+      ]
+     ],
+     "length_ft": 136.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san2_main",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 4.0,
+     "existing": false,
+     "points": [
+      [
+       357.36,
+       891.2
+      ],
+      [
+       1428.72,
+       891.2
+      ],
+      [
+       1428.72,
+       1305.92
+      ]
+     ],
+     "length_ft": 86.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san2_sink",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2.0,
+     "existing": false,
+     "points": [
+      [
+       1186.8,
+       683.84
+      ],
+      [
+       1186.8,
+       891.2
+      ]
+     ],
+     "length_ft": 12.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "vent2",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2.0,
+     "existing": false,
+     "points": [
+      [
+       1221.36,
+       683.84
+      ],
+      [
+       1221.36,
+       441.92
+      ],
+      [
+       668.4,
+       441.92
+      ]
+     ],
+     "length_ft": 46.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "cw2",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "existing": false,
+     "points": [
+      [
+       1670.64,
+       614.72
+      ],
+      [
+       1152.24,
+       614.72
+      ],
+      [
+       1152.24,
+       683.84
+      ]
+     ],
+     "length_ft": 34.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "hw2",
+     "view_index": 0,
+     "system": "HW",
+     "size_in": 0.75,
+     "existing": false,
+     "points": [
+      [
+       1670.64,
+       649.28
+      ],
+      [
+       1255.92,
+       649.28
+      ],
+      [
+       1255.92,
+       683.84
+      ]
+     ],
+     "length_ft": 26.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san_t_main",
+     "view_index": 1,
+     "system": "SAN",
+     "size_in": 4.0,
+     "existing": false,
+     "points": [
+      [
+       2036.4,
+       519.2
+      ],
+      [
+       2468.4,
+       519.2
+      ],
+      [
+       2468.4,
+       1124.0
+      ]
+     ],
+     "length_ft": 24.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san_t_wc0",
+     "view_index": 1,
+     "system": "SAN",
+     "size_in": 3.0,
+     "existing": false,
+     "points": [
+      [
+       2101.2,
+       372.32
+      ],
+      [
+       2101.2,
+       519.2
+      ]
+     ],
+     "length_ft": 3.4,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "san_t_wc1",
+     "view_index": 1,
+     "system": "SAN",
+     "size_in": 3.0,
+     "existing": false,
+     "points": [
+      [
+       2317.2,
+       372.32
+      ],
+      [
+       2317.2,
+       519.2
+      ]
+     ],
+     "length_ft": 3.4,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "cw_t",
+     "view_index": 1,
+     "system": "CW",
+     "size_in": 1.0,
+     "existing": false,
+     "points": [
+      [
+       2576.4,
+       311.84
+      ],
+      [
+       2058.0,
+       311.84
+      ]
+     ],
+     "length_ft": 12.0,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "cw_t_wc0",
+     "view_index": 1,
+     "system": "CW",
+     "size_in": 1.0,
+     "existing": false,
+     "points": [
+      [
+       2135.76,
+       311.84
+      ],
+      [
+       2135.76,
+       298.88
+      ]
+     ],
+     "length_ft": 0.3,
+     "counted": true,
+     "labeled": false
+    },
+    {
+     "id": "cw_t_wc1",
+     "view_index": 1,
+     "system": "CW",
+     "size_in": 1.0,
+     "existing": false,
+     "points": [
+      [
+       2351.76,
+       311.84
+      ],
+      [
+       2351.76,
+       298.88
+      ]
+     ],
+     "length_ft": 0.3,
+     "counted": true,
+     "labeled": false
+    },
+    {
+     "id": "vent_t",
+     "view_index": 1,
+     "system": "VENT",
+     "size_in": 2.0,
+     "existing": false,
+     "points": [
+      [
+       1993.2,
+       648.8
+      ],
+      [
+       2533.2,
+       648.8
+      ]
+     ],
+     "length_ft": 12.5,
+     "counted": true,
+     "labeled": true
+    },
+    {
+     "id": "vent_t_wc0",
+     "view_index": 1,
+     "system": "VENT",
+     "size_in": 2.0,
+     "existing": false,
+     "points": [
+      [
+       2070.96,
+       553.76
+      ],
+      [
+       2070.96,
+       648.8
+      ]
+     ],
+     "length_ft": 2.2,
+     "counted": true,
+     "labeled": false
+    },
+    {
+     "id": "vent_t_wc1",
+     "view_index": 1,
+     "system": "VENT",
+     "size_in": 2.0,
+     "existing": false,
+     "points": [
+      [
+       2286.96,
+       553.76
+      ],
+      [
+       2286.96,
+       648.8
+      ]
+     ],
+     "length_ft": 2.2,
+     "counted": true,
+     "labeled": false
+    }
+   ],
+   "fittings": [
+    {
+     "x": 1601.52,
+     "y": 303.68,
+     "type": "elbow_90",
+     "system": "STORM",
+     "size_in": 6.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "sd_main"
+     ]
+    },
+    {
+     "x": 1428.72,
+     "y": 891.2,
+     "type": "elbow_90",
+     "system": "SAN",
+     "size_in": 4.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san2_main"
+     ]
+    },
+    {
+     "x": 1221.36,
+     "y": 441.92,
+     "type": "elbow_90",
+     "system": "VENT",
+     "size_in": 2.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent2"
+     ]
+    },
+    {
+     "x": 1152.24,
+     "y": 614.72,
+     "type": "elbow_90",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw2"
+     ]
+    },
+    {
+     "x": 1255.92,
+     "y": 649.28,
+     "type": "elbow_90",
+     "system": "HW",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hw2"
+     ]
+    },
+    {
+     "x": 2468.4,
+     "y": 519.2,
+     "type": "elbow_90",
+     "system": "SAN",
+     "size_in": 4.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 1,
+     "counted": true,
+     "pipe_ids": [
+      "san_t_main"
+     ]
+    },
+    {
+     "x": 1186.8,
+     "y": 891.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 2.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san2_sink"
+     ]
+    },
+    {
+     "x": 2101.2,
+     "y": 519.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 3.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 1,
+     "counted": true,
+     "pipe_ids": [
+      "san_t_wc0"
+     ]
+    },
+    {
+     "x": 2317.2,
+     "y": 519.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 3.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 1,
+     "counted": true,
+     "pipe_ids": [
+      "san_t_wc1"
+     ]
+    },
+    {
+     "x": 2135.76,
+     "y": 311.84,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 1,
+     "counted": true,
+     "pipe_ids": [
+      "cw_t_wc0"
+     ]
+    },
+    {
+     "x": 2351.76,
+     "y": 311.84,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 1,
+     "counted": true,
+     "pipe_ids": [
+      "cw_t_wc1"
+     ]
+    },
+    {
+     "x": 2070.96,
+     "y": 648.8,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 2.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 1,
+     "counted": true,
+     "pipe_ids": [
+      "vent_t_wc0"
+     ]
+    },
+    {
+     "x": 2286.96,
+     "y": 648.8,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 2.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 1,
+     "counted": true,
+     "pipe_ids": [
+      "vent_t_wc1"
+     ]
+    }
+   ],
+   "fixtures": [
+    {
+     "bbox": [
+      1183.34,
+      649.28,
+      1224.82,
+      683.84
+     ],
+     "type": "sink",
+     "tag": null,
+     "tag_bbox": [
+      1289.12,
+      717.04,
+      1309.12,
+      737.04
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      2064.48,
+      278.14,
+      2137.92,
+      386.14
+     ],
+     "type": "water_closet",
+     "tag": null,
+     "tag_bbox": [
+      2177.6,
+      319.12,
+      2197.6,
+      339.12
+     ],
+     "view_index": 1,
+     "counted": true
+    },
+    {
+     "bbox": [
+      2280.48,
+      278.14,
+      2353.92,
+      386.14
+     ],
+     "type": "water_closet",
+     "tag": null,
+     "tag_bbox": [
+      2393.6,
+      319.12,
+      2413.6,
+      339.12
+     ],
+     "view_index": 1,
+     "counted": true
+    }
+   ],
+   "labels": [
+    {
+     "text": "6\" SD",
+     "mode": "break",
+     "pipe_id": "sd_main",
+     "system": "STORM",
+     "size_in": 6.0,
+     "x": 564.72,
+     "y": 303.68
+    },
+    {
+     "text": "6\" SD",
+     "mode": "break",
+     "pipe_id": "sd_main",
+     "system": "STORM",
+     "size_in": 6.0,
+     "x": 1601.52,
+     "y": 1064.0
+    },
+    {
+     "text": "4\" SAN",
+     "mode": "break",
+     "pipe_id": "san2_main",
+     "system": "SAN",
+     "size_in": 4.0,
+     "x": 599.28,
+     "y": 891.2
+    },
+    {
+     "text": "2\" SAN",
+     "mode": "break",
+     "pipe_id": "san2_sink",
+     "system": "SAN",
+     "size_in": 2.0,
+     "x": 1186.8,
+     "y": 770.24
+    },
+    {
+     "text": "2\" V",
+     "mode": "break",
+     "pipe_id": "vent2",
+     "system": "VENT",
+     "size_in": 2.0,
+     "x": 944.88,
+     "y": 441.92
+    },
+    {
+     "text": "1\" CW",
+     "mode": "break",
+     "pipe_id": "cw2",
+     "system": "CW",
+     "size_in": 1.0,
+     "x": 1428.72,
+     "y": 614.72
+    },
+    {
+     "text": "3/4\" HW",
+     "mode": "break",
+     "pipe_id": "hw2",
+     "system": "HW",
+     "size_in": 0.75,
+     "x": 1463.28,
+     "y": 649.28
+    },
+    {
+     "text": "4\" SAN",
+     "mode": "rot270",
+     "pipe_id": "san_t_main",
+     "system": "SAN",
+     "size_in": 4.0,
+     "x": 2468.4,
+     "y": 821.6
+    },
+    {
+     "text": "3\" SAN",
+     "mode": "rot270",
+     "pipe_id": "san_t_wc0",
+     "system": "SAN",
+     "size_in": 3.0,
+     "x": 2101.2,
+     "y": 450.08
+    },
+    {
+     "text": "3\" SAN",
+     "mode": "rot270",
+     "pipe_id": "san_t_wc1",
+     "system": "SAN",
+     "size_in": 3.0,
+     "x": 2317.2,
+     "y": 450.08
+    },
+    {
+     "text": "1\" CW",
+     "mode": "break",
+     "pipe_id": "cw_t",
+     "system": "CW",
+     "size_in": 1.0,
+     "x": 2446.8,
+     "y": 311.84
+    },
+    {
+     "text": "2\" V",
+     "mode": "break",
+     "pipe_id": "vent_t",
+     "system": "VENT",
+     "size_in": 2.0,
+     "x": 2209.2,
+     "y": 648.8
+    }
+   ],
+   "crossings": [],
+   "aggregates": {
+    "lf_by_system": {
+     "STORM": 136.0,
+     "SAN": 128.8,
+     "VENT": 62.9,
+     "CW": 46.6,
+     "HW": 26.0
+    }
+   }
+  }
+ ],
+ "aggregates": {
+  "lf_by_system": {
+   "STORM": 136.0,
+   "SAN": 128.8,
+   "VENT": 62.9,
+   "CW": 46.6,
+   "HW": 26.0
+  }
+ }
+}
