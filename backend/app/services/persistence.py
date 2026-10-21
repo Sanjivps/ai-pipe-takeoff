@@ -35,7 +35,7 @@ from app.pipeline.types import (
     SheetAnalysis,
     SheetMeta,
 )
-from app.services import validation
+from app.services import fitting_sync, validation
 from app.services.geometry import all_finite, bbox_iou, normalize_bbox
 from app.services.scales import ScaleResolver, coerce_scale, recompute_sheet_lengths
 
@@ -382,6 +382,12 @@ def apply_analysis(session: Session, sheet: Sheet, analysis: SheetAnalysis, *, k
     session.add_all(rows)
     session.flush()
     recompute_sheet_lengths(session, sheet)  # kept and manual pipes measured at the final scale
+    if keep_reviewed:
+        # Fresh detections near an estimator-corrected pipe carry the detector's (stale) view of
+        # it: re-derive those fittings from the kept pipes.
+        kept_geoms = [p.points for p in session.scalars(select(Pipe).where(Pipe.sheet_id == sheet.id))
+                      if is_reviewed(p)]
+        fitting_sync.resync_fittings(session, sheet, kept_geoms)
 
     warnings = list(analysis.warnings or [])
     scale_warning = getattr(scale, "warning", None)

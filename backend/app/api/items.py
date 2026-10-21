@@ -48,7 +48,7 @@ def update_pipe(pipe_id: str, body: PipeUpdate, session: DB) -> PipeOut:
 
 @router.delete("/pipes/{pipe_id}", status_code=NO_CONTENT)
 def delete_pipe(pipe_id: str, session: DB) -> Response:
-    session.delete(get_or_404(session, Pipe, pipe_id))
+    items.delete_pipe(session, get_or_404(session, Pipe, pipe_id))
     session.commit()
     return Response(status_code=NO_CONTENT)
 

@@ -816,6 +816,102 @@ def test_first_analysis_keeps_work_done_while_the_sheet_was_pending(client, anal
     assert not any("No drawing scale" in w for w in d["sheet"]["warnings"])
 
 
+# ------------------------------------------------------------------ fittings follow pipes
+
+@pytest.fixture()
+def tee_sheet(client, analyzed, pipeline):
+    """Plan sheet re-detected as: a 1" CW run, a 1" CW branch teeing off it and bending once."""
+    from app.pipeline.types import DetectedFitting, DetectedPipe
+
+    pipeline.pipes[0] = [
+        DetectedPipe(points=[(100, 100), (400, 100)], system="CW", size_in=1.0, view_id=1),
+        DetectedPipe(points=[(250, 100), (250, 250), (350, 250)], system="CW", size_in=1.0, view_id=1),
+    ]
+    pipeline.fittings[0] = [
+        DetectedFitting(x=250, y=100, type="tee", system="CW", size_in=1.0, size2_in=1.0, view_id=1),
+        DetectedFitting(x=250, y=250, type="elbow_90", system="CW", size_in=1.0, view_id=1),
+    ]
+    sid = analyzed["plan"]["id"]
+    wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={"keep_reviewed": False}).json()["id"])
+    d = _detail(client, sid)
+    run = next(p for p in d["pipes"] if len(p["points"]) == 2)
+    branch = next(p for p in d["pipes"] if len(p["points"]) == 3)
+    return {"sid": sid, "run": run, "branch": branch}
+
+
+def _fits(client, sid: str) -> dict[str, dict]:
+    return {f["type"]: f for f in _detail(client, sid)["fittings"]}
+
+
+def test_fittings_follow_pipe_corrections(client, tee_sheet):
+    sid, run, branch = tee_sheet["sid"], tee_sheet["run"], tee_sheet["branch"]
+    client.patch(f"/api/pipes/{branch['id']}", json={"size_in": 1.25})
+    f = _fits(client, sid)
+    assert (f["elbow_90"]["size_in"], f["elbow_90"]["size2_in"]) == (1.25, None)
+    assert (f["tee"]["size_in"], f["tee"]["size2_in"]) == (1.0, 1.25)  # run x branch
+    assert f["tee"]["status"] == "auto" and f["tee"]["source"] == "auto"
+
+    client.patch(f"/api/pipes/{branch['id']}", json={"system": "HW", "existing": True})
+    f = _fits(client, sid)
+    assert f["elbow_90"]["system"] == "HW" and f["elbow_90"]["existing"] is True
+    assert f["tee"]["system"] == "CW" and f["tee"]["existing"] is False  # the run is still new CW
+    client.patch(f"/api/pipes/{run['id']}", json={"existing": True})
+    assert _fits(client, sid)["tee"]["existing"] is True
+
+    # undo = the inverse PATCH: the fittings come back too
+    client.patch(f"/api/pipes/{run['id']}", json={"existing": False})
+    client.patch(f"/api/pipes/{branch['id']}", json={"system": "CW", "existing": False, "size_in": 1.0})
+    f = _fits(client, sid)
+    assert (f["tee"]["system"], f["tee"]["size_in"], f["tee"]["size2_in"], f["tee"]["existing"]) == ("CW", 1.0, 1.0, False)
+    assert (f["elbow_90"]["system"], f["elbow_90"]["size_in"]) == ("CW", 1.0)
+
+    # bulk update cascades to the fittings that were not selected
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "update", "pipe_ids": [run["id"]], "size_in": 2})
+    tee = next(x for x in r.json()["fittings"] if x["type"] == "tee")
+    assert (tee["size_in"], tee["size2_in"]) == (2.0, 1.0)
+
+
+def test_reviewed_fittings_are_never_resynced(client, tee_sheet):
+    sid, branch = tee_sheet["sid"], tee_sheet["branch"]
+    f = _fits(client, sid)
+    client.patch(f"/api/fittings/{f['tee']['id']}", json={"status": "verified"})
+    client.patch(f"/api/fittings/{f['elbow_90']['id']}", json={"size_in": 3})  # edited by hand
+    client.patch(f"/api/pipes/{branch['id']}", json={"size_in": 2, "system": "HW"})
+    f = _fits(client, sid)
+    assert (f["tee"]["size2_in"], f["tee"]["system"], f["tee"]["status"]) == (1.0, "CW", "verified")
+    assert (f["elbow_90"]["size_in"], f["elbow_90"]["system"]) == (3.0, "CW")
+    # bulk-updating a pipe together with a fitting: the selected fitting keeps the explicit values
+    r = client.post(f"/api/sheets/{sid}/items/bulk",
+                    json={"op": "update", "pipe_ids": [branch["id"]], "fitting_ids": [f["elbow_90"]["id"]], "system": "SAN"})
+    assert next(x for x in r.json()["fittings"] if x["type"] == "elbow_90")["system"] == "SAN"
+
+
+def test_deleting_and_redrawing_a_pipe_resyncs_its_fittings(client, tee_sheet):
+    sid, run, branch = tee_sheet["sid"], tee_sheet["run"], tee_sheet["branch"]
+    client.patch(f"/api/pipes/{run['id']}", json={"size_in": 2})
+    assert _fits(client, sid)["tee"]["size_in"] == 2.0
+    assert client.delete(f"/api/pipes/{run['id']}").status_code == 204
+    # only the branch joins the tee now: its sizes follow the branch
+    assert _fits(client, sid)["tee"]["size_in"] == 1.0
+    # undo re-creates the run: the tee is re-derived from it
+    client.post(f"/api/sheets/{sid}/pipes", json={"points": run["points"], "system": "CW", "size_in": 2})
+    tee = _fits(client, sid)["tee"]
+    assert (tee["size_in"], tee["size2_in"]) == (2.0, 1.0)
+    # bulk delete of the branch: the elbow loses its only pipe (left for the takeoff check)
+    client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "delete", "pipe_ids": [branch["id"]]})
+    tee = _fits(client, sid)["tee"]
+    assert tee["size_in"] == 2.0
+
+
+def test_keep_my_edits_reanalysis_rederives_fittings_on_edited_pipes(client, tee_sheet):
+    sid, branch = tee_sheet["sid"], tee_sheet["branch"]
+    client.patch(f"/api/pipes/{branch['id']}", json={"size_in": 1.5})
+    wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={"keep_reviewed": True}).json()["id"])
+    f = _fits(client, sid)
+    assert (f["tee"]["size_in"], f["tee"]["size2_in"]) == (1.0, 1.5)
+    assert f["elbow_90"]["size_in"] == 1.5
+
+
 # ---------------------------------------------------------------------- sheet edit
 
 def test_sheet_patch_and_user_fields_survive_reanalysis(client, analyzed):

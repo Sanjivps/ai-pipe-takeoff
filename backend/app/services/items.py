@@ -17,7 +17,7 @@ from app.schemas import (
     PipeCreate,
     PipeUpdate,
 )
-from app.services import validation
+from app.services import fitting_sync, validation
 from app.services.errors import InvalidInput
 from app.services.geometry import view_for_bbox, view_for_points
 from app.services.scales import ScaleResolver
@@ -53,11 +53,21 @@ def create_pipe(session: Session, sheet: Sheet, body: PipeCreate) -> Pipe:
         length_ft=ScaleResolver.for_sheet(sheet).length_ft(pts, view_id),
     )
     session.add(pipe)
+    # A pipe drawn onto a detected joint (or re-created by undo) re-derives its fittings.
+    fitting_sync.resync_fittings(session, sheet, [pipe.points])
     return pipe
+
+
+def delete_pipe(session: Session, pipe: Pipe) -> None:
+    """Delete a pipe; the auto fittings it joined are re-derived from the remaining pipes."""
+    sheet, points = pipe.sheet, list(pipe.points or [])
+    session.delete(pipe)
+    fitting_sync.resync_fittings(session, sheet, [points])
 
 
 def update_pipe(session: Session, pipe: Pipe, body: PipeUpdate) -> Pipe:
     data = body.model_dump(exclude_unset=True)
+    old_points = list(pipe.points or [])
     if "points" in data:
         if data["points"] is None:
             raise InvalidInput("points cannot be null")
@@ -77,6 +87,9 @@ def update_pipe(session: Session, pipe: Pipe, body: PipeUpdate) -> Pipe:
     if "notes" in data:
         pipe.notes = data["notes"]
     pipe.status = data.get("status") or "edited"
+    if any(k in data for k in ("points", "system", "size_in", "existing")):
+        # Untouched auto fittings on this pipe follow the correction (old and new geometry).
+        fitting_sync.resync_fittings(session, pipe.sheet, [old_points, pipe.points])
     return pipe
 
 
@@ -182,6 +195,8 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
     if body.op == "delete":
         for item in (*pipes, *fittings, *fixtures):
             session.delete(item)
+        if pipes:
+            fitting_sync.resync_fittings(session, sheet, [p.points for p in pipes], skip_ids=[f.id for f in fittings])
         return
     if body.op == "verify":
         for item in (*pipes, *fittings, *fixtures):
@@ -224,6 +239,9 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
         if fixture_type is not None:
             fx.type = fixture_type
         fx.status = "edited"
+    if pipes and (system is not None or size is not None or body.existing is not None):
+        # Fittings selected with the pipes were set explicitly; the others follow the pipes.
+        fitting_sync.resync_fittings(session, sheet, [p.points for p in pipes], skip_ids=[f.id for f in fittings])
 
 
 def _select(session: Session, model, sheet_id: str, ids: list[str]) -> list:
