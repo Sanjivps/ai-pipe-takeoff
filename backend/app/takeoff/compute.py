@@ -210,7 +210,6 @@ class _PipeAcc:
     stick_length_ft: float
     unit_cost: Optional[float]
     length_ft: float = 0.0
-    runs: int = 0
     sheets: set[str] = field(default_factory=set)
 
 
@@ -349,7 +348,6 @@ def _pipe_lines(
             if acc is None:
                 acc = groups[key] = _PipeAcc(material=material, stick_length_ft=stick, unit_cost=unit_cost)
             acc.length_ft += length
-            acc.runs += 1
             acc.sheets.add(ctx.labels[pipe.sheet_id])
             if system == "UNKNOWN":
                 unknown_runs += 1

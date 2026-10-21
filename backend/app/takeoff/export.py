@@ -262,8 +262,8 @@ def _page_setup(ws: Worksheet, header_row: int) -> None:
     ws.print_options.gridLines = False
 
 
-def _yes(flag: bool) -> str:
-    return "Yes" if flag else ""
+def _yes(flag: bool) -> Optional[str]:
+    return "Yes" if flag else None
 
 
 _PIPE_COLS: tuple[_Col, ...] = (
@@ -910,7 +910,9 @@ class _PageMarker:
     Item geometry is in display space (top-left origin after /Rotate); PDF drawing
     happens in unrotated page space, so every point goes through
     ``page.derotation_matrix`` and text is rotated by ``page.rotation`` to read
-    upright on screen.
+    upright on screen. The page is drawn with its rotation temporarily cleared
+    (see :meth:`draw`) and the legend goes where it hides the least (see
+    :meth:`_legend_rect`).
     """
 
     def __init__(self, page: pymupdf.Page, mp: MarkedPage, fonts: _Fonts, project: str, takeoff: Takeoff,
@@ -927,12 +929,18 @@ class _PageMarker:
         self.m = page.derotation_matrix  # display -> unrotated (CropBox-relative) page space
         self.rot = int(page.rotation) % 360
         self.ink = np.zeros((1, 1), dtype=np.float32)
+        # Item geometry is relative to the stored sheet size, which normally equals the page's
+        # display size. If it differs (e.g. the PDF's page box was edited since analysis), scale
+        # proportionally; a swapped width/height means a rotation mismatch that scaling cannot fix.
         sw, sh = float(mp.sheet.width or 0), float(mp.sheet.height or 0)
-        # Sheet geometry should match the page; rescale if the stored size differs (e.g. other page box).
-        self.sx = self.W / sw if sw > 0 and abs(sw - self.W) > 0.01 * self.W else 1.0
-        self.sy = self.H / sh if sh > 0 and abs(sh - self.H) > 0.01 * self.H else 1.0
-        repeat = {v.id for v in mp.sheet.views if v.kind in _REPEAT_VIEW_KINDS}
-        self.repeat_views = repeat
+        mismatch = sw > 0 and sh > 0 and (abs(sw - self.W) > 0.01 * self.W or abs(sh - self.H) > 0.01 * self.H)
+        swapped = mismatch and abs(sw - self.H) <= 0.01 * self.H and abs(sh - self.W) <= 0.01 * self.W
+        if mismatch:
+            log.warning("marked pdf: sheet %s size %.0fx%.0f differs from page %.0fx%.0f",
+                        sheet_label(mp.sheet), sw, sh, self.W, self.H)
+        self.sx = self.W / sw if mismatch and not swapped else 1.0
+        self.sy = self.H / sh if mismatch and not swapped else 1.0
+        self.repeat_views = {v.id for v in mp.sheet.views if v.kind in _REPEAT_VIEW_KINDS}
         self.stats = _PageStats()
         # Display-space overlay geometry, used to keep the legend off our own markup.
         self.overlay_lines: list[list[tuple[float, float]]] = []
