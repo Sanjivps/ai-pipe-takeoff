@@ -274,6 +274,18 @@ def test_detect_fixtures_symbols_and_dedup(sheet):
     assert not any(_contains(lb, f.bbox, 1.0) for f in fixtures)
 
 
+def test_legend_symbol_drawn_as_tag_does_not_double_count(sheet):
+    pd, views = sheet["page"], sheet["views"]
+    tags = find_fixture_tags(pd)
+    legend_wc = (1204.0, 413.0, 1226.0, 427.0)  # the legend's 'WC' oval (tag + description row)
+    lib = build_symbol_library(Legend(symbols=[LegendSymbol("WATER CLOSET", legend_wc, "water_closet", "WC")]), [pd])
+    assert len(lib) == 1 and lib[0].signature.texts == frozenset({"WC"})
+    hits = fx.match_signature(lib[0].signature, pd)
+    assert len(hits) >= 4  # every WC oval on the sheet (plan, leader tag, riser, legend)
+    base = Counter(f.type for f in detect_fixtures(pd, tags, None, views))
+    assert Counter(f.type for f in detect_fixtures(pd, tags, None, views, symbol_library=lib)) == base
+
+
 def test_detect_fixtures_with_prebuilt_symbol_library(sheet):
     pd, legend, views = sheet["page"], sheet["legend"], sheet["views"]
     lib = build_symbol_library(Legend(symbols=legend.symbols, source_pages=[]), [pd])

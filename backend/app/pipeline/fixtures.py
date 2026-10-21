@@ -1449,6 +1449,11 @@ def _detect_fixtures(
     for bb, sc, ft in unique_hits:
         merged = False
         for g in groups:
+            if _iou(g.anchor, bb) > 0.3 or _contains_pt(g.anchor, *_center(bb)):
+                merged = True  # the hit is the tag itself (legend symbol drawn as a tag oval)
+                if g.type == "other":
+                    g.type = ft
+                break
             if _iou(g.bbox, bb) > 0.3:
                 merged = True
             elif not g.has_symbol and g.type in (ft, "other"):
