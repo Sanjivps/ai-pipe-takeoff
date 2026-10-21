@@ -1,28 +1,39 @@
 /**
- * PLACEHOLDER — the projects feature engineer replaces this file.
- * Route: `/projects/:projectId` — the layout for the Sheets | Takeoff | Settings tabs.
- * It must render `<Outlet />` for the tab routes. Keep the named export `ProjectPage`.
+ * Route `/projects/:projectId`: project header (name and client edit in place), the
+ * Sheets | Takeoff | Settings tabs, and a strip showing analysis jobs in progress.
+ * Renders the active tab through `<Outlet />`.
+ *
+ * Owns the upload queue (shared with the Sheets tab through `UploadsContext`) so an upload
+ * keeps going when the estimator switches tabs, and raises a toast when analysis finishes.
  */
 import { Outlet, useParams } from 'react-router-dom';
 
-import { useProject } from '@/api/hooks';
 import { isApiError } from '@/api/client';
+import { useActiveJobs, useDocuments, useProject, useSheets, useUpdateProject } from '@/api/hooks';
+import type { JobOut, ProjectOut } from '@/api/types';
 import {
   ErrorPanel,
   NavTabs,
   NotFoundPage,
   PageContainer,
-  PageHeader,
   useBreadcrumbs,
 } from '@/components/layout';
-import { Skeleton } from '@/components/ui';
+import { ProgressBar, Skeleton, Spinner } from '@/components/ui';
+import { formatDateTime, formatFraction, formatInteger, formatRelativeDate } from '@/lib/format';
+
+import { jobTitle, UploadsContext, useJobNotifications, useUploadQueue } from './api';
+import { InlineEdit } from './InlineEdit';
+import { reviewProgress } from './projectsModel';
 
 export function ProjectPage() {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
+  const activeJobs = useActiveJobs(projectId);
+  const uploads = useUploadQueue(projectId);
+  useJobNotifications(projectId, activeJobs.data);
   useBreadcrumbs([{ label: 'Projects', to: '/' }, { label: project.data?.name ?? 'Project' }]);
 
-  if (project.error) {
+  if (project.error && !project.data) {
     if (isApiError(project.error) && project.error.isNotFound) return <NotFoundPage />;
     return (
       <ErrorPanel
@@ -34,12 +45,12 @@ export function ProjectPage() {
   }
 
   return (
-    <>
+    <UploadsContext.Provider value={uploads}>
       <div className="border-b border-line bg-surface">
         <PageContainer className="pb-0">
-          <PageHeader title={project.data?.name ?? <Skeleton className="h-8 w-64" />} />
+          <ProjectHeader project={project.data} />
           <NavTabs
-            className="mt-4 border-b-0"
+            className="mt-4 border-b-0 print:hidden"
             aria-label="Project sections"
             items={[
               { to: 'sheets', label: 'Sheets' },
@@ -49,9 +60,127 @@ export function ProjectPage() {
           />
         </PageContainer>
       </div>
+      <ActiveJobsStrip projectId={projectId} jobs={activeJobs.data} />
       <PageContainer>
         <Outlet />
       </PageContainer>
-    </>
+    </UploadsContext.Provider>
+  );
+}
+
+// ------------------------------------------------------------------ header
+
+function ProjectHeader({ project }: { project: ProjectOut | undefined }) {
+  if (!project) {
+    return (
+      <div className="flex flex-col gap-2" aria-busy="true">
+        <Skeleton className="h-8 w-72" />
+        <Skeleton className="h-4 w-48" />
+      </div>
+    );
+  }
+  return <LoadedProjectHeader project={project} />;
+}
+
+function LoadedProjectHeader({ project }: { project: ProjectOut }) {
+  const update = useUpdateProject(project.id);
+  const progress = reviewProgress(project.stats);
+
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+      <div className="min-w-0 flex-1">
+        <InlineEdit
+          value={project.name}
+          label="Project name"
+          editLabel="Rename project"
+          required
+          onSave={(name) => update.mutateAsync({ name })}
+          inputClassName="h-9 max-w-xl text-2xl font-semibold"
+          renderValue={(name) => (
+            <h1 className="truncate text-3xl font-semibold text-ink">{name}</h1>
+          )}
+        />
+        <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-muted">
+          <InlineEdit
+            value={project.client ?? ''}
+            label="Client"
+            editLabel="Edit client"
+            emptyLabel="Add client"
+            onSave={(client) => update.mutateAsync({ client: client || null })}
+            inputClassName="h-7 w-72 text-sm"
+            renderValue={(client) => <span className="truncate text-ink-muted">{client}</span>}
+          />
+          <span className="text-ink-subtle">
+            Updated{' '}
+            <time dateTime={project.updated_at} title={formatDateTime(project.updated_at)}>
+              {formatRelativeDate(project.updated_at)}
+            </time>
+          </span>
+        </div>
+      </div>
+
+      {project.stats.sheets > 0 ? (
+        <dl className="flex shrink-0 items-stretch divide-x divide-line rounded-md border border-line">
+          <HeaderStat label="Sheets" value={formatInteger(project.stats.sheets)} />
+          <HeaderStat
+            label="Reviewed"
+            value={`${formatInteger(progress.reviewed)} of ${formatInteger(progress.base)}`}
+            title={progress.base > 0 ? formatFraction(progress.fraction) : undefined}
+          />
+          <HeaderStat
+            label="Pipe measured"
+            value={`${formatInteger(project.stats.total_pipe_ft)} LF`}
+          />
+        </dl>
+      ) : null}
+    </div>
+  );
+}
+
+function HeaderStat({ label, value, title }: { label: string; value: string; title?: string }) {
+  return (
+    <div className="flex flex-col px-4 py-2" title={title}>
+      <dt className="text-xs text-ink-subtle">{label}</dt>
+      <dd className="num text-lg font-semibold text-ink">{value}</dd>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ jobs
+
+/** One line per running analysis: what is being analyzed, the current step, progress. */
+function ActiveJobsStrip({ projectId, jobs }: { projectId: string; jobs: JobOut[] | undefined }) {
+  const documents = useDocuments(projectId);
+  const sheets = useSheets(projectId);
+  if (!jobs || jobs.length === 0) return null;
+
+  return (
+    <div className="border-b border-accent-muted bg-accent-subtle print:hidden">
+      <PageContainer className="flex flex-col gap-3 py-3">
+        {jobs.map((job) => {
+          const title = jobTitle(job, documents.data, sheets.data);
+          const queued = job.status === 'queued';
+          return (
+            <div key={job.id} className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-3 text-sm">
+                <Spinner size="sm" className="shrink-0 text-accent" />
+                <p className="min-w-0 flex-1 truncate">
+                  <span className="font-medium text-ink">{title}</span>
+                  <span className="ml-3 text-ink-muted">
+                    {queued ? 'Waiting to start' : (job.message ?? 'Working')}
+                  </span>
+                </p>
+                {!queued ? (
+                  <span className="num shrink-0 text-xs font-medium text-accent-fg">
+                    {formatFraction(job.progress)}
+                  </span>
+                ) : null}
+              </div>
+              <ProgressBar value={queued ? null : job.progress} label={title} />
+            </div>
+          );
+        })}
+      </PageContainer>
+    </div>
   );
 }

@@ -267,8 +267,6 @@ describe('isPriced', () => {
   it('is true when a line or the summary is priced', () => {
     const base = makeTakeoff();
     expect(isPriced({ ...base, summary: { ...base.summary, total_cost: 10 } })).toBe(true);
-    expect(isPriced({ ...base, lines: [line({ unit_cost: 2.5, extended_cost: 275 })] })).toBe(
-      true,
-    );
+    expect(isPriced({ ...base, lines: [line({ unit_cost: 2.5, extended_cost: 275 })] })).toBe(true);
   });
 });

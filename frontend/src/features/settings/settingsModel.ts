@@ -78,9 +78,7 @@ export function hasErrors(errors: SettingsErrors): boolean {
 
 /** Number of rows with an error, for the save bar. */
 export function errorCount(errors: SettingsErrors): number {
-  return (
-    (errors.waste ? 1 : 0) + (errors.hanger ? 1 : 0) + errors.materials.filter(Boolean).length
-  );
+  return (errors.waste ? 1 : 0) + (errors.hanger ? 1 : 0) + errors.materials.filter(Boolean).length;
 }
 
 export interface SizeOption {

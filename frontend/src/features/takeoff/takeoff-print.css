@@ -1,0 +1,40 @@
+/*
+ * Print layout for the Takeoff tab: landscape pages with only the project title, the
+ * summary and the table. App chrome (top bar, tabs, controls) is hidden; feature elements
+ * opt out with Tailwind's `print:hidden`.
+ */
+@media print {
+  @page {
+    size: landscape;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  /* The app top bar (the only page-level <header> while the takeoff is shown). */
+  body:has([data-takeoff-print]) header {
+    display: none !important;
+  }
+
+  [data-takeoff-print] {
+    font-size: 11px;
+  }
+
+  [data-takeoff-print] thead {
+    display: table-header-group; /* repeat column headers on each page */
+  }
+
+  [data-takeoff-print] tr {
+    break-inside: avoid;
+  }
+
+  [data-takeoff-print] td,
+  [data-takeoff-print] th {
+    height: auto !important;
+    padding-top: 3px !important;
+    padding-bottom: 3px !important;
+  }
+}

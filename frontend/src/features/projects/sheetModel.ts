@@ -154,7 +154,13 @@ export function scaleChip(sheet: Pick<SheetOut, 'scale'>): ScaleChip {
   };
 }
 
-export type StatusKind = 'queued' | 'analyzing' | 'ready' | 'image-only' | 'not-analyzed' | 'failed';
+export type StatusKind =
+  | 'queued'
+  | 'analyzing'
+  | 'ready'
+  | 'image-only'
+  | 'not-analyzed'
+  | 'failed';
 
 export interface StatusInfo {
   kind: StatusKind;

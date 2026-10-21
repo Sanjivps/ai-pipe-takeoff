@@ -122,9 +122,10 @@ describe('labels and chips', () => {
       label: 'No scale',
       tone: 'warning',
     });
-    expect(
-      scaleChip(scale({ text: null, source: 'calibrated', pts_per_ft: 17.3 })),
-    ).toMatchObject({ label: 'Calibrated', tone: 'ok' });
+    expect(scaleChip(scale({ text: null, source: 'calibrated', pts_per_ft: 17.3 }))).toMatchObject({
+      label: 'Calibrated',
+      tone: 'ok',
+    });
     expect(scaleChip(scale({ text: null, pts_per_ft: 9, source: 'calibrated' })).label).toBe(
       '1/8" = 1\'-0"',
     );
@@ -183,7 +184,8 @@ describe('projects list', () => {
   });
 
   it('sorts by each column with naive dates read as UTC', () => {
-    const ids = (s: Parameters<typeof sortProjects>[1]) => sortProjects(projects, s).map((p) => p.id);
+    const ids = (s: Parameters<typeof sortProjects>[1]) =>
+      sortProjects(projects, s).map((p) => p.id);
     expect(ids(DEFAULT_PROJECT_SORT)).toEqual(['b', 'a', 'c']);
     expect(ids({ key: 'name', dir: 'asc' })).toEqual(['c', 'b', 'a']);
   });
@@ -196,11 +198,14 @@ describe('projects list', () => {
 
   it('measures review progress against analyzed sheets, or all sheets for image-only sets', () => {
     const stats = makeProject().stats;
-    expect(reviewProgress({ ...stats, sheets: 18, sheets_analyzed: 12, sheets_reviewed: 3 }))
-      .toMatchObject({ base: 12, fraction: 0.25 });
-    expect(reviewProgress({ ...stats, sheets: 18, sheets_analyzed: 0, sheets_reviewed: 9 }))
-      .toMatchObject({ base: 18, fraction: 0.5 });
-    expect(reviewProgress({ ...stats, sheets: 0, sheets_analyzed: 0, sheets_reviewed: 0 }))
-      .toMatchObject({ base: 0, fraction: 0 });
+    expect(
+      reviewProgress({ ...stats, sheets: 18, sheets_analyzed: 12, sheets_reviewed: 3 }),
+    ).toMatchObject({ base: 12, fraction: 0.25 });
+    expect(
+      reviewProgress({ ...stats, sheets: 18, sheets_analyzed: 0, sheets_reviewed: 9 }),
+    ).toMatchObject({ base: 18, fraction: 0.5 });
+    expect(
+      reviewProgress({ ...stats, sheets: 0, sheets_analyzed: 0, sheets_reviewed: 0 }),
+    ).toMatchObject({ base: 0, fraction: 0 });
   });
 });

@@ -47,7 +47,13 @@ describe('validation', () => {
   it('reports each invalid field of a rule', () => {
     expect(
       validateMaterialRule(
-        rule({ material: '  ', min_size_in: 4, max_size_in: 2, stick_length_ft: 0, unit_cost_per_ft: -1 }),
+        rule({
+          material: '  ',
+          min_size_in: 4,
+          max_size_in: 2,
+          stick_length_ft: 0,
+          unit_cost_per_ft: -1,
+        }),
       ),
     ).toEqual({
       material: 'Enter a material.',

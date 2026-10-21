@@ -13,11 +13,7 @@ export interface ProjectSort {
 /** Newest first, the order the server returns. */
 export const DEFAULT_PROJECT_SORT: ProjectSort = { key: 'updated', dir: 'desc' };
 
-const normalize = (text: string) =>
-  text
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase();
+const normalize = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 
 /**
  * Projects whose name or client contains every word of `query` (case- and

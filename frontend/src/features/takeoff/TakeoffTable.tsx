@@ -1,0 +1,220 @@
+/**
+ * The material takeoff as an estimator reads it: grouped by category (pipe, fittings,
+ * fixtures, hangers) and system, with a subtotal per system and a total per category.
+ * Numbers are right-aligned tabular figures. Price columns appear only when priced.
+ */
+import { Fragment } from 'react';
+
+import type { TakeoffLine } from '@/api/types';
+import { Badge, ColorDot, Table, TBody, TD, TH, THead, Tooltip, TR } from '@/components/ui';
+import { cn } from '@/lib/cn';
+import { EMPTY, formatCurrency, formatInteger } from '@/lib/format';
+import { useVocabulary } from '@/lib/systems';
+
+import {
+  formatQty,
+  lineDescription,
+  lineSize,
+  summarizeSheets,
+  type CategoryGroup,
+  type Subtotal,
+} from './takeoffModel';
+
+export interface TakeoffTableProps {
+  groups: CategoryGroup[];
+  priced: boolean;
+}
+
+export function TakeoffTable({ groups, priced }: TakeoffTableProps) {
+  const vocab = useVocabulary();
+  const columns = priced ? 10 : 8;
+
+  return (
+    <div className="rounded-md border border-line bg-surface print:border-0">
+      <Table className="takeoff-table">
+        <THead className="top-12 print:static">
+          <TR>
+            <TH className="rounded-tl-md">Description</TH>
+            <TH width={96}>Size</TH>
+            <TH>Material</TH>
+            <TH numeric width={96}>
+              Qty
+            </TH>
+            <TH width={56}>Unit</TH>
+            <TH numeric width={104}>
+              With waste
+            </TH>
+            <TH numeric width={72}>
+              Sticks
+            </TH>
+            <TH width={148} className={priced ? undefined : 'rounded-tr-md'}>
+              Sheets
+            </TH>
+            {priced ? (
+              <>
+                <TH numeric width={96}>
+                  Unit cost
+                </TH>
+                <TH numeric width={120} className="rounded-tr-md">
+                  Extended
+                </TH>
+              </>
+            ) : null}
+          </TR>
+        </THead>
+        {groups.map((group, index) => (
+          <TBody key={group.category}>
+            <tr>
+              <th
+                scope="rowgroup"
+                colSpan={columns}
+                className={cn(
+                  'h-10 border-b border-line bg-muted px-3 text-left text-sm font-semibold text-ink',
+                  index > 0 && 'border-t',
+                )}
+              >
+                {group.label}
+                <span className="num ml-2 text-xs font-normal text-ink-subtle">
+                  {group.subtotal.lineCount} {group.subtotal.lineCount === 1 ? 'line' : 'lines'}
+                </span>
+              </th>
+            </tr>
+            {group.systems.map((system) => (
+              <Fragment key={system.key}>
+                {group.bySystem ? (
+                  <tr>
+                    <th
+                      scope="rowgroup"
+                      colSpan={columns}
+                      className="h-9 border-b border-line bg-surface px-3 text-left text-sm font-medium text-ink"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <ColorDot color={vocab.systemColor(system.system)} size="md" />
+                        {system.systemName ?? vocab.systemName(system.system)}
+                      </span>
+                    </th>
+                  </tr>
+                ) : null}
+                {system.lines.map((line, i) => (
+                  <LineRow
+                    key={`${line.description}-${i}`}
+                    line={line}
+                    priced={priced}
+                    indent={group.bySystem}
+                  />
+                ))}
+                {group.bySystem && group.systems.length > 1 ? (
+                  <SubtotalRow
+                    label={`${system.systemName ?? vocab.systemName(system.system)} subtotal`}
+                    subtotal={system.subtotal}
+                    priced={priced}
+                  />
+                ) : null}
+              </Fragment>
+            ))}
+            <SubtotalRow
+              label={`Total ${group.label.toLowerCase()}`}
+              subtotal={group.subtotal}
+              priced={priced}
+              strong
+            />
+          </TBody>
+        ))}
+      </Table>
+    </div>
+  );
+}
+
+function LineRow({
+  line,
+  priced,
+  indent,
+}: {
+  line: TakeoffLine;
+  priced: boolean;
+  indent: boolean;
+}) {
+  const sheets = summarizeSheets(line.sheets, 3);
+  return (
+    <TR className="hover:[&>td]:bg-subtle">
+      <TD className={cn(indent && 'pl-8')}>
+        <span className="inline-flex items-center gap-2">
+          {lineDescription(line)}
+          {line.existing ? (
+            <Badge tone="warning" outline>
+              Existing
+            </Badge>
+          ) : null}
+        </span>
+      </TD>
+      <TD className="num whitespace-nowrap">{lineSize(line)}</TD>
+      <TD muted>{line.material ?? EMPTY}</TD>
+      <TD numeric>{formatQty(line.quantity, line.unit)}</TD>
+      <TD muted>{line.unit}</TD>
+      <TD numeric className="font-medium">
+        {formatQty(line.quantity_with_waste, line.unit)}
+      </TD>
+      <TD numeric>{line.sticks != null ? formatInteger(line.sticks) : EMPTY}</TD>
+      <TD muted className="text-xs">
+        {sheets.hidden > 0 ? (
+          <Tooltip content={line.sheets.join(', ')}>
+            <span className="num" tabIndex={0}>
+              {sheets.text}
+              <span className="text-ink-subtle"> +{sheets.hidden}</span>
+            </span>
+          </Tooltip>
+        ) : (
+          <span className="num">{sheets.text}</span>
+        )}
+      </TD>
+      {priced ? (
+        <>
+          <TD numeric muted>
+            {formatCurrency(line.unit_cost)}
+          </TD>
+          <TD numeric>{formatCurrency(line.extended_cost)}</TD>
+        </>
+      ) : null}
+    </TR>
+  );
+}
+
+function SubtotalRow({
+  label,
+  subtotal,
+  priced,
+  strong = false,
+}: {
+  label: string;
+  subtotal: Subtotal;
+  priced: boolean;
+  strong?: boolean;
+}) {
+  const cell = cn(strong ? 'bg-subtle font-semibold' : 'font-medium text-ink-muted');
+  return (
+    <TR>
+      <TD colSpan={3} className={cn(cell, !strong && 'pl-8')}>
+        {label}
+      </TD>
+      <TD numeric className={cell}>
+        {formatQty(subtotal.quantity, subtotal.unit)}
+      </TD>
+      <TD className={cn(cell, 'text-ink-muted')}>{subtotal.unit ?? ''}</TD>
+      <TD numeric className={cell}>
+        {formatQty(subtotal.quantityWithWaste, subtotal.unit)}
+      </TD>
+      <TD numeric className={cell}>
+        {subtotal.sticks != null ? formatInteger(subtotal.sticks) : ''}
+      </TD>
+      <TD className={cell} />
+      {priced ? (
+        <>
+          <TD className={cell} />
+          <TD numeric className={cell}>
+            {subtotal.extendedCost != null ? formatCurrency(subtotal.extendedCost) : ''}
+          </TD>
+        </>
+      ) : null}
+    </TR>
+  );
+}

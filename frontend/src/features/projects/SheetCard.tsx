@@ -1,0 +1,301 @@
+/**
+ * One sheet in the Sheets grid, laid out like a drawing sheet: thumbnail on top, a title
+ * block strip (title left, sheet number right), then counts, scale and the estimator's
+ * controls (include in takeoff, reviewed, more actions).
+ */
+import {
+  AlertTriangle,
+  Check,
+  Clock,
+  FileImage,
+  ImageOff,
+  MoreHorizontal,
+  PencilLine,
+  RotateCw,
+  Ruler,
+  SquareArrowOutUpRight,
+} from 'lucide-react';
+import { memo, useState } from 'react';
+import { Link } from 'react-router-dom';
+
+import { resolveApiUrl } from '@/api/client';
+import { isSheetBusy } from '@/api/hooks';
+import type { SheetOut } from '@/api/types';
+import {
+  Badge,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  IconButton,
+  Skeleton,
+  Spinner,
+  Switch,
+  Tooltip,
+} from '@/components/ui';
+import { cn } from '@/lib/cn';
+import { formatInteger } from '@/lib/format';
+import { sheetTypeLabel } from '@/lib/systems';
+
+import {
+  hasCounts,
+  scaleChip,
+  sheetLabel,
+  sheetStatus,
+  showImageOnlyBadge,
+  type StatusInfo,
+} from './sheetModel';
+
+export interface SheetCardProps {
+  sheet: SheetOut;
+  /** Viewer route for this sheet. */
+  href: string;
+  onIncludedChange: (sheet: SheetOut, included: boolean) => void;
+  onReviewedChange: (sheet: SheetOut, reviewed: boolean) => void;
+  onEdit: (sheet: SheetOut) => void;
+  onReanalyze: (sheet: SheetOut) => void;
+}
+
+function StatusBadge({ status }: { status: StatusInfo }) {
+  const icon =
+    status.kind === 'analyzing' ? (
+      <Spinner size="xs" />
+    ) : status.kind === 'queued' ? (
+      <Clock />
+    ) : status.kind === 'image-only' ? (
+      <FileImage />
+    ) : status.kind === 'failed' ? (
+      <AlertTriangle />
+    ) : null;
+  return (
+    <Badge tone={status.tone} icon={icon}>
+      {status.label}
+    </Badge>
+  );
+}
+
+function Thumbnail({ sheet }: { sheet: SheetOut }) {
+  const [failed, setFailed] = useState(false);
+  const ratio = sheet.width > 0 && sheet.height > 0 ? sheet.width / sheet.height : 11 / 17;
+  return (
+    <div className="relative overflow-hidden bg-white" style={{ aspectRatio: String(ratio) }}>
+      {failed ? (
+        <div className="flex size-full items-center justify-center text-ink-faint">
+          <ImageOff className="size-6" aria-hidden="true" />
+        </div>
+      ) : (
+        <img
+          src={resolveApiUrl(sheet.thumb_url)}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailed(true)}
+          className="size-full object-contain"
+        />
+      )}
+      {isSheetBusy(sheet) ? <div className="absolute inset-0 bg-surface/60" /> : null}
+    </div>
+  );
+}
+
+function CountsLine({ sheet }: { sheet: SheetOut }) {
+  if (isSheetBusy(sheet)) return <Skeleton className="h-4 w-36" />;
+  if (!hasCounts(sheet)) {
+    const text =
+      sheet.status === 'error'
+        ? 'Analysis failed'
+        : sheet.is_raster
+          ? 'Take off by hand'
+          : 'No automatic detection';
+    return <span className="text-xs text-ink-subtle">{text}</span>;
+  }
+  const { pipes, fixtures, pipe_ft } = sheet.counts;
+  return (
+    <span className="flex items-baseline gap-3 text-xs text-ink-muted">
+      <span>
+        <span className="num font-semibold text-ink">{formatInteger(pipes)}</span>{' '}
+        {pipes === 1 ? 'pipe' : 'pipes'}
+      </span>
+      <span>
+        <span className="num font-semibold text-ink">{formatInteger(fixtures)}</span>{' '}
+        {fixtures === 1 ? 'fixture' : 'fixtures'}
+      </span>
+      <span>
+        <span className="num font-semibold text-ink">{formatInteger(pipe_ft)}</span> LF
+      </span>
+    </span>
+  );
+}
+
+function ScaleChip({ sheet }: { sheet: SheetOut }) {
+  const chip = scaleChip(sheet);
+  return (
+    <Tooltip content={chip.hint}>
+      <span
+        className={cn(
+          'inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded border px-1.5 text-xs [&_svg]:size-3',
+          chip.tone === 'warning'
+            ? 'border-warning/30 bg-warning-subtle text-warning-fg'
+            : chip.tone === 'muted'
+              ? 'border-line bg-muted text-ink-muted'
+              : 'border-line bg-surface text-ink-muted',
+        )}
+      >
+        {chip.tone === 'warning' ? (
+          <AlertTriangle aria-hidden="true" />
+        ) : (
+          <Ruler aria-hidden="true" />
+        )}
+        <span className="num truncate">{chip.label}</span>
+        <span className="sr-only">. {chip.hint}</span>
+      </span>
+    </Tooltip>
+  );
+}
+
+function SheetCardImpl({
+  sheet,
+  href,
+  onIncludedChange,
+  onReviewedChange,
+  onEdit,
+  onReanalyze,
+}: SheetCardProps) {
+  const status = sheetStatus(sheet);
+  const label = sheetLabel(sheet);
+  const busy = isSheetBusy(sheet);
+  const warnings = sheet.warnings.filter(Boolean);
+  const canReanalyze = !busy && !sheet.is_raster;
+
+  return (
+    <article
+      aria-label={`Sheet ${label}`}
+      className={cn(
+        'flex flex-col overflow-hidden rounded-md border bg-surface transition-colors duration-100',
+        'border-line hover:border-line-strong focus-within:border-line-strong',
+        !sheet.included && 'bg-subtle',
+      )}
+    >
+      <Link to={href} className="focus-ring group/link block rounded-t-md" title={`Open ${label}`}>
+        <div className="relative border-b border-line">
+          <Thumbnail sheet={sheet} />
+          <div className="absolute left-2 top-2 flex flex-wrap gap-1">
+            <Badge outline>{sheetTypeLabel(sheet.sheet_type)}</Badge>
+            {status.kind !== 'ready' ? <StatusBadge status={status} /> : null}
+            {showImageOnlyBadge(sheet) ? (
+              <Badge tone="warning" icon={<FileImage />}>
+                Image-only
+              </Badge>
+            ) : null}
+          </div>
+          {sheet.reviewed ? (
+            <Badge tone="success" icon={<Check />} className="absolute right-2 top-2">
+              Reviewed
+            </Badge>
+          ) : null}
+        </div>
+        {/* Title block: title on the left, sheet number in its own box on the right. */}
+        <div className="flex min-h-[52px] items-stretch border-b border-line">
+          <p
+            className={cn(
+              'line-clamp-2 min-w-0 flex-1 self-center px-3 py-2 text-xs font-medium leading-4',
+              sheet.title ? 'text-ink' : 'text-ink-subtle',
+              'group-hover/link:text-accent',
+            )}
+          >
+            {sheet.title || 'Untitled sheet'}
+          </p>
+          <span className="num flex min-w-[76px] max-w-[45%] shrink-0 items-center justify-center truncate border-l border-line px-2 text-base font-semibold text-ink">
+            {label}
+          </span>
+        </div>
+      </Link>
+
+      <div className="flex min-h-9 items-center justify-between gap-2 px-3 py-2">
+        <CountsLine sheet={sheet} />
+        <div className="flex min-w-0 items-center gap-1.5">
+          {warnings.length > 0 && sheet.status !== 'skipped' ? (
+            <Tooltip
+              content={
+                <ul className="flex list-disc flex-col gap-1 pl-4">
+                  {warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              }
+            >
+              <span className="inline-flex items-center gap-0.5 text-xs text-warning-fg">
+                <AlertTriangle className="size-3.5" aria-hidden="true" />
+                <span className="num">{warnings.length}</span>
+                <span className="sr-only">
+                  {warnings.length === 1 ? 'warning' : 'warnings'}: {warnings.join(' ')}
+                </span>
+              </span>
+            </Tooltip>
+          ) : null}
+          <ScaleChip sheet={sheet} />
+        </div>
+      </div>
+
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-line px-3 py-1.5">
+        <Switch
+          size="sm"
+          checked={sheet.included}
+          onCheckedChange={(included) => onIncludedChange(sheet, included)}
+          label={<span className="text-xs font-normal text-ink-muted">Include in takeoff</span>}
+          aria-label={`Include ${label} in takeoff`}
+        />
+        <div className="flex items-center gap-0.5">
+          <IconButton
+            size="sm"
+            label={sheet.reviewed ? `Mark ${label} as not reviewed` : `Mark ${label} as reviewed`}
+            tooltip={sheet.reviewed ? 'Reviewed. Click to undo.' : 'Mark as reviewed'}
+            pressed={sheet.reviewed}
+            disabled={busy}
+            icon={<Check />}
+            onClick={() => onReviewedChange(sheet, !sheet.reviewed)}
+            className={
+              sheet.reviewed
+                ? 'bg-success-subtle text-success-fg hover:bg-success-subtle hover:text-success-fg'
+                : undefined
+            }
+          />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                size="sm"
+                label={`More actions for ${label}`}
+                tooltip={false}
+                icon={<MoreHorizontal />}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem
+                icon={<SquareArrowOutUpRight />}
+                onSelect={() => window.open(href, '_blank', 'noopener')}
+              >
+                Open in new tab
+              </DropdownMenuItem>
+              <DropdownMenuItem icon={<PencilLine />} onSelect={() => onEdit(sheet)}>
+                Edit sheet details…
+              </DropdownMenuItem>
+              {canReanalyze ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem icon={<RotateCw />} onSelect={() => onReanalyze(sheet)}>
+                    Re-analyze sheet
+                  </DropdownMenuItem>
+                </>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/** Memoized: the grid re-renders on every poll while analysis runs. */
+export const SheetCard = memo(SheetCardImpl);
