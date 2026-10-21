@@ -320,6 +320,7 @@ def _pipe_lines(
     unknown_runs, unknown_ft = 0, 0.0
     unsized_runs, unsized_ft = 0, 0.0
     bad = 0
+    resolved: dict[tuple[str, Optional[float], Optional[str]], tuple[Optional[str], float, Optional[float]]] = {}
 
     for pipe in pipes:
         sheet = ctx.sheets.get(pipe.sheet_id)
@@ -342,7 +343,10 @@ def _pipe_lines(
 
             system = _system_code(pipe.system)
             size = _clean_size(pipe.size_in)
-            material, stick, unit_cost = _resolve_material(ctx.rules, system, size, pipe.material)
+            mkey = (system, size, pipe.material)
+            if mkey not in resolved:
+                resolved[mkey] = _resolve_material(ctx.rules, system, size, pipe.material)
+            material, stick, unit_cost = resolved[mkey]
             key = (system, size, material, bool(pipe.existing))
             acc = groups.get(key)
             if acc is None:
