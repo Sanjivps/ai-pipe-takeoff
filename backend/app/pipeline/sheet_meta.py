@@ -35,7 +35,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Literal, Optional, Sequence
+from typing import Callable, Literal, Optional, Sequence
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -741,7 +741,7 @@ def _find_title(
 def _grow_title_block(
     seed: TextLine,
     region: Sequence[TextLine],
-    excluded,
+    excluded: Callable[[TextLine], bool],
     hsegs: np.ndarray,
     num_line: Optional[TextLine],
 ) -> list[TextLine]:
@@ -831,7 +831,10 @@ def analyze_title_block(
     if lines is None:
         lines = text_lines(page)
     if not lines:
-        meta = SheetMeta(discipline="unknown", sheet_type="other", confidence=0.0, analyze=False)
+        # Raster scans (and SHX-only CAD exports) carry no text layer. Vector pages
+        # are still analyzed; raster ones wait for the LLM / manual tools.
+        meta = SheetMeta(discipline="unknown", sheet_type="other", confidence=0.0,
+                         analyze=bool(page.has_vector) and not page.is_raster)
         return TitleBlockInfo(meta=meta, layout=layout)
 
     med = _median_size(lines)

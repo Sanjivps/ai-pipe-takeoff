@@ -747,6 +747,9 @@ class _ViewDetector:
         cm = self.curve if len(self.xy) else np.zeros(0, bool)
         self.curve_mid = np.column_stack([(x1[cm] + x2[cm]) / 2, (y1[cm] + y2[cm]) / 2]) if len(self.xy) else np.zeros((0, 2))
         self._dims: Optional[_DimensionIndex] = None
+        # Short tokens that can be view-bubble numbers ("1", "2A", "B"), found once.
+        self.bubble_lines = [B for B in self.lines
+                             if B.horizontal and _BUBBLE_RE.match(B.text.strip().upper()) and not self.excluded(B)]
 
     # ------------------------------------------------------------------ helpers
     def dims(self) -> _DimensionIndex:
@@ -997,13 +1000,11 @@ class _ViewDetector:
     def _bubble(self, title_box: BBox, core: BBox, size: float) -> Optional[tuple[str, BBox]]:
         best = None
         best_gap = math.inf
-        for B in self.lines:
-            if not B.horizontal or not _BUBBLE_RE.match(B.text.strip().upper()):
-                continue
+        for B in self.bubble_lines:
             gap = title_box[0] - B.bbox[2]
             if gap < -0.5 * size or gap > 10 * size:
                 continue
-            if not (core[1] - 1.5 * size <= B.cy <= core[3] + 1.5 * size) or self.excluded(B):
+            if not (core[1] - 1.5 * size <= B.cy <= core[3] + 1.5 * size):
                 continue
             if gap < best_gap:
                 best, best_gap = B, gap

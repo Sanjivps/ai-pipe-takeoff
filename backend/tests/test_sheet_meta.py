@@ -322,6 +322,14 @@ def test_raster_page_without_text():
                              confidence=0.0, analyze=False)
 
 
+def test_vector_page_without_any_text_is_still_analyzed():
+    """SHX-only CAD exports have no text layer but are perfectly good vector plans."""
+    pb = PageBuilder()
+    plan_linework(pb, 100, 100, 1500, 1200)
+    meta = analyze_sheet_meta(pb.build(has_vector=True))
+    assert (meta.sheet_number, meta.discipline, meta.confidence, meta.analyze) == (None, "unknown", 0.0, True)
+
+
 def test_vector_page_without_title_block_is_analyzed_by_default():
     pb = PageBuilder()
     plan_linework(pb, 100, 100, 1500, 1200)
