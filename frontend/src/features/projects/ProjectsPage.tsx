@@ -284,12 +284,14 @@ function ProjectRow({
       <TD>
         {progress.total === 0 ? (
           <span className="text-sm text-ink-subtle">No drawings yet</span>
+        ) : progress.base === 0 ? (
+          <span className="text-sm text-ink-subtle">No sheet included</span>
         ) : (
           <div className="flex flex-col gap-1.5">
             <ProgressBar
               value={progress.fraction}
               label={`${project.name}: sheets reviewed`}
-              tone={progress.base > 0 && progress.reviewed >= progress.base ? 'success' : 'accent'}
+              tone={progress.complete ? 'success' : 'accent'}
               className="max-w-40"
             />
             <span className="num text-xs text-ink-muted">

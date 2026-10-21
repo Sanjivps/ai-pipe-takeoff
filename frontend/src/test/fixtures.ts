@@ -38,6 +38,8 @@ export function makeProject(overrides: Partial<ProjectOut> = {}): ProjectOut {
       sheets: 18,
       sheets_analyzed: 18,
       sheets_reviewed: 3,
+      sheets_included: 18,
+      sheets_included_reviewed: 3,
       pipes: 412,
       fittings: 230,
       fixtures: 64,

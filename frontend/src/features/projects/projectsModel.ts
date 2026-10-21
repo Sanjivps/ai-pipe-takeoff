@@ -63,27 +63,34 @@ export function nextSort(current: ProjectSort, key: ProjectSortKey): ProjectSort
 export interface ReviewProgress {
   /** Sheets with analysis results (status ready). */
   analyzed: number;
+  /** Reviewed sheets among the included ones (never more than `base`). */
   reviewed: number;
   total: number;
   /**
-   * What "reviewed" is measured against: the analyzed sheets, or every sheet when nothing
-   * could be analyzed (e.g. an image-only set reviewed by hand).
+   * What "reviewed" is measured against: the sheets that feed the takeoff (included sheets),
+   * the same base the Takeoff tab uses. Reviews on excluded sheets don't count.
    */
   base: number;
   /** reviewed / base (0..1). */
   fraction: number;
+  /** Every included sheet is reviewed (and there is at least one). */
+  complete: boolean;
 }
 
+const count = (n: number | undefined): number =>
+  n != null && Number.isFinite(n) ? Math.max(0, n) : 0;
+
 export function reviewProgress(stats: ProjectStats): ReviewProgress {
-  const analyzed = Math.max(0, stats.sheets_analyzed);
-  const reviewed = Math.max(0, stats.sheets_reviewed);
-  const total = Math.max(0, stats.sheets);
-  const base = analyzed > 0 ? Math.max(analyzed, reviewed) : total;
+  const analyzed = count(stats.sheets_analyzed);
+  const total = count(stats.sheets);
+  const base = count(stats.sheets_included);
+  const reviewed = Math.min(base, count(stats.sheets_included_reviewed));
   return {
     analyzed,
     reviewed,
     total,
     base,
-    fraction: base > 0 ? Math.min(1, reviewed / base) : 0,
+    fraction: base > 0 ? reviewed / base : 0,
+    complete: base > 0 && reviewed === base,
   };
 }

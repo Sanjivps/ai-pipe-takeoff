@@ -1157,6 +1157,8 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
       sheets: sheets.length,
       sheets_analyzed: 1,
       sheets_reviewed: 0,
+      sheets_included: sheets.filter((s) => s.included).length,
+      sheets_included_reviewed: 0,
       pipes: plan.pipes.length,
       fittings: plan.fittings.length,
       fixtures: plan.fixtures.length,

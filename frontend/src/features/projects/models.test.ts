@@ -234,16 +234,47 @@ describe('projects list', () => {
     expect(nextSort(DEFAULT_PROJECT_SORT, 'name')).toEqual({ key: 'name', dir: 'asc' });
   });
 
-  it('measures review progress against analyzed sheets, or all sheets for image-only sets', () => {
+  it('measures review progress against the included sheets, like the Takeoff tab', () => {
     const stats = makeProject().stats;
     expect(
-      reviewProgress({ ...stats, sheets: 18, sheets_analyzed: 12, sheets_reviewed: 3 }),
-    ).toMatchObject({ base: 12, fraction: 0.25 });
+      reviewProgress({
+        ...stats,
+        sheets: 18,
+        sheets_analyzed: 12,
+        sheets_included: 12,
+        sheets_included_reviewed: 3,
+      }),
+    ).toMatchObject({ reviewed: 3, base: 12, fraction: 0.25, complete: false });
+    // Image-only set taken off by hand: nothing analyzed, every included sheet counts.
     expect(
-      reviewProgress({ ...stats, sheets: 18, sheets_analyzed: 0, sheets_reviewed: 9 }),
+      reviewProgress({
+        ...stats,
+        sheets: 18,
+        sheets_analyzed: 0,
+        sheets_included: 18,
+        sheets_included_reviewed: 9,
+      }),
     ).toMatchObject({ base: 18, fraction: 0.5 });
     expect(
-      reviewProgress({ ...stats, sheets: 0, sheets_analyzed: 0, sheets_reviewed: 0 }),
-    ).toMatchObject({ base: 0, fraction: 0 });
+      reviewProgress({ ...stats, sheets: 0, sheets_included: 0, sheets_included_reviewed: 0 }),
+    ).toMatchObject({ base: 0, fraction: 0, complete: false });
+  });
+
+  it('never lets reviews on excluded sheets raise progress', () => {
+    const stats = makeProject().stats;
+    // Client: 5 plans analyzed, 11 included; cover, legend and scans ticked too.
+    const p = reviewProgress({
+      ...stats,
+      sheets: 18,
+      sheets_analyzed: 5,
+      sheets_reviewed: 15,
+      sheets_included: 11,
+      sheets_included_reviewed: 8,
+    });
+    expect(p).toMatchObject({ reviewed: 8, base: 11, complete: false });
+    expect(p.fraction).toBeCloseTo(8 / 11);
+    expect(
+      reviewProgress({ ...stats, sheets_included: 4, sheets_included_reviewed: 4 }).complete,
+    ).toBe(true);
   });
 });

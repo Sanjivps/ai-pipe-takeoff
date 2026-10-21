@@ -132,7 +132,11 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
           <HeaderStat label="Sheets" value={formatInteger(project.stats.sheets)} />
           <HeaderStat
             label="Reviewed"
-            value={`${formatInteger(progress.reviewed)} of ${formatInteger(progress.base)}`}
+            value={
+              progress.base > 0
+                ? `${formatInteger(progress.reviewed)} of ${formatInteger(progress.base)}`
+                : 'No sheet included'
+            }
             title={progress.base > 0 ? formatFraction(progress.fraction) : undefined}
           />
           <HeaderStat

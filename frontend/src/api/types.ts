@@ -134,7 +134,12 @@ export interface ProjectStats {
   documents: number;
   sheets: number;
   sheets_analyzed: number;
+  /** Sheets marked reviewed, included or not (kept for compatibility). */
   sheets_reviewed: number;
+  /** Sheets counted in the takeoff: the base for review progress. */
+  sheets_included: number;
+  /** Reviewed sheets among the included ones. */
+  sheets_included_reviewed: number;
   pipes: number;
   fittings: number;
   fixtures: number;
