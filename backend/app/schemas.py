@@ -13,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas_audit import ApprovalInfo, ItemRef
 from app.schemas_exports import ExportTemplate
-from app.schemas_specs import SpecRuleEdit
 from app.schemas_views import ViewReference
 
 Point = tuple[float, float]
@@ -54,9 +53,6 @@ class ProjectSettings(BaseModel):
     show_pricing: bool = False
     # Client Excel template mapping (managed by /projects/{pid}/export-template; PUT /settings keeps it).
     export_template: Optional[ExportTemplate] = None
-    # Estimator edits of the material rules read from the specifications, by rule key
-    # (managed by /projects/{pid}/material-rules; None on a PUT /settings keeps the stored edits).
-    spec_rule_edits: Optional[dict[str, SpecRuleEdit]] = None
 
 
 # ------------------------------------------------------------------ projects
@@ -229,11 +225,6 @@ class PipeOut(ORM):
     source: ItemSource = "auto"
     status: ItemStatus = "auto"
     notes: Optional[str] = None
-    # Material basis (app.services.materials): "Estimator", 'Label "4\"S PVC"', "Spec 22 13 16 2.2 (P3.0)"…;
-    # set on takeoff pipes, "Estimator" / None elsewhere. material_label: the pipe's label naming a material.
-    material_source: Optional[str] = None
-    material_label: Optional[str] = None
-    location: Optional[Literal["above_grade", "below_grade"]] = None  # takeoff pipes: above / below grade
 
 
 class PipeCreate(BaseModel):

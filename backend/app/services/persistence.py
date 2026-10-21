@@ -219,9 +219,7 @@ def pipe_row(sheet_id: str, d: DetectedPipe, resolver: ScaleResolver) -> Optiona
         status="auto",
         notes=d.notes or None,
         length_ft=resolver.length_ft(pts, view_id),
-        # + material label / schedule cross-check facts (app.pipeline.materials / schedule_check)
-        meta={**(getattr(d, "meta", None) if isinstance(getattr(d, "meta", None), dict) else {}),
-              "label_ids": list(d.label_ids or [])},
+        meta={"label_ids": list(d.label_ids or [])},
     )
 
 
