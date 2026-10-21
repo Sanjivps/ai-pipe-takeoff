@@ -28,7 +28,7 @@ const KIND_LABEL: Record<string, { label: string; hint: string }> = {
   vector: { label: 'Vector', hint: 'Exported from CAD: pipes are detected automatically.' },
   raster: {
     label: 'Scanned',
-    hint: 'Image-only pages: take off by hand in the viewer (calibrate, trace, count).',
+    hint: 'Image-only pages: traced from the image where possible (check every item), otherwise taken off by hand in the viewer.',
   },
   mixed: { label: 'Partly scanned', hint: 'Some pages are images and are taken off by hand.' },
 };

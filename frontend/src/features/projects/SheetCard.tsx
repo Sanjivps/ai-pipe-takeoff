@@ -247,7 +247,8 @@ function SheetCardImpl({
   const label = source ? `${number} (${source})` : number;
   const busy = isSheetBusy(sheet);
   const warnings = sheet.warnings.filter(Boolean);
-  const canReanalyze = !busy && !sheet.is_raster;
+  // A scan traced from its image (has_vector) re-analyzes like a vector sheet.
+  const canReanalyze = !busy && (!sheet.is_raster || sheet.has_vector);
   const inOther = sheetGroupKey(sheet) === 'other';
 
   return (
@@ -269,7 +270,7 @@ function SheetCardImpl({
             {status.kind !== 'ready' ? <StatusBadge status={status} /> : null}
             {showImageOnlyBadge(sheet) ? (
               <Badge tone="warning" icon={<FileImage />}>
-                Image-only
+                {sheet.has_vector ? 'Traced from scan' : 'Image-only'}
               </Badge>
             ) : null}
           </div>

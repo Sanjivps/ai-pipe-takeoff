@@ -316,7 +316,8 @@ const LayersSection = memo(function LayersSection({
 });
 
 /** Image-only sheets already explain themselves in the banner above the drawing. */
-const isRasterNotice = (warning: string) => /vector pdf|image-only/i.test(warning);
+const isRasterNotice = (warning: string) =>
+  /vector pdf|image-only|detected from a scanned image/i.test(warning);
 
 export function SheetPanel() {
   const { detail } = useViewerModel();

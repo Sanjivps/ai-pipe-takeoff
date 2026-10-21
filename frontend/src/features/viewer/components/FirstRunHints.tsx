@@ -105,7 +105,7 @@ export function FirstRunHints() {
     writeDismissed();
     setOpen(false);
   };
-  const manual = detail.sheet.is_raster;
+  const manual = detail.sheet.is_raster && !detail.sheet.has_vector;
 
   return (
     <aside

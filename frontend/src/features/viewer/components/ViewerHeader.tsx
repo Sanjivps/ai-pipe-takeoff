@@ -229,7 +229,7 @@ function ReanalyzeMenu({ sheet }: { sheet: SheetOut }) {
             variant="ghost"
             loading={busy}
             rightIcon={<ChevronDown />}
-            disabled={sheet.is_raster}
+            disabled={sheet.is_raster && !sheet.has_vector}
           >
             {busy ? 'Analyzing' : 'Re-analyze'}
           </Button>

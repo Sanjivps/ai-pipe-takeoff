@@ -6,7 +6,22 @@ import type { SheetOut } from '@/api/types';
 export function SheetBanners({ sheet }: { sheet: SheetOut }) {
   return (
     <>
-      {sheet.is_raster ? (
+      {sheet.is_raster && sheet.has_vector ? (
+        <div
+          role="note"
+          className="flex shrink-0 items-start gap-3 border-b border-warning/30 bg-warning-subtle px-4 py-2 text-sm text-warning-fg"
+        >
+          <ImageIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p>
+            <span className="font-medium">
+              Detected from a scanned image — check sizes and runs.
+            </span>{' '}
+            Pipes, labels and tags were traced from the picture, so every item is flagged for
+            review. Calibrate the scale from a known dimension first, then fix or add what was
+            missed with Draw pipe and Count.
+          </p>
+        </div>
+      ) : sheet.is_raster ? (
         <div
           role="note"
           className="flex shrink-0 items-start gap-3 border-b border-warning/30 bg-warning-subtle px-4 py-2 text-sm text-warning-fg"

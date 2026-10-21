@@ -487,6 +487,32 @@ describe('SheetsTab: sheets', () => {
     ).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('sets expectations for scanned sheets traced from the image', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID, kind: 'raster' })],
+      sheets: [
+        makeSheet({
+          id: 't1',
+          sheet_number: 'P1.0A',
+          discipline: 'plumbing',
+          sheet_type: 'plan',
+          status: 'ready',
+          is_raster: true,
+          has_vector: true,
+        }),
+      ],
+    });
+    renderRoute(SHEETS_URL);
+    expect(
+      await screen.findByText('Scanned drawings: detected from the images — check sizes and runs'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Scanned drawings: pipes can’t be detected automatically'),
+    ).not.toBeInTheDocument();
+    const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
+    expect(card).toHaveTextContent('Traced from scan');
+  });
+
   it('edits sheet details, which can move a sheet into a takeoff group', async () => {
     const { api } = mockProjectServer({
       documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID, kind: 'raster' })],
