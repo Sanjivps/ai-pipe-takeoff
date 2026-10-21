@@ -53,6 +53,7 @@ export class ViewportController {
   private committedSize: Size = { width: 0, height: 0 };
   private commitTimer = 0;
   private animation = 0;
+  private animationTarget: Viewport | null = null;
   private fitted = false;
   private readonly listeners = new Set<() => void>();
 
@@ -140,8 +141,9 @@ export class ViewportController {
 
   /** Zoom around the container center (buttons, +/- keys). */
   zoomBy(factor: number, animate = true): void {
+    // Rapid clicks compound from where the running animation is heading.
     const target = zoomAt(
-      this.v,
+      this.animationTarget ?? this.v,
       factor,
       [this.size.width / 2, this.size.height / 2],
       scaleLimits(this.fitScale()),
@@ -194,13 +196,17 @@ export class ViewportController {
     }
     const from = this.v;
     const start = performance.now();
+    this.animationTarget = target;
     const step = (now: number) => {
       const t = Math.min(1, (now - start) / durationMs);
       // easeOutCubic
       const k = 1 - (1 - t) ** 3;
       this.setInternal(lerpViewport(from, target, k, this.size), false);
       if (t < 1) this.animation = requestAnimationFrame(step);
-      else this.animation = 0;
+      else {
+        this.animation = 0;
+        this.animationTarget = null;
+      }
     };
     this.animation = requestAnimationFrame(step);
   }
@@ -229,6 +235,7 @@ export class ViewportController {
   private cancelAnimation(): void {
     if (this.animation) cancelAnimationFrame(this.animation);
     this.animation = 0;
+    this.animationTarget = null;
   }
 
   private schedule(): void {

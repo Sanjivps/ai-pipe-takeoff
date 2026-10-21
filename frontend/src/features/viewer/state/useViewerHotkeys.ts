@@ -32,14 +32,23 @@ export function useViewerHotkeys(services: ViewerServices, nav: HotkeyNav): void
 
   const toolKeys = Object.fromEntries(TOOLS.map((t) => [t.key, () => actions.setTool(t.id)]));
 
+  // Enter belongs to a focused button/link (keyboard users), not to "verify".
   useHotkeys(
     {
+      enter: (e) => {
+        if (inMenu(e.target) || isActivatable(e.target)) return;
+        e.preventDefault();
+        if (!actions.finishDraft()) actions.verifySelection();
+      },
+    },
+    { enabled: !modal, preventDefault: false, repeat: false },
+  );
+
+  useHotkeys(
+    guardAll({
       ...toolKeys,
       n: () => actions.stepReview(1),
       'shift+n': () => actions.stepReview(-1),
-      enter: () => {
-        if (!actions.finishDraft()) actions.verifySelection();
-      },
       escape: () => actions.cancel(),
       'delete, backspace': () => {
         if (!actions.removeLastPoint()) actions.deleteSelection();
@@ -55,7 +64,7 @@ export function useViewerHotkeys(services: ViewerServices, nav: HotkeyNav): void
       '[': () => goSheet(-1),
       ']': () => goSheet(1),
       '?': () => store.set({ helpOpen: true }),
-    },
+    }),
     { enabled: !modal, repeat: false },
   );
 
@@ -87,6 +96,36 @@ export function useViewerHotkeys(services: ViewerServices, nav: HotkeyNav): void
       window.removeEventListener('blur', blur);
     };
   }, [store]);
+}
+
+/** Inside an open menu, listbox or popover: keys belong to it (typeahead, navigation). */
+function inMenu(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(
+      '[role=menu],[role=listbox],[role=dialog],[data-radix-popper-content-wrapper]',
+    ) !== null
+  );
+}
+
+function isActivatable(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('button,a[href],[role=button],[role=radio],[role=tab],[role=option]') !== null &&
+    safeMatches(target, ':focus-visible')
+  );
+}
+
+/** Skip every viewer shortcut while focus is in a menu or popover. */
+function guardAll(bindings: Record<string, (e: KeyboardEvent) => void>) {
+  return Object.fromEntries(
+    Object.entries(bindings).map(([combo, handler]) => [
+      combo,
+      (e: KeyboardEvent) => {
+        if (!inMenu(e.target)) handler(e);
+      },
+    ]),
+  );
 }
 
 function safeMatches(el: Element, selector: string): boolean {

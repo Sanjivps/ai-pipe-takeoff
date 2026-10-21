@@ -56,10 +56,7 @@ export function ToolHint() {
   const info = TOOL_BY_ID[tool];
 
   return (
-    <div
-      className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-16"
-      onPointerDown={(e) => e.stopPropagation()}
-    >
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-16">
       <div
         role="status"
         className="pointer-events-auto flex max-w-2xl items-center gap-3 rounded-md border border-line bg-surface py-1.5 pl-3 pr-1.5 text-sm shadow-popover"

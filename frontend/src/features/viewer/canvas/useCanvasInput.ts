@@ -261,7 +261,12 @@ export function useCanvasInput({
 
     // ---------------------------------------------------------------- pointer events
 
+    /** Floating controls inside the canvas (zoom cluster) handle their own input. */
+    const onCanvasUi = (e: Event) =>
+      e.target instanceof Element && e.target.closest('[data-canvas-ui]') !== null;
+
     const onPointerDown = (e: PointerEvent) => {
+      if (onCanvasUi(e)) return;
       if (e.pointerType === 'touch') {
         touches.set(e.pointerId, local(e));
         if (touches.size === 2) {
@@ -386,6 +391,10 @@ export function useCanvasInput({
           return;
         }
         default:
+          if (onCanvasUi(e)) {
+            onPointerLeave();
+            return;
+          }
           scheduleMove(e);
       }
     };
@@ -469,6 +478,7 @@ export function useCanvasInput({
     };
 
     const onDoubleClick = (e: MouseEvent) => {
+      if (onCanvasUi(e)) return;
       // Double click on an item in Select zooms to it.
       const s = store.get();
       if (s.tool !== 'select' || isPanning()) return;

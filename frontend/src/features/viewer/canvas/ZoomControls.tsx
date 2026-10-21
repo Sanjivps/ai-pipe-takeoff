@@ -29,8 +29,8 @@ export function ZoomControls() {
 
   return (
     <div
+      data-canvas-ui
       className="absolute bottom-4 right-4 z-10 flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5 shadow-popover"
-      onPointerDown={(e) => e.stopPropagation()}
     >
       <IconButton
         label="Zoom out"
