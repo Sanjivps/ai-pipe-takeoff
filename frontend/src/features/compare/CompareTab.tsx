@@ -72,6 +72,7 @@ import {
 import { AcceptancePanel, CorrectionPanel, NotComparedPanel } from './DetailsPanels';
 import { MappingDialog } from './MappingDialog';
 import { ReportDialog } from './ReportDialog';
+import { ThresholdsDialog } from './ThresholdsDialog';
 import { TolerancesPopover } from './TolerancesPopover';
 import type { BenchmarkDetail, Comparison, ComparisonTotal } from './types';
 
@@ -427,6 +428,8 @@ function ComparisonView({
   updating: boolean;
 }) {
   const vocab = useVocabulary();
+  const canEdit = useCanEdit();
+  const [thresholdsOpen, setThresholdsOpen] = useState(false);
   const [status, setStatus] = useState<StatusFilter>('all');
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [query, setQuery] = useState('');
@@ -559,8 +562,20 @@ function ComparisonView({
 
       <div className="flex flex-col gap-3">
         <NotComparedPanel lines={comparison.not_compared} />
-        <AcceptancePanel checks={comparison.acceptance} />
+        <AcceptancePanel
+          checks={comparison.acceptance}
+          onEditThresholds={canEdit ? () => setThresholdsOpen(true) : undefined}
+        />
         <CorrectionPanel effort={comparison.correction} />
+        {canEdit ? (
+          <ThresholdsDialog
+            open={thresholdsOpen}
+            onOpenChange={setThresholdsOpen}
+            projectId={projectId}
+            benchmarkId={comparison.benchmark_id}
+            settings={comparison.settings}
+          />
+        ) : null}
       </div>
     </div>
   );

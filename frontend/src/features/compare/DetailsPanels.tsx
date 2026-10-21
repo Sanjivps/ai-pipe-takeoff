@@ -3,10 +3,10 @@
  * the reason), the proposed acceptance checklist measured on this project, and the
  * estimator's correction effort.
  */
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
-import { Badge, Table, TBody, TD, TH, THead, TR } from '@/components/ui';
+import { Badge, Button, Table, TBody, TD, TH, THead, TR } from '@/components/ui';
 import { formatInteger, formatNumber } from '@/lib/format';
 
 import { ATTENTION_REASONS, REASON_LABELS } from './compareModel';
@@ -106,7 +106,14 @@ const RESULT = {
 const result = (passed: boolean | null) =>
   passed === true ? RESULT.pass : passed === false ? RESULT.fail : RESULT.open;
 
-export function AcceptancePanel({ checks }: { checks: AcceptanceCheck[] }) {
+export function AcceptancePanel({
+  checks,
+  onEditThresholds,
+}: {
+  checks: AcceptanceCheck[];
+  /** Shown as "Edit thresholds" when the user may change them. */
+  onEditThresholds?: () => void;
+}) {
   if (checks.length === 0) return null;
   const met = checks.filter((c) => c.passed === true).length;
   const failed = checks.filter((c) => c.passed === false).length;
@@ -146,10 +153,17 @@ export function AcceptancePanel({ checks }: { checks: AcceptanceCheck[] }) {
           })}
         </TBody>
       </Table>
-      <p className="border-t border-line px-4 py-3 text-xs text-ink-subtle">
-        Thresholds are proposals to agree with the client after testing on representative drawings;
-        the feasibility report explains how each one is measured.
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
+        <p className="text-xs text-ink-subtle">
+          Thresholds are proposals to agree with the client after testing on representative
+          drawings; the feasibility report explains how each one is measured.
+        </p>
+        {onEditThresholds ? (
+          <Button size="sm" leftIcon={<SlidersHorizontal />} onClick={onEditThresholds}>
+            Edit thresholds
+          </Button>
+        ) : null}
+      </div>
     </Disclosure>
   );
 }

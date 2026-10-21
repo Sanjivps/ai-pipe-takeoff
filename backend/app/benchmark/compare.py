@@ -550,7 +550,8 @@ def acceptance(
         threshold="Every quantity only in our takeoff is confirmed on the drawings by the estimator",
         method="Rows marked Not in manual are opened on the sheet (traceability) and confirmed or deleted.",
         measured=(
-            f"{len(extra)} rows to confirm ({extra_lf:,.0f} LF, {extra_ea:,.0f} EA)" if extra else "None"
+            f"{len(extra)} {'row' if len(extra) == 1 else 'rows'} to confirm ({extra_lf:,.0f} LF, {extra_ea:,.0f} EA)"
+            if extra else "None"
         ),
         passed=None if extra else True,
     ))

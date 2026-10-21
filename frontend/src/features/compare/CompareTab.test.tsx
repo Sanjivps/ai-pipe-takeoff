@@ -139,6 +139,26 @@ describe('CompareTab', () => {
     expect(screen.getByText('From the items as they are now.')).toBeInTheDocument();
   });
 
+  it('edits the acceptance thresholds', async () => {
+    const { api } = server();
+    const { user } = renderRoute(URL);
+    await user.click(await screen.findByRole('button', { name: /Acceptance checklist/ }));
+    await user.click(screen.getByRole('button', { name: 'Edit thresholds' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Acceptance thresholds' });
+    const field = within(dialog).getByRole('spinbutton', { name: 'Total pipe length' });
+    await user.clear(field);
+    await user.type(field, '2{Enter}');
+    await user.click(within(dialog).getByRole('button', { name: 'Save thresholds' }));
+    await waitFor(() => {
+      const patch = api.calls.find((c) => c.method === 'PATCH');
+      expect((patch?.body as BenchmarkUpdate).settings).toMatchObject({
+        accept_total_lf_pct: 2,
+        accept_system_lf_pct: 5,
+        pipe_tolerance_pct: 5,
+      });
+    });
+  });
+
   it('saves tolerances', async () => {
     const { api } = server();
     const { user } = renderRoute(URL);
