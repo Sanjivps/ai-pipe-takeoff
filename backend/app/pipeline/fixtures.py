@@ -1543,6 +1543,7 @@ def _detect_fixtures(
     groups: list[_FixtureGroup] = []
     tag_anchor_h: list[float] = []
     hvac_sheet = sum(1 for sp in page.texts if sp.text and _DUCT_CALLOUT.match(sp.text)) >= 6
+    page_text_h = _text_height(page)
     for t in tags:
         try:
             if not _bbox_ok(t.bbox):
@@ -1551,7 +1552,8 @@ def _detect_fixtures(
             if not INCLUDE_UNKNOWN_TAGS and (_HVAC_TAG.fullmatch(tg) or (hvac_sheet and _HVAC_SHEET_TAG.fullmatch(tg))):
                 continue
             if len(tg) == 1 and (t.enclosure_bbox is None
-                                 or (t.fixture_type or resolve_fixture_type(tg, legend)) in (None, "other")):
+                                 or (t.fixture_type or resolve_fixture_type(tg, legend)) in (None, "other")
+                                 or _span_size(idx, t) >= 1.6 * page_text_h > 0):
                 continue  # a lone letter is a grid bubble / keyed mark unless it names a fixture
             anchor = _norm_bbox(t.enclosure_bbox) if _bbox_ok(t.enclosure_bbox) else _norm_bbox(t.bbox)
             v = vloc.view_at(*_center(anchor))
@@ -1657,6 +1659,11 @@ def _detect_fixtures(
                 )
             )
     return out
+
+
+def _span_size(idx: _PageIndex, t: FixtureTag) -> float:
+    span = idx.text_by_id.get(t.text_ids[0]) if t.text_ids else None
+    return float(span.size) if span is not None and span.size else 0.0
 
 
 def _in_text_block(idx: _PageIndex, bb: BBox) -> bool:

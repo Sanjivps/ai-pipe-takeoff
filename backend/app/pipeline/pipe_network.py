@@ -238,7 +238,8 @@ class _Detector:
             self.page, self.table, votes, self.tol.text, self.legend, self.settings, bool(self.views), self.duct)
         stats = style_stats(self.verdicts, self.tol.text)
         pipe_style = np.array([v.is_pipe for v in self.verdicts], dtype=bool)
-        if not pipe_style.any():
+        self.promoted = self._promote_dashed_runs(pipe_style)
+        if not pipe_style.any() and not self.promoted.any():
             return PipeDetectionResult(style_stats=stats, warnings=[
                 "No pipe linework recognized on this sheet. Mark the pipe layers in the Layers panel "
                 "or draw pipes manually."])
@@ -561,6 +562,63 @@ class _Detector:
                 found = (best[0], tip.copy(), best[1], arrow, rows)
         return None if found is None else found[1:]
 
+    def _promote_dashed_runs(self, pipe_style: np.ndarray) -> np.ndarray:
+        """Per table row: a stroke of a pen that is *not* pipe but that a pipe label sits
+        right beside, as part of a dashed run of that pen (four or more collinear pieces with
+        dash gaps). Real sets draw existing piping with the background pen (light gray, the
+        same pen as the walls) in a dashed linetype; walls are solid, so only the labeled
+        dashed run itself becomes pipe."""
+        t = self.table
+        out = np.zeros(len(t), dtype=bool)
+        if not self.labels or not len(t):
+            return out
+        a, b = t.xy[:, :2], t.xy[:, 2:]
+        usable = ~t.curve & ~t.small_closed & ~self.duct & t.inside & (self.seg_len >= 0.3 * self.tol.text)
+        d = b - a
+        L = np.maximum(self.seg_len, 1e-9)
+        u = d / L[:, None]
+        for lb in self.labels:
+            if lb.idx in self.landing_tips:
+                continue  # the label has a leader: it annotates what the leader points at
+            h = lb.size
+            x0, y0, x1, y1 = lb.lab.bbox
+            cand = self.seg_tree.query(shapely.box(x0 - 2.2 * h, y0 - 2.2 * h, x1 + 2.2 * h, y1 + 2.2 * h))
+            cand = cand[usable[cand]]
+            best = self._parallel_best(lb, a, b, cand, max_perp=1.5)
+            if not best or pipe_style[t.style[best[0][1]]]:
+                continue  # nothing beside it, or it sits on pipe already
+            s0 = best[0][1]
+            if self.seg_len[s0] > 12.0 * h:
+                continue  # a long solid stroke beside the label: a wall, not a dashed pipe
+            # collinear pieces of the same pen, dash gaps apart, in both directions
+            pen0, u0 = t.style[s0], u[s0]
+            n0 = np.array([-u0[1], u0[0]])
+            rho0 = float(a[s0] @ n0)
+            same = np.flatnonzero((t.style == pen0) & usable & (np.abs(u[:, 0] * u0[1] - u[:, 1] * u0[0]) <= 0.02)
+                                  & (np.abs(a @ n0 - rho0) <= 0.35) & (np.abs(b @ n0 - rho0) <= 0.35))
+            if len(same) < 4:
+                continue
+            ta, tb = a[same] @ u0, b[same] @ u0
+            lo, hi = np.minimum(ta, tb), np.maximum(ta, tb)
+            order = np.argsort(lo)
+            lo, hi, same = lo[order], hi[order], same[order]
+            k0 = int(np.flatnonzero(same == s0)[0])
+            gap_max = max(3.0, 1.2 * h)
+            i0 = k0
+            while i0 > 0 and lo[i0] - hi[i0 - 1] <= gap_max:
+                i0 -= 1
+            i1, reach = k0, hi[k0]
+            while i1 + 1 < len(same) and lo[i1 + 1] - reach <= gap_max:
+                i1 += 1
+                reach = max(reach, hi[i1])
+            run = same[i0:i1 + 1]
+            gaps = lo[i0 + 1:i1 + 1] - np.maximum.accumulate(hi[i0:i1])
+            dashed = len(gaps) and float(np.mean((gaps > 0.4) & (gaps <= gap_max))) >= 0.75
+            if (len(run) >= 4 and dashed and reach - lo[i0] >= 8.0 * h
+                    and float(self.seg_len[run].max()) <= 12.0 * h):
+                out[run] = True  # (a grid line cut at every crossing has no gaps: not a dashed run)
+        return out
+
     def _small_shape_size(self, p: np.ndarray, h: float) -> float:
         """Diagonal of the tiny closed shape (connection circle, dot) touching ``p``, else 0."""
         if self.arrow_kd is None:
@@ -645,7 +703,8 @@ class _Detector:
         tol = self.tol
         # straight pipe strokes, plus open arcs of a pipe pen (filleted bends) as one chord
         # per arc; closed curves are riser circles / symbols and never pipe
-        straight = pipe_style[t.style] & t.inside & ~t.small_closed & ~t.curve & ~self.leader_rows
+        straight = ((pipe_style[t.style] | self.promoted) & t.inside & ~t.small_closed & ~t.curve
+                    & ~self.leader_rows)
         chords, chord_style, used_rows = self._arc_chords(pipe_style)
         self.pipe_seg = straight.copy()
         self.pipe_seg[used_rows] = True
@@ -685,6 +744,7 @@ class _Detector:
             self.bends: list[list[int]] = []
             return graph
         keep, _b = bend_chains(graph, line_curve[graph.edge_line])
+        keep &= ~self._equipment_loops(graph)
         if not keep.all():
             graph = subgraph(graph, keep)
         _k, self.bends = bend_chains(graph, line_curve[graph.edge_line])
@@ -837,17 +897,19 @@ class _Detector:
         comp_len = np.bincount(edge_comp, g.edge_length(), comp.max() + 1)
         comp_strong = np.bincount(edge_comp, strong[g.edge_group].astype(float), comp.max() + 1) > 0
         noise = ~labeled & ~comp_strong & (comp_len < 12.0 * self.tol.text)
-        self.edge_noise = noise[edge_comp] | self._equipment_loops(attachments, strong)
+        self.edge_noise = noise[edge_comp]
 
-    def _equipment_loops(self, attachments: list[_Attach], strong: np.ndarray) -> np.ndarray:
-        """Per edge: part of an equipment outline drawn with the piping pen (a rooftop
-        unit's box with an X and fans, a water heater casing) that gas / condensate piping
-        runs into. Piping is a tree, so closed figures are symbols: the small faces of the
-        drawn network are grouped, and a group that fills a rectangle 4-40 text heights a
-        side, with no label on any of its edges and no pen of its own system, is dropped
-        (outline and contents). Pipes that only touch it keep their length."""
-        g = self.graph
+    def _equipment_loops(self, g: PipeGraph) -> np.ndarray:
+        """Per edge of ``g``: part of an equipment outline drawn with the piping pen (a
+        rooftop unit's box with an X and fans, a water heater casing) that gas / condensate
+        piping runs into. Piping is a tree, so closed figures are symbols: the small faces
+        of the drawn network are grouped, and a group that fills a rectangle 4-40 text
+        heights a side, with no pipe label in or on it and no pen of its own system, is
+        dropped (outline and contents) before lines are traced. Pipes that only touch it
+        keep their length."""
         out = np.zeros(g.n_edges, dtype=bool)
+        strong = np.array([v.system is not None or v.source in ("override", "legend", "layer")
+                           for v in self.verdicts], dtype=bool)
         if g.n_edges < 4:
             return out
         h = self.tol.text
@@ -865,9 +927,9 @@ class _Detector:
         pi, pj = tree.query(small, predicate="touches")
         mat = coo_matrix((np.ones(len(pi)), (pi, pj)), shape=(len(small), len(small)))
         _n, grp = connected_components(mat, directed=False)
-        labeled = np.zeros(g.n_edges, dtype=bool)
-        labeled[[at.edge for at in attachments]] = True
-        bad_pen = strong[g.edge_group]
+        group = g.edge_group
+        bad_pen = strong[np.clip(group, 0, len(strong) - 1)] if len(strong) else np.zeros(g.n_edges, bool)
+        label_pts = shapely.points(np.array([lb.c for lb in self.labels])) if self.labels else None
         edge_tree = shapely.STRtree(shapely.linestrings(np.stack([a, b], axis=1)))
         for k in range(int(grp.max()) + 1):
             region = shapely.union_all([small[i] for i in np.flatnonzero(grp == k)])
@@ -879,8 +941,10 @@ class _Detector:
                 continue
             if region.area < 0.85 * w_ * h_:
                 continue  # not a box: a loop of pipe, a room
+            if label_pts is not None and shapely.dwithin(label_pts, region, 0.3 * h).any():
+                continue  # a pipe label inside it: piping
             inside = edge_tree.query(region.buffer(0.05 * h), predicate="contains")
-            if not len(inside) or labeled[inside].any() or bad_pen[inside].any():
+            if not len(inside) or bad_pen[inside].any():
                 continue
             out[inside] = True
         return out

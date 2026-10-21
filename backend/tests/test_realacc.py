@@ -478,3 +478,42 @@ def test_a_legend_line_type_on_the_ductwork_pen_does_not_make_ducts_pipe():
     duct_pen = [p for p in res.pipes if p.style == style_key(0.6)]
     assert not duct_pen
     assert {"CD", "GAS", "RL"} <= {p.system for p in res.pipes}
+
+
+def test_grid_bubble_letter_is_not_a_fixture_even_when_a_schedule_names_it():
+    from app.pipeline.fixtures import detect_fixtures
+    from app.pipeline.types import FixtureTagInfo, Legend
+
+    texts = [TextSpan(k, "LV", (100 + 30 * k, 200, 104 + 30 * k, 203), 3.0, 0.0) for k in range(10)]
+    texts.append(TextSpan(10, "B", (193.4, 291.8, 197.6, 299.6), 6.5, 0.0))  # grid bubble letter
+    page = PageData(0, 1224, 792, 0, True, False, "", 150, "", {}, [], [], texts)
+    legend = Legend(fixture_tags={"B": FixtureTagInfo("B", "trap_primer"), "LV": FixtureTagInfo("LV", "lavatory")})
+    tags = [_tag(k, "LV", 100 + 30 * k, 200) for k in range(10)]
+    from app.pipeline.types import FixtureTag
+    tags.append(FixtureTag(raw="B", tag="B", text_ids=[10], bbox=texts[10].bbox, enclosure_bbox=(188.8, 289.2, 202.1, 302.4)))
+    got = [f.tag for f in detect_fixtures(page, tags, legend, [])]
+    assert got.count("LV") == 10 and "B" not in got
+
+
+def test_existing_pipe_drawn_dashed_with_the_wall_pen_is_traced_where_labeled():
+    """Existing piping in the gray background pen (the walls' pen) with a dashed linetype:
+    the labeled dashed run becomes pipe; the solid walls of the same pen do not."""
+    from pipe_helpers import PageBuilder, label, plan_view, style_key
+
+    pb = PageBuilder()
+    gray, black = style_key(0.25, "#7f7f7f"), style_key(0.5)
+    for k in range(12):  # the building's walls: most of the gray pen
+        y = 100 + 50 * k
+        pb.add_line((50, y), (1100, y), gray)
+        pb.add_line((50 + 90 * k, 100), (50 + 90 * k, 650), gray)
+    pb.add_dashes((100, 300 + 25), (900, 300 + 25), gray, on=6.6, off=1.6)  # (E) gas, dashed, gray
+    labels = [label(pb, '(E)1 1/4"G', (500, 321), size=3.0)]
+    pb.add_line((100, 225), (900, 225), black)  # a new CW main for the black pen
+    for x in (250, 500, 750):
+        labels.append(label(pb, '2"CW', (x, 221), size=3.0))
+    res = detect_pipes(pb.page(), labels, [plan_view()], None, PipelineSettings())
+    gas = [p for p in res.pipes if p.system == "GAS"]
+    assert gas and all(p.existing for p in gas)
+    gas_len = sum(math.dist(a, b) for p in gas for a, b in zip(p.points, p.points[1:]))
+    assert gas_len > 700
+    assert not [p for p in res.pipes if p.style == gray and not p.label_ids]  # no wall traced
