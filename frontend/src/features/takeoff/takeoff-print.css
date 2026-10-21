@@ -4,9 +4,14 @@
  * opt out with Tailwind's `print:hidden`.
  */
 @media print {
-  @page {
+  /* A named page, so other pages of the app keep the browser's default orientation. */
+  @page takeoff {
     size: landscape;
     margin: 12mm;
+  }
+
+  body:has([data-takeoff-print]) {
+    page: takeoff;
   }
 
   html,
