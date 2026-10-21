@@ -24,6 +24,7 @@ from sheet_meta_helpers import (
     ARCH_D,
     HALF_11X17,
     PageBuilder,
+    corner_box_sheet,
     extract_generated_page,
     generated_pages,
     has_text_layer,
@@ -225,6 +226,18 @@ def test_bottom_band_title_block(number, title_lines, exp_title, discipline, she
     meta = info.meta
     assert (meta.sheet_number, meta.title, meta.discipline, meta.sheet_type) == (
         number, exp_title, discipline, sheet_type)
+
+
+def test_corner_box_title_block():
+    pb = corner_box_sheet()
+    plan_linework(pb, 100, 100, 1500, 1200)
+    info = analyze_title_block(pb.build())
+    assert info.layout.title_block_side == "corner"
+    assert info.layout.title_block == pytest.approx((ARCH_D[0] - 36 - 420, ARCH_D[1] - 36 - 260,
+                                                     ARCH_D[0] - 36, ARCH_D[1] - 36))
+    m = info.meta
+    assert (m.sheet_number, m.title, m.discipline, m.sheet_type, m.analyze) == (
+        "P-101", "PLUMBING FLOOR PLAN", "plumbing", "plan", True)
 
 
 def test_title_block_without_rules_uses_position_and_size():

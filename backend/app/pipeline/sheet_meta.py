@@ -259,9 +259,10 @@ class SheetLayout:
     """Where things are on the sheet, in display space."""
 
     frame: BBox  # outer sheet border (the page rect when none is drawn)
-    drawing_area: BBox  # frame minus the title block
+    drawing_area: BBox  # frame minus the title block (the frame for a corner box)
     title_block: Optional[BBox] = None
-    title_block_side: Optional[Literal["right", "bottom"]] = None
+    # "right" strip, "bottom" band, or a "corner" box (Revit-style; found from the number)
+    title_block_side: Optional[Literal["right", "bottom", "corner"]] = None
 
 
 def _axis_runs(
@@ -576,6 +577,29 @@ def _near_label(L: TextLine, labels: Sequence[TextLine]) -> bool:
     return False
 
 
+def _corner_title_block(xy: np.ndarray, layout: SheetLayout, nb: BBox) -> Optional[BBox]:
+    """A boxed title block in the sheet's bottom-right corner (no full-height strip
+    or full-width band): the outermost rule left of the sheet number that runs down
+    to the border and whose top is closed by a rule running to the right border."""
+    fx0, fy0, fx1, fy1 = layout.frame
+    fw, fh = fx1 - fx0, fy1 - fy0
+    if fw <= 0 or fh <= 0 or len(xy) == 0:
+        return None
+    cy = (nb[1] + nb[3]) / 2.0
+    vr = _axis_runs(xy, False, min_run=0.05 * fh)
+    hr = _axis_runs(xy, True, min_run=0.05 * fw)
+    best: Optional[BBox] = None
+    for x, a, b in vr:
+        if not (fx0 + 0.5 * fw <= x < nb[0] - 1.0 and a <= cy <= b and b >= fy1 - 0.02 * fh):
+            continue
+        if fy1 - a > 0.6 * fh:
+            continue
+        closed = any(abs(y - a) <= 3.0 and ha <= x + 3.0 and hb >= fx1 - 0.02 * fw for y, ha, hb in hr)
+        if closed and (best is None or x < best[0]):
+            best = (x, a, fx1, fy1)
+    return best
+
+
 def _find_sheet_number(
     lines: Sequence[TextLine], layout: SheetLayout, W: float, H: float, med: float
 ) -> Optional[_NumberHit]:
@@ -839,6 +863,11 @@ def analyze_title_block(
 
     med = _median_size(lines)
     number = _find_sheet_number(lines, layout, W, H, med)
+    if number is not None and layout.title_block is None:
+        corner = _corner_title_block(xy, layout, number.line.bbox)
+        if corner is not None:
+            layout = SheetLayout(frame=layout.frame, drawing_area=layout.drawing_area,
+                                 title_block=corner, title_block_side="corner")
     hsegs = _horizontal_rules(xy)
     title, title_lines, title_conf = _find_title(lines, number, layout, W, H, med, hsegs)
 

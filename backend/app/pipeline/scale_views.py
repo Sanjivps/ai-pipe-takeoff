@@ -1054,6 +1054,9 @@ class _ViewDetector:
         # Rules spanning (nearly) the whole drawing area are sheet furniture, not views.
         sheet_rule = ((np.abs(y2 - y1) <= 0.5) & (seg_len >= 0.9 * daw)) | ((np.abs(x2 - x1) <= 0.5) & (seg_len >= 0.9 * dah))
         keep &= ~sheet_rule
+        if self.layout.title_block_side == "corner" and self.layout.title_block is not None:
+            tb = self.layout.title_block  # a corner box lies inside the drawing area
+            keep &= ~(_inside(tb, x1, y1) & _inside(tb, x2, y2))
         for a in anchors:
             # The annotation itself, plus a band to its right where north arrows and
             # long title underlines sit.

@@ -26,6 +26,7 @@ from sheet_meta_helpers import (
     ARCH_D,
     HALF_11X17,
     PageBuilder,
+    corner_box_sheet,
     extract_generated_page,
     generated_pages,
     has_text_layer,
@@ -324,6 +325,18 @@ def test_sheet_title_in_title_block_is_not_a_view():
     assert views[0].title is None and views[0].kind == "plan"
     assert views[0].bbox == pytest.approx(da)
     assert views[0].scale.pts_per_ft == pytest.approx(18.0)
+
+
+def test_corner_box_title_block_fields_are_not_views():
+    pb = corner_box_sheet()
+    plan_linework(pb, 100, 100, 1300, 1100)
+    pb.view_title(100, 1140, "1", "PLUMBING FLOOR PLAN", 'SCALE: 1/8" = 1\'-0"')
+    riser_linework(pb, 1500, 200, 1900, 700)
+    pb.view_title(1500, 740, "2", "WATER RISER DIAGRAM", "SCALE: NONE")
+    views = {v.number: v for v in detect_views(pb.build())}
+    assert set(views) == {"1", "2"}
+    assert views["1"].scale.pts_per_ft == pytest.approx(9.0)
+    assert views["2"].scale.nts
 
 
 def test_no_titles_and_no_scale_gives_no_views():

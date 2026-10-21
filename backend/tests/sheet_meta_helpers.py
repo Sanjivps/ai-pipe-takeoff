@@ -239,6 +239,25 @@ def riser_linework(pb: PageBuilder, x0: float, y0: float, x1: float, y1: float) 
         pb.line(cx, yy, cx - dx, yy - dy, width=1.4)
 
 
+def corner_box_sheet() -> PageBuilder:
+    """Revit-style: border plus a boxed title block in the bottom-right corner."""
+    pb = PageBuilder()
+    x0, y0, x1, y1 = pb.border()
+    bx, by = x1 - 420, y1 - 260
+    pb.rect(bx, by, x1, y1)
+    pb.line(bx, by + 80, x1, by + 80)
+    pb.line(bx, by + 180, x1, by + 180)
+    pb.line(x1 - 140, by + 180, x1 - 140, y1)
+    pb.text("ACME MEP ENGINEERS", bx + 10, by + 10, size=10)
+    pb.text("TENANT IMPROVEMENT - BUILDING 4", bx + 10, by + 30, size=9)
+    pb.text("PLUMBING FLOOR PLAN", bx + 20, by + 110, size=18)
+    pb.text('SCALE: 1/4" = 1\'-0"', bx + 10, by + 190, size=7)
+    pb.text("DATE: 03/02/2026", bx + 10, by + 205, size=7)
+    pb.text("SHEET NUMBER", x1 - 130, by + 186, size=6)
+    pb.text("P-101", x1 - 120, by + 210, size=32)
+    return pb
+
+
 # ----------------------------------------------------------------------------- generated sets
 
 # TAKEOFF_GENERATED_DIR lets a developer point these checks at a freshly built set.
