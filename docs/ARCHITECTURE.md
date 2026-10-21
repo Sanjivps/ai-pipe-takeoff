@@ -67,7 +67,7 @@ if you need a change in someone else's module, note it in your final report.
 | `labels.py` | `parse_pipe_label(text: str, aliases: dict[str,str] \| None = None) -> PipeLabel \| None`; `find_pipe_labels(page: PageData, legend: Legend \| None = None) -> list[PipeLabel]` (merges adjacent spans, e.g. `2"` + `V`) |
 | `legend.py` | `parse_legend_page(page: PageData) -> Legend`; `parse_schedule_page(page: PageData) -> dict[str, FixtureTagInfo]`; `build_legend(pages: list[PageData], metas: list[SheetMeta]) -> Legend`; `merge_legends(a: Legend, b: Legend) -> Legend` |
 | `pipe_network.py` | `detect_pipes(page: PageData, labels: list[PipeLabel], views: list[View], legend: Legend \| None = None, settings: PipelineSettings \| None = None) -> PipeDetectionResult` (style classification, segment graph, gap bridging, label association, size propagation, runs, fitting inference) |
-| `fixtures.py` | `find_fixture_tags(page: PageData, legend: Legend \| None = None) -> list[FixtureTag]`; `detect_fixtures(page: PageData, tags: list[FixtureTag], legend: Legend \| None, views: list[View]) -> list[DetectedFixture]`; `find_similar(page: PageData, bbox: BBox, threshold: float = 0.8, image_path: str \| None = None) -> list[BBox]` (count-by-example: vector signature match, raster template-match fallback) |
+| `fixtures.py` | `find_fixture_tags(page: PageData, legend: Legend \| None = None) -> list[FixtureTag]`; `detect_fixtures(page: PageData, tags: list[FixtureTag], legend: Legend \| None, views: list[View]) -> list[DetectedFixture]` (tags inside `riser`/`detail` views are NOT returned — iso diagrams repeat plan tags); `find_similar(page: PageData, bbox: BBox, threshold: float = 0.8, image_path: str \| None = None, target_page: PageData \| None = None, target_image_path: str \| None = None) -> list[BBox]` (count-by-example: the example is cut from `page`/`image_path` at `bbox`; matches are searched on the target page if given, else on the same page; vector signature match, raster template-match fallback; the example's own bbox is included in same-page results) |
 | `llm.py` | Claude vision helpers, all optional & cached: `is_available() -> bool`; `classify_sheet(image_path) -> SheetMeta \| None`; `read_legend(image_path) -> Legend \| None`; `read_schedule(image_path) -> dict[str, FixtureTagInfo]`; `classify_symbols(crops: list[bytes], candidates: list[str]) -> list[str \| None]`; `review_labels(image_path, region: BBox, labels: list[PipeLabel]) -> list[PipeLabel]` |
 | `orchestrator.py` | `analyze_document(document_id: str, progress: Callable[[float,str],None]) -> None`; `reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progress) -> None` — the only pipeline file that touches the DB |
 
@@ -77,6 +77,7 @@ if you need a change in someone else's module, note it in your final report.
 |---|---|
 | `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (default `claude-opus-5-5`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `CORS_ORIGINS` |
 | `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs, project_settings |
+| `services/` | ORM → schema serializers (`sheet_out`, `pipe_out`, …), persistence of `SheetAnalysis`, length recomputation |
 | `storage.py` | file layout helpers (below) |
 | `jobs.py` | worker pool: `submit(job_id, fn)`, progress updates, crash-safe status |
 | `api/*.py` | routers per resource (see `docs/API.md`) |
@@ -88,9 +89,14 @@ if you need a change in someone else's module, note it in your final report.
 
 | File | Public API |
 |---|---|
-| `catalog.py` | `default_materials() -> list[MaterialRule]`; `material_for(system, size_in, rules) -> MaterialRule \| None` |
-| `compute.py` | `compute_takeoff(project_id: str, session, include_existing: bool \| None = None, sheet_ids: list[str] \| None = None) -> Takeoff` |
-| `export.py` | `to_csv(t: Takeoff) -> bytes`; `to_xlsx(t: Takeoff, project) -> bytes`; `to_marked_pdf(project_id, session) -> bytes` (original pages with colored overlays + legend + summary page) |
+Pure functions over API schema objects — no DB access. `api/takeoff.py` (service) queries
+the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
+
+| File | Public API |
+|---|---|
+| `catalog.py` | `default_materials() -> list[MaterialRule]`; `material_for(system: str, size_in: float \| None, rules: list[MaterialRule]) -> MaterialRule \| None` |
+| `compute.py` | `build_takeoff(project_id: str, sheets: list[SheetOut], pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut], settings: ProjectSettings, include_existing: bool \| None = None) -> Takeoff` — only `included` sheets count; fixtures in `riser`/`detail` views are ignored; pipes with `length_ft is None` are excluded with a warning |
+| `export.py` | `to_csv(t: Takeoff) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → convert with `page.derotation_matrix` before drawing) |
 
 ### Storage layout
 
@@ -100,6 +106,13 @@ $DATA_DIR/projects/{project_id}/documents/{document_id}/source.pdf
                                                      /pages/page_000.png, thumb_000.png
                                                      /cache/page_000.json, legend.json, llm/…
 ```
+
+## Style keys
+
+`Style.key` format (built by `pdf_extract.py`, relied on by everyone):
+- stroked paths: `f"w{width:.2f}|{color}|{dashes}|{layer}"` e.g. `w1.40|#000000|6 3|P-SANR-PIPE`
+- fill-only paths (no stroke): `f"fill|{fill_color}|{layer}"` — their outline is still emitted as
+  segments (useful for symbols) but pipe detection must ignore styles starting with `fill|`.
 
 ## Vocabularies
 

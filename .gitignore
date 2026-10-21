@@ -4,9 +4,9 @@
 !.env.example
 
 # Client drawings / real project data — never commit (public repo)
-samples/
-data/
-backend/data/
+/samples/
+/data/
+/backend/data/
 *.pdf
 !backend/tests/fixtures/generated/*.pdf
 
@@ -30,8 +30,8 @@ frontend/dist/
 # ML weights / datasets
 *.pt
 *.onnx
-runs/
-datasets/
+/backend/runs/
+/backend/datasets/
 
 # OS / editor
 .DS_Store
