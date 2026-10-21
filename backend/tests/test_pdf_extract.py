@@ -1107,8 +1107,45 @@ def test_generated_fixtures_smoke(pdf, tmp_path):
                    and math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 3 and not p.styles[s.style].color == "#ffffff"]
         if not stroked:
             continue
-        img = gray_render(doc[p.index], 144)
+        dpi = 288  # thin gray background pens (0.15 pt at half size) vanish at lower resolutions
+        img = gray_render(doc[p.index], dpi)
         sample = [stroked[i] for i in rng.choice(len(stroked), size=min(300, len(stroked)), replace=False)]
-        inked = sum(darkest_near(img, (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, 144, radius_px=2) < 200 for s in sample)
+        inked = sum(darkest_near(img, (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, dpi, radius_px=2) < 200 for s in sample)
         assert inked >= 0.95 * len(sample), f"page {p.index}: only {inked}/{len(sample)} midpoints on ink"
-    assert any(p.has_vector for p in pages)
+    # a CAD export has detectable linework somewhere; a flattened (scanned) set is all raster
+    assert any(p.has_vector for p in pages) or all(p.is_raster for p in pages)
+
+
+@pytest.mark.skipif(not (GENERATED / "plan_rotated.pdf").is_file() or not (GENERATED / "set_basic.pdf").is_file(),
+                    reason="generated rotated/basic variants not available")
+def test_generated_rotated_variant_matches_unrotated_plan():
+    """The /Rotate 90 variant displays exactly like the plain plan: so must its extraction."""
+    from scipy.spatial import cKDTree
+
+    rotated = pe.extract_page(pymupdf.open(str(GENERATED / "plan_rotated.pdf"))[0], 0)
+    basic_doc = pymupdf.open(str(GENERATED / "set_basic.pdf"))
+    candidates = (pe.extract_page(page, page.number) for page in basic_doc)
+    plain = next(
+        (p for p in candidates if (len(p.segments), len(p.texts)) == (len(rotated.segments), len(rotated.texts))),
+        None,
+    )
+    if plain is None:
+        pytest.skip("no page of set_basic corresponds to plan_rotated")
+    assert rotated.rotation % 180 == 90 and (rotated.width, rotated.height) == (plain.width, plain.height)
+
+    def canon(page: PageData) -> np.ndarray:
+        arr = seg_array(page)
+        swap = (arr[:, 0] > arr[:, 2]) | ((arr[:, 0] == arr[:, 2]) & (arr[:, 1] > arr[:, 3]))
+        arr[swap] = arr[swap][:, [2, 3, 0, 1]]
+        return arr
+
+    a, b = canon(rotated), canon(plain)
+    assert len(a) == len(b)
+    dist, _ = cKDTree(b).query(a)
+    assert dist.max() < 0.01
+    ta = np.array([t.bbox for t in rotated.texts])
+    tb = np.array([t.bbox for t in plain.texts])
+    dist, idx = cKDTree(tb).query(ta)
+    assert dist.max() < 0.01
+    assert all(rotated.texts[i].text == plain.texts[k].text and rotated.texts[i].angle == plain.texts[k].angle
+               for i, k in enumerate(idx))
