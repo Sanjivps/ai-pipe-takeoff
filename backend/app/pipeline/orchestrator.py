@@ -723,7 +723,8 @@ def _analyze_one(
         if reason is not None:
             sheet.status = "skipped"
             sheet.warnings = persistence.dedupe([*(sheet.warnings or []), reason])
-            totals["raster"] += int(page.is_raster and reason == RASTER_WARNING)
+            # scans left for manual takeoff (a scanned cover or legend sheet is not one)
+            totals["raster"] += int(page.is_raster and reason == RASTER_WARNING and meta.analyze)
             return
         sheet.status = "analyzing"
         sheet_overrides = dict(sheet.style_overrides or {})

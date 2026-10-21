@@ -112,7 +112,7 @@ def evaluate(names: list[str], verbose: bool) -> tuple[list[dict[str, str]], lis
         })
         with TestClient(create_app()) as client:
             for name in names:
-                run = run_document(client, GENERATED / f"{name}.pdf", name)
+                run = run_document(client, GENERATED / f"{name}.pdf", name, timeout=3600)  # scans: OCR
                 score = score_document(run)
                 t = score.totals
                 # scans that could not be traced are left for manual takeoff (nothing scored)

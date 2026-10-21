@@ -1249,21 +1249,37 @@ def style_key(width: float, color: str, dashes: str) -> str:
 
 
 #: The sheet border: strokes at least this share of the page side long, this close (share
-#: of the page side) to an edge. CAD exports' border rectangles are dropped by pdf_extract.
+#: of the page side) to an edge (CAD exports' border rectangles are dropped by pdf_extract),
+#: and any stroke spanning :data:`SHEET_SPAN` of the page (title block separators).
 BORDER_MIN_SPAN = 0.85
 BORDER_EDGE = 0.06
+SHEET_SPAN = 0.9
 
 
 def _drop_sheet_border(lines: list[_Line], w: int, h: int) -> list[_Line]:
+    """Drop the sheet border, sheet-spanning separators and the linework of a title block
+    column / strip cut off by one (a scan has no layers to tell them from pipe)."""
     out = []
+    cut_x, cut_y = float(w), float(h)
     for ln in lines:
         horizontal = abs(ln.y2 - ln.y1) <= abs(ln.x2 - ln.x1)
         span = abs(ln.x2 - ln.x1) / w if horizontal else abs(ln.y2 - ln.y1) / h
         pos = ((ln.y1 + ln.y2) / 2.0 / h) if horizontal else ((ln.x1 + ln.x2) / 2.0 / w)
-        if span >= BORDER_MIN_SPAN and min(pos, 1.0 - pos) <= BORDER_EDGE:
+        if span >= SHEET_SPAN or (span >= BORDER_MIN_SPAN and min(pos, 1.0 - pos) <= BORDER_EDGE):
+            if span >= SHEET_SPAN and TITLE_BLOCK_ZONE[0] <= pos <= TITLE_BLOCK_ZONE[1]:
+                if horizontal:
+                    cut_y = min(cut_y, pos * h)
+                else:
+                    cut_x = min(cut_x, pos * w)
             continue
         out.append(ln)
-    return out
+    tol = 2.0
+    return [ln for ln in out if not (min(ln.x1, ln.x2) >= cut_x - tol or min(ln.y1, ln.y2) >= cut_y - tol)]
+
+
+#: A sheet-spanning separator this far across the page (share of the side) cuts off a
+#: title block column (right) or strip (bottom).
+TITLE_BLOCK_ZONE = (0.78, 0.97)
 
 
 def _assemble(lines: Sequence[_Line], shapes: Sequence[_Shape], sx: float,
