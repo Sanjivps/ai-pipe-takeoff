@@ -60,8 +60,12 @@ def llm_env(request, monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path / "llm_cache"))
     monkeypatch.setenv("LLM_DOTENV_PATH", str(tmp_path / "missing.env"))
     for name in ("LLM_MODEL", "LLM_DISABLED", "LLM_MAX_CALLS_PER_DOC", "LLM_EFFORT", "LLM_CACHE", "LLM_FALLBACKS",
-                 "LLM_TILE_MAX_PX", "LLM_MAX_TILES", "LLM_SYMBOL_BATCH", "LLM_MAX_RETRIES", "RENDER_DPI", "DATA_DIR"):
+                 "LLM_TILE_MAX_PX", "LLM_MAX_TILES", "LLM_SYMBOL_BATCH", "LLM_MAX_RETRIES", "RENDER_DPI", "DATA_DIR",
+                 "LLM_ESCALATE_BELOW", *(f"LLM_{kind}_{suffix}" for kind in ("MODEL", "EFFORT")
+                                         for suffix in llm.TASKS.values())):
         monkeypatch.delenv(name, raising=False)
+    # One request per assist unless a test is about escalation (those set LLM_ESCALATE=1).
+    monkeypatch.setenv("LLM_ESCALATE", "0")
     monkeypatch.setattr(llm, "_app_settings", lambda: None)
 
     def no_network(cfg):
@@ -114,8 +118,10 @@ def test_is_available_requires_key_and_not_disabled(monkeypatch):
 
 
 def test_config_defaults_and_overrides(monkeypatch, tmp_path):
+    monkeypatch.delenv("LLM_ESCALATE")
     cfg = llm.get_config()
-    assert cfg.model == "claude-opus-5-5"
+    assert cfg.model_override is None and cfg.escalate is True and cfg.escalate_below == 0.6
+    assert {task: cfg.route(task) for task in llm.TASKS} == llm.DEFAULT_ROUTES
     assert cfg.max_calls_per_doc == 40
     assert cfg.tile_max_px == 1568
     assert TEST_KEY not in repr(cfg)
@@ -123,9 +129,11 @@ def test_config_defaults_and_overrides(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_MAX_CALLS_PER_DOC", "not-a-number")
     monkeypatch.setenv("LLM_EFFORT", "bogus")
     cfg = llm.get_config()
-    assert cfg.model == "claude-sonnet-5-5"
+    assert cfg.model_override == "claude-sonnet-5-5"
+    assert all(cfg.route(task).model == "claude-sonnet-5-5" for task in llm.TASKS)
     assert cfg.max_calls_per_doc == 40  # invalid -> default
     assert cfg.effort_override is None
+    assert all(cfg.route(task).effort == llm.DEFAULT_ROUTES[task].effort for task in llm.TASKS)
     monkeypatch.delenv("LLM_CACHE_DIR")
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     assert llm.get_config().cache_dir == tmp_path / "data" / "llm_cache"
@@ -140,7 +148,7 @@ def test_dotenv_is_a_fallback_layer_and_env_wins(monkeypatch, tmp_path):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     llm.reset_state()
     cfg = llm.get_config()
-    assert cfg.api_key == "from-dotenv" and cfg.model == "claude-haiku-5-5"
+    assert cfg.api_key == "from-dotenv" and cfg.route("read_legend").model == "claude-haiku-5-5"
     assert "ANTHROPIC_API_KEY" not in os.environ  # read, never injected into the process env
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")  # explicit env (even empty) wins over .env
     assert not llm.is_available()
@@ -151,12 +159,57 @@ def test_app_config_layer_is_used_when_env_and_dotenv_are_silent(monkeypatch):
         def get_secret_value(self):
             return "from-app-config"
 
-    settings = type("S", (), {"ANTHROPIC_API_KEY": Secret(), "llm_model": "claude-opus-5"})()
+    settings = type("S", (), {"ANTHROPIC_API_KEY": Secret(), "llm_model": "claude-opus-5", "LLM_EFFORT_LEGEND": "high"})()
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setattr(llm, "_app_settings", lambda: settings)
     cfg = llm.get_config()
     assert cfg.api_key == "from-app-config"
-    assert cfg.model == "claude-opus-5"
+    assert cfg.model_override == "claude-opus-5" and cfg.route("classify_sheet").model == "claude-opus-5"
+    assert cfg.route("read_legend").effort == "high"
+
+
+def test_app_config_field_defaults_do_not_override_the_routing(monkeypatch):
+    """app.config declares LLM_MODEL with a default; only an explicitly set value counts."""
+
+    class Settings:
+        LLM_MODEL = "claude-opus-5-5"  # the field default ...
+        model_fields_set = {"ANTHROPIC_API_KEY"}  # ... not set from env / .env
+
+    monkeypatch.setattr(llm, "_app_settings", lambda: Settings())
+    cfg = llm.get_config()
+    assert cfg.model_override is None
+    assert cfg.route("classify_sheet") == llm.DEFAULT_ROUTES["classify_sheet"]
+    Settings.model_fields_set = {"ANTHROPIC_API_KEY", "LLM_MODEL"}
+    assert llm.get_config().model_override == "claude-opus-5-5"
+
+
+def test_per_task_model_and_effort_overrides(monkeypatch, caplog):
+    monkeypatch.setenv("LLM_MODEL", "claude-opus-5-5")
+    monkeypatch.setenv("LLM_EFFORT", "high")
+    monkeypatch.setenv("LLM_MODEL_SCHEDULE", "claude-haiku-5-5")
+    monkeypatch.setenv("LLM_EFFORT_SCHEDULE", "low")
+    monkeypatch.setenv("LLM_MODEL_RASTER", "claude-sonnet-5-5")
+    monkeypatch.setenv("LLM_EFFORT_SYMBOLS", "nonsense")
+    with caplog.at_level(logging.WARNING, logger="app.pipeline.llm"):
+        cfg = llm.get_config()
+    assert cfg.route("read_schedule") == llm.Route("claude-haiku-5-5", "low")  # task-specific wins
+    assert cfg.route("describe_sheet") == llm.Route("claude-sonnet-5-5", "high")  # global effort applies
+    assert cfg.route("classify_symbols") == llm.Route("claude-opus-5-5", "high")  # invalid task effort ignored
+    assert cfg.route("classify_sheet") == llm.Route("claude-opus-5-5", "high")  # global model applies
+    assert "LLM_EFFORT_SYMBOLS" in caplog.text
+    overridden = [t for t, r in llm.DEFAULT_ROUTES.items() if t not in ("read_schedule", "describe_sheet")
+                  and r.model != "claude-opus-5-5"]
+    if overridden:  # the global LLM_MODEL hides measured routes: say so once
+        assert "overrides the measured per-task routing" in caplog.text
+
+
+def test_next_tier_ladder():
+    assert llm.next_tier("claude-haiku-5-5") == "claude-sonnet-5-5"
+    assert llm.next_tier("claude-sonnet-5-5") == "claude-opus-5-5"
+    assert llm.next_tier("claude-opus-5-5") is None
+    assert llm.next_tier("claude-haiku-4-5") == "claude-sonnet-5-5"
+    assert llm.next_tier("claude-sonnet-5") == "claude-opus-5-5"
+    assert llm.next_tier("claude-fable-5-1") is None
 
 
 def test_unavailable_paths_return_empty_without_any_client(monkeypatch, sheet):
@@ -185,9 +238,13 @@ def test_classify_sheet_parses_and_builds_expected_request(fake, sheet):
     assert meta.analyze is True
 
     (call,) = client.calls
-    assert call["_beta"] is True and call["betas"] == [llm.FALLBACK_BETA] and call["fallbacks"] == "default"
-    assert call["model"] == "claude-opus-5-5"
-    assert call["output_config"]["effort"] == "low"
+    route = llm.DEFAULT_ROUTES["classify_sheet"]
+    assert call["model"] == route.model
+    if route.model in llm.FALLBACK_MODELS:
+        assert call["_beta"] is True and call["betas"] == [llm.FALLBACK_BETA] and call["fallbacks"] == "default"
+    else:  # Haiku: no server-side fallback exists; a refusal escalates instead
+        assert call["_beta"] is False and "fallbacks" not in call
+    assert call["output_config"]["effort"] == route.effort
     fmt = call["output_config"]["format"]
     assert fmt["type"] == "json_schema" and fmt["schema"] == llm.SHEET_SCHEMA
     assert call["system"][0]["cache_control"] == {"type": "ephemeral"}
@@ -389,7 +446,8 @@ def test_success_logs_structured_usage_without_key(fake, sheet, caplog):
         ("output_config.format: json_schema is not supported", "format"),
     ],
 )
-def test_bad_request_naming_optional_feature_degrades_once(fake, sheet, message, feature):
+def test_bad_request_naming_optional_feature_degrades_once(fake, sheet, message, feature, monkeypatch):
+    monkeypatch.setenv("LLM_MODEL_CLASSIFY", "claude-opus-5-5")  # a model that takes fallbacks
     client = fake([api_error(anthropic.BadRequestError, 400, message), response(SHEET_PAYLOAD), response(SHEET_PAYLOAD)])
     assert llm.classify_sheet(sheet).sheet_number == "P1.0A"
     retry = client.calls[1]
@@ -634,7 +692,8 @@ def test_read_legend_tiles_merges_and_validates(fake, tmp_path):
     legend = llm.read_legend(path)
     assert isinstance(legend, Legend)
     assert len(client.calls) == 2  # the 2550x1650 sheet is read as two overlapping tiles
-    assert all(c["output_config"]["effort"] == "medium" for c in client.calls)
+    assert all(c["output_config"]["effort"] == llm.DEFAULT_ROUTES["read_legend"].effort for c in client.calls)
+    assert all(c["model"] == llm.DEFAULT_ROUTES["read_legend"].model for c in client.calls)
     assert legend.abbreviations == {"CW": "DOMESTIC COLD WATER", "W": "WASTE", "AFF": "ABOVE FINISHED FLOOR",
                                     "G": "NATURAL GAS"}
     assert legend.system_aliases == {"CW": "CW", "W": "SAN", "G": "GAS", "HWR": "HWR"}
@@ -894,6 +953,180 @@ def test_describe_sheet_merges_duplicates_from_overlapping_tiles(fake, tmp_path)
     fake(handler)
     out = llm.describe_sheet_for_raster(path)
     assert len([p for p in out["pipe_labels"] if p["text"] == '3/4"CW']) == 1
+
+
+# ----------------------------------------------------------------------------- routing / escalation
+
+
+@pytest.fixture()
+def escalation(monkeypatch):
+    """Escalation on (the production default), every task routed to Haiku first."""
+    monkeypatch.setenv("LLM_ESCALATE", "1")
+    for suffix in llm.TASKS.values():
+        monkeypatch.setenv(f"LLM_MODEL_{suffix}", "claude-haiku-5-5")
+        monkeypatch.setenv(f"LLM_EFFORT_{suffix}", "low")
+
+
+def _by_model(answers: dict[str, object]):
+    """Handler answering per requested model (a value may be an exception to raise)."""
+
+    def handler(params):
+        value = answers[params["model"]]
+        if isinstance(value, BaseException):
+            raise value
+        return value(params) if callable(value) else value
+
+    return handler
+
+
+def test_low_confidence_escalates_once_to_the_next_tier(fake, sheet, escalation, caplog):
+    unsure = {**SHEET_PAYLOAD, "sheet_number": "P1.0B", "confidence": 0.3}
+    client = fake(_by_model({"claude-haiku-5-5": response(unsure), "claude-sonnet-5-5": response(SHEET_PAYLOAD)}))
+    with caplog.at_level(logging.INFO, logger="app.pipeline.llm"):
+        meta = llm.classify_sheet(sheet)
+    assert meta.sheet_number == "P1.0A"  # the stronger model's answer is kept
+    assert [c["model"] for c in client.calls] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert client.calls[0]["_beta"] is False  # Haiku: no server-side fallbacks
+    assert client.calls[1]["_beta"] is True and client.calls[1]["fallbacks"] == "default"
+    assert client.calls[1]["output_config"]["effort"] == "low"  # the task's effort carries over
+    events = [r for r in caplog.records if getattr(r, "llm_event", None) == "escalate"]
+    assert len(events) == 1 and events[0].llm["from_model"] == "claude-haiku-5-5"
+    assert events[0].llm["to_model"] == "claude-sonnet-5-5" and "confidence" in events[0].llm["reason"]
+
+
+def test_confident_answer_is_not_escalated_and_threshold_is_configurable(fake, sheet, escalation, monkeypatch):
+    client = fake(lambda p: response({**SHEET_PAYLOAD, "confidence": 0.7}))
+    assert llm.classify_sheet(sheet).sheet_number == "P1.0A"
+    assert len(client.calls) == 1
+    monkeypatch.setenv("LLM_ESCALATE_BELOW", "0.8")
+    monkeypatch.setenv("LLM_CACHE", "0")
+    llm.classify_sheet(sheet)
+    assert [c["model"] for c in client.calls[1:]] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        response(SHEET_PAYLOAD, stop_reason="refusal"),  # Haiku has no server-side fallback
+        response("not json at all"),
+        response({**SHEET_PAYLOAD, "sheet_number": None}),  # no sheet number read
+        api_error(anthropic.BadRequestError, 400, "image could not be processed"),
+    ],
+)
+def test_failures_and_invalid_answers_escalate(fake, sheet, escalation, first):
+    client = fake(_by_model({"claude-haiku-5-5": first, "claude-sonnet-5-5": response(SHEET_PAYLOAD)}))
+    assert llm.classify_sheet(sheet).sheet_number == "P1.0A"
+    assert [c["model"] for c in client.calls] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+
+
+def test_failed_escalation_keeps_the_first_answer(fake, sheet, escalation):
+    unsure = {**SHEET_PAYLOAD, "confidence": 0.2}
+    client = fake(_by_model({"claude-haiku-5-5": response(unsure),
+                             "claude-sonnet-5-5": response(SHEET_PAYLOAD, stop_reason="refusal")}))
+    meta = llm.classify_sheet(sheet)
+    assert meta.sheet_number == "P1.0A" and meta.confidence == pytest.approx(0.2)
+    assert len(client.calls) == 2
+
+
+def test_no_escalation_from_the_top_tier_when_disabled_or_on_auth_failure(fake, sheet, escalation, monkeypatch):
+    monkeypatch.setenv("LLM_CACHE", "0")
+    unsure = {**SHEET_PAYLOAD, "confidence": 0.2}
+    monkeypatch.setenv("LLM_MODEL_CLASSIFY", "claude-opus-5-5")
+    client = fake(lambda p: response(unsure))
+    assert llm.classify_sheet(sheet) is not None and len(client.calls) == 1  # nothing above Opus
+
+    monkeypatch.setenv("LLM_MODEL_CLASSIFY", "claude-haiku-5-5")
+    monkeypatch.setenv("LLM_ESCALATE", "0")
+    client = fake(lambda p: response(unsure))
+    assert llm.classify_sheet(sheet).confidence == pytest.approx(0.2) and len(client.calls) == 1
+
+    monkeypatch.setenv("LLM_ESCALATE", "1")
+    client = fake(lambda p: api_error(anthropic.AuthenticationError, 401, "invalid x-api-key"))
+    assert llm.classify_sheet(sheet) is None and len(client.calls) == 1
+    assert not llm.is_available()
+
+
+def test_escalation_uses_the_document_budget(fake, tmp_path, escalation, monkeypatch):
+    monkeypatch.setenv("LLM_MAX_CALLS_PER_DOC", "1")
+    unsure = {**SHEET_PAYLOAD, "confidence": 0.2}
+    client = fake(_by_model({"claude-haiku-5-5": response(unsure), "claude-sonnet-5-5": response(SHEET_PAYLOAD)}))
+    page = make_sheet(tmp_path / "docA" / "pages" / "page_000.png")
+    meta = llm.classify_sheet(page)
+    assert meta.confidence == pytest.approx(0.2)  # no budget left to escalate: first answer kept
+    assert [c["model"] for c in client.calls] == ["claude-haiku-5-5"]
+
+
+def test_cache_is_keyed_by_model_so_tiers_replay_without_calls(fake, sheet, escalation, tmp_path):
+    unsure = {**SHEET_PAYLOAD, "sheet_number": "P1.0B", "confidence": 0.3}
+    client = fake(_by_model({"claude-haiku-5-5": response(unsure), "claude-sonnet-5-5": response(SHEET_PAYLOAD)}))
+    assert llm.classify_sheet(sheet).sheet_number == "P1.0A"
+    assert len(client.calls) == 2
+    entries = [json.loads(f.read_text()) for f in (tmp_path / "llm_cache").rglob("*.json")]
+    assert sorted(e["model"] for e in entries) == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert llm.classify_sheet(sheet).sheet_number == "P1.0A"  # both tiers replayed from disk
+    assert len(client.calls) == 2
+
+
+def test_schedule_tile_with_unreadable_sizes_escalates_alone(fake, tmp_path, escalation):
+    path = make_sheet(tmp_path / "doc" / "pages" / "page_015.png", sheet_number="P2.0")
+    good = {"rows": [{"tag": "WC", "fixture_type": "water_closet", "description": "Water closet", "schedule": "S",
+                      "connections": [{"system": "SAN", "size": '4"'}, {"system": "CW", "size": '1-1/4"'}]}]}
+    smudged = {"rows": [{"tag": "LV", "fixture_type": "lavatory", "description": "Lavatory", "schedule": "S",
+                         "connections": [{"system": "SAN", "size": "2??"}, {"system": "CW", "size": "illegible"}]}]}
+    fixed = {"rows": [{"tag": "LV", "fixture_type": "lavatory", "description": "Lavatory", "schedule": "S",
+                       "connections": [{"system": "SAN", "size": '2"'}, {"system": "CW", "size": '1/2"'}]}]}
+
+    def haiku(params):
+        return response(good if _tile_no(params) == 1 else smudged)
+
+    client = fake(_by_model({"claude-haiku-5-5": haiku, "claude-sonnet-5-5": response(fixed)}))
+    rows = llm.read_schedule(path)
+    assert rows["WC"].connections == {"SAN": 4.0, "CW": 1.25}
+    assert rows["LV"].connections == {"SAN": 2.0, "CW": 0.5}
+    assert sorted(c["model"] for c in client.calls) == ["claude-haiku-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"]
+
+
+def test_symbol_batch_with_unsure_or_missing_answers_escalates(fake, escalation, monkeypatch):
+    monkeypatch.setenv("LLM_CACHE", "0")
+    crops = [symbol_crop("circle"), symbol_crop("square")]
+    unsure = {"answers": [{"index": 1, "choice": "floor_drain", "confidence": 0.95},
+                          {"index": 2, "choice": "cleanout", "confidence": 0.3}]}
+    sure = {"answers": [{"index": 1, "choice": "floor_drain", "confidence": 0.9},
+                        {"index": 2, "choice": "floor_sink", "confidence": 0.9}]}
+    client = fake(_by_model({"claude-haiku-5-5": response(unsure), "claude-sonnet-5-5": response(sure)}))
+    assert llm.classify_symbols(crops, ["floor_drain", "cleanout", "floor_sink"]) == ["floor_drain", "floor_sink"]
+    assert [c["model"] for c in client.calls] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+
+    missing = {"answers": [{"index": 1, "choice": "floor_drain", "confidence": 0.95}]}
+    client = fake(_by_model({"claude-haiku-5-5": response(missing), "claude-sonnet-5-5": response(sure)}))
+    assert llm.classify_symbols(crops, ["floor_drain", "cleanout", "floor_sink"]) == ["floor_drain", "floor_sink"]
+    assert len(client.calls) == 2
+
+
+def test_review_escalates_unreadable_verdicts_and_records_the_serving_model(fake, sheet, escalation):
+    labels = _labels()[:2]
+    unreadable = {"results": [
+        {"index": 1, "text": '2"V', "size": '2"', "system": "VENT", "existing": False, "verdict": "confirmed", "confidence": 0.9},
+        {"index": 2, "text": "", "size": None, "system": None, "existing": False, "verdict": "unreadable", "confidence": 0.9},
+    ]}
+    read = {"results": [
+        {"index": 1, "text": '2"V', "size": '2"', "system": "VENT", "existing": False, "verdict": "confirmed", "confidence": 0.9},
+        {"index": 2, "text": '1"HW', "size": '1"', "system": "HW", "existing": False, "verdict": "corrected", "confidence": 0.9},
+    ]}
+    client = fake(_by_model({"claude-haiku-5-5": response(unreadable), "claude-sonnet-5-5": response(read)}))
+    out = llm.review_labels(sheet, (0, 0, 1224, 792), labels)
+    assert [c["model"] for c in client.calls] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert out[1].size_in == 1.0 and out[1].extra["llm_review"]["model"] == "claude-sonnet-5-5"
+    assert out[0].extra["llm_review"]["verdict"] == "confirmed"
+
+
+def test_describe_sheet_reports_the_serving_models(fake, tmp_path, escalation):
+    path = make_sheet(tmp_path / "doc" / "pages" / "page_014.png")
+    payload = {"pipe_labels": [{"text": '2"V', "size": '2"', "system": "VENT", "existing": False, "x": 500, "y": 500}],
+               "fixture_tags": []}
+    fake(lambda p: response(payload))
+    out = llm.describe_sheet_for_raster(path)
+    assert out["model"] == "claude-haiku-5-5" and out["pipe_labels"]
 
 
 # ----------------------------------------------------------------------------- real client data (robustness only)

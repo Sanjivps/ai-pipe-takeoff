@@ -33,20 +33,31 @@ python-dotenv, never written into ``os.environ``) -> ``app.config`` settings -> 
 
 =========================  ================================================================
 ``ANTHROPIC_API_KEY``      required; never logged
-``LLM_MODEL``              ``claude-opus-5-5``
+``LLM_MODEL_<TASK>``       model for one task (``<TASK>`` below); default: ``DEFAULT_ROUTES``
+``LLM_EFFORT_<TASK>``      effort for one task (``low`` .. ``max``); default: ``DEFAULT_ROUTES``
+``LLM_MODEL``              unset; if set, the model of every task without ``LLM_MODEL_<TASK>``
+``LLM_EFFORT``             unset; if set, the effort of every task without ``LLM_EFFORT_<TASK>``
+``LLM_ESCALATE``           ``1``: retry once on the next tier (haiku -> sonnet -> opus) when an
+                           answer fails validation, reports low confidence, or fails outright
+``LLM_ESCALATE_BELOW``     ``0.6`` confidence below which an answer is escalated
 ``LLM_DISABLED``           ``1`` turns every assist off
 ``LLM_MAX_CALLS_PER_DOC``  ``40`` API calls per document (cache hits are free; ``<0`` = no limit)
 ``LLM_CACHE_DIR``          ``$DATA_DIR/llm_cache`` or ``backend/data/llm_cache``
 ``LLM_CACHE``              ``1``; ``0`` disables the on-disk response cache
 ``LLM_TIMEOUT_S``          ``240`` seconds per HTTP request
 ``LLM_MAX_RETRIES``        ``4`` retries on 429 / 5xx / overloaded / connection errors
-``LLM_EFFORT``             unset = per-task default (``low`` / ``medium``)
-``LLM_FALLBACKS``          ``1``: server-side refusal fallbacks (``fallbacks: "default"``)
+``LLM_FALLBACKS``          ``1``: server-side refusal fallbacks (Opus / Sonnet only; Haiku has none)
 ``LLM_TILE_MAX_PX``        ``1568`` long edge of each image tile
 ``LLM_MAX_TILES``          ``6`` tiles per sheet
 ``LLM_CONCURRENCY``        ``4`` parallel requests per sheet (tiles / symbol batches)
 ``RENDER_DPI``             ``150`` assumed dpi of page images when no geometry is given
 =========================  ================================================================
+
+``<TASK>``: ``CLASSIFY`` (classify_sheet), ``LEGEND`` (read_legend), ``SCHEDULE``
+(read_schedule), ``SYMBOLS`` (classify_symbols), ``REVIEW`` (review_labels), ``RASTER``
+(describe_sheet_for_raster). The defaults are the cheapest model + effort that met the
+accuracy floor on the client's drawings; method and numbers are in ``docs/LLM.md``
+(re-run ``scripts/eval_llm_models.py`` before changing them).
 
 Design notes
 ------------
@@ -58,9 +69,14 @@ Design notes
 * Large sheets are tiled (overlapping tiles, long edge <= ``LLM_TILE_MAX_PX``, kept above
   ~130 dpi so 3/32" drawing text stays legible) and per-tile results are merged with
   de-duplication. The title-block strip is located with a long-line morphology pass.
+* Routing: each task has its own model + effort (``DEFAULT_ROUTES``). An answer that
+  fails (bad JSON, truncation, refusal, API error) or that its task's check rejects (no
+  sheet number, low confidence, unreadable schedule sizes, missing answers) is retried
+  once on the next tier up; whichever answer is kept is logged (``llm.escalate``).
 * Cache: ``sha256(model + effort + system prompt + task prompt + schema + image bytes)``,
   one JSON file per key, atomic writes, per-key in-process locks so concurrent identical
-  requests make one API call.
+  requests make one API call. Keyed by model, so an escalated answer never shadows the
+  cheaper tier's entry (and a re-run replays both from disk for free).
 * Retries: exponential backoff with jitter (honouring ``retry-after``) on 429 / 5xx /
   529-overloaded / connection errors; SDK-level retries are disabled so attempts are
   explicit and logged. 400s that name an optional feature (fallbacks, effort, output
@@ -111,6 +127,11 @@ from .types import (
 
 __all__ = [
     "LLMConfig",
+    "Route",
+    "TASKS",
+    "DEFAULT_ROUTES",
+    "MODEL_TIERS",
+    "next_tier",
     "CallBudget",
     "Tile",
     "TitleBlockRegions",
@@ -140,14 +161,63 @@ T = TypeVar("T")
 PathLike = str | os.PathLike[str]
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-DEFAULT_MODEL = "claude-opus-5-5"
 CACHE_VERSION = "1"
 
-# Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
+HAIKU, SONNET, OPUS = "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"
+#: Escalation ladder, cheapest first ($/MTok in/out: 0.10/0.50, 2/10, 4/20).
+MODEL_TIERS: tuple[str, ...] = (HAIKU, SONNET, OPUS)
+DEFAULT_MODEL = OPUS  # only for models / tasks the routing table does not know
+
+# Models that accept server-side refusal fallbacks (`fallbacks: "default"`). Haiku has none:
+# a Haiku refusal is handled by escalating to Sonnet instead.
 FALLBACK_MODELS = frozenset({"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5"})
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+@dataclass(frozen=True)
+class Route:
+    """Model + effort for one task (``effort=None``: the model's API default)."""
+
+    model: str
+    effort: str | None
+
+
+#: Task name (as used in requests, logs and cache entries) -> env-variable suffix.
+TASKS: dict[str, str] = {
+    "classify_sheet": "CLASSIFY",
+    "read_legend": "LEGEND",
+    "read_schedule": "SCHEDULE",
+    "classify_symbols": "SYMBOLS",
+    "review_labels": "REVIEW",
+    "describe_sheet": "RASTER",
+}
+
+#: The cheapest model + effort per task that met the accuracy floor on the client's real
+#: drawing set (docs/LLM.md has the eval, the numbers and the rationale). Override per
+#: task with LLM_MODEL_<TASK> / LLM_EFFORT_<TASK>.
+DEFAULT_ROUTES: dict[str, Route] = {
+    "classify_sheet": Route(OPUS, "low"),
+    "read_legend": Route(OPUS, "medium"),
+    "read_schedule": Route(OPUS, "medium"),
+    "classify_symbols": Route(OPUS, "low"),
+    "review_labels": Route(OPUS, "medium"),
+    "describe_sheet": Route(OPUS, "medium"),
+}
+
+
+def next_tier(model: str) -> str | None:
+    """The next model up the escalation ladder, or None at the top (or for Opus / Fable)."""
+    if model in MODEL_TIERS:
+        i = MODEL_TIERS.index(model)
+        return MODEL_TIERS[i + 1] if i + 1 < len(MODEL_TIERS) else None
+    name = model.lower()
+    if "haiku" in name:
+        return SONNET
+    if "sonnet" in name:
+        return OPUS
+    return None
 MAX_IMAGE_BYTES = 3_500_000  # stay well under the API's per-image limit after base64
 OVERVIEW_PX = 1200  # long edge of whole-sheet overview images
 MIN_READABLE_DPI = 130.0  # effective dpi below which 3/32" drawing text gets unreliable
@@ -173,7 +243,12 @@ class LLMConfig:
     """Effective configuration for one call. ``api_key`` is excluded from ``repr``."""
 
     api_key: str = field(repr=False)
-    model: str = DEFAULT_MODEL
+    #: Resolved model + effort per task (env overrides applied); see ``route()``.
+    routes: Mapping[str, Route] = field(default_factory=lambda: dict(DEFAULT_ROUTES), compare=False, hash=False)
+    #: Global LLM_MODEL, if explicitly set (it then applies to tasks without LLM_MODEL_<TASK>).
+    model_override: str | None = None
+    escalate: bool = True
+    escalate_below: float = 0.6
     disabled: bool = False
     cache_dir: Path = BACKEND_DIR / "data" / "llm_cache"
     cache_enabled: bool = True
@@ -194,6 +269,13 @@ class LLMConfig:
     def key_fingerprint(self) -> str:
         """Short non-reversible id of the API key (for state bookkeeping, never the key)."""
         return hashlib.sha256(self.api_key.encode()).hexdigest()[:12] if self.api_key else ""
+
+    def route(self, task: str) -> Route:
+        """Model + effort for ``task`` (unknown tasks: global overrides, else Opus at medium)."""
+        found = self.routes.get(task)
+        if found is not None:
+            return found
+        return Route(self.model_override or DEFAULT_MODEL, self.effort_override or "medium")
 
 
 _STATE_LOCK = threading.RLock()
@@ -250,7 +332,9 @@ def _app_settings() -> Any | None:
     return getattr(mod, "settings", None)
 
 
-def _setting(name: str, default: str | None = None) -> str | None:
+def _setting(name: str, default: str | None = None, *, explicit_only: bool = False) -> str | None:
+    """``explicit_only``: ignore an ``app.config`` value that is only that model's default
+    (e.g. its ``LLM_MODEL`` field default must not override the per-task routing)."""
     if name in os.environ:
         return os.environ[name]
     dotenv = _dotenv_values()
@@ -258,6 +342,10 @@ def _setting(name: str, default: str | None = None) -> str | None:
         return dotenv[name]
     settings = _app_settings()
     if settings is not None:
+        if explicit_only:
+            fields_set = getattr(settings, "model_fields_set", None)
+            if fields_set is not None and name not in fields_set and name.lower() not in fields_set:
+                return default
         for attr in (name, name.lower()):
             value = getattr(settings, attr, None)
             if value is None:
@@ -300,6 +388,37 @@ def _resolve_dir(raw: str) -> Path:
     return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
 
 
+def _effort_setting(name: str) -> str | None:
+    effort = (_setting(name) or "").strip().lower() or None
+    if effort is not None and effort not in EFFORT_LEVELS:
+        _warn_once(f"effort:{name}:{effort}", "llm: ignoring invalid %s=%r", name, effort)
+        return None
+    return effort
+
+
+def _resolve_routes(model_override: str | None, effort_override: str | None) -> dict[str, Route]:
+    """Per task: LLM_MODEL_<TASK> > LLM_MODEL > default, LLM_EFFORT_<TASK> > LLM_EFFORT > default."""
+    routes: dict[str, Route] = {}
+    globally_routed: list[str] = []
+    for task, suffix in TASKS.items():
+        default = DEFAULT_ROUTES[task]
+        model = (_setting(f"LLM_MODEL_{suffix}") or "").strip()
+        if not model and model_override:
+            model = model_override
+            if model != default.model:
+                globally_routed.append(task)
+        effort = _effort_setting(f"LLM_EFFORT_{suffix}") or effort_override or default.effort
+        routes[task] = Route(model or default.model, effort)
+    if globally_routed:
+        _warn_once(
+            f"model_override:{model_override}",
+            "llm: LLM_MODEL=%s overrides the measured per-task routing for %s; unset LLM_MODEL "
+            "(backend/.env) to use the defaults, or set LLM_MODEL_<TASK> per task (docs/LLM.md)",
+            model_override, ", ".join(globally_routed),
+        )
+    return routes
+
+
 def get_config() -> LLMConfig:
     """Resolve the effective configuration (cheap; re-evaluated on every call)."""
     cache_raw = _setting("LLM_CACHE_DIR")
@@ -308,13 +427,21 @@ def get_config() -> LLMConfig:
     else:
         data_dir = _setting("DATA_DIR")
         cache_dir = (_resolve_dir(data_dir) if data_dir else BACKEND_DIR / "data") / "llm_cache"
-    effort = (_setting("LLM_EFFORT") or "").strip().lower() or None
-    if effort is not None and effort not in EFFORT_LEVELS:
-        logger.warning("llm: ignoring invalid LLM_EFFORT=%r", effort)
-        effort = None
+    effort = _effort_setting("LLM_EFFORT")
+    model_override = (_setting("LLM_MODEL", explicit_only=True) or "").strip() or None
+    raw_below = (_setting("LLM_ESCALATE_BELOW") or "").strip()
+    try:
+        escalate_below = float(raw_below) if raw_below else 0.6
+    except ValueError:
+        escalate_below = 0.6
+    if not math.isfinite(escalate_below):
+        escalate_below = 0.6
     return LLMConfig(
         api_key=(_setting("ANTHROPIC_API_KEY") or "").strip(),
-        model=(_setting("LLM_MODEL") or "").strip() or DEFAULT_MODEL,
+        routes=_resolve_routes(model_override, effort),
+        model_override=model_override,
+        escalate=_bool_setting("LLM_ESCALATE", True),
+        escalate_below=min(1.0, max(0.0, escalate_below)),
         disabled=(_setting("LLM_DISABLED") or "").strip() == "1",
         cache_dir=cache_dir,
         cache_enabled=_bool_setting("LLM_CACHE", True),
@@ -1050,7 +1177,7 @@ CLASSIFY_SHEET_PROMPT = """Identify this drawing sheet from its title block.
 
 READ_LEGEND_PROMPT = """This sheet contains symbol / line-type / abbreviation legends for mechanical and plumbing drawings. Extract every entry a piping estimator needs, working section by section; a missing entry is worse than a long answer.
 
-- line_types: EVERY row of the piping line-type legend visible in the image (a drawn line sample with its meaning, e.g. a dashed line "VENT", a line broken by "CW" = "DOMESTIC COLD WATER"), including hydronic, gas, refrigerant and fuel lines. system = the piping system code; abbreviation = the letters drawn inside the line sample, if any; dashed = whether the sample is dashed; bbox = the sample line's box on the 0-1000 grid of this image. Skip ductwork and electrical line types.
+- line_types: EVERY row of the piping line-type legend visible in the image (a drawn line sample with its meaning, e.g. a dashed line "VENT", a line broken by "CW" = "DOMESTIC COLD WATER"), including hydronic, gas, refrigerant and condensate lines. system = the piping system code, or null when none of the codes fits the service (e.g. steam, medical gases, fuel oil, compressed air, fire protection, demolition / existing-piping line styles); abbreviation = the letters drawn inside the line sample, if any; dashed = whether the sample is dashed; bbox = the sample line's box on the 0-1000 grid of this image. Skip ductwork and electrical line types.
 - abbreviations: only abbreviations relevant to piping takeoff: piping system / service tokens (also those drawn inside line samples), plumbing fixture and equipment tags (WC, LV, FD, WCO, WH, ...), pipe materials, and status words such as (E), EXIST, ETR. Give abbr exactly as printed and meaning as printed. system = the piping system code when the abbreviation is used as a pipe-label system token (e.g. CW -> CW, V -> VENT, W -> SAN, G -> GAS, CD -> CD), else null. Skip general, electrical, HVAC air-side and architectural abbreviations (AMPERES, AHU, CFM, GFCI, GYP, ...).
 - symbols: each plumbing / piping symbol entry (fixtures, drains, cleanouts, valves, devices, specialties, fittings). label = its description as printed; fixture_type = the fixture type code when it is a plumbing fixture or plumbing equipment, else null; abbreviation = the tag or letters shown with it, if any; bbox = the symbol graphic's box on the 0-1000 grid. Skip HVAC air-side symbols (diffusers, dampers, thermostats, duct fittings).
 Return empty lists for sections with nothing visible."""
@@ -1119,7 +1246,7 @@ LEGEND_SCHEMA = _obj(  # line types first: generation follows schema order, most
             "items": _obj(
                 {
                     "label": _STR,
-                    "system": _SYSTEM_ENUM,
+                    "system": _nullable(_SYSTEM_ENUM),  # null: no code fits (steam, med gas...); dropped
                     "abbreviation": _nullable(_STR),
                     "dashed": {"type": "boolean"},
                     "bbox": _nullable(_GRID_BOX),
@@ -1228,7 +1355,6 @@ class _Request:
     prompt: str
     images: Sequence[_Image]
     schema: dict[str, Any]
-    effort: str
     max_tokens: int
     tag: str = ""  # free-form context for logs, e.g. "tile 2/4"
 
@@ -1269,7 +1395,7 @@ def _cache_key(model: str, effort: str | None, req: _Request) -> str:
     return h.hexdigest()
 
 
-def _build_params(cfg: LLMConfig, req: _Request, *, effort: str | None, use_format: bool, max_tokens: int) -> dict[str, Any]:
+def _build_params(model: str, req: _Request, *, effort: str | None, use_format: bool, max_tokens: int) -> dict[str, Any]:
     content: list[dict[str, Any]] = []
     for image in req.images:
         if image.caption:
@@ -1283,7 +1409,7 @@ def _build_params(cfg: LLMConfig, req: _Request, *, effort: str | None, use_form
         )
     content.append({"type": "text", "text": prompt})
     params: dict[str, Any] = {
-        "model": cfg.model,
+        "model": model,
         "max_tokens": max_tokens,
         "system": [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
         "messages": [{"role": "user", "content": content}],
@@ -1399,17 +1525,21 @@ def _usage_fields(resp: Any) -> dict[str, Any]:
     return {k: v for k, v in fields.items() if isinstance(v, (int, str))}
 
 
-def _execute(cfg: LLMConfig, req: _Request, effort: str | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """One logical request with retries and feature degradation. Never raises."""
+def _execute(cfg: LLMConfig, req: _Request, model: str, effort: str | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """One logical request to ``model`` with retries and feature degradation. Never raises.
+
+    Returns ``(payload, meta)``; on failure ``payload`` is None and ``meta["failure"]`` is
+    one of ``auth`` / ``error`` / ``refusal`` / ``bad_json``.
+    """
     client = _client(cfg)
     with _STATE_LOCK:
-        use_fallbacks = cfg.fallbacks and cfg.model in FALLBACK_MODELS and cfg.model not in _REJECTED["fallbacks"]
-        use_effort = effort is not None and cfg.model not in _REJECTED["effort"]
-        use_format = cfg.model not in _REJECTED["format"]
+        use_fallbacks = cfg.fallbacks and model in FALLBACK_MODELS and model not in _REJECTED["fallbacks"]
+        use_effort = effort is not None and model not in _REJECTED["effort"]
+        use_format = model not in _REJECTED["format"]
     max_tokens, bumped, attempt, degraded = req.max_tokens, False, 0, 0
     started = time.monotonic()
     while True:
-        params = _build_params(cfg, req, effort=effort if use_effort else None, use_format=use_format, max_tokens=max_tokens)
+        params = _build_params(model, req, effort=effort if use_effort else None, use_format=use_format, max_tokens=max_tokens)
         try:
             resp = _create_message(client, params, use_fallbacks)
         except Exception as exc:  # noqa: BLE001 - classified below, never propagated
@@ -1418,7 +1548,7 @@ def _execute(cfg: LLMConfig, req: _Request, effort: str | None) -> tuple[dict[st
             if kind == "retry" and attempt < cfg.max_retries:
                 delay = _backoff_delay(attempt, _retry_after_seconds(exc), cfg)
                 attempt += 1
-                _log_event("retry", logging.WARNING, task=req.task, tag=req.tag or None, attempt=attempt,
+                _log_event("retry", logging.WARNING, task=req.task, tag=req.tag or None, model=model, attempt=attempt,
                            error=type(exc).__name__, status=status, delay_s=round(delay, 2))
                 _sleep(delay)
                 continue
@@ -1434,56 +1564,103 @@ def _execute(cfg: LLMConfig, req: _Request, effort: str | None) -> tuple[dict[st
                 if feature is not None:
                     degraded += 1
                     with _STATE_LOCK:
-                        _REJECTED[feature].add(cfg.model)
-                    _log_event("degrade", logging.WARNING, task=req.task, model=cfg.model, dropped=feature)
+                        _REJECTED[feature].add(model)
+                    _log_event("degrade", logging.WARNING, task=req.task, model=model, dropped=feature)
                     continue
             if kind == "auth":
                 with _STATE_LOCK:
                     _AUTH_FAILED.add(cfg.key_fingerprint)
                 _log_event("auth_failed", logging.ERROR, task=req.task, status=status,
                            note="API key rejected; LLM assists disabled for this process")
-            else:
-                _log_event("error", logging.ERROR, task=req.task, tag=req.tag or None, error=type(exc).__name__,
-                           status=status, attempts=attempt + 1, detail=_error_text(exc)[:200])
-            return None, {}
+                return None, {"failure": "auth"}
+            _log_event("error", logging.ERROR, task=req.task, tag=req.tag or None, model=model, error=type(exc).__name__,
+                       status=status, attempts=attempt + 1, detail=_error_text(exc)[:200])
+            return None, {"failure": "error"}
         text, stop = _response_text(resp)
         usage = _usage_fields(resp)
-        _log_event("call", task=req.task, tag=req.tag or None, model=cfg.model, effort=effort if use_effort else None,
+        _log_event("call", task=req.task, tag=req.tag or None, model=model, effort=effort if use_effort else None,
                    stop=stop, ms=round(1000 * (time.monotonic() - started)), attempts=attempt + 1, **usage)
         if stop == "refusal":
             details = getattr(resp, "stop_details", None)
-            _log_event("refusal", logging.WARNING, task=req.task, category=getattr(details, "category", None))
-            return None, {}
+            _log_event("refusal", logging.WARNING, task=req.task, model=model, category=getattr(details, "category", None))
+            return None, {"failure": "refusal"}
         payload = _parse_json_object(text)
         if payload is None:
             if stop == "max_tokens" and not bumped:
                 max_tokens, bumped = min(max_tokens * 2, 32_000), True
                 continue
-            _log_event("bad_json", logging.WARNING, task=req.task, tag=req.tag or None, stop=stop, chars=len(text))
-            return None, {}
-        return payload, {"model": cfg.model, "task": req.task, "effort": effort if use_effort else None, "usage": usage}
+            _log_event("bad_json", logging.WARNING, task=req.task, tag=req.tag or None, model=model, stop=stop, chars=len(text))
+            return None, {"failure": "bad_json"}
+        return payload, {"model": model, "task": req.task, "effort": effort if use_effort else None, "usage": usage}
 
 
-def _run(req: _Request, budget: CallBudget) -> dict[str, Any] | None:
-    """Cached, budgeted structured request. Returns the raw JSON object or None."""
-    cfg = get_config()
-    if not _usable(cfg):
-        return None
-    effort = cfg.effort_override or req.effort
-    key = _cache_key(cfg.model, effort, req)
+@dataclass(frozen=True)
+class _Answer:
+    """A validated-enough JSON answer and the model / effort that produced it."""
+
+    payload: dict[str, Any]
+    model: str
+    effort: str | None
+    escalated: bool = False
+
+
+#: Task check: payload -> None when acceptable, else a short reason to escalate.
+Check = Callable[[Mapping[str, Any], LLMConfig], "str | None"]
+
+
+def _attempt(cfg: LLMConfig, req: _Request, model: str, effort: str | None, budget: CallBudget) -> tuple[dict[str, Any] | None, str | None]:
+    """Cache -> budget -> API for one model. Returns ``(payload, failure)``."""
+    key = _cache_key(model, effort, req)
     cache = _DiskCache(cfg.cache_dir) if cfg.cache_enabled else None
     with _KEY_LOCKS.hold(key):
         if cache is not None and (hit := cache.get(key)) is not None:
-            _log_event("cache_hit", logging.DEBUG, task=req.task, tag=req.tag or None, key=key[:12])
-            return hit
+            _log_event("cache_hit", logging.DEBUG, task=req.task, tag=req.tag or None, model=model, key=key[:12])
+            return hit, None
         if not budget.try_consume():
             _warn_once(f"budget:{budget.key}", "llm: call budget exhausted for %s (%d calls); skipping further assists",
                        budget.key, budget.limit)
-            return None
-        payload, meta = _execute(cfg, req, effort)
-        if payload is not None and cache is not None:
+            return None, "budget"
+        payload, meta = _execute(cfg, req, model, effort)
+        if payload is None:
+            return None, str(meta.get("failure") or "error")
+        if cache is not None:
             cache.put(key, payload, meta)
-        return payload
+        return payload, None
+
+
+def _run(req: _Request, budget: CallBudget, check: Check | None = None) -> _Answer | None:
+    """Cached, budgeted, routed structured request with one-step escalation.
+
+    The task's route picks the model and effort. If the answer fails (bad JSON, refusal,
+    API error after retries) or ``check`` rejects it, the request is repeated once on the
+    next tier up (``LLM_ESCALATE``); the stronger model's answer is kept when it has one,
+    else the original answer (if any). Never raises.
+    """
+    cfg = get_config()
+    if not _usable(cfg):
+        return None
+    route = cfg.route(req.task)
+    payload, failure = _attempt(cfg, req, route.model, route.effort, budget)
+    reason = failure
+    if payload is not None and check is not None:
+        try:
+            reason = check(payload, cfg)
+        except Exception:  # a check must never break the assist
+            logger.exception("llm: %s check failed", req.task)
+            reason = None
+    if reason is None:
+        return _Answer(payload, route.model, route.effort) if payload is not None else None
+    upper = next_tier(route.model) if cfg.escalate and failure not in ("auth", "budget") else None
+    if upper is None or not _usable(cfg):
+        return _Answer(payload, route.model, route.effort) if payload is not None else None
+    _log_event("escalate", task=req.task, tag=req.tag or None, from_model=route.model, to_model=upper,
+               effort=route.effort, reason=reason)
+    better, failure2 = _attempt(cfg, req, upper, route.effort, budget)
+    if better is None:
+        _log_event("escalate_failed", logging.WARNING, task=req.task, tag=req.tag or None, model=upper,
+                   failure=failure2, kept=route.model if payload is not None else None)
+        return _Answer(payload, route.model, route.effort) if payload is not None else None
+    return _Answer(better, upper, route.effort, escalated=True)
 
 
 def _parallel(fn: Callable[[T], Any], items: Sequence[T], workers: int) -> list[Any]:
@@ -1552,6 +1729,18 @@ def _sheet_meta_from_payload(payload: Mapping[str, Any]) -> SheetMeta:
     )
 
 
+_SHEET_NUMBER_RE = re.compile(r"[A-Z]{1,4}[-.]?\d")
+
+
+def _check_sheet(payload: Mapping[str, Any], cfg: LLMConfig) -> str | None:
+    meta = _sheet_meta_from_payload(payload)
+    if not meta.sheet_number or not _SHEET_NUMBER_RE.match(meta.sheet_number):
+        return "no sheet number"
+    if meta.confidence < cfg.escalate_below:
+        return f"confidence {meta.confidence:.2f}"
+    return None
+
+
 def classify_sheet(image_path: PathLike) -> SheetMeta | None:
     """Read the title block of a sheet image: sheet number, title, discipline, sheet type.
 
@@ -1564,9 +1753,9 @@ def classify_sheet(image_path: PathLike) -> SheetMeta | None:
     try:
         cfg = get_config()
         img = load_image(image_path)
-        req = _Request("classify_sheet", CLASSIFY_SHEET_PROMPT, _title_block_images(img, cfg), SHEET_SCHEMA, "low", 8_000)
-        payload = _run(req, _current_budget(image_path))
-        return _sheet_meta_from_payload(payload) if payload is not None else None
+        req = _Request("classify_sheet", CLASSIFY_SHEET_PROMPT, _title_block_images(img, cfg), SHEET_SCHEMA, 8_000)
+        answer = _run(req, _current_budget(image_path), _check_sheet)
+        return _sheet_meta_from_payload(answer.payload) if answer is not None else None
     except Exception:
         logger.exception("llm: classify_sheet failed for %s", Path(image_path).name)
         return None
@@ -1577,27 +1766,27 @@ def _tiled_requests(
     task: str,
     prompt: str,
     schema: dict[str, Any],
-    effort: str,
     what: str,
     *,
+    check: Check | None = None,
     page_size: tuple[float, float] | None = None,
     dpi: float | None = None,
     min_dpi: float = MIN_READABLE_DPI,
     max_tiles: int | None = None,
     overlap: float = TABLE_OVERLAP,
-) -> tuple[list[tuple[Tile, dict[str, Any]]], float, np.ndarray] | None:
-    """Tile a sheet, run one request per tile (parallel), return successful (tile, payload)."""
+) -> tuple[list[tuple[Tile, _Answer]], float, np.ndarray] | None:
+    """Tile a sheet, run one request per tile (parallel), return successful (tile, answer)."""
     cfg = get_config()
     img = load_image(image_path)
     px_per_pt = _px_per_pt(img, page_size, dpi, cfg)
     region, tiles = _analysis_tiles(img, cfg, px_per_pt, min_dpi=min_dpi, max_tiles=max_tiles, overlap=overlap)
     budget = _current_budget(image_path)
 
-    def one(tile: Tile) -> tuple[Tile, dict[str, Any]] | None:
+    def one(tile: Tile) -> tuple[Tile, _Answer] | None:
         image = _Image.from_array(_tile_image(img, tile, cfg.tile_max_px), _tile_caption(tile, region, what))
-        req = _Request(task, prompt, [image], schema, effort, 16_000, tag=f"tile {tile.index + 1}/{tile.count}")
-        payload = _run(req, budget)
-        return (tile, payload) if payload is not None else None
+        req = _Request(task, prompt, [image], schema, 16_000, tag=f"tile {tile.index + 1}/{tile.count}")
+        answer = _run(req, budget, check)
+        return (tile, answer) if answer is not None else None
 
     results = [r for r in _parallel(one, tiles, cfg.concurrency) if r is not None]
     _log_event("tiles", task=task, image=Path(image_path).name, tiles=len(tiles), ok=len(results))
@@ -1619,12 +1808,12 @@ def read_legend(
     if not is_available():
         return None
     try:
-        out = _tiled_requests(image_path, "read_legend", READ_LEGEND_PROMPT, LEGEND_SCHEMA, "medium", "legend sheet",
+        out = _tiled_requests(image_path, "read_legend", READ_LEGEND_PROMPT, LEGEND_SCHEMA, "legend sheet",
                               page_size=page_size, dpi=dpi)
         if out is None:
             return None
         results, px_per_pt, _ = out
-        legend = _merge_legend(results, px_per_pt)
+        legend = _merge_legend([(tile, answer.payload) for tile, answer in results], px_per_pt)
         if (page := _page_index_from_path(image_path)) is not None:
             legend.source_pages = [page]
         return legend
@@ -1719,11 +1908,39 @@ def read_schedule(image_path: PathLike) -> dict[str, FixtureTagInfo]:
     if not is_available():
         return {}
     try:
-        out = _tiled_requests(image_path, "read_schedule", READ_SCHEDULE_PROMPT, SCHEDULE_SCHEMA, "medium", "schedule sheet")
-        return _merge_schedule([payload for _, payload in out[0]]) if out is not None else {}
+        out = _tiled_requests(image_path, "read_schedule", READ_SCHEDULE_PROMPT, SCHEDULE_SCHEMA, "schedule sheet",
+                              check=_check_schedule)
+        return _merge_schedule([answer.payload for _, answer in out[0]]) if out is not None else {}
     except Exception:
         logger.exception("llm: read_schedule failed for %s", Path(image_path).name)
         return {}
+
+
+def _check_schedule(payload: Mapping[str, Any], cfg: LLMConfig) -> str | None:
+    """Escalate when more than a fifth of the connection sizes do not parse."""
+    sizes = [conn.get("size") for row in _as_list(payload.get("rows")) if isinstance(row, dict)
+             for conn in _as_list(row.get("connections")) if isinstance(conn, dict)]
+    bad = sum(1 for size in sizes if parse_size_in(size) is None)
+    return f"{bad} of {len(sizes)} sizes unreadable" if sizes and bad > 0.2 * len(sizes) else None
+
+
+def _check_indexed(key: str, n: int, *, unreadable: str | None = None) -> Check:
+    """Check for batched answers: every index 1..n answered, each confident enough."""
+
+    def check(payload: Mapping[str, Any], cfg: LLMConfig) -> str | None:
+        seen: dict[int, Mapping[str, Any]] = {}
+        for item in _as_list(payload.get(key)):
+            idx = item.get("index") if isinstance(item, dict) else None
+            if isinstance(idx, int) and not isinstance(idx, bool) and 1 <= idx <= n:
+                seen[idx] = item
+        if len(seen) < n:
+            return f"{n - len(seen)} of {n} answers missing"
+        low = sum(1 for item in seen.values() if _clamp01(item.get("confidence"), 0.0) < cfg.escalate_below)
+        if unreadable is not None:
+            low += sum(1 for item in seen.values() if item.get("verdict") == unreadable)
+        return f"{low} of {n} answers unsure" if low else None
+
+    return check
 
 
 def _merge_schedule(payloads: Sequence[Mapping[str, Any]]) -> dict[str, FixtureTagInfo]:
@@ -1806,10 +2023,11 @@ def classify_symbols(crops: Sequence[bytes], candidates: Sequence[str]) -> list[
         def one(batch: list[tuple[int, np.ndarray]]) -> None:
             images = [_Image.from_array(crop, f"Symbol {n}:") for n, (_, crop) in enumerate(batch, start=1)]
             prompt = CLASSIFY_SYMBOLS_PROMPT.format(candidates=listing, n=len(batch))
-            payload = _run(_Request("classify_symbols", prompt, images, schema, "low", 8_000, tag=f"{len(batch)} crops"), budget)
-            if payload is None:
+            req = _Request("classify_symbols", prompt, images, schema, 8_000, tag=f"{len(batch)} crops")
+            reply = _run(req, budget, _check_indexed("answers", len(batch)))
+            if reply is None:
                 return
-            for answer in _as_list(payload.get("answers")):
+            for answer in _as_list(reply.payload.get("answers")):
                 if not isinstance(answer, dict):
                     continue
                 idx, choice = answer.get("index"), answer.get("choice")
@@ -1913,17 +2131,18 @@ def review_labels(
                 lines.append(_describe_label(n, labels[i]))
             image = _Image.from_array(crop, "", cfg.tile_max_px)
             prompt = REVIEW_LABELS_PROMPT.format(labels="\n".join(lines))
-            payload = _run(_Request("review_labels", prompt, [image], REVIEW_SCHEMA, "medium", 8_000, tag=f"{len(group)} labels"), budget)
-            if payload is None:
+            req = _Request("review_labels", prompt, [image], REVIEW_SCHEMA, 8_000, tag=f"{len(group)} labels")
+            reply = _run(req, budget, _check_indexed("results", len(group), unreadable="unreadable"))
+            if reply is None:
                 return
-            for res in _as_list(payload.get("results")):
+            for res in _as_list(reply.payload.get("results")):
                 if not isinstance(res, dict):
                     continue
                 n = res.get("index")
                 if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= len(group):
                     continue
                 i = group[n - 1]
-                out[i] = _apply_review(labels[i], res, cfg.model)
+                out[i] = _apply_review(labels[i], res, reply.model)
 
         _parallel(one, groups, cfg.concurrency)
         return out
@@ -1960,7 +2179,7 @@ def describe_sheet_for_raster(image_path: PathLike, *, max_tiles: int | None = N
         return {}
     try:
         cfg = get_config()
-        out = _tiled_requests(image_path, "describe_sheet", DESCRIBE_SHEET_PROMPT, DESCRIBE_SCHEMA, "medium", "drawing sheet",
+        out = _tiled_requests(image_path, "describe_sheet", DESCRIBE_SHEET_PROMPT, DESCRIBE_SCHEMA, "drawing sheet",
                               min_dpi=10_000.0, max_tiles=max_tiles or max(cfg.max_tiles, 9), overlap=TILE_OVERLAP)
         if out is None:
             return {}
@@ -1968,7 +2187,9 @@ def describe_sheet_for_raster(image_path: PathLike, *, max_tiles: int | None = N
         H, W = img.shape[:2]
         labels: dict[str, list[dict[str, Any]]] = {}  # text -> occurrences
         tags: dict[str, list[dict[str, Any]]] = {}
-        for tile, payload in results:
+        for tile, answer in results:
+            payload = answer.payload
+
             def to_sheet(x: Any, y: Any) -> tuple[float, float] | None:
                 pt = _grid_point(x, y)
                 if pt is None:
@@ -1995,8 +2216,9 @@ def describe_sheet_for_raster(image_path: PathLike, *, max_tiles: int | None = N
                                        "x": pos[0], "y": pos[1]})
         flat_labels = sorted((p for ps in labels.values() for p in ps), key=lambda p: (p["y"], p["x"]))
         flat_tags = sorted((p for ps in tags.values() for p in ps), key=lambda p: (p["y"], p["x"]))
+        models = sorted({answer.model for _, answer in results})
         return {"pipe_labels": flat_labels, "fixture_tags": flat_tags, "grid": int(GRID), "tiles": len(results),
-                "model": cfg.model}
+                "model": models[0] if len(models) == 1 else "+".join(models)}
     except Exception:
         logger.exception("llm: describe_sheet_for_raster failed for %s", Path(image_path).name)
         return {}
