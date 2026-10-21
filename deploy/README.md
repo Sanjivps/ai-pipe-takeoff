@@ -126,8 +126,9 @@ deploy/ctl.sh upgrade --pull     # git pull --ff-only, then the steps below
 ```
 
 `upgrade` takes a backup first (and stops if that fails), keeps the running image as
-`estimator:previous`, builds the new one, restarts and waits for the health check. Database
-columns added by a new version are created at start-up. If the new version is not healthy:
+`estimator:previous`, builds the new one, restarts and waits for the health check. The new
+version migrates the database at start-up (docs/DEPLOYMENT.md › Database migrations; check
+with `deploy/ctl.sh compose exec app python -m app.db current`). If it is not healthy:
 
 ```bash
 deploy/ctl.sh rollback           # back to estimator:previous

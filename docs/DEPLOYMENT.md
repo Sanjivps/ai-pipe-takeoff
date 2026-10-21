@@ -126,17 +126,22 @@ backend/.venv/bin/pip install -r backend/requirements-postgres.txt   # psycopg 3
 DATABASE_URL=postgresql+psycopg://estimator:<password>@db-host:5432/estimator
 ```
 
-Tables are created on first start. Uploaded files and sheet images still live in `DATA_DIR`,
+The schema is created (and later migrated) at start-up, as for SQLite (section 6). Uploaded
+files and sheet images still live in `DATA_DIR`,
 so keep that on persistent storage too. The test-suite runs against PostgreSQL with an
 opt-in plugin (it empties the database's `public` schema, so use a throwaway database):
 
 ```bash
 docker run -d --name estimator-pg -e POSTGRES_USER=estimator -e POSTGRES_PASSWORD=pgtest \
-    -e POSTGRES_DB=estimator -p 127.0.0.1:55432:5432 postgres:16-alpine
+    -e POSTGRES_DB=estimator -p 127.0.0.1:55432:5432 postgres:17-alpine
 cd backend
 TEST_POSTGRES_URL=postgresql+psycopg://estimator:pgtest@127.0.0.1:55432/estimator \
-    .venv/bin/python -m pytest -p tests.postgres_plugin tests/test_api.py tests/test_auth.py tests/test_orchestrator.py
+    .venv/bin/python -m pytest -p tests.postgres_plugin tests/test_migrations.py tests/test_api.py \
+    tests/test_auth.py tests/test_orchestrator.py
 ```
+
+CI runs `test_migrations.py`, `test_auth.py` and `test_history_admin.py` this way against
+PostgreSQL 17 on every push.
 
 ## 4. Backups
 
@@ -214,3 +219,75 @@ two); details and alert responses in [`OPERATIONS.md`](OPERATIONS.md).
 age and off-site status, and the AI key/cap, and answers 503 when something fails, so any
 external uptime monitor can alert on it.
 
+## 6. Database migrations
+
+The database schema is versioned with [Alembic](https://alembic.sqlalchemy.org) (MIT). The
+revisions live in `backend/alembic/versions/`; the database records the one it is at in its
+`alembic_version` table.
+
+**Nothing to do on an upgrade.** The app applies pending revisions itself at start-up, before
+it serves requests, on SQLite and PostgreSQL alike. A database already at the newest revision
+costs one query. The work runs in a single transaction holding a lock (`BEGIN IMMEDIATE` on
+SQLite, `pg_advisory_xact_lock` on PostgreSQL), so two processes starting together (the app
+and a CLI command, or two containers by mistake) never migrate twice: the second waits, up
+to 10 minutes, then finds the database up to date. If a revision fails, the transaction is
+rolled back, the app doesn't start, and the log says why (see
+[`OPERATIONS.md`](OPERATIONS.md) › Upgrades and database migrations).
+
+The same from the command line (with the app's `DATABASE_URL` / `backend/.env`):
+
+```bash
+cd backend
+.venv/bin/python -m app.db current     # the database's revision and the newest one
+.venv/bin/python -m app.db upgrade     # apply pending revisions (what start-up does)
+.venv/bin/python -m app.db check       # exit 1 unless the database is up to date
+# Docker: docker compose exec estimator python -m app.db current
+# Production kit: deploy/ctl.sh compose exec app python -m app.db current
+```
+
+**Databases from before migrations existed** (created by versions that called
+`create_all` and added late columns by hand) are adopted automatically on the first start of
+this version: missing tables, columns and indexes are created, `audit_events.project_id` is
+allowed to be empty so user administration is recorded in the history (SQLite rebuilds that
+table, keeping every row), and the database is stamped with the baseline revision `0001`.
+Nothing is dropped. `tests/test_migrations.py` checks this against the schemas three earlier
+versions created (`tests/fixtures/legacy_schemas/`), on SQLite and on PostgreSQL.
+
+**Rolling back.** A revision may change the database in a way the previous version doesn't
+understand. To go back to an older version after an upgrade that applied a revision,
+restore the backup taken before the upgrade (`deploy/ctl.sh upgrade` takes one first).
+Downgrade functions exist for development, not for production use.
+
+### Changing the schema (developers)
+
+Every change to a model in `app/models*.py` or `app/auth/models.py` comes with a revision in
+the same commit:
+
+1. Bring a scratch database to the newest revision with the current code:
+   `cd backend && export DATABASE_URL=sqlite:////tmp/estimator-migrate.db && .venv/bin/python -m app.db upgrade`
+2. Change the model.
+3. Generate the revision, numbered after the newest one (`.venv/bin/python -m app.db current`):
+   `.venv/bin/alembic revision --autogenerate --rev-id 0002 -m "fittings: add install_height"`
+4. Read and edit the generated file in `backend/alembic/versions/`:
+   * autogenerate writes `op.batch_alter_table(...)` blocks: keep them. SQLite cannot alter
+     or drop a column in place, and batch mode rebuilds the table there (copying all rows
+     and indexes); on PostgreSQL it emits plain `ALTER TABLE`. A table with
+     `sqlite_autoincrement` (`audit_events`) needs
+     `batch_alter_table("audit_events", table_kwargs={"sqlite_autoincrement": True})`;
+   * a new `NOT NULL` column on a table with rows needs a `server_default` (or add it
+     nullable, fill it with `op.execute(...)`, then make it `NOT NULL`);
+   * fill or convert existing data with SQL in the revision (`op.execute`), never by
+     importing the ORM models: a revision must keep working after the models move on;
+   * write a `downgrade()` where reasonable (for development; production restores a backup);
+   * describe the change in the docstring, including anything slow (a table rebuild on a
+     large table) that an operator should expect.
+5. Apply it (`.venv/bin/python -m app.db upgrade`) and run the tests:
+   `.venv/bin/pytest -o addopts="" -q tests/test_migrations.py`, and against PostgreSQL with
+   the plugin (section 3). `test_fresh_database_is_migrated_to_exactly_the_models` fails when
+   the migrated schema and the models differ, i.e. a model change without a revision or a
+   revision that doesn't match the model.
+
+Never edit a revision that has been released (installs already ran it); fix it with a new
+one. Keep one line of history: two branches that each add a revision must be renumbered
+onto each other before merging (the test checks there is a single head). The baseline
+`0001` (the schema at the time Alembic was introduced) is never edited either.

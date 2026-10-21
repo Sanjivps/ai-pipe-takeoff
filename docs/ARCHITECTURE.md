@@ -169,7 +169,7 @@ the orchestrator is the only pipeline file that touches the database.
 | `services/find_similar.py`, `api/find_similar.py` | count-by-example on one sheet (synchronous) or across the project as a `find_similar` job on `FIND_SIMILAR_WORKERS` (default 3) threads |
 | `services/cad_intake.py` | DXF / DWG recognition at upload (first bytes), the DWG converter check and the refusal sentences |
 | `services/project_settings.py`, `fitting_sync.py`, `scales.py`, `items.py`, `persistence.py`, `takeoff.py`, `stats.py`, `validation.py`, `serializers.py` | project settings JSON; detected fittings kept in step with their pipes; scale changes and length recomputation; item CRUD; persisting `SheetAnalysis` (detector output treated as untrusted); takeoff / export assembly; grouped project stats; vocabulary validation; ORM → schema |
-| `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). `init_db()` creates tables and adds columns introduced later (`_ADDED_COLUMNS`, e.g. `fittings.existing`) to older databases. TODO(lead): Alembic migrations are being added in parallel; describe them here (and in [Deployment, operations and CI](#deployment-operations-and-ci)) once committed |
+| `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). Schema versioned with Alembic (`backend/alembic/versions`, baseline `0001`): `init_db()` applies pending revisions at start-up in one locked transaction (idempotent; adopts databases created by the pre-Alembic `create_all` code); `python -m app.db upgrade / current / check` |
 | `services/` | ORM → schema serializers (`sheet_out`, `pipe_out`, …), persistence of `SheetAnalysis`, length recomputation |
 | `schemas_specs.py`, `services/spec_materials.py`, `api/specs.py` | notes and specifications: `store_sheet_text(sheet, data)`, `derived_rules` / `rules_out` / `effective_rules` (every sheet's specification rules + `ProjectSettings.spec_rule_edits`), `update_rule` / `reset_rule`, `prepare_takeoff(session, project, settings, pipes, sheets)` (called by `services/takeoff.build`: each pipe's drawing-derived material + basis + location, and the rule list with those materials' stick lengths), `sheet_notes(session, sheet)`; routes `GET /sheets/{sid}/notes`, `GET/PATCH/DELETE /projects/{pid}/material-rules` |
 | `models_audit.py`, `schemas_audit.py` | history and approval tables (`audit_events`, `audit_event_items`, `takeoff_approvals`) and their API models (`AuditEventOut`, `ApprovalInfo`, `ItemRef`, `ApproveRequest`, `ApproveResult`) |
@@ -294,13 +294,18 @@ plastic one per stick).
 * **Monitoring** (docs/OPERATIONS.md): `GET /api/health` for uptime pingers, `?deep=1` for the
   per-check report (503 on `fail`; details for admins, loopback callers or `X-Health-Token`),
   structured logs with request ids, optional Sentry.
-* **Database schema:** `init_db()` (`create_all` plus `_ADDED_COLUMNS`) at start-up.
-  TODO(lead): replace with the Alembic description once that work is committed.
+* **Database schema** (docs/DEPLOYMENT.md › Database migrations): Alembic revisions in
+  `backend/alembic/versions`, applied by the app at start-up (lock: SQLite `BEGIN IMMEDIATE`,
+  PostgreSQL advisory lock) or `python -m app.db upgrade`; databases from before migrations
+  are adopted (missing tables/columns/indexes added, `audit_events.project_id` made nullable)
+  and stamped `0001`. Every model change ships with a revision; `tests/test_migrations.py`
+  fails when the migrated schema and the models differ.
 * **CI** (`.github/workflows/ci.yml`, every push and pull request, no secrets): backend tests
   (`LLM_DISABLED=1`; real-set tests skip because `samples/` is not in the repository),
+  migrations / accounts / history tests on PostgreSQL 17 (`tests.postgres_plugin`),
   `check_accuracy.py` against the committed baseline, frontend typecheck / lint / tests / build,
   `generate_licenses.py --check`, Docker image build plus a smoke test (health, deep health,
-  one backup) and validation of the compose files, Caddyfile and shell scripts.
+  `python -m app.db check`, one backup) and validation of the compose files, Caddyfile and shell scripts.
   `.github/dependabot.yml` opens weekly pip / npm and monthly Actions / Docker update PRs.
 
 ## Licensing

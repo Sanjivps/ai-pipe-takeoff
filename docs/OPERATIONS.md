@@ -159,6 +159,9 @@ latest backup: [`deploy/README.md`](../deploy/README.md) › Backups and restore
 PostgreSQL: `deploy/ctl.sh logs db`, check `DATABASE_URL` and that the `db` container is
 healthy.
 
+If the app doesn't start after an upgrade and its log shows a migration error, see
+section 8.
+
 ### 4.7 `ocr` fail
 
 The image was built without the OCR models (should be impossible: the build runs an OCR
@@ -224,3 +227,31 @@ Keep a copy of `deploy/.env` in your password manager: it is needed to rebuild t
 | Weekly | Glance at `deploy/ctl.sh status`; `apt` security updates install themselves (`unattended-upgrades`); reboot when `/var/run/reboot-required` exists (containers come back on their own). |
 | Monthly | `deploy/ctl.sh upgrade --pull` when there is a new release; `docker image prune -a` to reclaim space. |
 | Quarterly | Test a restore from the off-site copy on a scratch machine (deploy/README.md). Review user accounts (deactivate leavers). |
+
+## 8. Upgrades and database migrations
+
+`deploy/ctl.sh upgrade [--pull]` (procedure in [`deploy/README.md`](../deploy/README.md) ›
+Upgrade) backs up first, then starts the new image. The new app migrates the database
+itself before it serves requests (Alembic revisions, [`DEPLOYMENT.md`](DEPLOYMENT.md) ›
+Database migrations): nothing to run by hand.
+
+* **What to expect.** The log shows `Database schema upgraded: <old> -> <new>` once per
+  upgrade that changes the schema, and nothing on ordinary restarts. The first start of the
+  version that introduced migrations also logs `Adopted a database created before migrations
+  existed` (it adds what older installs lack and rebuilds `audit_events` on SQLite: seconds,
+  even for a large history).
+* **Which revision is the database at?**
+  `deploy/ctl.sh compose exec app python -m app.db current`; `... python -m app.db check`
+  exits 1 when it is behind the code.
+* **The new version doesn't become healthy and the log shows a migration error.** The
+  migration ran in one transaction and was rolled back, so the database is as before. Run
+  `deploy/ctl.sh rollback` (previous image) and report the error with the log lines. If the
+  log shows the migration completed but the new version still fails, the database is at the
+  new revision: roll back *and* restore the backup the upgrade took (`deploy/ctl.sh
+  backups`, then the restore steps in `deploy/README.md`), since the previous version may
+  not understand the new schema.
+* **Start-up waits on "database is locked" / takes long.** Another process holds the
+  migration lock (a second `app` container, or a `python -m app.db upgrade` someone
+  started). It waits up to 10 minutes; check `deploy/ctl.sh status` for duplicates.
+* **Restoring an older backup** into a newer version is fine: the database is migrated
+  forward at the next start.
