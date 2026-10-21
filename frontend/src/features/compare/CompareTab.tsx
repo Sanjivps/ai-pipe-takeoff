@@ -482,21 +482,23 @@ function ComparisonView({
 
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <SegmentedControl
-            value={status}
-            onValueChange={setStatus}
-            aria-label="Show rows"
-            options={STATUS_FILTERS.map((f) => ({
-              value: f.value,
-              label: (
-                <span className="num">
-                  {f.label}
-                  <span className="ml-1.5 text-ink-subtle">{statusCount(rows, f.value)}</span>
-                </span>
-              ),
-              ariaLabel: `${f.label} (${statusCount(rows, f.value)})`,
-            }))}
-          />
+          <div className="max-w-full overflow-x-auto">
+            <SegmentedControl
+              value={status}
+              onValueChange={setStatus}
+              aria-label="Show rows"
+              options={STATUS_FILTERS.map((f) => ({
+                value: f.value,
+                label: (
+                  <span className="num">
+                    {f.label}
+                    <span className="ml-1.5 text-ink-subtle">{statusCount(rows, f.value)}</span>
+                  </span>
+                ),
+                ariaLabel: `${f.label} (${statusCount(rows, f.value)})`,
+              }))}
+            />
+          </div>
           <Select<CategoryFilter>
             value={category}
             onValueChange={setCategory}
