@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas_audit import ApprovalInfo, ItemRef
 from app.schemas_exports import ExportTemplate
+from app.schemas_risers import CouplingRule, LevelOut, LevelSetting, RiserInfo
 from app.schemas_specs import SpecRuleEdit
 from app.schemas_views import ViewReference
 
@@ -57,6 +58,13 @@ class ProjectSettings(BaseModel):
     # Estimator edits of the material rules read from the specifications, by rule key
     # (managed by /projects/{pid}/material-rules; None on a PUT /settings keeps the stored edits).
     spec_rule_edits: Optional[dict[str, SpecRuleEdit]] = None
+    # Vertical pipe (app.schemas_risers): floor elevations entered by the estimator (they win over the
+    # elevations printed on the drawings) and a typical floor-to-floor height for levels neither gives.
+    levels: list[LevelSetting] = Field(default_factory=list, max_length=60)
+    typical_floor_height_ft: Optional[float] = Field(default=None, gt=0.0, le=100.0)
+    # Couplings per material rule (empty rules -> app.schemas_risers.default_coupling_rules()).
+    couplings: bool = True
+    coupling_rules: list[CouplingRule] = Field(default_factory=list, max_length=30)
 
 
 # ------------------------------------------------------------------ projects
@@ -186,6 +194,8 @@ class SheetOut(ORM):
     views: list[ViewOut] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     counts: SheetCounts = Field(default_factory=SheetCounts)
+    levels: list[LevelOut] = Field(default_factory=list)  # floor elevations printed on the sheet
+    riser_labels: dict[str, str] = Field(default_factory=dict)  # riser diagram: riser tag -> its pipe label
 
 
 class SheetUpdate(BaseModel):
@@ -270,6 +280,8 @@ class FittingOut(ORM):
     confidence: float = 1.0
     source: ItemSource = "auto"
     status: ItemStatus = "auto"
+    tag: Optional[str] = None  # in-line components: the plan tag ('BV-1'); risers: the riser tag ('WS-1')
+    riser: Optional[RiserInfo] = None  # type 'riser' only (app.schemas_risers)
 
 
 class FittingCreate(BaseModel):
@@ -280,6 +292,8 @@ class FittingCreate(BaseModel):
     size_in: Optional[float] = None
     size2_in: Optional[float] = None
     existing: Optional[bool] = None  # None = new
+    tag: Optional[str] = Field(default=None, max_length=50)
+    riser: Optional[RiserInfo] = None
 
 
 class FittingUpdate(BaseModel):
@@ -291,6 +305,8 @@ class FittingUpdate(BaseModel):
     size2_in: Optional[float] = None
     existing: Optional[bool] = None
     status: Optional[ItemStatus] = None
+    tag: Optional[str] = Field(default=None, max_length=50)
+    riser: Optional[RiserInfo] = None
 
 
 class FixtureOut(ORM):
@@ -399,6 +415,9 @@ class TakeoffLine(BaseModel):
     sheets: list[str] = Field(default_factory=list)  # sheet numbers contributing
     by_sheet: dict[str, float] = Field(default_factory=dict)  # sheet number -> quantity (LF / EA, before waste)
     item_refs: list[ItemRef] = Field(default_factory=list)  # the drawing items counted in this line
+    # How a derived quantity was worked out: couplings ("ceil(23.80 LF / 10 ft) = 3 sticks + 14 fitting
+    # ends"), vertical riser pipe ("WS-1: LEVEL 1 0'-0\" to LEVEL 2 14'-0\" = 14 LF").
+    basis: Optional[str] = None
 
 
 class TakeoffSummary(BaseModel):

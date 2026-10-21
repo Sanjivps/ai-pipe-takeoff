@@ -158,8 +158,8 @@ def fixture(
 
 
 def settings(**kw: Any) -> ProjectSettings:
-    """Project settings with waste/hangers off unless a test turns them on."""
-    base: dict[str, Any] = {"waste_factor_pct": 0.0, "hanger_spacing_ft": 0.0}
+    """Project settings with waste/hangers/couplings off unless a test turns them on."""
+    base: dict[str, Any] = {"waste_factor_pct": 0.0, "hanger_spacing_ft": 0.0, "couplings": False}
     base.update(kw)
     return ProjectSettings(**base)
 

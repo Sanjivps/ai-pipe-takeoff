@@ -23,6 +23,7 @@ from app.schemas import (
     StyleStatOut,
     ViewOut,
 )
+from app.services import risers as riser_store
 from app.services.scales import coerce_scale
 
 
@@ -116,6 +117,8 @@ def sheet_out(sheet: Sheet, counts: Optional[SheetCounts] = None) -> SheetOut:
         views=_views_out(sheet.views),
         warnings=[str(w) for w in (sheet.warnings or [])],
         counts=counts or SheetCounts(),
+        levels=riser_store.levels_out(sheet),  # floor elevations printed on the sheet
+        riser_labels=riser_store.riser_labels_out(sheet),
     )
 
 
@@ -173,6 +176,8 @@ def fitting_out(f: Fitting) -> FittingOut:
         confidence=f.confidence,
         source=f.source,  # type: ignore[arg-type]
         status=f.status,  # type: ignore[arg-type]
+        tag=riser_store.fitting_tag(f),  # in-line component / riser tag (app.services.risers)
+        riser=riser_store.fitting_riser(f),
     )
 
 

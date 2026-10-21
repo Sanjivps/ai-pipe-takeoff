@@ -214,6 +214,9 @@ def fitting_state(f: Fitting) -> dict[str, Any]:
         "status": f.status,
         "x": _round(f.x),
         "y": _round(f.y),
+        # component tag / riser facts (only when set, so older events compare cleanly)
+        **{k: v for k, v in (("tag", (getattr(f, "meta", None) or {}).get("tag")),
+                             ("riser", (getattr(f, "meta", None) or {}).get("riser"))) if v},
     }
 
 
@@ -419,6 +422,8 @@ def updated_summary(kind: str, b: Mapping[str, Any], a: Mapping[str, Any]) -> st
         return f"Cleared the material override of {subject}"
     if kind == "pipe" and keys == {"notes"}:
         return f"Edited the note on {subject}"
+    if kind == "fitting" and keys == {"riser"}:
+        return f"Edited the riser levels of {subject}"
     order = ["size_in", "size2_in", "system", "type", "tag", "existing", "material", "notes", "points", "bbox", "x", "y"]
     clauses = list(dict.fromkeys(c for k in order if k in keys and (c := _clause(kind, k, b, a))))
     return f"Edited {subject}: {', '.join(clauses)}" if clauses else f"Edited {subject}"

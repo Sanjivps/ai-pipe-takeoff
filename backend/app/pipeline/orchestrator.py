@@ -38,6 +38,7 @@ from app import db, storage
 from app.config import get_settings
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
 from app.pipeline import (
+    components,
     dxf_extract,
     fixtures,
     labels,
@@ -48,6 +49,7 @@ from app.pipeline import (
     pdf_extract,
     pipe_network,
     raster_extract,
+    risers,
     scale_views,
     schedule_check,
     sheet_meta,
@@ -66,6 +68,7 @@ from app.pipeline.types import (
     to_json,
 )
 from app.services import persistence, project_settings, spec_materials, validation
+from app.services import risers as riser_service
 
 log = logging.getLogger(__name__)
 
@@ -227,6 +230,17 @@ def analyze_page(
     if flag := schedule_check.warning_for(schedule_check.flag_pipes(detection.pipes or [], checks)):
         warnings.append(flag)
 
+    # valves / in-line components on the pipes (a valve fixture becomes one), riser marks, floor levels
+    report(0.92, f"{label}: finding valves and risers")
+    extra_fittings: list[Any] = []
+    found = _guard(warnings, "finding the valves on the pipes", lambda: components.detect_components(
+        page, detection.pipes or [], found_fixtures, views, legend, symbol_library), None)
+    if isinstance(found, components.ComponentResult):
+        found_fixtures, extra_fittings = list(found.fixtures), list(found.components)
+    extra_fittings += _guard(warnings, "reading the riser marks",
+                             lambda: risers.find_riser_marks(page, views, detection.pipes or [], meta), [])
+    levels = _guard(warnings, "reading the floor levels", lambda: risers.find_levels(page), [])
+
     if not scale.pts_per_ft and not scale.nts and not any(getattr(v.scale, "pts_per_ft", None) for v in views):
         warnings.append(NO_SCALE_WARNING)
     return SheetAnalysis(
@@ -234,10 +248,11 @@ def analyze_page(
         views=views,
         scale=scale,
         pipes=list(detection.pipes or []),
-        fittings=list(detection.fittings or []),
+        fittings=[*(detection.fittings or []), *extra_fittings],
         fixtures=found_fixtures,
         style_stats=list(detection.style_stats or []),
         warnings=[*warnings, *(str(w) for w in detection.warnings or [])],
+        levels=list(levels),
     )
 
 
@@ -576,11 +591,15 @@ def _analyze_pages(
         parts.append(part)
         vector_legend = _guard(legend_warnings, "merging the legends",
                                lambda: legend_parser.merge_legends(vector_legend, part), vector_legend)
+        # floor elevations (riser diagrams are often not analyzed: read them on every sheet)
+        levels = _guard(warnings, "reading the floor levels", lambda: risers.find_levels(page), [])
+        riser_labels = _guard(warnings, "reading the riser diagram", lambda: risers.find_diagram_labels(page, levels), {})
         del page
         with db.session_scope() as s:
             sheet = s.get(Sheet, sheet_id)
             if sheet is not None:
                 persistence.apply_meta(sheet, meta)
+                riser_service.store_levels(sheet, levels, riser_labels)
                 spec_materials.store_sheet_text(sheet, sheet_text)
                 sheet.warnings = persistence.dedupe([*(sheet.warnings or []), *warnings])
     for w in legend_warnings:

@@ -17,7 +17,7 @@ from app.schemas import (
     PipeCreate,
     PipeUpdate,
 )
-from app.services import audit, fitting_sync, validation
+from app.services import audit, fitting_sync, risers, validation
 from app.services.errors import InvalidInput
 from app.services.geometry import view_for_bbox, view_for_points
 from app.services.scales import ScaleResolver
@@ -130,7 +130,9 @@ def create_fitting(session: Session, sheet: Sheet, body: FittingCreate) -> Fitti
         confidence=1.0,
         source="manual",
         status=MANUAL_STATUS,
+        meta={},
     )
+    risers.apply_fitting_meta(fitting, body.model_dump(include={"tag", "riser"}, exclude_unset=True))
     session.add(fitting)
     _record_create(session, sheet, "fitting", fitting)
     return fitting
@@ -159,6 +161,8 @@ def update_fitting(session: Session, fitting: Fitting, body: FittingUpdate) -> F
         fitting.size2_in = validation.snap_size(data["size2_in"])
     if data.get("existing") is not None:
         fitting.existing = bool(data["existing"])
+    if "tag" in data or "riser" in data:  # component tag / riser facts (app.services.risers)
+        risers.apply_fitting_meta(fitting, {k: data[k] for k in ("tag", "riser") if k in data})
     fitting.status = data.get("status") or "edited"
     _record_update(session, fitting.sheet, "fitting", fitting, before)
     return fitting

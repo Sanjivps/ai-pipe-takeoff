@@ -33,6 +33,10 @@ from typing import Any, Optional
 
 from pipe_helpers import GENERATED, _in_view, _polylen, _PolyIndex, _sample, load_truth  # noqa: F401
 
+from app.systems import COMPONENT_TYPES, RISER_TYPE
+
+_NOT_FITTINGS = frozenset({*COMPONENT_TYPES, RISER_TYPE})
+
 VECTOR_VARIANTS = ("set_basic", "plan_rotated", "plan_layers", "plan_exploded", "plan_samestyle",
                    "plan_halfsize", "plan_shx", "plan_outlined")
 RASTER_VARIANTS = ("set_raster",)
@@ -217,10 +221,11 @@ def score_sheet(tp: dict, sheet: dict, detail: dict) -> dict[str, Any]:
 
     # ---- fittings (counted views, new + existing)
     m["truth_fittings"] = dict(Counter(f["type"] for f in tp["fittings"] if f.get("counted")))
-    m["det_fittings"] = dict(Counter(f["type"] for f in detail["fittings"] if _view_at(counted, (f["x"], f["y"]))))
+    # pipe fittings only: in-line components and riser marks are scored on their own (score_components)
+    fits = [f for f in detail["fittings"] if f["type"] not in _NOT_FITTINGS]
+    m["det_fittings"] = dict(Counter(f["type"] for f in fits if _view_at(counted, (f["x"], f["y"]))))
     m["truth_fittings_existing"] = sum(1 for f in tp["fittings"] if f.get("counted") and f.get("existing"))
-    m["det_fittings_existing"] = sum(1 for f in detail["fittings"]
-                                     if f.get("existing") and _view_at(counted, (f["x"], f["y"])))
+    m["det_fittings_existing"] = sum(1 for f in fits if f.get("existing") and _view_at(counted, (f["x"], f["y"])))
 
     # ---- fixtures (counted views)
     truth_fx = [f for f in tp["fixtures"] if f.get("counted")]
@@ -323,14 +328,23 @@ def score_takeoff(truth: dict, run: DocRun) -> dict[str, Any]:
         if line["category"] == "fixture":
             det_fixtures[line["item_type"]] += int(round(line["quantity"]))
     truth_total = sum(new_lf.values())
+    # plan pipe only (vertical riser lines are scored on their own) and pipe fittings only
+    vertical: Counter = Counter()
+    for line in t["lines"]:
+        if line["category"] == "pipe" and line.get("item_type") == RISER_TYPE and not line["existing"]:
+            vertical[line["system"]] += line["quantity"]
+    plan_total = round(t["summary"]["total_pipe_ft"] - sum(vertical.values()), 2)
+    components = sum(int(round(line["quantity"])) for line in t["lines"]
+                     if line["category"] == "fitting" and line.get("item_type") in COMPONENT_TYPES)
     return {
         "truth_new_lf": truth_total,
-        "takeoff_new_lf": t["summary"]["total_pipe_ft"],
-        "lf_err": (t["summary"]["total_pipe_ft"] - truth_total) / truth_total if truth_total else 0.0,
+        "takeoff_new_lf": plan_total,
+        "takeoff_vertical_lf": round(sum(vertical.values()), 2),
+        "lf_err": (plan_total - truth_total) / truth_total if truth_total else 0.0,
         "truth_by_system": {k: round(v, 2) for k, v in new_lf.items()},
-        "takeoff_by_system": t["summary"]["by_system_ft"],
+        "takeoff_by_system": {k: round(v - vertical.get(k, 0.0), 2) for k, v in t["summary"]["by_system_ft"].items()},
         "truth_fixtures": dict(fixtures), "takeoff_fixtures": dict(det_fixtures),
-        "truth_fittings_new": fittings_new, "takeoff_fittings": t["summary"]["fittings"],
+        "truth_fittings_new": fittings_new, "takeoff_fittings": t["summary"]["fittings"] - components,
         "warnings": t["warnings"],
     }
 

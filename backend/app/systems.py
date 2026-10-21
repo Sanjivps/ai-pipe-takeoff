@@ -105,7 +105,30 @@ FITTING_TYPES: dict[str, str] = {
     "coupling": "Coupling",
     "valve": "Valve",
     "transition": "Transition",
+    # In-line components: drawn ON a pipe, they take its system and size (app.pipeline.components).
+    "gate_valve": "Gate Valve",
+    "ball_valve": "Ball Valve",
+    "check_valve": "Check Valve",
+    "balancing_valve": "Balancing Valve",
+    "butterfly_valve": "Butterfly Valve",
+    "union": "Union",
+    "strainer": "Strainer",
+    "pt_port": "P/T Port",
+    # A pipe turning up / down at a floor (riser symbol + UP / DN note): vertical pipe is
+    # counted from these marks and the floor elevations (app.pipeline.risers), not as a fitting.
+    "riser": "Riser (vertical pipe)",
 }
+
+#: Fitting types that are in-line components (valves and specialties), not pipe fittings.
+COMPONENT_TYPES: tuple[str, ...] = (
+    "valve", "gate_valve", "ball_valve", "check_valve", "balancing_valve", "butterfly_valve", "union", "strainer",
+    "pt_port",
+)
+#: Component types an estimator lists as valves.
+VALVE_TYPES: frozenset[str] = frozenset(
+    {"valve", "gate_valve", "ball_valve", "check_valve", "balancing_valve", "butterfly_valve"})
+#: The riser mark "fitting" type (never a purchased fitting).
+RISER_TYPE = "riser"
 
 # Nominal pipe sizes in inches (US). Parsed sizes must snap to one of these.
 NOMINAL_SIZES: tuple[float, ...] = (

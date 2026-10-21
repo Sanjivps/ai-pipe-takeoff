@@ -85,7 +85,8 @@ from app.schemas import (
     TakeoffSummary,
 )
 from app.schemas_views import fixture_repeats, reference_view_ids
-from app.systems import FITTING_TYPES, FIXTURE_TYPES, SYSTEMS, size_label
+from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
+from app.takeoff import vertical
 from app.takeoff.catalog import (
     DEFAULT_STICK_LENGTH_FT,
     default_materials,
@@ -383,6 +384,7 @@ class _Context:
     include_existing: bool
     tallies: dict[str, _SheetTally]
     fixture_repeat_views: dict[str, dict[int, Optional[frozenset[str]]]] = field(default_factory=dict)
+    counted_fittings: list[FittingOut] = field(default_factory=list)  # set by _fitting_lines (couplings)
 
     def in_repeat_view(self, sheet_id: str, view_id: Optional[int], source: str, fixture: bool = False,
                        tag: Optional[str] = None) -> bool:
@@ -441,7 +443,21 @@ def build_takeoff(
     pipes = list(pipes)
     fitting_lines = _fitting_lines(ctx, fittings, pipes, settings, warnings)
     fixture_lines = _fixture_lines(ctx, fixtures, settings, warnings)
-    lines = sorted(pipe_lines + fitting_lines + fixture_lines + hanger_lines, key=_line_sort_key)
+    # vertical riser pipe and couplings (app.takeoff.vertical): derived lines with their basis
+    derived: list[TakeoffLine] = []
+    try:
+        resolve = lambda system, size, material: _resolve_material(ctx.rules, system, size, material)  # noqa: E731
+        derived, notes = vertical.riser_lines(ctx, sheets, fittings, pipes, settings, waste_pct, resolve)
+        couplings, more = vertical.coupling_lines(ctx, pipe_lines + derived, ctx.counted_fittings, pipes, settings,
+                                                  resolve)
+        derived += couplings
+        for note in notes + more:
+            warnings.add(note)
+    except Exception:  # a derived quantity must never sink the takeoff
+        log.exception("takeoff: vertical pipe / couplings failed")
+        warnings.add("Vertical riser pipe and couplings could not be worked out. Check the riser marks and the "
+                     "floor elevations.")
+    lines = sorted(pipe_lines + fitting_lines + fixture_lines + hanger_lines + derived, key=_line_sort_key)
 
     sheet_warnings = _Warnings()
     _sheet_warnings(ctx, sheets, sheet_warnings)
@@ -680,6 +696,8 @@ def _fitting_lines(
             ctx.tallies[fitting.sheet_id].items += 1
             if ctx.in_repeat_view(fitting.sheet_id, fitting.view_id, fitting.source):
                 continue
+            if (fitting.type or "") == RISER_TYPE:
+                continue  # a riser mark: its vertical pipe is counted by app.takeoff.vertical
             existing = bool(getattr(fitting, "existing", False))
             if existing and not ctx.include_existing:
                 existing_skipped += 1
@@ -691,6 +709,7 @@ def _fitting_lines(
             )
             groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id], ctx.ref("fitting", fitting))
             counted.append(fitting)
+            ctx.counted_fittings.append(fitting)
             if needs_review("fitting", fitting):
                 ctx.tallies[fitting.sheet_id].flagged += 1
         except Exception:
@@ -984,8 +1003,8 @@ def _summary(lines: Sequence[TakeoffLine]) -> TakeoffSummary:
     priced = [line.extended_cost for line in lines if line.extended_cost is not None]
     counts = Counter()
     for line in lines:
-        if line.category in ("fitting", "fixture"):
-            counts[line.category] += int(round(line.quantity))
+        if line.category in ("fitting", "fixture") and not (line.basis and line.item_type == vertical.COUPLING):
+            counts[line.category] += int(round(line.quantity))  # computed couplings: like hangers, not counted
     return TakeoffSummary(
         total_pipe_ft=round(sum(line.quantity for line in pipe), 2),
         total_pipe_ft_with_waste=round(sum(line.quantity_with_waste for line in pipe), 2),

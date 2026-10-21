@@ -122,6 +122,8 @@ class _Assigner:
         self.fitting_lines: dict[tuple, int] = {}
         self.fixture_lines: dict[tuple, int] = {}
         for i, line in enumerate(t.lines):
+            if _derived(line):
+                continue
             if line.category == "pipe":
                 self.pipe_lines[(line.system, line.size_in, line.material, line.existing)] = i
             elif line.category == "fitting":
@@ -171,6 +173,12 @@ class _Assigner:
         return self.fixture_lines.get((type_code, tag))
 
 
+def _derived(line: TakeoffLine) -> bool:
+    """Vertical riser pipe and computed couplings: worked out from riser marks / pipe length
+    (see ``TakeoffLine.basis``), like hangers they have no drawing item rows of their own."""
+    return bool(getattr(line, "basis", None)) and line.item_type in ("riser", "coupling")
+
+
 def _ref_key(ref: Any) -> Optional[tuple[str, str]]:
     """(kind, id) of an ``ItemRef`` (object or dict); None when unreadable."""
     kind = ref.get("kind") if isinstance(ref, dict) else getattr(ref, "kind", None)
@@ -206,7 +214,7 @@ def item_rows(
     assigner: Optional[_Assigner] = None
     derived: dict[int, list[tuple[str, Any]]] = {}
     for index, line in enumerate(t.lines):
-        if line.category == "hanger":
+        if line.category == "hanger" or _derived(line):
             continue
         refs = [k for k in (_ref_key(r) for r in (getattr(line, "item_refs", None) or [])) if k]
         found = [(kind, items[(kind, rid)]) for kind, rid in refs if (kind, rid) in items]

@@ -189,6 +189,9 @@ class Fitting(Base):
     source: Mapped[str] = mapped_column(String(10), default="auto")
     status: Mapped[str] = mapped_column(String(10), default="auto")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    #: In-line components and riser marks: {"tag": "BV-1", "riser": {...}, "detector": ...}
+    #: (``app.pipeline.components`` / ``app.pipeline.risers``). NULL on rows from older versions.
+    meta: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, default=dict, nullable=True)
 
     sheet: Mapped[Sheet] = relationship(back_populates="fittings")
 

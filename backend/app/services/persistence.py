@@ -36,7 +36,7 @@ from app.pipeline.types import (
     SheetAnalysis,
     SheetMeta,
 )
-from app.services import fitting_sync, validation
+from app.services import fitting_sync, risers, validation
 from app.services.geometry import all_finite, bbox_iou, normalize_bbox
 from app.services.scales import ScaleResolver, coerce_scale, recompute_sheet_lengths
 
@@ -243,7 +243,28 @@ def fitting_row(sheet_id: str, d: DetectedFitting) -> Optional[Fitting]:
         confidence=_clamp01(d.confidence),
         source="auto",
         status="auto",
+        meta=_json_meta(getattr(d, "meta", None)),  # component tag / riser facts (app.pipeline.components, risers)
     )
+
+
+def _json_meta(meta: Any) -> dict[str, Any]:
+    """A detector's ``meta`` dict as plain JSON values (numpy scalars and tuples converted)."""
+    if not isinstance(meta, dict):
+        return {}
+
+    def plain(v: Any) -> Any:
+        if isinstance(v, dict):
+            return {str(k): plain(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [plain(x) for x in v]
+        if isinstance(v, (np.floating, float)):
+            f = float(v)
+            return f if math.isfinite(f) else None
+        if isinstance(v, np.integer):
+            return int(v)
+        return v if v is None or isinstance(v, (str, int, bool)) else str(v)
+
+    return plain(meta)
 
 
 def fixture_row(sheet_id: str, d: DetectedFixture) -> Optional[Fixture]:
@@ -261,7 +282,8 @@ def fixture_row(sheet_id: str, d: DetectedFixture) -> Optional[Fixture]:
         source="auto",
         status="auto",
         # at_tag: the box is the tag, not the symbol (count-by-example must not count it twice)
-        meta={"detector": d.source, **({"at_tag": True} if getattr(d, "at_tag", False) else {})},
+        meta={**_json_meta(getattr(d, "meta", None)),  # e.g. an in-line cleanout's pipe size
+              "detector": d.source, **({"at_tag": True} if getattr(d, "at_tag", False) else {})},
     )
 
 
@@ -357,6 +379,7 @@ def apply_analysis(session: Session, sheet: Sheet, analysis: SheetAnalysis, *, k
     final scale, so one sheet never mixes two scales.
     """
     apply_meta(sheet, analysis.meta)
+    risers.store_levels(sheet, getattr(analysis, "levels", None))  # floor elevations printed on the sheet
     old_scale = coerce_scale(sheet.scale)
     old_views = [v for v in (sheet.views or []) if isinstance(v, dict)]
     scale = analysis.scale if analysis.scale is not None else ScaleInfo()

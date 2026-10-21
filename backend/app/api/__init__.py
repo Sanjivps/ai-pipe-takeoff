@@ -13,6 +13,7 @@ from app.api import (
     items,
     meta,
     projects,
+    risers,
     sheets,
     specs,
     takeoff,
@@ -21,7 +22,7 @@ from app.api import (
 
 api_router = APIRouter()
 for _module in (meta, auth, users, projects, documents, sheets, items, find_similar, takeoff, exports, history, benchmarks,
-                specs):
+                specs, risers):
     api_router.include_router(_module.router)
 
 __all__ = ["api_router"]

@@ -36,7 +36,7 @@ from app.schemas_benchmark import (
     ManualRef,
 )
 from app.benchmark.parse import REASONS
-from app.systems import FITTING_TYPES, FIXTURE_TYPES, SYSTEMS, size_label
+from app.systems import FITTING_TYPES, FIXTURE_TYPES, SYSTEMS, VALVE_TYPES, size_label
 
 CATEGORY_ORDER = ("pipe", "fitting", "valve", "fixture")
 CATEGORY_LABELS = {"pipe": "Pipe", "fitting": "Fittings", "valve": "Valves", "fixture": "Fixtures"}
@@ -202,7 +202,7 @@ def _our_key(line: TakeoffLine, gran: dict[str, str]) -> Optional[Key]:
     if line.category == "pipe":
         return ("pipe", line.system or "UNKNOWN", None, size, bool(line.existing))
     if line.category == "fitting":
-        cat = "valve" if line.item_type == "valve" else "fitting"
+        cat = "valve" if line.item_type in VALVE_TYPES else "fitting"  # ball / gate / check ... valves too
         system = (line.system or "UNKNOWN") if gran[cat] == "system" else None
         item = "valve" if cat == "valve" else (line.item_type or "other")
         return (cat, system, item, size, bool(line.existing))

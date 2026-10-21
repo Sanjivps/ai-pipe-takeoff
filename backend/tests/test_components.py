@@ -1,0 +1,95 @@
+"""In-line components on the traced pipes (app.pipeline.components).
+
+Scored against the extended synthetic set's truth (``extra.components``): every counted
+valve / union / strainer / P/T port found ON its pipe with the right type, system and size;
+nothing invented; in-line cleanouts stay fixtures and take the pipe's system and size; the
+valve fixtures the legend / tags produced are folded into the components (counted once).
+"""
+from __future__ import annotations
+
+from collections import Counter
+
+import pytest
+from extended_helpers import analyze_set
+
+from app.pipeline import components
+from app.systems import COMPONENT_TYPES, FITTING_TYPES, VALVE_TYPES
+
+
+
+def _run(name: str):
+    return analyze_set(name)
+
+
+def test_vocabulary():
+    assert set(COMPONENT_TYPES) <= set(FITTING_TYPES) and VALVE_TYPES <= set(COMPONENT_TYPES)
+    assert components.type_from_words("BALANCING VALVE (CIRCUIT SETTER)") == "balancing_valve"
+    assert components.type_from_words("CHECK VALVE (CV)") == "check_valve"
+    assert components.type_from_words("Y-STRAINER") == "strainer"
+    assert components.type_from_words("P/T PORT") == "pt_port"
+    assert components.type_from_words("SHUT-OFF VALVE") == "valve"
+    assert components.type_from_words("FLOOR DRAIN") is None
+
+
+def test_every_counted_component_is_found_on_its_pipe():
+    truth, out = _run("set_extended")
+    want: Counter = Counter()
+    got: Counter = Counter()
+    for tp in truth["pages"]:
+        analysis = out.get(tp["sheet_number"])
+        found = [f for f in (analysis.fittings if analysis else []) if f.type in COMPONENT_TYPES]
+        counted = {v["index"] for v in tp["views"] if v.get("counted")}
+        truth_comps = [c for c in tp["extra"].get("components", []) if not c["fixture"]]
+        for c in truth_comps:
+            if c["counted"]:
+                want[f"{c['type']}|{c['system']}|{c['size_in']:g}"] += 1
+            hit = [f for f in found if abs(f.x - c["x"]) < 3.0 and abs(f.y - c["y"]) < 3.0]
+            if c["counted"]:
+                assert len(hit) == 1, (tp["sheet_number"], c["type"], c["x"], c["y"])
+                f = hit[0]
+                assert (f.type, f.system, f.size_in) == (c["type"], c["system"], c["size_in"])
+                if c["tag"]:
+                    assert f.meta.get("tag") == c["tag"]
+                got[f"{f.type}|{f.system}|{f.size_in:g}"] += 1
+        for f in found:  # nothing invented
+            assert any(abs(f.x - c["x"]) < 3.0 and abs(f.y - c["y"]) < 3.0 for c in truth_comps), (
+                tp["sheet_number"], f.type, f.x, f.y)
+        assert counted or not found
+    truth_tss = {k: v for k, v in truth["extended"]["components_by_type_system_size"].items()
+                 if not k.startswith("cleanout|")}
+    assert dict(want) == truth_tss
+    assert dict(got) == truth_tss
+
+
+def test_inline_cleanouts_take_the_pipe_and_valve_fixtures_are_folded_in():
+    truth, out = _run("set_extended")
+    cleanouts: Counter = Counter()
+    for tp in truth["pages"]:
+        analysis = out.get(tp["sheet_number"])
+        if analysis is None:
+            continue
+        assert not [fx for fx in analysis.fixtures if fx.type == "valve"], tp["sheet_number"]
+        for fx in analysis.fixtures:
+            if fx.type == "cleanout" and fx.meta.get("on_pipe"):
+                cleanouts[f"cleanout|{fx.system}|{fx.meta['size_in']:g}"] += 1
+    assert dict(cleanouts) == {k: v for k, v in truth["extended"]["components_by_type_system_size"].items()
+                               if k.startswith("cleanout|")}
+
+
+@pytest.mark.parametrize("name", ["set_basic", "plan_rotated", "plan_halfsize", "plan_exploded", "plan_samestyle"])
+def test_no_components_on_sets_without_valves(name):
+    _, out = _run(name)
+    for sheet, analysis in out.items():
+        assert not [f for f in analysis.fittings if f.type in COMPONENT_TYPES], sheet
+
+
+def test_no_pipes_no_components():
+    res = components.detect_components(_empty_page(), [], [], [])
+    assert res.components == [] and res.fixtures == []
+
+
+def _empty_page():
+    from app.pipeline.types import PageData
+
+    return PageData(index=0, width=100, height=100, rotation=0, has_vector=False, is_raster=False, image="",
+                    image_dpi=150, thumb="")
