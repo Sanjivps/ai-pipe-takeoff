@@ -745,9 +745,26 @@ def _resolve_aliases(candidates: dict[str, list[tuple[str, int]]]) -> dict[str, 
             if w1 == w2:
                 continue
             code = c1
-        if default and default != code and default in PLUMBING_SYSTEMS and code in HYDRONIC_SYSTEMS:
-            continue
-        out[token] = code
+        if _alias_allowed(token, code):
+            out[token] = code
+    return out
+
+
+def _alias_allowed(token: str, code: str) -> bool:
+    """A known system code that does not turn a plumbing default token into a hydronic system."""
+    if code not in SYSTEMS or code == "UNKNOWN":
+        return False
+    default = ALIAS_TO_SYSTEM.get(token)
+    return not (default and default != code and default in PLUMBING_SYSTEMS and code in HYDRONIC_SYSTEMS)
+
+
+def _sanitize_aliases(aliases: dict[str, str]) -> dict[str, str]:
+    """Upper-case tokens, valid codes only, plumbing defaults protected (also for LLM-read legends)."""
+    out: dict[str, str] = {}
+    for token, code in (aliases or {}).items():
+        t = str(token).strip().upper()
+        if t and isinstance(code, str) and _alias_allowed(t, code):
+            out.setdefault(t, code)
     return out
 
 
@@ -1340,10 +1357,14 @@ def _legend_for_page(page: PageData, meta: Optional[SheetMeta]) -> Optional[Lege
 
 
 def merge_legends(a: Legend, b: Legend) -> Legend:
-    """Union of two legends; ``a`` wins conflicts, ``b`` only fills gaps. Inputs are not modified."""
+    """Union of two legends; ``a`` wins conflicts, ``b`` only fills gaps. Inputs are not modified.
+
+    System aliases from either side are sanitized (see :func:`_sanitize_aliases`), so a legend
+    read by the LLM obeys the same plumbing-token guard as a vector-parsed one.
+    """
     out = Legend(
         abbreviations=dict(a.abbreviations),
-        system_aliases=dict(a.system_aliases),
+        system_aliases=_sanitize_aliases(a.system_aliases),
         line_types=[replace(x) for x in a.line_types],
         symbols=[replace(x) for x in a.symbols],
         fixture_tags={k: replace(v, connections=dict(v.connections)) for k, v in a.fixture_tags.items()},
@@ -1351,7 +1372,7 @@ def merge_legends(a: Legend, b: Legend) -> Legend:
     )
     for k, v in b.abbreviations.items():
         out.abbreviations.setdefault(k, v)
-    for k, v in b.system_aliases.items():
+    for k, v in _sanitize_aliases(b.system_aliases).items():
         out.system_aliases.setdefault(k, v)
     seen_lt = {(x.system, x.style, x.label, x.abbreviation) for x in out.line_types}
     for x in b.line_types:

@@ -632,3 +632,11 @@ def test_synthetic_set_legend_and_schedule(tmp_path):
     if scheduled:
         found = scheduled & set(legend.fixture_tags)
         assert len(found) >= 0.8 * len(scheduled), (sorted(scheduled - found))
+
+
+def test_merge_sanitizes_aliases_from_any_source():
+    llm_read = Legend(system_aliases={"hwr": "HHW", "RD": "RL", "CWS": "CHW", "SCW": "CW", "X": "NOT_A_SYSTEM",
+                                      "V": "UNKNOWN"})
+    merged = merge_legends(Legend(), llm_read)
+    assert merged.system_aliases == {"CWS": "CHW", "SCW": "CW"}
+    assert merge_legends(llm_read, Legend()).system_aliases == {"CWS": "CHW", "SCW": "CW"}
