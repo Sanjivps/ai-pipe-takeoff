@@ -1,0 +1,1187 @@
+"""Takeoff exports: CSV, a formatted Excel workbook and a marked-up drawing PDF.
+
+All three are pure functions returning ``bytes``; the API layer only sets the
+download headers.
+
+* :func:`to_csv` — one row per :class:`~app.schemas.TakeoffLine`, UTF-8 with a
+  BOM so Excel opens it with the right encoding.
+* :func:`to_xlsx` — an estimator-ready workbook: ``Summary`` (totals, LF by
+  system, review notes), ``Pipe``, ``Fittings``, ``Fixtures``, ``Hangers`` and a
+  ``By Sheet`` index. Header styling, frozen headers, autofilters, number formats
+  and live ``SUM`` totals.
+* :func:`to_marked_pdf` — summary page(s) followed by every requested drawing
+  page copied from its source PDF with the takeoff drawn on top: pipe colored by
+  system and weighted by size (existing dashed, unmeasured faded), fitting
+  markers, highlighted fixtures with their tags, a legend in the emptiest corner
+  and a stats footer.
+
+Text that originates from drawings (sheet numbers, tags, titles) is untrusted:
+cells that would be interpreted as spreadsheet formulas are neutralized.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import math
+import os
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+import numpy as np
+import pymupdf
+from openpyxl import Workbook
+from openpyxl.cell import Cell
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
+
+from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
+from app.systems import SYSTEMS
+from app.takeoff.compute import fitting_name, natural_sort_key, sheet_label, system_name
+
+__all__ = ["CSV_COLUMNS", "MarkedPage", "to_csv", "to_marked_pdf", "to_xlsx"]
+
+log = logging.getLogger(__name__)
+
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_FALLBACK_COLOR = "#6B7280"
+
+
+def _hex_to_rgb(color: str | None) -> tuple[float, float, float]:
+    """'#RRGGBB' -> (r, g, b) in 0..1; grey for anything unparsable."""
+    value = (color or _FALLBACK_COLOR).lstrip("#")
+    try:
+        return tuple(int(value[i : i + 2], 16) / 255.0 for i in (0, 2, 4))  # type: ignore[return-value]
+    except (ValueError, IndexError):
+        return _hex_to_rgb(_FALLBACK_COLOR)
+
+
+def _system_color(code: str | None) -> str:
+    system = SYSTEMS.get(code or "")
+    return system.color if system else _FALLBACK_COLOR
+
+
+def _tint(color: str, amount: float = 0.82) -> str:
+    """Mix a hex color with white (for spreadsheet cell fills); returns 'RRGGBB'."""
+    r, g, b = _hex_to_rgb(color)
+    mix = [round(255 * (c + (1.0 - c) * amount)) for c in (r, g, b)]
+    return "".join(f"{v:02X}" for v in mix)
+
+
+def _date_text(dt: datetime) -> str:
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+        return dt.strftime("%Y-%m-%d %H:%M UTC")
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+# =============================================================================== CSV
+
+#: CSV header, in column order.
+CSV_COLUMNS: tuple[str, ...] = (
+    "Category",
+    "System",
+    "System Name",
+    "Description",
+    "Item Type",
+    "Size",
+    "Size 2",
+    "Material",
+    "Quantity",
+    "Unit",
+    "Waste %",
+    "Quantity w/ Waste",
+    "Sticks",
+    "Unit Cost",
+    "Extended Cost",
+    "Existing",
+    "Sheets",
+)
+
+
+def _csv_text(value: str | None) -> str:
+    """Neutralize spreadsheet formula injection in free text (OWASP CSV guidance)."""
+    text = value or ""
+    return "'" + text if text.startswith(_FORMULA_PREFIXES) else text
+
+
+def _qty_text(value: float, unit: str) -> str:
+    return f"{value:.2f}" if unit == "LF" else f"{int(round(value))}"
+
+
+def _money_text(value: float | None) -> str:
+    return "" if value is None else f"{value:.2f}"
+
+
+def to_csv(t: Takeoff) -> bytes:
+    """Takeoff lines as CSV (header + one row per line), UTF-8 with BOM, CRLF line ends."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\r\n")
+    writer.writerow(CSV_COLUMNS)
+    for line in t.lines:
+        writer.writerow(
+            [
+                line.category,
+                _csv_text(line.system),
+                _csv_text(line.system_name),
+                _csv_text(line.description),
+                _csv_text(line.item_type),
+                _csv_text(line.size_label),
+                _csv_text(line.size2_label),
+                _csv_text(line.material),
+                _qty_text(line.quantity, line.unit),
+                line.unit,
+                f"{line.waste_pct:g}",
+                _qty_text(line.quantity_with_waste, line.unit),
+                "" if line.sticks is None else str(line.sticks),
+                _money_text(line.unit_cost),
+                _money_text(line.extended_cost),
+                "Yes" if line.existing else "No",
+                _csv_text(", ".join(line.sheets)),
+            ]
+        )
+    return buf.getvalue().encode("utf-8-sig")
+
+
+# ============================================================================== XLSX
+
+_FMT_FT = "#,##0.0"
+_FMT_EA = "#,##0"
+_FMT_MONEY = '"$"#,##0.00'
+_FMT_PCT = "0%"
+
+_HEADER_FONT = Font(bold=True, color="FFFFFF")
+_HEADER_FILL = PatternFill("solid", fgColor="1F2937")
+_TOTAL_FONT = Font(bold=True)
+_TOTAL_FILL = PatternFill("solid", fgColor="F3F4F6")
+_THIN = Side(style="thin", color="D1D5DB")
+_CELL_BORDER = Border(bottom=_THIN)
+_TOTAL_BORDER = Border(top=Side(style="medium", color="1F2937"))
+_TITLE_FONT = Font(bold=True, size=16, color="111827")
+_SUBTITLE_FONT = Font(bold=True, size=12, color="374151")
+_LABEL_FONT = Font(color="6B7280")
+_SECTION_FONT = Font(bold=True, size=11, color="111827")
+
+
+@dataclass(frozen=True)
+class _Col:
+    header: str
+    get: Callable[[TakeoffLine], Any]
+    fmt: Optional[str] = None
+    width: Optional[float] = None  # None = fit to content
+    total: bool = False  # SUM in the totals row
+    system_fill: bool = False  # tint with the line's system color
+
+
+def _set(cell: Cell, value: Any, fmt: Optional[str] = None) -> Cell:
+    """Write a value; strings are always stored as text (never as formulas)."""
+    cell.value = value
+    if isinstance(value, str) and value.startswith("="):
+        cell.data_type = "s"
+    if fmt:
+        cell.number_format = fmt
+    return cell
+
+
+def _sheets_text(line: TakeoffLine) -> str:
+    return ", ".join(line.sheets)
+
+
+def _write_table(
+    ws: Worksheet,
+    cols: Sequence[_Col],
+    lines: Sequence[TakeoffLine],
+    *,
+    top: int = 1,
+    totals_label: str = "Total",
+) -> int:
+    """Write header + rows (+ totals row when any column sums). Returns the last row used."""
+    for c, col in enumerate(cols, start=1):
+        cell = _set(ws.cell(row=top, column=c), col.header)
+        cell.font = _HEADER_FONT
+        cell.fill = _HEADER_FILL
+        cell.alignment = Alignment(vertical="center", horizontal="center" if col.fmt else "left", wrap_text=True)
+    ws.row_dimensions[top].height = 30
+
+    widths = [max(10.0, len(col.header) * 1.1 + 2) for col in cols]
+    row = top
+    for line in lines:
+        row += 1
+        fill = PatternFill("solid", fgColor=_tint(_system_color(line.system))) if line.system else None
+        for c, col in enumerate(cols, start=1):
+            value = col.get(line)
+            cell = _set(ws.cell(row=row, column=c), value, col.fmt)
+            cell.border = _CELL_BORDER
+            if col.system_fill and fill is not None:
+                cell.fill = fill
+            if value is not None and col.width is None:
+                shown = f"{value:,.1f}" if isinstance(value, float) else str(value)
+                widths[c - 1] = max(widths[c - 1], min(len(shown) * 1.1 + 2, 60))
+
+    last_data = row
+    ws.freeze_panes = ws.cell(row=top + 1, column=1)
+    ws.auto_filter.ref = f"A{top}:{get_column_letter(len(cols))}{max(last_data, top + 1)}"
+    if not lines:
+        row += 1
+        cell = _set(ws.cell(row=row, column=1), "No items")
+        cell.font = _LABEL_FONT
+        last_data = row
+
+    if any(col.total for col in cols) and lines:
+        row += 1
+        for c, col in enumerate(cols, start=1):
+            cell = ws.cell(row=row, column=c)
+            cell.font = _TOTAL_FONT
+            cell.fill = _TOTAL_FILL
+            cell.border = _TOTAL_BORDER
+            if c == 1:
+                _set(cell, totals_label)
+            elif col.total:
+                letter = get_column_letter(c)
+                _set(cell, f"=SUM({letter}{top + 1}:{letter}{last_data})", col.fmt)
+
+    for c, col in enumerate(cols, start=1):
+        ws.column_dimensions[get_column_letter(c)].width = col.width or widths[c - 1]
+    _page_setup(ws, top)
+    return row
+
+
+def _page_setup(ws: Worksheet, header_row: int) -> None:
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_title_rows = f"{header_row}:{header_row}"
+    ws.print_options.gridLines = False
+
+
+def _yes(flag: bool) -> str:
+    return "Yes" if flag else ""
+
+
+_PIPE_COLS: tuple[_Col, ...] = (
+    _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
+    _Col("Size", lambda ln: ln.size_label, width=9),
+    _Col("Material", lambda ln: ln.material),
+    _Col("Description", lambda ln: ln.description),
+    _Col("Existing", lambda ln: _yes(ln.existing), width=10),
+    _Col("LF", lambda ln: ln.quantity, _FMT_FT, width=11, total=True),
+    _Col("Waste", lambda ln: ln.waste_pct / 100.0, _FMT_PCT, width=9),
+    _Col("LF w/ Waste", lambda ln: ln.quantity_with_waste, _FMT_FT, width=13, total=True),
+    _Col("Sticks", lambda ln: ln.sticks, _FMT_EA, width=9),
+    _Col("Unit Cost ($/LF)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
+    _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
+    _Col("Sheets", _sheets_text),
+)
+
+_FITTING_COLS: tuple[_Col, ...] = (
+    _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
+    _Col("Fitting", lambda ln: _fitting_type_name(ln)),
+    _Col("Size", lambda ln: ln.size_label, width=9),
+    _Col("Branch / Reduced", lambda ln: ln.size2_label, width=12),
+    _Col("Description", lambda ln: ln.description),
+    _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
+    _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
+    _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
+    _Col("Sheets", _sheets_text),
+)
+
+_FIXTURE_COLS: tuple[_Col, ...] = (
+    _Col("Fixture", lambda ln: ln.description),
+    _Col("Type Code", lambda ln: ln.item_type),
+    _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
+    _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
+    _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
+    _Col("Sheets", _sheets_text),
+)
+
+_HANGER_COLS: tuple[_Col, ...] = (
+    _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
+    _Col("Size", lambda ln: ln.size_label, width=9),
+    _Col("Description", lambda ln: ln.description),
+    _Col("Existing", lambda ln: _yes(ln.existing), width=10),
+    _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
+    _Col("Sheets", _sheets_text),
+)
+
+
+def _fitting_type_name(line: TakeoffLine) -> str:
+    return fitting_name(line.item_type or "")
+
+
+def to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes:
+    """Formatted Excel workbook of the takeoff (see module docstring for the tabs)."""
+    wb = Workbook()
+    summary = wb.active
+    summary.title = "Summary"
+    by_category: dict[str, list[TakeoffLine]] = defaultdict(list)
+    for line in t.lines:
+        by_category[line.category].append(line)
+
+    _write_summary(summary, t, project_name, by_category)
+    _write_table(wb.create_sheet("Pipe"), _PIPE_COLS, by_category["pipe"])
+    _write_table(wb.create_sheet("Fittings"), _FITTING_COLS, by_category["fitting"])
+    _write_table(wb.create_sheet("Fixtures"), _FIXTURE_COLS, by_category["fixture"])
+    _write_table(wb.create_sheet("Hangers"), _HANGER_COLS, by_category["hanger"])
+    _write_by_sheet(wb.create_sheet("By Sheet"), t, sheets)
+
+    wb.properties.title = f"{project_name} — Piping takeoff"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _write_summary(
+    ws: Worksheet, t: Takeoff, project_name: str, by_category: dict[str, list[TakeoffLine]]
+) -> None:
+    ws.sheet_view.showGridLines = False
+    ws.column_dimensions["A"].width = 30
+    ws.column_dimensions["B"].width = 16
+    ws.column_dimensions["C"].width = 16
+    ws.column_dimensions["D"].width = 16
+    ws.column_dimensions["E"].width = 12
+
+    _set(ws["A1"], "Piping Quantity Takeoff").font = _TITLE_FONT
+    _set(ws["A2"], project_name).font = _SUBTITLE_FONT
+    ws.row_dimensions[1].height = 24
+
+    pipe_lines = by_category.get("pipe", [])
+    waste = pipe_lines[0].waste_pct if pipe_lines else None
+    hangers = int(round(sum(line.quantity for line in by_category.get("hanger", []))))
+    existing_ft = sum(line.quantity for line in pipe_lines if line.existing)
+
+    info: list[tuple[str, Any, Optional[str]]] = [
+        ("Project", project_name, None),
+        ("Generated", _date_text(t.generated_at), None),
+        ("Sheets included", f"{len(t.sheets_included)}: {', '.join(t.sheets_included)}" if t.sheets_included else "0", None),
+    ]
+    if waste is not None:
+        info.append(("Waste factor", waste / 100.0, _FMT_PCT))
+    info += [
+        ("Total pipe (LF)", t.summary.total_pipe_ft, _FMT_FT),
+        ("Total pipe incl. waste (LF)", t.summary.total_pipe_ft_with_waste, _FMT_FT),
+    ]
+    if existing_ft > 0:
+        info.append(("  of which existing (E) (LF)", existing_ft, _FMT_FT))
+    info += [
+        ("Fittings (EA)", t.summary.fittings, _FMT_EA),
+        ("Fixtures (EA)", t.summary.fixtures, _FMT_EA),
+        ("Hangers / supports (EA)", hangers, _FMT_EA),
+    ]
+    if t.summary.total_cost is not None:
+        info.append(("Total priced cost", t.summary.total_cost, _FMT_MONEY))
+
+    row = 4
+    for label, value, fmt in info:
+        _set(ws.cell(row=row, column=1), label).font = _LABEL_FONT
+        cell = _set(ws.cell(row=row, column=2), value, fmt)
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="left")
+        row += 1
+
+    # ---- LF by system
+    row += 1
+    _set(ws.cell(row=row, column=1), "Pipe by system").font = _SECTION_FONT
+    row += 1
+    header = ("System", "Code", "LF", "LF w/ Waste", "Share")
+    for c, text in enumerate(header, start=1):
+        cell = _set(ws.cell(row=row, column=c), text)
+        cell.font = _HEADER_FONT
+        cell.fill = _HEADER_FILL
+        cell.alignment = Alignment(horizontal="left" if c <= 2 else "center")
+    first = row + 1
+    with_waste: dict[str, float] = defaultdict(float)
+    for line in pipe_lines:
+        with_waste[line.system or "UNKNOWN"] += line.quantity_with_waste
+    total_ft = t.summary.total_pipe_ft
+    for code, lf in t.summary.by_system_ft.items():
+        row += 1
+        fill = PatternFill("solid", fgColor=_tint(_system_color(code)))
+        values = (system_name(code), code, lf, round(with_waste.get(code, 0.0), 2), lf / total_ft if total_ft else 0.0)
+        fmts = (None, None, _FMT_FT, _FMT_FT, _FMT_PCT)
+        for c, (value, fmt) in enumerate(zip(values, fmts), start=1):
+            cell = _set(ws.cell(row=row, column=c), value, fmt)
+            cell.border = _CELL_BORDER
+            if c == 1:
+                cell.fill = fill
+    if t.summary.by_system_ft:
+        row += 1
+        for c in range(1, 6):
+            cell = ws.cell(row=row, column=c)
+            cell.font = _TOTAL_FONT
+            cell.fill = _TOTAL_FILL
+            cell.border = _TOTAL_BORDER
+        _set(ws.cell(row=row, column=1), "Total")
+        for c in (3, 4):
+            letter = get_column_letter(c)
+            _set(ws.cell(row=row, column=c), f"=SUM({letter}{first}:{letter}{row - 1})", _FMT_FT)
+    else:
+        row += 1
+        _set(ws.cell(row=row, column=1), "No measured pipe").font = _LABEL_FONT
+
+    # ---- review notes
+    if t.warnings:
+        row += 2
+        _set(ws.cell(row=row, column=1), "Review notes").font = _SECTION_FONT
+        for warning in t.warnings:
+            row += 1
+            cell = _set(ws.cell(row=row, column=1), f"•  {warning}")
+            cell.alignment = Alignment(wrap_text=False)
+    _page_setup(ws, 1)
+    ws.print_title_rows = None
+
+
+def _write_by_sheet(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut]) -> None:
+    """Sheet index with per-sheet counts (from ``sheets``) and takeoff line references."""
+    lines_per_sheet: dict[str, int] = defaultdict(int)
+    for line in t.lines:
+        for label in line.sheets:
+            lines_per_sheet[label] += 1
+
+    header = (
+        "Sheet", "Title", "Type", "Included", "Reviewed", "Scale",
+        "Pipe Runs", "Pipe LF", "Fittings", "Fixtures", "Takeoff Lines", "Notes",
+    )
+    fmts = (None, None, None, None, None, None, _FMT_EA, _FMT_FT, _FMT_EA, _FMT_EA, _FMT_EA, None)
+    rows: list[tuple[Any, ...]] = []
+    if sheets:
+        for s in sheets:
+            label = sheet_label(s)
+            scale = s.scale.text or ("NTS" if s.scale.nts else ("Calibrated" if s.scale.source == "calibrated" else ""))
+            notes = "; ".join(s.warnings[:3])
+            if s.is_raster:
+                notes = "Scanned (raster) sheet" + (f"; {notes}" if notes else "")
+            rows.append(
+                (
+                    label, s.title, s.sheet_type.replace("_", " "), _yes(s.included) or "No", _yes(s.reviewed),
+                    scale, s.counts.pipes, s.counts.pipe_ft, s.counts.fittings, s.counts.fixtures,
+                    lines_per_sheet.get(label, 0), notes,
+                )
+            )
+    else:  # fall back to what the takeoff lines themselves reference
+        for label in sorted(lines_per_sheet, key=natural_sort_key):
+            rows.append((label, None, None, "Yes", None, None, None, None, None, None, lines_per_sheet[label], None))
+
+    for c, text in enumerate(header, start=1):
+        cell = _set(ws.cell(row=1, column=c), text)
+        cell.font = _HEADER_FONT
+        cell.fill = _HEADER_FILL
+        cell.alignment = Alignment(vertical="center", horizontal="left" if fmts[c - 1] is None else "center")
+    widths = [len(h) + 4 for h in header]
+    for r, values in enumerate(rows, start=2):
+        for c, (value, fmt) in enumerate(zip(values, fmts), start=1):
+            cell = _set(ws.cell(row=r, column=c), value, fmt)
+            cell.border = _CELL_BORDER
+            if value is not None:
+                widths[c - 1] = max(widths[c - 1], min(len(str(value)) + 2, 60))
+    for c, width in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(c)].width = width
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(header))}{max(len(rows) + 1, 2)}"
+    _page_setup(ws, 1)
+
+
+# ======================================================================== marked PDF
+
+@dataclass
+class MarkedPage:
+    """One drawing page to mark up: its source PDF page plus the items on that sheet."""
+
+    pdf_path: str
+    page_index: int
+    sheet: SheetOut
+    pipes: list[PipeOut] = field(default_factory=list)
+    fittings: list[FittingOut] = field(default_factory=list)
+    fixtures: list[FixtureOut] = field(default_factory=list)
+
+
+_FONT_REGULAR = "TkoRg"  # resource names on the output pages
+_FONT_BOLD = "TkoBd"
+_INK = (0.07, 0.09, 0.15)
+_MUTED = (0.42, 0.45, 0.50)
+_RULE = (0.82, 0.84, 0.87)
+_BAND = (0.95, 0.96, 0.97)
+_WHITE = (1.0, 1.0, 1.0)
+_FIXTURE_STROKE = (0.07, 0.09, 0.15)
+_FIXTURE_FILL = (0.98, 0.80, 0.08)
+_EXISTING_DASHES = "[6 4] 0"
+_REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
+
+
+class _Fonts:
+    """Embedded Helvetica (regular + bold) with full Unicode coverage (—, °, ½ …)."""
+
+    def __init__(self) -> None:
+        self.regular = pymupdf.Font("helv")
+        self.bold = pymupdf.Font("hebo")
+
+    def install(self, page: pymupdf.Page) -> None:
+        page.insert_font(fontname=_FONT_REGULAR, fontbuffer=self.regular.buffer)
+        page.insert_font(fontname=_FONT_BOLD, fontbuffer=self.bold.buffer)
+
+    def width(self, text: str, size: float, bold: bool = False) -> float:
+        return (self.bold if bold else self.regular).text_length(text, fontsize=size)
+
+    def fit(self, text: str, size: float, max_width: float, bold: bool = False) -> str:
+        """Truncate ``text`` with an ellipsis so it fits ``max_width``."""
+        if max_width <= 0:
+            return ""
+        if self.width(text, size, bold) <= max_width:
+            return text
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if self.width(text[:mid] + "…", size, bold) <= max_width:
+                lo = mid
+            else:
+                hi = mid - 1
+        return text[:lo].rstrip() + "…" if lo else ""
+
+    def wrap(self, text: str, size: float, max_width: float, bold: bool = False) -> list[str]:
+        words, lines, current = text.split(), [], ""
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            if not current or self.width(candidate, size, bold) <= max_width:
+                current = candidate
+            else:
+                lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        return [self.fit(line, size, max_width, bold) for line in lines] or [""]
+
+
+class _SourceCache:
+    """Open source PDFs once; ``insert_pdf`` then reuses its graft map per document."""
+
+    def __init__(self) -> None:
+        self._docs: dict[str, pymupdf.Document] = {}
+        self._errors: dict[str, str] = {}
+
+    def get(self, path: str) -> pymupdf.Document:
+        if path in self._errors:
+            raise RuntimeError(self._errors[path])
+        doc = self._docs.get(path)
+        if doc is None:
+            # Messages end up in the PDF: describe the problem, never the server path.
+            if not os.path.isfile(path):
+                self._errors[path] = "source PDF is missing"
+                raise RuntimeError(self._errors[path])
+            try:
+                doc = pymupdf.open(path)
+            except Exception as exc:  # corrupt / unsupported
+                self._errors[path] = "source PDF could not be opened"
+                raise RuntimeError(self._errors[path]) from exc
+            if not doc.is_pdf or (doc.needs_pass and not doc.authenticate("")):
+                doc.close()
+                self._errors[path] = "source PDF is encrypted or not a PDF"
+                raise RuntimeError(self._errors[path])
+            self._docs[path] = doc
+        return doc
+
+    def close(self) -> None:
+        for doc in self._docs.values():
+            try:
+                doc.close()
+            except Exception:  # pragma: no cover - best effort
+                pass
+        self._docs.clear()
+
+
+def to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes:
+    """Summary page(s) + marked-up drawing pages as one PDF (see module docstring).
+
+    Pages whose source cannot be read are listed on the summary instead of
+    aborting the export.
+    """
+    fonts = _Fonts()
+    out = pymupdf.open()
+    sources = _SourceCache()
+    problems: list[str] = []
+    bookmarks: list[tuple[str, int]] = []  # (title, 0-based page in `out`)
+    include_existing = any(line.existing for line in takeoff.lines)
+    try:
+        for mp in pages:
+            label = sheet_label(mp.sheet)
+            try:
+                src = sources.get(mp.pdf_path)
+                if not 0 <= mp.page_index < src.page_count:
+                    raise RuntimeError(f"page {mp.page_index + 1} not in source PDF")
+                # final=False keeps the graft map, so fonts/images shared by pages of one source are copied once.
+                out.insert_pdf(src, from_page=mp.page_index, to_page=mp.page_index, links=False, widgets=False,
+                               final=False)
+            except Exception as exc:
+                log.warning("marked pdf: skipping %s: %s", label, exc)
+                problems.append(f"{label}: not included in this PDF — {exc}")
+                continue
+            page = out[out.page_count - 1]
+            try:
+                _PageMarker(page, mp, fonts, project_name, takeoff, include_existing).draw()
+            except Exception as exc:  # keep the clean page rather than failing the export
+                log.exception("marked pdf: overlay failed on %s", label)
+                problems.append(f"{label}: markup could not be drawn ({exc})")
+            title = f"{label} — {mp.sheet.title}" if mp.sheet.title else label
+            bookmarks.append((title, out.page_count - 1))
+
+        # Written into `out` itself (in front of the drawings) so the embedded fonts are shared.
+        n_summary = _SummaryWriter(out, fonts, takeoff, project_name, problems).build()
+
+        toc: list[list[Any]] = [[1, "Takeoff summary", 1]]
+        toc += [[1, title, index + n_summary + 1] for title, index in bookmarks]
+        out.set_toc(toc)
+        out.set_metadata(
+            {
+                "title": f"{project_name} — Piping takeoff markup",
+                "subject": "Quantity takeoff with marked-up drawings",
+                "creationDate": pymupdf.get_pdf_now(),
+                "modDate": pymupdf.get_pdf_now(),
+            }
+        )
+        return out.tobytes(garbage=1, deflate=True)
+    finally:
+        sources.close()
+        out.close()
+
+
+# --------------------------------------------------------------- summary pages
+
+class _SummaryWriter:
+    """Lays out the takeoff summary on US-Letter landscape pages."""
+
+    W, H, M = 792.0, 612.0, 36.0
+    ROW_H = 13.0
+    FS = 7.6
+
+    def __init__(self, doc: pymupdf.Document, fonts: _Fonts, takeoff: Takeoff, project_name: str,
+                 problems: Sequence[str]) -> None:
+        self.doc = doc
+        self.f = fonts
+        self.t = takeoff
+        self.project = project_name
+        self.problems = list(problems)
+        self.count = 0  # summary pages written so far; they occupy doc pages 0..count-1
+        self.page: Optional[pymupdf.Page] = None
+        self.y = 0.0
+        self.priced = any(line.extended_cost is not None for line in takeoff.lines)
+        self.columns = self._columns()
+
+    # -- primitives
+    def _new_page(self) -> None:
+        self.page = self.doc.new_page(pno=self.count, width=self.W, height=self.H)
+        self.count += 1
+        self.f.install(self.page)
+        self.y = self.M
+
+    def _text(self, x: float, y: float, text: str, size: float, *, bold: bool = False,
+              color: tuple[float, float, float] = _INK, right: bool = False) -> None:
+        assert self.page is not None
+        if right:
+            x -= self.f.width(text, size, bold)
+        self.page.insert_text((x, y), text, fontsize=size, fontname=_FONT_BOLD if bold else _FONT_REGULAR, color=color)
+
+    def _ensure(self, height: float, *, table_header: bool = False) -> None:
+        if self.page is None or self.y + height > self.H - self.M - 10:
+            self._new_page()
+            if table_header:
+                self._table_header()
+
+    # -- layout
+    def _columns(self) -> list[tuple[str, float, bool]]:
+        """(header, width, right-aligned); Description takes the remaining width."""
+        cols = [("", 10.0, False), ("Description", 0.0, False), ("Qty", 58.0, True), ("Unit", 30.0, False),
+                ("w/ Waste", 58.0, True), ("Sticks", 40.0, True)]
+        if self.priced:
+            cols += [("Unit $", 52.0, True), ("Extended $", 66.0, True)]
+        cols.append(("Sheets", 120.0, False))
+        fixed = sum(width for _, width, _ in cols) + 8.0 * (len(cols) - 1)
+        cols[1] = ("Description", self.W - 2 * self.M - fixed, False)
+        return cols
+
+    def build(self) -> int:
+        """Write the summary at the front of the document; returns the number of pages added."""
+        self._new_page()
+        self._header()
+        self._kpis()
+        self._systems()
+        self._table()
+        self._notes()
+        self._footers()
+        return self.count
+
+    def _header(self) -> None:
+        self._text(self.M, self.y + 16, "Piping Quantity Takeoff", 18, bold=True)
+        self._text(self.M, self.y + 34, self.f.fit(self.project, 12, self.W - 2 * self.M, True), 12, bold=True,
+                   color=_MUTED)
+        sheets = ", ".join(self.t.sheets_included) if self.t.sheets_included else "none"
+        meta = f"Generated {_date_text(self.t.generated_at)}   ·   {len(self.t.sheets_included)} sheets included: {sheets}"
+        self._text(self.M, self.y + 49, self.f.fit(meta, 8, self.W - 2 * self.M), 8, color=_MUTED)
+        self.y += 62
+
+    def _kpis(self) -> None:
+        assert self.page is not None
+        s = self.t.summary
+        hangers = int(round(sum(line.quantity for line in self.t.lines if line.category == "hanger")))
+        kpis = [
+            ("PIPE (LF)", f"{s.total_pipe_ft:,.1f}"),
+            ("PIPE INCL. WASTE (LF)", f"{s.total_pipe_ft_with_waste:,.1f}"),
+            ("FITTINGS (EA)", f"{s.fittings:,}"),
+            ("FIXTURES (EA)", f"{s.fixtures:,}"),
+            ("HANGERS (EA)", f"{hangers:,}"),
+        ]
+        if s.total_cost is not None:
+            kpis.append(("PRICED TOTAL", f"${s.total_cost:,.2f}"))
+        gap = 8.0
+        width = (self.W - 2 * self.M - gap * (len(kpis) - 1)) / len(kpis)
+        for i, (label, value) in enumerate(kpis):
+            x = self.M + i * (width + gap)
+            rect = pymupdf.Rect(x, self.y, x + width, self.y + 42)
+            self.page.draw_rect(rect, color=_RULE, fill=_BAND, width=0.6)
+            self._text(x + 8, self.y + 13, label, 6.5, bold=True, color=_MUTED)
+            self._text(x + 8, self.y + 33, self.f.fit(value, 15, width - 16, True), 15, bold=True)
+        self.y += 54
+
+    def _systems(self) -> None:
+        assert self.page is not None
+        items = list(self.t.summary.by_system_ft.items())
+        if not items:
+            return
+        self._text(self.M, self.y + 8, "PIPE BY SYSTEM", 7, bold=True, color=_MUTED)
+        self.y += 14
+        top = max(lf for _, lf in items) or 1.0
+        col_w = (self.W - 2 * self.M - 24) / 2
+        rows = math.ceil(len(items) / 2)
+        for i, (code, lf) in enumerate(items):
+            col, r = divmod(i, rows)
+            x = self.M + col * (col_w + 24)
+            y = self.y + r * 12
+            rgb = _hex_to_rgb(_system_color(code))
+            self.page.draw_rect(pymupdf.Rect(x, y + 2, x + 8, y + 10), color=None, fill=rgb)
+            self._text(x + 13, y + 9, self.f.fit(system_name(code) or code, self.FS, 120), self.FS)
+            bar_x, bar_w = x + 140, col_w - 140 - 64
+            self.page.draw_rect(pymupdf.Rect(bar_x, y + 3, bar_x + bar_w, y + 9), color=None, fill=_BAND)
+            self.page.draw_rect(pymupdf.Rect(bar_x, y + 3, bar_x + max(1.0, bar_w * lf / top), y + 9), color=None,
+                                fill=rgb)
+            self._text(x + col_w, y + 9, f"{lf:,.1f} LF", self.FS, bold=True, right=True)
+        self.y += rows * 12 + 12
+
+    def _table_header(self) -> None:
+        assert self.page is not None
+        x = self.M
+        self.page.draw_rect(pymupdf.Rect(self.M, self.y, self.W - self.M, self.y + 15), color=None, fill=_INK)
+        for header, width, right in self.columns:
+            self._text(x + width if right else x, self.y + 10.5, header, 7, bold=True, color=_WHITE, right=right)
+            x += width + 8
+        self.y += 17
+
+    def _table(self) -> None:
+        self._ensure(60)
+        self._table_header()
+        if not self.t.lines:
+            self._text(self.M + 4, self.y + 10, "No takeoff items — nothing is counted yet.", self.FS, color=_MUTED)
+            self.y += self.ROW_H + 6
+            return
+        titles = {"pipe": "PIPE", "fitting": "FITTINGS", "fixture": "FIXTURES", "hanger": "HANGERS / SUPPORTS"}
+        current = None
+        for line in self.t.lines:
+            if line.category != current:
+                current = line.category
+                self._ensure(self.ROW_H * 2 + 4, table_header=True)
+                lines = [ln for ln in self.t.lines if ln.category == current]
+                unit = "LF" if current == "pipe" else "EA"
+                total = sum(ln.quantity for ln in lines)
+                total_text = f"{total:,.1f} {unit}" if unit == "LF" else f"{int(round(total)):,} {unit}"
+                assert self.page is not None
+                self.page.draw_rect(pymupdf.Rect(self.M, self.y, self.W - self.M, self.y + self.ROW_H),
+                                    color=None, fill=_BAND)
+                self._text(self.M + 4, self.y + 9.3, f"{titles.get(current, current.upper())}   ·   {total_text}",
+                           7, bold=True)
+                self.y += self.ROW_H + 1
+            self._ensure(self.ROW_H, table_header=True)
+            self._row(line)
+
+    def _row(self, line: TakeoffLine) -> None:
+        assert self.page is not None
+        cells: dict[str, str] = {
+            "Description": line.description,
+            "Qty": f"{line.quantity:,.1f}" if line.unit == "LF" else f"{int(round(line.quantity)):,}",
+            "Unit": line.unit,
+            "w/ Waste": f"{line.quantity_with_waste:,.1f}" if line.unit == "LF" else "",
+            "Sticks": f"{line.sticks:,}" if line.sticks is not None else "",
+            "Unit $": f"{line.unit_cost:,.2f}" if line.unit_cost is not None else "",
+            "Extended $": f"{line.extended_cost:,.2f}" if line.extended_cost is not None else "",
+            "Sheets": ", ".join(line.sheets),
+        }
+        x = self.M
+        baseline = self.y + 9.2
+        for header, width, right in self.columns:
+            if header == "" and line.system:
+                rgb = _hex_to_rgb(_system_color(line.system))
+                self.page.draw_rect(pymupdf.Rect(x + 2, self.y + 3, x + 8, self.y + 9), color=None, fill=rgb)
+            elif header:
+                text = self.f.fit(cells.get(header, ""), self.FS, width)
+                self._text(x + width if right else x, baseline, text, self.FS, right=right,
+                           color=_MUTED if line.existing and header == "Description" else _INK)
+            x += width + 8
+        self.page.draw_line((self.M, self.y + self.ROW_H), (self.W - self.M, self.y + self.ROW_H), color=_RULE,
+                            width=0.4)
+        self.y += self.ROW_H
+
+    def _notes(self) -> None:
+        notes = list(self.t.warnings) + self.problems
+        if not notes:
+            return
+        self.y += 10
+        self._ensure(40)
+        self._text(self.M, self.y + 9, "REVIEW NOTES", 7, bold=True, color=_MUTED)
+        self.y += 16
+        width = self.W - 2 * self.M - 12
+        for note in notes:
+            wrapped = self.f.wrap(note, self.FS, width)
+            self._ensure(11 * len(wrapped))
+            self._text(self.M, self.y + 8, "•", self.FS, bold=True)
+            for i, text in enumerate(wrapped):
+                self._text(self.M + 12, self.y + 8 + 11 * i, text, self.FS)
+            self.y += 11 * len(wrapped) + 2
+
+    def _footers(self) -> None:
+        n = self.count
+        for i in range(n):
+            self.page = self.doc[i]
+            left = self.f.fit(f"{self.project}  ·  Piping takeoff summary", 7, self.W / 2)
+            self._text(self.M, self.H - self.M / 2, left, 7, color=_MUTED)
+            self._text(self.W - self.M, self.H - self.M / 2, f"Page {i + 1} of {n}", 7, color=_MUTED, right=True)
+
+
+# ------------------------------------------------------------------ page markup
+
+@dataclass
+class _PageStats:
+    pipe_ft: float = 0.0
+    runs: int = 0
+    existing_ft: float = 0.0
+    unmeasured: int = 0
+    by_system: dict[str, float] = field(default_factory=dict)
+    fittings: dict[str, int] = field(default_factory=dict)  # marker kind -> count
+    fixtures: int = 0
+    not_counted: int = 0  # auto items in riser/detail views (shown faded)
+
+
+_MARKER_KIND = {
+    "elbow_90": "circle", "elbow_45": "circle", "elbow_other": "circle",
+    "tee": "diamond", "wye": "diamond", "cross": "diamond",
+    "reducer": "triangle", "transition": "triangle",
+}
+_MARKER_LABEL = {"circle": "Elbow", "diamond": "Tee / wye / cross", "triangle": "Reducer / transition",
+                 "square": "Other fitting"}
+
+
+class _PageMarker:
+    """Draws the takeoff overlay, legend and footer onto one copied drawing page.
+
+    Item geometry is in display space (top-left origin after /Rotate); PDF drawing
+    happens in unrotated page space, so every point goes through
+    ``page.derotation_matrix`` and text is rotated by ``page.rotation`` to read
+    upright on screen.
+    """
+
+    def __init__(self, page: pymupdf.Page, mp: MarkedPage, fonts: _Fonts, project: str, takeoff: Takeoff,
+                 include_existing: bool) -> None:
+        self.page = page
+        self.mp = mp
+        self.f = fonts
+        self.project = project
+        self.takeoff = takeoff
+        self.include_existing = include_existing
+        self.W = float(page.rect.width)
+        self.H = float(page.rect.height)
+        self.k = min(3.0, max(0.75, max(self.W, self.H) / 1224.0))  # stroke/text scale vs an 11x17 sheet
+        self.m = page.derotation_matrix
+        self.rot = int(page.rotation) % 360
+        sw, sh = float(mp.sheet.width or 0), float(mp.sheet.height or 0)
+        # Sheet geometry should match the page; rescale if the stored size differs (e.g. other page box).
+        self.sx = self.W / sw if sw > 0 and abs(sw - self.W) > 0.01 * self.W else 1.0
+        self.sy = self.H / sh if sh > 0 and abs(sh - self.H) > 0.01 * self.H else 1.0
+        repeat = {v.id for v in mp.sheet.views if v.kind in _REPEAT_VIEW_KINDS}
+        self.repeat_views = repeat
+        self.stats = _PageStats()
+        self.occupied: list[tuple[float, float, float, float]] = []  # display bboxes of overlay items
+
+    # -- coordinate helpers
+    def _pt(self, x: float, y: float) -> Optional[pymupdf.Point]:
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None
+        return pymupdf.Point(x * self.sx, y * self.sy) * self.m
+
+    def _rect(self, x0: float, y0: float, x1: float, y1: float) -> pymupdf.Rect:
+        return pymupdf.Rect(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)) * self.m
+
+    def _text(self, shape: pymupdf.Shape, x: float, y: float, text: str, size: float, *, bold: bool = False,
+              color: tuple[float, float, float] = _INK) -> None:
+        """Text with its baseline-left at display (x, y), upright on screen."""
+        shape.insert_text(pymupdf.Point(x, y) * self.m, text, fontsize=size,
+                          fontname=_FONT_BOLD if bold else _FONT_REGULAR, color=color, rotate=self.rot)
+
+    def _counted(self, view_id: Optional[int], source: str) -> bool:
+        return source == "manual" or view_id is None or view_id not in self.repeat_views
+
+    # -- main
+    def draw(self) -> None:
+        if not self.page.is_wrapped:
+            self.page.wrap_contents()
+        self.f.install(self.page)
+        shape = self.page.new_shape()
+        self._draw_pipes(shape)
+        self._draw_fittings(shape)
+        self._draw_fixtures(shape)
+        legend_rect = self._choose_legend_rect()
+        self._draw_legend(shape, legend_rect)
+        self._draw_footer(shape)
+        shape.commit(overlay=True)
+
+    def _draw_pipes(self, shape: pymupdf.Shape) -> None:
+        k = self.k
+        for p in self.mp.pipes:
+            try:
+                pts = [self._pt(float(x), float(y)) for x, y in p.points]
+                pts = [q for q in pts if q is not None]
+                if len(pts) < 2:
+                    continue
+                system = (p.system or "UNKNOWN").upper()
+                size = p.size_in if p.size_in and math.isfinite(p.size_in) and p.size_in > 0 else None
+                width = k * (min(5.0, max(1.3, 1.0 + 0.45 * size)) if size else 1.6)
+                measured = p.length_ft is not None and math.isfinite(p.length_ft) and p.length_ft >= 0
+                counted = measured and (self.include_existing or not p.existing)
+                opacity = 0.62 if counted else 0.32
+                shape.draw_polyline(pts)
+                shape.finish(color=_hex_to_rgb(_system_color(system)), width=width, closePath=False, lineCap=1,
+                             lineJoin=1, dashes=_EXISTING_DASHES if p.existing else None, stroke_opacity=opacity)
+                xs = [x * self.sx for x, _ in p.points]
+                ys = [y * self.sy for _, y in p.points]
+                self.occupied.append((min(xs), min(ys), max(xs), max(ys)))
+                self._tally_pipe(system, p.length_ft if measured else None, p.existing, counted)
+            except Exception:
+                log.debug("marked pdf: bad pipe %s", getattr(p, "id", "?"), exc_info=True)
+
+    def _tally_pipe(self, system: str, length_ft: Optional[float], existing: bool, counted: bool) -> None:
+        st = self.stats
+        st.by_system.setdefault(system, 0.0)  # every drawn color gets a legend row
+        if length_ft is None:
+            st.unmeasured += 1
+            return
+        if existing:
+            st.existing_ft += length_ft
+        if counted:
+            st.pipe_ft += length_ft
+            st.runs += 1
+            st.by_system[system] += length_ft
+
+    def _marker(self, shape: pymupdf.Shape, kind: str, x: float, y: float, r: float) -> None:
+        """Marker centered at display (x, y); shapes are symmetric so rotation does not matter."""
+        if kind == "circle":
+            center = pymupdf.Point(x, y) * self.m
+            shape.draw_circle(center, r)
+        elif kind == "diamond":
+            shape.draw_polyline([pymupdf.Point(x, y - r * 1.25) * self.m, pymupdf.Point(x + r * 1.25, y) * self.m,
+                                 pymupdf.Point(x, y + r * 1.25) * self.m, pymupdf.Point(x - r * 1.25, y) * self.m,
+                                 pymupdf.Point(x, y - r * 1.25) * self.m])
+        elif kind == "triangle":
+            shape.draw_polyline([pymupdf.Point(x, y - r * 1.2) * self.m, pymupdf.Point(x + r * 1.15, y + r * 0.8) * self.m,
+                                 pymupdf.Point(x - r * 1.15, y + r * 0.8) * self.m,
+                                 pymupdf.Point(x, y - r * 1.2) * self.m])
+        else:
+            shape.draw_rect(pymupdf.Rect(x - r, y - r, x + r, y + r) * self.m)
+
+    def _draw_fittings(self, shape: pymupdf.Shape) -> None:
+        r = 3.2 * self.k
+        for ft in self.mp.fittings:
+            try:
+                x, y = float(ft.x) * self.sx, float(ft.y) * self.sy
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    continue
+                kind = _MARKER_KIND.get(ft.type, "square")
+                counted = self._counted(ft.view_id, ft.source)
+                self._marker(shape, kind, x, y, r)
+                shape.finish(color=_WHITE, fill=_hex_to_rgb(_system_color((ft.system or "").upper())),
+                             width=0.6 * self.k, fill_opacity=0.92 if counted else 0.35,
+                             stroke_opacity=0.9 if counted else 0.35, closePath=True)
+                self.occupied.append((x - r, y - r, x + r, y + r))
+                if counted:
+                    self.stats.fittings[kind] = self.stats.fittings.get(kind, 0) + 1
+                else:
+                    self.stats.not_counted += 1
+            except Exception:
+                log.debug("marked pdf: bad fitting %s", getattr(ft, "id", "?"), exc_info=True)
+
+    def _draw_fixtures(self, shape: pymupdf.Shape) -> None:
+        k = self.k
+        pad = 2.0 * k
+        size = 6.0 * k
+        for fx in self.mp.fixtures:
+            try:
+                x0, y0, x1, y1 = (float(v) for v in fx.bbox)
+                x0, x1 = sorted((x0 * self.sx, x1 * self.sx))
+                y0, y1 = sorted((y0 * self.sy, y1 * self.sy))
+                if not all(math.isfinite(v) for v in (x0, y0, x1, y1)):
+                    continue
+                counted = self._counted(fx.view_id, fx.source)
+                rect = self._rect(x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+                shape.draw_rect(rect, radius=0.25)
+                shape.finish(color=_FIXTURE_STROKE, fill=_FIXTURE_FILL, width=1.1 * k,
+                             fill_opacity=0.28 if counted else 0.08, stroke_opacity=0.85 if counted else 0.35,
+                             dashes=None if counted else "[2 2] 0")
+                self.occupied.append((x0 - pad, y0 - pad, x1 + pad, y1 + pad))
+                if counted:
+                    self.stats.fixtures += 1
+                else:
+                    self.stats.not_counted += 1
+                tag = (fx.tag or "").strip()
+                if tag:
+                    tw = self.f.width(tag, size, True)
+                    bx0, by1 = x0 - pad, y0 - pad - 0.8 * k
+                    shape.draw_rect(self._rect(bx0, by1 - size - 2 * k, bx0 + tw + 4 * k, by1), radius=0.3)
+                    shape.finish(color=None, fill=_FIXTURE_STROKE, fill_opacity=0.85 if counted else 0.35)
+                    self._text(shape, bx0 + 2 * k, by1 - 2.2 * k, tag, size, bold=True, color=_WHITE)
+            except Exception:
+                log.debug("marked pdf: bad fixture %s", getattr(fx, "id", "?"), exc_info=True)
+
+    # -- legend
+    def _legend_rows(self) -> list[tuple[str, Any, str]]:
+        """(kind, payload, text) rows of the legend, in display order."""
+        st = self.stats
+        rows: list[tuple[str, Any, str]] = []
+        order = {code: i for i, code in enumerate(SYSTEMS)}
+        for code in sorted(st.by_system, key=lambda c: (order.get(c, len(order)), c)):
+            lf = st.by_system[code]
+            rows.append(("system", code, f"{system_name(code)}  {lf:,.1f} LF" if lf > 0 else f"{system_name(code)}"))
+        if st.existing_ft > 0 or any(p.existing for p in self.mp.pipes):
+            note = "counted" if self.include_existing else "not counted"
+            rows.append(("existing", None, f"Existing (E), {note}  {st.existing_ft:,.1f} LF"))
+        if st.unmeasured:
+            runs = "run" if st.unmeasured == 1 else "runs"
+            rows.append(("unmeasured", None, f"Not measured (NTS / unscaled)  {st.unmeasured} {runs}"))
+        for kind in ("circle", "diamond", "triangle", "square"):
+            if st.fittings.get(kind):
+                rows.append(("marker", kind, f"{_MARKER_LABEL[kind]}  {st.fittings[kind]:,}"))
+        if st.fixtures:
+            rows.append(("fixture", None, f"Fixture / equipment  {st.fixtures:,}"))
+        if st.not_counted:
+            rows.append(("faded", None, f"Riser / detail view items (not counted)  {st.not_counted:,}"))
+        if not rows:
+            rows.append(("empty", None, "No takeoff items on this sheet"))
+        return rows
+
+    def _legend_size(self, rows: Sequence[tuple[str, Any, str]]) -> tuple[float, float]:
+        k = self.k
+        fs = 7.0 * k
+        text_w = max([self.f.width(text, fs) for _, _, text in rows] + [self.f.width("TAKEOFF MARKUP", fs, True)])
+        return text_w + 36 * k, (16 + 11 * len(rows) + 5) * k
+
+    def _choose_legend_rect(self) -> pymupdf.Rect:
+        """Pick the display-space corner with the least drawing ink and overlay under the legend."""
+        rows = self._legend_rows()
+        w, h = self._legend_size(rows)
+        w, h = min(w, self.W * 0.45), min(h, self.H * 0.6)
+        margin = max(0.035 * min(self.W, self.H), 14.0)
+        corners = [
+            pymupdf.Rect(margin, margin, margin + w, margin + h),  # top-left
+            pymupdf.Rect(margin, self.H - margin - h - 18 * self.k, margin + w, self.H - margin - 18 * self.k),
+            pymupdf.Rect(self.W - margin - w, margin, self.W - margin, margin + h),  # top-right
+            pymupdf.Rect(self.W - margin - w, self.H - margin - h, self.W - margin, self.H - margin),
+        ]
+        ink = self._ink_fractions(corners)
+        best, best_score = corners[0], math.inf
+        for i, rect in enumerate(corners):
+            overlap = sum(
+                1 for (x0, y0, x1, y1) in self.occupied if x0 < rect.x1 and x1 > rect.x0 and y0 < rect.y1 and y1 > rect.y0
+            )
+            score = ink[i] + 0.05 * overlap + 0.002 * i  # small bias keeps the order stable on blank pages
+            if score < best_score:
+                best, best_score = rect, score
+        return best
+
+    def _ink_fractions(self, rects: Sequence[pymupdf.Rect]) -> list[float]:
+        """Fraction of dark pixels of the (un-marked) page under each display rect."""
+        try:
+            zoom = min(1.0, 360.0 / max(self.W, self.H))
+            pix = self.page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False,
+                                       annots=False)
+            img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
+            dark = img < 225  # thin anti-aliased linework renders light grey at this zoom
+            fractions = []
+            for r in rects:
+                x0, y0 = int(max(0, r.x0 * zoom)), int(max(0, r.y0 * zoom))
+                x1, y1 = int(min(pix.width, r.x1 * zoom)), int(min(pix.height, r.y1 * zoom))
+                region = dark[y0:y1, x0:x1]
+                fractions.append(float(region.mean()) if region.size else 1.0)
+            return fractions
+        except Exception:
+            log.debug("marked pdf: ink estimate failed", exc_info=True)
+            return [0.0] * len(rects)
+
+    def _draw_legend(self, shape: pymupdf.Shape, rect: pymupdf.Rect) -> None:
+        k = self.k
+        fs = 7.0 * k
+        rows = self._legend_rows()
+        shape.draw_rect(self._rect(rect.x0, rect.y0, rect.x1, rect.y1))
+        shape.finish(color=_INK, fill=_WHITE, width=0.8 * k, fill_opacity=0.93)
+        self._text(shape, rect.x0 + 7 * k, rect.y0 + 12 * k, "TAKEOFF MARKUP", fs, bold=True)
+        y = rect.y0 + 16 * k
+        sx0, sx1 = rect.x0 + 7 * k, rect.x0 + 25 * k
+        for kind, payload, text in rows:
+            cy = y + 6.5 * k
+            if y + 11 * k > rect.y1 + 0.5:
+                break
+            if kind in ("system", "existing", "unmeasured"):
+                color = _hex_to_rgb(_system_color(payload)) if kind == "system" else _MUTED
+                shape.draw_line(pymupdf.Point(sx0, cy) * self.m, pymupdf.Point(sx1, cy) * self.m)
+                shape.finish(color=color, width=2.6 * k, lineCap=1, closePath=False,
+                             dashes=_EXISTING_DASHES if kind == "existing" else None,
+                             stroke_opacity=0.32 if kind == "unmeasured" else 0.8)
+            elif kind == "marker":
+                self._marker(shape, payload, (sx0 + sx1) / 2, cy, 3.0 * k)
+                shape.finish(color=_WHITE, fill=_MUTED, width=0.5 * k, closePath=True)
+            elif kind in ("fixture", "faded"):
+                shape.draw_rect(self._rect(sx0 + 3 * k, cy - 3.5 * k, sx1 - 3 * k, cy + 3.5 * k), radius=0.25)
+                shape.finish(color=_FIXTURE_STROKE, fill=_FIXTURE_FILL, width=0.9 * k,
+                             fill_opacity=0.35 if kind == "fixture" else 0.08,
+                             stroke_opacity=1.0 if kind == "fixture" else 0.35,
+                             dashes=None if kind == "fixture" else "[2 2] 0")
+            text = self.f.fit(text, fs, rect.x1 - (sx1 + 5 * k) - 5 * k)
+            self._text(shape, sx1 + 5 * k, cy + 2.4 * k, text, fs)
+            y += 11 * k
+
+    # -- footer
+    def _draw_footer(self, shape: pymupdf.Shape) -> None:
+        k = self.k
+        fs = 7.0 * k
+        sheet = self.mp.sheet
+        st = self.stats
+        label = sheet_label(sheet)
+        title = f"{label} — {sheet.title}" if sheet.title else label
+        scale = sheet.scale.text or ("calibrated" if sheet.scale.source == "calibrated" else
+                                     ("NTS" if sheet.scale.nts else "not set"))
+        n_fit = sum(st.fittings.values())
+        parts = [
+            title,
+            f"Pipe {st.pipe_ft:,.1f} LF ({st.runs} {'run' if st.runs == 1 else 'runs'})",
+            f"Fittings {n_fit:,}",
+            f"Fixtures {st.fixtures:,}",
+            f"Scale {scale}",
+        ]
+        if not sheet.included:
+            parts.append("NOT INCLUDED IN TAKEOFF")
+        parts.append(f"{self.project} · {_date_text(self.takeoff.generated_at)}")
+        text = "   |   ".join(parts)
+        max_w = self.W - 2 * max(10.0, 0.012 * self.W) - 10 * k
+        text = self.f.fit(text, fs, max_w)
+        x0 = max(10.0, 0.012 * self.W)
+        y1 = self.H - max(4.0, 0.006 * self.H)
+        box = (x0, y1 - 12 * k, x0 + self.f.width(text, fs) + 10 * k, y1)
+        shape.draw_rect(self._rect(*box))
+        shape.finish(color=_RULE, fill=_WHITE, width=0.5 * k, fill_opacity=0.9)
+        self._text(shape, x0 + 5 * k, y1 - 3.8 * k, text, fs, bold=False)
+

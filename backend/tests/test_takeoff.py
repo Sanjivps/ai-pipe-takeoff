@@ -1,0 +1,721 @@
+"""Tests for the takeoff engine (catalog, compute) and the CSV / XLSX / marked-PDF exports."""
+from __future__ import annotations
+
+import csv
+import io
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+import pymupdf
+import pytest
+from openpyxl import load_workbook
+
+from app.schemas import MaterialRule, ScaleOut, Takeoff
+from app.systems import SYSTEMS
+from app.takeoff.catalog import default_materials, find_rule_by_material, material_for
+from app.takeoff.compute import build_takeoff, natural_sort_key, sheet_label
+from app.takeoff.export import CSV_COLUMNS, MarkedPage, to_csv, to_marked_pdf, to_xlsx
+from tests.takeoff_helpers import (
+    NO_SCALE,
+    NTS,
+    fitting,
+    fixture,
+    make_source_pdf,
+    pipe,
+    settings,
+    sheet,
+    view,
+)
+
+SCAN_SET = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
+
+
+def _lines(t: Takeoff, category: str) -> list:
+    return [line for line in t.lines if line.category == category]
+
+
+def _one(t: Takeoff, category: str, **match) -> object:
+    found = [ln for ln in _lines(t, category) if all(getattr(ln, k) == v for k, v in match.items())]
+    assert len(found) == 1, f"expected one {category} line matching {match}, got {found}"
+    return found[0]
+
+
+# ====================================================================== catalog
+
+class TestCatalog:
+    def test_every_system_has_a_default_material(self):
+        rules = default_materials()
+        for code in SYSTEMS:
+            for size in (None, 0.5, 2.0, 2.5, 6.0):
+                rule = material_for(code, size, rules)
+                assert rule is not None, (code, size)
+                assert rule.stick_length_ft > 0
+                assert rule.unit_cost_per_ft == 0  # defaults are unpriced
+
+    def test_defaults_are_fresh_copies(self):
+        first = default_materials()
+        first[0].material = "changed"
+        assert default_materials()[0].material != "changed"
+
+    def test_documented_defaults(self):
+        assert material_for("SAN", 4.0).material == "PVC DWV Sch 40"
+        assert material_for("CW", 0.75).material == "Copper Type L (ASTM B88)"
+        gas = material_for("GAS", 1.0)
+        assert gas.material == "Black Steel Sch 40 (ASTM A53)" and gas.stick_length_ft == 21
+        assert material_for("UNKNOWN", None).material == "Unspecified"
+
+    def test_size_split_is_inclusive_and_contiguous(self):
+        rules = default_materials()
+        assert material_for("HHW", 2.0, rules).material.startswith("Copper")
+        assert material_for("HHW", 2.25, rules).material.startswith("Black Steel")
+        assert material_for("CHW", 4.0, rules).material.startswith("Black Steel")
+        assert material_for("HHW", None, rules).material.startswith("Copper")  # unsized -> first rule
+
+    def test_first_match_wins_and_matching_is_case_insensitive(self):
+        rules = [
+            MaterialRule(system="san", max_size_in=3.0, material="PVC", stick_length_ft=20),
+            MaterialRule(system="SAN", material="Cast Iron No-Hub", stick_length_ft=10),
+            MaterialRule(system="SAN", material="Never reached"),
+        ]
+        assert material_for("SAN", 2.0, rules).material == "PVC"
+        assert material_for(" san ", 4.0, rules).material == "Cast Iron No-Hub"
+        assert material_for("VENT", 2.0, rules) is None
+        assert material_for("SAN", 2.0, []) is None
+
+    def test_invalid_size_is_treated_as_unsized(self):
+        rules = [MaterialRule(system="SAN", min_size_in=3.0, material="Big")]
+        assert material_for("SAN", float("nan"), rules).material == "Big"
+        assert material_for("SAN", -1.0, rules).material == "Big"
+        assert material_for("SAN", 2.0, rules) is None
+
+    def test_find_rule_by_material_prefers_system(self):
+        rules = [
+            MaterialRule(system="CW", material="Copper Type L", stick_length_ft=20),
+            MaterialRule(system="HHW", material="copper type l", stick_length_ft=12),
+        ]
+        assert find_rule_by_material("COPPER TYPE L", rules, "HHW").stick_length_ft == 12
+        assert find_rule_by_material("Copper Type L", rules, "GAS").stick_length_ft == 20
+        assert find_rule_by_material("PEX", rules) is None
+        assert find_rule_by_material("  ", rules) is None
+
+
+# ====================================================================== compute
+
+class TestPipeLines:
+    def test_grouping_waste_and_sticks(self):
+        s = sheet("P1.0")
+        t = build_takeoff(
+            "proj", [s],
+            [pipe(s.id, 30.0, "SAN", 4.0), pipe(s.id, 12.5, "SAN", 4.0), pipe(s.id, 10.0, "SAN", 3.0)],
+            [], [], settings(waste_factor_pct=10.0),
+        )
+        line = _one(t, "pipe", size_in=4.0)
+        assert line.description == '4" PVC DWV Sch 40 — Sanitary / Waste'
+        assert line.system == "SAN" and line.system_name == "Sanitary / Waste"
+        assert line.material == "PVC DWV Sch 40"
+        assert line.quantity == pytest.approx(42.5)
+        assert line.unit == "LF" and line.waste_pct == 10.0
+        assert line.quantity_with_waste == pytest.approx(46.75)
+        assert line.sticks == 3
+        assert line.size_label == '4"'
+        assert line.sheets == ["P1.0"]
+        assert len(_lines(t, "pipe")) == 2
+
+    def test_sticks_ignore_float_noise_at_exact_multiples(self):
+        s = sheet()
+        third = 40.0 / 3.0
+        t = build_takeoff("p", [s], [pipe(s.id, third, "CW", 1.0) for _ in range(3)], [], [], settings())
+        line = _one(t, "pipe")
+        assert line.quantity == pytest.approx(40.0)
+        assert line.sticks == 2
+
+    def test_material_override_gets_its_own_line_and_catalog_data(self):
+        s = sheet()
+        rules = default_materials() + [
+            MaterialRule(system="SAN", material="Cast Iron No-Hub (CISPI 301)", stick_length_ft=10, unit_cost_per_ft=9.5)
+        ]
+        t = build_takeoff(
+            "p", [s],
+            [
+                pipe(s.id, 20.0, "SAN", 4.0),
+                pipe(s.id, 25.0, "SAN", 4.0, material="Cast Iron No-Hub (CISPI 301)"),
+                pipe(s.id, 5.0, "SAN", 4.0, material="Mystery Pipe"),
+                pipe(s.id, 7.0, "SAN", 4.0, material="pvc dwv sch 40"),  # same as rule -> merges
+            ],
+            [], [], settings(materials=rules),
+        )
+        ci = _one(t, "pipe", material="Cast Iron No-Hub (CISPI 301)")
+        assert ci.sticks == 3 and ci.unit_cost == 9.5 and ci.extended_cost == pytest.approx(237.5)
+        mystery = _one(t, "pipe", material="Mystery Pipe")
+        assert mystery.sticks == 1 and mystery.unit_cost is None  # stick length falls back to the system rule
+        assert _one(t, "pipe", material="PVC DWV Sch 40").quantity == pytest.approx(27.0)
+
+    def test_unsized_and_unknown_pipe(self):
+        s = sheet()
+        t = build_takeoff("p", [s], [pipe(s.id, 7.0, "UNKNOWN", None), pipe(s.id, 3.0, "CW", None)], [], [], settings())
+        unknown = _one(t, "pipe", system="UNKNOWN")
+        assert unknown.description == "Unspecified (unsized) — Unclassified Pipe"
+        assert unknown.size_in is None and unknown.size_label is None
+        assert "1 pipe run (7.0 LF) not classified to a system — review before pricing" in t.warnings
+        assert "2 pipe runs (10.0 LF) have no size" in t.warnings
+
+
+class TestExistingPipe:
+    def _data(self):
+        s = sheet("P1.0")
+        pipes = [pipe(s.id, 40.0, "CW", 0.75), pipe(s.id, 15.0, "CW", 0.75, existing=True)]
+        return s, pipes
+
+    def test_excluded_by_default_with_note(self):
+        s, pipes = self._data()
+        t = build_takeoff("p", [s], pipes, [], [], settings())
+        assert [ln.existing for ln in _lines(t, "pipe")] == [False]
+        assert t.summary.total_pipe_ft == pytest.approx(40.0)
+        assert "Existing (E) piping not included: 1 run, 15.0 LF" in t.warnings
+
+    def test_included_as_separate_flagged_lines(self):
+        s, pipes = self._data()
+        t = build_takeoff("p", [s], pipes, [], [], settings(hanger_spacing_ft=8.0), include_existing=True)
+        new = _one(t, "pipe", existing=False)
+        old = _one(t, "pipe", existing=True)
+        assert new.quantity == pytest.approx(40.0) and old.quantity == pytest.approx(15.0)
+        assert old.description == '(E) 3/4" Copper Type L (ASTM B88) — Domestic Cold Water'
+        assert t.summary.total_pipe_ft == pytest.approx(55.0)
+        assert t.summary.by_system_ft == {"CW": pytest.approx(55.0)}
+        assert _one(t, "hanger", existing=True).quantity == 2
+        assert not any("Existing (E)" in w for w in t.warnings)
+
+    def test_argument_overrides_project_setting(self):
+        s, pipes = self._data()
+        on = settings(include_existing=True)
+        assert len(_lines(build_takeoff("p", [s], pipes, [], [], on), "pipe")) == 2
+        assert len(_lines(build_takeoff("p", [s], pipes, [], [], on, include_existing=False), "pipe")) == 1
+
+
+class TestSheetsAndWarnings:
+    def test_unmeasured_pipe_gives_one_warning_per_sheet(self):
+        plan = sheet("P1.1", views=[view(1), view(2, "riser", scale=NTS)])
+        t = build_takeoff(
+            "p", [plan],
+            [pipe(plan.id, None, "SAN", 3.0, view_id=2) for _ in range(6)] + [pipe(plan.id, 10.0, "SAN", 3.0)],
+            [], [], settings(),
+        )
+        assert [w for w in t.warnings if w.startswith("P1.1")] == [
+            "P1.1: 6 pipe runs in NTS/unscaled views not measured"
+        ]
+        assert t.summary.total_pipe_ft == pytest.approx(10.0)
+
+    def test_sheet_without_scale(self):
+        unscaled = sheet("P2.0", scale=NO_SCALE)
+        empty_plan = sheet("P2.1", scale=NO_SCALE)
+        schedule = sheet("P0.1", scale=NO_SCALE, sheet_type="schedule")
+        riser = sheet("P3.0", scale=NTS, sheet_type="riser")
+        t = build_takeoff(
+            "p", [unscaled, empty_plan, schedule, riser],
+            [pipe(unscaled.id, None) for _ in range(3)], [], [], settings(),
+        )
+        assert t.warnings == [
+            "P2.0 has no scale — 3 pipe runs not measured; calibrate the sheet to include them",
+            "P2.1 has no scale — calibrate it before measuring pipe",
+        ]
+
+    def test_view_level_scale_counts_as_scaled(self):
+        s = sheet("P1.0", scale=NO_SCALE, views=[view(1)])
+        assert build_takeoff("p", [s], [], [], [], settings()).warnings == []
+
+    def test_scale_warning_is_surfaced_until_calibrated(self):
+        half = ScaleOut(pts_per_ft=18.0, source="text", warning="Page is 11x17 — may be a half-size set")
+        calibrated = ScaleOut(pts_per_ft=9.0, source="calibrated", warning="Page is 11x17 — may be a half-size set")
+        t = build_takeoff("p", [sheet("P1.0", scale=half), sheet("P1.1", scale=calibrated)], [], [], [], settings())
+        assert t.warnings == ["P1.0: Page is 11x17 — may be a half-size set"]
+
+    def test_raster_sheet_without_items_is_flagged(self):
+        scanned = sheet("P1.0", is_raster=True)
+        worked = sheet("P1.1", is_raster=True)
+        t = build_takeoff("p", [scanned, worked], [pipe(worked.id, 12.0)], [], [], settings())
+        assert t.warnings == ["P1.0: scanned (raster) sheet with no takeoff items — use the manual takeoff tools"]
+
+    def test_excluded_and_unknown_sheets_do_not_count(self):
+        inc = sheet("P1.0")
+        exc = sheet("P0.0", included=False, scale=NO_SCALE)
+        t = build_takeoff(
+            "p", [exc, inc],
+            [pipe(inc.id, 10.0), pipe(exc.id, 99.0), pipe("ghost", 50.0), pipe(exc.id, None)],
+            [fitting(exc.id), fitting("ghost")],
+            [fixture(exc.id), fixture("ghost")],
+            settings(),
+        )
+        assert t.summary.total_pipe_ft == pytest.approx(10.0)
+        assert t.summary.fittings == 0 and t.summary.fixtures == 0
+        assert t.sheets_included == ["P1.0"]
+        assert t.warnings == []
+
+    def test_sheet_labels_are_natural_sorted_with_page_fallback(self):
+        sheets = [sheet("P1.10"), sheet("P1.2"), sheet(None, page_index=2), sheet("P1.1")]
+        t = build_takeoff("p", sheets, [pipe(s.id, 5.0) for s in sheets], [], [], settings())
+        assert _one(t, "pipe").sheets == ["P1.1", "P1.2", "P1.10", "Page 3"]
+        assert t.sheets_included == ["P1.10", "P1.2", "Page 3", "P1.1"]  # input (set) order
+        assert sorted(["P-101", "P-9", "P-10"], key=natural_sort_key) == ["P-9", "P-10", "P-101"]
+        assert sheet_label(sheet("  ", page_index=0)) == "Page 1"
+
+
+class TestHangers:
+    def test_ceil_per_system_and_size(self):
+        s = sheet()
+        t = build_takeoff(
+            "p", [s],
+            [pipe(s.id, 42.5, "SAN", 4.0), pipe(s.id, 8.0, "SAN", 2.0), pipe(s.id, 16.0, "CW", 0.5)],
+            [], [], settings(hanger_spacing_ft=8.0, waste_factor_pct=25.0),
+        )
+        assert _one(t, "hanger", system="SAN", size_in=4.0).quantity == 6  # ceil(42.5 / 8), no waste
+        assert _one(t, "hanger", system="SAN", size_in=2.0).quantity == 1
+        cw = _one(t, "hanger", system="CW")
+        assert cw.quantity == 2 and cw.unit == "EA" and cw.item_type == "hanger"
+        assert cw.description == '1/2" Pipe hanger / support — Domestic Cold Water'
+
+    def test_disabled_when_spacing_is_zero(self):
+        s = sheet()
+        assert _lines(build_takeoff("p", [s], [pipe(s.id, 50.0)], [], [], settings()), "hanger") == []
+
+
+class TestFittingsAndFixtures:
+    def test_fitting_grouping_and_descriptions(self):
+        s = sheet()
+        t = build_takeoff(
+            "p", [s], [],
+            [
+                fitting(s.id, "tee", "SAN", 3.0, 2.0), fitting(s.id, "tee", "SAN", 3.0, 2.0),
+                fitting(s.id, "tee", "SAN", 3.0, None), fitting(s.id, "elbow_90", "VENT", 2.0),
+                fitting(s.id, "tee", "CW", None), fitting(s.id, "flange_adapter", "GAS", 1.0),
+            ],
+            [], settings(),
+        )
+        tee = _one(t, "fitting", item_type="tee", system="SAN", size2_label='2"')
+        assert tee.description == '3" x 2" Tee — Sanitary / Waste' and tee.quantity == 2 and tee.unit == "EA"
+        assert _one(t, "fitting", item_type="elbow_90").description == '2" 90° Elbow — Vent'
+        assert _one(t, "fitting", item_type="tee", system="CW").description == "Tee — Domestic Cold Water"
+        assert _one(t, "fitting", item_type="flange_adapter").description == '1" Flange Adapter — Natural Gas'
+        assert t.summary.fittings == 6
+
+    def test_fixtures_grouped_by_type_and_tag(self):
+        s = sheet()
+        t = build_takeoff(
+            "p", [s], [], [],
+            [fixture(s.id, "water_closet", "WC"), fixture(s.id, "water_closet", " wc "),
+             fixture(s.id, "water_closet", "WC-1"), fixture(s.id, "floor_drain", None)],
+            settings(),
+        )
+        assert _one(t, "fixture", description="Water Closet (WC)").quantity == 2
+        assert _one(t, "fixture", description="Water Closet (WC-1)").quantity == 1
+        drain = _one(t, "fixture", item_type="floor_drain")
+        assert drain.description == "Floor Drain" and drain.system is None
+        assert t.summary.fixtures == 4
+
+    def test_riser_and_detail_view_items_are_not_counted_unless_manual(self):
+        s = sheet("P1.0", views=[view(1, "plan"), view(2, "riser", scale=NTS), view(3, "detail", scale=NTS)])
+        fixtures = [
+            fixture(s.id, "floor_drain", "FD", view_id=1),
+            fixture(s.id, "floor_drain", "FD", view_id=2),
+            fixture(s.id, "floor_drain", "FD", view_id=3),
+            fixture(s.id, "floor_drain", "FD", view_id=2, source="manual"),
+            fixture(s.id, "floor_drain", "FD", view_id=None),
+        ]
+        fittings = [fitting(s.id, view_id=1), fitting(s.id, view_id=2), fitting(s.id, view_id=2, source="manual")]
+        t = build_takeoff("p", [s], [], fittings, fixtures, settings())
+        assert _one(t, "fixture").quantity == 3
+        assert _one(t, "fitting").quantity == 2
+
+    def test_view_ids_are_per_sheet(self):
+        riser_sheet = sheet("P2.0", views=[view(2, "riser", scale=NTS)])
+        plan_sheet = sheet("P1.0", views=[view(2, "plan")])
+        t = build_takeoff("p", [riser_sheet, plan_sheet], [], [],
+                          [fixture(riser_sheet.id, view_id=2), fixture(plan_sheet.id, view_id=2)], settings())
+        assert _one(t, "fixture").sheets == ["P1.0"]
+
+
+class TestCostsSortAndSummary:
+    def test_costs_only_where_priced(self):
+        s = sheet()
+        rules = [MaterialRule(system="SAN", material="PVC DWV Sch 40", unit_cost_per_ft=4.0)]
+        t = build_takeoff(
+            "p", [s],
+            [pipe(s.id, 100.0, "SAN", 4.0), pipe(s.id, 10.0, "CW", 1.0)],
+            [fitting(s.id, "tee"), fitting(s.id, "tee"), fitting(s.id, "elbow_90")],
+            [fixture(s.id, "water_closet", "WC")],
+            settings(materials=rules, waste_factor_pct=10.0, fitting_unit_cost={"tee": 12.5, "elbow_90": 0.0},
+                     fixture_unit_cost={"water_closet": 450.0}),
+        )
+        san = _one(t, "pipe", system="SAN")
+        assert san.unit_cost == 4.0 and san.extended_cost == pytest.approx(440.0)  # priced on LF incl. waste
+        cw = _one(t, "pipe", system="CW")
+        assert cw.material is None and cw.unit_cost is None and cw.extended_cost is None
+        assert cw.description == '1" Pipe — Domestic Cold Water'
+        assert _one(t, "fitting", item_type="tee").extended_cost == pytest.approx(25.0)
+        assert _one(t, "fitting", item_type="elbow_90").extended_cost is None
+        assert _one(t, "fixture").extended_cost == pytest.approx(450.0)
+        assert t.summary.total_cost == pytest.approx(915.0)
+
+    def test_total_cost_is_none_when_nothing_priced(self):
+        s = sheet()
+        t = build_takeoff("p", [s], [pipe(s.id, 10.0)], [fitting(s.id)], [fixture(s.id)], settings())
+        assert t.summary.total_cost is None
+        assert all(line.extended_cost is None for line in t.lines)
+
+    def test_sort_order(self):
+        s = sheet()
+        pipes = [
+            pipe(s.id, 1.0, "GAS", 1.0), pipe(s.id, 1.0, "CW", 2.0), pipe(s.id, 1.0, "CW", 0.5),
+            pipe(s.id, 1.0, "VENT", 2.0), pipe(s.id, 1.0, "SAN", None), pipe(s.id, 1.0, "SAN", 4.0),
+            pipe(s.id, 1.0, "ZZZ", 1.0),
+        ]
+        t = build_takeoff("p", [s], pipes, [fitting(s.id, "tee", "CW", 1.0), fitting(s.id, "elbow_90", "SAN", 4.0)],
+                          [fixture(s.id, "floor_drain", "FD"), fixture(s.id, "water_closet", "WC")],
+                          settings(hanger_spacing_ft=10.0))
+        assert [ln.category for ln in t.lines] == ["pipe"] * 7 + ["fitting"] * 2 + ["fixture"] * 2 + ["hanger"] * 7
+        assert [(ln.system, ln.size_in) for ln in _lines(t, "pipe")] == [
+            ("SAN", 4.0), ("SAN", None), ("VENT", 2.0), ("CW", 0.5), ("CW", 2.0), ("GAS", 1.0), ("ZZZ", 1.0)
+        ]
+        assert [ln.system for ln in _lines(t, "fitting")] == ["SAN", "CW"]
+        assert [ln.item_type for ln in _lines(t, "fixture")] == ["water_closet", "floor_drain"]
+        assert _one(t, "pipe", system="ZZZ").system_name == "ZZZ"
+
+    def test_summary_totals(self):
+        s = sheet()
+        t = build_takeoff(
+            "p", [s],
+            [pipe(s.id, 10.0, "CW", 1.0), pipe(s.id, 20.0, "SAN", 4.0), pipe(s.id, 5.0, "CW", 0.5)],
+            [fitting(s.id), fitting(s.id, "tee")], [fixture(s.id)] * 3,
+            settings(waste_factor_pct=20.0),
+        )
+        assert t.summary.total_pipe_ft == pytest.approx(35.0)
+        assert t.summary.total_pipe_ft_with_waste == pytest.approx(42.0)
+        assert list(t.summary.by_system_ft.items()) == [("SAN", 20.0), ("CW", 15.0)]
+        assert (t.summary.fittings, t.summary.fixtures) == (2, 3)
+        assert t.project_id == "p" and t.generated_at.tzinfo is not None
+
+
+class TestRobustness:
+    def test_junk_values_never_raise(self):
+        s = sheet("P1.0", views=[view(1)])
+        pipes = [
+            pipe(s.id, float("nan"), "SAN", 2.0),
+            pipe(s.id, -5.0, "SAN", 2.0),
+            pipe(s.id, float("inf"), "SAN", 2.0),
+            pipe(s.id, 0.0, "SAN", 2.0),
+            pipe(s.id, 12.0, "", float("nan")),
+            pipe(s.id, 3.0, "san", -2.0),
+            pipe(s.id, 4.0, "san", 2.0),
+        ]
+        fittings = [fitting(s.id, "", "", float("inf"), float("nan"))]
+        fixtures = [fixture(s.id, "", "")]
+        t = build_takeoff("p", [s], pipes, fittings, fixtures,
+                          settings(waste_factor_pct=float("nan"), hanger_spacing_ft=float("inf")))
+        assert "P1.0: 3 pipe runs in NTS/unscaled views not measured" in t.warnings
+        assert _one(t, "pipe", system="SAN", size_in=2.0).quantity == pytest.approx(4.0)
+        assert _one(t, "pipe", system="SAN", size_in=None).quantity == pytest.approx(3.0)
+        assert _one(t, "pipe", system="UNKNOWN").quantity == pytest.approx(12.0)
+        assert all(line.waste_pct == 0.0 for line in t.lines)
+        assert _lines(t, "hanger") == []
+        assert _one(t, "fitting").description == "Other — Unclassified Pipe"
+        assert _one(t, "fixture").description == "Other"
+
+    def test_large_project_is_fast(self):
+        sheets = [sheet(f"P{i}.0") for i in range(20)]
+        systems = list(SYSTEMS)
+        pipes = [
+            pipe(sheets[i % 20].id, 1.0 + (i % 7), systems[i % len(systems)], (0.5, 1.0, 2.0, 4.0)[i % 4])
+            for i in range(20_000)
+        ]
+        fittings = [fitting(sheets[i % 20].id, "tee", "SAN", 2.0) for i in range(5_000)]
+        start = time.perf_counter()
+        t = build_takeoff("p", sheets, pipes, fittings, [], settings(hanger_spacing_ft=8.0))
+        assert time.perf_counter() - start < 5.0
+        assert t.summary.total_pipe_ft == pytest.approx(sum(p.length_ft for p in pipes))
+        assert t.summary.fittings == 5_000
+
+
+# ======================================================================= exports
+
+@pytest.fixture()
+def sample():
+    """A small but varied project: two sheets, existing pipe, unmeasured pipe, prices."""
+    s1 = sheet("P1.0", page_index=0, title="PLUMBING PLAN")
+    s2 = sheet("P1.1", page_index=1, title="WASTE & VENT", views=[view(1), view(2, "riser", scale=NTS)])
+    pipes = [
+        pipe(s1.id, 30.0, "SAN", 4.0), pipe(s1.id, 12.5, "VENT", 2.0), pipe(s2.id, 22.0, "VENT", 2.0),
+        pipe(s1.id, 40.0, "CW", 0.75, existing=True), pipe(s2.id, None, "SAN", 3.0, view_id=2),
+    ]
+    fittings = [fitting(s1.id, "tee", "SAN", 4.0, 2.0), fitting(s2.id, "elbow_90", "VENT", 2.0)]
+    fixtures = [fixture(s1.id, "water_closet", "WC"), fixture(s2.id, "floor_drain", "FD")]
+    st = settings(waste_factor_pct=10.0, hanger_spacing_ft=8.0, fitting_unit_cost={"tee": 12.5})
+    t = build_takeoff("proj", [s1, s2], pipes, fittings, fixtures, st, include_existing=True)
+    return {"sheets": [s1, s2], "pipes": pipes, "fittings": fittings, "fixtures": fixtures, "takeoff": t}
+
+
+class TestCsv:
+    def test_round_trip(self, sample):
+        t = sample["takeoff"]
+        data = to_csv(t)
+        assert data.startswith(b"\xef\xbb\xbf")
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+        assert tuple(rows[0]) == CSV_COLUMNS
+        assert len(rows) == len(t.lines) + 1
+        records = [dict(zip(rows[0], r)) for r in rows[1:]]
+        san = next(r for r in records if r["Category"] == "pipe" and r["System"] == "SAN")
+        assert san["Description"] == '4" PVC DWV Sch 40 — Sanitary / Waste'
+        assert float(san["Quantity"]) == pytest.approx(30.0)
+        assert float(san["Quantity w/ Waste"]) == pytest.approx(33.0)
+        assert san["Sticks"] == "2" and san["Unit"] == "LF" and san["Existing"] == "No"
+        vent = next(r for r in records if r["Category"] == "pipe" and r["System"] == "VENT")
+        assert vent["Sheets"] == "P1.0, P1.1"
+        existing = next(r for r in records if r["Existing"] == "Yes" and r["Category"] == "pipe")
+        assert existing["Description"].startswith("(E) ")
+        tee = next(r for r in records if r["Item Type"] == "tee")
+        assert tee["Size 2"] == '2"' and tee["Quantity"] == "1" and tee["Unit"] == "EA"
+        assert tee["Extended Cost"] == "12.50"
+
+    def test_formula_injection_is_neutralized(self):
+        s = sheet("=HYPERLINK(\"http://x\")")
+        t = build_takeoff("p", [s], [pipe(s.id, 10.0)], [], [], settings())
+        rows = list(csv.reader(io.StringIO(to_csv(t).decode("utf-8-sig"))))
+        assert rows[1][CSV_COLUMNS.index("Sheets")].startswith("'=")
+
+    def test_empty_takeoff_has_header_only(self):
+        t = build_takeoff("p", [], [], [], [], settings())
+        assert to_csv(t).decode("utf-8-sig").strip() == ",".join(CSV_COLUMNS)
+
+
+class TestXlsx:
+    def test_workbook_structure_and_values(self, sample):
+        t = sample["takeoff"]
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "Client TI", sample["sheets"])))
+        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet"]
+
+        pipe_ws = wb["Pipe"]
+        headers = [c.value for c in pipe_ws[1]]
+        assert headers[:6] == ["System", "Size", "Material", "Description", "Existing", "LF"]
+        assert pipe_ws["A1"].font.bold and pipe_ws["A1"].fill.fgColor.rgb.endswith("1F2937")
+        assert pipe_ws.freeze_panes == "A2"
+        pipe_lines = _lines(t, "pipe")
+        assert pipe_ws.auto_filter.ref == f"A1:L{len(pipe_lines) + 1}"
+        lf_col = headers.index("LF") + 1
+        for r, line in enumerate(pipe_lines, start=2):
+            assert pipe_ws.cell(row=r, column=4).value == line.description
+            cell = pipe_ws.cell(row=r, column=lf_col)
+            assert cell.value == pytest.approx(line.quantity) and cell.number_format == "#,##0.0"
+        total_row = len(pipe_lines) + 2
+        assert pipe_ws.cell(row=total_row, column=1).value == "Total"
+        assert pipe_ws.cell(row=total_row, column=lf_col).value == f"=SUM(F2:F{total_row - 1})"
+        assert pipe_ws.column_dimensions["D"].width > 20
+
+        fit_ws = wb["Fittings"]
+        qty_col = [c.value for c in fit_ws[1]].index("Qty (EA)") + 1
+        assert fit_ws.cell(row=2, column=qty_col).number_format == "#,##0"
+        assert {fit_ws.cell(row=r, column=2).value for r in (2, 3)} == {"Tee", "90° Elbow"}
+        assert wb["Fixtures"].cell(row=2, column=1).value in {"Water Closet (WC)", "Floor Drain (FD)"}
+        assert wb["Hangers"].max_row == len(_lines(t, "hanger")) + 2
+
+        summary = wb["Summary"]
+        values = {row[0]: row[1] for row in summary.iter_rows(min_col=1, max_col=2, values_only=True) if row[0]}
+        assert values["Project"] == "Client TI"
+        assert values["Total pipe (LF)"] == pytest.approx(t.summary.total_pipe_ft)
+        assert values["Fittings (EA)"] == t.summary.fittings
+        assert values["Total priced cost"] == pytest.approx(12.5)
+        assert "Sanitary / Waste" in values and "Vent" in values  # LF by system table
+        assert any(isinstance(k, str) and "NTS/unscaled" in k for k in values)  # review notes
+
+        by_sheet = wb["By Sheet"]
+        assert [by_sheet.cell(row=r, column=1).value for r in (2, 3)] == ["P1.0", "P1.1"]
+        assert by_sheet.cell(row=2, column=4).value == "Yes"
+
+    def test_untrusted_text_is_stored_as_text(self):
+        s = sheet("=1+1")
+        t = build_takeoff("p", [s], [pipe(s.id, 10.0)], [], [], settings())
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "=evil()", [s])))
+        assert wb["Summary"]["A2"].data_type == "s" and wb["Summary"]["A2"].value == "=evil()"
+        assert wb["By Sheet"]["A2"].data_type == "s"
+
+    def test_empty_takeoff_still_has_every_tab(self):
+        t = build_takeoff("p", [], [], [], [], settings())
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "Empty", [])))
+        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet"]
+        assert wb["Pipe"]["A2"].value == "No items"
+
+
+# --------------------------------------------------------------------- marked PDF
+
+def _render(page: pymupdf.Page, dpi: int = 144) -> tuple[np.ndarray, float]:
+    pix = page.get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csRGB)
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width * 3]
+    return img.reshape(pix.height, pix.width, 3).astype(int), dpi / 72.0
+
+
+def _rgb_at(img: np.ndarray, zoom: float, x: float, y: float) -> tuple[int, int, int]:
+    r, g, b = img[int(round(y * zoom)), int(round(x * zoom))]
+    return int(r), int(g), int(b)
+
+
+class TestMarkedPdf:
+    def test_overlay_lands_at_display_coordinates_on_rotated_page(self, tmp_path):
+        # Unrotated 600 x 400 page rotated 90 deg -> displayed as 400 wide x 600 tall.
+        src = make_source_pdf(tmp_path / "src.pdf", [(600, 400, 90)])
+        s = sheet("P1.0", width=400, height=600, rotation=90)
+        cw = pipe(s.id, 20.0, "CW", 4.0, points=[(60.0, 300.0), (340.0, 300.0)])  # horizontal on screen
+        fx = fixture(s.id, bbox=(150.0, 450.0, 200.0, 500.0))
+        t = build_takeoff("p", [s], [cw], [], [fx], settings())
+        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(src), 0, s, [cw], [], [fx])], t, "Rotation test"))
+        page = out[1]
+        assert page.rotation == 90 and (page.rect.width, page.rect.height) == (400, 600)
+        img, zoom = _render(page)
+
+        r, g, b = _rgb_at(img, zoom, 200, 300)  # on the pipe: CW blue (#2563EB) blended
+        assert b > 200 and b - r > 60 and b - g > 50
+        for x, y in ((200, 285), (200, 315), (300, 200)):  # off the pipe: paper white
+            assert min(_rgb_at(img, zoom, x, y)) > 235
+        # Without the derotation the line would sit at unrotated (60..340, 300) = display x=100.
+        assert min(_rgb_at(img, zoom, 100, 150)) > 235
+
+        r, g, b = _rgb_at(img, zoom, 175, 475)  # fixture highlight: yellow tint
+        assert r > 235 and r - b > 25
+
+        footer = page.get_text("text")
+        assert "P1.0 — PLUMBING PLAN" in footer and "Pipe 20.0 LF (1 run)" in footer
+
+    def test_document_structure(self, tmp_path, sample):
+        src = make_source_pdf(tmp_path / "set.pdf", [(1224, 792, 0), (1224, 792, 0)])
+        s1, s2 = sample["sheets"]
+        pages = [
+            MarkedPage(str(src), 0, s1, [p for p in sample["pipes"] if p.sheet_id == s1.id],
+                       [f for f in sample["fittings"] if f.sheet_id == s1.id],
+                       [f for f in sample["fixtures"] if f.sheet_id == s1.id]),
+            MarkedPage(str(src), 1, s2, [p for p in sample["pipes"] if p.sheet_id == s2.id],
+                       [f for f in sample["fittings"] if f.sheet_id == s2.id],
+                       [f for f in sample["fixtures"] if f.sheet_id == s2.id]),
+        ]
+        out = pymupdf.open(stream=to_marked_pdf(pages, sample["takeoff"], "Client TI"))
+        assert out.page_count == 3
+        assert [entry[1:] for entry in out.get_toc()] == [
+            ["Takeoff summary", 1], ["P1.0 — PLUMBING PLAN", 2], ["P1.1 — WASTE & VENT", 3]
+        ]
+        summary = out[0].get_text()
+        assert "Piping Quantity Takeoff" in summary and "Client TI" in summary
+        assert '4" PVC DWV Sch 40 — Sanitary / Waste' in summary
+        assert '(E) 3/4" Copper Type L (ASTM B88) — Domestic Cold Water' in summary
+        assert "P1.1: 1 pipe run in NTS/unscaled views not measured" in summary
+        assert "Page 1 of 1" in summary
+        sheet_text = out[2].get_text()
+        assert "TAKEOFF MARKUP" in sheet_text and "BACKGROUND TEXT" in sheet_text
+        assert "Not measured (NTS / unscaled)  1 run" in sheet_text
+        assert "Riser / detail view items" not in sheet_text  # riser pipe is unmeasured, not a counted item
+
+    def test_unreadable_sources_are_reported_not_raised(self, tmp_path):
+        good = make_source_pdf(tmp_path / "good.pdf", [(612, 792, 0)])
+        junk = tmp_path / "junk.pdf"
+        junk.write_bytes(b"not a pdf at all")
+        s_ok, s_missing, s_junk, s_range = sheet("P1.0"), sheet("P9.9"), sheet("P8.8"), sheet("P7.7")
+        t = build_takeoff("p", [s_ok], [], [], [], settings())
+        pages = [
+            MarkedPage(str(good), 0, s_ok),
+            MarkedPage(str(tmp_path / "missing.pdf"), 0, s_missing),
+            MarkedPage(str(junk), 0, s_junk),
+            MarkedPage(str(good), 5, s_range),
+        ]
+        out = pymupdf.open(stream=to_marked_pdf(pages, t, "Robust"))
+        assert out.page_count == 2
+        text = out[0].get_text()
+        assert "P9.9: not included in this PDF — source PDF is missing" in text
+        assert "P8.8: not included in this PDF — source PDF could not be opened" in text
+        assert "P7.7: not included in this PDF — page 6 not in source PDF" in text
+        assert str(tmp_path) not in text  # never leak server paths
+
+    def test_junk_geometry_does_not_break_the_page(self, tmp_path):
+        src = make_source_pdf(tmp_path / "src.pdf", [(1224, 792, 0)])
+        s = sheet("P1.0", scale=NO_SCALE)
+        pipes = [
+            pipe(s.id, 5.0, points=[(float("nan"), 1.0), (10.0, 10.0)]),
+            pipe(s.id, 5.0, "NOPE", 1e9, points=[(1e7, 1e7), (-1e7, 5.0)]),
+            pipe(s.id, None, points=[(10.0, 10.0), (20.0, 20.0)]),
+        ]
+        fittings = [fitting(s.id, "mystery", "??", x=float("inf"), y=3.0), fitting(s.id, "cap", x=50, y=50)]
+        fixtures = [fixture(s.id, bbox=(500.0, 500.0, 400.0, 400.0), tag="=X"), fixture(s.id, bbox=(1, 1, 1, 1), tag=None)]
+        t = build_takeoff("p", [s], pipes, fittings, fixtures, settings())
+        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(src), 0, s, pipes, fittings, fixtures)], t, "Junk"))
+        assert out.page_count == 2
+        assert "Scale not set" in out[1].get_text()
+
+    def test_legend_goes_to_an_empty_corner(self, tmp_path):
+        path = tmp_path / "busy.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page(width=1224, height=792)
+        page.draw_rect(pymupdf.Rect(0, 0, 612, 396), color=(0, 0, 0), fill=(0, 0, 0))  # top-left busy
+        page.draw_rect(pymupdf.Rect(0, 396, 612, 792), color=(0, 0, 0), fill=(0.2, 0.2, 0.2))  # bottom-left busy
+        page.draw_rect(pymupdf.Rect(900, 500, 1224, 792), color=(0, 0, 0), fill=(0, 0, 0))  # title block
+        doc.save(str(path))
+        s = sheet("P1.0")
+        t = build_takeoff("p", [s], [], [], [], settings())
+        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(path), 0, s)], t, "Legend"))
+        hits = out[1].search_for("TAKEOFF MARKUP")
+        assert hits, "legend title not found"
+        assert hits[0].x0 > 612 and hits[0].y1 < 396  # top-right is the only clean corner
+
+    def test_pages_from_one_source_share_resources(self, tmp_path):
+        path = tmp_path / "img.pdf"
+        samples = np.random.default_rng(0).integers(0, 255, size=400 * 300, dtype=np.uint8).tobytes()
+        pix = pymupdf.Pixmap(pymupdf.csGRAY, 400, 300, samples, False)  # incompressible noise
+        doc = pymupdf.open()
+        xref = doc.new_page(width=1224, height=792).insert_image(pymupdf.Rect(0, 0, 1224, 792), pixmap=pix)
+        for _ in range(2):
+            doc.new_page(width=1224, height=792).insert_image(pymupdf.Rect(0, 0, 1224, 792), xref=xref)
+        doc.save(str(path))
+        sheets = [sheet(f"P{i}.0", page_index=i) for i in range(3)]
+        t = build_takeoff("p", sheets, [], [], [], settings())
+        data = to_marked_pdf([MarkedPage(str(path), i, s) for i, s in enumerate(sheets)], t, "Images")
+        out = pymupdf.open(stream=data)
+        assert len({img[0] for page in out for img in page.get_images()}) == 1
+        assert len(data) < 2 * path.stat().st_size
+
+    def test_long_takeoff_paginates_summary(self, tmp_path):
+        s = sheet("P1.0")
+        pipes = [pipe(s.id, 10.0 + i, "SAN", 2.0, material=f"Material {i:03d}") for i in range(150)]
+        t = build_takeoff("p", [s], pipes, [], [], settings())
+        out = pymupdf.open(stream=to_marked_pdf([], t, "Big"))
+        assert out.page_count >= 3
+        texts = [page.get_text() for page in out]
+        assert f"Page 1 of {out.page_count}" in texts[0]
+        joined = "".join(texts)
+        assert all(f"Material {i:03d}" in joined for i in range(150))
+        assert "Description" in texts[1]  # table header repeated on continuation pages
+
+    def test_many_pipes_render_quickly(self, tmp_path):
+        src = make_source_pdf(tmp_path / "big.pdf", [(2592, 1728, 0)])
+        s = sheet("M1.0", width=2592, height=1728)
+        rng = np.random.default_rng(1)
+        pts = rng.uniform(50, 1700, size=(4000, 2, 2))
+        pipes = [pipe(s.id, 5.0, list(SYSTEMS)[i % 13], 2.0, points=[tuple(p[0]), tuple(p[1])]) for i, p in enumerate(pts)]
+        fittings = [fitting(s.id, "tee", x=float(x), y=float(y)) for x, y in pts[:2000, 0]]
+        t = build_takeoff("p", [s], pipes, fittings, [], settings())
+        start = time.perf_counter()
+        data = to_marked_pdf([MarkedPage(str(src), 0, s, pipes, fittings, [])], t, "Perf")
+        assert time.perf_counter() - start < 10.0
+        assert pymupdf.open(stream=data).page_count == 2
+
+
+@pytest.mark.skipif(not SCAN_SET.exists(), reason="client sample set not available")
+def test_marked_pdf_on_raster_client_set():
+    """The real set is raster-only: manual items must still mark up cleanly."""
+    src = pymupdf.open(str(SCAN_SET))
+    rect = src[0].rect
+    sheets = [sheet(f"P{i}.0", page_index=i, is_raster=True, width=rect.width, height=rect.height, scale=NO_SCALE)
+              for i in range(2)]
+    pipes = [pipe(s.id, None, "SAN", 4.0, points=[(300.0, 300.0), (700.0, 300.0)], source="manual") for s in sheets]
+    t = build_takeoff("p", sheets, pipes, [], [], settings())
+    assert t.warnings[0].startswith("P0.0 has no scale — 1 pipe run not measured")
+    out = pymupdf.open(stream=to_marked_pdf(
+        [MarkedPage(str(SCAN_SET), i, s, [pipes[i]]) for i, s in enumerate(sheets)], t, "Client set"))
+    assert out.page_count == 3
+    img, zoom = _render(out[1], dpi=72)
+    r, g, b = _rgb_at(img, zoom, 500, 300)
+    assert r > g and r > b  # sanitary brown, faded (unmeasured) but visible
+    assert not math.isclose(r, g, abs_tol=10)
