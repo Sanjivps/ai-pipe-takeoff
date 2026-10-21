@@ -347,6 +347,13 @@ _HANGER_COLS: tuple[_Col, ...] = (
 )
 
 
+def _basis_cols(cols: Sequence[_Col], lines: Sequence[TakeoffLine]) -> tuple[_Col, ...]:
+    """The Basis column only when a line of the tab has one (vertical pipe, couplings)."""
+    if any(getattr(line, "basis", None) for line in lines):
+        return tuple(cols)
+    return tuple(c for c in cols if c.header != "Basis")
+
+
 def _priced_cols(cols: Sequence[_Col], pricing: bool) -> tuple[_Col, ...]:
     """Without pricing the cost columns are left out (not just blank)."""
     return tuple(cols) if pricing else tuple(c for c in cols if c.fmt != _FMT_MONEY)
@@ -390,8 +397,10 @@ def to_xlsx(
 
     stamp = approval_stamp(approval if approval is not None else getattr(t, "approval", None))
     _write_summary(summary, t, project_name, by_category, pricing=pricing, stamp=stamp)
-    _write_table(wb.create_sheet("Pipe"), _priced_cols(_PIPE_COLS, pricing), by_category["pipe"])
-    _write_table(wb.create_sheet("Fittings"), _priced_cols(_FITTING_COLS, pricing), by_category["fitting"])
+    _write_table(wb.create_sheet("Pipe"), _basis_cols(_priced_cols(_PIPE_COLS, pricing), by_category["pipe"]),
+                 by_category["pipe"])
+    _write_table(wb.create_sheet("Fittings"),
+                 _basis_cols(_priced_cols(_FITTING_COLS, pricing), by_category["fitting"]), by_category["fitting"])
     _write_table(wb.create_sheet("Fixtures"), _priced_cols(_FIXTURE_COLS, pricing), by_category["fixture"])
     _write_table(wb.create_sheet("Hangers"), _HANGER_COLS, by_category["hanger"])
     _write_by_sheet(wb.create_sheet("By Sheet"), t, sheets, labels)
