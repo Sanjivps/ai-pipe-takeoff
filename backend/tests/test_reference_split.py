@@ -188,7 +188,10 @@ def test_set_extended_counts_the_level_plans_outside_the_callouts(extended_run):
     assert abs(tk["lf_err"]) <= 0.005, tk
     for system, lf in tk["truth_by_system"].items():
         assert tk["takeoff_by_system"].get(system, 0.0) == pytest.approx(lf, rel=0.01, abs=0.2), system
-    assert tk["takeoff_fixtures"] == tk["truth_fixtures"]
+    assert tk["takeoff_fixtures"] == tk["truth_fixtures"]  # tagged valves are not fixtures too
+    # in-line cleanouts are counted once, as fixtures (truth: fixture=true), never as components
+    assert not [ln for ln in extended_run.takeoff["lines"]
+                if ln["category"] == "fitting" and ln.get("item_type") == "cleanout"]
 
 
 def test_callout_pieces_end_on_the_drawn_boundary(extended_run):
