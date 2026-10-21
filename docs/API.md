@@ -191,7 +191,10 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   the viewer's review queue), sheets with items not marked reviewed, detected fittings that
   no longer match their pipe, then per-sheet notes (scans, missing scale, unmeasured pipe,
   riser/detail pipe left out, scale doubts). Auto-detected pipe, fittings and fixtures in
-  riser/detail views are not counted (they repeat the plans); hand-drawn ones are.
+  riser/detail views are not counted (they repeat the plans); hand-drawn ones are. The same goes for
+  reference-only views (`ViewOut.reference`): an enlarged-plan area of a main plan while the enlarged
+  plan's sheet is included, and the second plan of the same rooms (only the fixtures in `tags` when
+  `items` is `fixtures`).
 * **Pricing** is outside the takeoff scope and off by default (`ProjectSettings.show_pricing`
   false): `TakeoffLine.unit_cost` / `extended_cost` and `TakeoffSummary.total_cost` are `null`
   (the fields stay) and CSV / Excel / PDF exports have no cost columns or totals. With it on,

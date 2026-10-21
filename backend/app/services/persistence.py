@@ -167,6 +167,7 @@ def _views_json(views: Sequence[Any]) -> list[dict[str, Any]]:
                 "number": d.get("number"),
                 "kind": d.get("kind") if d.get("kind") in ("plan", "riser", "detail", "other") else "other",
                 "scale": coerce_scale(as_dict(d.get("scale"))),
+                "reference": d.get("reference") if isinstance(d.get("reference"), dict) else None,
             }
         )
     return out
@@ -218,7 +219,9 @@ def pipe_row(sheet_id: str, d: DetectedPipe, resolver: ScaleResolver) -> Optiona
         status="auto",
         notes=d.notes or None,
         length_ft=resolver.length_ft(pts, view_id),
-        meta={"label_ids": list(d.label_ids or [])},
+        # + material label / schedule cross-check facts (app.pipeline.materials / schedule_check)
+        meta={**(getattr(d, "meta", None) if isinstance(getattr(d, "meta", None), dict) else {}),
+              "label_ids": list(d.label_ids or [])},
     )
 
 

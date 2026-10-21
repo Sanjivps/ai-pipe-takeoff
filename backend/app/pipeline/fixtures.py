@@ -90,6 +90,15 @@ _EXCLUDED_VIEW_TITLE = re.compile(r"\b(LEGEND|SCHEDULE|ABBREVIATION|SYMBOLS?|GEN
 #: Count enclosed tags whose fixture type cannot be resolved (as type 'other').
 INCLUDE_UNKNOWN_TAGS = False
 _GENERIC_FIXTURE_TAG = re.compile(r"P-?\d{1,3}[A-Z]?")
+#: HVAC equipment and air devices (rooftop units, fans, diffusers, registers, grilles):
+#: not plumbing fixtures, never counted (HVAC is out of scope; count-by-example still works).
+_HVAC_TAG = re.compile(
+    r"(?:RTU|AHU|MAU|DOAS|ERV|HRV|VAV|FCU|CUH|UH|ACCU|EF|SF|RF|VF|TF|SD|SR|SG|RG|RR|EG|ER|TG|LD)"
+    r"-?\d{0,3}[A-Z]?")
+#: On a sheet full of duct callouts these are controls, not plumbing: thermostats ("T"),
+#: sensors ("CO-2", "TS"), humidistats.
+_HVAC_SHEET_TAG = re.compile(r"T|TS|H|HS|CO-?\d{1,2}|CO2|SS-?\d{0,2}")
+_DUCT_CALLOUT = re.compile(r"^\s*\d{1,2}\s*[xX×]\s*\d{1,2}\b")
 
 _MAX_WINDOW_SEGMENTS = 900  # more linework than this around a text = hatch/clutter, not a tag
 _MAX_MULTIPLIER = 99
@@ -1399,6 +1408,27 @@ class SymbolTemplate:
     signature: VectorSignature
 
 
+#: A legend symbol is matched on the plans only when it is at least this many times the
+#: height of the sheet's typical lettering (see ``_symbol_template``).
+SYMBOL_MIN_TEXT_HEIGHTS = 1.25
+SYMBOL_MIN_PT = 6.0  # ... and at least this big on the sheet (1/12"): smaller marks are not distinctive
+
+
+def _distinctive(sig: VectorSignature, text_h: float) -> bool:
+    """Can this legend graphic be matched on plans without flooding them with false hits?
+    A graphic no bigger than the legend's own lettering (a reduced print's tiny valve
+    bow-tie or dot) or a flat one (a line with a tick) is not distinctive: it would match
+    every small mark, equipment outline and logo."""
+    return (max(sig.w, sig.h) >= max(SYMBOL_MIN_PT, SYMBOL_MIN_TEXT_HEIGHTS * text_h)
+            and min(sig.w, sig.h) >= 0.6 * text_h and sig.w * sig.h >= 1.5 * text_h * text_h)
+
+
+def _text_height(page: PageData) -> float:
+    """Median font size of the page's text (0 when it has none)."""
+    sizes = [float(t.size) for t in page.texts if t.size and 0.5 <= t.size <= 72.0]
+    return float(np.median(sizes)) if sizes else 0.0
+
+
 def build_symbol_library(legend: Legend | None, pages: Sequence[PageData]) -> list[SymbolTemplate]:
     """Turn ``legend.symbols`` into matchable vector templates.
 
@@ -1442,6 +1472,8 @@ def _symbol_template(sym: LegendSymbol, pages: Sequence[PageData], legend: Legen
         sig = build_signature(p, bbox)
         if sig is None or sig.n_segments < 2:
             continue
+        if not _distinctive(sig, _text_height(p)):
+            continue
         idx = _index(p)
         hb = bbox[3] - bbox[1]
         region = (bbox[0] - 2 * hb, bbox[1] - hb, bbox[2] + 40 * max(hb, 6.0), bbox[3] + hb)
@@ -1468,6 +1500,7 @@ class _FixtureGroup:
     count: int = 1
     has_symbol: bool = False
     source: str = "tag"
+    scheduled: bool = False  # the tag is a row of a schedule: its type is known, never re-typed
 
 
 def detect_fixtures(
@@ -1509,10 +1542,17 @@ def _detect_fixtures(
 
     groups: list[_FixtureGroup] = []
     tag_anchor_h: list[float] = []
+    hvac_sheet = sum(1 for sp in page.texts if sp.text and _DUCT_CALLOUT.match(sp.text)) >= 6
     for t in tags:
         try:
             if not _bbox_ok(t.bbox):
                 continue
+            tg = (t.tag or "").upper()
+            if not INCLUDE_UNKNOWN_TAGS and (_HVAC_TAG.fullmatch(tg) or (hvac_sheet and _HVAC_SHEET_TAG.fullmatch(tg))):
+                continue
+            if len(tg) == 1 and (t.enclosure_bbox is None
+                                 or (t.fixture_type or resolve_fixture_type(tg, legend)) in (None, "other")):
+                continue  # a lone letter is a grid bubble / keyed mark unless it names a fixture
             anchor = _norm_bbox(t.enclosure_bbox) if _bbox_ok(t.enclosure_bbox) else _norm_bbox(t.bbox)
             v = vloc.view_at(*_center(anchor))
             if vloc.excluded(v):
@@ -1542,7 +1582,8 @@ def _detect_fixtures(
                     if target is not None:
                         bbox, has_symbol = target, True
             groups.append(
-                _FixtureGroup(bbox, anchor, ftype or "other", t.tag, v.id if v else None, conf, has_symbol=has_symbol)
+                _FixtureGroup(bbox, anchor, ftype or "other", t.tag, v.id if v else None, conf, has_symbol=has_symbol,
+                              scheduled=in_sched)
             )
         except Exception as exc:
             log.warning("fixture tag %r skipped: %s", getattr(t, "tag", "?"), exc)
@@ -1564,6 +1605,8 @@ def _detect_fixtures(
                 v = vloc.view_at(*_center(bb))
                 if vloc.excluded(v):
                     continue
+                if _in_text_block(idx, bb):
+                    continue  # a logo / notes / title-block graphic, not a plan symbol
                 symbol_hits.append((bb, sc, tpl.fixture_type))
         except Exception as exc:
             log.warning("symbol %r matching failed: %s", tpl.label, exc)
@@ -1579,7 +1622,7 @@ def _detect_fixtures(
         for g in groups:
             if _iou(g.anchor, bb) > 0.3 or _contains_pt(g.anchor, *_center(bb)):
                 merged = True  # the hit is the tag itself (legend symbol drawn as a tag oval)
-                if g.type == "other":
+                if g.type == "other" and not g.scheduled:
                     g.type = ft
                 break
             if _iou(g.bbox, bb) > 0.3:
@@ -1590,7 +1633,7 @@ def _detect_fixtures(
             if merged:
                 if not g.has_symbol:
                     g.bbox, g.has_symbol = bb, True
-                if g.type == "other":
+                if g.type == "other" and not g.scheduled:
                     g.type = ft
                 g.confidence = min(0.99, g.confidence + 0.05)
                 break
@@ -1614,6 +1657,23 @@ def _detect_fixtures(
                 )
             )
     return out
+
+
+def _in_text_block(idx: _PageIndex, bb: BBox) -> bool:
+    """Is the graphic at ``bb`` set in a block of text (a consultant's logo with its
+    address lines, a notes column, a title block) rather than on the plan? True when text
+    covers at least a fifth of the area around it."""
+    w, h = bb[2] - bb[0], bb[3] - bb[1]
+    r = 2.0 * max(w, h, 1.0)
+    area_box = (bb[0] - r, bb[1] - r, bb[2] + r, bb[3] + r)
+    area = (area_box[2] - area_box[0]) * (area_box[3] - area_box[1])
+    covered = 0.0
+    for i in idx.texts_touching(area_box):
+        x0, y0, x1, y1 = idx.text_boxes[i]
+        ix = max(0.0, min(x1, area_box[2]) - max(x0, area_box[0]))
+        iy = max(0.0, min(y1, area_box[3]) - max(y0, area_box[1]))
+        covered += ix * iy
+    return covered >= 0.2 * area
 
 
 def _glyph_height(idx: _PageIndex, t: FixtureTag) -> float:

@@ -341,6 +341,20 @@ def _is_load_only(text: str) -> bool:
     return bool(s) and bool(_LOAD_RE.search(s)) and not _LOAD_RE.sub(" ", s).strip(" ,;()")
 
 
+#: A fraction glued to a system token with the inch mark lost ('1/2CW', '(E)1 1/4CD'):
+#: OCR of reduced prints often drops the tiny '"'.
+_NO_MARK_RE = re.compile(r"^(?P<pre>\((?:E|EX|N)\)\s*)?(?P<num>(?:\d{1,2}[ -])?\d{1,2}/(?:2|4|8|16))(?P<sys>[A-Z]{1,4})$")
+
+
+def _restore_inch_mark(s: str, aliases: Optional[Mapping[str, str]]) -> str:
+    if '"' in s:
+        return s
+    m = _NO_MARK_RE.match(s.strip())
+    if m is None or _lookup_system(m.group("sys"), aliases) is None:
+        return s
+    return f'{m.group("pre") or ""}{m.group("num")}"{m.group("sys")}'
+
+
 def parse_pipe_label(text: str, aliases: Optional[dict[str, str]] = None) -> Optional[PipeLabel]:
     """Parse one pipe annotation, e.g. ``'(E)1"G (84.5 CFH)'``; ``None`` if it is not a pipe label.
 
@@ -366,6 +380,7 @@ def _parse_label(text: str, aliases: Optional[Mapping[str, str]]) -> Optional[Pi
         return None
     if _REJECT_RE.search(s):
         return None
+    s = _restore_inch_mark(s, aliases)
     extra: dict[str, Any] = {}
 
     # --- annotations riding along with the label
@@ -784,6 +799,7 @@ def _find_pipe_labels(page: PageData, legend: Optional[Legend]) -> list[PipeLabe
     if not found:
         return []
     found = _drop_table_cells(found, runs)
+    found = _drop_duct_sizes(found, texts)
     _attach_loads(found, load_runs)
     out: list[PipeLabel] = []
     for f in found:
@@ -792,6 +808,21 @@ def _find_pipe_labels(page: PageData, legend: Optional[Legend]) -> list[PipeLabe
         out.append(lab)
     out.sort(key=lambda lb: (round(lb.bbox[1], 1), lb.bbox[0]))
     return out
+
+
+#: Rectangular duct callouts ("24x12", "10X6"): on a sheet full of them, a bare size
+#: without a system ('8"', the round duct to a diffuser whose Ø was lost) is a duct size.
+_DUCT_RECT_RE = re.compile(r"^\s*\d{1,2}\s*[xX×]\s*\d{1,2}\b")
+DUCT_SHEET_MIN_CALLOUTS = 6
+DUCT_BARE_MIN_IN = 5.0
+
+
+def _drop_duct_sizes(found: list[_Found], texts: Sequence[TextSpan]) -> list[_Found]:
+    n_duct = sum(1 for t in texts if _DUCT_RECT_RE.match(t.text or ""))
+    if n_duct < DUCT_SHEET_MIN_CALLOUTS:
+        return found
+    return [f for f in found
+            if f.label.system is not None or f.label.size_in is None or f.label.size_in < DUCT_BARE_MIN_IN]
 
 
 def _scan_run(run: TextRun, aliases: Optional[Mapping[str, str]], cache: dict[str, Optional[PipeLabel]]) -> list[_Found]:

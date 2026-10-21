@@ -65,6 +65,7 @@ from .sheet_meta import (
     TextLine,
     TitleBlockInfo,
     analyze_title_block,
+    match_sheet_number,
     page_segments,
     sheet_layout,
     text_lines,
@@ -352,6 +353,40 @@ def half_size_format(width_pt: float, height_pt: float) -> Optional[str]:
         if abs(a - s) <= 0.015 * s + 0.05 and abs(b - l) <= 0.015 * l + 0.05:
             return f"{s:g}x{l:g}"
     return None
+
+
+#: Cap height / font size of drafting fonts (Helvetica / Arial 0.72, RomanS ~0.75; the OCR
+#: reader reports sizes on the same basis, see ``ocr_text.CAP_HEIGHT_EM``).
+CAP_HEIGHT_EM = 0.74
+#: The smallest lettering CAD standards use on a full-size plot: 3/32" (0.09375 in) caps.
+STANDARD_CAP_PT = 6.75
+#: Lettering below this share of 3/32" means the sheet was printed reduced.
+REDUCED_TEXT_RATIO = 0.65
+
+
+def _fmt_inches(pt: float) -> str:
+    return f'{pt / 72.0:.2f}"'.replace('0.', '.', 1)
+
+
+def _reduced_print(s: ScaleInfo, cap: Optional[float], fmt: str) -> Optional[ScaleInfo]:
+    """The scale of a half-size print that has no dimensions to measure: the note's scale
+    halved when the lettering is far below standard CAD text height (3/32"), with a plain
+    warning and low confidence - the estimator confirms it by calibrating."""
+    if not s.pts_per_ft or cap is None or cap <= 0 or cap > REDUCED_TEXT_RATIO * STANDARD_CAP_PT:
+        return None
+    corrected = s.pts_per_ft * 0.5
+    stated = s.text or describe_scale(s.pts_per_ft)
+    return replace(
+        s,
+        pts_per_ft=corrected,
+        source="measured",
+        confidence=0.45,
+        warning=(f"This {fmt} sheet looks like a half-size print: its lettering is only {_fmt_inches(cap)} tall, "
+                 f"well below the 3/32\" (.09\") lettering of a full-size drawing, and there are no dimensions to "
+                 f"measure. So lengths use "
+                 f"{describe_scale(corrected)} instead of the {stated} written on the sheet. Confirm the scale by "
+                 "calibrating a known dimension (a door, a grid spacing or a fixture)."),
+    )
 
 
 def _half_size_warning(fmt: str) -> str:
@@ -807,7 +842,7 @@ class _ViewDetector:
         sheet_scale = self._sheet_scale(scale_lines)
         anchors = self._anchors(scale_lines)
         if not anchors:
-            return self._fallback(sheet_scale)
+            return self._finish(self._fallback(sheet_scale))
         if len(anchors) == 1:
             boxes = [self.layout.drawing_area]
         else:
@@ -827,7 +862,306 @@ class _ViewDetector:
                 kind=kind,  # type: ignore[arg-type]
                 scale=self._view_scale(a, kind, sheet_scale, boxes[i]),
             ))
-        return views
+        return self._finish(views)
+
+    # ------------------------------------------------------------------ sub-views
+    def _finish(self, views: list[View]) -> list[View]:
+        """Add the views that have no title of their own - untitled isometric diagrams drawn
+        inside a plan's region and enlarged-plan callout areas - re-number everything in
+        view order and mark plans that repeat another plan of the same sheet."""
+        if not views:
+            return views
+        extra: list[View] = []
+        for what, fn in (("isometric diagrams", self._iso_views), ("enlarged-plan callouts", self._callout_views)):
+            try:
+                extra += fn(views + extra)
+            except Exception:  # noqa: BLE001 - optional refinements never fail the views
+                log.exception("finding %s failed on page %s", what, getattr(self.page, "index", "?"))
+        allv = views + extra
+        order = _view_order([v.bbox for v in allv], self.H)
+        out = [replace(allv[i], id=k) for k, i in enumerate(order)]
+        try:
+            self._mark_duplicates(out)
+        except Exception:  # noqa: BLE001
+            log.exception("comparing plan views failed on page %s", getattr(self.page, "index", "?"))
+        return out
+
+    def _container(self, views: Sequence[View], box: BBox) -> Optional[View]:
+        """The smallest plan / other view holding most of ``box``."""
+        best = None
+        for v in views:
+            if v.kind not in ("plan", "other") or v.reference is not None:
+                continue
+            vb = tuple(v.bbox)
+            if _inter_area(box, vb) >= 0.7 * max(_area(box), 1e-9) and (best is None or _area(vb) < _area(tuple(best.bbox))):
+                best = v
+        return best
+
+    def _iso_views(self, views: Sequence[View]) -> list[View]:
+        """Isometric riser diagrams drawn inside a plan's region without a title of their
+        own: clusters of linework along both 30 and 150 degree axes. They become NTS riser
+        views so their pipe is never measured as plan length."""
+        if len(self.xy) == 0:
+            return []
+        med = max(self.med, 1.0)
+        x1, y1, x2, y2 = self.xy.T
+        ln = np.hypot(x2 - x1, y2 - y1)
+        ang = np.degrees(np.arctan2(-(y2 - y1), x2 - x1)) % 180.0
+        long_ = ~self.curve & (ln >= 1.5 * med)
+        a30 = long_ & (np.abs(ang - 30.0) <= _ISO_TOL_DEG)
+        a150 = long_ & (np.abs(ang - 150.0) <= _ISO_TOL_DEG)
+        iso = a30 | a150
+        if int(iso.sum()) < 6:
+            return []
+        da = self.layout.drawing_area
+        cell = float(np.clip(max(self.W, self.H) / 300.0, 3.0, 8.0))
+        pts, seg = _sample_points(self.xy[iso], cell)
+        gw, gh = int(math.ceil(self.W / cell)) + 1, int(math.ceil(self.H / cell)) + 1
+        gx = np.clip((pts[:, 0] / cell).astype(np.int64), 0, gw - 1)
+        gy = np.clip((pts[:, 1] / cell).astype(np.int64), 0, gh - 1)
+        occ = np.zeros((gh, gw), dtype=bool)
+        occ[gy, gx] = True
+        r = max(1, int(round(5.0 * med / cell)))
+        grown = ndimage.binary_dilation(occ, structure=np.ones((2 * r + 1, 2 * r + 1), dtype=bool))
+        lab, nlab = ndimage.label(grown)
+        if nlab == 0:
+            return []
+        iso_idx = np.flatnonzero(iso)
+        seg_lab = np.zeros(len(iso_idx), dtype=np.int64)
+        np.maximum.at(seg_lab, seg, lab[gy, gx])
+        mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+        out: list[View] = []
+        taken = [tuple(v.bbox) for v in views if v.kind in ("riser", "detail")]
+        for lb in range(1, nlab + 1):
+            m = seg_lab == lb
+            if not m.any():
+                continue
+            rows = iso_idx[m]
+            l30, l150 = float(ln[rows][a30[rows]].sum()), float(ln[rows][a150[rows]].sum())
+            if l30 + l150 < 25.0 * med or min(l30, l150) < 0.2 * (l30 + l150):
+                continue  # one direction only: hatching, a sloped wall
+            box = (float(min(x1[rows].min(), x2[rows].min())), float(min(y1[rows].min(), y2[rows].min())),
+                   float(max(x1[rows].max(), x2[rows].max())), float(max(y1[rows].max(), y2[rows].max())))
+            box = _clip(_expand(box, 2.0 * med), da)
+            inside = _inside(box, mx, my) & ~self.curve
+            total = float(ln[inside].sum())
+            if total <= 0 or (l30 + l150) < 0.25 * total:
+                continue
+            if any(_inter_area(box, b) >= 0.3 * min(_area(box), _area(b)) for b in taken):
+                continue  # already a titled riser / detail view
+            host = self._container(views, box)
+            if host is None or _area(box) > 0.6 * _area(tuple(host.bbox)):
+                continue
+            title = self._nearby_title(box, r"\bRISERS?\b|\bISOMETRICS?\b|\bISO\b|\bDIAGRAMS?\b")
+            out.append(View(
+                id=-1, bbox=_round_box(box), title=title or "Isometric diagram", number=None, kind="riser",
+                scale=ScaleInfo(nts=True, source="default", confidence=0.6,
+                                warning="This looks like an isometric (riser) diagram drawn inside the plan, so it is "
+                                        "treated as not to scale and its pipe is not counted as plan length."),
+            ))
+            taken.append(box)
+        return out
+
+    def _nearby_title(self, box: BBox, pattern: str) -> Optional[str]:
+        med = max(self.med, 1.0)
+        rx = re.compile(pattern)
+        best = None
+        for L in self.lines:
+            if not L.horizontal or len(L.text) > 60 or not rx.search(L.text.upper()):
+                continue
+            gap = max(box[0] - L.cx, L.cx - box[2], 0.0) + max(L.bbox[1] - box[3], box[1] - L.bbox[3], 0.0)
+            if gap <= 8.0 * med and (best is None or gap < best[0]):
+                best = (gap, L.text)
+        return _clean_title(best[1]) if best else None
+
+    # enlarged-plan callouts ------------------------------------------------------
+    def _sheet_refs(self) -> list[tuple[str, TextLine]]:
+        """References to other sheets in the drawing area (``P1.1`` under a callout bubble,
+        ``SEE ENLARGED PLAN 1/P1.1``)."""
+        own = _norm_sheet(self.tb.meta.sheet_number)
+        out = []
+        for L in self.lines:
+            if not L.horizontal or self.excluded(L) or not self.in_drawing_area(L) or L.size > 2.5 * self.med:
+                continue
+            for tok in re.split(r"[\s/:,()]+", L.text.upper()):
+                if not tok or not re.search(r"\d\.\d|\d{3}", tok) or match_sheet_number(tok) is None:
+                    continue
+                if _norm_sheet(tok) != own:
+                    out.append((_norm_sheet(tok), L))
+        return out
+
+    def _loops(self) -> list[tuple[BBox, float, int]]:
+        """Closed dashed outlines (enlarged-plan boundaries): ``(box, interior fraction,
+        loop number)`` per loop at least 40 pt across. An L-shaped
+        or stepped outline gives one box per band of rows of equal width, so the boxes
+        cover the enclosed area without its notch."""
+        page = self.page
+        styles = page.styles or {}
+        # Callout boundaries are dashed / phantom lines (walls and pipes are solid): pens with
+        # a dash pattern; heavy solid pens drawn as separate short pieces (exploded dashes);
+        # and "Print to PDF" heavy dashes, written as one small filled outline per dash.
+        dashed = {k for k, st in styles.items() if not k.startswith("fill|") and st.dashes}
+        heavy = {k for k, st in styles.items() if not k.startswith("fill|") and not st.dashes and st.width >= 0.5}
+        n_seg = {pa.id: len(pa.seg_ids) for pa in page.paths}
+        fill_paths = {pa.id for pa in page.paths if not pa.style and pa.fill
+                      and max(pa.bbox[2] - pa.bbox[0], pa.bbox[3] - pa.bbox[1]) <= 40.0 and len(pa.seg_ids) <= 80}
+        rows = [(sg.x1, sg.y1, sg.x2, sg.y2, sg.style) for sg in page.segments if sg.style in dashed]
+        rows += [(sg.x1, sg.y1, sg.x2, sg.y2, sg.style + "#pieces") for sg in page.segments
+                 if sg.style in heavy and n_seg.get(sg.path_id, 0) == 1
+                 and math.hypot(sg.x2 - sg.x1, sg.y2 - sg.y1) <= 12.0]
+        rows += [(sg.x1, sg.y1, sg.x2, sg.y2, "fill") for sg in page.segments
+                 if sg.style.startswith("fill|") and sg.path_id in fill_paths]
+        if not rows:
+            return []
+        cell = 1.5
+        gw, gh = int(math.ceil(self.W / cell)) + 2, int(math.ceil(self.H / cell)) + 2
+        da = self.layout.drawing_area
+        out: list[tuple[BBox, float, int]] = []
+        n_loops = 0
+        by_pen: dict[str, list[tuple[float, float, float, float]]] = {}
+        for x_1, y_1, x_2, y_2, st in rows:
+            by_pen.setdefault(st, []).append((x_1, y_1, x_2, y_2))
+        for st, segs in by_pen.items():
+            xy = np.asarray(segs, dtype=float)
+            xy = xy[np.isfinite(xy).all(axis=1)]
+            if len(xy) < 4:
+                continue
+            pts, _seg = _sample_points(xy, cell / 2.0)
+            gx = np.clip((pts[:, 0] / cell).astype(np.int64), 0, gw - 1)
+            gy = np.clip((pts[:, 1] / cell).astype(np.int64), 0, gh - 1)
+            occ = np.zeros((gh, gw), dtype=bool)
+            occ[gy, gx] = True
+            occ = ndimage.binary_dilation(occ, structure=np.ones((3, 3), dtype=bool), iterations=2)
+            lab, n = ndimage.label(occ)
+            for k, sl in enumerate(ndimage.find_objects(lab), start=1):
+                if sl is None:
+                    continue
+                h_, w_ = (sl[0].stop - sl[0].start) * cell, (sl[1].stop - sl[1].start) * cell
+                if h_ < 40.0 or w_ < 40.0:
+                    continue
+                comp = lab[sl] == k
+                holes = ndimage.binary_fill_holes(comp) & ~comp
+                if float(holes.sum()) < 0.45 * comp.size:
+                    continue
+                hl, nh = ndimage.label(holes)
+                sizes = np.bincount(hl.ravel(), minlength=nh + 1)
+                sizes[0] = 0
+                big = ndimage.binary_fill_holes(hl == int(np.argmax(sizes)))  # the area the outline encloses
+                interior = float(sizes.max()) / float(comp.size)
+                if interior < 0.45:
+                    continue
+                ys, xs = np.nonzero(big)
+                box = ((sl[1].start + xs.min() - 1) * cell, (sl[0].start + ys.min() - 1) * cell,
+                       (sl[1].start + xs.max() + 2) * cell, (sl[0].start + ys.max() + 2) * cell)
+                if box[2] - box[0] < 40.0 or box[3] - box[1] < 40.0:
+                    continue
+                if _area(box) >= 0.5 * _area(da):
+                    continue  # the sheet border
+                for r in _row_bands(big, 20.0 / cell, 6.0 / cell):
+                    band = ((sl[1].start + r[0] - 1) * cell, (sl[0].start + r[1] - 1) * cell,
+                            (sl[1].start + r[2] + 2) * cell, (sl[0].start + r[3] + 2) * cell)
+                    out.append((band, interior, n_loops))
+                n_loops += 1
+        return out
+
+    def _callout_views(self, views: Sequence[View]) -> list[View]:
+        """Areas of a plan drawn again, enlarged, on another sheet: a closed boundary (heavy
+        or dashed outline) next to a reference to that sheet (``1/P1.1`` bubbles, ``SEE
+        ENLARGED PLAN``). They become reference-only views (``View.reference``)."""
+        refs = self._sheet_refs()
+        # A sheet referenced all over the plan is a details sheet (equipment detail tags);
+        # an enlarged plan is called out once or twice.
+        seen = Counter(r for r, _L in refs)
+        refs = sorted((r for r in refs if seen[r[0]] <= 3), key=lambda r: seen[r[0]])
+        if not refs:
+            return []
+        loops = self._loops()
+        if not loops:
+            return []
+        med = max(self.med, 1.0)
+        reach = 12.0 * med
+        out: list[View] = []
+        used: set[int] = set()
+        for ref, L in refs:
+            best = None
+            for box, _f, k in loops:
+                inside = box[0] <= L.cx <= box[2] and box[1] <= L.cy <= box[3]
+                edge = min(abs(L.cx - box[0]), abs(L.cx - box[2]), abs(L.cy - box[1]), abs(L.cy - box[3]))
+                if inside:  # "SEE ENLARGED PLAN 1/P1.1" written inside the box, or a bubble on its edge
+                    gap = 0.0 if _CALLOUT_TEXT_RE.search(L.text.upper()) else edge
+                else:
+                    gap = _box_gap(L.bbox, box)
+                if gap <= reach and (best is None or gap < best[0]):
+                    best = (gap, k)
+            if best is None or best[1] in used:
+                continue
+            bands = [b for b, _f, k in loops if k == best[1]]
+            whole = _union(bands)
+            host = self._container(views, whole)
+            if host is None or _area(whole) > 0.6 * _area(tuple(host.bbox)):
+                continue
+            used.add(best[1])
+            note = (f"This area is drawn enlarged on sheet {ref}. Its items are shown here for reference and "
+                    f"counted on {ref}; they count on this sheet only if {ref} is left out of the takeoff.")
+            for box in bands:
+                out.append(View(
+                    id=-1, bbox=_round_box(box), title=f"Enlarged plan area (see {ref})", number=None, kind="plan",
+                    scale=replace(host.scale),
+                    reference={"kind": "enlarged", "sheet": ref, "view": None, "items": "all", "note": note},
+                ))
+        return out
+
+    # duplicate plans ----------------------------------------------------------
+    def _view_tokens(self, v: View) -> list[tuple[str, float, float]]:
+        b = tuple(v.bbox)
+        out = []
+        for L in self.lines:
+            t = L.text.strip().upper()
+            if not L.horizontal or not (b[0] <= L.cx <= b[2] and b[1] <= L.cy <= b[3]):
+                continue
+            if not t or len(t) > 14 or '"' in t or parse_scale_text(t) is not None or not re.search(r"[A-Z0-9]", t):
+                continue
+            out.append((t, L.cx, L.cy))
+        return out
+
+    def _mark_duplicates(self, views: list[View]) -> None:
+        """Two plans of the same rooms on one sheet (same room names / tags at the same
+        relative positions): the second one becomes reference-only - fixtures only when the
+        titles name different piping systems (a water plan and a waste & vent plan)."""
+        plans = [v for v in views if v.kind == "plan" and v.reference is None]
+        if len(plans) < 2:
+            return
+        med = max(self.med, 1.0)
+        toks = {v.id: self._view_tokens(v) for v in plans}
+        marked: set[int] = set()
+        for i, A in enumerate(plans):
+            for B in plans[i + 1:]:
+                if A.id in marked or B.id in marked:
+                    continue
+                pa, pb = A.scale.pts_per_ft, B.scale.pts_per_ft
+                if pa and pb and abs(pa / pb - 1.0) > 0.03:
+                    continue
+                n, matched, common = _translation_matches(toks[A.id], toks[B.id], 1.5 * med)
+                if matched < 6 or matched < 0.3 * n:
+                    continue
+                fa, fb = _title_systems(A.title), _title_systems(B.title)
+                if fa and fb and fa != fb:
+                    items = "fixtures"  # a water plan and a waste & vent plan of the same rooms
+                elif _norm_title(A.title) == _norm_title(B.title):
+                    items = "all"  # the same plan drawn twice
+                else:
+                    continue  # other levels / units with the same layout: both count
+                keep, ref = A, B
+                what = "fixtures drawn on both plans are" if items == "fixtures" else "items are"
+                note = (f"{_view_name(ref)} shows the same rooms as {_view_name(keep)}, so its {what} shown for "
+                        f"reference only and counted once, on {_view_name(keep)}.")
+                if items == "fixtures":
+                    note += " Pipe is counted on both plans (they show different systems)."
+                both = {t for t, _x, _y in toks[A.id]} & {t for t, _x, _y in toks[B.id]}
+                tags = sorted(t for t in both if re.fullmatch(r"[A-Z][A-Z0-9-]{0,7}", t)) if items == "fixtures" else None
+                ref.reference = {"kind": "duplicate", "sheet": None, "view": keep.id, "items": items, "tags": tags,
+                                 "note": note[:1].upper() + note[1:]}
+                marked.add(ref.id)
 
     # ------------------------------------------------------------------ scales
     def _scale_lines(self) -> list[_ScaleLine]:
@@ -867,8 +1201,26 @@ class _ViewDetector:
         else:
             s = ScaleInfo()
         if s.pts_per_ft and not s.nts:
-            s = _reconcile(s, self.measured(bbox), self.half)
+            measured = self.measured(bbox)
+            if measured is None and self.half and s.source == "text":
+                reduced = _reduced_print(s, self.cap_height(), self.half)
+                if reduced is not None:
+                    return reduced
+            s = _reconcile(s, measured, self.half)
         return s
+
+    def cap_height(self, region: Optional[BBox] = None) -> Optional[float]:
+        """Typical cap height (pt) of the short annotations (pipe labels, tags, room names)
+        in ``region`` - the drawing area by default: lettering is uniform over a sheet - or
+        None with too few of them."""
+        region = region or self.layout.drawing_area
+        sizes = [float(t.size) for t in self.page.texts
+                 if t.text and len(t.text.strip()) <= 14 and 0.5 <= (t.size or 0) <= 72.0
+                 and region[0] <= (t.bbox[0] + t.bbox[2]) / 2 <= region[2]
+                 and region[1] <= (t.bbox[1] + t.bbox[3]) / 2 <= region[3]]
+        if len(sizes) < 15:
+            return None
+        return CAP_HEIGHT_EM * float(np.median(sizes))
 
     def _fallback(self, sheet_scale: Optional[ScaleInfo]) -> list[View]:
         """No view titles: one view over the drawing area if any scale is known."""
@@ -1136,6 +1488,7 @@ class _ViewDetector:
         max_gap = 0.4 * dah
         cost = np.full(nlab + 1, np.inf)
         owner = np.full(nlab + 1, -1, dtype=np.int64)
+        seen_by: dict[int, list[int]] = {}
         for ai, a in enumerate(anchors):
             seen = _seen(sig_lab, a.ann, cell, max_gap, up=True) or _seen(lab, a.ann, cell, max_gap, up=True)
             if not seen:
@@ -1145,6 +1498,7 @@ class _ViewDetector:
                 wide = (a.ann[0] - aw, a.ann[1], a.ann[2] + 4 * aw, a.ann[3])
                 seen = {lb: g + 0.5 * aw for lb, g in _seen(sig_lab, wide, cell, max_gap, up=True).items()}
             for lb, g in seen.items():
+                seen_by.setdefault(lb, []).append(ai)
                 if g < cost[lb]:
                     cost[lb], owner[lb] = g, ai
         # Titles that see nothing above may sit above their view.
@@ -1175,6 +1529,7 @@ class _ViewDetector:
                 break
 
         point_owner = owner[plab]
+        self._split_shared_blobs(anchors, seen_by, plab, pts, point_owner)
         boxes: list[BBox] = []
         for ai in range(len(anchors)):
             m = point_owner == ai
@@ -1185,6 +1540,31 @@ class _ViewDetector:
                 boxes.append(fallback[ai])
         boxes = _resolve_overlaps(boxes, pts, point_owner)
         return [_clip(_expand(b, cell), da) for b in boxes]
+
+    @staticmethod
+    def _split_shared_blobs(anchors: Sequence[_Anchor], seen_by: dict[int, list[int]], plab: np.ndarray,
+                            pts: np.ndarray, point_owner: np.ndarray) -> None:
+        """Side-by-side views joined into one blob (two partial plans of the same rooms
+        tied together by a grid line or the building outline) are split between the
+        titles that all see the blob above them: each point goes to the title whose
+        centre is nearest along the row of titles (in place on ``point_owner``)."""
+        for lb, ais in seen_by.items():
+            ais = sorted(set(ais))
+            if len(ais) < 2:
+                continue
+            # titles in one row (similar height on the sheet), side by side
+            ys = [(anchors[ai].ann[1] + anchors[ai].ann[3]) / 2 for ai in ais]
+            size = max(anchors[ai].size for ai in ais)
+            if max(ys) - min(ys) > 4.0 * size:
+                continue
+            xs = np.array([(anchors[ai].ann[0] + anchors[ai].ann[2]) / 2 for ai in ais])
+            if np.min(np.diff(np.sort(xs))) < 10.0 * size:
+                continue
+            m = plab == lb
+            if not m.any():
+                continue
+            near = np.argmin(np.abs(pts[m, 0][:, None] - xs[None, :]), axis=1)
+            point_owner[np.flatnonzero(m)] = np.array(ais)[near]
 
     def _non_view_components(self, raw: np.ndarray, nraw: int, praw: np.ndarray, pt_seg: np.ndarray,
                              pts: np.ndarray, cell: float) -> np.ndarray:
@@ -1381,6 +1761,102 @@ def _resolve_overlaps(boxes: list[BBox], pts: np.ndarray, owner: np.ndarray) -> 
         if not changed:
             break
     return boxes
+
+
+_ISO_TOL_DEG = 3.0
+_TITLE_SYSTEMS = (
+    ("water", re.compile(r"\bWATER\b|\bDOMESTIC\b")),
+    ("dwv", re.compile(r"\bWASTE\b|\bVENT\b|\bSANITARY\b|\bSOIL\b|\bDWV\b")),
+    ("gas", re.compile(r"\bGAS\b")),
+    ("storm", re.compile(r"\bSTORM\b|\bROOF\s+DRAIN")),
+)
+
+
+def _row_bands(mask: np.ndarray, min_rows: float, tol: float = 2.0) -> list[tuple[int, int, int, int]]:
+    """Rectangles ``(c0, r0, c1, r1)`` (grid cells, inclusive) covering a row-convex
+    region: consecutive rows whose left / right ends agree within ``tol`` cells form one band;
+    bands thinner than ``min_rows`` join the band above."""
+    rows = np.flatnonzero(mask.any(axis=1))
+    if not len(rows):
+        return []
+    bands: list[list[int]] = []
+    for r in rows:
+        cols = np.flatnonzero(mask[r])
+        c0, c1 = int(cols.min()), int(cols.max())
+        if bands and r == bands[-1][3] + 1 and abs(c0 - bands[-1][4]) <= tol and abs(c1 - bands[-1][5]) <= tol:
+            b = bands[-1]
+            b[0], b[2], b[3] = min(b[0], c0), max(b[2], c1), int(r)
+        else:
+            bands.append([c0, int(r), c1, int(r), c0, c1])
+    out: list[list[int]] = []
+    for b in bands:
+        if out and (b[3] - b[1] + 1) < min_rows:
+            out[-1][0], out[-1][2], out[-1][3] = min(out[-1][0], b[0]), max(out[-1][2], b[2]), b[3]
+        else:
+            out.append(b)
+    if len(out) > 1 and (out[0][3] - out[0][1] + 1) < min_rows:
+        first = out.pop(0)
+        out[0][0], out[0][2], out[0][1] = min(out[0][0], first[0]), max(out[0][2], first[2]), first[1]
+    return [(b[0], b[1], b[2], b[3]) for b in out]
+
+
+_CALLOUT_TEXT_RE = re.compile(r"\bENLARGED\b|\bSEE\b|\bREFER\b")
+
+
+def _norm_sheet(number: Optional[str]) -> str:
+    return re.sub(r"[\s\-_]+", "", (number or "").upper()).strip(".,;:")
+
+
+def _box_gap(a: BBox, b: BBox) -> float:
+    dx = max(a[0] - b[2], b[0] - a[2], 0.0)
+    dy = max(a[1] - b[3], b[1] - a[3], 0.0)
+    return math.hypot(dx, dy)
+
+
+def _norm_title(title: Optional[str]) -> str:
+    return re.sub(r"[^A-Z0-9]+", " ", (title or "").upper()).strip()
+
+
+def _title_systems(title: Optional[str]) -> frozenset[str]:
+    t = (title or "").upper().replace("WATER HEATER", "")
+    return frozenset(name for name, rx in _TITLE_SYSTEMS if rx.search(t))
+
+
+def _view_name(v: View) -> str:
+    if v.number and v.title:
+        return f"view {v.number} ({v.title})"
+    return f"view {v.title}" if v.title else f"view {v.id + 1}"
+
+
+def _translation_matches(a: Sequence[tuple[str, float, float]], b: Sequence[tuple[str, float, float]],
+                         tol: float) -> tuple[int, int, set[str]]:
+    """(tokens in the smaller view, tokens of ``a`` found in ``b`` at the same place
+    after the best common shift, the texts found), voting the shift over identical texts."""
+    n = min(len(a), len(b))
+    if n == 0:
+        return 0, 0, set()
+    by_text: dict[str, list[tuple[float, float]]] = {}
+    for t, x, y in b:
+        by_text.setdefault(t, []).append((x, y))
+    votes: Counter = Counter()
+    for t, x, y in a:
+        for bx, by in by_text.get(t, ())[:6]:
+            votes[(round((bx - x) / tol), round((by - y) / tol))] += 1
+    if not votes:
+        return n, 0, set()
+    (kx, ky), _c = votes.most_common(1)[0]
+    dx, dy = kx * tol, ky * tol
+    used: set[tuple[str, int]] = set()
+    matched = 0
+    found: set[str] = set()
+    for t, x, y in a:
+        for j, (bx, by) in enumerate(by_text.get(t, ())):
+            if (t, j) not in used and abs(bx - x - dx) <= 1.5 * tol and abs(by - y - dy) <= 1.5 * tol:
+                used.add((t, j))
+                matched += 1
+                found.add(t)
+                break
+    return n, matched, found
 
 
 def detect_views(page: PageData) -> list[View]:

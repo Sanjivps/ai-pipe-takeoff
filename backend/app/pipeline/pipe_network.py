@@ -61,7 +61,7 @@ from app.systems import SYSTEMS, TAG_TO_FIXTURE, size_label
 
 from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bend_chains, bridge_dash_runs, bridge_gaps, \
     build_graph, cluster_lines, find_risers, merge_collinear, subgraph
-from .pipe_styles import SegmentTable, StyleVerdict, classify_styles, style_stats
+from .pipe_styles import SegmentTable, StyleVerdict, classify_styles, color_lightness, duct_segments, style_stats
 from .types import (
     DetectedFitting,
     DetectedPipe,
@@ -118,6 +118,20 @@ def detect_pipes(
     settings: Optional[PipelineSettings] = None,
 ) -> PipeDetectionResult:
     """Detect pipe runs, fittings and per-style statistics on one sheet. Never raises."""
+    res = _detect_pipes(page, labels, views, legend, settings)
+    # Reference-only views (enlarged-plan areas, repeated plans) explain themselves once.
+    notes = []
+    for v in views or []:
+        ref = getattr(v, "reference", None)
+        note = ref.get("note") if isinstance(ref, dict) else None
+        if note and note not in notes:
+            notes.append(str(note))
+    res.warnings = [*notes, *(w for w in res.warnings if w not in notes)]
+    return res
+
+
+def _detect_pipes(page: PageData, labels: Sequence[PipeLabel], views: Sequence[View], legend: Optional[Legend],
+                  settings: Optional[PipelineSettings]) -> PipeDetectionResult:
     settings = settings or PipelineSettings()
     if page.is_raster:
         return PipeDetectionResult(warnings=[
@@ -216,9 +230,12 @@ class _Detector:
         self.tol = Tolerances.build(self.text_size, self.settings.snap_tol_pt, self.settings.gap_bridge_pt,
                                     self.settings.min_pipe_len_pt)
         self._mark_inside_and_symbols()
+        # HVAC ductwork (out of scope) is never pipe: its strokes are taken out up front.
+        self.duct = duct_segments(self.page, self.table, self.tol.text)
+        self.table.inside &= ~self.duct
         votes = self._vote_labels()
         self.verdicts: list[StyleVerdict] = classify_styles(
-            self.page, self.table, votes, self.tol.text, self.legend, self.settings, bool(self.views))
+            self.page, self.table, votes, self.tol.text, self.legend, self.settings, bool(self.views), self.duct)
         stats = style_stats(self.verdicts, self.tol.text)
         pipe_style = np.array([v.is_pipe for v in self.verdicts], dtype=bool)
         if not pipe_style.any():
@@ -348,15 +365,38 @@ class _Detector:
         # arrowheads: vertices of tiny closed paths of any pen (CAD arrows are often fill-only)
         segs = self.page.segments
         verts: list[tuple[float, float]] = []
+        owner: list[int] = []
         lim_arrow = 1.3 * self.tol.text
-        for p in self.page.paths:
+        for k, p in enumerate(self.page.paths):
             x0, y0, x1, y1 = p.bbox
             if not p.closed or math.hypot(x1 - x0, y1 - y0) > lim_arrow or len(p.seg_ids) > 8:
                 continue
             for i in p.seg_ids:
                 if 0 <= i < len(segs):
                     verts.append((segs[i].x1, segs[i].y1))
+                    owner.append(k)
         self.arrow_kd = cKDTree(np.array(verts)) if verts else None
+        self.arrow_verts = np.array(verts) if verts else np.zeros((0, 2))
+        self.arrow_owner = np.array(owner, dtype=np.int64)
+
+    def _arrow_point(self, tip: np.ndarray, prev: np.ndarray, h: float) -> np.ndarray:
+        """The point of the arrowhead drawn at a leader's ``tip`` (the leader stroke often
+        stops at the arrowhead's base, a text height short of the pipe it points at)."""
+        if self.arrow_kd is None:
+            return tip
+        hit = self.arrow_kd.query_ball_point(tip, 0.3 * h)
+        if not hit:
+            return tip
+        paths = set(self.arrow_owner[hit].tolist())
+        pts = self.arrow_verts[np.isin(self.arrow_owner, list(paths))]
+        u = tip - prev
+        n = float(np.hypot(*u))
+        if n < 1e-9 or not len(pts):
+            return tip
+        u = u / n
+        along = (pts - tip) @ u
+        k = int(np.argmax(along))
+        return pts[k].copy() if 0.0 < along[k] <= 1.5 * h else tip
 
     def _drop_legend_samples(self) -> None:
         """Strokes lying entirely inside a legend line sample on this page are not pipe
@@ -460,11 +500,11 @@ class _Detector:
             if a1 * a2 <= 0 or abs(float((0.5 * (p1 + p2) - lb.c) @ n)) > 0.6 * h:
                 continue  # beside / through the text, or not on its middle line
             near, far, an = (p1, p2, a1) if abs(a1) < abs(a2) else (p2, p1, a2)
-            if not (lb.half - 0.3 * h <= abs(an) <= lb.half + 1.3 * h):
+            if not (lb.half - 0.8 * h <= abs(an) <= lb.half + 1.3 * h):
                 continue
             side = 1.0 if an > 0 else -1.0
             opp = lb.c - side * (lb.half + 0.8 * h) * lb.u
-            if any(int(c) != s and t.style[c] == t.style[s] and not t.small_closed[c]
+            if any(int(c) != s and t.style[c] == t.style[s] and not t.small_closed[c] and not t.curve[c]
                    for c in self.seg_tree.query(shapely.Point(*opp), predicate="dwithin", distance=0.8 * h)):
                 continue  # same pen on both sides of the text: an inline (broken) label
             rows, verts = [s], [near, far]
@@ -500,6 +540,10 @@ class _Detector:
                    for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.3 * h)):
                 continue  # the pen goes on: a polyline, not a leader
             arrow = self.arrow_kd is not None and bool(self.arrow_kd.query_ball_point(tip, 0.3 * h))
+            if arrow:
+                tip = self._arrow_point(tip, verts[-2], h)
+            leg = tip - verts[-2]
+            leg = leg / max(float(np.hypot(*leg)), 1e-9)
             w = st.width
             best = None
             for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * h):
@@ -510,11 +554,38 @@ class _Detector:
                 d = _point_seg_dist(tip, t.xy[c, :2], t.xy[c, 2:])
                 if not arrow and (d > 0.3 * h or cst is None or cst.width + 0.01 < w):
                     continue
+                d += self._target_penalty(c, leg, h)
                 if best is None or d < best[0]:
                     best = (d, c)
             if best is not None and (found is None or best[0] < found[0]):
                 found = (best[0], tip.copy(), best[1], arrow, rows)
         return None if found is None else found[1:]
+
+    def _small_shape_size(self, p: np.ndarray, h: float) -> float:
+        """Diagonal of the tiny closed shape (connection circle, dot) touching ``p``, else 0."""
+        if self.arrow_kd is None:
+            return 0.0
+        hit = self.arrow_kd.query_ball_point(p, 0.3 * h)
+        if not hit:
+            return 0.0
+        pts = self.arrow_verts[np.isin(self.arrow_owner, list(set(self.arrow_owner[hit].tolist())))]
+        span = pts.max(axis=0) - pts.min(axis=0)
+        return float(min(np.hypot(*span), 1.5 * h))
+
+    def _target_penalty(self, c: int, leg: np.ndarray, h: float) -> float:
+        """A leader points *across* the pipe it labels: a stroke running along the leader's
+        last leg (a wall the arrow happens to touch) or a light-gray background stroke is a
+        worse target than a dark stroke the leader meets at an angle."""
+        t = self.table
+        d = t.xy[c, 2:] - t.xy[c, :2]
+        n = float(np.hypot(*d))
+        pen = 0.0
+        if n > 1e-9 and abs(float(d[0] * leg[1] - d[1] * leg[0])) / n < 0.35:
+            pen += 0.6 * h
+        st = self.page.styles.get(t.keys[t.style[c]])
+        if st is not None and color_lightness(st.color) > 0.35:
+            pen += 0.4 * h
+        return pen
 
     def _vote_labels(self) -> list[tuple[int, Optional[str], Sequence[str]]]:
         """For every label, the style of the stroke it annotates."""
@@ -525,7 +596,7 @@ class _Detector:
         if not self.labels or not len(t):
             return []
         a, b = t.xy[:, :2], t.xy[:, 2:]
-        usable = ~t.curve & ~t.small_closed & (self.seg_len >= 0.3 * self.tol.text)
+        usable = ~t.curve & ~t.small_closed & (self.seg_len >= 0.3 * self.tol.text) & ~self.duct
         votes = []
         for lb in self.labels:
             h = lb.size
@@ -681,7 +752,9 @@ class _Detector:
             leader = None
             if lb.idx in self.landing_tips:
                 tip, arrow = self.landing_tips[lb.idx]
-                for e in self.edge_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * h):
+                # a leader ending on a fixture-connection circle at a pipe's end reaches across it
+                reach = 0.5 * h + self._small_shape_size(tip, h)
+                for e in self.edge_tree.query(shapely.Point(*tip), predicate="dwithin", distance=reach):
                     d = _point_seg_dist(tip, a[e], b[e])
                     p_sys = edge_sys[e]
                     d += 1.0 * h if (lb.systems and p_sys and p_sys not in lb.systems) else 0.0
@@ -764,7 +837,53 @@ class _Detector:
         comp_len = np.bincount(edge_comp, g.edge_length(), comp.max() + 1)
         comp_strong = np.bincount(edge_comp, strong[g.edge_group].astype(float), comp.max() + 1) > 0
         noise = ~labeled & ~comp_strong & (comp_len < 12.0 * self.tol.text)
-        self.edge_noise = noise[edge_comp]
+        self.edge_noise = noise[edge_comp] | self._equipment_loops(attachments, strong)
+
+    def _equipment_loops(self, attachments: list[_Attach], strong: np.ndarray) -> np.ndarray:
+        """Per edge: part of an equipment outline drawn with the piping pen (a rooftop
+        unit's box with an X and fans, a water heater casing) that gas / condensate piping
+        runs into. Piping is a tree, so closed figures are symbols: the small faces of the
+        drawn network are grouped, and a group that fills a rectangle 4-40 text heights a
+        side, with no label on any of its edges and no pen of its own system, is dropped
+        (outline and contents). Pipes that only touch it keep their length."""
+        g = self.graph
+        out = np.zeros(g.n_edges, dtype=bool)
+        if g.n_edges < 4:
+            return out
+        h = self.tol.text
+        a, b = g.nodes[g.edges[:, 0]], g.nodes[g.edges[:, 1]]
+        faces = [f for f in shapely.get_parts(shapely.polygonize(shapely.linestrings(np.stack([a, b], axis=1))))
+                 if not f.is_empty]
+        small = []
+        for f in faces:
+            x0, y0, x1, y1 = f.bounds
+            if max(x1 - x0, y1 - y0) <= 40.0 * h and f.area > 0:
+                small.append(f)
+        if not small:
+            return out
+        tree = shapely.STRtree(small)
+        pi, pj = tree.query(small, predicate="touches")
+        mat = coo_matrix((np.ones(len(pi)), (pi, pj)), shape=(len(small), len(small)))
+        _n, grp = connected_components(mat, directed=False)
+        labeled = np.zeros(g.n_edges, dtype=bool)
+        labeled[[at.edge for at in attachments]] = True
+        bad_pen = strong[g.edge_group]
+        edge_tree = shapely.STRtree(shapely.linestrings(np.stack([a, b], axis=1)))
+        for k in range(int(grp.max()) + 1):
+            region = shapely.union_all([small[i] for i in np.flatnonzero(grp == k)])
+            if region.geom_type != "Polygon":
+                continue
+            x0, y0, x1, y1 = region.bounds
+            w_, h_ = x1 - x0, y1 - y0
+            if not (4.0 * h <= min(w_, h_) and max(w_, h_) <= 40.0 * h):
+                continue
+            if region.area < 0.85 * w_ * h_:
+                continue  # not a box: a loop of pipe, a room
+            inside = edge_tree.query(region.buffer(0.05 * h), predicate="contains")
+            if not len(inside) or labeled[inside].any() or bad_pen[inside].any():
+                continue
+            out[inside] = True
+        return out
 
     # ------------------------------------------------------------------ lines
     def _trace_lines(self) -> None:

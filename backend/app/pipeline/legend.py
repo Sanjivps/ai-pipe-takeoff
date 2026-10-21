@@ -509,21 +509,31 @@ def _symbol_for(ctx: _Ctx, ri: int) -> Optional[tuple[BBox, Optional[str]]]:
     """Graphic immediately left of description run ``ri``: (bbox, tag text inside it)."""
     run = ctx.runs[ri]
     h = run.height
-    half = max(1.5 * h, 12.0)
+    # Row pitch of the legend column: on a reduced print the rows are a few points apart,
+    # so the search band (and how far off the row's centre a graphic may be) follows it.
+    pitch = _row_pitch(ctx, ri)
+    half = min(max(1.5 * h, 12.0), 0.55 * pitch)
+    cy_tol = min(max(0.8 * h, 7.0), 0.45 * pitch)
     x_right = run.bbox[0] - 0.5
     window = (x_right - SYMBOL_WINDOW_PT, run.cy - half, x_right, run.cy + half)
     cand = [k for k in ctx.segs_in(window).tolist() if not ctx.seg_style[k].startswith(_WIPEOUT_PREFIX)]
     if not cand or len(cand) > 400:
         return None
+    # Only the parts of strokes inside the row's band: a neighbouring row's graphic (or a
+    # column rule) must not join this row's symbol.
+    ys = ctx.seg_xy[cand][:, [1, 3]]
+    cand = [k for k, y in zip(cand, ys) if y.min() >= run.cy - half - 0.5 and y.max() <= run.cy + half + 0.5]
+    if not cand:
+        return None
     blockers = [ctx.runs[i] for i in ctx.runs_in(window) if i != ri and abs(ctx.runs[i].cy - run.cy) <= 0.6 * h]
     chosen: list[list[int]] = []
-    for group in _clusters(ctx, cand):
+    for group in _clusters(ctx, cand, tol=min(1.5, 0.25 * pitch)):
         b = _seg_bbox(ctx, group)
         w, hh = b[2] - b[0], b[3] - b[1]
         cy = (b[1] + b[3]) / 2.0
         if w > SYMBOL_MAX_W_PT or hh > SYMBOL_MAX_H_PT or b[2] > x_right + 1.5 or b[0] < x_right - SYMBOL_WINDOW_PT - 10:
             continue
-        if abs(cy - run.cy) > max(0.8 * h, 7.0):
+        if abs(cy - run.cy) > cy_tol:
             continue
         glyphy = any(ctx.seg_curve[k] or abs(ctx.seg_xy[k, 3] - ctx.seg_xy[k, 1]) > 0.35 for k in group)
         if not glyphy:
@@ -551,6 +561,22 @@ def _symbol_for(ctx: _Ctx, ri: int) -> Optional[tuple[BBox, Optional[str]]]:
                 tag = _norm_token(m.group(1))
                 break
     return _rb(bbox), tag
+
+
+def _row_pitch(ctx: _Ctx, ri: int) -> float:
+    """Distance to the nearest other text row of the same column (inf when alone)."""
+    run = ctx.runs[ri]
+    h = max(run.height, 0.5)
+    box = (run.bbox[0] - 2.0 * h, run.cy - 40.0, run.bbox[2] + 2.0 * h, run.cy + 40.0)
+    best = math.inf
+    for i in ctx.runs_in(box):
+        if i == ri:
+            continue
+        o = ctx.runs[i]
+        d = abs(o.cy - run.cy)
+        if d > 0.5 * h and o.bbox[0] < run.bbox[2] and o.bbox[2] > run.bbox[0]:
+            best = min(best, d)
+    return best
 
 
 class _BoxIndex:

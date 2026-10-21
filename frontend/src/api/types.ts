@@ -254,6 +254,20 @@ export interface ViewOut {
   number: string | null;
   kind: ViewKind;
   scale: ScaleOut;
+  /** Reference-only view: its auto-detected items are counted elsewhere (backend app/schemas_views.py). */
+  reference?: ViewReference | null;
+}
+
+export interface ViewReference {
+  kind: 'enlarged' | 'duplicate';
+  /** enlarged: the enlarged plan's sheet number; items count there while it is in the takeoff */
+  sheet: string | null;
+  /** duplicate: the view on the same sheet whose items count */
+  view: number | null;
+  items: 'all' | 'fixtures';
+  /** items 'fixtures': tags drawn on both plans (null = every fixture repeats) */
+  tags?: string[] | null;
+  note: string;
 }
 
 export interface SheetCounts {

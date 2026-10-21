@@ -203,6 +203,8 @@ def text_lines(page: PageData) -> list[TextLine]:
                 ratio = size[i] / size[j]
                 if ratio > 1.5 or ratio < 0.67:
                     continue
+                if (ratio > 1.3 or ratio < 0.77) and min(len(spans[i][1]), len(spans[j][1])) <= 2:
+                    continue  # a view-bubble number ("2") beside its smaller title text
                 s = max(size[i], size[j])
                 dxc, dyc = cx[j] - cx[i], cy[j] - cy[i]
                 along = dxc * ux[i] + dyc * uy[i]

@@ -32,7 +32,8 @@ from app.systems import SYSTEMS
 
 from .types import BBox, Legend, PageData, PipelineSettings, StyleStat
 
-__all__ = ["StyleVerdict", "SegmentTable", "classify_layer", "classify_styles", "style_stats", "color_lightness"]
+__all__ = ["StyleVerdict", "SegmentTable", "classify_layer", "classify_styles", "style_stats", "color_lightness",
+           "duct_segments", "duct_size_texts", "DUCT_SIZE_RE"]
 
 # ----------------------------------------------------------------------------- layers
 
@@ -109,7 +110,7 @@ class StyleVerdict:
     key: str
     is_pipe: bool
     system: Optional[str]  # default system of the pen (None: pipe of mixed / unknown system)
-    source: str  # override | legend | layer | labels | none
+    source: str  # override | legend | layer | labels | duct | none
     score: float
     label_hits: int = 0
     label_systems: Counter = field(default_factory=Counter)
@@ -184,6 +185,148 @@ def _paired_fraction(xy: np.ndarray, style: np.ndarray, n_styles: int, text: flo
     return out
 
 
+# ----------------------------------------------------------------------------- ductwork
+
+#: Duct size callouts: rectangular "24x12", "10X6", round '12"Ø' / '12" DIA'.
+DUCT_SIZE_RE = re.compile(r'^\s*\d{1,2}\s*[xX×]\s*\d{1,2}\b|^\s*\d{1,2}\s*"?\s*(?:[Ø⌀∅]|DIA\b)')
+DUCT_GAP_MIN_PT = 3.0  # double lines of a duct are 3..40 pt apart on the sheet
+DUCT_GAP_MAX_PT = 40.0
+
+
+def duct_size_texts(page: PageData) -> list[tuple[float, float, float]]:
+    """Centres and heights ``(x, y, h)`` of the duct size callouts on the page."""
+    out = []
+    for t in page.texts:
+        if t.text and len(t.text) <= 16 and DUCT_SIZE_RE.match(t.text.upper()):
+            x0, y0, x1, y1 = t.bbox
+            out.append(((x0 + x1) / 2.0, (y0 + y1) / 2.0, max(min(x1 - x0, y1 - y0), 1.0)))
+    return out
+
+
+def duct_segments(page: PageData, table: SegmentTable, text: float) -> np.ndarray:
+    """Per table row: is the stroke part of HVAC ductwork (out of scope, never pipe)?
+
+    A duct is drawn as two parallel strokes of one pen, 3-40 pt apart, with a size
+    callout (``24x12``, ``12"Ø``) between or right beside them. Those pairs seed the
+    duct; the rest of the duct is everything of the same pen joined to a seed end to end
+    through strokes that are themselves one side of such a double line, or short
+    (transitions, end caps, elbows). A long single stroke - a condensate or refrigerant
+    pipe running off a unit - stops the spread, so mechanical piping drawn with the
+    ductwork pen is kept.
+    """
+    n = len(table)
+    duct = np.zeros(n, dtype=bool)
+    sizes = duct_size_texts(page)
+    if n == 0 or len(sizes) < 2:
+        return duct
+    xy = table.xy
+    d = xy[:, 2:] - xy[:, :2]
+    length = np.hypot(d[:, 0], d[:, 1])
+    ok = ~table.curve & (length >= 1.5 * text)
+    idx = np.flatnonzero(ok)
+    if not len(idx):
+        return duct
+    u = d[idx] / length[idx, None]
+    import shapely  # local: only needed on sheets with duct callouts
+
+    tree = shapely.STRtree(shapely.linestrings(xy[idx].reshape(-1, 2, 2)))
+    seeds: set[int] = set()
+    for cx, cy, h in sizes:
+        cand = tree.query(shapely.box(cx - DUCT_GAP_MAX_PT, cy - DUCT_GAP_MAX_PT, cx + DUCT_GAP_MAX_PT,
+                                      cy + DUCT_GAP_MAX_PT))
+        if len(cand) < 2:
+            continue
+        a = xy[idx[cand], :2]
+        uu = u[cand]
+        rel = np.array([cx, cy]) - a
+        along = rel[:, 0] * uu[:, 0] + rel[:, 1] * uu[:, 1]
+        side = rel[:, 0] * uu[:, 1] - rel[:, 1] * uu[:, 0]  # signed offset of the text from the line
+        inside = (along >= -h) & (along <= length[idx[cand]] + h)
+        best = None
+        for i in np.flatnonzero(inside):
+            for j in np.flatnonzero(inside):
+                if j <= i or table.style[idx[cand[i]]] != table.style[idx[cand[j]]]:
+                    continue
+                if abs(uu[i, 0] * uu[j, 1] - uu[i, 1] * uu[j, 0]) > 0.05:
+                    continue  # not parallel
+                sj = side[j] * (1.0 if uu[i] @ uu[j] > 0 else -1.0)
+                gap = abs(side[i] - sj)
+                if not (DUCT_GAP_MIN_PT <= gap <= DUCT_GAP_MAX_PT):
+                    continue
+                lo, hi = min(side[i], sj), max(side[i], sj)
+                # the callout sits between the two lines, or right beside the pair
+                miss = max(lo, 0.0) + max(-hi, 0.0)
+                if miss > 2.0 * h:
+                    continue
+                if best is None or miss + 0.01 * gap < best[0]:
+                    best = (miss + 0.01 * gap, int(cand[i]), int(cand[j]))
+        if best is not None:
+            seeds.update((best[1], best[2]))
+    if not seeds:
+        return duct
+
+    duct_pens = {int(table.style[idx[k]]) for k in seeds}
+    rows = np.flatnonzero(np.isin(table.style, list(duct_pens)) & ~table.curve)
+    paired = _paired_rows(xy, table.style, rows, length)
+    short = length <= DUCT_GAP_MAX_PT
+    spread = paired | short
+    # adjacency between strokes of the duct pens: an end of one on (or at the end of) another
+    ends = np.vstack([xy[rows, :2], xy[rows, 2:]])
+    owner = np.r_[rows, rows]
+    row_tree = shapely.STRtree(shapely.linestrings(xy[rows].reshape(-1, 2, 2)))
+    e_idx, r_idx = row_tree.query(shapely.points(ends), predicate="dwithin", distance=1.0)
+    adj: dict[int, list[int]] = {}
+    for p_, q_ in zip(e_idx.tolist(), r_idx.tolist()):
+        a_, b_ = int(owner[p_]), int(rows[q_])
+        if a_ != b_ and table.style[a_] == table.style[b_]:
+            adj.setdefault(a_, []).append(b_)
+            adj.setdefault(b_, []).append(a_)
+    stack = [int(idx[k]) for k in seeds]
+    for r in stack:
+        duct[r] = True
+    while stack:
+        r = stack.pop()
+        for nb in adj.get(r, ()):
+            if not duct[nb] and spread[nb]:
+                duct[nb] = True
+                stack.append(nb)
+    return duct
+
+
+def _paired_rows(xy: np.ndarray, style: np.ndarray, rows: np.ndarray, length: np.ndarray) -> np.ndarray:
+    """Per table row (False outside ``rows``): one side of a duct-like double line - a
+    parallel stroke of the same pen 3-40 pt away overlapping at least half its length."""
+    out = np.zeros(len(xy), dtype=bool)
+    if len(rows) < 2:
+        return out
+    d = xy[rows, 2:] - xy[rows, :2]
+    th = np.round((np.arctan2(d[:, 1], d[:, 0]) % np.pi) / math.radians(1.0)).astype(np.int64) % 180
+    ux, uy = np.cos(np.radians(th)), np.sin(np.radians(th))
+    mid = (xy[rows, :2] + xy[rows, 2:]) / 2.0
+    rho = ux * mid[:, 1] - uy * mid[:, 0]
+    t_mid = ux * mid[:, 0] + uy * mid[:, 1]
+    half = length[rows] / 2.0
+    order = np.lexsort((rho, th, style[rows]))
+    st, ths, rs, tm, hf = style[rows][order], th[order], rho[order], t_mid[order], half[order]
+    paired = np.zeros(len(order), dtype=bool)
+    for k in range(1, 40):
+        if k >= len(order):
+            break
+        same = (st[k:] == st[:-k]) & (ths[k:] == ths[:-k])
+        dr = rs[k:] - rs[:-k]
+        okk = same & (dr >= DUCT_GAP_MIN_PT) & (dr <= DUCT_GAP_MAX_PT)
+        if not okk.any():
+            if not (same & (dr <= DUCT_GAP_MAX_PT)).any():
+                break
+            continue
+        ov = np.minimum(tm[k:] + hf[k:], tm[:-k] + hf[:-k]) - np.maximum(tm[k:] - hf[k:], tm[:-k] - hf[:-k])
+        okk &= ov >= 0.5 * np.minimum(2 * hf[k:], 2 * hf[:-k])
+        paired[k:] |= okk
+        paired[:-k] |= okk
+    out[rows[order]] = paired
+    return out
+
+
 # ----------------------------------------------------------------------------- classify
 
 def classify_styles(
@@ -194,15 +337,24 @@ def classify_styles(
     legend: Optional[Legend],
     settings: PipelineSettings,
     has_views: bool,
+    duct: Optional[np.ndarray] = None,
 ) -> list[StyleVerdict]:
     """Classify every style of ``table.keys``.
 
     ``label_votes``: one ``(style index, system, alt systems)`` per pipe label whose
-    annotated stroke was found.
+    annotated stroke was found. ``duct``: per row, stroke recognized as ductwork
+    (:func:`duct_segments`); those strokes are left out of every pen's statistics.
     """
     k = len(table.keys)
     length = table.length
     straight = ~table.curve
+    f_duct = np.zeros(k)
+    if duct is not None and len(duct) == len(length):
+        # Ductwork strokes don't count for or against their pen: a pen that draws only
+        # ductwork has nothing left to be pipe, one shared with piping is judged on the rest.
+        f_duct = _frac(np.bincount(table.style, length * duct, k), np.bincount(table.style, length, k))
+        length = np.where(duct, 0.0, length)
+        straight = straight & ~duct
     tot = np.bincount(table.style, length, k)
     nseg = np.bincount(table.style, minlength=k)
     d = table.xy[:, 2:] - table.xy[:, :2]
@@ -264,6 +416,8 @@ def classify_styles(
             source = "override"
             is_pipe = val is not None
             system = val if val in SYSTEMS and val != "UNKNOWN" else None
+        elif f_duct[i] >= 0.5 and h == 0:
+            source = "duct"  # the ductwork pen: its other strokes are duct fittings, not pipe
         elif key in legend_map and prior + dash_dot >= 0.3:
             # An explicit legend linetype outranks the dash-dot 'centre line' prior (legend
             # line types exist only for rows naming a pipe system); the geometry guards stay.

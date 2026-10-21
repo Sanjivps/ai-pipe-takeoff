@@ -150,6 +150,10 @@ class View:
     number: Optional[str] = None  # the view bubble number, e.g. "1"
     kind: Literal["plan", "riser", "detail", "other"] = "plan"
     scale: ScaleInfo = field(default_factory=ScaleInfo)
+    #: Reference-only view (items counted elsewhere), or None. A dict
+    #: ``{"kind": "enlarged"|"duplicate", "sheet", "view", "items": "all"|"fixtures", "note"}``,
+    #: see ``app.schemas_views`` (set by ``scale_views.detect_views``).
+    reference: Optional[dict] = None
 
 
 # ----------------------------------------------------------------- legend / labels
@@ -236,6 +240,9 @@ class DetectedPipe:
     confidence: float = 0.5
     label_ids: list[int] = field(default_factory=list)  # TextSpan ids of labels used
     notes: str = ""
+    #: Extra facts stored on the row (``app.pipeline.materials`` / ``schedule_check``):
+    #: ``material_label``, ``material_text``, ``schedule_checks``.
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -250,6 +257,9 @@ class DetectedFitting:
     view_id: Optional[int] = None
     confidence: float = 0.5
     existing: bool = False  # on existing "(E)" pipe (all connected runs existing)
+    #: Extra facts for in-line components and riser marks (``app.pipeline.components`` /
+    #: ``app.pipeline.risers``): ``tag``, ``riser`` {...}, ``detector``. Stored on the row.
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -261,6 +271,8 @@ class DetectedFixture:
     view_id: Optional[int] = None
     confidence: float = 0.5
     source: Literal["tag", "symbol", "example", "llm"] = "tag"
+    #: Extra facts stored on the row, e.g. an in-line cleanout's pipe size ``{"size_in": 4}``.
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -311,6 +323,8 @@ class SheetAnalysis:
     fixtures: list[DetectedFixture] = field(default_factory=list)
     style_stats: list[StyleStat] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    #: Floor levels read on the sheet ({name, elevation_ft, text, bbox}; ``app.pipeline.risers``).
+    levels: list[dict[str, Any]] = field(default_factory=list)
 
 
 # --------------------------------------------------------------------- JSON cache

@@ -20,6 +20,10 @@ Counting rules
   - Riser diagrams and details repeat the plans: *auto-detected* pipe inside
     ``riser``/``detail`` views is not counted even when the view has a scale
     (same rule as fittings and fixtures below); hand-drawn pipe there counts.
+    Reference-only views (``ViewOut.reference``, see :mod:`app.schemas_views`)
+    follow the same rule: a main-plan area shown enlarged on a sheet that is in
+    the takeoff, and the second plan of the same rooms (fixtures only when the
+    two plans show different systems).
   - The material comes from the pipe's own ``material`` override when set,
     otherwise from the first matching project material rule (see
     :mod:`app.takeoff.catalog`).
@@ -80,6 +84,7 @@ from app.schemas import (
     TakeoffLine,
     TakeoffSummary,
 )
+from app.schemas_views import fixture_repeats, reference_view_ids
 from app.systems import FITTING_TYPES, FIXTURE_TYPES, SYSTEMS, size_label
 from app.takeoff.catalog import (
     DEFAULT_STICK_LENGTH_FT,
@@ -373,13 +378,20 @@ class _Context:
     sheets: dict[str, SheetOut]  # included sheets by id
     labels: dict[str, str]  # sheet id -> label (unique among included sheets)
     filenames: Mapping[str, str]  # document id -> file name
-    repeat_views: dict[str, frozenset[int]]  # sheet id -> riser/detail view ids
+    repeat_views: dict[str, frozenset[int]]  # sheet id -> riser/detail (+ reference-only) view ids
     rules: Sequence[MaterialRule]
     include_existing: bool
     tallies: dict[str, _SheetTally]
+    fixture_repeat_views: dict[str, dict[int, Optional[frozenset[str]]]] = field(default_factory=dict)
 
-    def in_repeat_view(self, sheet_id: str, view_id: Optional[int], source: str) -> bool:
-        return source != "manual" and view_id is not None and view_id in self.repeat_views.get(sheet_id, ())
+    def in_repeat_view(self, sheet_id: str, view_id: Optional[int], source: str, fixture: bool = False,
+                       tag: Optional[str] = None) -> bool:
+        if source == "manual" or view_id is None:
+            return False
+        if view_id in self.repeat_views.get(sheet_id, ()):
+            return True
+        dup = self.fixture_repeat_views.get(sheet_id, {})
+        return fixture and view_id in dup and fixture_repeats(dup[view_id], tag)
 
     def ref(self, kind: str, item: PipeOut | FittingOut | FixtureOut) -> ItemRef:
         """Traceability: the drawing item behind a quantity (``TakeoffLine.item_refs``)."""
@@ -406,13 +418,17 @@ def build_takeoff(
     and reported in ``Takeoff.warnings``.
     """
     included = {s.id: s for s in sheets if s.included}
+    numbers = [s.sheet_number for s in included.values() if s.sheet_number]
+    ref = {sid: reference_view_ids(s.views, s.sheet_number, numbers) for sid, s in included.items()}
     ctx = _Context(
         sheets=included,
         labels=sheet_labels(list(included.values()), filenames),
         filenames=dict(filenames or {}),
         repeat_views={
-            sid: frozenset(v.id for v in s.views if v.kind in _REPEAT_VIEW_KINDS) for sid, s in included.items()
+            sid: frozenset(v.id for v in s.views if v.kind in _REPEAT_VIEW_KINDS) | ref[sid][0]
+            for sid, s in included.items()
         },
+        fixture_repeat_views={sid: ref[sid][1] for sid in included},
         rules=list(settings.materials) or default_materials(),
         include_existing=settings.include_existing if include_existing is None else bool(include_existing),
         tallies=defaultdict(_SheetTally),
@@ -791,7 +807,7 @@ def _fixture_lines(
             continue
         try:
             ctx.tallies[fixture.sheet_id].items += 1
-            if ctx.in_repeat_view(fixture.sheet_id, fixture.view_id, fixture.source):
+            if ctx.in_repeat_view(fixture.sheet_id, fixture.view_id, fixture.source, fixture=True, tag=fixture.tag):
                 continue
             type_code = (fixture.type or "").strip() or "other"
             tag = (fixture.tag or "").strip().upper() or None
