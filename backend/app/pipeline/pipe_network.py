@@ -24,11 +24,13 @@ How it works
    ended one polyline and started the next), else at the junction nearest the middle.
    The resulting *runs* are the DetectedPipes.
 5. **Unlabeled lines.** System: the pen's default system, else the system of the main
-   the line branches off (same pen), else UNKNOWN. Size of an unlabeled dead-end branch:
-   a labeled branch of identical shape off the same system (typical fixture branches),
-   else the fixture connection schedule (legend) for the fixture tag at its end, else -
-   never bigger than the pipe it tees off - the smallest main size of its look-alike
-   branches. Otherwise the size stays unknown and the run is flagged.
+   the line branches off (same pen), else UNKNOWN. Size of an unlabeled branch, in order
+   of evidence: (a) a labeled branch of identical shape off the same system (repeated
+   fixture branches), (b) the fixture connection schedule (legend) for the fixture tag
+   at its dead end, (c) the labeled hot/cold partner connection at the same fixture,
+   (d) the typical connection size of the tagged fixture, (e) never bigger than the pipe
+   it tees off: the smallest main size of its look-alike branches. Inferred sizes carry
+   a note and lower confidence; runs left without size are flagged.
 6. **Fittings** at graph nodes per the documented conventions: elbows by deflection
    (90/45/other), riser circle at a run end -> 90 degree elbow, collinear size change ->
    reducer, three arms with a straight pair -> tee (90 degree branch) or wye (45), four ->
@@ -139,10 +141,6 @@ class _Label:
     size: float  # font size
     systems: tuple[str, ...]  # candidate systems ((), (CW,), (CW, HW))
 
-    @property
-    def n(self) -> np.ndarray:
-        return np.array([-self.u[1], self.u[0]])
-
     def rect_distance(self, p: np.ndarray) -> float:
         """Distance from point ``p`` to the label's oriented text box."""
         d = p - self.c
@@ -187,8 +185,8 @@ class _Run:
     size: Optional[float] = None
     existing: Optional[bool] = None
     label_ids: list[int] = field(default_factory=list)
-    sys_src: str = ""  # label | style | main | branch | unknown
-    size_src: str = ""  # label | line | family | schedule | main | unknown
+    sys_src: str = ""  # label | line | style | main | branch | unknown
+    size_src: str = ""  # label | line | family | schedule | pair | typical | main | unknown
     notes: list[str] = field(default_factory=list)
 
 
@@ -461,8 +459,11 @@ class _Detector:
         pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
         rank = np.array([-(v.label_hits + (100 if v.source in ("override", "legend", "layer") else 0))
                          for v in self.verdicts], dtype=float)
-        fam = [_FAMILY.get(v.system or "", "") for v in self.verdicts]
-        compat = np.array([[not a or not b or a == b for b in fam] for a in fam], dtype=bool)
+        # pens of different system families (water / drainage+vent / gas ...) never connect
+        fam_names = sorted(set(_FAMILY.values()))
+        fam = np.array([fam_names.index(_FAMILY[v.system]) + 1 if v.system in _FAMILY else 0
+                        for v in self.verdicts], dtype=np.int64)
+        compat = (fam[:, None] == fam[None, :]) | (fam[:, None] == 0) | (fam[None, :] == 0)
         self.lines_geom = lines
         # inline devices (valves, backflow preventers ...) bridged in a pipe: run-boundary candidates
         self.device_pts = [(lines.points(np.array([pieces.line[p]]), np.array([0.5 * (t0 + t1)]))[0], 0.5 * (t1 - t0))
@@ -593,6 +594,7 @@ class _Detector:
 
         def walk(e0: int, n0: int) -> tuple[list[int], list[int], bool]:
             edges, nodes = [e0], [n0]
+            on_line = {e0}
             cur_e, cur_n = e0, n0
             closed = False
             while True:
@@ -604,9 +606,10 @@ class _Detector:
                 if nxt_e == e0:
                     closed = True
                     break
-                if seen[nxt_e] or nxt_e in edges:
+                if seen[nxt_e] or nxt_e in on_line:
                     break
                 edges.append(nxt_e)
+                on_line.add(nxt_e)
                 cur_e, cur_n = nxt_e, nxt_n
             return edges, nodes, closed
 
@@ -1379,15 +1382,16 @@ class _GapJudge:
                 if _point_seg_dist(a, pa, pb) <= tol.snap or _point_seg_dist(b, pa, pb) <= tol.snap:
                     return None  # both sides end ON that pipe: they are branches, not one pipe
                 crossing = True
-        # 2. an inline pipe label written in the gap
+        # 2. two pieces annotated with different systems are different pipes
+        sa, sb = self.piece_sys.get(gap.before), self.piece_sys.get(gap.after)
+        if sa and sb and not (sa & sb):
+            return None
+        # 3. an inline pipe label written in the gap; a crossing break
         if self._label_in_gap(a, u, g):
             return "label"
         if crossing:
             return "crossing" if g <= tol.cross_gap else None
-        # 3. two pieces annotated with different systems are different pipes
-        sa, sb = self.piece_sys.get(gap.before), self.piece_sys.get(gap.after)
-        if sa and sb and not (sa & sb):
-            return None
+        # 4. exploded dashes / sloppy joints; an inline device (valve symbol, text) in the gap
         if g <= tol.dash_gap:
             return "dash"
         if g <= tol.bridge and self._evidence(a, u, g, mid):

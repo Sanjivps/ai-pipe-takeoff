@@ -422,19 +422,6 @@ class PipeGraph:
         n = math.hypot(d[0], d[1])
         return (float(d[0] / n), float(d[1] / n)) if n > 0 else (0.0, 0.0)
 
-    def split_edge(self, e: int, point: tuple[float, float]) -> int:
-        """Insert a node on edge ``e`` at ``point``; returns the new node id."""
-        a, b = (int(x) for x in self.edges[e])
-        nid = self.n_nodes
-        self.nodes = np.vstack([self.nodes, np.asarray(point, dtype=float)[None, :]])
-        self.node_soft = np.r_[self.node_soft, True]
-        self.edges[e] = (a, nid)
-        self.edges = np.vstack([self.edges, np.array([[nid, b]], dtype=np.int64)])
-        self.edge_line = np.r_[self.edge_line, self.edge_line[e]]
-        self.edge_group = np.r_[self.edge_group, self.edge_group[e]]
-        self._adj = None
-        return nid
-
 
 def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optional[np.ndarray] = None,
                 compatible: Optional[np.ndarray] = None) -> PipeGraph:

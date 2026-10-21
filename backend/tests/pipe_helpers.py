@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
@@ -123,14 +123,6 @@ class PageBuilder:
         ux, uy = (tip[0] - tail[0]) / L, (tip[1] - tail[1]) / L
         bx, by = tip[0] - ux * 4.0, tip[1] - uy * 4.0
         self.add_polyline([tip, (bx - uy * 1.4, by + ux * 1.4), (bx + uy * 1.4, by - ux * 1.4)], style, closed=True)
-
-    def filler(self, n: int = 160) -> None:
-        """Enough unrelated linework for ``has_vector`` semantics (gray tick marks off to the side)."""
-        st = style_key(0.25, "#7a7a7a")
-        for k in range(n):
-            x = 20 + (k % 40) * 4
-            y = self.height - 30 - (k // 40) * 6
-            self.add_line((x, y), (x + 1.5, y), st)
 
     def page(self, index: int = 0) -> PageData:
         return PageData(index=index, width=self.width, height=self.height, rotation=0, has_vector=True,
