@@ -4,10 +4,11 @@
 :mod:`detector.symbols` at plan scales from 1/8" to 1/2" = 1'-0" (full-size or half-size
 prints), rotated and mirrored, on drawing-like clutter — walls with door swings, solid and
 dashed pipes (inline components sit on them), isometric lines, text, pipe labels, tag
-ovals, grid bubbles, dimension strings, equipment boxes, hatching and look-alike shapes
-(the hard negatives) — and then "scans" it: resampled as if scanned at 110-300 dpi, blur,
-uneven ink, noise, speckle, thresholding and JPEG. Boxes are exact (transformed vector
-geometry).
+ovals and hexagons, grid bubbles, dimension strings, equipment boxes, mechanical units with
+fan rows, ductwork, diffusers, hatching and look-alike shapes (the hard negatives); plan
+fixtures often sit against a wall — and then "scans" it: resampled as if scanned at
+110-300 dpi, blur, uneven ink, noise, speckle, thresholding and JPEG. Boxes are exact
+(transformed vector geometry).
 
 :func:`truth_set_images` turns the synthetic raster sets with ground truth
 (``set_raster``, and ``set_extended_raster`` when the generator has it) into labeled sheet
@@ -217,6 +218,61 @@ def _clutter(p: _Painter, n_scale: float, ft_px: float) -> None:
         cap = p.k * p.pf * float(rng.uniform(4.0, 7.0))
         p.oval_tag((rng.uniform(0, W), rng.uniform(0, H)), str(rng.choice(["WC", "LV", "FD", "P-1", "WH-1", "UR",
                                                                           "CO", "1", "HU", "RTU"])), cap, v)
+    # hexagon tags with a divider (equipment: RTU / 1, HU / 1, keyed notes)
+    for _ in range(n(0, 2)):
+        v = _ink(rng, 140)
+        c = rng.uniform(0, [W, H])
+        r = p.k * p.pf * float(rng.uniform(6.0, 11.0))
+        hexa = np.array([[c[0] + r * math.cos(math.radians(a)), c[1] + r * 0.62 * math.sin(math.radians(a))]
+                         for a in range(0, 360, 60)])
+        S.draw_polyline(p.cv, hexa, v, p.th(0.5), closed=True)
+        if rng.random() < 0.6:
+            p.line((c[0] - r * 0.9, c[1]), (c[0] + r * 0.9, c[1]), v, 1)
+            p.text(str(rng.choice(["RTU", "HU", "EF", "WH", "CU"])), (c[0] - r * 0.55, c[1] - r * 0.55), r * 0.4, v)
+            p.text(str(rng.choice(["1", "2", "3"])), (c[0] - r * 0.15, c[1] + r * 0.05), r * 0.4, v)
+        else:
+            p.text(str(rng.choice(["1", "2", "3", "4", "5"])), (c[0] - r * 0.25, c[1] - r * 0.3), r * 0.6, v)
+    # mechanical equipment: a unit outline with a row of fan circles (often with a line through:
+    # NOT expansion tanks), ductwork (double lines with transitions) and square / round diffusers
+    if rng.random() < 0.3 * n_scale:
+        v = _ink(rng, 130)
+        d = ft_px * float(rng.uniform(1.6, 3.2))
+        nf = int(rng.integers(2, 5))
+        x, y = rng.uniform(-d, W - d), rng.uniform(-d, H - d)
+        S.draw_polyline(p.cv, np.array([[x, y], [x + d * (nf + 0.6), y], [x + d * (nf + 0.6), y + d * 1.4],
+                                        [x, y + d * 1.4]]), v, p.th(), closed=True)
+        line = rng.random() < 0.7
+        for f in range(nf):
+            cx, cy, r = x + d * (0.8 + f), y + d * 0.7, d * 0.42
+            S.draw_polyline(p.cv, S._ellipse_pts(cx - r, cy - r, cx + r, cy + r), v, p.th(), closed=True)
+            if line:
+                p.line((cx - r, cy), (cx + r, cy), v, 1)
+    for _ in range(n(0, 2) if rng.random() < 0.35 else 0):
+        v = _ink(rng, 110)
+        horiz = rng.random() < 0.5
+        wd = ft_px * float(rng.uniform(0.8, 2.5))
+        c = float(rng.uniform(0, H if horiz else W))
+        a0, a1 = sorted(rng.uniform(-0.2, 1.2, 2) * (W if horiz else H))
+        for off in (0.0, wd):
+            if horiz:
+                p.line((a0, c + off), (a1, c + off), v, p.th(0.5))
+            else:
+                p.line((c + off, a0), (c + off, a1), v, p.th(0.5))
+    for _ in range(n(0, 2) if rng.random() < 0.3 else 0):
+        v = _ink(rng, 120)
+        c = rng.uniform(0, [W, H])
+        r = ft_px * float(rng.uniform(0.6, 1.2))
+        if rng.random() < 0.6:  # square diffuser: square, inner square, diagonals
+            for q in (1.0, 0.55):
+                S.draw_polyline(p.cv, np.array([[c[0] - r * q, c[1] - r * q], [c[0] + r * q, c[1] - r * q],
+                                                [c[0] + r * q, c[1] + r * q], [c[0] - r * q, c[1] + r * q]]),
+                                v, 1, closed=True)
+            p.line((c[0] - r, c[1] - r), (c[0] + r, c[1] + r), v, 1)
+            p.line((c[0] + r, c[1] - r), (c[0] - r, c[1] + r), v, 1)
+        else:  # round diffuser: concentric circles
+            for q in (1.0, 0.6, 0.25):
+                S.draw_polyline(p.cv, S._ellipse_pts(c[0] - r * q, c[1] - r * q, c[0] + r * q, c[1] + r * q), v, 1,
+                                closed=True)
     # dimension strings
     for _ in range(n(0, 2)):
         v = _ink(rng, 120)
@@ -383,6 +439,18 @@ def make_tile(rng: np.random.Generator, cfg: SynthConfig = SynthConfig()) -> Lab
             c = np.asarray(center)
             painter.line(c - u * float(rng.uniform(15, 200)) * ss, c + u * float(rng.uniform(15, 200)) * ss,
                          _ink(rng, 150), painter.th(float(rng.uniform(0.35, 1.0))))
+        elif not legend and sym.unit == "ft" and rng.random() < 0.55:
+            # against a wall: plan fixtures are drawn with their back (local min y) on the wall line
+            y0w = float(sym.bbox[1])
+            t_ft = float(rng.uniform(0.35, 0.7))
+            span = float(rng.uniform(2.0, 12.0))
+            wv, wth = _ink(rng, 150), painter.th(float(rng.uniform(0.35, 0.8)))
+            for yy in (y0w, y0w - t_ft):
+                a = S.transform(np.array([[-span, yy], [span, yy]]), M)
+                painter.line(a[0], a[1], wv, wth)
+            if rng.random() < 0.5:  # and a pipe from the fixture into the wall
+                a = S.transform(np.array([[0.0, 0.0], [0.0, y0w - t_ft - float(rng.uniform(0.5, 4.0))]]), M)
+                painter.line(a[0], a[1], _ink(rng, 150), painter.th(0.6))
         elif not legend and rng.random() < 0.5:  # a pipe stub to the fixture
             c = np.asarray(center)
             d = np.array([[1, 0], [0, 1], [-1, 0], [0, -1]][int(rng.integers(4))], dtype=float)
@@ -463,5 +531,6 @@ def truth_set_images(name: str, sheets: Optional[Sequence[str]] = None, *, px_pe
             boxes = np.asarray([b for b, _ in labels], dtype=np.float64).reshape(-1, 4) * px_per_pt
             out.append(LabeledImage(np.ascontiguousarray(gray), boxes, [c for _, c in labels],
                                     np.asarray(ignore, dtype=np.float64).reshape(-1, 4) * px_per_pt,
-                                    f"{name}:{num}", {"set": name, "sheet": num, "px_per_pt": px_per_pt}))
+                                    f"{name}:{num}", {"set": name, "sheet": num, "sheet_type": page.get("sheet_type"),
+                                                       "px_per_pt": px_per_pt}))
     return out

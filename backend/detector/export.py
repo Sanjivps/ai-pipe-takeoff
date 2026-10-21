@@ -22,8 +22,9 @@ ignore region.
 
 Each sheet image (the stored render or scan, ``pages/page_NNN.png``) is resampled to the
 model resolution and cut into the same overlapping tiles inference uses. Reviewed sheets
-also contribute up to ``negatives_per_sheet`` tiles without any symbol: title blocks,
-equipment and logos are exactly the false positives the model must unlearn.
+also contribute up to ``negatives_per_sheet`` tiles without any symbol, the inkiest first:
+title blocks, stamps, logos and equipment are exactly the false positives the model must
+unlearn.
 
 The output holds client drawings: keep it outside git (``backend/datasets/`` is ignored)
 and delete it when the project data must be deleted.
@@ -145,8 +146,10 @@ def export_reviewed(out_dir: str | Path, project_ids: Optional[Iterable[str]] = 
                             negatives.append((t, sub))
                         continue
                     _write(writer, sh.id, t, sub, summary, px_per_pt)
-                # deterministic choice of empty tiles (no randomness between runs)
-                negatives.sort(key=lambda ts: hashlib.sha1(f"{sh.id}:{ts[0].x0}:{ts[0].y0}".encode()).hexdigest())
+                # the inkiest empty tiles first (title blocks, stamps, logos, equipment: where
+                # false symbols come from), ties broken deterministically
+                negatives.sort(key=lambda ts: (-round(float((255 - ts[1].image).mean()), 1),
+                                               hashlib.sha1(f"{sh.id}:{ts[0].x0}:{ts[0].y0}".encode()).hexdigest()))
                 for t, sub in negatives[:negatives_per_sheet]:
                     _write(writer, sh.id, t, sub, summary, px_per_pt)
         writer.info["sheets"] = summary["sheets"]

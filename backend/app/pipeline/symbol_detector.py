@@ -323,7 +323,8 @@ def model_info(model_path: str | Path | None = None) -> Optional[dict[str, Any]]
     if loaded is None:
         return None
     info = loaded[1]
-    keep = ("version", "trained_at", "data_sources", "metrics", "class_counts", "architecture")
+    keep = ("version", "trained_at", "data_sources", "metrics", "class_counts", "architecture",
+            "validated_on_reviewed_data", "real_scan_check")
     return {"path": str(info.path), "classes": list(info.classes), "px_per_pt": info.px_per_pt,
             "threshold": info.threshold, **{k: info.meta[k] for k in keep if k in info.meta}}
 

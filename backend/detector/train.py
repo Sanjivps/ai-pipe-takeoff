@@ -288,7 +288,10 @@ def evaluate_onnx_tiles(model_path: Path, tiles: Sequence[LabeledImage], thresho
 
 
 def evaluate_sheets(model_path: Path, sheets: Sequence[LabeledImage], threshold: float) -> dict[str, Any]:
-    """Whole sheets through the production entry point (:func:`sd.detect_symbols`)."""
+    """Whole sheets through the production entry point (:func:`sd.detect_symbols`).
+
+    Legend sheets draw every symbol without being part of the ground truth: what is found
+    there is reported per sheet (``legend``) and left out of the overall numbers."""
     _, info = sd.load_model(model_path)
     k = info.px_per_pt
     per_sheet, allres = {}, []
@@ -298,10 +301,14 @@ def evaluate_sheets(model_path: Path, sheets: Sequence[LabeledImage], threshold:
         b = np.asarray([d["bbox_pt"] for d in dets], dtype=np.float64).reshape(-1, 4) * k
         r = ImageResult(im.boxes, im.labels, b, [d["type"] for d in dets],
                         np.asarray([d["score"] for d in dets]), im.ignore)
-        allres.append(r)
         ev = evaluate([r], threshold=threshold, classes=info.classes)
+        legend = im.meta.get("sheet_type") == "legend"
         per_sheet[im.source] = {"map50": ev["map50"], "gt": int(len(im.boxes)), "tp": ev["tp"], "fp": ev["fp"],
-                                "fn": ev["fn"], "precision": ev["precision"], "recall": ev["recall"]}
+                                "fn": ev["fn"], "precision": ev["precision"], "recall": ev["recall"],
+                                "detections": int(sum(1 for d in dets if d["score"] >= threshold)),
+                                "legend": legend}
+        if not legend:
+            allres.append(r)
     total = evaluate(allres, threshold=threshold, classes=info.classes) if allres else {}
     return {"sheets": per_sheet, "overall": total}
 
@@ -455,6 +462,8 @@ def train(cfg: dict[str, Any], out_dir: str | Path, *, progress=print) -> dict[s
         "tile": int(cfg["infer_tile"]), "overlap": int(cfg["overlap"]), "threshold": float(cfg["threshold"]),
         "input": "ink = 1 - gray/255, float32 [N,1,H,W], H and W multiples of 32",
         "data_sources": sources.describe(), "class_counts": sources.class_counts(),
+        # False = synthetic data only: detections are suggestions for the estimator, not counts
+        "validated_on_reviewed_data": bool(val_reviewed),
         "training": {"seed": cfg["seed"], "device": str(device), "epochs_run": len(history),
                      "best_epoch": best["epoch"], "iterations": it, "batch": cfg["batch"],
                      "train_tile": cfg["train_tile"], "minutes": round(train_minutes, 1), "stop": stop_reason,
