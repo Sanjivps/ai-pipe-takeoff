@@ -18,6 +18,16 @@ Set `VITE_API_PROXY` (or `ESTIMATOR_API_ORIGIN`) to proxy to a backend on a diff
 `VITE_PORT` to change the dev port, e.g. `VITE_API_PROXY=http://localhost:8100 VITE_PORT=5180 npm run dev`. Set `VITE_API_BASE`
 at build time if the API is not served at `/api`.
 
+## Screenshots
+
+![Sheets](../docs/screenshots/sheets.png)
+
+`docs/screenshots/` holds `projects.png`, `sheets.png`, `viewer.png` (P1.0A with the takeoff
+overlay), `viewer-review.png` (stepping through items that need review) and `takeoff.png`,
+taken from the synthetic `set_basic.pdf` only. Regenerate them against a running app with
+`node scripts/screenshots.js ../docs/screenshots http://localhost:5173 <projectId> <sheetId>`
+(headless Chrome; set `CHROME` if it isn't installed in the default macOS location).
+
 ## Folder structure
 
 ```
