@@ -191,6 +191,144 @@ def test_upload_size_limit(data_dir, pipeline, monkeypatch):
         assert c.get(f"/api/projects/{pid}/documents").json() == []
 
 
+def test_chunked_upload_is_stopped_at_the_limit(data_dir, pipeline, monkeypatch):
+    """No Content-Length (chunked): the body is counted while it streams and the request is
+    refused once past the limit, instead of spooling the whole stream to disk first."""
+    import asyncio
+
+    monkeypatch.setenv("MAX_UPLOAD_MB", "1")
+    app = create_app()
+    with TestClient(app) as c:
+        pid = _project(c)
+    boundary = "xyzzy"
+    head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.pdf\"\r\n"
+            "Content-Type: application/pdf\r\n\r\n%PDF-1.4\n").encode()
+    chunks = [head] + [b"0" * (256 * 1024)] * 40 + [f"\r\n--{boundary}--\r\n".encode()]  # ~10 MB
+    read = {"n": 0}
+    sent: list[dict] = []
+
+    async def receive():
+        i = read["n"]
+        read["n"] += 1
+        if i < len(chunks):
+            return {"type": "http.request", "body": chunks[i], "more_body": i < len(chunks) - 1}
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+        "path": f"/api/projects/{pid}/documents", "raw_path": f"/api/projects/{pid}/documents".encode(),
+        "query_string": b"", "root_path": "", "client": ("127.0.0.1", 1), "server": ("testserver", 80),
+        "headers": [(b"host", b"testserver"), (b"transfer-encoding", b"chunked"),
+                    (b"content-type", f"multipart/form-data; boundary={boundary}".encode())],
+    }
+    asyncio.run(app(scope, receive, send))
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 413
+    assert read["n"] <= 10, read  # stopped at the limit + framing slack (~2 MB), not after all 10 MB
+    with TestClient(app) as c:
+        assert c.get(f"/api/projects/{pid}/documents").json() == []
+
+
+def test_duplicate_upload_is_refused(client):
+    pid = _project(client)
+    data = make_pdf(1)
+    first = upload(client, pid, data, filename="Plumbing.pdf")
+    assert first.status_code == 201
+    wait_job(client, first.json()["job"]["id"])
+    again = upload(client, pid, data, filename="Plumbing copy.pdf")
+    assert again.status_code == 409
+    assert again.json()["detail"].startswith("This file is already in the project as Plumbing.pdf (uploaded ")
+    assert len(client.get(f"/api/projects/{pid}/documents").json()) == 1
+    # another project, or an explicit override, is fine
+    assert upload(client, _project(client, "Other"), data).status_code == 201
+    forced = client.post(f"/api/projects/{pid}/documents?allow_duplicate=true",
+                         files={"file": ("again.pdf", io.BytesIO(data), "application/pdf")})
+    assert forced.status_code == 201
+    wait_job(client, forced.json()["job"]["id"])
+
+
+def test_failed_document_can_be_analyzed_again(client, analyzed):
+    pid, doc_id = analyzed["pid"], analyzed["doc"]["id"]
+    assert client.post(f"/api/documents/{doc_id}/reanalyze").status_code == 409  # ready: nothing to retry
+    with db.session_scope() as s:  # the server died mid-analysis
+        s.get(Job, analyzed["job"]["id"]).status = "running"
+        s.get(Document, doc_id).status = "processing"
+    jobs.recover_interrupted_jobs()
+    assert client.get(f"/api/projects/{pid}/documents").json()[0]["status"] == "error"
+    assert {s["status"] for s in client.get(f"/api/projects/{pid}/sheets").json()} <= {"error", "ready", "skipped"}
+
+    r = client.post(f"/api/documents/{doc_id}/reanalyze")
+    assert r.status_code == 202, r.text
+    assert r.json()["kind"] == "analyze_document" and r.json()["document_id"] == doc_id
+    # a second retry while the first runs is refused
+    with db.session_scope() as s:
+        s.get(Document, doc_id).status = "error"
+    assert client.post(f"/api/documents/{doc_id}/reanalyze").status_code == 409
+    assert wait_job(client, r.json()["id"])["status"] == "done"
+    doc = client.get(f"/api/projects/{pid}/documents").json()[0]
+    assert doc["status"] == "ready" and doc["error"] is None
+    sheets = client.get(f"/api/projects/{pid}/sheets").json()
+    assert len(sheets) == 2 and {s["status"] for s in sheets} <= {"ready", "skipped"}
+    assert client.post(f"/api/documents/{'e' * 32}/reanalyze").status_code == 404
+
+
+def test_host_check_password_and_docs_switch(data_dir, pipeline, monkeypatch):
+    import base64
+
+    with TestClient(create_app()) as c:
+        assert c.get("/api/projects", headers={"Host": "attacker.example"}).status_code == 400
+        assert c.get("/api/projects", headers={"Host": "localhost:8000"}).status_code == 200
+        assert c.get("/api/docs").status_code == 200
+
+    monkeypatch.setenv("APP_PASSWORD", "s3cret")
+    monkeypatch.setenv("API_DOCS", "0")
+    with TestClient(create_app()) as c:
+        r = c.get("/api/projects")
+        assert r.status_code == 401 and r.headers["www-authenticate"].startswith("Basic")
+        assert c.get("/api/health").status_code == 200  # container health check stays open
+
+        def auth(pw: str) -> dict:
+            return {"Authorization": "Basic " + base64.b64encode(f"anyone:{pw}".encode()).decode()}
+
+        assert c.get("/api/projects", headers=auth("wrong")).status_code == 401
+        assert c.get("/api/projects", headers={"Authorization": "Basic !!!"}).status_code == 401
+        assert c.get("/api/projects", headers=auth("s3cret")).status_code == 200
+        assert c.get("/api/docs", headers=auth("s3cret")).status_code == 404
+
+
+def test_large_responses_are_compressed(client, analyzed):
+    r = client.get(f"/api/projects/{analyzed['pid']}/sheets", headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200 and r.headers.get("content-encoding") == "gzip"
+
+
+def test_editing_an_item_a_reanalysis_just_replaced_is_a_404(client, analyzed, monkeypatch):
+    from app.services import items as items_service
+
+    pipe = _detail(client, analyzed["plan"]["id"])["pipes"][0]
+    original = items_service.update_pipe
+
+    def racing_update(session, row, body):
+        with db.session_scope() as s:  # the re-analysis worker commits its delete in between
+            s.execute(Pipe.__table__.delete().where(Pipe.id == row.id))
+        return original(session, row, body)
+
+    monkeypatch.setattr(items_service, "update_pipe", racing_update)
+    r = client.patch(f"/api/pipes/{pipe['id']}", json={"size_in": 2})
+    assert r.status_code == 404 and "re-analysis" in r.json()["detail"]
+
+
+def test_control_characters_in_text_never_break_the_excel_export(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    r = client.patch(f"/api/sheets/{sid}", json={"title": "PLAN\u0001 LEVEL 1"})
+    assert r.json()["title"] == "PLAN LEVEL 1"
+    with db.session_scope() as s:  # e.g. read by the AI from a scan
+        s.get(Sheet, sid).title = "PLAN\x02 LEVEL 2"
+    assert client.get(f"/api/projects/{analyzed['pid']}/export.xlsx").status_code == 200
+
+
 # ------------------------------------------------------------------------ analysis
 
 def test_upload_analyzes_document(client, analyzed, pipeline):
@@ -473,7 +611,7 @@ def test_fitting_existing_flag(client, analyzed):
 
     pid = analyzed["pid"]
     off = client.get(f"/api/projects/{pid}/takeoff").json()
-    assert "Existing (E) fittings not included: 1" in off["warnings"]
+    assert "Existing (E) fittings are not included: 1." in off["warnings"]
     on = client.get(f"/api/projects/{pid}/takeoff?include_existing=true").json()
     assert any(ln["category"] == "fitting" and ln["existing"] for ln in on["lines"])
     assert on["summary"]["fittings"] == off["summary"]["fittings"] + 1

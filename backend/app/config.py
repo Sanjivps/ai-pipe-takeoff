@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 200
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     WORKERS: int = 2
+    #: Shared password (HTTP Basic, any user name) — set it for any install others can reach.
+    APP_PASSWORD: str = ""
+    #: Host names the server answers to (blocks DNS rebinding); "*" allows any.
+    ALLOWED_HOSTS: str = "localhost,127.0.0.1,[::1]"
+    #: Serve the interactive API docs at /api/docs (turn off for a hosted install).
+    API_DOCS: bool = True
     #: Built SPA served in production (index.html fallback for client-side routes).
     FRONTEND_DIST: Path = REPO_DIR / "frontend" / "dist"
 
@@ -69,6 +75,10 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        return [h.strip() for h in self.ALLOWED_HOSTS.split(",") if h.strip()] or ["localhost"]
 
     @property
     def max_upload_bytes(self) -> int:

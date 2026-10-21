@@ -8,7 +8,7 @@ from app import storage
 from app.api.deps import DB, get_or_404
 from app.models import Project
 from app.schemas import ProjectCreate, ProjectOut, ProjectSettings, ProjectStats, ProjectUpdate
-from app.services import project_settings
+from app.services import project_settings, validation
 from app.services.errors import InvalidInput
 from app.services.serializers import project_out
 from app.services.stats import project_stats
@@ -21,7 +21,7 @@ def _clean(value: str | None, field: str, *, required: bool = False, limit: int 
         if required:
             raise InvalidInput(f"{field} is required")
         return None
-    v = value.strip()
+    v = validation.clean_text(value).strip()
     if not v:
         if required:
             raise InvalidInput(f"{field} cannot be empty")

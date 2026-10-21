@@ -99,6 +99,7 @@ def get_db() -> Iterator[Session]:
 #: adds them to databases created by an older version (SQLite ``ALTER TABLE ADD COLUMN``).
 _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("fittings", "existing", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("documents", "sha256", "VARCHAR(64)"),
 )
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 from typing import Optional, get_args
 
@@ -15,6 +16,14 @@ SHEET_TYPES: frozenset[str] = frozenset(get_args(SheetType))
 MAX_SIZE_IN = 48.0
 #: Values in a style-override map that mean "remove my override, let detection decide".
 CLEAR_OVERRIDE_VALUES = frozenset({"", "AUTO"})
+
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def clean_text(value: str) -> str:
+    """Drop control characters (pasted text): spreadsheets and PDFs cannot show them."""
+    return _CONTROL_CHARS.sub("", value)
 
 
 def system_code(value: str) -> str:

@@ -44,13 +44,15 @@ def sheet(
     is_raster: bool = False,
     sheet_type: str = "plan",
     title: Optional[str] = "PLUMBING PLAN",
+    reviewed: bool = True,
+    document_id: str = "doc",
     **extra: Any,
 ) -> SheetOut:
     sid = id or _next_id("sheet")
     return SheetOut(
         id=sid,
         project_id="proj",
-        document_id="doc",
+        document_id=document_id,
         page_index=page_index,
         sheet_number=number,
         title=title,
@@ -66,7 +68,7 @@ def sheet(
         is_raster=is_raster,
         status="ready",
         included=included,
-        reviewed=False,
+        reviewed=reviewed,
         scale=scale,
         views=list(views),
         **extra,

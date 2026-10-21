@@ -17,6 +17,9 @@ Counting rules
     lines flagged ``existing`` so it never blends into new-work quantities.
   - Pipe without a measured length (NTS riser/detail views, uncalibrated
     sheets) cannot be quantified; it is excluded with one warning per sheet.
+  - Riser diagrams and details repeat the plans: *auto-detected* pipe inside
+    ``riser``/``detail`` views is not counted even when the view has a scale
+    (same rule as fittings and fixtures below); hand-drawn pipe there counts.
   - The material comes from the pipe's own ``material`` override when set,
     otherwise from the first matching project material rule (see
     :mod:`app.takeoff.catalog`).
@@ -35,7 +38,15 @@ Counting rules
 
 Every line carries ``by_sheet`` (sheet label -> quantity before waste; hangers are
 apportioned to sheets by pipe length so they add up exactly) and fixture lines
-carry their plan ``tag``.
+carry their plan ``tag``. Sheet labels are unique per takeoff: when two included
+sheets share a number (the same set uploaded twice, a revision next to the
+original) each gets its file name (see :func:`sheet_labels`) and a warning says
+the sheet is counted more than once.
+
+Warnings also list what still needs the estimator before export: items still
+flagged for review (same rule as the viewer's review queue), sheets with takeoff
+items not marked reviewed, and detected fittings that no longer match the pipe
+they sit on.
 
 Lines are sorted by category (pipe, fitting, fixture, hanger), then by system in
 :data:`app.systems.SYSTEMS` order, then by size.
@@ -49,7 +60,12 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Mapping, Optional
+
+import numpy as np
+from shapely import STRtree
+from shapely import points as shapely_points
+from shapely.geometry import LineString
 
 from app.schemas import (
     FittingOut,
@@ -79,6 +95,7 @@ __all__ = [
     "fixture_name",
     "natural_sort_key",
     "sheet_label",
+    "sheet_labels",
     "sorted_sheet_labels",
     "system_name",
 ]
@@ -123,6 +140,29 @@ def sheet_label(sheet: SheetOut) -> str:
     """Human label of a sheet: its sheet number, else its 1-based page number."""
     number = (sheet.sheet_number or "").strip()
     return number if number else f"Page {sheet.page_index + 1}"
+
+
+def sheet_labels(sheets: Sequence[SheetOut], filenames: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Unique label per sheet id: its :func:`sheet_label`, plus the file name (or a copy
+    number) when several of ``sheets`` share that label."""
+    base = {s.id: sheet_label(s) for s in sheets}
+    groups: dict[str, list[SheetOut]] = defaultdict(list)
+    for s in sheets:
+        groups[base[s.id]].append(s)
+    out = dict(base)
+    for label, group in groups.items():
+        if len(group) < 2:
+            continue
+        names = [(filenames or {}).get(s.document_id) for s in group]
+        if all(names) and len(set(names)) == len(group):
+            suffixes = [f" ({n})" for n in names]
+        elif len({s.document_id for s in group}) == len(group):
+            suffixes = [f" (file {k})" for k in range(1, len(group) + 1)]  # sheets come in document order
+        else:
+            suffixes = [f" #{k}" for k in range(1, len(group) + 1)]
+        for s, suffix in zip(group, suffixes):
+            out[s.id] = label + suffix
+    return out
 
 
 def system_name(code: str | None) -> str | None:
@@ -197,6 +237,43 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+def _verb(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+def _listed(labels: Sequence[str], shown: int = _RASTER_LIST_SHOWN, more: str = "more") -> str:
+    """'A, B, C' or 'A, B, ... and 3 more'."""
+    head = ", ".join(labels[:shown])
+    return head + (f" and {len(labels) - shown} {more}" if len(labels) > shown else "")
+
+
+# ------------------------------------------------------------ review rule
+
+#: Keep in sync with frontend/src/features/viewer/lib/review.ts (the viewer's review queue).
+_LOW_CONFIDENCE = 0.6
+_INFERRED_SIZE = re.compile(r"\bsize from\b", re.I)
+
+
+def needs_review(kind: str, item: object) -> bool:
+    """True when the viewer still flags ``item`` (a pipe, fitting or fixture) for review."""
+    if getattr(item, "status", "auto") == "verified":
+        return False
+    if getattr(item, "source", "auto") == "auto" and (getattr(item, "confidence", 1.0) or 0.0) < _LOW_CONFIDENCE:
+        return True
+    if kind in ("pipe", "fitting"):
+        system = getattr(item, "system", None)
+        if not system or str(system).upper() == "UNKNOWN":
+            return True
+    if kind == "pipe":
+        if getattr(item, "size_in", None) is None:
+            return True
+        return (getattr(item, "status", "auto") == "auto" and getattr(item, "source", "auto") == "auto"
+                and bool(_INFERRED_SIZE.search(getattr(item, "notes", None) or "")))
+    if kind == "fixture":
+        return (getattr(item, "type", None) or "other") == "other"
+    return False
+
+
 def _size_text(size: float | None) -> str:
     return size_label(size) or ""
 
@@ -263,6 +340,11 @@ def _apportion(total: int, weights: dict[str, float]) -> dict[str, float]:
 class _SheetTally:
     items: int = 0  # every item on the sheet, counted or not
     unmeasured_pipes: int = 0
+    repeat_pipes: int = 0  # measured auto pipe in riser/detail views (not counted)
+    repeat_ft: float = 0.0
+    flagged: int = 0  # counted items the viewer still flags for review
+    off_pipe_fittings: int = 0  # counted auto fittings that no longer match a pipe
+    orphan_fittings: int = 0  # counted auto fittings with no pipe left under them
 
 
 class _Warnings:
@@ -281,7 +363,8 @@ class _Warnings:
 @dataclass
 class _Context:
     sheets: dict[str, SheetOut]  # included sheets by id
-    labels: dict[str, str]  # sheet id -> label
+    labels: dict[str, str]  # sheet id -> label (unique among included sheets)
+    filenames: Mapping[str, str]  # document id -> file name
     repeat_views: dict[str, frozenset[int]]  # sheet id -> riser/detail view ids
     rules: Sequence[MaterialRule]
     include_existing: bool
@@ -301,16 +384,20 @@ def build_takeoff(
     fixtures: list[FixtureOut],
     settings: ProjectSettings,
     include_existing: bool | None = None,
+    *,
+    filenames: Mapping[str, str] | None = None,
 ) -> Takeoff:
     """Compute the project takeoff (see module docstring for the rules).
 
+    ``filenames`` (document id -> file name) tells apart sheets that share a number.
     Never raises on bad item data: an item that cannot be interpreted is skipped
     and reported in ``Takeoff.warnings``.
     """
     included = {s.id: s for s in sheets if s.included}
     ctx = _Context(
         sheets=included,
-        labels={sid: sheet_label(s) for sid, s in included.items()},
+        labels=sheet_labels(list(included.values()), filenames),
+        filenames=dict(filenames or {}),
         repeat_views={
             sid: frozenset(v.id for v in s.views if v.kind in _REPEAT_VIEW_KINDS) for sid, s in included.items()
         },
@@ -323,7 +410,8 @@ def build_takeoff(
     warnings = _Warnings()
 
     pipe_lines, hanger_lines = _pipe_lines(ctx, pipes, waste_pct, hanger_spacing, warnings)
-    fitting_lines = _fitting_lines(ctx, fittings, settings, warnings)
+    pipes = list(pipes)
+    fitting_lines = _fitting_lines(ctx, fittings, pipes, settings, warnings)
     fixture_lines = _fixture_lines(ctx, fixtures, settings, warnings)
     lines = sorted(pipe_lines + fitting_lines + fixture_lines + hanger_lines, key=_line_sort_key)
 
@@ -331,7 +419,7 @@ def build_takeoff(
     _sheet_warnings(ctx, sheets, sheet_warnings)
     all_warnings = sheet_warnings.as_list() + warnings.as_list()
 
-    sheets_included = list(dict.fromkeys(ctx.labels[s.id] for s in sheets if s.id in included))
+    sheets_included = [ctx.labels[s.id] for s in sheets if s.id in included]
     return Takeoff(
         project_id=project_id,
         generated_at=datetime.now(timezone.utc),
@@ -370,6 +458,11 @@ def _pipe_lines(
             tally = ctx.tallies[pipe.sheet_id]
             tally.items += 1
             length = _clean_length(pipe.length_ft)
+            if length is not None and length > 0 and ctx.in_repeat_view(pipe.sheet_id, pipe.view_id, pipe.source):
+                # Same rule as fittings and fixtures: risers and details repeat the plans.
+                tally.repeat_pipes += 1
+                tally.repeat_ft += length
+                continue
             if pipe.existing and not ctx.include_existing:
                 if length:
                     existing_runs += 1
@@ -383,6 +476,8 @@ def _pipe_lines(
             if length > _MAX_RUN_FT:  # corrupt geometry or scale: never let it overflow the totals
                 bad += 1
                 continue
+            if needs_review("pipe", pipe):
+                tally.flagged += 1
 
             system = _system_code(pipe.system)
             size = _clean_size(pipe.size_in)
@@ -407,18 +502,23 @@ def _pipe_lines(
 
     if existing_runs:
         warnings.add(
-            f"Existing (E) piping not included: {_plural(existing_runs, 'run')}, {existing_ft:,.1f} LF"
+            f"Existing (E) pipe is not included: {_plural(existing_runs, 'run')}, {existing_ft:,.1f} LF."
         )
     if unknown_runs:
         warnings.add(
-            f"{_plural(unknown_runs, 'pipe run')} ({unknown_ft:,.1f} LF) not classified to a system — "
-            "review before pricing"
+            f"{_plural(unknown_runs, 'pipe run')} ({unknown_ft:,.1f} LF) {_verb(unknown_runs, 'has', 'have')} "
+            "no system. Set the system before pricing."
         )
     if unsized_runs:
-        verb = "has" if unsized_runs == 1 else "have"
-        warnings.add(f"{_plural(unsized_runs, 'pipe run')} ({unsized_ft:,.1f} LF) {verb} no size")
+        warnings.add(
+            f"{_plural(unsized_runs, 'pipe run')} ({unsized_ft:,.1f} LF) {_verb(unsized_runs, 'has', 'have')} "
+            "no size. Set the size before pricing."
+        )
     if bad:
-        warnings.add(f"{_plural(bad, 'pipe run')} skipped: invalid data")
+        warnings.add(
+            f"{_plural(bad, 'pipe run')} {_verb(bad, 'was', 'were')} left out because the drawn line or the "
+            "scale is not valid. Check the sheet scale and redraw the run."
+        )
 
     pipe_lines: list[TakeoffLine] = []
     hanger_groups: dict[tuple[str, Optional[float], bool], _PipeAcc] = {}
@@ -526,12 +626,14 @@ def _hanger_line(
 def _fitting_lines(
     ctx: _Context,
     fittings: Iterable[FittingOut],
+    pipes: Sequence[PipeOut],
     settings: ProjectSettings,
     warnings: _Warnings,
 ) -> list[TakeoffLine]:
     groups: dict[tuple[str, str, Optional[float], Optional[float], bool], _CountAcc] = {}
     bad = 0
     existing_skipped = 0
+    counted: list[FittingOut] = []
     for fitting in fittings:
         if fitting.sheet_id not in ctx.sheets:
             continue
@@ -549,13 +651,23 @@ def _fitting_lines(
                 existing,
             )
             groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id])
+            counted.append(fitting)
+            if needs_review("fitting", fitting):
+                ctx.tallies[fitting.sheet_id].flagged += 1
         except Exception:
             log.exception("takeoff: skipping fitting %s", getattr(fitting, "id", "?"))
             bad += 1
     if existing_skipped:
-        warnings.add(f"Existing (E) fittings not included: {existing_skipped}")
+        warnings.add(f"Existing (E) fittings are not included: {existing_skipped}.")
     if bad:
-        warnings.add(f"{_plural(bad, 'fitting')} skipped: invalid data")
+        warnings.add(
+            f"{_plural(bad, 'fitting')} {_verb(bad, 'was', 'were')} left out because {_verb(bad, 'its', 'their')} "
+            "data is not valid."
+        )
+    try:
+        _check_fittings_on_pipes(ctx, counted, pipes)
+    except Exception:  # a sanity check must never sink the takeoff
+        log.exception("takeoff: fitting/pipe check failed")
 
     lines = []
     for (type_code, system, size, size2, existing), acc in groups.items():
@@ -587,6 +699,59 @@ def _fitting_lines(
     return lines
 
 
+#: A pipe passing this close to a fitting joins it (the detector puts fittings on the line).
+_JOIN_TOL_PT = 1.5
+#: A riser-centre elbow sits inside the riser circle, near (not on) its pipe.
+_NEAR_PIPE_PT = 12.0
+
+
+def _check_fittings_on_pipes(ctx: _Context, fittings: Sequence[FittingOut], pipes: Sequence[PipeOut]) -> None:
+    """Tally counted auto fittings that no longer agree with the pipe under them.
+
+    A detected fitting copies the size and system of the pipes it joins. After the
+    estimator corrects or deletes those pipes, a fitting they reviewed (or one the service
+    could not re-derive) may be stale: no pipe through it has its system and one of its
+    sizes, or no pipe is left near it at all.
+    """
+    candidates: dict[str, list[FittingOut]] = defaultdict(list)
+    for f in fittings:
+        if f.source == "auto" and f.status != "edited" and math.isfinite(f.x) and math.isfinite(f.y):
+            candidates[f.sheet_id].append(f)
+    if not candidates:
+        return
+    by_sheet: dict[str, list[PipeOut]] = defaultdict(list)
+    for p in pipes:
+        if p.sheet_id in candidates and len(p.points) >= 2 and all(math.isfinite(c) for pt in p.points for c in pt):
+            by_sheet[p.sheet_id].append(p)
+    for sheet_id, fits in candidates.items():
+        tally = ctx.tallies[sheet_id]
+        sheet_pipes = by_sheet.get(sheet_id, [])
+        if not sheet_pipes:
+            tally.orphan_fittings += len(fits)
+            continue
+        tree = STRtree([LineString(p.points) for p in sheet_pipes])
+        where = shapely_points(np.array([(f.x, f.y) for f in fits], dtype=float))
+        near: dict[int, list[int]] = defaultdict(list)
+        hits = tree.query(where, predicate="dwithin", distance=_JOIN_TOL_PT)
+        for fi, pi in zip(hits[0].tolist(), hits[1].tolist()):
+            near[fi].append(pi)
+        close = set(tree.query(where, predicate="dwithin", distance=_NEAR_PIPE_PT)[0].tolist())
+        for fi, f in enumerate(fits):
+            if fi not in close:
+                tally.orphan_fittings += 1
+                continue
+            if fi not in near:
+                continue  # riser-centre elbow: near its pipe, not on it
+            system = _system_code(f.system)
+            sizes = {_clean_size(f.size_in), _clean_size(f.size2_in)}
+            if not any(
+                (system == "UNKNOWN" or _system_code(sheet_pipes[pi].system) == system)
+                and (f.size_in is None or _clean_size(sheet_pipes[pi].size_in) in sizes)
+                for pi in near[fi]
+            ):
+                tally.off_pipe_fittings += 1
+
+
 # -------------------------------------------------------------------- fixtures
 
 def _fixture_lines(
@@ -607,11 +772,16 @@ def _fixture_lines(
             type_code = (fixture.type or "").strip() or "other"
             tag = (fixture.tag or "").strip().upper() or None
             groups.setdefault((type_code, tag), _CountAcc()).add(ctx.labels[fixture.sheet_id])
+            if needs_review("fixture", fixture):
+                ctx.tallies[fixture.sheet_id].flagged += 1
         except Exception:
             log.exception("takeoff: skipping fixture %s", getattr(fixture, "id", "?"))
             bad += 1
     if bad:
-        warnings.add(f"{_plural(bad, 'fixture')} skipped: invalid data")
+        warnings.add(
+            f"{_plural(bad, 'fixture')} {_verb(bad, 'was', 'were')} left out because {_verb(bad, 'its', 'their')} "
+            "data is not valid."
+        )
 
     lines = []
     for (type_code, tag), acc in groups.items():
@@ -638,50 +808,110 @@ def _fixture_lines(
 # --------------------------------------------------------------- sheet checks
 
 def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnings) -> None:
-    """Per-sheet warnings, in sheet order: untouched scans, missing scale, unmeasured pipe.
+    """Sheet-level warnings, most important first.
+
+    1. a sheet number included more than once (its quantities count twice);
+    2. what the estimator has not checked yet: flagged items, unreviewed sheets, fittings
+       that no longer match their pipe;
+    3. per sheet, in sheet order: untouched scans, missing scale, unmeasured pipe, riser /
+       detail pipe left out, the detector's doubts about the scale.
 
     Untouched scans are summarized in one message when there are more than
     :data:`_RASTER_LIST_MAX` of them (a fully scanned set must not drown the other notes).
     """
+    included = [s for s in sheets if s.id in ctx.sheets]
+
+    def tally(s: SheetOut) -> _SheetTally:
+        return ctx.tallies.get(s.id, _SheetTally())
+
+    groups: dict[str, list[SheetOut]] = defaultdict(list)
+    for s in included:
+        groups[sheet_label(s)].append(s)
+    for base, group in groups.items():
+        if len(group) < 2:
+            continue
+        files = list(dict.fromkeys(ctx.filenames.get(s.document_id) or "" for s in group))
+        where = f" (in {_listed([f for f in files if f])})" if all(files) else ""
+        warnings.add(
+            f"Sheet {base} is included {len(group)} times{where}, so its quantities are counted {len(group)} times. "
+            "Exclude the copy you don't need on the Sheets tab."
+        )
+
+    flagged = [(ctx.labels[s.id], tally(s).flagged) for s in included if tally(s).flagged]
+    if flagged:
+        total = sum(n for _, n in flagged)
+        shown = _listed([f"{label}: {n}" for label, n in flagged], more="more sheets")
+        warnings.add(
+            f"{_plural(total, 'item')} {_verb(total, 'is', 'are')} still flagged for review ({shown}). "
+            "Open the sheet and check them before you export."
+        )
+    unreviewed = [ctx.labels[s.id] for s in included if not s.reviewed and tally(s).items > 0]
+    if unreviewed:
+        n = len(unreviewed)
+        warnings.add(
+            f"{_plural(n, 'sheet')} with takeoff items {_verb(n, 'is', 'are')} not marked reviewed yet "
+            f"({_listed(unreviewed, more='more')})."
+        )
+    off_pipe = [(ctx.labels[s.id], tally(s).off_pipe_fittings) for s in included if tally(s).off_pipe_fittings]
+    if off_pipe:
+        total = sum(n for _, n in off_pipe)
+        warnings.add(
+            f"{_plural(total, 'detected fitting')} {_verb(total, 'does', 'do')} not match the size or system of "
+            f"the pipe {_verb(total, 'it sits', 'they sit')} on ({_listed([lb for lb, _ in off_pipe])}). "
+            f"Check {_verb(total, 'it', 'them')} on the drawing."
+        )
+    orphans = [(ctx.labels[s.id], tally(s).orphan_fittings) for s in included if tally(s).orphan_fittings]
+    if orphans:
+        total = sum(n for _, n in orphans)
+        warnings.add(
+            f"{_plural(total, 'detected fitting')} {_verb(total, 'is', 'are')} no longer on any pipe "
+            f"({_listed([lb for lb, _ in orphans])}). Delete {_verb(total, 'it', 'them')} or redraw the pipe."
+        )
+
     scans = [
-        ctx.labels[s.id] for s in sheets
-        if s.id in ctx.sheets and s.is_raster and ctx.tallies.get(s.id, _SheetTally()).items == 0
-        and s.sheet_type in _RASTER_TAKEOFF_SHEET_TYPES
+        ctx.labels[s.id] for s in included
+        if s.is_raster and tally(s).items == 0 and s.sheet_type in _RASTER_TAKEOFF_SHEET_TYPES
     ]
     if len(scans) > _RASTER_LIST_MAX:
-        shown = ", ".join(scans[:_RASTER_LIST_SHOWN]) + (
-            f" and {len(scans) - _RASTER_LIST_SHOWN} more" if len(scans) > _RASTER_LIST_SHOWN else "")
         warnings.add(
-            f"{len(scans)} scanned (raster) sheets have no takeoff items yet ({shown}) — calibrate them and use "
-            "the manual takeoff tools"
+            f"{len(scans)} scanned sheets have no takeoff items yet ({_listed(scans)}). Set their scale and take "
+            "them off with the manual tools."
         )
-    for sheet in sheets:
-        if sheet.id not in ctx.sheets:
-            continue
+    for sheet in included:
         label = ctx.labels[sheet.id]
-        tally = ctx.tallies.get(sheet.id, _SheetTally())
-        if sheet.is_raster and tally.items == 0:
+        t = tally(sheet)
+        if sheet.is_raster and t.items == 0:
             # One actionable message for an untouched scan (calibration is part of manual takeoff).
             if sheet.sheet_type in _RASTER_TAKEOFF_SHEET_TYPES and len(scans) <= _RASTER_LIST_MAX:
                 warnings.add(
-                    f"{label}: scanned (raster) sheet with no takeoff items — calibrate it and use the manual "
-                    "takeoff tools"
+                    f"{label} is a scanned sheet with no takeoff items yet. Set its scale and take it off with the "
+                    "manual tools."
                 )
             continue
-        unmeasured = tally.unmeasured_pipes
+        unmeasured = t.unmeasured_pipes
         has_scale = _has_scale(sheet)
         if not has_scale and not _is_nts(sheet) and (unmeasured or sheet.sheet_type in _MEASURED_SHEET_TYPES):
             if unmeasured:
                 warnings.add(
-                    f"{label} has no scale — {_plural(unmeasured, 'pipe run')} not measured; "
-                    "calibrate the sheet to include them"
+                    f"{label} has no scale, so {_plural(unmeasured, 'pipe run')} {_verb(unmeasured, 'has', 'have')} "
+                    "no length. Set the sheet scale to include them."
                 )
             else:
-                warnings.add(f"{label} has no scale — calibrate it before measuring pipe")
+                warnings.add(f"{label} has no scale. Set the sheet scale before measuring pipe.")
         elif unmeasured:
-            warnings.add(f"{label}: {_plural(unmeasured, 'pipe run')} in NTS/unscaled views not measured")
+            warnings.add(
+                f"{label}: {_plural(unmeasured, 'pipe run')} {_verb(unmeasured, 'is', 'are')} in not-to-scale views "
+                f"(risers, details) and {_verb(unmeasured, 'has', 'have')} no length."
+            )
+        if t.repeat_pipes:
+            warnings.add(
+                f"{label}: {_plural(t.repeat_pipes, 'pipe run')} ({t.repeat_ft:,.1f} LF) in riser or detail views "
+                f"{_verb(t.repeat_pipes, 'is', 'are')} not counted because those views repeat the plans. Draw "
+                "vertical runs by hand to include them."
+            )
         if has_scale and sheet.scale.warning and sheet.scale.source != "calibrated":
-            warnings.add(f"{label}: {sheet.scale.warning}")
+            note = sheet.scale.warning.strip()
+            warnings.add(f"{label}: {note}" if note.endswith((".", "!", "?")) else f"{label}: {note}.")
 
 
 # --------------------------------------------------------------- sort / summary

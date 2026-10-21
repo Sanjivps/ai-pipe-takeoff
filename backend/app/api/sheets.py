@@ -51,10 +51,10 @@ def update_sheet(sheet_id: str, body: SheetUpdate, session: DB) -> SheetOut:
     data = body.model_dump(exclude_unset=True)
     edited: list[str] = []
     if "sheet_number" in data:
-        sheet.sheet_number = (data["sheet_number"] or "").strip()[:50] or None
+        sheet.sheet_number = validation.clean_text(data["sheet_number"] or "").strip()[:50] or None
         edited.append("sheet_number")
     if "title" in data:
-        sheet.title = (data["title"] or "").strip()[:300] or None
+        sheet.title = validation.clean_text(data["title"] or "").strip()[:300] or None
         edited.append("title")
     if data.get("discipline") is not None:
         sheet.discipline = validation.discipline(data["discipline"])

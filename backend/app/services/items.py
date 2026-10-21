@@ -26,7 +26,7 @@ MANUAL_STATUS = "edited"  # items the estimator created by hand count as reviewe
 
 
 def _text(v: Any, limit: int) -> Any:
-    return None if v is None else str(v)[:limit]
+    return None if v is None else validation.clean_text(str(v))[:limit]
 
 
 def _page(sheet: Sheet) -> tuple[float, float]:
@@ -144,7 +144,8 @@ def update_fitting(session: Session, fitting: Fitting, body: FittingUpdate) -> F
 # ----------------------------------------------------------------------- fixtures
 
 def _fixture_tag(tag: Any) -> Any:
-    return None if tag is None or not str(tag).strip() else str(tag).strip().upper()[:50]
+    text = None if tag is None else validation.clean_text(str(tag)).strip()
+    return text.upper()[:50] if text else None
 
 
 def create_fixture(session: Session, sheet: Sheet, body: FixtureCreate, *, confidence: float = 1.0) -> Fixture:

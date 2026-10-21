@@ -1,6 +1,7 @@
 """Document upload / listing / deletion and background-job status."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import shutil
@@ -18,7 +19,7 @@ from app.models import Document, Job, Project, new_id
 from app.pipeline import orchestrator
 from app.pipeline.pdf_extract import MUPDF_LOCK
 from app.schemas import DocumentOut, JobOut, UploadResult
-from app.services.errors import InvalidInput, NotFound, ServiceError
+from app.services.errors import Conflict, InvalidInput, NotFound, ServiceError
 from app.services.serializers import document_out, job_out
 
 log = logging.getLogger(__name__)
@@ -36,10 +37,14 @@ class UnsupportedMedia(ServiceError):
     status_code = 415
 
 
-def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> int:
-    """Stream the upload to ``dest`` enforcing the size limit and the %PDF magic."""
+def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> tuple[int, str]:
+    """Stream the upload to ``dest`` enforcing the size limit and the %PDF magic.
+
+    Returns (size in bytes, SHA-256 hex digest).
+    """
     size = 0
     head = b""
+    digest = hashlib.sha256()
     with dest.open("wb") as out:
         while chunk := upload.file.read(_CHUNK):
             if len(head) < _MAGIC_WINDOW:
@@ -50,11 +55,24 @@ def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> int:
             if size > max_bytes:
                 raise PayloadTooLarge(f"File exceeds the {max_bytes // (1024 * 1024)} MB upload limit")
             out.write(chunk)
+            digest.update(chunk)
     if size == 0:
         raise InvalidInput("Uploaded file is empty")
     if b"%PDF-" not in head:
         raise UnsupportedMedia("File is not a PDF")
-    return size
+    return size, digest.hexdigest()
+
+
+def _refuse_duplicate(session, project_id: str, sha256: str) -> None:
+    same = session.scalar(
+        select(Document).where(Document.project_id == project_id, Document.sha256 == sha256).limit(1)
+    )
+    if same is not None:
+        when = same.created_at.strftime("%b %d, %Y").replace(" 0", " ")
+        raise Conflict(
+            f"This file is already in the project as {same.filename} (uploaded {when}). "
+            "Uploading it again would count every sheet twice."
+        )
 
 
 def _inspect_pdf(path: Path) -> int:
@@ -82,14 +100,18 @@ def _start_analysis(document_id: str):
 
 
 @router.post("/projects/{project_id}/documents", response_model=UploadResult, status_code=status.HTTP_201_CREATED)
-def upload_document(project_id: str, session: DB, file: UploadFile = File(...)) -> UploadResult:
+def upload_document(
+    project_id: str, session: DB, file: UploadFile = File(...), allow_duplicate: bool = False
+) -> UploadResult:
     project = get_or_404(session, Project, project_id)
     settings = get_settings()
     document_id = new_id()
     doc_dir = storage.ensure_document_dir(project.id, document_id)
     try:
         part = doc_dir / "upload.part"
-        size = _receive(file, part, settings.max_upload_bytes)
+        size, sha256 = _receive(file, part, settings.max_upload_bytes)
+        if not allow_duplicate:
+            _refuse_duplicate(session, project.id, sha256)
         page_count = _inspect_pdf(part)
         os.replace(part, storage.source_pdf_path(project.id, document_id))
 
@@ -100,6 +122,7 @@ def upload_document(project_id: str, session: DB, file: UploadFile = File(...)) 
             size_bytes=size,
             page_count=page_count,
             status="queued",
+            sha256=sha256,
         )
         session.add(doc)
         session.flush()
@@ -116,6 +139,32 @@ def upload_document(project_id: str, session: DB, file: UploadFile = File(...)) 
 
     jobs.submit(job.id, _start_analysis(document_id))
     return UploadResult(document=document_out(doc), job=job_out(job))
+
+
+@router.post("/documents/{document_id}/reanalyze", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+def reanalyze_document(document_id: str, session: DB) -> JobOut:
+    """Run the whole analysis again for a file whose analysis failed or was interrupted.
+
+    The document's sheets are rebuilt from the drawing (never re-queued automatically on
+    startup: a file that crashes the server would loop and repeat any AI spend).
+    """
+    doc = get_or_404(session, Document, document_id)
+    if doc.status != "error":
+        raise Conflict("Only a file whose analysis failed can be analyzed again")
+    busy = session.scalar(
+        select(Job.id).where(Job.status.in_(jobs.ACTIVE_STATUSES), Job.document_id == doc.id).limit(1)
+    )
+    if busy:  # also covers sheet re-analysis jobs, which carry the document id
+        raise Conflict("This file is already being analyzed — wait for that job to finish")
+    if not storage.source_pdf_path(doc.project_id, doc.id).is_file():
+        raise NotFound("The uploaded file is missing. Delete it and upload it again.")
+    doc.status, doc.error = "queued", None
+    job = jobs.create_job(
+        session, "analyze_document", doc.project_id, document_id=doc.id, message="Waiting to start analysis"
+    )
+    session.commit()
+    jobs.submit(job.id, _start_analysis(doc.id))
+    return job_out(job)
 
 
 @router.get("/projects/{project_id}/documents", response_model=list[DocumentOut])

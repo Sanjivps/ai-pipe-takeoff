@@ -86,6 +86,8 @@ class Document(Base):
     status: Mapped[str] = mapped_column(String(20), default="queued")  # DocStatus
     kind: Mapped[Optional[str]] = mapped_column(String(10))  # vector | raster | mixed
     error: Mapped[Optional[str]] = mapped_column(Text)
+    #: SHA-256 of the uploaded bytes: the same file uploaded twice into a project is refused.
+    sha256: Mapped[Optional[str]] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     project: Mapped[Project] = relationship(back_populates="documents")

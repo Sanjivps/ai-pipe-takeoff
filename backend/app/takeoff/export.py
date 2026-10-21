@@ -31,20 +31,21 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 import cv2
 import numpy as np
 import pymupdf
 from openpyxl import Workbook
 from openpyxl.cell import Cell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
 from app.systems import SYSTEMS
-from app.takeoff.compute import fitting_name, natural_sort_key, sheet_label, system_name
+from app.takeoff.compute import fitting_name, natural_sort_key, sheet_label, sheet_labels, system_name
 
 __all__ = ["CSV_COLUMNS", "MarkedPage", "to_csv", "to_marked_pdf", "to_xlsx"]
 
@@ -181,7 +182,12 @@ class _Col:
 
 
 def _set(cell: Cell, value: Any, fmt: Optional[str] = None) -> Cell:
-    """Write a value; strings are always stored as text (never as formulas)."""
+    """Write a value; strings are always stored as text (never as formulas).
+
+    Control characters (pasted or AI-read text) are dropped: Excel cannot store them.
+    """
+    if isinstance(value, str):
+        value = ILLEGAL_CHARACTERS_RE.sub("", value)
     cell.value = value
     if isinstance(value, str) and value.startswith("="):
         cell.data_type = "s"
@@ -317,8 +323,21 @@ def _fitting_type_name(line: TakeoffLine) -> str:
     return fitting_name(line.item_type or "")
 
 
-def to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes:
-    """Formatted Excel workbook of the takeoff (see module docstring for the tabs)."""
+def _labels(sheets: Sequence[SheetOut], filenames: Optional[Mapping[str, str]]) -> dict[str, str]:
+    """Sheet id -> label, the same labels the takeoff uses for included sheets (unique among
+    them); excluded sheets are told apart among all sheets."""
+    return {**sheet_labels(list(sheets), filenames), **sheet_labels([s for s in sheets if s.included], filenames)}
+
+
+def to_xlsx(
+    t: Takeoff, project_name: str, sheets: list[SheetOut], filenames: Optional[Mapping[str, str]] = None
+) -> bytes:
+    """Formatted Excel workbook of the takeoff (see module docstring for the tabs).
+
+    ``filenames`` (document id -> file name) labels sheets that share a number the same
+    way the takeoff does.
+    """
+    labels = _labels(sheets, filenames)
     wb = Workbook()
     summary = wb.active
     summary.title = "Summary"
@@ -331,10 +350,10 @@ def to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes:
     _write_table(wb.create_sheet("Fittings"), _FITTING_COLS, by_category["fitting"])
     _write_table(wb.create_sheet("Fixtures"), _FIXTURE_COLS, by_category["fixture"])
     _write_table(wb.create_sheet("Hangers"), _HANGER_COLS, by_category["hanger"])
-    _write_by_sheet(wb.create_sheet("By Sheet"), t, sheets)
-    _write_sheet_index(wb.create_sheet("Sheets"), t, sheets)
+    _write_by_sheet(wb.create_sheet("By Sheet"), t, sheets, labels)
+    _write_sheet_index(wb.create_sheet("Sheets"), t, sheets, labels)
 
-    wb.properties.title = f"{project_name} — Piping takeoff"
+    wb.properties.title = ILLEGAL_CHARACTERS_RE.sub("", f"{project_name} — Piping takeoff")
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -442,14 +461,14 @@ def _write_summary(
 _CATEGORY_TITLES = {"pipe": "Pipe", "fitting": "Fitting", "fixture": "Fixture", "hanger": "Hanger"}
 
 
-def _write_by_sheet(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut]) -> None:
+def _write_by_sheet(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], labels: Mapping[str, str]) -> None:
     """Quantities per sheet: one row per (sheet, takeoff line), from ``TakeoffLine.by_sheet``.
 
     Rows follow the drawing-set order (``sheets``), then any other sheet label in natural
     order; within a sheet, the takeoff line order. Quantities are before waste.
     """
-    titles = {sheet_label(s): s.title for s in sheets}
-    order = list(dict.fromkeys(sheet_label(s) for s in sheets))
+    titles = {labels[s.id]: s.title for s in sheets}
+    order = list(dict.fromkeys(labels[s.id] for s in sheets))
     extra = {label for line in t.lines for label in line.by_sheet} - set(order)
     order += sorted(extra, key=natural_sort_key)
 
@@ -491,22 +510,31 @@ def _write_by_sheet(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut]) -> No
     _page_setup(ws, 1)
 
 
-def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut]) -> None:
-    """Sheet index with per-sheet counts (from ``sheets``) and takeoff line references."""
+def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], labels: Mapping[str, str]) -> None:
+    """Sheet index: the takeoff's own per-sheet quantities (they add up to the Summary tab),
+    next to everything detected on the sheet (existing pipe, riser/detail views and unmeasured
+    runs included), plus takeoff line references."""
     lines_per_sheet: dict[str, int] = defaultdict(int)
+    takeoff_qty: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for line in t.lines:
         for label in line.sheets:
             lines_per_sheet[label] += 1
+        for label, qty in line.by_sheet.items():
+            takeoff_qty[label][line.category] += qty
 
     header = (
         "Sheet", "Title", "Type", "Included", "Reviewed", "Scale",
-        "Pipe Runs", "Pipe LF", "Fittings", "Fixtures", "Takeoff Lines", "Notes",
+        "Takeoff Pipe LF", "Takeoff Fittings", "Takeoff Fixtures",
+        "Detected Pipe Runs", "Detected Pipe LF (all)", "Detected Fittings (all)", "Detected Fixtures (all)",
+        "Takeoff Lines", "Notes",
     )
-    fmts = (None, None, None, None, None, None, _FMT_EA, _FMT_FT, _FMT_EA, _FMT_EA, _FMT_EA, None)
+    fmts = (None, None, None, None, None, None, _FMT_FT, _FMT_EA, _FMT_EA,
+            _FMT_EA, _FMT_FT, _FMT_EA, _FMT_EA, _FMT_EA, None)
     rows: list[tuple[Any, ...]] = []
     if sheets:
         for s in sheets:
-            label = sheet_label(s)
+            label = labels[s.id]
+            qty = takeoff_qty.get(label, {}) if s.included else {}
             scale = s.scale.text or ("NTS" if s.scale.nts else ("Calibrated" if s.scale.source == "calibrated" else ""))
             notes = "; ".join(s.warnings[:3])
             if s.is_raster:
@@ -514,13 +542,17 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut]) ->
             rows.append(
                 (
                     label, s.title, s.sheet_type.replace("_", " "), _yes(s.included) or "No", _yes(s.reviewed),
-                    scale, s.counts.pipes, s.counts.pipe_ft, s.counts.fittings, s.counts.fixtures,
-                    lines_per_sheet.get(label, 0), notes,
+                    scale, round(qty.get("pipe", 0.0), 2), int(qty.get("fitting", 0)), int(qty.get("fixture", 0)),
+                    s.counts.pipes, s.counts.pipe_ft, s.counts.fittings, s.counts.fixtures,
+                    lines_per_sheet.get(label, 0) if s.included else 0, notes,
                 )
             )
     else:  # fall back to what the takeoff lines themselves reference
         for label in sorted(lines_per_sheet, key=natural_sort_key):
-            rows.append((label, None, None, "Yes", None, None, None, None, None, None, lines_per_sheet[label], None))
+            qty = takeoff_qty.get(label, {})
+            rows.append((label, None, None, "Yes", None, None, round(qty.get("pipe", 0.0), 2),
+                         int(qty.get("fitting", 0)), int(qty.get("fixture", 0)), None, None, None, None,
+                         lines_per_sheet[label], None))
 
     for c, text in enumerate(header, start=1):
         cell = _set(ws.cell(row=1, column=c), text)
@@ -553,6 +585,12 @@ class MarkedPage:
     pipes: list[PipeOut] = field(default_factory=list)
     fittings: list[FittingOut] = field(default_factory=list)
     fixtures: list[FixtureOut] = field(default_factory=list)
+    #: The sheet's takeoff label (see ``compute.sheet_labels``); default: its sheet number.
+    label: Optional[str] = None
+
+    @property
+    def title_label(self) -> str:
+        return self.label or sheet_label(self.sheet)
 
 
 _FONT_REGULAR = "TkoRg"  # resource names on the output pages
@@ -630,16 +668,16 @@ class _SourceCache:
         if doc is None:
             # Messages end up in the PDF: describe the problem, never the server path.
             if not os.path.isfile(path):
-                self._errors[path] = "source PDF is missing"
+                self._errors[path] = "the uploaded drawing file is missing"
                 raise RuntimeError(self._errors[path])
             try:
                 doc = pymupdf.open(path)
             except Exception as exc:  # corrupt / unsupported
-                self._errors[path] = "source PDF could not be opened"
+                self._errors[path] = "the uploaded drawing file could not be opened"
                 raise RuntimeError(self._errors[path]) from exc
             if not doc.is_pdf or (doc.needs_pass and not doc.authenticate("")):
                 doc.close()
-                self._errors[path] = "source PDF is encrypted or not a PDF"
+                self._errors[path] = "the uploaded drawing file is password-protected or not a PDF"
                 raise RuntimeError(self._errors[path])
             self._docs[path] = doc
         return doc
@@ -653,38 +691,42 @@ class _SourceCache:
         self._docs.clear()
 
 
-def to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes:
+def to_marked_pdf(
+    pages: list[MarkedPage], takeoff: Takeoff, project_name: str, include_existing: Optional[bool] = None
+) -> bytes:
     """Summary page(s) + marked-up drawing pages as one PDF (see module docstring).
 
-    Pages whose source cannot be read are listed on the summary instead of
-    aborting the export.
+    ``include_existing`` must be the setting the takeoff was built with (when omitted it is
+    inferred from the takeoff lines). Pages whose source cannot be read are listed on the
+    summary instead of aborting the export.
     """
     fonts = _Fonts()
     out = pymupdf.open()
     sources = _SourceCache()
     problems: list[str] = []
     bookmarks: list[tuple[str, int]] = []  # (title, 0-based page in `out`)
-    include_existing = any(line.existing for line in takeoff.lines)
+    if include_existing is None:
+        include_existing = any(line.existing for line in takeoff.lines)
     try:
         for mp in pages:
-            label = sheet_label(mp.sheet)
+            label = mp.title_label
             try:
                 src = sources.get(mp.pdf_path)
                 if not 0 <= mp.page_index < src.page_count:
-                    raise RuntimeError(f"page {mp.page_index + 1} not in source PDF")
+                    raise RuntimeError(f"page {mp.page_index + 1} is not in the uploaded drawing file")
                 # final=False keeps the graft map, so fonts/images shared by pages of one source are copied once.
                 out.insert_pdf(src, from_page=mp.page_index, to_page=mp.page_index, links=False, widgets=False,
                                final=False)
             except Exception as exc:
                 log.warning("marked pdf: skipping %s: %s", label, exc)
-                problems.append(f"{label}: not included in this PDF — {exc}")
+                problems.append(f"{label} is not in this PDF: {exc}.")
                 continue
             page = out[out.page_count - 1]
             try:
                 _PageMarker(page, mp, fonts, project_name, takeoff, include_existing).draw()
             except Exception:  # keep the clean page rather than failing the export
                 log.exception("marked pdf: overlay failed on %s", label)
-                problems.append(f"{label}: markup could not be drawn on this page (see server log)")
+                problems.append(f"{label}: the markup could not be drawn on this page, so it is shown clean.")
             title = f"{label} — {mp.sheet.title}" if mp.sheet.title else label
             bookmarks.append((title, out.page_count - 1))
 
@@ -947,6 +989,7 @@ class _PageStats:
     fittings: dict[str, int] = field(default_factory=dict)  # marker kind -> count
     fixtures: int = 0
     not_counted: int = 0  # auto items in riser/detail views (shown faded)
+    existing_fittings: int = 0  # existing (E) fittings left out of the takeoff (shown faded)
 
 
 _MARKER_KIND = {
@@ -991,7 +1034,7 @@ class _PageMarker:
         swapped = mismatch and abs(sw - self.H) <= 0.01 * self.H and abs(sh - self.W) <= 0.01 * self.W
         if mismatch:
             log.warning("marked pdf: sheet %s size %.0fx%.0f differs from page %.0fx%.0f",
-                        sheet_label(mp.sheet), sw, sh, self.W, self.H)
+                        mp.title_label, sw, sh, self.W, self.H)
         self.sx = self.W / sw if mismatch and not swapped else 1.0
         self.sy = self.H / sh if mismatch and not swapped else 1.0
         self.repeat_views = {v.id for v in mp.sheet.views if v.kind in _REPEAT_VIEW_KINDS}
@@ -1055,7 +1098,8 @@ class _PageMarker:
                 size = p.size_in if p.size_in and math.isfinite(p.size_in) and p.size_in > 0 else None
                 width = k * (min(5.0, max(1.3, 1.0 + 0.45 * size)) if size else 1.6)
                 measured = p.length_ft is not None and math.isfinite(p.length_ft) and p.length_ft >= 0
-                counted = measured and (self.include_existing or not p.existing)
+                in_view = not self._counted(p.view_id, p.source)  # riser/detail: repeats the plans
+                counted = measured and not in_view and (self.include_existing or not p.existing)
                 opacity = 0.62 if counted else 0.32
                 shape.draw_polyline(pts)
                 shape.finish(color=_hex_to_rgb(_system_color(system)), width=width, closePath=False, lineCap=1,
@@ -1063,7 +1107,11 @@ class _PageMarker:
                 self.overlay_lines.append(
                     [(x * self.sx, y * self.sy) for x, y in p.points if math.isfinite(x) and math.isfinite(y)]
                 )
-                self._tally_pipe(system, p.length_ft if measured else None, p.existing, counted)
+                if measured and in_view:
+                    self.stats.by_system.setdefault(system, 0.0)
+                    self.stats.not_counted += 1
+                else:
+                    self._tally_pipe(system, p.length_ft if measured else None, p.existing, counted)
             except Exception:
                 log.debug("marked pdf: bad pipe %s", getattr(p, "id", "?"), exc_info=True)
 
@@ -1104,7 +1152,10 @@ class _PageMarker:
                 if not (math.isfinite(x) and math.isfinite(y)):
                     continue
                 kind = _MARKER_KIND.get(ft.type, "square")
-                counted = self._counted(ft.view_id, ft.source)
+                # Same order as the takeoff: riser/detail view first, then existing (E).
+                in_view = not self._counted(ft.view_id, ft.source)
+                skip_existing = bool(getattr(ft, "existing", False)) and not self.include_existing
+                counted = not in_view and not skip_existing
                 self._marker(shape, kind, x, y, r)
                 shape.finish(color=_WHITE, fill=_hex_to_rgb(_system_color((ft.system or "").upper())),
                              width=0.6 * self.k, fill_opacity=0.92 if counted else 0.35,
@@ -1112,8 +1163,10 @@ class _PageMarker:
                 self.overlay_boxes.append((x - r, y - r, x + r, y + r))
                 if counted:
                     self.stats.fittings[kind] = self.stats.fittings.get(kind, 0) + 1
-                else:
+                elif in_view:
                     self.stats.not_counted += 1
+                else:
+                    self.stats.existing_fittings += 1
             except Exception:
                 log.debug("marked pdf: bad fitting %s", getattr(ft, "id", "?"), exc_info=True)
 
@@ -1163,7 +1216,7 @@ class _PageMarker:
             rows.append(("existing", None, f"Existing (E), {note}  {st.existing_ft:,.1f} LF"))
         if st.unmeasured:
             runs = "run" if st.unmeasured == 1 else "runs"
-            rows.append(("unmeasured", None, f"Not measured (NTS / unscaled)  {st.unmeasured} {runs}"))
+            rows.append(("unmeasured", None, f"No length (not to scale)  {st.unmeasured} {runs}"))
         for kind in ("circle", "diamond", "triangle", "square"):
             if st.fittings.get(kind):
                 rows.append(("marker", kind, f"{_MARKER_LABEL[kind]}  {st.fittings[kind]:,}"))
@@ -1171,6 +1224,8 @@ class _PageMarker:
             rows.append(("fixture", None, f"Fixture / equipment  {st.fixtures:,}"))
         if st.not_counted:
             rows.append(("faded", None, f"Riser / detail view items (not counted)  {st.not_counted:,}"))
+        if st.existing_fittings:
+            rows.append(("faded", None, f"Existing (E) fittings (not counted)  {st.existing_fittings:,}"))
         if not rows:
             rows.append(("empty", None, "No takeoff items on this sheet"))
         return rows
@@ -1292,7 +1347,7 @@ class _PageMarker:
         fs = 7.0 * k
         sheet = self.mp.sheet
         st = self.stats
-        label = sheet_label(sheet)
+        label = self.mp.title_label
         title = f"{label} — {sheet.title}" if sheet.title else label
         scale = sheet.scale.text or ("calibrated" if sheet.scale.source == "calibrated" else
                                      ("NTS" if sheet.scale.nts else "not set"))

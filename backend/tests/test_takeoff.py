@@ -158,8 +158,8 @@ class TestPipeLines:
         unknown = _one(t, "pipe", system="UNKNOWN")
         assert unknown.description == "Unspecified (unsized) — Unclassified Pipe"
         assert unknown.size_in is None and unknown.size_label is None
-        assert "1 pipe run (7.0 LF) not classified to a system — review before pricing" in t.warnings
-        assert "2 pipe runs (10.0 LF) have no size" in t.warnings
+        assert "1 pipe run (7.0 LF) has no system. Set the system before pricing." in t.warnings
+        assert "2 pipe runs (10.0 LF) have no size. Set the size before pricing." in t.warnings
 
 
 class TestExistingPipe:
@@ -173,7 +173,7 @@ class TestExistingPipe:
         t = build_takeoff("p", [s], pipes, [], [], settings())
         assert [ln.existing for ln in _lines(t, "pipe")] == [False]
         assert t.summary.total_pipe_ft == pytest.approx(40.0)
-        assert "Existing (E) piping not included: 1 run, 15.0 LF" in t.warnings
+        assert "Existing (E) pipe is not included: 1 run, 15.0 LF." in t.warnings
 
     def test_included_as_separate_flagged_lines(self):
         s, pipes = self._data()
@@ -200,7 +200,7 @@ class TestExistingFittings:
         fits = [fitting(s.id, "tee", "SAN", 4.0), fitting(s.id, "tee", "SAN", 4.0, existing=True)]
         t = build_takeoff("p", [s], [], fits, [], settings())
         assert [ln.existing for ln in _lines(t, "fitting")] == [False] and t.summary.fittings == 1
-        assert "Existing (E) fittings not included: 1" in t.warnings
+        assert "Existing (E) fittings are not included: 1." in t.warnings
         t = build_takeoff("p", [s], [], fits, [], settings(), include_existing=True)
         old = _one(t, "fitting", existing=True)
         assert old.description == '(E) 4" Tee — Sanitary / Waste' and old.quantity == 1
@@ -237,7 +237,7 @@ class TestSheetsAndWarnings:
             [], [], settings(),
         )
         assert [w for w in t.warnings if w.startswith("P1.1")] == [
-            "P1.1: 6 pipe runs in NTS/unscaled views not measured"
+            "P1.1: 6 pipe runs are in not-to-scale views (risers, details) and have no length."
         ]
         assert t.summary.total_pipe_ft == pytest.approx(10.0)
 
@@ -251,8 +251,8 @@ class TestSheetsAndWarnings:
             [pipe(unscaled.id, None) for _ in range(3)], [], [], settings(),
         )
         assert t.warnings == [
-            "P2.0 has no scale — 3 pipe runs not measured; calibrate the sheet to include them",
-            "P2.1 has no scale — calibrate it before measuring pipe",
+            "P2.0 has no scale, so 3 pipe runs have no length. Set the sheet scale to include them.",
+            "P2.1 has no scale. Set the sheet scale before measuring pipe.",
         ]
 
     def test_view_level_scale_counts_as_scaled(self):
@@ -263,7 +263,7 @@ class TestSheetsAndWarnings:
         half = ScaleOut(pts_per_ft=18.0, source="text", warning="Page is 11x17 — may be a half-size set")
         calibrated = ScaleOut(pts_per_ft=9.0, source="calibrated", warning="Page is 11x17 — may be a half-size set")
         t = build_takeoff("p", [sheet("P1.0", scale=half), sheet("P1.1", scale=calibrated)], [], [], [], settings())
-        assert t.warnings == ["P1.0: Page is 11x17 — may be a half-size set"]
+        assert t.warnings == ["P1.0: Page is 11x17 — may be a half-size set."]
 
     def test_raster_sheet_without_items_is_flagged_once(self):
         scanned = sheet("P1.0", is_raster=True, scale=NO_SCALE)
@@ -271,15 +271,15 @@ class TestSheetsAndWarnings:
         cover = sheet("G0.0", is_raster=True, scale=NO_SCALE, sheet_type="cover")
         t = build_takeoff("p", [scanned, worked, cover], [pipe(worked.id, 12.0)], [], [], settings())
         assert t.warnings == [
-            "P1.0: scanned (raster) sheet with no takeoff items — calibrate it and use the manual takeoff tools"
+            "P1.0 is a scanned sheet with no takeoff items yet. Set its scale and take it off with the manual tools."
         ]
 
     def test_many_untouched_scans_are_summarized(self):
         scans = [sheet(f"P{i}", is_raster=True, scale=NO_SCALE, page_index=i) for i in range(1, 9)]
         t = build_takeoff("p", scans, [], [], [], settings())
         assert t.warnings == [
-            "8 scanned (raster) sheets have no takeoff items yet (P1, P2, P3, P4, P5, P6 and 2 more) — calibrate "
-            "them and use the manual takeoff tools"
+            "8 scanned sheets have no takeoff items yet (P1, P2, P3, P4, P5, P6 and 2 more). Set their scale and "
+            "take them off with the manual tools."
         ]
 
     def test_excluded_and_unknown_sheets_do_not_count(self):
@@ -457,7 +457,7 @@ class TestRobustness:
         fixtures = [fixture(s.id, "", "")]
         t = build_takeoff("p", [s], pipes, fittings, fixtures,
                           settings(waste_factor_pct=float("nan"), hanger_spacing_ft=float("inf")))
-        assert "P1.0: 3 pipe runs in NTS/unscaled views not measured" in t.warnings
+        assert "P1.0: 3 pipe runs are in not-to-scale views (risers, details) and have no length." in t.warnings
         assert _one(t, "pipe", system="SAN", size_in=2.0).quantity == pytest.approx(4.0)
         assert _one(t, "pipe", system="SAN", size_in=None).quantity == pytest.approx(3.0)
         assert _one(t, "pipe", system="UNKNOWN").quantity == pytest.approx(12.0)
@@ -571,7 +571,7 @@ class TestXlsx:
         assert values["Fittings (EA)"] == t.summary.fittings
         assert values["Total priced cost"] == pytest.approx(12.5)
         assert "Sanitary / Waste" in values and "Vent" in values  # LF by system table
-        assert any(isinstance(k, str) and "NTS/unscaled" in k for k in values)  # review notes
+        assert any(isinstance(k, str) and "not-to-scale views" in k for k in values)  # review notes
 
         index = wb["Sheets"]
         assert [index.cell(row=r, column=1).value for r in (2, 3)] == ["P1.0", "P1.1"]
@@ -684,11 +684,11 @@ class TestMarkedPdf:
         assert "Piping Quantity Takeoff" in summary and "Client TI" in summary
         assert '4" PVC DWV Sch 40 — Sanitary / Waste' in summary
         assert '(E) 3/4" Copper Type L (ASTM B88) — Domestic Cold Water' in summary
-        assert "P1.1: 1 pipe run in NTS/unscaled views not measured" in summary
+        assert "P1.1: 1 pipe run is in not-to-scale views (risers, details) and has no length." in summary
         assert "Page 1 of 1" in summary
         sheet_text = out[2].get_text()
         assert "TAKEOFF MARKUP" in sheet_text and "BACKGROUND TEXT" in sheet_text
-        assert "Not measured (NTS / unscaled)  1 run" in sheet_text
+        assert "No length (not to scale)  1 run" in sheet_text
         assert "Riser / detail view items" not in sheet_text  # riser pipe is unmeasured, not a counted item
 
     def test_unreadable_sources_are_reported_not_raised(self, tmp_path):
@@ -706,9 +706,9 @@ class TestMarkedPdf:
         out = pymupdf.open(stream=to_marked_pdf(pages, t, "Robust"))
         assert out.page_count == 2
         text = out[0].get_text()
-        assert "P9.9: not included in this PDF — source PDF is missing" in text
-        assert "P8.8: not included in this PDF — source PDF could not be opened" in text
-        assert "P7.7: not included in this PDF — page 6 not in source PDF" in text
+        assert "P9.9 is not in this PDF: the uploaded drawing file is missing." in text
+        assert "P8.8 is not in this PDF: the uploaded drawing file could not be opened." in text
+        assert "P7.7 is not in this PDF: page 6 is not in the uploaded drawing file." in text
         assert str(tmp_path) not in text  # never leak server paths
 
     def test_junk_geometry_does_not_break_the_page(self, tmp_path):
@@ -792,7 +792,7 @@ def test_marked_pdf_on_raster_client_set():
               for i in range(2)]
     pipes = [pipe(s.id, None, "SAN", 4.0, points=[(300.0, 300.0), (700.0, 300.0)], source="manual") for s in sheets]
     t = build_takeoff("p", sheets, pipes, [], [], settings())
-    assert t.warnings[0].startswith("P0.0 has no scale — 1 pipe run not measured")
+    assert t.warnings[0].startswith("P0.0 has no scale, so 1 pipe run has no length.")
     out = pymupdf.open(stream=to_marked_pdf(
         [MarkedPage(str(SCAN_SET), i, s, [pipes[i]]) for i, s in enumerate(sheets)], t, "Client set"))
     assert out.page_count == 3
@@ -800,3 +800,143 @@ def test_marked_pdf_on_raster_client_set():
     r, g, b = _rgb_at(img, zoom, 500, 300)
     assert r > g and r > b  # sanitary brown, faded (unmeasured) but visible
     assert not math.isclose(r, g, abs_tol=10)
+
+
+# ================================================================ review checks
+
+def _with(item, **kw):
+    return item.model_copy(update=kw)
+
+
+class TestDuplicateSheets:
+    def _two_copies(self):
+        a = [sheet("P1.0A", document_id="d1", page_index=0), sheet("P1.1", document_id="d1", page_index=1)]
+        b = [sheet("P1.0A", document_id="d2", page_index=0), sheet("P1.1", document_id="d2", page_index=1)]
+        pipes = [pipe(s.id, 10.0, "SAN", 2.0) for s in a + b]
+        return a + b, pipes
+
+    def test_labels_stay_distinct_and_the_duplicate_is_flagged(self):
+        sheets, pipes = self._two_copies()
+        names = {"d1": "Set.pdf", "d2": "Set rev A.pdf"}
+        t = build_takeoff("p", sheets, pipes, [], [], settings(), filenames=names)
+        line = _one(t, "pipe", system="SAN")
+        assert line.by_sheet == {"P1.0A (Set rev A.pdf)": 10.0, "P1.0A (Set.pdf)": 10.0,
+                                 "P1.1 (Set rev A.pdf)": 10.0, "P1.1 (Set.pdf)": 10.0}
+        assert len(t.sheets_included) == 4 == len(set(t.sheets_included))
+        assert t.warnings[:2] == [
+            "Sheet P1.0A is included 2 times (in Set.pdf, Set rev A.pdf), so its quantities are counted 2 times. "
+            "Exclude the copy you don't need on the Sheets tab.",
+            "Sheet P1.1 is included 2 times (in Set.pdf, Set rev A.pdf), so its quantities are counted 2 times. "
+            "Exclude the copy you don't need on the Sheets tab.",
+        ]
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "Dup", sheets, names)))
+        rows = [r for r in wb["By Sheet"].iter_rows(min_row=2, values_only=True) if r[0]]
+        assert sorted(r[0] for r in rows) == sorted(line.by_sheet)
+        assert [r[0] for r in wb["Sheets"].iter_rows(min_row=2, values_only=True)] == [
+            "P1.0A (Set.pdf)", "P1.1 (Set.pdf)", "P1.0A (Set rev A.pdf)", "P1.1 (Set rev A.pdf)"]
+
+    def test_same_file_name_or_no_names_fall_back_to_numbers(self):
+        sheets, pipes = self._two_copies()
+        t = build_takeoff("p", sheets, pipes, [], [], settings())
+        assert set(_one(t, "pipe").by_sheet) == {"P1.0A (file 1)", "P1.0A (file 2)", "P1.1 (file 1)", "P1.1 (file 2)"}
+        assert t.warnings[0].startswith("Sheet P1.0A is included 2 times, so its quantities are counted 2 times.")
+        # excluding one copy clears the warning and the suffix
+        sheets[2] = _with(sheets[2], included=False)
+        sheets[3] = _with(sheets[3], included=False)
+        t = build_takeoff("p", sheets, pipes, [], [], settings())
+        assert set(_one(t, "pipe").by_sheet) == {"P1.0A", "P1.1"} and t.warnings == []
+
+
+class TestReviewWarnings:
+    def test_flagged_items_are_listed_until_verified(self):
+        s = sheet("P1.0A")
+        inferred = _with(pipe(s.id, 12.0, "CW", 1.0), notes="size from an identical labeled branch")
+        low = _with(fitting(s.id, "tee", "CW", 1.0, x=100.0, y=100.0), confidence=0.4)
+        other = fixture(s.id, "other", None)
+        t = build_takeoff("p", [s], [inferred, pipe(s.id, 5.0, "CW", 1.0)], [low], [other], settings())
+        assert t.warnings[0] == ("3 items are still flagged for review (P1.0A: 3). Open the sheet and check them "
+                                 "before you export.")
+        done = [_with(inferred, status="verified"), _with(low, status="verified"), _with(other, status="verified")]
+        t = build_takeoff("p", [s], [done[0], pipe(s.id, 5.0, "CW", 1.0)], [done[1]], [done[2]], settings())
+        assert not any("flagged" in w for w in t.warnings)
+
+    def test_excluded_items_are_not_counted_as_flagged(self):
+        s = sheet("P1.0", views=[view(1), view(2, "riser", scale=NTS)])
+        old = _with(pipe(s.id, 12.0, "UNKNOWN", None, existing=True), notes="size from x")
+        riser = fitting(s.id, "tee", "UNKNOWN", 1.0, view_id=2)
+        t = build_takeoff("p", [s], [old], [riser], [], settings())
+        assert not any("flagged" in w for w in t.warnings)
+
+    def test_unreviewed_sheets_with_items(self):
+        a, b, c = sheet("P1.0", reviewed=False), sheet("P1.1", page_index=1), sheet("P2.0", page_index=2, reviewed=False)
+        t = build_takeoff("p", [a, b, c], [pipe(a.id, 10.0), pipe(b.id, 10.0)], [], [], settings())
+        assert "1 sheet with takeoff items is not marked reviewed yet (P1.0)." in t.warnings
+        assert not any("P2.0" in w for w in t.warnings)  # nothing on it to review
+
+
+class TestRiserAndDetailPipe:
+    def test_measured_auto_pipe_in_repeat_views_is_left_out(self):
+        s = sheet("P1.1", views=[view(1), view(2, "riser"), view(3, "detail")])
+        pipes = [
+            pipe(s.id, 30.0, "SAN", 4.0, view_id=1),
+            pipe(s.id, 12.0, "SAN", 4.0, view_id=2),
+            pipe(s.id, 3.5, "SAN", 4.0, view_id=3),
+            pipe(s.id, 9.0, "SAN", 4.0, view_id=2, existing=True),
+            pipe(s.id, 8.0, "SAN", 4.0, view_id=2, source="manual"),  # drawn by hand: counts
+        ]
+        t = build_takeoff("p", [s], pipes, [], [], settings())
+        assert t.summary.total_pipe_ft == pytest.approx(38.0)
+        assert ("P1.1: 3 pipe runs (24.5 LF) in riser or detail views are not counted because those views repeat "
+                "the plans. Draw vertical runs by hand to include them.") in t.warnings
+        assert not any(w.startswith("Existing (E) pipe") for w in t.warnings)
+
+
+class TestFittingsOnPipes:
+    def test_stale_and_orphaned_fittings_are_reported(self):
+        s = sheet("P1.0A")
+        run = pipe(s.id, 10.0, "CW", 2.0, points=[(100.0, 100.0), (300.0, 100.0)])
+        ok = fitting(s.id, "elbow_90", "CW", 2.0, x=100.0, y=100.0)
+        stale = fitting(s.id, "elbow_90", "CW", 1.0, x=300.0, y=100.0)
+        wrong_system = fitting(s.id, "tee", "HW", 2.0, x=200.0, y=100.0)
+        orphan = fitting(s.id, "elbow_90", "CW", 2.0, x=700.0, y=700.0)
+        riser_centre = fitting(s.id, "elbow_90", "CW", 2.0, x=305.0, y=104.0)
+        edited = _with(fitting(s.id, "elbow_90", "CW", 3.0, x=150.0, y=100.0), status="edited")
+        manual = fitting(s.id, "elbow_90", "CW", 3.0, x=160.0, y=100.0, source="manual")
+        t = build_takeoff("p", [s], [run], [ok, stale, wrong_system, orphan, riser_centre, edited, manual], [],
+                          settings())
+        assert ("2 detected fittings do not match the size or system of the pipe they sit on (P1.0A). "
+                "Check them on the drawing.") in t.warnings
+        assert "1 detected fitting is no longer on any pipe (P1.0A). Delete it or redraw the pipe." in t.warnings
+        assert t.summary.fittings == 7  # a check, never a change to the counts
+
+
+class TestCorruptData:
+    def test_absurd_lengths_are_left_out_not_crashing(self):
+        s = sheet("P1.0")
+        t = build_takeoff("p", [s], [pipe(s.id, 1e300), pipe(s.id, 10.0)], [], [],
+                          settings(hanger_spacing_ft=8.0))
+        assert t.summary.total_pipe_ft == pytest.approx(10.0)
+        assert any(w.startswith("1 pipe run was left out") for w in t.warnings)
+
+
+class TestXlsxText:
+    def test_control_characters_never_break_the_workbook(self):
+        s = sheet("P1.0\x01", title="PLAN\x01 LEVEL 1")
+        t = build_takeoff("p", [s], [pipe(s.id, 10.0)], [], [fixture(s.id, "water_closet", "WC\x0b1")], settings())
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "Proj\x02", [s])))
+        assert wb["Sheets"]["B2"].value == "PLAN LEVEL 1" and wb["Summary"]["A2"].value == "Proj"
+
+    def test_sheets_tab_shows_takeoff_quantities_next_to_detected_counts(self):
+        s = sheet("P1.0", views=[view(1), view(2, "riser")], counts={"pipes": 3, "pipe_ft": 55.0, "fittings": 3,
+                                                                       "fixtures": 1})
+        pipes = [pipe(s.id, 30.0, view_id=1), pipe(s.id, 10.0, view_id=1, existing=True),
+                 pipe(s.id, 15.0, view_id=2)]
+        fits = [fitting(s.id, x=100.0, y=100.0, view_id=1), fitting(s.id, x=300.0, y=100.0, view_id=1, existing=True),
+                fitting(s.id, x=100.0, y=100.0, view_id=2)]
+        t = build_takeoff("p", [s], pipes, fits, [fixture(s.id)], settings())
+        ws = load_workbook(io.BytesIO(to_xlsx(t, "P", [s])))["Sheets"]
+        row = {ws.cell(row=1, column=c).value: ws.cell(row=2, column=c).value for c in range(1, ws.max_column + 1)}
+        assert row["Takeoff Pipe LF"] == pytest.approx(t.summary.total_pipe_ft) == pytest.approx(30.0)
+        assert row["Takeoff Fittings"] == t.summary.fittings == 1
+        assert row["Takeoff Fixtures"] == 1
+        assert row["Detected Pipe LF (all)"] == pytest.approx(55.0) and row["Detected Fittings (all)"] == 3

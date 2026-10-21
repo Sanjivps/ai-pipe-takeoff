@@ -38,6 +38,7 @@ class ProjectItems:
     fittings: list[FittingOut]
     fixtures: list[FixtureOut]
     sheet_rows: list[Sheet]
+    filenames: dict[str, str]  # document id -> file name (tells apart sheets that share a number)
 
 
 def load_items(session: Session, project: Project, sheet_ids: Optional[list[str]]) -> ProjectItems:
@@ -59,14 +60,19 @@ def load_items(session: Session, project: Project, sheet_ids: Optional[list[str]
         pipes += [pipe_out(p) for p in session.scalars(select(Pipe).where(Pipe.sheet_id.in_(chunk)))]
         fittings += [fitting_out(f) for f in session.scalars(select(Fitting).where(Fitting.sheet_id.in_(chunk)))]
         fixtures += [fixture_out(f) for f in session.scalars(select(Fixture).where(Fixture.sheet_id.in_(chunk)))]
-    return ProjectItems(sheets_out(session, rows), pipes, fittings, fixtures, rows)
+    filenames = {
+        doc_id: name
+        for doc_id, name in session.execute(select(Document.id, Document.filename).where(Document.project_id == project.id))
+    }
+    return ProjectItems(sheets_out(session, rows), pipes, fittings, fixtures, rows, filenames)
 
 
 def build(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> tuple[Takeoff, ProjectItems]:
     items = load_items(session, project, sheet_ids)
     settings = project_settings.load_effective(project)
     takeoff = compute.build_takeoff(
-        project.id, items.sheets, items.pipes, items.fittings, items.fixtures, settings, include_existing=include_existing
+        project.id, items.sheets, items.pipes, items.fittings, items.fixtures, settings,
+        include_existing=include_existing, filenames=items.filenames,
     )
     return takeoff, items
 
@@ -78,12 +84,16 @@ def export_csv(session: Session, project: Project, include_existing: Optional[bo
 
 def export_xlsx(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
     takeoff, items = build(session, project, include_existing, sheet_ids)
-    return export.to_xlsx(takeoff, project.name, items.sheets)
+    return export.to_xlsx(takeoff, project.name, items.sheets, items.filenames)
 
 
 def export_pdf(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
     """Marked-up drawings: every included sheet that carries at least one takeoff item."""
     takeoff, items = build(session, project, include_existing, sheet_ids)
+    effective_existing = (
+        include_existing if include_existing is not None else project_settings.load_effective(project).include_existing
+    )
+    labels = compute.sheet_labels([s for s in items.sheets if s.included], items.filenames)
     by_sheet: dict[str, tuple[list[PipeOut], list[FittingOut], list[FixtureOut]]] = {s.id: ([], [], []) for s in items.sheets}
     for p in items.pipes:
         by_sheet[p.sheet_id][0].append(p)
@@ -108,10 +118,11 @@ def export_pdf(session: Session, project: Project, include_existing: Optional[bo
                 pipes=pipes,
                 fittings=fittings,
                 fixtures=fixtures,
+                label=labels.get(sheet.id),
             )
         )
     with MUPDF_LOCK:  # MuPDF is not thread-safe; analysis jobs may be running
-        return export.to_marked_pdf(pages, takeoff, project.name)
+        return export.to_marked_pdf(pages, takeoff, project.name, include_existing=effective_existing)
 
 
 def slug(name: str) -> str:
