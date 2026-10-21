@@ -2,13 +2,19 @@
 
 For the person who runs Estimator for the team: user accounts and roles, backups and restore,
 updates, the AI settings and their spend caps, the DWG converter, health checks and
-troubleshooting. The technical reference behind each section is in
-[DEPLOYMENT.md](DEPLOYMENT.md) (installation, HTTPS, PostgreSQL, backups in depth),
-[LLM.md](LLM.md) (AI models and cost) and the configuration table in the
-[README](../README.md#configuration).
+troubleshooting. It is the everyday companion to the technical references:
+[deploy/README.md](../deploy/README.md) (production install, upgrade, restore),
+[OPERATIONS.md](OPERATIONS.md) (alerts, logs, scaling, rotating keys),
+[DEPLOYMENT.md](DEPLOYMENT.md) (accounts, PostgreSQL, the backup tool), [LLM.md](LLM.md)
+(AI models and cost) and the configuration table in the [README](../README.md#configuration).
 
-Settings are environment variables, kept in `backend/.env` (or the container's environment).
-After changing one, restart the app.
+Two kinds of install appear below:
+
+- **Production install** (the deploy kit in `deploy/`: one server, HTTPS through Caddy,
+  nightly backups). Settings live in `deploy/.env`; apply a change with `deploy/ctl.sh up`.
+  Commands run from the checkout on the server, e.g. `/opt/estimator`.
+- **Other installs** (a laptop with `make dev`, plain `docker compose up`). Settings live in
+  `backend/.env`; restart the app after a change.
 
 Contents: [Users and roles](#users-and-roles) · [Turning on sign-in](#turning-on-sign-in) ·
 [Backups and restore](#backups-and-restore) · [Updating to a new version](#updating-to-a-new-version) ·
@@ -59,11 +65,12 @@ locks for 15 minutes after 5 wrong passwords (`LOGIN_MAX_FAILURES`,
 If no admin can sign in at all, use the command line on the server:
 
 ```bash
+deploy/ctl.sh reset-password you@example.com                          # production install
+# other installs:
 cd backend
 .venv/bin/python -m app.auth.cli list
 .venv/bin/python -m app.auth.cli reset-password you@example.com      # prints a temporary password
 .venv/bin/python -m app.auth.cli create-admin ops@example.com "Ops"  # asks for a password
-# Docker: docker compose exec estimator python -m app.auth.cli reset-password you@example.com
 ```
 
 ### Someone leaves
@@ -85,7 +92,11 @@ the history. Only admins see it; project changes are on each project's **Activit
 
 ## Turning on sign-in
 
-A local install (one estimator on their own computer) needs no accounts. For a team:
+**Production install:** sign-in is always on. `deploy/bootstrap.sh --admin you@… --admin-name
+"…"` creates the first admin and prints its password once; sign in, change it from the account
+menu, then add the team from **Manage users**.
+
+**Other installs:** a laptop install for one estimator needs no accounts. For a team:
 
 1. Set `AUTH_REQUIRED=true` and the host name(s) in `ALLOWED_HOSTS`, and run the app behind an
    HTTPS reverse proxy ([DEPLOYMENT.md](DEPLOYMENT.md), section 1).
@@ -100,52 +111,65 @@ then ignored.
 
 ## Backups and restore
 
-`backend/scripts/backup.py` writes one `.tar.gz` holding the database and every uploaded
-drawing, sheet image and cache. It is safe to run while people are working.
+A backup is one `estimator-backup-<UTC time>.tar.gz` holding the database (accounts and
+history included) and every uploaded drawing, sheet image and cache. Taking one is safe while
+people are working.
+
+**Production install.** Backups run by themselves: every night (`BACKUP_TIME`, 02:30 UTC by
+default), before every upgrade and restore, each one verified, the newest `BACKUP_KEEP` (14)
+kept, and copied off-site once the off-site bucket is configured in `deploy/.env`
+([deploy/README.md](../deploy/README.md) › Install, step 5: do this, a backup on the same disk
+does not survive losing the server).
+
+```bash
+deploy/ctl.sh backups                                    # archives and how the last run went
+deploy/ctl.sh backup                                     # one now
+deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
+deploy/ctl.sh fetch estimator-backup-20261021-023000.tar.gz   # bring one back from off-site first
+```
+
+`restore` asks for confirmation, takes a safety backup of the current data, restores, and
+starts the app again; everything since the backup is lost and everyone signs in again. The
+health check raises an alert when the newest backup is too old or the off-site copy failed.
+
+**Other installs.** Run the backup tool yourself, on a schedule:
 
 ```bash
 cd backend
 .venv/bin/python scripts/backup.py backup --out /srv/backups --keep 14      # keeps the newest 14
 .venv/bin/python scripts/backup.py verify /srv/backups/estimator-backup-20261021-020000.tar.gz
-# Docker:
-docker compose exec estimator python scripts/backup.py backup --out /data/backups --keep 14
+# restore: stop the app, then
+.venv/bin/python scripts/backup.py restore <archive> --force                # replaces the current data
 ```
 
-- **Schedule it nightly** (cron or a systemd timer), for example
-  `0 2 * * * cd /opt/estimator/backend && .venv/bin/python scripts/backup.py backup --out /srv/backups --keep 14`.
-- **Copy the archives off the machine** (another server, a storage bucket). A backup on the same
-  disk does not survive losing the disk.
-- **Test a restore** every few months into a scratch directory:
-  `DATA_DIR=/tmp/restore-test .venv/bin/python scripts/backup.py restore <archive>`.
+Schedule it nightly (cron or a systemd timer) and copy the archives off the machine
+([DEPLOYMENT.md](DEPLOYMENT.md), section 4).
 
-**Restore** (replaces the data with the backup; everything since the backup is lost):
-
-1. Stop the app.
-2. `cd backend && .venv/bin/python scripts/backup.py restore <archive> --force`
-   (into an empty `DATA_DIR` / database, leave out `--force`).
-3. Start the app and sign in. Accounts and passwords come back with the database; sessions
-   opened after the backup are gone, so people sign in again.
-
-`restore` checks the archive first and refuses to overwrite existing data without `--force`.
-PostgreSQL installs need the PostgreSQL client tools (`pg_dump`, `psql`) of the server's major
-version ([DEPLOYMENT.md](DEPLOYMENT.md), section 4).
+**Either way, test a restore** every few months on a scratch machine or directory, and open a
+project in the restored copy.
 
 ## Updating to a new version
 
-1. Tell the team, and pick a time when no drawing set is being analyzed (an open project
-   shows a progress bar under its tabs while one is).
-2. **Take a backup** (above) and keep it until the new version has run for a few days.
-3. Install the new version:
-   - Docker: get the new source, then `docker compose up -d --build`.
-   - Without Docker: get the new source, `make install`, `make build`, then restart the app
-     service.
-4. The app updates its database itself when it starts. Check that it is healthy
-   (`/api/health`, below), sign in, open a project and a sheet.
-5. If something is wrong, go back: reinstall the previous version and restore the backup from
-   step 2.
+**Production install:**
 
-An analysis that was running when the app stopped is marked *The server restarted before the
-analysis finished*; the estimator clicks **Retry analysis** on the file.
+```bash
+cd /opt/estimator
+deploy/ctl.sh upgrade --pull     # backup, build the new version, restart, wait until healthy
+deploy/ctl.sh rollback           # if the new version is not healthy: back to the previous one
+```
+
+`upgrade` stops before changing anything if its backup fails, and keeps the running version
+so `rollback` can return to it. If the failed version had already changed the database,
+restore the backup `upgrade` took (`deploy/ctl.sh backups` lists it).
+
+**Other installs:** take a backup, install the new source, `make install` and `make build`
+(or `docker compose up -d --build`), restart, then check `/api/health`. To go back, reinstall
+the previous version and restore the backup.
+
+Either way: tell the team first, and pick a time when no drawing set is being analyzed (an
+open project shows a progress bar under its tabs while one is). The app updates its database
+itself when it starts. An analysis that was running when the app stopped is marked *The server
+restarted before the analysis finished*; the estimator clicks **Retry analysis** on the file.
 
 ## AI settings and spend caps
 
@@ -171,7 +195,8 @@ the analysis makes no AI calls at all.
 - Answers are cached, so re-analyzing the same file costs nothing extra. Measured cost: about
   $0.35–0.56 for a scanned project, $0 for a clean vector set ([LLM.md](LLM.md)).
 
-Keep the key only in `backend/.env` or the container's secrets; never in the repository.
+Keep the key only in `deploy/.env` (production) or `backend/.env`, never in the repository.
+To replace it, see [OPERATIONS.md](OPERATIONS.md) › Rotating keys.
 
 ## DWG files
 
@@ -183,15 +208,17 @@ Estimator reads PDF and DXF on its own. A DWG is converted to DXF first, which n
 | **LibreDWG** `dwg2dxf` | GPL, run as a separate program (not linked into Estimator) | Install the package that provides `dwg2dxf`. |
 | None | | Estimators save DWG drawings as DXF or PDF from AutoCAD or Revit. |
 
-If the converter is somewhere else, set `DWG_CONVERTER` to its path. Without a converter, a
-DWG upload is refused with a message telling the estimator to save it as DXF or PDF. To test,
-upload a small DWG to a scratch project.
+The production image contains no converter until the licence decision is made; adding one
+means installing it in the image (`Dockerfile`) and rebuilding. On other installs, install it
+on the machine. If the converter is somewhere else, set `DWG_CONVERTER` to its path. Without a
+converter, a DWG upload is refused with a message telling the estimator to save it as DXF or
+PDF. To test, upload a small DWG to a scratch project.
 
 ## Upload limits and capacity
 
 | Setting | Default | What it does |
 |---|---|---|
-| `MAX_UPLOAD_MB` | `200` | Largest file accepted. Set the reverse proxy's body limit a little above it (nginx `client_max_body_size 201m`). |
+| `MAX_UPLOAD_MB` | `200` | Largest file accepted. Keep the proxy's body limit a little above it (production: `MAX_REQUEST_BODY`, 210MB; nginx: `client_max_body_size 201m`). |
 | `MAX_PAGES` | `500` | Most pages (or CAD sheets) in one file. |
 | `WORKERS` | `2` | Files analyzed at the same time. More uses more memory and CPU. |
 | `OCR_ENABLED` | `1` | Reads text drawn as shapes ("Print to PDF" sets) with local OCR, about 15 s per sheet. Nothing is sent anywhere. |
@@ -204,17 +231,20 @@ backups all live there.
 
 ## Health checks and logs
 
-- **Health check:** `GET /api/health` answers `{"status":"ok", …}` without signing in. Point
-  your uptime monitor at `https://<your host>/api/health`; the Docker image already uses it as
-  its container health check (`docker compose ps` shows *healthy*).
-- **Logs:** `docker compose logs -f estimator`, or the app service's journal
-  (`journalctl -u <service>`). Each analysis, AI cap, failed sign-in lockout and server error is
-  logged; technical details of errors go to the log, not to the estimator's screen.
-- **What to watch:** the health check, free disk space, that last night's backup exists and
-  was copied off the machine, and the AI spend on the Anthropic console.
-
-See [DEPLOYMENT.md](DEPLOYMENT.md) for the reverse proxy, PostgreSQL and the full list of
-security settings.
+- **Status at a glance:** `deploy/ctl.sh status` (production) lists every check: database,
+  disk, OCR, the analysis queue, backups (age and off-site copy) and the AI (on, off, key
+  rejected, daily cap reached).
+- **Uptime monitor:** point an external monitor at `https://<your host>/api/health?deep=1`,
+  every 1–5 minutes, alerting on anything but 200. `GET /api/health` alone is the cheap
+  liveness check the containers use. Details, alert meanings and what to do:
+  [OPERATIONS.md](OPERATIONS.md) › Monitoring and › Alerts.
+- **Logs:** `deploy/ctl.sh logs app` (also `caddy`, `backup`) on the production install;
+  `docker compose logs -f estimator` or the terminal running `make dev` elsewhere. Technical
+  details of errors go to the log, not to the estimator's screen; every response carries an
+  `X-Request-ID` that matches its log line.
+- **What to watch weekly:** the status, free disk space, that last night's backup was copied
+  off the machine, and the AI spend on the Anthropic console. Review the user list every
+  quarter and deactivate leavers.
 
 ## Troubleshooting
 
@@ -232,14 +262,17 @@ security settings.
 | *The server restarted before the analysis finished.* | The app stopped during an analysis | **Retry analysis** on the file. |
 | Analysis of "Print to PDF" sets is slow | OCR, about 15 s per sheet | Expected; keep `WORKERS` low on small servers. |
 | Account changes missing from the Users page | Database created by an older version | Upgrade the database (see [Account history](#account-history)). |
-| Disk full | Sets, images and backups in `DATA_DIR` | Move backups off the machine; delete old projects you no longer need (after a backup). |
+| Disk full | Sets, images and backups in the data volume | Delete finished projects you no longer need (after a backup), lower `BACKUP_KEEP`, or grow the disk ([OPERATIONS.md](OPERATIONS.md) › Disk filling up). |
+| The health check reports a problem | See the check named | [OPERATIONS.md](OPERATIONS.md) › Alerts and common failures has one entry per check. |
 
 ## Admin checklist
 
 - [ ] At least two admin accounts; everyone else estimator or viewer as needed.
-- [ ] `AUTH_REQUIRED=true`, `ALLOWED_HOSTS` set, HTTPS proxy in front, `API_DOCS=0`.
-- [ ] Nightly backup scheduled and copied off the machine; a test restore done.
-- [ ] Uptime monitor on `/api/health`; disk space watched.
+- [ ] Installed with the deploy kit (or: `AUTH_REQUIRED=true`, `ALLOWED_HOSTS` set, HTTPS proxy in
+      front, `API_DOCS=0`).
+- [ ] Nightly backups copied off the machine (`deploy/ctl.sh status` says *copied off-site*); a
+      test restore done.
+- [ ] Uptime monitor on `/api/health?deep=1`; `deploy/.env` kept in the password manager.
 - [ ] AI key and daily cap agreed with whoever pays for the Anthropic account.
 - [ ] DWG converter installed, or the team knows to send DXF or PDF.
 - [ ] A backup taken before every update.

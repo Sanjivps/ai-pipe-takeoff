@@ -182,9 +182,11 @@ For the people who will manage the install ([Administrator guide](ADMIN_GUIDE.md
 1. **Manage users** > **Add user** (role *Viewer*). Note the temporary password is shown once.
 2. Change the new account's role to *Estimator*; **Reset password**; **Deactivate**, then
    **Reactivate**. Read the **Account changes** list at the bottom of the page.
-3. Walk through the backup command and where the archives go
-   (`scripts/backup.py backup --out … --keep 14`), and when the last test restore was done.
-4. Show where the AI and its daily cap are set, and what *AI assist off* means.
+3. Show the backups: `deploy/ctl.sh status` and `deploy/ctl.sh backups` on the production
+   install (nightly, verified, copied off-site), where the off-site copies go, and when the
+   last test restore was done.
+4. Show where the AI and its daily cap are set (`deploy/.env`), and what *AI assist off*
+   means.
 
 ## Competency checklist
 
@@ -219,7 +221,8 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
 - [ ] Adds a user with the right role and hands over the temporary password safely.
 - [ ] Resets a password, unlocks, deactivates and reactivates an account; reads the account
       changes.
-- [ ] Runs and verifies a backup and knows where off-site copies go and how to restore.
+- [ ] Runs a backup (`deploy/ctl.sh backup`), reads `deploy/ctl.sh status`, knows where the
+      off-site copies go and how to restore.
 - [ ] Knows where the AI key and the daily cap are set, and what to do when *AI assist off*
       appears.
 
