@@ -270,6 +270,54 @@ def test_exports_are_valid(client, runs):
         assert any(f"{number} — " in t for t in texts), number
 
 
+@pytest.mark.parametrize("include_existing", [False, True])
+def test_marked_pdf_page_counts_match_the_takeoff(client, runs, include_existing):
+    """Each marked page's footer counts exactly what the takeoff counts for that sheet."""
+    import re
+
+    run = runs("set_basic")
+    q = f"?include_existing={'true' if include_existing else 'false'}"
+    tk = client.get(f"/api/projects/{run.project_id}/takeoff{q}").json()
+    fittings: Counter = Counter()
+    pipe_ft: Counter = Counter()
+    for line in tk["lines"]:
+        for label, qty in line["by_sheet"].items():
+            if line["category"] == "fitting":
+                fittings[label] += qty
+            elif line["category"] == "pipe":
+                pipe_ft[label] += qty
+    r = client.get(f"/api/projects/{run.project_id}/export.pdf{q}")
+    with pymupdf.open(stream=r.content, filetype="pdf") as marked:
+        texts = [marked[i].get_text("text") for i in range(marked.page_count)]
+    seen = set()
+    for text in texts:
+        m = re.search(r"(\S+) — [^\n|]*\|\s+Pipe ([\d,.]+) LF[^|]*\|\s+Fittings ([\d,]+)", text)
+        if not m:
+            continue
+        label = m.group(1)
+        seen.add(label)
+        assert int(m.group(3).replace(",", "")) == fittings[label], (label, include_existing)
+        assert float(m.group(2).replace(",", "")) == pytest.approx(pipe_ft[label], abs=0.11), label
+    assert {"P1.0A", "P1.0B", "P1.1", "M1.0"} <= seen
+
+
+def test_scaled_riser_pipe_is_not_added_to_plan_lf(client):
+    """A riser view that carries a scale note repeats the plans: its pipe is not counted."""
+    run = run_document(client, GENERATED / "set_basic.pdf", "set_basic riser scale")
+    try:
+        p11 = next(s for s in run.sheets if s["sheet_number"] == "P1.1")
+        riser = next(v for v in p11["views"] if v["kind"] == "riser")
+        before = run.takeoff["summary"]
+        r = client.post(f"/api/sheets/{p11['id']}/scale", json={"view_id": riser["id"], "preset": '1/2" = 1\'-0"'})
+        assert r.status_code == 200
+        after = client.get(f"/api/projects/{run.project_id}/takeoff").json()
+        assert after["summary"]["total_pipe_ft"] == pytest.approx(before["total_pipe_ft"], abs=0.01)
+        assert after["summary"]["fittings"] == before["fittings"]
+        assert any(w.startswith("P1.1: ") and "riser or detail views are not counted" in w for w in after["warnings"])
+    finally:
+        client.delete(f"/api/projects/{run.project_id}")
+
+
 @pytest.mark.parametrize("name", ["plan_rotated", "set_basic"])
 def test_marked_pdf_overlays_land_on_the_pipes(client, runs, name):
     """Overlay ink of the right system color sits on the truth pipe centrelines (incl. /Rotate 90)."""
