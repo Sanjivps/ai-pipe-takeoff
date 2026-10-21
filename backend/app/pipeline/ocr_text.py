@@ -972,8 +972,12 @@ def _worker_init(threads: int) -> None:
     logging.basicConfig(level=logging.WARNING)
 
 
-def _worker_run(pdf_path: str, page: PageData, options: ReadOptions) -> PageData:
-    return complete_page(pdf_path, page, options)
+def _worker_run(pdf_path: str, page: PageData, options: ReadOptions) -> tuple[PageData, float]:
+    import time
+
+    t0 = time.perf_counter()
+    page = complete_page(pdf_path, page, options)
+    return page, round(time.perf_counter() - t0, 2)
 
 
 class PageReader:
@@ -1067,7 +1071,7 @@ class PageReader:
                 continue
             _f, original, work = self._inflight.pop(index)
             try:
-                page = f.result()
+                page, seconds = f.result()
             except Exception as exc:  # noqa: BLE001 - worker died: read it here instead
                 log.warning("page %d: reading on a worker failed; reading in process", index, exc_info=True)
                 from concurrent.futures.process import BrokenProcessPool
@@ -1075,8 +1079,11 @@ class PageReader:
                 if isinstance(exc, BrokenProcessPool):
                     _SHARED_POOL.broken(self._pool)
                     self.workers = 1
+                t0 = time.perf_counter()
                 page = complete_page(self.pdf_path, original, self.options)
-            self.seconds[index] = round(time.perf_counter() - self._started.pop(index, time.perf_counter()), 2)
+                seconds = round(time.perf_counter() - t0, 2)
+            self._started.pop(index, None)
+            self.seconds[index] = seconds  # reading time of the page itself (not the wait for a worker)
             save_page_cache(self.out_dir, page)
             self.done[index] = _flags(page)
             if self.on_done is not None:
