@@ -222,8 +222,8 @@ docs/                   ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md, ACCEPTANCE
 Dockerfile, docker-compose.yml, Makefile
 ```
 
-All dependencies are permissively licensed (PDFium via `pypdfium2`, `pikepdf`, `reportlab`,
-no GPL/AGPL), so the software can be delivered with its source code; see
+All runtime dependencies are permissively licensed (PDFium via `pypdfium2`, `pikepdf`,
+`reportlab`; no GPL/AGPL), so the product can be sold closed-source; see
 [docs/ARCHITECTURE.md › Licensing](docs/ARCHITECTURE.md#licensing).
 
 ## API

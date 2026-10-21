@@ -186,21 +186,26 @@ column by column (`format` 2); legacy row-by-row `page_NNN.json` files are still
 
 ## Licensing
 
-The product may be sold with its source code, so every runtime dependency is permissively
+The product may be sold closed-source, so every runtime dependency is permissively
 licensed (no GPL / AGPL): PDFium (`pypdfium2`, BSD-3-Clause + Apache-2.0) parses and
 renders PDFs, `pikepdf` (MPL-2.0, on qpdf: Apache-2.0) reads PDF structure and writes the
 marked-up PDF, `reportlab` (BSD) supplies the standard Helvetica metrics, `fontTools`
-(MIT) reads embedded font tables. MPL-2.0 is file-level copyleft: using pikepdf
-unmodified places no obligation on this code.
+(MIT) reads embedded font tables. The other runtime dependencies are permissive too
+(CAD intake: `ezdxf` MIT, `matplotlib` PSF-based; OCR: `rapidocr` Apache-2.0,
+`onnxruntime` MIT; `argon2-cffi` MIT, `pillow` MIT-CMU). MPL-2.0 is file-level copyleft:
+using pikepdf unmodified places no obligation on this code.
 
 PyMuPDF (AGPL-3.0) was used until October 2026 and replaced by PDFium + pikepdf without
 changing what the pipeline sees: `pdf_engine.py` reproduces its line-art and text rules,
-the synthetic drawings regenerate to files that extract to identical `PageData`, and
-`scripts/evaluate.py` scores are unchanged. Known small differences on real files: an
+the synthetic drawings regenerate to files that extract to identical `PageData` (except
+`plan_outlined`, whose glyph outlines now come from PDFium's standard-font substitutes),
+and `scripts/evaluate.py` scores are unchanged. Known small differences on real files: an
 explicit closing line followed by `h` is reported like `re` (segment order of such
 4-gons), text printed exactly on top of itself is reported once, word spacing (`Tw`) is
 not visible to the space-run recovery, and spacings exactly at a line/space threshold can
-fall either way.
+fall either way. Sheet images and OCR input are PDFium renders, whose anti-aliasing differs
+slightly from MuPDF's (on `plan_outlined` one label OCRs as `1CW` instead of `1"CW`; the
+takeoff is unchanged).
 
 ## Style keys
 
