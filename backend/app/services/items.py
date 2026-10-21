@@ -29,10 +29,14 @@ def _text(v: Any, limit: int) -> Any:
     return None if v is None else str(v)[:limit]
 
 
+def _page(sheet: Sheet) -> tuple[float, float]:
+    return (float(sheet.width or 0.0), float(sheet.height or 0.0))
+
+
 # -------------------------------------------------------------------------- pipes
 
 def create_pipe(session: Session, sheet: Sheet, body: PipeCreate) -> Pipe:
-    pts = validation.points(body.points)
+    pts = validation.points(body.points, page=_page(sheet))
     view_id = view_for_points(pts, sheet.views or [])
     pipe = Pipe(
         sheet_id=sheet.id,
@@ -57,9 +61,9 @@ def update_pipe(session: Session, pipe: Pipe, body: PipeUpdate) -> Pipe:
     if "points" in data:
         if data["points"] is None:
             raise InvalidInput("points cannot be null")
-        pts = validation.points(data["points"])
-        pipe.points = [list(p) for p in pts]
         sheet = pipe.sheet
+        pts = validation.points(data["points"], page=_page(sheet))
+        pipe.points = [list(p) for p in pts]
         pipe.view_id = view_for_points(pts, sheet.views or []) if sheet.views else pipe.view_id
         pipe.length_ft = ScaleResolver.for_sheet(sheet).length_ft(pts, pipe.view_id)
     if "system" in data:
@@ -79,7 +83,7 @@ def update_pipe(session: Session, pipe: Pipe, body: PipeUpdate) -> Pipe:
 # ----------------------------------------------------------------------- fittings
 
 def create_fitting(session: Session, sheet: Sheet, body: FittingCreate) -> Fitting:
-    validation.points([(body.x, body.y)], min_points=1)
+    validation.points([(body.x, body.y)], min_points=1, page=_page(sheet))
     fitting = Fitting(
         sheet_id=sheet.id,
         x=float(body.x),
@@ -105,7 +109,7 @@ def update_fitting(session: Session, fitting: Fitting, body: FittingUpdate) -> F
         y = data.get("y", fitting.y)
         if x is None or y is None:
             raise InvalidInput("x / y cannot be null")
-        validation.points([(x, y)], min_points=1)
+        validation.points([(x, y)], min_points=1, page=_page(fitting.sheet))
         fitting.x, fitting.y = float(x), float(y)
         views = fitting.sheet.views or []
         if views:
@@ -131,7 +135,7 @@ def _fixture_tag(tag: Any) -> Any:
 
 
 def create_fixture(session: Session, sheet: Sheet, body: FixtureCreate, *, confidence: float = 1.0) -> Fixture:
-    bbox = validation.bbox(body.bbox)
+    bbox = validation.bbox(body.bbox, page=_page(sheet))
     ftype = validation.fixture_type(body.type)
     fixture = Fixture(
         sheet_id=sheet.id,
@@ -154,7 +158,7 @@ def update_fixture(session: Session, fixture: Fixture, body: FixtureUpdate) -> F
     if "bbox" in data:
         if data["bbox"] is None:
             raise InvalidInput("bbox cannot be null")
-        bbox = validation.bbox(data["bbox"])
+        bbox = validation.bbox(data["bbox"], page=_page(fixture.sheet))
         fixture.bbox = list(bbox)
         views = fixture.sheet.views or []
         if views:

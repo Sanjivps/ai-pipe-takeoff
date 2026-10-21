@@ -666,6 +666,156 @@ def test_describe_scale():
     assert scales.describe_scale(20.0) == "20.00 pt/ft"
 
 
+def _set_views(sid: str, views: list[dict], scale: dict | None = None) -> None:
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        sheet.views = views
+        if scale is not None:
+            sheet.scale = scale
+        scales.recompute_sheet_lengths(s, sheet)
+
+
+def _view(vid: int, bbox, kind: str = "plan", **scale) -> dict:
+    return {"id": vid, "bbox": list(bbox), "title": None, "number": None, "kind": kind,
+            "scale": scales.coerce_scale({"source": "text", **scale})}
+
+
+def test_sheet_scale_overrides_nts_when_every_view_is_nts(client, analyzed):
+    """A one-view sheet whose title block said NTS: setting the sheet scale must measure it."""
+    sid = analyzed["plan"]["id"]
+    _set_views(sid, [_view(1, (0, 0, 1224, 792), nts=True)], scales.coerce_scale({"nts": True, "source": "text"}))
+    assert all(p["length_ft"] is None for p in _detail(client, sid)["pipes"])
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/8" = 1\'-0"'}).json()
+    assert sheet["views"][0]["scale"]["pts_per_ft"] == pytest.approx(9.0) and not sheet["views"][0]["scale"]["nts"]
+    assert all(p["length_ft"] is not None for p in _detail(client, sid)["pipes"])
+    # a riser that is NTS next to an NTS plan: the plan takes the scale, the riser stays NTS
+    _set_views(sid, [_view(1, (0, 0, 800, 792), nts=True), _view(2, (800, 0, 1224, 792), "riser", nts=True)])
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"pts_per_ft": 18}).json()
+    assert sheet["views"][0]["scale"]["pts_per_ft"] == pytest.approx(18.0)
+    assert sheet["views"][1]["scale"]["nts"] is True
+
+
+def test_sheet_scale_keeps_views_with_their_own_scale(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    _set_views(
+        sid,
+        [_view(1, (0, 0, 400, 792), pts_per_ft=9.0), _view(2, (400, 0, 800, 792), pts_per_ft=18.0),
+         _view(3, (800, 0, 1224, 792), "riser", nts=True)],
+        scales.coerce_scale({"pts_per_ft": 9.0, "source": "text"}),
+    )
+    pipe = client.post(f"/api/sheets/{sid}/pipes", json={"points": [[500, 600], [680, 600]], "system": "CW"}).json()
+    assert pipe["view_id"] == 2 and pipe["length_ft"] == pytest.approx(10.0)
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/4" = 1\'-0"'}).json()
+    assert sheet["scale"]["pts_per_ft"] == pytest.approx(18.0)
+    assert [v["scale"]["pts_per_ft"] for v in sheet["views"]] == [pytest.approx(18.0), pytest.approx(18.0), None]
+    # view 2 had its own 1/4" scale and kept it (unchanged length); a sheet-wide 1/8" leaves it alone too
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/8" = 1\'-0"'}).json()
+    assert [v["scale"]["pts_per_ft"] for v in sheet["views"]][:2] == [pytest.approx(9.0), pytest.approx(9.0)]
+    # (view 2 followed the sheet after the first set, so it follows it again)
+    _set_views(sid, [_view(1, (0, 0, 400, 792), pts_per_ft=9.0), _view(2, (400, 0, 800, 792), pts_per_ft=18.0)],
+               scales.coerce_scale({"pts_per_ft": 9.0, "source": "text"}))
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"pts_per_ft": 36}).json()
+    assert [v["scale"]["pts_per_ft"] for v in sheet["views"]] == [pytest.approx(36.0), pytest.approx(18.0)]
+    assert next(p for p in _detail(client, sid)["pipes"] if p["id"] == pipe["id"])["length_ft"] == pytest.approx(10.0)
+    # a sheet with a single measurable view always updates it
+    _set_views(sid, [_view(1, (0, 0, 800, 792), pts_per_ft=18.0), _view(2, (800, 0, 1224, 792), "riser", nts=True)],
+               scales.coerce_scale({"pts_per_ft": 9.0, "source": "text"}))
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"pts_per_ft": 36}).json()
+    assert sheet["views"][0]["scale"]["pts_per_ft"] == pytest.approx(36.0)
+
+
+def test_scale_out_of_range_is_rejected(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    for body in ({"pts_per_ft": 1e-300}, {"pts_per_ft": 20000},
+                 {"p1": [0, 0], "p2": [100, 0], "distance_ft": 1e-300}):
+        assert client.post(f"/api/sheets/{sid}/scale", json=body).status_code == 422, body
+    for pts in ([[0, 0], [1e300, 0]], [[0, 0], [1e308, 1e308]], [[-5000, 0], [10, 10]]):
+        assert client.post(f"/api/sheets/{sid}/pipes", json={"points": pts}).status_code == 422, pts
+    assert client.post(f"/api/sheets/{sid}/fittings", json={"x": 1e300, "y": 0, "type": "tee"}).status_code == 422
+    assert client.post(f"/api/sheets/{sid}/fixtures",
+                       json={"bbox": [0, 0, 1e300, 10], "type": "water_closet"}).status_code == 422
+    assert client.get(f"/api/projects/{analyzed['pid']}/takeoff").status_code == 200
+
+
+def test_reanalysis_keeps_the_calibrated_scale(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    client.post(f"/api/sheets/{sid}/scale", json={"pts_per_ft": 9})
+    d = _detail(client, sid)
+    san = _pipe_by_system(d, "SAN")
+    assert san["length_ft"] == pytest.approx(20.0)
+    client.patch(f"/api/pipes/{san['id']}", json={"status": "verified"})
+    manual = client.post(f"/api/sheets/{sid}/pipes", json={"points": [[50, 700], [140, 700]], "system": "GAS"}).json()
+    assert manual["length_ft"] == pytest.approx(10.0)
+    before = d["sheet"]["counts"]["pipe_ft"] + 10.0
+
+    job = wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={"keep_reviewed": True}).json()["id"])
+    assert job["status"] == "done"
+    d2 = _detail(client, sid)
+    sc = d2["sheet"]["scale"]
+    assert sc["source"] == "calibrated" and sc["pts_per_ft"] == pytest.approx(9.0)
+    assert d2["sheet"]["views"][0]["scale"]["pts_per_ft"] == pytest.approx(9.0)
+    assert d2["sheet"]["views"][1]["scale"]["nts"] is True
+    assert d2["sheet"]["counts"]["pipe_ft"] == pytest.approx(before, abs=0.01)
+    lengths = {p["id"]: p["length_ft"] for p in d2["pipes"]}
+    assert lengths[san["id"]] == pytest.approx(20.0) and lengths[manual["id"]] == pytest.approx(10.0)
+
+    # a view-level calibration (the riser) survives too
+    client.post(f"/api/sheets/{sid}/scale", json={"view_id": 2, "pts_per_ft": 18})
+    wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={"keep_reviewed": False}).json()["id"])
+    views = _detail(client, sid)["sheet"]["views"]
+    assert views[1]["scale"]["pts_per_ft"] == pytest.approx(18.0) and views[1]["scale"]["source"] == "calibrated"
+
+
+def test_reanalysis_remeasures_kept_pipes_when_the_detected_scale_changes(client, analyzed, pipeline):
+    from app.pipeline.types import ScaleInfo, View
+
+    sid = analyzed["plan"]["id"]
+    manual = client.post(f"/api/sheets/{sid}/pipes", json={"points": [[50, 700], [140, 700]], "system": "GAS"}).json()
+    assert manual["length_ft"] == pytest.approx(5.0)  # detected 1/4"
+    eighth = ScaleInfo(pts_per_ft=9.0, text='1/8" = 1\'-0"', source="text", confidence=0.9)
+    pipeline.views[0] = [View(id=1, bbox=(0, 0, 800, 792), title="PLUMBING PLAN", kind="plan", scale=eighth)]
+    pipeline.scales[0] = eighth
+    wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={}).json()["id"])
+    d = _detail(client, sid)
+    assert d["sheet"]["scale"]["pts_per_ft"] == pytest.approx(9.0)
+    assert next(p for p in d["pipes"] if p["id"] == manual["id"])["length_ft"] == pytest.approx(10.0)
+
+
+def test_first_analysis_keeps_work_done_while_the_sheet_was_pending(client, analyzed):
+    """A calibration and a hand-drawn pipe made while the sheet was still 'pending'."""
+    from app.pipeline.types import DetectedPipe, ScaleInfo, SheetAnalysis, View
+    from app.services import persistence
+
+    sid = analyzed["plan"]["id"]
+    with db.session_scope() as s:  # back to the state of a sheet that was never analyzed
+        for model in (Pipe, Fitting, Fixture):
+            s.execute(model.__table__.delete().where(model.sheet_id == sid))
+        sheet = s.get(Sheet, sid)
+        sheet.views, sheet.scale, sheet.status = [], scales.coerce_scale({}), "pending"
+    manual = client.post(f"/api/sheets/{sid}/pipes", json={"points": [[50, 700], [140, 700]], "system": "GAS"}).json()
+    assert manual["length_ft"] is None
+    client.post(f"/api/sheets/{sid}/scale", json={"pts_per_ft": 18})
+    half = ScaleInfo(pts_per_ft=36.0, text='1/2" = 1\'-0"', source="text", confidence=0.9)
+    analysis = SheetAnalysis(
+        meta=SheetMeta(sheet_number="P1.0", sheet_type="plan"),
+        views=[View(id=1, bbox=(0, 0, 800, 792), kind="plan", scale=half),
+               View(id=2, bbox=(800, 0, 1224, 792), kind="riser", scale=ScaleInfo(nts=True, source="text"))],
+        scale=half,
+        pipes=[DetectedPipe(points=[(100, 100), (280, 100)], system="SAN", size_in=4.0, view_id=1)],
+        warnings=["No drawing scale found — calibrate the sheet to measure pipe lengths."],
+    )
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        persistence.apply_analysis(s, sheet, analysis, keep_reviewed=True)
+    d = _detail(client, sid)
+    assert d["sheet"]["scale"]["pts_per_ft"] == pytest.approx(18.0) and d["sheet"]["scale"]["source"] == "calibrated"
+    assert d["sheet"]["views"][0]["scale"]["pts_per_ft"] == pytest.approx(18.0)
+    assert d["sheet"]["views"][1]["scale"]["nts"] is True
+    lengths = {p["system"]: p["length_ft"] for p in d["pipes"]}
+    assert lengths["GAS"] == pytest.approx(5.0) and lengths["SAN"] == pytest.approx(10.0)
+    assert not any("No drawing scale" in w for w in d["sheet"]["warnings"])
+
+
 # ---------------------------------------------------------------------- sheet edit
 
 def test_sheet_patch_and_user_fields_survive_reanalysis(client, analyzed):

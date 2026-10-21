@@ -37,7 +37,7 @@ from app.pipeline.types import (
 )
 from app.services import validation
 from app.services.geometry import all_finite, bbox_iou, normalize_bbox
-from app.services.scales import ScaleResolver, coerce_scale
+from app.services.scales import ScaleResolver, coerce_scale, recompute_sheet_lengths
 
 log = logging.getLogger(__name__)
 
@@ -292,6 +292,12 @@ class _KeptIndex:
         return False
 
 
+def _no_scale_warning() -> str:
+    from app.pipeline.orchestrator import NO_SCALE_WARNING  # late: the orchestrator imports this module
+
+    return NO_SCALE_WARNING
+
+
 @dataclass
 class PersistResult:
     pipes: int = 0
@@ -301,12 +307,46 @@ class PersistResult:
     duplicates: int = 0
 
 
+#: Two views are the same view across analyses when their boxes overlap this much.
+_SAME_VIEW_IOU = 0.5
+
+
+def _keep_calibrated_views(
+    new_views: list[dict[str, Any]], old_views: list[dict[str, Any]], old_scale: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Carry the estimator's calibrated scales over to freshly detected views.
+
+    A view calibrated on its own keeps its scale on the matching new view (same place on the
+    sheet). A sheet calibrated before it had views (e.g. while still pending) applies to the
+    new views with the same rule as a whole-sheet scale set (NTS views stay NTS).
+    """
+    calibrated = [
+        v for v in old_views if coerce_scale(v.get("scale"))["source"] == "calibrated" and v.get("bbox")
+    ]
+    sheet_wide = old_scale["source"] == "calibrated" and not calibrated
+    for v in new_views:
+        match = max(calibrated, key=lambda o: bbox_iou(o["bbox"], v["bbox"]), default=None)
+        if match is not None and bbox_iou(match["bbox"], v["bbox"]) >= _SAME_VIEW_IOU:
+            v["scale"] = coerce_scale(match["scale"])
+        elif sheet_wide and (old_scale["nts"] or not v["scale"]["nts"]):
+            v["scale"] = dict(old_scale)
+    return new_views
+
+
 def apply_analysis(session: Session, sheet: Sheet, analysis: SheetAnalysis, *, keep_reviewed: bool = True) -> PersistResult:
-    """Replace the sheet's automatic items with ``analysis`` (caller sets status & commits)."""
+    """Replace the sheet's automatic items with ``analysis`` (caller sets status & commits).
+
+    A scale the estimator set (``source == "calibrated"``, sheet or view) survives, and
+    every pipe on the sheet — kept reviewed / manual ones included — is measured with the
+    final scale, so one sheet never mixes two scales.
+    """
     apply_meta(sheet, analysis.meta)
-    sheet.views = _views_json(analysis.views)
+    old_scale = coerce_scale(sheet.scale)
+    old_views = [v for v in (sheet.views or []) if isinstance(v, dict)]
     scale = analysis.scale if analysis.scale is not None else ScaleInfo()
-    sheet.scale = coerce_scale(as_dict(scale))
+    sheet.views = _keep_calibrated_views(_views_json(analysis.views), old_views, old_scale)
+    calibrated = old_scale["source"] == "calibrated"
+    sheet.scale = old_scale if calibrated else coerce_scale(as_dict(scale))
     sheet.style_stats = [as_dict(s) for s in (analysis.style_stats or [])]
 
     clear_items(session, sheet.id, keep_reviewed)
@@ -340,11 +380,18 @@ def apply_analysis(session: Session, sheet: Sheet, analysis: SheetAnalysis, *, k
             rows.append(row)
             setattr(result, attr, getattr(result, attr) + 1)
     session.add_all(rows)
+    session.flush()
+    recompute_sheet_lengths(session, sheet)  # kept and manual pipes measured at the final scale
 
     warnings = list(analysis.warnings or [])
     scale_warning = getattr(scale, "warning", None)
-    if scale_warning:
+    if calibrated:
+        # The estimator already set the scale: the detector's doubts about it no longer apply.
+        warnings = [w for w in warnings if w != scale_warning]
+    elif scale_warning:
         warnings.append(scale_warning)
+    if ScaleResolver.for_sheet(sheet).has_scale():
+        warnings = [w for w in warnings if w != _no_scale_warning()]
     if result.dropped:
         warnings.append(f"{result.dropped} malformed detection(s) were discarded")
     sheet.warnings = dedupe(str(w) for w in warnings)

@@ -59,20 +59,41 @@ def snap_size_lenient(size_in: Optional[float]) -> Optional[float]:
         return None
 
 
-def points(value: Sequence[Sequence[float]], *, min_points: int = 2) -> list[Point]:
+#: Items may sit a little off the page edge (snapping, rotated sheets), never further.
+_PAGE_MARGIN = 0.25
+
+
+def _page_limits(page: Optional[tuple[float, float]]) -> Optional[tuple[float, float]]:
+    """(low, high) coordinate limits for a page of ``(width, height)`` points (rotation-safe)."""
+    if page is None or not all_finite(page) or max(page) <= 0:
+        return None
+    side = float(max(page))
+    return -_PAGE_MARGIN * side, (1.0 + _PAGE_MARGIN) * side
+
+
+def points(
+    value: Sequence[Sequence[float]], *, min_points: int = 2, page: Optional[tuple[float, float]] = None
+) -> list[Point]:
+    """Finite ``[x, y]`` pairs; with ``page=(width, height)`` they must also lie on (or near) the sheet."""
+    limits = _page_limits(page)
     pts: list[Point] = []
     for p in value:
         if len(p) != 2 or not all_finite(p):
             raise InvalidInput("Points must be finite [x, y] pairs")
+        if limits is not None and not all(limits[0] <= c <= limits[1] for c in p):
+            raise InvalidInput("Points must lie on the sheet")
         pts.append((float(p[0]), float(p[1])))
     if len(pts) < min_points:
         raise InvalidInput(f"At least {min_points} points are required")
     return pts
 
 
-def bbox(value: Sequence[float]) -> BBox:
+def bbox(value: Sequence[float], *, page: Optional[tuple[float, float]] = None) -> BBox:
     if len(value) != 4 or not all_finite(value):
         raise InvalidInput("bbox must be 4 finite numbers [x0, y0, x1, y1]")
+    limits = _page_limits(page)
+    if limits is not None and not all(limits[0] <= c <= limits[1] for c in value):
+        raise InvalidInput("The box must lie on the sheet")
     b = normalize_bbox(value)
     if b[2] - b[0] <= 0 or b[3] - b[1] <= 0:
         raise InvalidInput("bbox must have a positive width and height")

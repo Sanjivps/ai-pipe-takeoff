@@ -95,6 +95,12 @@ class ScaleResolver:
     def for_sheet(cls, sheet: Sheet) -> ScaleResolver:
         return cls(sheet.scale, sheet.views)
 
+    def has_scale(self) -> bool:
+        """True when any pipe on the sheet can be measured (sheet or some view scaled)."""
+        return self.sheet_ppf is not None or any(
+            not v["nts"] and _positive(v["pts_per_ft"]) for v in self.views.values()
+        )
+
     def pts_per_ft(self, view_id: Optional[int]) -> Optional[float]:
         if view_id is not None and view_id in self.views:
             vs = self.views[view_id]
@@ -138,6 +144,17 @@ def _primary_view_scale(views: list[dict[str, Any]]) -> Optional[dict[str, Any]]
     return max(scaled, key=lambda v: bbox_area(v["bbox"]))["scale"]
 
 
+#: Accepted scale range in points per foot; anything outside is a typo (1" = 600' is 0.12, full size is 864).
+MIN_PTS_PER_FT = 0.01
+MAX_PTS_PER_FT = 10_000.0
+
+
+def _sane_ppf(ppf: float) -> float:
+    if not MIN_PTS_PER_FT <= ppf <= MAX_PTS_PER_FT:
+        raise InvalidInput("That scale is out of range — check the distance you entered")
+    return ppf
+
+
 def resolve_scale_request(req: ScaleSet) -> dict[str, Any]:
     """Turn a ``ScaleSet`` body into a ScaleOut dict (source 'calibrated')."""
     modes = [req.pts_per_ft is not None, req.preset is not None, any(v is not None for v in (req.p1, req.p2, req.distance_ft))]
@@ -145,11 +162,14 @@ def resolve_scale_request(req: ScaleSet) -> dict[str, Any]:
         raise InvalidInput("Provide exactly one of: pts_per_ft, preset, or p1 + p2 + distance_ft")
     if req.pts_per_ft is not None:
         ppf = _positive(req.pts_per_ft)
-        if ppf is None or ppf > 10_000:
+        if ppf is None:
             raise InvalidInput("pts_per_ft must be a positive number")
+        ppf = _sane_ppf(ppf)
         return scale_dict(pts_per_ft=ppf, text=describe_scale(ppf), source="calibrated", confidence=1.0)
     if req.preset is not None:
         parsed = parse_preset(req.preset)
+        if not parsed["nts"]:
+            parsed["pts_per_ft"] = _sane_ppf(parsed["pts_per_ft"])
         return {**parsed, "source": "calibrated", "confidence": 1.0, "warning": None}
     if req.p1 is None or req.p2 is None or req.distance_ft is None:
         raise InvalidInput("Calibration needs p1, p2 and distance_ft")
@@ -161,8 +181,40 @@ def resolve_scale_request(req: ScaleSet) -> dict[str, Any]:
     dist_pt = math.dist(req.p1, req.p2)
     if dist_pt < 1.0:
         raise InvalidInput("Calibration points are too close together")
-    ppf = dist_pt / dist_ft
+    ppf = _sane_ppf(dist_pt / dist_ft)
     return scale_dict(pts_per_ft=ppf, text=describe_scale(ppf), source="calibrated", confidence=1.0)
+
+
+def _sheet_wide_targets(
+    views: list[dict[str, Any]], new: dict[str, Any], old_sheet_scale: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Views a whole-sheet scale change applies to.
+
+    * Setting the sheet to NTS makes every view NTS.
+    * Views marked NTS (risers, details) stay NTS while another view takes the scale. When
+      every view is NTS the estimator is overriding the note: the scale goes to the
+      plan-type views (or to all views when there are only risers/details).
+    * A view with its own scale that differs from the old sheet scale (e.g. a 1/4"
+      enlarged plan on a 1/8" sheet) keeps it; the estimator changes it with ``view_id``.
+      A sheet with a single measurable view always updates that view.
+    """
+    if new["nts"]:
+        return views
+    measurable = [v for v in views if not v["scale"]["nts"]]
+    if not measurable:
+        return [v for v in views if v.get("kind") not in ("riser", "detail")] or views
+    if len(measurable) == 1:
+        return measurable
+    old_ppf = None if old_sheet_scale["nts"] else _positive(old_sheet_scale["pts_per_ft"])
+    if old_ppf is None:
+        return measurable
+    out = []
+    for v in measurable:
+        own = _positive(v["scale"]["pts_per_ft"])
+        if own is not None and not math.isclose(own, old_ppf, rel_tol=0.005):
+            continue  # this view has its own scale
+        out.append(v)
+    return out
 
 
 def apply_scale(session: Session, sheet: Sheet, req: ScaleSet) -> None:
@@ -182,9 +234,8 @@ def apply_scale(session: Session, sheet: Sheet, req: ScaleSet) -> None:
         elif not _positive(old_sheet_scale["pts_per_ft"]) and not new["nts"]:
             sheet.scale = dict(new)
     else:
-        for v in views:
-            if new["nts"] or not v["scale"]["nts"]:
-                v["scale"] = dict(new)
+        for v in _sheet_wide_targets(views, new, old_sheet_scale):
+            v["scale"] = dict(new)
         sheet.scale = dict(new)
         # The estimator just verified the scale: drop the detector's scale warning.
         old_warning = old_sheet_scale.get("warning")

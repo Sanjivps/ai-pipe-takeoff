@@ -181,7 +181,10 @@ class SheetUpdate(BaseModel):
 class ScaleSet(BaseModel):
     """Set a sheet's (or one view's) scale: either directly or by two-point calibration."""
 
-    view_id: Optional[int] = None  # None = whole sheet (all views without explicit NTS)
+    # None = whole sheet: views that follow the sheet scale take the new one; views with their
+    # own different scale keep it, and NTS risers/details stay NTS unless every view is NTS
+    # (then the estimator is overriding the note). Setting NTS makes every view NTS.
+    view_id: Optional[int] = None
     pts_per_ft: Optional[float] = None
     p1: Optional[Point] = None
     p2: Optional[Point] = None

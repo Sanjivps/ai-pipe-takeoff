@@ -102,6 +102,8 @@ _SYSTEM_RANK: dict[str, int] = {code: i for i, code in enumerate(SYSTEMS)}
 _FITTING_RANK: dict[str, int] = {code: i for i, code in enumerate(FITTING_TYPES)}
 _FIXTURE_RANK: dict[str, int] = {code: i for i, code in enumerate(FIXTURE_TYPES)}
 _EPS = 1e-6
+#: A single run longer than this (ft) is corrupt data, not a pipe.
+_MAX_RUN_FT = 100_000.0
 
 
 # ----------------------------------------------------------------- small helpers
@@ -377,6 +379,9 @@ def _pipe_lines(
                 tally.unmeasured_pipes += 1
                 continue
             if length <= 0:
+                continue
+            if length > _MAX_RUN_FT:  # corrupt geometry or scale: never let it overflow the totals
+                bad += 1
                 continue
 
             system = _system_code(pipe.system)
