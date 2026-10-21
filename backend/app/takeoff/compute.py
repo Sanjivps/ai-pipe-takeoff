@@ -87,6 +87,8 @@ HANGER_DESCRIPTION = "Pipe hanger / support"
 _REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 #: Sheet types on which a missing scale is worth a warning even with no pipe on it.
 _MEASURED_SHEET_TYPES = frozenset({"plan", "enlarged_plan"})
+#: Scanned sheets of these types are expected to carry takeoff items (not covers, specs, schedules...).
+_RASTER_TAKEOFF_SHEET_TYPES = frozenset({"plan", "enlarged_plan", "riser", "other"})
 
 _SYSTEM_RANK: dict[str, int] = {code: i for i, code in enumerate(SYSTEMS)}
 _FITTING_RANK: dict[str, int] = {code: i for i, code in enumerate(FITTING_TYPES)}
@@ -576,12 +578,20 @@ def _fixture_lines(
 # --------------------------------------------------------------- sheet checks
 
 def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnings) -> None:
-    """Per-sheet warnings, in sheet order: unmeasured pipe, missing scale, raster sheets."""
+    """Per-sheet warnings, in sheet order: untouched scans, missing scale, unmeasured pipe."""
     for sheet in sheets:
         if sheet.id not in ctx.sheets:
             continue
         label = ctx.labels[sheet.id]
         tally = ctx.tallies.get(sheet.id, _SheetTally())
+        if sheet.is_raster and tally.items == 0:
+            # One actionable message for an untouched scan (calibration is part of manual takeoff).
+            if sheet.sheet_type in _RASTER_TAKEOFF_SHEET_TYPES:
+                warnings.add(
+                    f"{label}: scanned (raster) sheet with no takeoff items — calibrate it and use the manual "
+                    "takeoff tools"
+                )
+            continue
         unmeasured = tally.unmeasured_pipes
         has_scale = _has_scale(sheet)
         if not has_scale and not _is_nts(sheet) and (unmeasured or sheet.sheet_type in _MEASURED_SHEET_TYPES):
@@ -596,8 +606,6 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
             warnings.add(f"{label}: {_plural(unmeasured, 'pipe run')} in NTS/unscaled views not measured")
         if has_scale and sheet.scale.warning and sheet.scale.source != "calibrated":
             warnings.add(f"{label}: {sheet.scale.warning}")
-        if sheet.is_raster and tally.items == 0:
-            warnings.add(f"{label}: scanned (raster) sheet with no takeoff items — use the manual takeoff tools")
 
 
 # --------------------------------------------------------------- sort / summary

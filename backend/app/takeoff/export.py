@@ -8,7 +8,8 @@ download headers.
 * :func:`to_xlsx` — an estimator-ready workbook: ``Summary`` (totals, LF by
   system, review notes), ``Pipe``, ``Fittings``, ``Fixtures``, ``Hangers`` and a
   ``By Sheet`` index. Header styling, frozen headers, autofilters, number formats
-  and live ``SUM`` totals.
+  and totals rows (static values, so previews that never evaluate formulas
+  still show them).
 * :func:`to_marked_pdf` — summary page(s) followed by every requested drawing
   page copied from its source PDF with the takeoff drawn on top: pipe colored by
   system and weighted by size (existing dashed, unmeasured faded), fitting
@@ -31,6 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+import cv2
 import numpy as np
 import pymupdf
 from openpyxl import Workbook
@@ -241,8 +243,9 @@ def _write_table(
             if c == 1:
                 _set(cell, totals_label)
             elif col.total:
-                letter = get_column_letter(c)
-                _set(cell, f"=SUM({letter}{top + 1}:{letter}{last_data})", col.fmt)
+                # Static values, not =SUM(): previews (Quick Look, mail, chat) never evaluate formulas.
+                values = [v for v in (col.get(line) for line in lines) if isinstance(v, (int, float))]
+                _set(cell, round(sum(values), 2) if values else None, col.fmt)
 
     for c, col in enumerate(cols, start=1):
         ws.column_dimensions[get_column_letter(c)].width = col.width or widths[c - 1]
@@ -393,7 +396,6 @@ def _write_summary(
         cell.font = _HEADER_FONT
         cell.fill = _HEADER_FILL
         cell.alignment = Alignment(horizontal="left" if c <= 2 else "center")
-    first = row + 1
     with_waste: dict[str, float] = defaultdict(float)
     for line in pipe_lines:
         with_waste[line.system or "UNKNOWN"] += line.quantity_with_waste
@@ -416,9 +418,9 @@ def _write_summary(
             cell.fill = _TOTAL_FILL
             cell.border = _TOTAL_BORDER
         _set(ws.cell(row=row, column=1), "Total")
-        for c in (3, 4):
-            letter = get_column_letter(c)
-            _set(ws.cell(row=row, column=c), f"=SUM({letter}{first}:{letter}{row - 1})", _FMT_FT)
+        _set(ws.cell(row=row, column=3), t.summary.total_pipe_ft, _FMT_FT)
+        _set(ws.cell(row=row, column=4), t.summary.total_pipe_ft_with_waste, _FMT_FT)
+        _set(ws.cell(row=row, column=5), 1.0 if total_ft else None, _FMT_PCT)
     else:
         row += 1
         _set(ws.cell(row=row, column=1), "No measured pipe").font = _LABEL_FONT
@@ -508,7 +510,12 @@ _BAND = (0.95, 0.96, 0.97)
 _WHITE = (1.0, 1.0, 1.0)
 _FIXTURE_STROKE = (0.07, 0.09, 0.15)
 _FIXTURE_FILL = (0.98, 0.80, 0.08)
-_EXISTING_DASHES = "[6 4] 0"
+_LEGEND_SCALE = 0.85  # legend text relative to the sheet scale factor
+
+
+def _dashes(width: float) -> str:
+    """Dash pattern for existing pipe that stays readable at any stroke width (round caps eat into gaps)."""
+    return f"[{max(6.0, 3.0 * width):.1f} {max(4.0, 2.2 * width):.1f}] 0"
 _REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 
 
@@ -621,9 +628,9 @@ def to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) 
             page = out[out.page_count - 1]
             try:
                 _PageMarker(page, mp, fonts, project_name, takeoff, include_existing).draw()
-            except Exception as exc:  # keep the clean page rather than failing the export
+            except Exception:  # keep the clean page rather than failing the export
                 log.exception("marked pdf: overlay failed on %s", label)
-                problems.append(f"{label}: markup could not be drawn ({exc})")
+                problems.append(f"{label}: markup could not be drawn on this page (see server log)")
             title = f"{label} — {mp.sheet.title}" if mp.sheet.title else label
             bookmarks.append((title, out.page_count - 1))
 
@@ -650,11 +657,17 @@ def to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) 
 # --------------------------------------------------------------- summary pages
 
 class _SummaryWriter:
-    """Lays out the takeoff summary on US-Letter landscape pages."""
+    """Lays out the takeoff summary on US-Letter landscape pages at the front of ``doc``.
+
+    Each page is drawn through one :class:`pymupdf.Shape` (a single content stream);
+    shape text is emitted after shape graphics, so bands and swatches always sit
+    underneath the text.
+    """
 
     W, H, M = 792.0, 612.0, 36.0
     ROW_H = 13.0
     FS = 7.6
+    BOTTOM = H - M - 10.0  # lowest y for content (the page footer goes below)
 
     def __init__(self, doc: pymupdf.Document, fonts: _Fonts, takeoff: Takeoff, project_name: str,
                  problems: Sequence[str]) -> None:
@@ -664,27 +677,41 @@ class _SummaryWriter:
         self.project = project_name
         self.problems = list(problems)
         self.count = 0  # summary pages written so far; they occupy doc pages 0..count-1
-        self.page: Optional[pymupdf.Page] = None
+        self.shape: Optional[pymupdf.Shape] = None
         self.y = 0.0
         self.priced = any(line.extended_cost is not None for line in takeoff.lines)
         self.columns = self._columns()
 
     # -- primitives
     def _new_page(self) -> None:
-        self.page = self.doc.new_page(pno=self.count, width=self.W, height=self.H)
+        self._flush()
+        page = self.doc.new_page(pno=self.count, width=self.W, height=self.H)
         self.count += 1
-        self.f.install(self.page)
+        self.f.install(page)
+        self.shape = page.new_shape()
         self.y = self.M
+
+    def _flush(self) -> None:
+        if self.shape is not None:
+            self.shape.commit()
+            self.shape = None
 
     def _text(self, x: float, y: float, text: str, size: float, *, bold: bool = False,
               color: tuple[float, float, float] = _INK, right: bool = False) -> None:
-        assert self.page is not None
+        assert self.shape is not None
         if right:
             x -= self.f.width(text, size, bold)
-        self.page.insert_text((x, y), text, fontsize=size, fontname=_FONT_BOLD if bold else _FONT_REGULAR, color=color)
+        self.shape.insert_text((x, y), text, fontsize=size, fontname=_FONT_BOLD if bold else _FONT_REGULAR,
+                               color=color)
+
+    def _box(self, x0: float, y0: float, x1: float, y1: float, fill: tuple[float, float, float],
+             stroke: Optional[tuple[float, float, float]] = None, width: float = 0.6) -> None:
+        assert self.shape is not None
+        self.shape.draw_rect(pymupdf.Rect(x0, y0, x1, y1))
+        self.shape.finish(color=stroke, fill=fill, width=width)
 
     def _ensure(self, height: float, *, table_header: bool = False) -> None:
-        if self.page is None or self.y + height > self.H - self.M - 10:
+        if self.shape is None or self.y + height > self.BOTTOM:
             self._new_page()
             if table_header:
                 self._table_header()
@@ -702,13 +729,14 @@ class _SummaryWriter:
         return cols
 
     def build(self) -> int:
-        """Write the summary at the front of the document; returns the number of pages added."""
+        """Write the summary; returns the number of pages added at the front of the document."""
         self._new_page()
         self._header()
         self._kpis()
         self._systems()
         self._table()
         self._notes()
+        self._flush()
         self._footers()
         return self.count
 
@@ -716,13 +744,13 @@ class _SummaryWriter:
         self._text(self.M, self.y + 16, "Piping Quantity Takeoff", 18, bold=True)
         self._text(self.M, self.y + 34, self.f.fit(self.project, 12, self.W - 2 * self.M, True), 12, bold=True,
                    color=_MUTED)
-        sheets = ", ".join(self.t.sheets_included) if self.t.sheets_included else "none"
-        meta = f"Generated {_date_text(self.t.generated_at)}   ·   {len(self.t.sheets_included)} sheets included: {sheets}"
+        n = len(self.t.sheets_included)
+        sheets = ", ".join(self.t.sheets_included) if n else "none"
+        meta = f"Generated {_date_text(self.t.generated_at)}   ·   {n} {'sheet' if n == 1 else 'sheets'} included: {sheets}"
         self._text(self.M, self.y + 49, self.f.fit(meta, 8, self.W - 2 * self.M), 8, color=_MUTED)
         self.y += 62
 
     def _kpis(self) -> None:
-        assert self.page is not None
         s = self.t.summary
         hangers = int(round(sum(line.quantity for line in self.t.lines if line.category == "hanger")))
         kpis = [
@@ -738,14 +766,12 @@ class _SummaryWriter:
         width = (self.W - 2 * self.M - gap * (len(kpis) - 1)) / len(kpis)
         for i, (label, value) in enumerate(kpis):
             x = self.M + i * (width + gap)
-            rect = pymupdf.Rect(x, self.y, x + width, self.y + 42)
-            self.page.draw_rect(rect, color=_RULE, fill=_BAND, width=0.6)
+            self._box(x, self.y, x + width, self.y + 42, fill=_BAND, stroke=_RULE)
             self._text(x + 8, self.y + 13, label, 6.5, bold=True, color=_MUTED)
             self._text(x + 8, self.y + 33, self.f.fit(value, 15, width - 16, True), 15, bold=True)
         self.y += 54
 
     def _systems(self) -> None:
-        assert self.page is not None
         items = list(self.t.summary.by_system_ft.items())
         if not items:
             return
@@ -759,19 +785,17 @@ class _SummaryWriter:
             x = self.M + col * (col_w + 24)
             y = self.y + r * 12
             rgb = _hex_to_rgb(_system_color(code))
-            self.page.draw_rect(pymupdf.Rect(x, y + 2, x + 8, y + 10), color=None, fill=rgb)
+            self._box(x, y + 2, x + 8, y + 10, fill=rgb)
             self._text(x + 13, y + 9, self.f.fit(system_name(code) or code, self.FS, 120), self.FS)
             bar_x, bar_w = x + 140, col_w - 140 - 64
-            self.page.draw_rect(pymupdf.Rect(bar_x, y + 3, bar_x + bar_w, y + 9), color=None, fill=_BAND)
-            self.page.draw_rect(pymupdf.Rect(bar_x, y + 3, bar_x + max(1.0, bar_w * lf / top), y + 9), color=None,
-                                fill=rgb)
+            self._box(bar_x, y + 3, bar_x + bar_w, y + 9, fill=_BAND)
+            self._box(bar_x, y + 3, bar_x + max(1.0, bar_w * lf / top), y + 9, fill=rgb)
             self._text(x + col_w, y + 9, f"{lf:,.1f} LF", self.FS, bold=True, right=True)
         self.y += rows * 12 + 12
 
     def _table_header(self) -> None:
-        assert self.page is not None
         x = self.M
-        self.page.draw_rect(pymupdf.Rect(self.M, self.y, self.W - self.M, self.y + 15), color=None, fill=_INK)
+        self._box(self.M, self.y, self.W - self.M, self.y + 15, fill=_INK)
         for header, width, right in self.columns:
             self._text(x + width if right else x, self.y + 10.5, header, 7, bold=True, color=_WHITE, right=right)
             x += width + 8
@@ -785,18 +809,17 @@ class _SummaryWriter:
             self.y += self.ROW_H + 6
             return
         titles = {"pipe": "PIPE", "fitting": "FITTINGS", "fixture": "FIXTURES", "hanger": "HANGERS / SUPPORTS"}
+        totals: dict[str, float] = defaultdict(float)
+        for line in self.t.lines:
+            totals[line.category] += line.quantity
         current = None
         for line in self.t.lines:
             if line.category != current:
                 current = line.category
                 self._ensure(self.ROW_H * 2 + 4, table_header=True)
-                lines = [ln for ln in self.t.lines if ln.category == current]
-                unit = "LF" if current == "pipe" else "EA"
-                total = sum(ln.quantity for ln in lines)
-                total_text = f"{total:,.1f} {unit}" if unit == "LF" else f"{int(round(total)):,} {unit}"
-                assert self.page is not None
-                self.page.draw_rect(pymupdf.Rect(self.M, self.y, self.W - self.M, self.y + self.ROW_H),
-                                    color=None, fill=_BAND)
+                total = totals[current]
+                total_text = f"{total:,.1f} LF" if line.unit == "LF" else f"{int(round(total)):,} EA"
+                self._box(self.M, self.y, self.W - self.M, self.y + self.ROW_H, fill=_BAND)
                 self._text(self.M + 4, self.y + 9.3, f"{titles.get(current, current.upper())}   ·   {total_text}",
                            7, bold=True)
                 self.y += self.ROW_H + 1
@@ -804,12 +827,13 @@ class _SummaryWriter:
             self._row(line)
 
     def _row(self, line: TakeoffLine) -> None:
-        assert self.page is not None
+        assert self.shape is not None
+        lf = line.unit == "LF"
         cells: dict[str, str] = {
             "Description": line.description,
-            "Qty": f"{line.quantity:,.1f}" if line.unit == "LF" else f"{int(round(line.quantity)):,}",
+            "Qty": f"{line.quantity:,.1f}" if lf else f"{int(round(line.quantity)):,}",
             "Unit": line.unit,
-            "w/ Waste": f"{line.quantity_with_waste:,.1f}" if line.unit == "LF" else "",
+            "w/ Waste": f"{line.quantity_with_waste:,.1f}" if lf else "",
             "Sticks": f"{line.sticks:,}" if line.sticks is not None else "",
             "Unit $": f"{line.unit_cost:,.2f}" if line.unit_cost is not None else "",
             "Extended $": f"{line.extended_cost:,.2f}" if line.extended_cost is not None else "",
@@ -819,15 +843,15 @@ class _SummaryWriter:
         baseline = self.y + 9.2
         for header, width, right in self.columns:
             if header == "" and line.system:
-                rgb = _hex_to_rgb(_system_color(line.system))
-                self.page.draw_rect(pymupdf.Rect(x + 2, self.y + 3, x + 8, self.y + 9), color=None, fill=rgb)
+                self._box(x + 2, self.y + 3, x + 8, self.y + 9, fill=_hex_to_rgb(_system_color(line.system)))
             elif header:
                 text = self.f.fit(cells.get(header, ""), self.FS, width)
+                muted = line.existing and header == "Description"
                 self._text(x + width if right else x, baseline, text, self.FS, right=right,
-                           color=_MUTED if line.existing and header == "Description" else _INK)
+                           color=_MUTED if muted else _INK)
             x += width + 8
-        self.page.draw_line((self.M, self.y + self.ROW_H), (self.W - self.M, self.y + self.ROW_H), color=_RULE,
-                            width=0.4)
+        self.shape.draw_line((self.M, self.y + self.ROW_H), (self.W - self.M, self.y + self.ROW_H))
+        self.shape.finish(color=_RULE, width=0.4, closePath=False)
         self.y += self.ROW_H
 
     def _notes(self) -> None:
@@ -849,11 +873,12 @@ class _SummaryWriter:
 
     def _footers(self) -> None:
         n = self.count
+        left = self.f.fit(f"{self.project}  ·  Piping takeoff summary", 7, self.W / 2)
         for i in range(n):
-            self.page = self.doc[i]
-            left = self.f.fit(f"{self.project}  ·  Piping takeoff summary", 7, self.W / 2)
+            self.shape = self.doc[i].new_shape()
             self._text(self.M, self.H - self.M / 2, left, 7, color=_MUTED)
             self._text(self.W - self.M, self.H - self.M / 2, f"Page {i + 1} of {n}", 7, color=_MUTED, right=True)
+            self._flush()
 
 
 # ------------------------------------------------------------------ page markup
@@ -908,7 +933,9 @@ class _PageMarker:
         repeat = {v.id for v in mp.sheet.views if v.kind in _REPEAT_VIEW_KINDS}
         self.repeat_views = repeat
         self.stats = _PageStats()
-        self.occupied: list[tuple[float, float, float, float]] = []  # display bboxes of overlay items
+        # Display-space overlay geometry, used to keep the legend off our own markup.
+        self.overlay_lines: list[list[tuple[float, float]]] = []
+        self.overlay_boxes: list[tuple[float, float, float, float]] = []
 
     # -- coordinate helpers
     def _pt(self, x: float, y: float) -> Optional[pymupdf.Point]:
@@ -937,8 +964,8 @@ class _PageMarker:
         self._draw_pipes(shape)
         self._draw_fittings(shape)
         self._draw_fixtures(shape)
-        legend_rect = self._choose_legend_rect()
-        self._draw_legend(shape, legend_rect)
+        rows = self._legend_rows()
+        self._draw_legend(shape, self._legend_rect(*self._legend_size(rows)), rows)
         self._draw_footer(shape)
         shape.commit(overlay=True)
 
@@ -958,10 +985,10 @@ class _PageMarker:
                 opacity = 0.62 if counted else 0.32
                 shape.draw_polyline(pts)
                 shape.finish(color=_hex_to_rgb(_system_color(system)), width=width, closePath=False, lineCap=1,
-                             lineJoin=1, dashes=_EXISTING_DASHES if p.existing else None, stroke_opacity=opacity)
-                xs = [x * self.sx for x, _ in p.points]
-                ys = [y * self.sy for _, y in p.points]
-                self.occupied.append((min(xs), min(ys), max(xs), max(ys)))
+                             lineJoin=1, dashes=_dashes(width) if p.existing else None, stroke_opacity=opacity)
+                self.overlay_lines.append(
+                    [(x * self.sx, y * self.sy) for x, y in p.points if math.isfinite(x) and math.isfinite(y)]
+                )
                 self._tally_pipe(system, p.length_ft if measured else None, p.existing, counted)
             except Exception:
                 log.debug("marked pdf: bad pipe %s", getattr(p, "id", "?"), exc_info=True)
@@ -1008,7 +1035,7 @@ class _PageMarker:
                 shape.finish(color=_WHITE, fill=_hex_to_rgb(_system_color((ft.system or "").upper())),
                              width=0.6 * self.k, fill_opacity=0.92 if counted else 0.35,
                              stroke_opacity=0.9 if counted else 0.35, closePath=True)
-                self.occupied.append((x - r, y - r, x + r, y + r))
+                self.overlay_boxes.append((x - r, y - r, x + r, y + r))
                 if counted:
                     self.stats.fittings[kind] = self.stats.fittings.get(kind, 0) + 1
                 else:
@@ -1033,7 +1060,7 @@ class _PageMarker:
                 shape.finish(color=_FIXTURE_STROKE, fill=_FIXTURE_FILL, width=1.1 * k,
                              fill_opacity=0.28 if counted else 0.08, stroke_opacity=0.85 if counted else 0.35,
                              dashes=None if counted else "[2 2] 0")
-                self.occupied.append((x0 - pad, y0 - pad, x1 + pad, y1 + pad))
+                self.overlay_boxes.append((x0 - pad, y0 - pad, x1 + pad, y1 + pad))
                 if counted:
                     self.stats.fixtures += 1
                 else:
@@ -1075,57 +1102,78 @@ class _PageMarker:
         return rows
 
     def _legend_size(self, rows: Sequence[tuple[str, Any, str]]) -> tuple[float, float]:
-        k = self.k
+        k = self.k * _LEGEND_SCALE
         fs = 7.0 * k
         text_w = max([self.f.width(text, fs) for _, _, text in rows] + [self.f.width("TAKEOFF MARKUP", fs, True)])
         return text_w + 36 * k, (16 + 11 * len(rows) + 5) * k
 
-    def _choose_legend_rect(self) -> pymupdf.Rect:
-        """Pick the display-space corner with the least drawing ink and overlay under the legend."""
-        rows = self._legend_rows()
-        w, h = self._legend_size(rows)
-        w, h = min(w, self.W * 0.45), min(h, self.H * 0.6)
-        margin = max(0.035 * min(self.W, self.H), 14.0)
-        corners = [
-            pymupdf.Rect(margin, margin, margin + w, margin + h),  # top-left
-            pymupdf.Rect(margin, self.H - margin - h - 18 * self.k, margin + w, self.H - margin - 18 * self.k),
-            pymupdf.Rect(self.W - margin - w, margin, self.W - margin, margin + h),  # top-right
-            pymupdf.Rect(self.W - margin - w, self.H - margin - h, self.W - margin, self.H - margin),
-        ]
-        ink = self._ink_fractions(corners)
-        best, best_score = corners[0], math.inf
-        for i, rect in enumerate(corners):
-            overlap = sum(
-                1 for (x0, y0, x1, y1) in self.occupied if x0 < rect.x1 and x1 > rect.x0 and y0 < rect.y1 and y1 > rect.y0
-            )
-            score = ink[i] + 0.05 * overlap + 0.002 * i  # small bias keeps the order stable on blank pages
-            if score < best_score:
-                best, best_score = rect, score
-        return best
+    def _legend_rect(self, w: float, h: float) -> pymupdf.Rect:
+        """Least-cluttered spot along the sheet edges for a ``w`` x ``h`` legend (display space).
 
-    def _ink_fractions(self, rects: Sequence[pymupdf.Rect]) -> list[float]:
-        """Fraction of dark pixels of the (un-marked) page under each display rect."""
+        Candidates slide along the four edges inside the sheet margin. Each is scored
+        by how much drawing ink (from a low-res render of the un-marked page) and how
+        much of our own overlay it would cover, with mild penalties for the usual
+        title-block zone (right strip / bottom-right) and for non-corner spots.
+        """
+        k = self.k
+        margin = max(0.035 * min(self.W, self.H), 14.0)
+        footer = 18.0 * k
+        w = max(1.0, min(w, self.W - 2 * margin))
+        h = max(1.0, min(h, self.H - 2 * margin - footer))
+        x_lo, x_hi = margin, max(margin, self.W - margin - w)
+        y_lo, y_hi = margin, max(margin, self.H - margin - footer - h)
+        xs, ys = np.linspace(x_lo, x_hi, 9), np.linspace(y_lo, y_hi, 7)
+        candidates = sorted(
+            {(float(x), y_lo) for x in xs} | {(float(x), y_hi) for x in xs}
+            | {(x_lo, float(y)) for y in ys} | {(x_hi, float(y)) for y in ys}
+        )
+        clutter = self._clutter(candidates, w, h)
+        best, best_score = (x_lo, y_lo), math.inf
+        for (x, y), frac in zip(candidates, clutter):
+            cx, cy = x + w / 2, y + h / 2
+            score = frac
+            score += 0.02 if cx > 0.8 * self.W else 0.0  # right-hand title strip
+            score += 0.03 if cx > 0.6 * self.W and cy > 0.6 * self.H else 0.0  # bottom-right title block
+            score += 0.0 if (x in (x_lo, x_hi) and y in (y_lo, y_hi)) else 0.004  # corners read best
+            score += 0.001 * ((x - x_lo) / self.W + (y - y_lo) / self.H)  # deterministic tie-break
+            if score < best_score:
+                best, best_score = (x, y), score
+        return pymupdf.Rect(best[0], best[1], best[0] + w, best[1] + h)
+
+    def _clutter(self, origins: Sequence[tuple[float, float]], w: float, h: float) -> list[float]:
+        """Covered-clutter fraction for a ``w`` x ``h`` box at each origin (summed-area table)."""
+        zoom = min(1.0, 360.0 / max(self.W, self.H))
+        gw, gh = max(1, int(math.ceil(self.W * zoom))), max(1, int(math.ceil(self.H * zoom)))
+        weight = np.zeros((gh, gw), dtype=np.float32)
         try:
-            zoom = min(1.0, 360.0 / max(self.W, self.H))
             pix = self.page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False,
                                        annots=False)
             img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
-            dark = img < 225  # thin anti-aliased linework renders light grey at this zoom
-            fractions = []
-            for r in rects:
-                x0, y0 = int(max(0, r.x0 * zoom)), int(max(0, r.y0 * zoom))
-                x1, y1 = int(min(pix.width, r.x1 * zoom)), int(min(pix.height, r.y1 * zoom))
-                region = dark[y0:y1, x0:x1]
-                fractions.append(float(region.mean()) if region.size else 1.0)
-            return fractions
+            hh, ww = min(gh, pix.height), min(gw, pix.width)
+            weight[:hh, :ww] = img[:hh, :ww] < 225  # thin anti-aliased linework renders light grey here
         except Exception:
-            log.debug("marked pdf: ink estimate failed", exc_info=True)
-            return [0.0] * len(rects)
+            log.debug("marked pdf: page render for legend placement failed", exc_info=True)
+        overlay = np.zeros((gh, gw), dtype=np.uint8)
+        for line in self.overlay_lines:
+            pts = np.round(np.asarray(line, dtype=np.float64) * zoom).astype(np.int32)
+            cv2.polylines(overlay, [pts.reshape(-1, 1, 2)], False, 1, thickness=2)
+        for x0, y0, x1, y1 in self.overlay_boxes:
+            cv2.rectangle(overlay, (int(x0 * zoom), int(y0 * zoom)), (int(x1 * zoom), int(y1 * zoom)), 1, thickness=-1)
+        weight += 3.0 * overlay  # never hide our own markup
+        sat = np.zeros((gh + 1, gw + 1), dtype=np.float64)
+        sat[1:, 1:] = weight.cumsum(0).cumsum(1)
+        out = []
+        for x, y in origins:
+            c0, r0 = int(np.clip(x * zoom, 0, gw)), int(np.clip(y * zoom, 0, gh))
+            c1, r1 = int(np.clip((x + w) * zoom, 0, gw)), int(np.clip((y + h) * zoom, 0, gh))
+            area = (c1 - c0) * (r1 - r0)
+            total = sat[r1, c1] - sat[r0, c1] - sat[r1, c0] + sat[r0, c0]
+            out.append(float(total / area) if area > 0 else 1.0)
+        return out
 
-    def _draw_legend(self, shape: pymupdf.Shape, rect: pymupdf.Rect) -> None:
-        k = self.k
+    def _draw_legend(self, shape: pymupdf.Shape, rect: pymupdf.Rect, rows: Sequence[tuple[str, Any, str]]) -> None:
+        k = self.k * _LEGEND_SCALE
         fs = 7.0 * k
-        rows = self._legend_rows()
         shape.draw_rect(self._rect(rect.x0, rect.y0, rect.x1, rect.y1))
         shape.finish(color=_INK, fill=_WHITE, width=0.8 * k, fill_opacity=0.93)
         self._text(shape, rect.x0 + 7 * k, rect.y0 + 12 * k, "TAKEOFF MARKUP", fs, bold=True)
@@ -1139,7 +1187,7 @@ class _PageMarker:
                 color = _hex_to_rgb(_system_color(payload)) if kind == "system" else _MUTED
                 shape.draw_line(pymupdf.Point(sx0, cy) * self.m, pymupdf.Point(sx1, cy) * self.m)
                 shape.finish(color=color, width=2.6 * k, lineCap=1, closePath=False,
-                             dashes=_EXISTING_DASHES if kind == "existing" else None,
+                             dashes=_dashes(2.6 * k) if kind == "existing" else None,
                              stroke_opacity=0.32 if kind == "unmeasured" else 0.8)
             elif kind == "marker":
                 self._marker(shape, payload, (sx0 + sx1) / 2, cy, 3.0 * k)

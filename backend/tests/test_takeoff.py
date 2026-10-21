@@ -231,11 +231,14 @@ class TestSheetsAndWarnings:
         t = build_takeoff("p", [sheet("P1.0", scale=half), sheet("P1.1", scale=calibrated)], [], [], [], settings())
         assert t.warnings == ["P1.0: Page is 11x17 — may be a half-size set"]
 
-    def test_raster_sheet_without_items_is_flagged(self):
-        scanned = sheet("P1.0", is_raster=True)
+    def test_raster_sheet_without_items_is_flagged_once(self):
+        scanned = sheet("P1.0", is_raster=True, scale=NO_SCALE)
         worked = sheet("P1.1", is_raster=True)
-        t = build_takeoff("p", [scanned, worked], [pipe(worked.id, 12.0)], [], [], settings())
-        assert t.warnings == ["P1.0: scanned (raster) sheet with no takeoff items — use the manual takeoff tools"]
+        cover = sheet("G0.0", is_raster=True, scale=NO_SCALE, sheet_type="cover")
+        t = build_takeoff("p", [scanned, worked, cover], [pipe(worked.id, 12.0)], [], [], settings())
+        assert t.warnings == [
+            "P1.0: scanned (raster) sheet with no takeoff items — calibrate it and use the manual takeoff tools"
+        ]
 
     def test_excluded_and_unknown_sheets_do_not_count(self):
         inc = sheet("P1.0")
@@ -507,7 +510,9 @@ class TestXlsx:
             assert cell.value == pytest.approx(line.quantity) and cell.number_format == "#,##0.0"
         total_row = len(pipe_lines) + 2
         assert pipe_ws.cell(row=total_row, column=1).value == "Total"
-        assert pipe_ws.cell(row=total_row, column=lf_col).value == f"=SUM(F2:F{total_row - 1})"
+        assert pipe_ws.cell(row=total_row, column=lf_col).value == pytest.approx(sum(ln.quantity for ln in pipe_lines))
+        assert not any(isinstance(c.value, str) and c.value.startswith("=") for ws in wb for row in ws.iter_rows()
+                       for c in row)  # no formulas: previews must show real numbers
         assert pipe_ws.column_dimensions["D"].width > 20
 
         fit_ws = wb["Fittings"]
