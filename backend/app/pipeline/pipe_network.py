@@ -1,0 +1,1338 @@
+"""Pipe network detection: linework + labels -> pipe runs (system, size) and fittings.
+
+Public API (contract, see docs/ARCHITECTURE.md)::
+
+    detect_pipes(page, labels, views, legend=None, settings=None) -> PipeDetectionResult
+
+How it works
+------------
+1. **Pens** (:mod:`.pipe_styles`). Every stroke style is classified as pipe / not pipe
+   with a default system: estimator overrides, then legend line types, then CAD layer
+   names, then label evidence plus shape priors. Each pipe label votes for the pen of
+   the stroke it annotates (parallel stroke beside it, stroke broken by it, or the stroke
+   its leader arrow points at).
+2. **Graph** (:mod:`.pipe_graph`). Pipe strokes inside the drawing views are clustered
+   into lines, merged, bridged across dash gaps / inline-label breaks / crossing breaks
+   (never across a pipe that a branch ends on), snapped and split at T-junctions into a
+   planar graph. Plain X-crossings stay crossings.
+3. **Labels -> pipes.** Each label is attached to the graph edge it annotates (same
+   evidence as above, preferring edges whose pen agrees with the label's system).
+4. **Lines.** Edges are chained into *lines*: through every degree-2 node (elbows,
+   joints) and straight through tees and crosses - exactly the extent a pipe of one size
+   can have on a drawing. Labels split a line where their sizes / systems / new-vs-
+   existing differ: at a drawn joint between them if there is one (where the drafter
+   ended one polyline and started the next), else at the junction nearest the middle.
+   The resulting *runs* are the DetectedPipes.
+5. **Unlabeled lines.** System: the pen's default system, else the system of the main
+   the line branches off (same pen), else UNKNOWN. Size of an unlabeled dead-end branch:
+   a labeled branch of identical shape off the same system (typical fixture branches),
+   else the fixture connection schedule (legend) for the fixture tag at its end, else -
+   never bigger than the pipe it tees off - the smallest main size of its look-alike
+   branches. Otherwise the size stays unknown and the run is flagged.
+6. **Fittings** at graph nodes per the documented conventions: elbows by deflection
+   (90/45/other), riser circle at a run end -> 90 degree elbow, collinear size change ->
+   reducer, three arms with a straight pair -> tee (90 degree branch) or wye (45), four ->
+   cross; dead ends and crossings get nothing. Isometric riser views are read in 3-D
+   (arms along the 30/150/90 degree iso axes are mutually perpendicular).
+
+Never raises: unexpected failures are logged and returned as a warning. Raster pages
+return immediately with a warning.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from typing import Optional, Sequence
+
+import numpy as np
+import shapely
+from scipy.spatial import cKDTree
+
+from app.systems import SYSTEMS, size_label
+
+from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bridge_gaps, build_graph, cluster_lines, \
+    find_risers, merge_collinear
+from .pipe_styles import SegmentTable, StyleVerdict, classify_styles, style_stats
+from .types import (
+    DetectedFitting,
+    DetectedPipe,
+    Legend,
+    PageData,
+    PipeDetectionResult,
+    PipeLabel,
+    PipelineSettings,
+    View,
+)
+
+log = logging.getLogger(__name__)
+
+__all__ = ["detect_pipes"]
+
+ELBOW_TOL_DEG = 12.0  # 90 +/- 12 -> elbow_90, 45 +/- 12 -> elbow_45 (generator / client convention)
+STRAIGHT_DEG = 168.0  # arms at least this far apart are a straight-through pair at a tee
+COLLINEAR_DEFLECTION_DEG = 6.0  # a degree-2 joint deflecting less than this is straight
+PARALLEL_SIN = math.sin(math.radians(12.0))
+TEXT_BOX_ASCENT = 1.075  # PyMuPDF span box above the baseline / font size
+TEXT_BOX_DESCENT = 0.299
+
+# iso axes on screen (y down): model x, y, z of a true 30-degree isometric
+_ISO_AXES = np.array([[math.cos(math.radians(30)), -0.5], [-math.cos(math.radians(30)), -0.5], [0.0, -1.0]])
+
+
+def detect_pipes(
+    page: PageData,
+    labels: Sequence[PipeLabel],
+    views: Sequence[View],
+    legend: Optional[Legend] = None,
+    settings: Optional[PipelineSettings] = None,
+) -> PipeDetectionResult:
+    """Detect pipe runs, fittings and per-style statistics on one sheet. Never raises."""
+    settings = settings or PipelineSettings()
+    if page.is_raster:
+        return PipeDetectionResult(warnings=[
+            "Sheet is a scanned/raster image: automatic pipe detection needs vector linework. "
+            "Calibrate the scale and use the manual pipe and count tools."])
+    if not page.segments or not page.has_vector:
+        return PipeDetectionResult(warnings=[
+            "Sheet has too little vector linework for automatic pipe detection; use the manual tools."])
+    try:
+        return _Detector(page, list(labels or []), list(views or []), legend, settings).run()
+    except Exception as exc:  # pragma: no cover - defensive: a detector bug must not kill the sheet
+        log.exception("pipe detection failed on page %s", page.index)
+        return PipeDetectionResult(warnings=[
+            f"Automatic pipe detection failed on this sheet ({type(exc).__name__}); use the manual tools."])
+
+
+# ============================================================================ data
+
+@dataclass
+class _Label:
+    idx: int
+    lab: PipeLabel
+    c: np.ndarray  # centre (2,)
+    u: np.ndarray  # reading direction (2,)
+    half: float  # half text length along u
+    size: float  # font size
+    systems: tuple[str, ...]  # candidate systems ((), (CW,), (CW, HW))
+
+    @property
+    def n(self) -> np.ndarray:
+        return np.array([-self.u[1], self.u[0]])
+
+    def rect_distance(self, p: np.ndarray) -> float:
+        """Distance from point ``p`` to the label's oriented text box."""
+        d = p - self.c
+        du = abs(d[0] * self.u[0] + d[1] * self.u[1]) - self.half
+        dv = abs(-d[0] * self.u[1] + d[1] * self.u[0]) - 0.69 * self.size
+        return math.hypot(max(du, 0.0), max(dv, 0.0))
+
+
+@dataclass
+class _Attach:
+    label: int  # index into labels
+    edge: int
+    point: np.ndarray
+    system: Optional[str]
+    size: Optional[float]
+    existing: bool
+    how: str  # parallel | leader | near
+
+
+@dataclass
+class _Line:
+    id: int
+    edges: list[int]
+    nodes: list[int]
+    cum: np.ndarray  # arc position of every node
+    group: int
+    closed: bool
+    attach: list[tuple[float, _Attach]] = field(default_factory=list)
+    runs: list["_Run"] = field(default_factory=list)
+
+    @property
+    def length(self) -> float:
+        return float(self.cum[-1]) if len(self.cum) else 0.0
+
+
+@dataclass
+class _Run:
+    line: int
+    s0: float
+    s1: float
+    system: Optional[str] = None
+    size: Optional[float] = None
+    existing: Optional[bool] = None
+    label_ids: list[int] = field(default_factory=list)
+    sys_src: str = ""  # label | style | main | branch | unknown
+    size_src: str = ""  # label | line | family | schedule | main | unknown
+    notes: list[str] = field(default_factory=list)
+
+
+# ============================================================================ detector
+
+class _Detector:
+    def __init__(self, page: PageData, labels: list[PipeLabel], views: list[View], legend: Optional[Legend],
+                 settings: PipelineSettings) -> None:
+        self.page = page
+        self.labels_in = labels
+        self.views = views
+        self.legend = legend
+        self.settings = settings
+        self.warnings: list[str] = []
+
+    # ------------------------------------------------------------------ main
+    def run(self) -> PipeDetectionResult:
+        self._build_table()
+        self._build_labels()
+        self.tol = Tolerances.build(self.text_size, self.settings.snap_tol_pt, self.settings.gap_bridge_pt,
+                                    self.settings.min_pipe_len_pt)
+        self._mark_inside_and_symbols()
+        votes = self._vote_labels()
+        self.verdicts: list[StyleVerdict] = classify_styles(
+            self.page, self.table, votes, self.tol.text, self.legend, self.settings, bool(self.views))
+        stats = style_stats(self.verdicts, self.tol.text)
+        pipe_style = np.array([v.is_pipe for v in self.verdicts], dtype=bool)
+        if not pipe_style.any():
+            return PipeDetectionResult(style_stats=stats, warnings=[
+                "No pipe linework recognized on this sheet. Mark the pipe layers in the Layers panel "
+                "or draw pipes manually."])
+        self.graph = self._build_graph(pipe_style)
+        if self.graph.n_edges == 0:
+            return PipeDetectionResult(style_stats=stats, warnings=[
+                "No pipe linework recognized on this sheet. Mark the pipe layers in the Layers panel "
+                "or draw pipes manually."])
+        t = self.table
+        self.risers = find_risers(self.graph, self.page, self.tol, t.xy, t.path)
+        attachments = self._associate()
+        self._trace_lines()
+        self._assign(attachments)
+        pipes = self._emit_pipes()
+        fittings = self._emit_fittings()
+        self._final_warnings(pipes, attachments)
+        return PipeDetectionResult(pipes=pipes, fittings=fittings, style_stats=stats, warnings=self.warnings)
+
+    # ------------------------------------------------------------------ inputs
+    def _build_table(self) -> None:
+        page = self.page
+        keys: list[str] = []
+        key_idx: dict[str, int] = {}
+        rows: list[tuple[float, float, float, float]] = []
+        st, cv, pth, sid = [], [], [], []
+        for s in page.segments:
+            key = s.style
+            if not key or key.startswith("fill|"):
+                continue
+            x1, y1, x2, y2 = s.x1, s.y1, s.x2, s.y2
+            if not (math.isfinite(x1) and math.isfinite(y1) and math.isfinite(x2) and math.isfinite(y2)):
+                continue
+            if x1 == x2 and y1 == y2:
+                continue
+            i = key_idx.get(key)
+            if i is None:
+                i = key_idx[key] = len(keys)
+                keys.append(key)
+            rows.append((x1, y1, x2, y2))
+            st.append(i)
+            cv.append(bool(s.curve))
+            pth.append(s.path_id)
+            sid.append(s.id)
+        n = len(rows)
+        self.table = SegmentTable(
+            xy=np.asarray(rows, dtype=float).reshape(n, 4),
+            style=np.asarray(st, dtype=np.int64),
+            curve=np.asarray(cv, dtype=bool),
+            path=np.asarray(pth, dtype=np.int64),
+            seg_id=np.asarray(sid, dtype=np.int64),
+            keys=keys,
+            small_closed=np.zeros(n, dtype=bool),
+            inside=np.ones(n, dtype=bool),
+        )
+
+    def _build_labels(self) -> None:
+        texts = {t.id: t for t in self.page.texts}
+        out: list[_Label] = []
+        sizes: list[float] = []
+        for i, lab in enumerate(self.labels_in):
+            try:
+                x0, y0, x1, y1 = (float(v) for v in lab.bbox)
+                if not all(map(math.isfinite, (x0, y0, x1, y1))) or x1 < x0 or y1 < y0:
+                    continue
+                fs = [texts[t].size for t in lab.text_ids if t in texts and texts[t].size > 0]
+                ang = math.radians(float(lab.angle or 0.0))
+                u = np.array([math.cos(ang), -math.sin(ang)])
+                bw, bh = x1 - x0, y1 - y0
+                cs, sn = abs(u[0]), abs(u[1])
+                if fs:
+                    size = float(np.median(fs))
+                else:  # estimate from the box: height across the reading direction
+                    size = max(1.0, (bh if cs >= sn else bw) / (TEXT_BOX_ASCENT + TEXT_BOX_DESCENT))
+                hgt = (TEXT_BOX_ASCENT + TEXT_BOX_DESCENT) * size
+                w = (bw - hgt * sn) / cs if cs >= sn else (bh - hgt * cs) / sn
+                half = max(0.5 * w, 0.4 * size)
+                systems: tuple[str, ...] = ()
+                alt = lab.extra.get("alt_systems") if isinstance(lab.extra, dict) else None
+                if alt:
+                    systems = tuple(s for s in alt if s in SYSTEMS)
+                elif lab.system in SYSTEMS:
+                    systems = (lab.system,)
+                out.append(_Label(i, lab, np.array([(x0 + x1) / 2, (y0 + y1) / 2]), u, half, size, systems))
+                sizes.append(size)
+            except (TypeError, ValueError, KeyError, ZeroDivisionError):
+                continue
+        self.labels = out
+        if sizes:
+            self.text_size = float(np.median(sizes))
+        else:
+            ts = [t.size for t in self.page.texts if 2.0 <= t.size <= 30.0]
+            self.text_size = float(np.median(ts)) if ts else 7.0
+        self.label_kd = cKDTree(np.array([lb.c for lb in out])) if out else None
+        self.max_half = max((lb.half for lb in out), default=0.0)
+
+    def _mark_inside_and_symbols(self) -> None:
+        t = self.table
+        if not len(t):
+            return
+        mid = (t.xy[:, :2] + t.xy[:, 2:]) / 2.0
+        if self.views:
+            pad = 1.5 * self.tol.text
+            inside = np.zeros(len(t), dtype=bool)
+            for v in self.views:
+                x0, y0, x1, y1 = v.bbox
+                inside |= (mid[:, 0] >= x0 - pad) & (mid[:, 0] <= x1 + pad) & (mid[:, 1] >= y0 - pad) & (
+                    mid[:, 1] <= y1 + pad)
+            t.inside = inside
+        small = np.zeros(len(self.page.paths) + 1, dtype=bool)
+        lim = 4.5 * self.tol.text
+        for p in self.page.paths:
+            if p.closed and 0 <= p.id < len(small):
+                x0, y0, x1, y1 = p.bbox
+                if math.hypot(x1 - x0, y1 - y0) < lim:
+                    small[p.id] = True
+        ok = (t.path >= 0) & (t.path < len(small))
+        t.small_closed = np.where(ok, small[np.clip(t.path, 0, len(small) - 1)], False)
+        d = t.xy[:, 2:] - t.xy[:, :2]
+        self.seg_len = np.hypot(d[:, 0], d[:, 1])
+        self.seg_tree = shapely.STRtree(shapely.linestrings(t.xy.reshape(-1, 2, 2)))
+        # arrowheads: vertices of tiny closed paths of any pen (CAD arrows are often fill-only)
+        segs = self.page.segments
+        verts: list[tuple[float, float]] = []
+        lim_arrow = 1.3 * self.tol.text
+        for p in self.page.paths:
+            x0, y0, x1, y1 = p.bbox
+            if not p.closed or math.hypot(x1 - x0, y1 - y0) > lim_arrow or len(p.seg_ids) > 8:
+                continue
+            for i in p.seg_ids:
+                if 0 <= i < len(segs):
+                    verts.append((segs[i].x1, segs[i].y1))
+        self.arrow_kd = cKDTree(np.array(verts)) if verts else None
+
+    # ------------------------------------------------------------------ label evidence
+    def _parallel_best(self, lb: _Label, a: np.ndarray, b: np.ndarray, cand: np.ndarray,
+                       penalty: Optional[np.ndarray] = None, max_perp: float = 2.0) -> list[tuple[float, int, float]]:
+        """Candidates parallel to the label, beside it or ending at its gap, sorted by score.
+
+        Returns [(score, index, perp)] with score = perp + 0.6 * axial gap (+ penalty)."""
+        if len(cand) == 0:
+            return []
+        pa, pb = a[cand], b[cand]
+        d = pb - pa
+        L = np.hypot(d[:, 0], d[:, 1])
+        ok = L > 1e-9
+        u = np.zeros_like(d)
+        u[ok] = d[ok] / L[ok, None]
+        cross = np.abs(u[:, 0] * lb.u[1] - u[:, 1] * lb.u[0])
+        rel = lb.c - pa
+        t = rel[:, 0] * u[:, 0] + rel[:, 1] * u[:, 1]
+        perp = np.abs(rel[:, 0] * u[:, 1] - rel[:, 1] * u[:, 0])
+        axial_gap = np.maximum(0.0, np.maximum((t - lb.half) - L, -(t + lb.half)))
+        h = lb.size
+        good = ok & (cross <= PARALLEL_SIN) & (perp <= max_perp * h) & (axial_gap <= 0.8 * h)
+        score = perp + 0.6 * axial_gap
+        if penalty is not None:
+            score = score + penalty
+        idx = np.nonzero(good)[0]
+        out = sorted(((float(score[i]), int(cand[i]), float(perp[i])) for i in idx), key=lambda x: (x[0], x[1]))
+        return out
+
+    def _leader_tips(self, lb: _Label, exclude_style: Optional[np.ndarray] = None
+                     ) -> list[tuple[np.ndarray, int, bool]]:
+        """Far ends of leader lines starting at the label: [(tip, segment index, has arrowhead)]."""
+        t = self.table
+        h = lb.size
+        x0, y0, x1, y1 = lb.lab.bbox
+        box = shapely.box(x0 - 1.2 * h, y0 - 1.2 * h, x1 + 1.2 * h, y1 + 1.2 * h)
+        out = []
+        for s in self.seg_tree.query(box):
+            if t.curve[s] or t.small_closed[s]:
+                continue
+            if exclude_style is not None and exclude_style[t.style[s]]:
+                continue
+            L = self.seg_len[s]
+            if not (0.8 * h <= L <= 10.0 * h):
+                continue
+            p1, p2 = t.xy[s, :2], t.xy[s, 2:]
+            d1, d2 = lb.rect_distance(p1), lb.rect_distance(p2)
+            near, far, dn, df = (p1, p2, d1, d2) if d1 <= d2 else (p2, p1, d2, d1)
+            if dn <= 0.8 * h and df >= 1.0 * h:
+                arrow = self.arrow_kd is not None and bool(self.arrow_kd.query_ball_point(far, 0.3 * h))
+                out.append((far.copy(), int(s), arrow))
+        return out
+
+    def _vote_labels(self) -> list[tuple[int, Optional[str], Sequence[str]]]:
+        """For every label, the style of the stroke it annotates."""
+        t = self.table
+        if not self.labels or not len(t):
+            return []
+        a, b = t.xy[:, :2], t.xy[:, 2:]
+        usable = ~t.curve & ~t.small_closed & (self.seg_len >= 0.3 * self.tol.text)
+        votes = []
+        for lb in self.labels:
+            h = lb.size
+            x0, y0, x1, y1 = lb.lab.bbox
+            cand = self.seg_tree.query(shapely.box(x0 - 2.2 * h, y0 - 2.2 * h, x1 + 2.2 * h, y1 + 2.2 * h))
+            cand = cand[usable[cand]]
+            best = self._parallel_best(lb, a, b, cand)
+            leader = self._tip_target_raw(lb, usable)
+            chosen: Optional[int] = None
+            if leader is not None and leader[1]:
+                chosen = leader[0]
+            elif best and best[0][2] <= 1.1 * h:
+                chosen = best[0][1]
+            elif leader is not None:
+                chosen = leader[0]
+            elif best:
+                chosen = best[0][1]
+            if chosen is not None:
+                votes.append((int(t.style[chosen]), lb.lab.system, lb.systems))
+        return votes
+
+    def _tip_target_raw(self, lb: _Label, usable: np.ndarray) -> Optional[tuple[int, bool]]:
+        """(segment the label's leader points at, leader has an arrowhead)."""
+        t = self.table
+        best: Optional[tuple[float, int, bool]] = None
+        for tip, s, arrow in self._leader_tips(lb):
+            for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * lb.size):
+                if c == s or not usable[c] or t.path[c] == t.path[s] or t.style[c] == t.style[s]:
+                    continue
+                d = _point_seg_dist(tip, t.xy[c, :2], t.xy[c, 2:]) - (0.2 * lb.size if arrow else 0.0)
+                if best is None or d < best[0]:
+                    best = (d, int(c), arrow)
+        return None if best is None else (best[1], best[2])
+
+    # ------------------------------------------------------------------ graph
+    def _build_graph(self, pipe_style: np.ndarray) -> PipeGraph:
+        t = self.table
+        tol = self.tol
+        sel = pipe_style[t.style] & ~t.curve & t.inside & ~t.small_closed
+        self.pipe_seg = sel
+        xy = t.xy[sel]
+        group = t.style[sel]
+        lines = cluster_lines(xy, group, tol)
+        pieces0 = merge_collinear(lines, tol)
+        judge = _GapJudge(self, lines, pieces0)
+        max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
+        pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
+        rank = np.array([-(v.label_hits + (100 if v.source in ("override", "legend", "layer") else 0))
+                         for v in self.verdicts], dtype=float)
+        self.lines_geom = lines
+        return build_graph(lines, pieces, tol, rank)
+
+    # ------------------------------------------------------------------ association
+    def _edge_arrays(self) -> tuple[np.ndarray, np.ndarray]:
+        g = self.graph
+        return g.nodes[g.edges[:, 0]], g.nodes[g.edges[:, 1]]
+
+    def _associate(self) -> list[_Attach]:
+        g = self.graph
+        a, b = self._edge_arrays()
+        self.edge_tree = shapely.STRtree(shapely.linestrings(np.stack([a, b], axis=1)))
+        edge_sys = np.array([self.verdicts[gr].system or "" for gr in g.edge_group], dtype=object)
+        pipe_style = np.array([v.is_pipe for v in self.verdicts], dtype=bool)
+        out: list[_Attach] = []
+        self.unmatched_labels = 0
+        for lb in self.labels:
+            h = lb.size
+            x0, y0, x1, y1 = lb.lab.bbox
+            cand = self.edge_tree.query(shapely.box(x0 - 2.2 * h, y0 - 2.2 * h, x1 + 2.2 * h, y1 + 2.2 * h))
+            pen = None
+            if lb.systems and len(cand):
+                es = edge_sys[cand]
+                pen = np.array([(1.0 * h if (s and s not in lb.systems) else 0.0) for s in es])
+            best = self._parallel_best(lb, a, b, cand, pen)
+            leader = None
+            for tip, _s, arrow in self._leader_tips(lb, exclude_style=pipe_style):
+                for e in self.edge_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * h):
+                    d = _point_seg_dist(tip, a[e], b[e]) - (0.2 * h if arrow else 0.0)
+                    p_sys = edge_sys[e]
+                    d += 1.0 * h if (lb.systems and p_sys and p_sys not in lb.systems) else 0.0
+                    if leader is None or d < leader[0]:
+                        leader = (d, int(e), tip, arrow)
+            chosen: list[tuple[int, np.ndarray, str]] = []
+            if leader is not None and (leader[3] or not (best and best[0][2] <= 1.1 * h)):
+                chosen = [(leader[1], _project(leader[2], a[leader[1]], b[leader[1]]), "leader")]
+            elif best:
+                chosen = self._pick_edges(lb, best, a, b, edge_sys, "parallel")
+            else:
+                near = self._nearest_any(lb, a, b, cand)
+                if near is not None:
+                    chosen = [(near, _project(lb.c, a[near], b[near]), "near")]
+            if not chosen:
+                self.unmatched_labels += 1
+                continue
+            for k, (e, p, how) in enumerate(chosen):
+                system = self._label_system_for(lb, edge_sys[e], k)
+                out.append(_Attach(lb.idx, e, p, system, lb.lab.size_in, bool(lb.lab.existing), how))
+        return out
+
+    def _pick_edges(self, lb: _Label, best: list[tuple[float, int, float]], a: np.ndarray, b: np.ndarray,
+                    edge_sys: np.ndarray, how: str) -> list[tuple[int, np.ndarray, str]]:
+        first = best[0][1]
+        chosen = [(first, _project(lb.c, a[first], b[first]), how)]
+        if len(lb.systems) > 1:  # combined label (3/4"CW/HW): also the parallel partner pipe
+            used = {edge_sys[first]} if edge_sys[first] else set()
+            for score, e, _perp in best[1:]:
+                if score > 2.0 * lb.size or e == first:
+                    continue
+                es = edge_sys[e]
+                if es and (es in used or es not in lb.systems):
+                    continue
+                if _parallel_offset(a[first], b[first], a[e], b[e]) < 0.5 * lb.size:
+                    continue  # same pipe (collinear piece)
+                chosen.append((e, _project(lb.c, a[e], b[e]), how))
+                if es:
+                    used.add(es)
+                if len(chosen) >= len(lb.systems):
+                    break
+        return chosen
+
+    def _label_system_for(self, lb: _Label, edge_system: str, k: int) -> Optional[str]:
+        if not lb.systems:
+            return lb.lab.system if lb.lab.system in SYSTEMS else None
+        if edge_system and edge_system in lb.systems:
+            return edge_system
+        return lb.systems[min(k, len(lb.systems) - 1)]
+
+    def _nearest_any(self, lb: _Label, a: np.ndarray, b: np.ndarray, cand: np.ndarray) -> Optional[int]:
+        best = None
+        for e in cand:
+            d = min(lb.rect_distance(p) for p in (a[e], b[e], _project(lb.c, a[e], b[e])))
+            if d <= 1.0 * lb.size and (best is None or d < best[0]):
+                best = (d, int(e))
+        return None if best is None else best[1]
+
+    # ------------------------------------------------------------------ lines
+    def _trace_lines(self) -> None:
+        g = self.graph
+        adj = g.adjacency()
+        partner: dict[tuple[int, int], int] = {}  # (edge, node) -> continuing edge
+        gsys = [self.verdicts[gr].system for gr in range(len(self.verdicts))]
+        for nd, es in enumerate(adj):
+            if len(es) < 2:
+                continue
+            dirs = [g.direction(e, nd) for e in es]
+            if len(es) == 2:
+                s0, s1 = gsys[g.edge_group[es[0]]], gsys[g.edge_group[es[1]]]
+                if s0 and s1 and s0 != s1:
+                    continue  # two different pens with different systems just touch
+                partner[(es[0], nd)] = es[1]
+                partner[(es[1], nd)] = es[0]
+                continue
+            limit = STRAIGHT_DEG if len(es) <= 4 else 170.0
+            pairs = []
+            for i in range(len(es)):
+                for j in range(i + 1, len(es)):
+                    ang = angle_deg(dirs[i], dirs[j])
+                    if ang >= limit:
+                        pairs.append((-ang, i, j))
+            used: set[int] = set()
+            for _neg, i, j in sorted(pairs):
+                if i in used or j in used:
+                    continue
+                used.update((i, j))
+                partner[(es[i], nd)] = es[j]
+                partner[(es[j], nd)] = es[i]
+        self.partner = partner
+
+        seen = np.zeros(g.n_edges, dtype=bool)
+        lines: list[_Line] = []
+        self.edge_line = np.full(g.n_edges, -1, dtype=np.int64)
+        self.edge_idx = np.zeros(g.n_edges, dtype=np.int64)
+        length = g.edge_length()
+
+        def walk(e0: int, n0: int) -> tuple[list[int], list[int], bool]:
+            edges, nodes = [e0], [n0]
+            cur_e, cur_n = e0, n0
+            closed = False
+            while True:
+                nxt_n = g.other(cur_e, cur_n)
+                nodes.append(nxt_n)
+                nxt_e = partner.get((cur_e, nxt_n))
+                if nxt_e is None:
+                    break
+                if nxt_e == e0:
+                    closed = True
+                    break
+                if seen[nxt_e] or nxt_e in edges:
+                    break
+                edges.append(nxt_e)
+                cur_e, cur_n = nxt_e, nxt_n
+            return edges, nodes, closed
+
+        # open lines first (start at an edge end without a partner), then cycles
+        order = sorted(range(g.n_edges))
+        starts = []
+        for e in order:
+            a, b = (int(x) for x in g.edges[e])
+            if (e, a) not in partner:
+                starts.append((e, a))
+            if (e, b) not in partner:
+                starts.append((e, b))
+        for e, n in starts + [(e, int(g.edges[e, 0])) for e in order]:
+            if seen[e]:
+                continue
+            edges, nodes, closed = walk(e, n)
+            for i, ee in enumerate(edges):
+                seen[ee] = True
+                self.edge_line[ee] = len(lines)
+                self.edge_idx[ee] = i
+            cum = np.r_[0.0, np.cumsum(length[edges])]
+            grp = Counter(int(g.edge_group[ee]) for ee in edges).most_common(1)[0][0]
+            lines.append(_Line(len(lines), edges, nodes, cum, grp, closed))
+        self.lines = lines
+
+    def _arc(self, e: int, p: np.ndarray) -> float:
+        ln = self.lines[self.edge_line[e]]
+        i = int(self.edge_idx[e])
+        n0 = self.graph.nodes[ln.nodes[i]]
+        return float(ln.cum[i] + min(math.hypot(*(p - n0)), ln.cum[i + 1] - ln.cum[i]))
+
+    # ------------------------------------------------------------------ attributes
+    def _assign(self, attachments: list[_Attach]) -> None:
+        for at in attachments:
+            ln = self.lines[self.edge_line[at.edge]]
+            ln.attach.append((self._arc(at.edge, at.point), at))
+        for ln in self.lines:
+            ln.attach.sort(key=lambda x: (x[0], x[1].label))
+            self._split_line(ln)
+        self._resolve_systems()
+        self._resolve_existing()
+        self._resolve_sizes()
+
+    def _split_line(self, ln: _Line) -> None:
+        if not ln.attach:
+            ln.runs = [_Run(ln.id, 0.0, ln.length)]
+            return
+        cuts: list[float] = []
+        groups: list[list[_Attach]] = [[ln.attach[0][1]]]
+        prev_s = ln.attach[0][0]
+        for s, at in ln.attach[1:]:
+            cur = groups[-1]
+            if _conflict(cur, at):
+                cuts.append(self._choose_cut(ln, prev_s, s))
+                groups.append([at])
+            else:
+                cur.append(at)
+            prev_s = s
+        bounds = [0.0] + cuts + [ln.length]
+        runs = []
+        for k, grp in enumerate(groups):
+            r = _Run(ln.id, bounds[k], bounds[k + 1])
+            sizes = [a.size for a in grp if a.size is not None]
+            systems = [a.system for a in grp if a.system]
+            if sizes:
+                r.size, r.size_src = Counter(sizes).most_common(1)[0][0], "label"
+            if systems:
+                r.system, r.sys_src = Counter(systems).most_common(1)[0][0], "label"
+            r.existing = any(a.existing for a in grp)
+            ids: list[int] = []
+            for a in grp:
+                for tid in self.labels_in[a.label].text_ids:
+                    if tid not in ids:
+                        ids.append(tid)
+            r.label_ids = ids
+            runs.append(r)
+        # fill a run missing size/system from its neighbours on the same line
+        for attr, src in (("size", "size_src"), ("system", "sys_src")):
+            for k, r in enumerate(runs):
+                if getattr(r, attr) is None:
+                    for j in sorted(range(len(runs)), key=lambda j: abs(j - k)):
+                        if getattr(runs[j], attr) is not None and getattr(runs[j], src) == "label":
+                            setattr(r, attr, getattr(runs[j], attr))
+                            setattr(r, src, "line")
+                            break
+        ln.runs = runs
+
+    def _choose_cut(self, ln: _Line, s_a: float, s_b: float) -> float:
+        """Where between two disagreeing labels the run changes: a drawn joint if any,
+        else the node closest to the middle, else the middle itself."""
+        g = self.graph
+        eps = 0.5 * self.tol.snap
+        mid = 0.5 * (s_a + s_b)
+        deg = self._deg
+        best: Optional[tuple[float, float, float]] = None
+        last = len(ln.nodes) - 1
+        for i in range(1, last):
+            s = float(ln.cum[i])
+            if not (s_a + eps < s < s_b - eps):
+                continue
+            nd = ln.nodes[i]
+            if g.node_soft[nd]:
+                cls = 0.0
+            elif deg[nd] == 2:
+                cls = 0.5 if self._deflection(ln, i) < COLLINEAR_DEFLECTION_DEG else 1.0
+            else:
+                cls = 1.0
+            key = (cls, abs(s - mid), s)
+            if best is None or key < best:
+                best = key
+        return best[2] if best is not None else mid
+
+    @property
+    def _deg(self) -> np.ndarray:
+        if not hasattr(self, "_deg_cache"):
+            self._deg_cache = self.graph.degree()
+        return self._deg_cache
+
+    def _deflection(self, ln: _Line, i: int) -> float:
+        g = self.graph
+        nd = ln.nodes[i]
+        d1 = g.direction(ln.edges[i - 1], nd)
+        d2 = g.direction(ln.edges[i], nd)
+        return 180.0 - angle_deg(d1, d2)
+
+    # --- run lookup at a node arm
+    def _arm_run(self, e: int, nd: int) -> _Run:
+        ln = self.lines[self.edge_line[e]]
+        i = int(self.edge_idx[e])
+        if ln.nodes[i] == nd and not (ln.closed and i == 0 and ln.nodes[i + 1] == nd):
+            s, right = float(ln.cum[i]), True
+        else:
+            s, right = float(ln.cum[i + 1]), False
+        return _run_at(ln.runs, s, right)
+
+    def _branch_ends(self, ln: _Line) -> list[tuple[int, int]]:
+        """(node, edge) ends of ``ln`` that stop on another line (degree >= 3)."""
+        out = []
+        if ln.closed:
+            return out
+        for e, nd in ((ln.edges[0], ln.nodes[0]), (ln.edges[-1], ln.nodes[-1])):
+            if self._deg[nd] >= 3:
+                out.append((nd, e))
+        return out
+
+    def _mains_at(self, nd: int, exclude_line: int) -> list[tuple[int, int]]:
+        """(edge, line) of lines passing *through* node ``nd`` (paired arms)."""
+        out = []
+        for e in self.graph.adjacency()[nd]:
+            li = int(self.edge_line[e])
+            if li == exclude_line:
+                continue
+            if (e, nd) in self.partner:
+                out.append((e, li))
+        return out
+
+    def _resolve_systems(self) -> None:
+        verdict = self.verdicts
+        for ln in self.lines:
+            default = verdict[ln.group].system
+            for r in ln.runs:
+                if r.system is None and default:
+                    r.system, r.sys_src = default, "style"
+        changed = True
+        while changed:
+            changed = False
+            for ln in self.lines:
+                if all(r.system for r in ln.runs):
+                    continue
+                found = None
+                for nd, _e in self._branch_ends(ln):  # a branch takes the system of its main
+                    for me, li in self._mains_at(nd, ln.id):
+                        if self.lines[li].group != ln.group:
+                            continue
+                        mr = self._arm_run(me, nd)
+                        if mr.system:
+                            found = (mr.system, "main")
+                            break
+                    if found:
+                        break
+                if found is None:  # a main takes the system of its same-pen branches
+                    votes: Counter = Counter()
+                    for nd in ln.nodes[1:-1]:
+                        if self._deg[nd] < 3:
+                            continue
+                        for e in self.graph.adjacency()[nd]:
+                            li = int(self.edge_line[e])
+                            if li == ln.id or self.lines[li].group != ln.group:
+                                continue
+                            br = self._arm_run(e, nd)
+                            if br.system:
+                                votes[br.system] += 1
+                    if votes:
+                        found = (votes.most_common(1)[0][0], "branch")
+                if found:
+                    for r in ln.runs:
+                        if r.system is None:
+                            r.system, r.sys_src = found
+                            changed = True
+        for ln in self.lines:
+            for r in ln.runs:
+                if r.system is None:
+                    r.system, r.sys_src = "UNKNOWN", "unknown"
+
+    def _resolve_existing(self) -> None:
+        for ln in self.lines:
+            if any(r.existing is not None for r in ln.runs):
+                for r in ln.runs:
+                    if r.existing is None:
+                        r.existing = False
+                continue
+            ex = False
+            for nd, _e in self._branch_ends(ln):
+                for me, _li in self._mains_at(nd, ln.id):
+                    mr = self._arm_run(me, nd)
+                    if mr.existing:
+                        ex = True
+            for r in ln.runs:
+                r.existing = ex
+
+    # --- sizes of unlabeled lines
+    def _resolve_sizes(self) -> None:
+        todo = [ln for ln in self.lines if any(r.size is None for r in ln.runs)]
+        if not todo:
+            return
+        info = {}
+        for ln in self.lines:
+            sig = self._branch_signature(ln)
+            if sig is not None:
+                info[ln.id] = sig
+        families: dict[int, list[int]] = defaultdict(list)
+        sig_items = list(info.items())
+        for i, (li, si) in enumerate(sig_items):
+            for lj, sj in sig_items:
+                if li != lj and _same_shape(si, sj, self.tol):
+                    families[li].append(lj)
+        schedule = self._schedule_index()
+        for _ in range(4):  # branches of branches resolve over a few passes
+            progress = False
+            for ln in todo:
+                if all(r.size is not None for r in ln.runs):
+                    continue
+                sysc = ln.runs[0].system
+                sig = info.get(ln.id)
+                size, src, note = None, "", ""
+                if sig is not None:
+                    fam = [lj for lj in families.get(ln.id, []) if self.lines[lj].runs[0].system == sysc]
+                    labeled = Counter(self.lines[lj].runs[0].size for lj in fam
+                                      if self.lines[lj].runs[0].size_src == "label"
+                                      and self.lines[lj].runs[0].size is not None)
+                    if labeled:
+                        size, src, note = labeled.most_common(1)[0][0], "family", "size from identical labeled branch"
+                    if size is None and schedule is not None:
+                        size, tag = self._schedule_size(schedule, sig["dead"], sysc)
+                        if size is not None:
+                            src, note = "schedule", f"size from fixture connection schedule ({tag})"
+                    if size is None:
+                        mains = [self._main_size(lj) for lj in [ln.id] + fam]
+                        mains = [m for m in mains if m is not None]
+                        own = self._main_size(ln.id)
+                        if own is not None:
+                            size = min(mains) if mains else own
+                            src, note = "main", "size assumed (not labeled): no larger than the pipe it branches from"
+                if size is not None:
+                    for r in ln.runs:
+                        if r.size is None:
+                            r.size, r.size_src = size, src
+                            if note:
+                                r.notes.append(note)
+                    progress = True
+            if not progress:
+                break
+        for ln in self.lines:
+            for r in ln.runs:
+                if r.size is None:
+                    r.size_src = "unknown"
+
+    def _main_size(self, li: int) -> Optional[float]:
+        ln = self.lines[li]
+        for nd, _e in self._branch_ends(ln):
+            for me, _l in self._mains_at(nd, li):
+                mr = self._arm_run(me, nd)
+                if mr.size is not None and mr.size_src in ("label", "line"):
+                    return mr.size
+        return None
+
+    def _branch_signature(self, ln: _Line) -> Optional[dict]:
+        """Shape of a dead-end branch: from its tee to its dead end."""
+        if ln.closed or len(ln.runs) != 1:
+            return None
+        n0, n1 = ln.nodes[0], ln.nodes[-1]
+        d0, d1 = self._deg[n0], self._deg[n1]
+        if d0 >= 3 and d1 == 1:
+            tee, dead, rev = n0, n1, False
+        elif d1 >= 3 and d0 == 1:
+            tee, dead, rev = n1, n0, True
+        else:
+            return None
+        nodes = ln.nodes[::-1] if rev else ln.nodes
+        pts = self.graph.nodes[nodes]
+        vec = np.diff(pts, axis=0)
+        lens = np.hypot(vec[:, 0], vec[:, 1])
+        turns = [180.0 - angle_deg(-vec[i], vec[i + 1]) for i in range(len(vec) - 1)]
+        # angle of the first leg against the main it leaves
+        mains = self._mains_at(tee, ln.id)
+        branch_ang = 90.0
+        if mains:
+            md = self.graph.direction(mains[0][0], tee)
+            branch_ang = angle_deg(md, vec[0])
+            branch_ang = min(branch_ang, 180.0 - branch_ang)
+        return {"lens": lens, "turns": turns, "branch": branch_ang, "dead": pts[-1], "tee": tee}
+
+    def _schedule_index(self) -> Optional[tuple[cKDTree, list[tuple[str, dict]]]]:
+        lg = self.legend
+        if lg is None or not lg.fixture_tags:
+            return None
+        tags = {k.upper(): v for k, v in lg.fixture_tags.items() if v.connections}
+        if not tags:
+            return None
+        pts, items = [], []
+        for t in self.page.texts:
+            key = t.text.strip().upper()
+            if key in tags:
+                x0, y0, x1, y1 = t.bbox
+                pts.append(((x0 + x1) / 2, (y0 + y1) / 2))
+                items.append((key, tags[key].connections))
+        if not pts:
+            return None
+        return cKDTree(np.array(pts)), items
+
+    def _schedule_size(self, sched, p: np.ndarray, system: Optional[str]) -> tuple[Optional[float], str]:
+        kd, items = sched
+        d, i = kd.query(p, distance_upper_bound=12.0 * self.tol.text)
+        if not np.isfinite(d):
+            return None, ""
+        tag, conn = items[int(i)]
+        val = conn.get(system or "")
+        try:
+            return (float(val), tag) if val else (None, "")
+        except (TypeError, ValueError):
+            return None, ""
+
+    # ------------------------------------------------------------------ outputs
+    def _view_of(self, p: Sequence[float]) -> Optional[View]:
+        for v in self.views:
+            x0, y0, x1, y1 = v.bbox
+            if x0 - 1 <= p[0] <= x1 + 1 and y0 - 1 <= p[1] <= y1 + 1:
+                return v
+        return None
+
+    def _run_points(self, ln: _Line, r: _Run) -> list[tuple[float, float]]:
+        g = self.graph
+        pts = [self._point_at(ln, r.s0)]
+        for i in range(1, len(ln.nodes) - 1):
+            if r.s0 + 1e-6 < ln.cum[i] < r.s1 - 1e-6:
+                pts.append(tuple(g.nodes[ln.nodes[i]]))
+        pts.append(self._point_at(ln, r.s1))
+        # riser circle at a line end: the pipe really ends at the circle's centre
+        if r.s0 <= 1e-6 and not ln.closed and ln.nodes[0] in self.risers:
+            pts[0] = self.risers[ln.nodes[0]]
+        if r.s1 >= ln.length - 1e-6 and not ln.closed and ln.nodes[-1] in self.risers:
+            pts[-1] = self.risers[ln.nodes[-1]]
+        return _simplify([(float(x), float(y)) for x, y in pts])
+
+    def _point_at(self, ln: _Line, s: float) -> tuple[float, float]:
+        g = self.graph
+        i = int(np.clip(np.searchsorted(ln.cum, s, side="right") - 1, 0, len(ln.edges) - 1))
+        p0, p1 = g.nodes[ln.nodes[i]], g.nodes[ln.nodes[i + 1]]
+        L = ln.cum[i + 1] - ln.cum[i]
+        f = 0.0 if L <= 0 else float(np.clip((s - ln.cum[i]) / L, 0.0, 1.0))
+        return (float(p0[0] + (p1[0] - p0[0]) * f), float(p0[1] + (p1[1] - p0[1]) * f))
+
+    def _emit_pipes(self) -> list[DetectedPipe]:
+        out: list[DetectedPipe] = []
+        style_keys = self.table.keys
+        for ln in self.lines:
+            for r in ln.runs:
+                if r.s1 - r.s0 <= 1e-6:
+                    continue
+                pts = self._run_points(ln, r)
+                if len(pts) < 2:
+                    continue
+                if _poly_len(pts) < self.tol.min_len and self._isolated(ln, r):
+                    continue
+                mid = self._point_at(ln, 0.5 * (r.s0 + r.s1))
+                view = self._view_of(mid)
+                sys_c = {"label": 1.0, "line": 0.9, "style": 0.8, "main": 0.6, "branch": 0.55}.get(r.sys_src, 0.0)
+                size_c = {"label": 1.0, "line": 0.9, "family": 0.6, "schedule": 0.7, "main": 0.4}.get(r.size_src, 0.0)
+                notes = list(r.notes)
+                if r.sys_src == "main":
+                    notes.append("system from the pipe it branches from")
+                elif r.sys_src == "style":
+                    notes.append("system from line style")
+                elif r.sys_src == "unknown":
+                    notes.append("system unknown")
+                if r.size is None:
+                    notes.append("size unknown")
+                out.append(DetectedPipe(
+                    points=[(round(x, 3), round(y, 3)) for x, y in pts],
+                    system=r.system or "UNKNOWN",
+                    size_in=r.size,
+                    size_label=size_label(r.size),
+                    existing=bool(r.existing),
+                    style=style_keys[ln.group] if 0 <= ln.group < len(style_keys) else None,
+                    view_id=view.id if view is not None else None,
+                    confidence=round(min(0.95, 0.25 + 0.45 * sys_c + 0.3 * size_c), 3),
+                    label_ids=list(r.label_ids),
+                    notes="; ".join(dict.fromkeys(notes)),
+                ))
+        return out
+
+    def _isolated(self, ln: _Line, r: _Run) -> bool:
+        if ln.closed:
+            return False
+        return (r.s0 <= 1e-6 and self._deg[ln.nodes[0]] == 1 and r.s1 >= ln.length - 1e-6
+                and self._deg[ln.nodes[-1]] == 1)
+
+    def _emit_fittings(self) -> list[DetectedFitting]:
+        g = self.graph
+        adj = g.adjacency()
+        out: list[DetectedFitting] = []
+        for nd, es in enumerate(adj):
+            if not es:
+                continue
+            p = g.nodes[nd]
+            view = self._view_of(p)
+            arms = [(g.direction(e, nd), self._arm_run(e, nd)) for e in es]
+            fit = self._classify_node(nd, arms, view)
+            if fit is not None:
+                out.append(fit)
+        # size changes in the middle of an edge (no drawn node between two labels)
+        for ln in self.lines:
+            for k in range(1, len(ln.runs)):
+                a, b = ln.runs[k - 1], ln.runs[k]
+                s = a.s1
+                if np.min(np.abs(ln.cum - s)) <= 1e-6:
+                    continue  # at a node: handled above
+                if a.size is not None and b.size is not None and a.size != b.size:
+                    pt = self._point_at(ln, s)
+                    view = self._view_of(pt)
+                    big, small = (a, b) if a.size > b.size else (b, a)
+                    out.append(DetectedFitting(
+                        x=round(pt[0], 3), y=round(pt[1], 3), type="reducer", system=big.system or "UNKNOWN",
+                        size_in=big.size, size2_in=small.size, angle=None,
+                        view_id=view.id if view is not None else None, confidence=0.5))
+        out.sort(key=lambda f: (f.y, f.x, f.type))
+        return out
+
+    def _classify_node(self, nd: int, arms: list[tuple[tuple[float, float], _Run]],
+                       view: Optional[View]) -> Optional[DetectedFitting]:
+        n = len(arms)
+        p = self.graph.nodes[nd]
+        vid = view.id if view is not None else None
+        dirs = [a[0] for a in arms]
+        runs = [a[1] for a in arms]
+        if view is not None and view.kind == "riser":
+            dirs3 = _iso_3d(dirs)
+            if dirs3 is not None:
+                dirs = dirs3
+        sizes = [r.size for r in runs]
+        known = [s for s in sizes if s is not None]
+        existing = all(bool(r.existing) for r in runs)
+
+        def make(ftype: str, system: Optional[str], s1: Optional[float], s2: Optional[float], ang: Optional[float],
+                 conf: float) -> DetectedFitting:
+            if s2 is not None and s1 is not None and abs(s2 - s1) < 1e-9 and ftype not in ("tee", "wye", "cross"):
+                s2 = None
+            return DetectedFitting(x=round(float(p[0]), 3), y=round(float(p[1]), 3), type=ftype,
+                                   system=system or "UNKNOWN", size_in=s1, size2_in=s2,
+                                   angle=None if ang is None else round(ang, 1), view_id=vid,
+                                   confidence=round(conf * (1.0 if len(known) == n else 0.8), 3))
+
+        def best_system(rs: Sequence[_Run]) -> Optional[str]:
+            cands = [r for r in rs if r.system and r.system != "UNKNOWN"]
+            if not cands:
+                return rs[0].system if rs else None
+            return max(cands, key=lambda r: (r.size or 0.0)).system
+
+        if n == 1:
+            if nd in self.risers:
+                d = arms[0][0]
+                return make("elbow_90", runs[0].system, sizes[0], None, _screen_angle(d), 0.75)
+            return None
+        if n == 2:
+            defl = 180.0 - _angle_nd(dirs[0], dirs[1])
+            s1 = max(known) if known else None
+            s2 = min(known) if len(known) == 2 and known[0] != known[1] else None
+            if defl < COLLINEAR_DEFLECTION_DEG:
+                if len(known) == 2 and known[0] != known[1]:
+                    return make("reducer", best_system(runs), s1, s2, _screen_angle(arms[0][0]), 0.75)
+                return None
+            return make(_elbow_type(defl), best_system(runs), s1, s2, _screen_angle(arms[0][0]), 0.8)
+        if n == 3:
+            pair = None
+            best_ang = 0.0
+            for i in range(3):
+                for j in range(i + 1, 3):
+                    ang = _angle_nd(dirs[i], dirs[j])
+                    if ang > best_ang:
+                        best_ang, pair = ang, (i, j)
+            assert pair is not None
+            k = ({0, 1, 2} - set(pair)).pop()
+            main = [runs[pair[0]], runs[pair[1]]]
+            msizes = [s for s in (sizes[pair[0]], sizes[pair[1]]) if s is not None]
+            main_size = max(msizes) if msizes else None
+            if best_ang < 180.0 - ELBOW_TOL_DEG:
+                return make("tee", best_system(main), main_size, sizes[k], _screen_angle(arms[k][0]), 0.35)
+            b_ang = min(_angle_nd(dirs[k], dirs[pair[0]]), _angle_nd(dirs[k], dirs[pair[1]]))
+            ftype = "wye" if abs(b_ang - 45.0) <= ELBOW_TOL_DEG else "tee"
+            return make(ftype, best_system(main), main_size, sizes[k], _screen_angle(arms[k][0]), 0.85)
+        conf = 0.8 if n == 4 else 0.3
+        return make("cross", best_system(runs), max(known) if known else None, min(known) if known else None,
+                    _screen_angle(arms[0][0]), conf)
+
+    # ------------------------------------------------------------------ warnings
+    def _final_warnings(self, pipes: list[DetectedPipe], attachments: list[_Attach]) -> None:
+        if not pipes:
+            self.warnings.append("No pipe linework recognized on this sheet. Mark the pipe layers in the Layers "
+                                 "panel or draw pipes manually.")
+            return
+        if not self.labels:
+            self.warnings.append("No pipe labels found: systems come from line styles only and sizes are unknown.")
+        no_size = sum(1 for p in pipes if p.size_in is None)
+        if no_size:
+            self.warnings.append(f"{no_size} pipe run{'s' if no_size != 1 else ''} without size — review and set "
+                                 f"the size.")
+        no_sys = sum(1 for p in pipes if p.system == "UNKNOWN")
+        if no_sys:
+            self.warnings.append(f"{no_sys} pipe run{'s' if no_sys != 1 else ''} with unknown system — review.")
+        assumed = sum(1 for ln in self.lines for r in ln.runs if r.size_src in ("family", "schedule", "main"))
+        if assumed:
+            self.warnings.append(f"{assumed} unlabeled branch size{'s' if assumed != 1 else ''} inferred from "
+                                 f"similar branches / the main — verify.")
+        if self.unmatched_labels:
+            n = self.unmatched_labels
+            self.warnings.append(f"{n} pipe label{'s' if n != 1 else ''} could not be matched to a pipe.")
+
+
+# ============================================================================ gap judge
+
+class _GapJudge:
+    """Decides whether a collinear gap between two pieces of one pen is part of the pipe."""
+
+    def __init__(self, det: _Detector, lines, pieces0) -> None:
+        self.det = det
+        self.tol = det.tol
+        self.lines = lines
+        self.pieces = pieces0
+        xy = pieces0.xy(lines)
+        self.pxy = xy
+        self.ptree = shapely.STRtree(shapely.linestrings(xy.reshape(-1, 2, 2))) if len(xy) else None
+        d = xy[:, 2:] - xy[:, :2]
+        L = np.hypot(d[:, 0], d[:, 1])
+        self.pu = np.divide(d, L[:, None], out=np.zeros_like(d), where=L[:, None] > 0)
+        # evidence points: text centres and non-pipe stroke midpoints
+        texts = [t.bbox for t in det.page.texts]
+        self.text_pts = np.array([((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in texts]) if texts else np.zeros((0, 2))
+        self.text_kd = cKDTree(self.text_pts) if len(self.text_pts) else None
+        t = det.table
+        other = ~det.pipe_seg
+        mids = (t.xy[other, :2] + t.xy[other, 2:]) / 2.0
+        self.other_kd = cKDTree(mids) if len(mids) else None
+        self.other_pts = mids
+        self.piece_sys = self._piece_label_systems()
+
+    def _piece_label_systems(self) -> dict[int, set[str]]:
+        det = self.det
+        out: dict[int, set[str]] = {}
+        if self.ptree is None:
+            return out
+        a, b = self.pxy[:, :2], self.pxy[:, 2:]
+        for lb in det.labels:
+            if not lb.systems:
+                continue
+            h = lb.size
+            x0, y0, x1, y1 = lb.lab.bbox
+            cand = self.ptree.query(shapely.box(x0 - 2 * h, y0 - 2 * h, x1 + 2 * h, y1 + 2 * h))
+            best = det._parallel_best(lb, a, b, cand)
+            if best and best[0][2] <= 1.1 * h:
+                out.setdefault(best[0][1], set()).update(lb.systems)
+        return out
+
+    def __call__(self, gap: Gap) -> Optional[str]:
+        tol = self.tol
+        g = gap.length
+        if g <= tol.join:
+            return "touch"
+        a, b, u = np.array(gap.a), np.array(gap.b), np.array(gap.u)
+        mid = 0.5 * (a + b)
+        # 1. a pipe crossing the gap: junction (refuse) or crossing break
+        crossing = False
+        if self.ptree is not None and g > 0.1:
+            seg = shapely.LineString([a + u * 0.05, b - u * 0.05])
+            for j in self.ptree.query(seg, predicate="intersects"):
+                if self.pieces.line[j] == gap.line:
+                    continue
+                if abs(self.pu[j, 0] * u[1] - self.pu[j, 1] * u[0]) < math.sin(math.radians(15)):
+                    continue
+                pa, pb = self.pxy[j, :2], self.pxy[j, 2:]
+                if _point_seg_dist(a, pa, pb) <= tol.snap or _point_seg_dist(b, pa, pb) <= tol.snap:
+                    return None  # both sides end ON that pipe: they are branches, not one pipe
+                crossing = True
+        # 2. an inline pipe label written in the gap
+        if self._label_in_gap(a, u, g):
+            return "label"
+        if crossing:
+            return "crossing" if g <= tol.cross_gap else None
+        # 3. two pieces annotated with different systems are different pipes
+        sa, sb = self.piece_sys.get(gap.before), self.piece_sys.get(gap.after)
+        if sa and sb and not (sa & sb):
+            return None
+        if g <= tol.dash_gap:
+            return "dash"
+        if g <= tol.bridge and self._evidence(a, u, g, mid):
+            return "symbol"
+        return None
+
+    def _label_in_gap(self, a: np.ndarray, u: np.ndarray, g: float) -> bool:
+        det = self.det
+        if det.label_kd is None:
+            return False
+        mid = a + u * (g / 2)
+        for i in det.label_kd.query_ball_point(mid, g / 2 + det.max_half + self.tol.text):
+            lb = det.labels[i]
+            if abs(lb.u[0] * u[1] - lb.u[1] * u[0]) > PARALLEL_SIN:
+                continue
+            rel = lb.c - a
+            t = rel[0] * u[0] + rel[1] * u[1]
+            perp = abs(rel[0] * u[1] - rel[1] * u[0])
+            if perp <= 0.8 * lb.size and -0.3 * lb.size <= t <= g + 0.3 * lb.size \
+                    and g <= 2.0 * lb.half + 4.5 * lb.size:
+                return True
+        return False
+
+    def _evidence(self, a: np.ndarray, u: np.ndarray, g: float, mid: np.ndarray) -> bool:
+        h = self.tol.text
+        for kd, pts, lim in ((self.text_kd, self.text_pts, 0.9 * h), (self.other_kd, self.other_pts, 1.2 * h)):
+            if kd is None:
+                continue
+            for i in kd.query_ball_point(mid, g / 2 + lim):
+                rel = pts[i] - a
+                t = rel[0] * u[0] + rel[1] * u[1]
+                if 0.0 <= t <= g and abs(rel[0] * u[1] - rel[1] * u[0]) <= lim:
+                    return True
+        return False
+
+
+# ============================================================================ helpers
+
+def _conflict(group: list[_Attach], at: _Attach) -> bool:
+    for o in group:
+        if o.size is not None and at.size is not None and o.size != at.size:
+            return True
+        if o.system and at.system and o.system != at.system:
+            return True
+        if o.existing != at.existing:
+            return True
+    return False
+
+
+def _run_at(runs: list[_Run], s: float, right: bool) -> _Run:
+    for r in runs:
+        if right and r.s0 - 1e-6 <= s < r.s1 - 1e-6:
+            return r
+        if not right and r.s0 + 1e-6 < s <= r.s1 + 1e-6:
+            return r
+    return runs[-1] if right else runs[0]
+
+
+def _point_seg_dist(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
+    d = b - a
+    L2 = float(d[0] * d[0] + d[1] * d[1])
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, float(((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / L2)))
+    return math.hypot(p[0] - (a[0] + t * d[0]), p[1] - (a[1] + t * d[1]))
+
+
+def _project(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    d = b - a
+    L2 = float(d[0] * d[0] + d[1] * d[1])
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, float(((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / L2)))
+    return a + d * t
+
+
+def _parallel_offset(a1: np.ndarray, b1: np.ndarray, a2: np.ndarray, b2: np.ndarray) -> float:
+    d = b1 - a1
+    L = math.hypot(d[0], d[1])
+    if L == 0:
+        return 0.0
+    m = 0.5 * (a2 + b2) - a1
+    return abs(m[0] * d[1] - m[1] * d[0]) / L
+
+
+def _elbow_type(deflection: float) -> str:
+    if abs(deflection - 90.0) <= ELBOW_TOL_DEG:
+        return "elbow_90"
+    if abs(deflection - 45.0) <= ELBOW_TOL_DEG:
+        return "elbow_45"
+    return "elbow_other"
+
+
+def _angle_nd(u: Sequence[float], v: Sequence[float]) -> float:
+    a = np.asarray(u, dtype=float)
+    b = np.asarray(v, dtype=float)
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    if na == 0 or nb == 0:
+        return 0.0
+    return math.degrees(math.acos(float(np.clip(a.dot(b) / (na * nb), -1.0, 1.0))))
+
+
+def _iso_3d(dirs: Sequence[tuple[float, float]]) -> Optional[list[np.ndarray]]:
+    """Map screen directions of an isometric view to 3-D axis vectors (None if any arm is
+    not along an iso axis)."""
+    out = []
+    for d in dirs:
+        v = np.asarray(d, dtype=float)
+        dots = _ISO_AXES @ v
+        k = int(np.argmax(np.abs(dots)))
+        if abs(dots[k]) < math.cos(math.radians(7.0)):
+            return None
+        e = np.zeros(3)
+        e[k] = 1.0 if dots[k] > 0 else -1.0
+        out.append(e)
+    return out
+
+
+def _screen_angle(d: Sequence[float]) -> float:
+    return math.degrees(math.atan2(-d[1], d[0]))
+
+
+def _simplify(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Drop duplicate and collinear interior vertices."""
+    out: list[tuple[float, float]] = []
+    for p in pts:
+        if out and math.hypot(p[0] - out[-1][0], p[1] - out[-1][1]) < 1e-6:
+            continue
+        out.append(p)
+    i = 1
+    while 0 < i < len(out) - 1:
+        a, b, c = out[i - 1], out[i], out[i + 1]
+        if 180.0 - angle_deg((a[0] - b[0], a[1] - b[1]), (c[0] - b[0], c[1] - b[1])) < 1.5:
+            out.pop(i)
+        else:
+            i += 1
+    return out
+
+
+def _poly_len(pts: Sequence[tuple[float, float]]) -> float:
+    return sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1))
+
+
+def _same_shape(a: dict, b: dict, tol: Tolerances) -> bool:
+    la, lb = a["lens"], b["lens"]
+    if len(la) != len(lb):
+        return False
+    if np.any(np.abs(la - lb) > np.maximum(0.08 * np.maximum(la, lb), 0.4 * tol.text)):
+        return False
+    if any(abs(x - y) > 5.0 for x, y in zip(a["turns"], b["turns"])):
+        return False
+    return abs(a["branch"] - b["branch"]) <= 6.0
