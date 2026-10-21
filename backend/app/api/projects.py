@@ -1,0 +1,96 @@
+"""Projects, project statistics and project settings."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Response, status
+from sqlalchemy import select
+
+from app import storage
+from app.api.deps import DB, get_or_404
+from app.models import Project
+from app.schemas import ProjectCreate, ProjectOut, ProjectSettings, ProjectStats, ProjectUpdate
+from app.services import project_settings
+from app.services.errors import InvalidInput
+from app.services.serializers import project_out
+from app.services.stats import project_stats
+
+router = APIRouter(tags=["projects"])
+
+
+def _clean(value: str | None, field: str, *, required: bool = False, limit: int = 300) -> str | None:
+    if value is None:
+        if required:
+            raise InvalidInput(f"{field} is required")
+        return None
+    v = value.strip()
+    if not v:
+        if required:
+            raise InvalidInput(f"{field} cannot be empty")
+        return None
+    if len(v) > limit:
+        raise InvalidInput(f"{field} is too long (max {limit} characters)")
+    return v
+
+
+def _out(session, project: Project) -> ProjectOut:
+    return project_out(project, project_stats(session, [project.id])[project.id])
+
+
+@router.get("/projects", response_model=list[ProjectOut])
+def list_projects(session: DB) -> list[ProjectOut]:
+    projects = list(session.scalars(select(Project).order_by(Project.created_at.desc(), Project.id)))
+    stats = project_stats(session, [p.id for p in projects])
+    return [project_out(p, stats.get(p.id, ProjectStats())) for p in projects]
+
+
+@router.post("/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
+def create_project(body: ProjectCreate, session: DB) -> ProjectOut:
+    project = Project(
+        name=_clean(body.name, "name", required=True),
+        client=_clean(body.client, "client"),
+        notes=_clean(body.notes, "notes", limit=20_000),
+        settings={},
+    )
+    session.add(project)
+    session.commit()
+    return _out(session, project)
+
+
+@router.get("/projects/{project_id}", response_model=ProjectOut)
+def get_project(project_id: str, session: DB) -> ProjectOut:
+    return _out(session, get_or_404(session, Project, project_id))
+
+
+@router.patch("/projects/{project_id}", response_model=ProjectOut)
+def update_project(project_id: str, body: ProjectUpdate, session: DB) -> ProjectOut:
+    project = get_or_404(session, Project, project_id)
+    data = body.model_dump(exclude_unset=True)
+    if "name" in data:
+        project.name = _clean(data["name"], "name", required=True)
+    if "client" in data:
+        project.client = _clean(data["client"], "client")
+    if "notes" in data:
+        project.notes = _clean(data["notes"], "notes", limit=20_000)
+    session.commit()
+    return _out(session, project)
+
+
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: str, session: DB) -> Response:
+    project = get_or_404(session, Project, project_id)
+    session.delete(project)
+    session.commit()
+    storage.delete_project_dir(project_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/projects/{project_id}/settings", response_model=ProjectSettings)
+def read_settings(project_id: str, session: DB) -> ProjectSettings:
+    return project_settings.load_effective(get_or_404(session, Project, project_id))
+
+
+@router.put("/projects/{project_id}/settings", response_model=ProjectSettings)
+def write_settings(project_id: str, body: ProjectSettings, session: DB) -> ProjectSettings:
+    project = get_or_404(session, Project, project_id)
+    project_settings.save(project, body)
+    session.commit()
+    return project_settings.load_effective(project)

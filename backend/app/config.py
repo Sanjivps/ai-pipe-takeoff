@@ -1,0 +1,84 @@
+"""Service configuration (environment variables / ``backend/.env``).
+
+``get_settings()`` is cached for the life of the process; tests (and ``create_app``)
+call ``reset_settings()`` after changing environment variables so a fresh app picks
+up e.g. an isolated ``DATA_DIR`` / ``DATABASE_URL``.
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+APP_NAME = "Estimator — AI Pipe Takeoff"
+APP_VERSION = "0.1.0"
+
+#: ``backend/`` — relative paths in settings are resolved against this directory so the
+#: service behaves the same no matter which working directory uvicorn is started from.
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+REPO_DIR = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=BACKEND_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    DATA_DIR: Path = BACKEND_DIR / "data"
+    #: Empty -> ``sqlite:///<DATA_DIR>/app.db``.
+    DATABASE_URL: str = ""
+    ANTHROPIC_API_KEY: str = ""
+    LLM_MODEL: str = "claude-opus-5-5"
+    RENDER_DPI: int = 150
+    MAX_UPLOAD_MB: int = 200
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    WORKERS: int = 2
+    #: Built SPA served in production (index.html fallback for client-side routes).
+    FRONTEND_DIST: Path = REPO_DIR / "frontend" / "dist"
+
+    @field_validator("DATA_DIR", "FRONTEND_DIST", mode="after")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        v = v.expanduser()
+        return v if v.is_absolute() else (BACKEND_DIR / v).resolve()
+
+    @field_validator("RENDER_DPI")
+    @classmethod
+    def _dpi(cls, v: int) -> int:
+        if not 36 <= v <= 600:
+            raise ValueError("RENDER_DPI must be between 36 and 600")
+        return v
+
+    @field_validator("WORKERS", "MAX_UPLOAD_MB")
+    @classmethod
+    def _positive(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("must be >= 1")
+        return v
+
+    @property
+    def database_url(self) -> str:
+        return self.DATABASE_URL or f"sqlite:///{self.DATA_DIR / 'app.db'}"
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.MAX_UPLOAD_MB * 1024 * 1024
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
+
+
+def reset_settings() -> None:
+    """Forget the cached settings (re-read env on next ``get_settings()``)."""
+    get_settings.cache_clear()

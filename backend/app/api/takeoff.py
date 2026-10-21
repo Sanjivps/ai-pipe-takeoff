@@ -1,0 +1,62 @@
+"""Project takeoff and exports (CSV / Excel / marked-up PDF)."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Response
+
+from app.api.deps import DB, get_or_404
+from app.models import Project
+from app.schemas import Takeoff
+from app.services import takeoff as takeoff_service
+
+router = APIRouter(tags=["takeoff"])
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _attachment(content: bytes, media_type: str, project: Project, suffix: str) -> Response:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+    filename = f"{takeoff_service.slug(project.name)}-takeoff-{stamp}.{suffix}"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+    )
+
+
+@router.get("/projects/{project_id}/takeoff", response_model=Takeoff)
+def get_takeoff(
+    project_id: str, session: DB, include_existing: Optional[bool] = None, sheet_ids: Optional[str] = None
+) -> Takeoff:
+    project = get_or_404(session, Project, project_id)
+    takeoff, _ = takeoff_service.build(session, project, include_existing, takeoff_service.parse_sheet_ids(sheet_ids))
+    return takeoff
+
+
+@router.get("/projects/{project_id}/export.csv")
+def export_csv(
+    project_id: str, session: DB, include_existing: Optional[bool] = None, sheet_ids: Optional[str] = None
+) -> Response:
+    project = get_or_404(session, Project, project_id)
+    data = takeoff_service.export_csv(session, project, include_existing, takeoff_service.parse_sheet_ids(sheet_ids))
+    return _attachment(data, "text/csv; charset=utf-8", project, "csv")
+
+
+@router.get("/projects/{project_id}/export.xlsx")
+def export_xlsx(
+    project_id: str, session: DB, include_existing: Optional[bool] = None, sheet_ids: Optional[str] = None
+) -> Response:
+    project = get_or_404(session, Project, project_id)
+    data = takeoff_service.export_xlsx(session, project, include_existing, takeoff_service.parse_sheet_ids(sheet_ids))
+    return _attachment(data, XLSX, project, "xlsx")
+
+
+@router.get("/projects/{project_id}/export.pdf")
+def export_pdf(
+    project_id: str, session: DB, include_existing: Optional[bool] = None, sheet_ids: Optional[str] = None
+) -> Response:
+    project = get_or_404(session, Project, project_id)
+    data = takeoff_service.export_pdf(session, project, include_existing, takeoff_service.parse_sheet_ids(sheet_ids))
+    return _attachment(data, "application/pdf", project, "pdf")

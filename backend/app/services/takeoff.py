@@ -1,0 +1,128 @@
+"""Takeoff & export assembly: query rows, convert to schema objects, call ``app.takeoff``.
+
+``app.takeoff`` is a pure library (no DB access) built against the signatures in
+docs/ARCHITECTURE.md; it is imported lazily so the service runs even while it is absent.
+"""
+from __future__ import annotations
+
+import importlib
+import re
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import storage
+from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
+from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff
+from app.services import project_settings
+from app.services.errors import InvalidInput, Unavailable
+from app.services.serializers import fitting_out, fixture_out, pipe_out, sheets_out
+
+
+def _module(name: str) -> Any:
+    try:
+        return importlib.import_module(f"app.takeoff.{name}")
+    except ImportError as exc:
+        raise Unavailable("The takeoff engine is not available on this server") from exc
+
+
+def parse_sheet_ids(raw: Optional[str]) -> Optional[list[str]]:
+    if raw is None or not raw.strip():
+        return None
+    ids = [s.strip() for s in raw.split(",") if s.strip()]
+    if any(not re.fullmatch(r"[0-9a-f]{32}", s) for s in ids):
+        raise InvalidInput("sheet_ids must be a comma-separated list of sheet ids")
+    return ids
+
+
+@dataclass
+class ProjectItems:
+    sheets: list[SheetOut]
+    pipes: list[PipeOut]
+    fittings: list[FittingOut]
+    fixtures: list[FixtureOut]
+    sheet_rows: list[Sheet]
+
+
+def load_items(session: Session, project: Project, sheet_ids: Optional[list[str]]) -> ProjectItems:
+    q = (
+        select(Sheet)
+        .join(Document, Sheet.document_id == Document.id)
+        .where(Sheet.project_id == project.id)
+        .order_by(Document.created_at, Document.id, Sheet.page_index)
+    )
+    if sheet_ids is not None:
+        q = q.where(Sheet.id.in_(sheet_ids))
+    rows = list(session.scalars(q))
+    ids = [s.id for s in rows]
+    pipes: list[PipeOut] = []
+    fittings: list[FittingOut] = []
+    fixtures: list[FixtureOut] = []
+    for i in range(0, len(ids), 500):
+        chunk = ids[i : i + 500]
+        pipes += [pipe_out(p) for p in session.scalars(select(Pipe).where(Pipe.sheet_id.in_(chunk)))]
+        fittings += [fitting_out(f) for f in session.scalars(select(Fitting).where(Fitting.sheet_id.in_(chunk)))]
+        fixtures += [fixture_out(f) for f in session.scalars(select(Fixture).where(Fixture.sheet_id.in_(chunk)))]
+    return ProjectItems(sheets_out(session, rows), pipes, fittings, fixtures, rows)
+
+
+def build(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> tuple[Takeoff, ProjectItems]:
+    compute = _module("compute")
+    items = load_items(session, project, sheet_ids)
+    settings = project_settings.load_effective(project)
+    takeoff = compute.build_takeoff(
+        project.id, items.sheets, items.pipes, items.fittings, items.fixtures, settings, include_existing=include_existing
+    )
+    return takeoff, items
+
+
+def export_csv(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
+    export = _module("export")
+    takeoff, _ = build(session, project, include_existing, sheet_ids)
+    return export.to_csv(takeoff)
+
+
+def export_xlsx(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
+    export = _module("export")
+    takeoff, items = build(session, project, include_existing, sheet_ids)
+    return export.to_xlsx(takeoff, project.name, items.sheets)
+
+
+def export_pdf(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
+    """Marked-up drawings: every included sheet that carries at least one takeoff item."""
+    export = _module("export")
+    takeoff, items = build(session, project, include_existing, sheet_ids)
+    by_sheet: dict[str, tuple[list[PipeOut], list[FittingOut], list[FixtureOut]]] = {s.id: ([], [], []) for s in items.sheets}
+    for p in items.pipes:
+        by_sheet[p.sheet_id][0].append(p)
+    for f in items.fittings:
+        by_sheet[f.sheet_id][1].append(f)
+    for fx in items.fixtures:
+        by_sheet[fx.sheet_id][2].append(fx)
+
+    pages = []
+    for sheet in items.sheets:
+        pipes, fittings, fixtures = by_sheet[sheet.id]
+        if not sheet.included or not (pipes or fittings or fixtures):
+            continue
+        pdf_path = storage.source_pdf_path(sheet.project_id, sheet.document_id)
+        if not pdf_path.is_file():
+            continue
+        pages.append(
+            export.MarkedPage(
+                pdf_path=str(pdf_path),
+                page_index=sheet.page_index,
+                sheet=sheet,
+                pipes=pipes,
+                fittings=fittings,
+                fixtures=fixtures,
+            )
+        )
+    return export.to_marked_pdf(pages, takeoff, project.name)
+
+
+def slug(name: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-").lower()
+    return (s or "project")[:60]

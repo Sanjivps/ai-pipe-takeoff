@@ -1,0 +1,335 @@
+"""Persist pipeline results (``SheetAnalysis``) into sheet / pipe / fitting / fixture rows.
+
+Detector output is treated as untrusted: invalid geometry is dropped, unknown codes are
+mapped to ``UNKNOWN`` / ``other``, sizes are snapped to nominal sizes. Problems are
+reported back as warnings instead of exceptions.
+
+Re-analysis with ``keep_reviewed`` keeps every item the estimator touched (manual,
+verified or edited) and drops fresh detections that duplicate one of them.
+"""
+from __future__ import annotations
+
+import dataclasses
+import logging
+import math
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from shapely import STRtree
+from shapely.geometry import LineString
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
+
+from app import systems
+from app.models import Fitting, Fixture, Pipe, Sheet
+from app.pipeline.types import (
+    DetectedFitting,
+    DetectedFixture,
+    DetectedPipe,
+    PageData,
+    ScaleInfo,
+    SheetAnalysis,
+    SheetMeta,
+)
+from app.services import validation
+from app.services.geometry import all_finite, bbox_iou, normalize_bbox
+from app.services.scales import ScaleResolver, coerce_scale
+
+log = logging.getLogger(__name__)
+
+REVIEWED_STATUSES = ("verified", "edited")
+#: Sheet fields the estimator can edit; once edited, re-analysis leaves them alone.
+USER_EDITABLE_SHEET_FIELDS = ("sheet_number", "title", "discipline", "sheet_type", "included")
+
+_DUP_PIPE_TOL_PT = 3.0
+_DUP_PIPE_COVERED = 0.85
+_DUP_FITTING_TOL_PT = 4.0
+_DUP_FIXTURE_IOU = 0.3
+
+
+def as_dict(obj: Any) -> Any:
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return dataclasses.asdict(obj)
+    return obj
+
+
+def _clamp01(v: Any, default: float = 0.5) -> float:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return default if not math.isfinite(f) else min(1.0, max(0.0, f))
+
+
+def _system_or_unknown(code: Optional[str]) -> str:
+    c = (code or "").strip().upper()
+    return c if c in systems.SYSTEMS else "UNKNOWN"
+
+
+def _opt_int(v: Any) -> Optional[int]:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+# ------------------------------------------------------------------------- sheets
+
+def new_sheet_from_page(project_id: str, document_id: str, page: PageData) -> Sheet:
+    """A ``pending`` sheet row for an extracted page (meta filled in later)."""
+    return Sheet(
+        project_id=project_id,
+        document_id=document_id,
+        page_index=int(page.index),
+        width=float(page.width),
+        height=float(page.height),
+        rotation=int(page.rotation or 0),
+        image_path=page.image,
+        thumb_path=page.thumb,
+        image_dpi=int(page.image_dpi),
+        has_vector=bool(page.has_vector),
+        is_raster=bool(page.is_raster),
+        status="pending",
+        included=True,
+        reviewed=False,
+        scale=coerce_scale({}),
+        views=[],
+        warnings=[],
+        style_stats=[],
+        style_overrides={},
+        meta={},
+    )
+
+
+def user_fields(sheet: Sheet) -> set[str]:
+    return set((sheet.meta or {}).get("user_fields", []))
+
+
+def mark_user_fields(sheet: Sheet, fields: Iterable[str]) -> None:
+    meta = dict(sheet.meta or {})
+    meta["user_fields"] = sorted(set(meta.get("user_fields", [])) | set(fields))
+    sheet.meta = meta
+
+
+def apply_meta(sheet: Sheet, meta: SheetMeta) -> None:
+    """Copy detected sheet metadata onto the row, respecting estimator edits."""
+    locked = user_fields(sheet)
+    if "sheet_number" not in locked:
+        sheet.sheet_number = (meta.sheet_number or None) and str(meta.sheet_number)[:50]
+    if "title" not in locked:
+        sheet.title = (meta.title or None) and str(meta.title)[:300]
+    if "discipline" not in locked:
+        sheet.discipline = meta.discipline if meta.discipline in validation.DISCIPLINES else "unknown"
+    if "sheet_type" not in locked:
+        sheet.sheet_type = meta.sheet_type if meta.sheet_type in validation.SHEET_TYPES else "other"
+    if "included" not in locked:
+        sheet.included = bool(meta.analyze)
+    stored = dict(sheet.meta or {})
+    stored["detected"] = as_dict(meta)
+    sheet.meta = stored
+
+
+def stored_meta(sheet: Sheet) -> SheetMeta:
+    d = (sheet.meta or {}).get("detected") or {}
+    try:
+        return SheetMeta(**{k: v for k, v in d.items() if k in SheetMeta.__dataclass_fields__})
+    except Exception:
+        return SheetMeta()
+
+
+def _views_json(views: Sequence[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for v in views or []:
+        d = as_dict(v)
+        if not isinstance(d, dict) or not isinstance(d.get("id"), int):
+            continue
+        bb = d.get("bbox")
+        if not bb or len(bb) != 4 or not all_finite(bb):
+            continue
+        out.append(
+            {
+                "id": d["id"],
+                "bbox": list(normalize_bbox(bb)),
+                "title": d.get("title"),
+                "number": d.get("number"),
+                "kind": d.get("kind") if d.get("kind") in ("plan", "riser", "detail", "other") else "other",
+                "scale": coerce_scale(as_dict(d.get("scale"))),
+            }
+        )
+    return out
+
+
+def dedupe(seq: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for s in seq:
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+# -------------------------------------------------------------------------- items
+
+def is_reviewed(item: Pipe | Fitting | Fixture) -> bool:
+    return item.source == "manual" or item.status in REVIEWED_STATUSES
+
+
+def _reviewed_clause(model: type[Pipe] | type[Fitting] | type[Fixture]):
+    return or_(model.source == "manual", model.status.in_(REVIEWED_STATUSES))
+
+
+def clear_items(session: Session, sheet_id: str, keep_reviewed: bool) -> None:
+    for model in (Pipe, Fitting, Fixture):
+        stmt = delete(model).where(model.sheet_id == sheet_id)
+        if keep_reviewed:
+            stmt = stmt.where(~_reviewed_clause(model))
+        session.execute(stmt)
+
+
+def pipe_row(sheet_id: str, d: DetectedPipe, resolver: ScaleResolver) -> Optional[Pipe]:
+    pts = [(float(p[0]), float(p[1])) for p in (d.points or []) if len(p) == 2 and all_finite(p)]
+    if len(pts) < 2:
+        return None
+    view_id = _opt_int(d.view_id)
+    return Pipe(
+        sheet_id=sheet_id,
+        points=[list(p) for p in pts],
+        system=_system_or_unknown(d.system),
+        size_in=validation.snap_size_lenient(d.size_in),
+        existing=bool(d.existing),
+        view_id=view_id,
+        style=(d.style or None) and str(d.style)[:300],
+        confidence=_clamp01(d.confidence),
+        source="auto",
+        status="auto",
+        notes=d.notes or None,
+        length_ft=resolver.length_ft(pts, view_id),
+        meta={"label_ids": list(d.label_ids or [])},
+    )
+
+
+def fitting_row(sheet_id: str, d: DetectedFitting) -> Optional[Fitting]:
+    if not all_finite((d.x, d.y)) or d.type not in systems.FITTING_TYPES:
+        return None
+    angle = d.angle if isinstance(d.angle, (int, float)) and math.isfinite(d.angle) else None
+    return Fitting(
+        sheet_id=sheet_id,
+        x=float(d.x),
+        y=float(d.y),
+        type=d.type,
+        system=_system_or_unknown(d.system),
+        size_in=validation.snap_size_lenient(d.size_in),
+        size2_in=validation.snap_size_lenient(d.size2_in),
+        angle=angle,
+        view_id=_opt_int(d.view_id),
+        confidence=_clamp01(d.confidence),
+        source="auto",
+        status="auto",
+    )
+
+
+def fixture_row(sheet_id: str, d: DetectedFixture) -> Optional[Fixture]:
+    if not d.bbox or len(d.bbox) != 4 or not all_finite(d.bbox):
+        return None
+    sys_code = (d.system or "").upper()
+    return Fixture(
+        sheet_id=sheet_id,
+        bbox=list(normalize_bbox(d.bbox)),
+        type=d.type if d.type in systems.FIXTURE_TYPES else "other",
+        tag=(d.tag or None) and str(d.tag)[:50],
+        system=sys_code if sys_code in systems.SYSTEMS else None,
+        view_id=_opt_int(d.view_id),
+        confidence=_clamp01(d.confidence),
+        source="auto",
+        status="auto",
+        meta={"detector": d.source},
+    )
+
+
+class _KeptIndex:
+    """Spatial index over the items kept on re-analysis, to drop duplicate detections."""
+
+    def __init__(self, pipes: Sequence[Pipe], fittings: Sequence[Fitting], fixtures: Sequence[Fixture]) -> None:
+        lines = [LineString(p.points) for p in pipes if p.points and len(p.points) >= 2]
+        self._pipe_tree = STRtree(lines) if lines else None
+        self._pipe_lines = lines
+        self._fittings = [(f.x, f.y, f.type) for f in fittings]
+        self._fixtures = [(list(f.bbox), f.type) for f in fixtures]
+
+    def pipe_duplicate(self, row: Pipe) -> bool:
+        if self._pipe_tree is None:
+            return False
+        line = LineString(row.points)
+        if line.length <= 0:
+            return False
+        for idx in self._pipe_tree.query(line, predicate="dwithin", distance=_DUP_PIPE_TOL_PT):
+            covered = line.intersection(self._pipe_lines[int(idx)].buffer(_DUP_PIPE_TOL_PT)).length
+            if covered >= _DUP_PIPE_COVERED * line.length:
+                return True
+        return False
+
+    def fitting_duplicate(self, row: Fitting) -> bool:
+        return any(
+            t == row.type and math.hypot(x - row.x, y - row.y) <= _DUP_FITTING_TOL_PT for x, y, t in self._fittings
+        )
+
+    def fixture_duplicate(self, row: Fixture) -> bool:
+        return any(t == row.type and bbox_iou(b, row.bbox) >= _DUP_FIXTURE_IOU for b, t in self._fixtures)
+
+
+@dataclass
+class PersistResult:
+    pipes: int = 0
+    fittings: int = 0
+    fixtures: int = 0
+    dropped: int = 0
+    duplicates: int = 0
+
+
+def apply_analysis(session: Session, sheet: Sheet, analysis: SheetAnalysis, *, keep_reviewed: bool = True) -> PersistResult:
+    """Replace the sheet's automatic items with ``analysis`` (caller sets status & commits)."""
+    apply_meta(sheet, analysis.meta)
+    sheet.views = _views_json(analysis.views)
+    scale = analysis.scale if analysis.scale is not None else ScaleInfo()
+    sheet.scale = coerce_scale(as_dict(scale))
+    sheet.style_stats = [as_dict(s) for s in (analysis.style_stats or [])]
+
+    clear_items(session, sheet.id, keep_reviewed)
+    session.flush()
+    kept = _KeptIndex(
+        list(session.scalars(select(Pipe).where(Pipe.sheet_id == sheet.id))),
+        list(session.scalars(select(Fitting).where(Fitting.sheet_id == sheet.id))),
+        list(session.scalars(select(Fixture).where(Fixture.sheet_id == sheet.id))),
+    )
+
+    resolver = ScaleResolver.for_sheet(sheet)
+    result = PersistResult()
+    rows: list[Pipe | Fitting | Fixture] = []
+    for builder, items, is_dup, attr in (
+        (lambda d: pipe_row(sheet.id, d, resolver), analysis.pipes, kept.pipe_duplicate, "pipes"),
+        (lambda d: fitting_row(sheet.id, d), analysis.fittings, kept.fitting_duplicate, "fittings"),
+        (lambda d: fixture_row(sheet.id, d), analysis.fixtures, kept.fixture_duplicate, "fixtures"),
+    ):
+        for det in items or []:
+            try:
+                row = builder(det)
+            except Exception:
+                log.debug("Dropping malformed detection on sheet %s", sheet.id, exc_info=True)
+                row = None
+            if row is None:
+                result.dropped += 1
+                continue
+            if is_dup(row):  # type: ignore[arg-type]
+                result.duplicates += 1
+                continue
+            rows.append(row)
+            setattr(result, attr, getattr(result, attr) + 1)
+    session.add_all(rows)
+
+    warnings = list(analysis.warnings or [])
+    scale_warning = getattr(scale, "warning", None)
+    if scale_warning:
+        warnings.append(scale_warning)
+    if result.dropped:
+        warnings.append(f"{result.dropped} malformed detection(s) were discarded")
+    sheet.warnings = dedupe(str(w) for w in warnings)
+    return result

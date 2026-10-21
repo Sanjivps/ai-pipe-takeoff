@@ -1,0 +1,130 @@
+"""FastAPI application factory.
+
+Run in development::
+
+    cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000
+
+``create_app()`` re-reads settings and resets the DB engine, so tests can point a fresh
+app at an isolated ``DATA_DIR`` / ``DATABASE_URL`` via environment variables. Nothing
+touches the disk until the app starts (lifespan): then tables are created and jobs left
+running by a previous process are marked as interrupted.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from app import db, jobs, storage
+from app.api import api_router
+from app.config import APP_NAME, APP_VERSION, get_settings, reset_settings
+from app.services.errors import ServiceError
+
+log = logging.getLogger("app")
+
+
+class UploadSizeLimit:
+    """Reject oversized uploads from their Content-Length before the body is read."""
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        # multipart framing adds a little on top of the file itself
+        self.max_bytes = max_bytes + 1024 * 1024
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope.get("method") == "POST" and scope.get("path", "").endswith("/documents"):
+            for name, value in scope.get("headers", []):
+                if name == b"content-length":
+                    try:
+                        too_big = int(value) > self.max_bytes
+                    except ValueError:
+                        too_big = False
+                    if too_big:
+                        limit_mb = (self.max_bytes - 1024 * 1024) // (1024 * 1024)
+                        response = JSONResponse(
+                            {"detail": f"File exceeds the {limit_mb} MB upload limit"}, status_code=413
+                        )
+                        await response(scope, receive, send)
+                        return
+                    break
+        await self.app(scope, receive, send)
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    db.init_db()
+    recovered = jobs.recover_interrupted_jobs()
+    log.info("%s %s started (data: %s, recovered jobs: %d)", APP_NAME, APP_VERSION, settings.DATA_DIR, recovered)
+    try:
+        yield
+    finally:
+        jobs.shutdown(wait=False)
+
+
+def _mount_spa(app: FastAPI, dist: Path) -> None:
+    """Serve the built frontend with an index.html fallback for client-side routes."""
+    index = dist / "index.html"
+    if not index.is_file():
+        return
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa(full_path: str) -> FileResponse | JSONResponse:
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        if full_path:
+            try:
+                candidate = storage.resolve_inside(dist, full_path)
+            except storage.UnsafePathError:
+                candidate = None
+            if candidate is not None and candidate.is_file():
+                cache = "public, max-age=31536000, immutable" if "/assets/" in f"/{full_path}" else "no-cache"
+                return FileResponse(candidate, headers={"Cache-Control": cache})
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+
+
+def create_app() -> FastAPI:
+    reset_settings()
+    db.reset_engine()
+    jobs.shutdown(wait=False)
+    settings = get_settings()
+
+    app = FastAPI(
+        title=APP_NAME, version=APP_VERSION, lifespan=_lifespan, docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json"
+    )
+
+    @app.exception_handler(ServiceError)
+    async def _service_error(_: Request, exc: ServiceError) -> JSONResponse:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+    @app.exception_handler(storage.UnsafePathError)
+    async def _unsafe_path(_: Request, exc: storage.UnsafePathError) -> JSONResponse:
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+
+    @app.exception_handler(Exception)
+    async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse({"detail": "Internal server error"}, status_code=500)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["Content-Disposition", "ETag"],
+    )
+    app.add_middleware(UploadSizeLimit, max_bytes=settings.max_upload_bytes)
+    app.include_router(api_router, prefix="/api")
+    _mount_spa(app, settings.FRONTEND_DIST)
+    return app
+
+
+app = create_app()

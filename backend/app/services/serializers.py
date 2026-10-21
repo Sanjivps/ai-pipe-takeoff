@@ -1,0 +1,211 @@
+"""ORM rows -> API schema objects (``app.schemas``)."""
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from typing import Any, Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app import systems
+from app.models import Document, Fitting, Fixture, Job, Pipe, Project, Sheet
+from app.schemas import (
+    DocumentOut,
+    FittingOut,
+    FixtureOut,
+    JobOut,
+    PipeOut,
+    ProjectOut,
+    ProjectStats,
+    SheetCounts,
+    SheetDetail,
+    SheetOut,
+    StyleStatOut,
+    ViewOut,
+)
+from app.services.scales import coerce_scale
+
+
+def project_out(project: Project, stats: Optional[ProjectStats] = None) -> ProjectOut:
+    return ProjectOut(
+        id=project.id,
+        name=project.name,
+        client=project.client,
+        notes=project.notes,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+        stats=stats or ProjectStats(),
+    )
+
+
+def document_out(doc: Document) -> DocumentOut:
+    return DocumentOut.model_validate(doc)
+
+
+def job_out(job: Job) -> JobOut:
+    return JobOut.model_validate(job)
+
+
+# ------------------------------------------------------------------------- sheets
+
+def _views_out(raw: Any) -> list[ViewOut]:
+    out: list[ViewOut] = []
+    for v in raw or []:
+        if not isinstance(v, dict):
+            continue
+        try:
+            out.append(ViewOut.model_validate({**v, "scale": coerce_scale(v.get("scale"))}))
+        except Exception:  # a malformed stored view must not break the sheet endpoint
+            continue
+    return out
+
+
+def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetCounts]:
+    """Item counts and measured pipe footage per sheet (3 grouped queries, no N+1)."""
+    counts: dict[str, SheetCounts] = {sid: SheetCounts() for sid in sheet_ids}
+    if not sheet_ids:
+        return counts
+    ids = list(sheet_ids)
+    for sid, n, ft in session.execute(
+        select(Pipe.sheet_id, func.count(Pipe.id), func.coalesce(func.sum(Pipe.length_ft), 0.0))
+        .where(Pipe.sheet_id.in_(ids))
+        .group_by(Pipe.sheet_id)
+    ):
+        counts[sid].pipes = int(n)
+        counts[sid].pipe_ft = round(float(ft or 0.0), 2)
+    for model, attr in ((Fitting, "fittings"), (Fixture, "fixtures")):
+        for sid, n in session.execute(
+            select(model.sheet_id, func.count(model.id)).where(model.sheet_id.in_(ids)).group_by(model.sheet_id)
+        ):
+            setattr(counts[sid], attr, int(n))
+    return counts
+
+
+def sheet_out(sheet: Sheet, counts: Optional[SheetCounts] = None) -> SheetOut:
+    return SheetOut(
+        id=sheet.id,
+        project_id=sheet.project_id,
+        document_id=sheet.document_id,
+        page_index=sheet.page_index,
+        sheet_number=sheet.sheet_number,
+        title=sheet.title,
+        discipline=sheet.discipline or "unknown",
+        sheet_type=sheet.sheet_type or "other",
+        width=sheet.width,
+        height=sheet.height,
+        rotation=sheet.rotation or 0,
+        image_url=f"/api/sheets/{sheet.id}/image",
+        thumb_url=f"/api/sheets/{sheet.id}/thumb",
+        image_dpi=sheet.image_dpi,
+        has_vector=sheet.has_vector,
+        is_raster=sheet.is_raster,
+        status=sheet.status,  # type: ignore[arg-type]
+        included=sheet.included,
+        reviewed=sheet.reviewed,
+        scale=coerce_scale(sheet.scale),  # type: ignore[arg-type]
+        views=_views_out(sheet.views),
+        warnings=[str(w) for w in (sheet.warnings or [])],
+        counts=counts or SheetCounts(),
+    )
+
+
+def sheets_out(session: Session, sheets: Sequence[Sheet]) -> list[SheetOut]:
+    counts = sheet_counts(session, [s.id for s in sheets])
+    return [sheet_out(s, counts[s.id]) for s in sheets]
+
+
+# -------------------------------------------------------------------------- items
+
+def fitting_size_label(size_in: Optional[float], size2_in: Optional[float]) -> Optional[str]:
+    a = systems.size_label(size_in)
+    b = systems.size_label(size2_in)
+    if a and b and size2_in != size_in:
+        return f"{a} x {b}"
+    return a or b
+
+
+def pipe_out(p: Pipe) -> PipeOut:
+    return PipeOut(
+        id=p.id,
+        sheet_id=p.sheet_id,
+        points=[(float(x), float(y)) for x, y in (p.points or [])],
+        system=p.system,
+        size_in=p.size_in,
+        size_label=systems.size_label(p.size_in),
+        existing=p.existing,
+        material=p.material,
+        length_ft=p.length_ft,
+        view_id=p.view_id,
+        style=p.style,
+        confidence=p.confidence,
+        source=p.source,  # type: ignore[arg-type]
+        status=p.status,  # type: ignore[arg-type]
+        notes=p.notes,
+    )
+
+
+def fitting_out(f: Fitting) -> FittingOut:
+    return FittingOut(
+        id=f.id,
+        sheet_id=f.sheet_id,
+        x=f.x,
+        y=f.y,
+        type=f.type,
+        system=f.system,
+        size_in=f.size_in,
+        size2_in=f.size2_in,
+        size_label=fitting_size_label(f.size_in, f.size2_in),
+        view_id=f.view_id,
+        confidence=f.confidence,
+        source=f.source,  # type: ignore[arg-type]
+        status=f.status,  # type: ignore[arg-type]
+    )
+
+
+def fixture_out(f: Fixture) -> FixtureOut:
+    b = f.bbox or [0.0, 0.0, 0.0, 0.0]
+    return FixtureOut(
+        id=f.id,
+        sheet_id=f.sheet_id,
+        bbox=(float(b[0]), float(b[1]), float(b[2]), float(b[3])),
+        type=f.type,
+        tag=f.tag,
+        system=f.system,
+        view_id=f.view_id,
+        confidence=f.confidence,
+        source=f.source,  # type: ignore[arg-type]
+        status=f.status,  # type: ignore[arg-type]
+    )
+
+
+def _style_stats_out(raw: Iterable[Any]) -> list[StyleStatOut]:
+    out: list[StyleStatOut] = []
+    for s in raw or []:
+        try:
+            out.append(StyleStatOut.model_validate(s))
+        except Exception:
+            continue
+    return out
+
+
+def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
+    pipes = list(session.scalars(select(Pipe).where(Pipe.sheet_id == sheet.id).order_by(Pipe.created_at, Pipe.id)))
+    fittings = list(
+        session.scalars(select(Fitting).where(Fitting.sheet_id == sheet.id).order_by(Fitting.created_at, Fitting.id))
+    )
+    fixtures = list(
+        session.scalars(select(Fixture).where(Fixture.sheet_id == sheet.id).order_by(Fixture.created_at, Fixture.id))
+    )
+    counts = SheetCounts(
+        pipes=len(pipes),
+        fittings=len(fittings),
+        fixtures=len(fixtures),
+        pipe_ft=round(sum(p.length_ft or 0.0 for p in pipes), 2),
+    )
+    return SheetDetail(
+        sheet=sheet_out(sheet, counts),
+        pipes=[pipe_out(p) for p in pipes],
+        fittings=[fitting_out(f) for f in fittings],
+        fixtures=[fixture_out(f) for f in fixtures],
+        style_stats=_style_stats_out(sheet.style_stats),
+    )

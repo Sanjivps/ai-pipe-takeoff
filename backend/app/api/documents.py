@@ -1,0 +1,168 @@
+"""Document upload / listing / deletion and background-job status."""
+from __future__ import annotations
+
+import importlib
+import logging
+import os
+import shutil
+from pathlib import Path
+
+import pymupdf
+from fastapi import APIRouter, File, Response, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+
+from app import jobs, storage
+from app.api.deps import DB, get_or_404
+from app.config import get_settings
+from app.models import Document, Job, Project, new_id
+from app.schemas import DocumentOut, JobOut, UploadResult
+from app.services.errors import InvalidInput, NotFound, ServiceError
+from app.services.serializers import document_out, job_out
+
+log = logging.getLogger(__name__)
+router = APIRouter(tags=["documents"])
+
+_CHUNK = 1024 * 1024
+_MAGIC_WINDOW = 1024  # the PDF spec tolerates junk before the header
+
+
+class PayloadTooLarge(ServiceError):
+    status_code = 413
+
+
+class UnsupportedMedia(ServiceError):
+    status_code = 415
+
+
+def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> int:
+    """Stream the upload to ``dest`` enforcing the size limit and the %PDF magic."""
+    size = 0
+    head = b""
+    with dest.open("wb") as out:
+        while chunk := upload.file.read(_CHUNK):
+            if len(head) < _MAGIC_WINDOW:
+                head += chunk[: _MAGIC_WINDOW - len(head)]
+                if len(head) >= _MAGIC_WINDOW and b"%PDF-" not in head:
+                    raise UnsupportedMedia("File is not a PDF")
+            size += len(chunk)
+            if size > max_bytes:
+                raise PayloadTooLarge(f"File exceeds the {max_bytes // (1024 * 1024)} MB upload limit")
+            out.write(chunk)
+    if size == 0:
+        raise InvalidInput("Uploaded file is empty")
+    if b"%PDF-" not in head:
+        raise UnsupportedMedia("File is not a PDF")
+    return size
+
+
+def _inspect_pdf(path: Path) -> int:
+    """Open the PDF once to reject encrypted / unreadable files early. Returns page count."""
+    try:
+        doc = pymupdf.open(str(path))
+    except Exception as exc:
+        raise InvalidInput("The PDF could not be read (it may be damaged)") from exc
+    try:
+        if doc.needs_pass:
+            raise InvalidInput("Password-protected PDFs are not supported — remove the password and re-upload")
+        if doc.page_count < 1:
+            raise InvalidInput("The PDF has no pages")
+        return int(doc.page_count)
+    finally:
+        doc.close()
+
+
+def _start_analysis(document_id: str):
+    def run(progress) -> None:
+        orchestrator = importlib.import_module("app.pipeline.orchestrator")
+        orchestrator.analyze_document(document_id, progress)
+
+    return run
+
+
+@router.post("/projects/{project_id}/documents", response_model=UploadResult, status_code=status.HTTP_201_CREATED)
+def upload_document(project_id: str, session: DB, file: UploadFile = File(...)) -> UploadResult:
+    project = get_or_404(session, Project, project_id)
+    settings = get_settings()
+    document_id = new_id()
+    doc_dir = storage.ensure_document_dir(project.id, document_id)
+    try:
+        part = doc_dir / "upload.part"
+        size = _receive(file, part, settings.max_upload_bytes)
+        page_count = _inspect_pdf(part)
+        os.replace(part, storage.source_pdf_path(project.id, document_id))
+
+        doc = Document(
+            id=document_id,
+            project_id=project.id,
+            filename=storage.safe_filename(file.filename),
+            size_bytes=size,
+            page_count=page_count,
+            status="queued",
+        )
+        session.add(doc)
+        session.flush()
+        job = jobs.create_job(
+            session, "analyze_document", project.id, document_id=document_id, message="Waiting to start analysis"
+        )
+        session.commit()
+    except BaseException:
+        session.rollback()
+        shutil.rmtree(doc_dir, ignore_errors=True)
+        raise
+    finally:
+        file.file.close()
+
+    jobs.submit(job.id, _start_analysis(document_id))
+    return UploadResult(document=document_out(doc), job=job_out(job))
+
+
+@router.get("/projects/{project_id}/documents", response_model=list[DocumentOut])
+def list_documents(project_id: str, session: DB) -> list[DocumentOut]:
+    get_or_404(session, Project, project_id)
+    docs = session.scalars(
+        select(Document).where(Document.project_id == project_id).order_by(Document.created_at, Document.id)
+    )
+    return [document_out(d) for d in docs]
+
+
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(document_id: str, session: DB) -> Response:
+    doc = get_or_404(session, Document, document_id)
+    project_id = doc.project_id
+    session.delete(doc)
+    session.commit()
+    storage.delete_document_dir(project_id, document_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/documents/{document_id}/file")
+def document_file(document_id: str, session: DB) -> FileResponse:
+    doc = get_or_404(session, Document, document_id)
+    path = storage.source_pdf_path(doc.project_id, doc.id)
+    if not path.is_file():
+        raise NotFound("Document file is missing")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=doc.filename,
+        content_disposition_type="inline",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+# --------------------------------------------------------------------------- jobs
+
+@router.get("/jobs/{job_id}", response_model=JobOut, tags=["jobs"])
+def get_job(job_id: str, session: DB) -> JobOut:
+    return job_out(get_or_404(session, Job, job_id))
+
+
+@router.get("/projects/{project_id}/jobs", response_model=list[JobOut], tags=["jobs"])
+def list_jobs(project_id: str, session: DB, active: bool = False, limit: int = 50) -> list[JobOut]:
+    get_or_404(session, Project, project_id)
+    q = select(Job).where(Job.project_id == project_id)
+    if active:
+        q = q.where(Job.status.in_(jobs.ACTIVE_STATUSES))
+    q = q.order_by(Job.created_at.desc(), Job.id).limit(max(1, min(limit, 500)))
+    return [job_out(j) for j in session.scalars(q)]
