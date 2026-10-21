@@ -20,13 +20,25 @@ client's drawings are never committed, and neither are renders, crops or per-ite
 4. Every stroke's ink width is measured across it; the page's pens are the peaks of the
    length-weighted ink-width histogram, so each pen keeps one style, as in a CAD export.
 5. Breaks in dashed lines are read directly (labels inlaid in vent lines).
-6. The page then goes through the same views / scale / labels / pipe / fixture detectors as
+6. Building and sheet linework is set aside as background (a non-pipe layer in the stroke's
+   style, shown in the Layers panel as `SCAN-WALL`, `SCAN-GRID`, `SCAN-DUCT`,
+   `SCAN-FIXT-OUTLINE`, `SCAN-ANNO`, `SCAN-SYMB`): grid lines leaving a grid bubble and the
+   rest of their axis; wall double lines (parallel strokes of similar weight 1.4–8 pt apart,
+   each alongside the other for most of its length, horizontal / vertical / 45°); duct sides
+   with a duct size between them and the double lines joined to them; strokes joined end to
+   end into closed outlines (fixtures, equipment, boxes, rooms), also against a wall; title bars
+   under words; small closed shapes (tags, circles, diffuser quadrants). A stroke a pipe label
+   annotates, and its collinear continuation, is never set aside, and neither is an outline
+   holding one. At scan resolution these are drawn with pens that measure like thin pipe, so
+   without this step the pen classifier took them for pipe.
+7. The page then goes through the same views / scale / labels / pipe / fixture detectors as
    a vector sheet. Every item found on a scan is capped below the review screen's confidence
    bar, the sheet says "Detected from a scanned image — check sizes and runs", and the job
    message counts the traced sheets. A trained symbol detector (`symbol_detector`), when one
-   is installed, adds fixtures and in-line components found in the image.
+   is installed, adds fixtures and in-line components found in the image as review
+   suggestions, not counted in the takeoff until an estimator accepts them.
 
-Settings: `SCAN_DETECTION` (default on), `OCR_ENABLED`, `OCR_WORKERS`.
+Settings: `SCAN_DETECTION` (default on), `OCR_ENABLED`, `OCR_WORKERS`, `DETECTOR_AUTO_COUNT` (default off: detector finds stay suggestions).
 
 ## Synthetic scans with ground truth
 
@@ -34,36 +46,50 @@ Full stack through the API, scored like `docs/ACCURACY.md` (counted plan views o
 
 | Set | Recall | System | Size | Scale | Fixtures P / R | LF err | Fittings det / truth | Sheet info (number / title / type) |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| `set_raster` (11x17 half size, ~170 dpi JPEG) | 95.9% | 93.4% | 77.6% | 4/4 | 92.7% / 80.9% | +93.8% | 386 / 135 | 7/7, 6/7, 7/7 |
-| `set_basic` rasterized at 300 dpi, full size (scratch only) | 96.3% | 95.9% | 92.0% | 4/4 | 97.9% / 97.9% | +10.1% | 354 / 135 | 7/7, 5/7, 6/7 |
+| `set_raster` (11x17 half size, ~170 dpi JPEG) | 93.8% | 91.3% | 77.1% | 4/4 | 92.7% / 80.9% | +0.2% | 187 / 135 | 7/7, 6/7, 7/7 |
+| same, before the background step | 95.9% | 93.4% | 77.6% | 4/4 | 92.7% / 80.9% | +93.8% | 386 / 135 | 7/7, 6/7, 7/7 |
+| `set_basic` rasterized at 300 dpi, full size (scratch only) | 96.6% | 96.5% | 92.2% | 4/4 | 100% / 100% | −0.7% | 166 / 135 | 7/7, 5/7, 6/7 |
+| same, before the background step | 96.3% | 95.9% | 92.0% | 4/4 | 97.9% / 97.9% | +7.2% | 354 / 135 | 7/7, 5/7, 6/7 |
 
-Read: on a scan, nearly every pipe is found and most of it gets the right system, and the
-sizes follow the labels the OCR can read. The scale notes are read and the half-size print
-is recognized. The weak point is **extra linework taken for pipe** (the "LF err" column):
-at 170 dpi, building outlines, ductwork and fixture outlines are drawn with pens that cannot
-be told apart from thin pipe by line weight, and every junction between them becomes a
-fitting. At 300 dpi the same set is far better (+10 % LF, sizes 92 %).
+False pipe (detected LF on no truth pipe, share of the truth LF): `set_raster` 98.5 % → 6.8 %,
+300 dpi 11.3 % → 3.1 %. Per sheet on `set_raster`: P1.0A −4.0 % LF / 90.2 % found, P1.0B
+−0.4 % / 97.2 %, P1.1 (enlarged restroom plan) +12.7 % / 87.6 %, M1.0 (ductwork) +6.4 % / 99.8 %.
+
+Read: on a scan most pipe is found and most of it gets the right system, and the sizes follow
+the labels the OCR can read. The scale notes are read and the half-size print is recognized.
+Before the background step the weak point was **extra linework taken for pipe**: at 170 dpi,
+walls, grid lines, ductwork and fixture outlines are drawn with pens that cannot be told apart
+from thin pipe by line weight. Setting them aside by shape brings the total LF to within a few
+percent of the truth for a 2 point loss of recall: short hot / cold branch pairs dropping to a
+fixture look like wall stubs, and curved fixture outlines on the enlarged plan (bowls, basins)
+that do not close still pass for pipe. At 300 dpi the same set is within 1 % LF, sizes 92 %.
 
 ## The client's scan against the vector copy of the same sheets
 
 `samples/scan_set.pdf` (18 sheets, 2890 x 1870 grayscale JPEG pages, ~170 dpi, 11x17 half-size
 prints) against the same sheets of `samples/vector_set.pdf` read through the vector + OCR
 path (the reference: there is no manual takeoff yet). Both were analyzed by the same code,
-with each set's own project legend. Lengths in feet at each sheet's scale note.
+with each set's own project legend. Both read the same scale note on each sheet.
 
 | Sheet | Title block | Scale note | Pipe labels read (matched / reference) | Reference pipe covered | Same system | Same size | Pipe LF scan / reference | Fixtures scan / reference (matched in place) |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| P1.0A | same number and title | 3/16" read, same | 16 / 23 | 59% | 31% | 28% | 1879 / 521 | 0 / 1 (0) |
-| P1.0B | same number and title | 3/16" read, same | 7 / 13 | 79% | 54% | 29% | 690 / 264 | 0 / 1 (0) |
-| P1.1 | same number and title | 3/8" read, same | 56 / 107 | 64% | 33% | 33% | 431 / 450 | 33 / 37 (21) |
+| P1.0A | same number and title | 3/16" read, same | 16 / 23 | 47% (59%) | 27% (31%) | 22% (28%) | 1.3x (3.6x) | 1 / 1 (0) |
+| P1.0B | same number and title | 3/16" read, same | 7 / 13 | 65% (79%) | 49% (54%) | 24% (29%) | 1.6x (2.6x) | 0 / 1 (0) |
+| P1.1 | same number and title | 3/8" read, same | 56 / 107 | 61% (64%) | 30% (33%) | 29% (33%) | 0.9x (1.0x) | 33 / 37 (22) |
+
+In brackets: before the background step. Pipe LF is given as scan / reference (the reference
+being the vector copy read by the same code, itself not a manual takeoff).
 
 All 18 sheets were traced; every sheet number and title read on these three sheets matches
 the vector copy. Fixtures on the enlarged plan (P1.1) come from the tags and nearly match
 the reference by type (33 of 37). Pipe is where the scan falls short: the set was printed in
 one color with thin lines, and at 170 dpi the pipe pen (0.25 pt black) and the screened
 architectural background (0.25 pt gray) measure the same ink width (median 0.23 vs 0.21 pt)
-and nearly the same darkness, so walls and room outlines are traced as pipe on P1.0A /
-P1.0B (3.6x / 2.6x the reference LF), and half of the labels are too small to read.
+and nearly the same darkness, so before the background step walls and room outlines were
+traced as pipe on P1.0A / P1.0B (3.6x / 2.6x the reference LF). Setting walls, grid lines and
+outlines aside by shape brings that to 1.3x / 1.6x, at the cost of 12–14 points of the
+reference pipe on those two sheets (pipe running inside a double line or closing a loop with
+background linework), and half of the labels are still too small to read.
 **At this resolution, automatic detection on these sheets is a starting point for the
 estimator, not a takeoff.** Fixture counts on enlarged plans, sheet numbers, titles and
 scales are dependable; pipe lengths are not.
