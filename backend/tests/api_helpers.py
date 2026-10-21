@@ -14,7 +14,7 @@ import io
 import sys
 import time
 import types
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -173,7 +173,8 @@ class FakePipeline:
             thumb=f"pages/thumb_{index:03d}.png",
         )
 
-    def extract_document(self, pdf_path, out_dir, render_dpi=150, thumb_width=480, progress=None):
+    def extract_document(self, pdf_path, out_dir, render_dpi=150, thumb_width=480, progress=None, *,
+                         keep_geometry=True):
         self._check("extract", -1)
         out = Path(out_dir)
         (out / "pages").mkdir(parents=True, exist_ok=True)
@@ -186,7 +187,7 @@ class FakePipeline:
                 pix.save(str(out / pd.image))
                 pix.save(str(out / pd.thumb))
                 (out / "cache" / f"page_{i:03d}.json").write_text(to_json(pd))
-                pages.append(pd)
+                pages.append(pd if keep_geometry else replace(pd, styles={}, paths=[], segments=[], texts=[], layers=[]))
                 if progress:
                     progress((i + 1) / doc.page_count, f"Rendering page {i + 1} of {doc.page_count}")
         return pages

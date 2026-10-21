@@ -61,3 +61,56 @@ def test_reanalyze_message_reports_the_sheets_real_counts(client, keep_reviewed)
     after = client.get(f"/api/sheets/{sid}").json()
     assert len(after["pipes"]) >= 3 and len(after["fittings"]) == 2 and len(after["fixtures"]) == 1
     assert job["message"] == f"Re-analyzed P1.0: {_counts_phrase(after)}"
+
+
+# ------------------------------------------------------------------ memory: one page at a time
+
+@pytest.fixture()
+def real_client(data_dir, monkeypatch):
+    monkeypatch.setenv("LLM_DISABLED", "1")
+    with TestClient(create_app()) as c:
+        yield c
+    jobs.wait_all(30)
+    jobs.shutdown(wait=True)
+
+
+def test_document_analysis_holds_one_pages_geometry_at_a_time(real_client, monkeypatch):
+    """The analysis job streams pages from the page cache instead of keeping the whole
+    set's geometry in memory (a dense 30-sheet set peaked at ~3 GB)."""
+    import gc
+    import weakref
+    from pathlib import Path
+
+    from app.pipeline import fixtures, orchestrator, pdf_extract
+
+    src = Path(__file__).resolve().parent / "fixtures" / "generated" / "set_basic.pdf"
+    if not src.exists():
+        pytest.skip("generated fixtures missing")
+    calls: dict = {"extract": [], "alive": []}
+    live: list[weakref.ref] = []
+    real_extract, real_load = pdf_extract.extract_document, orchestrator._load_page_data
+
+    def extract(*a, **kw):
+        calls["extract"].append(kw.get("keep_geometry", True))
+        pages = real_extract(*a, **kw)
+        assert all(not p.segments for p in pages)
+        return pages
+
+    def load(project_id, document_id, index):
+        gc.collect()
+        calls["alive"].append(sum(1 for r in live if r() is not None))
+        page = real_load(project_id, document_id, index)
+        live.append(weakref.ref(page))
+        return page
+
+    monkeypatch.setattr(pdf_extract, "extract_document", extract)
+    monkeypatch.setattr(orchestrator, "_load_page_data", load)
+    pid = real_client.post("/api/projects", json={"name": "Streaming"}).json()["id"]
+    r = upload(real_client, pid, src.read_bytes(), filename="set.pdf")
+    job = wait_job(real_client, r.json()["job"]["id"], timeout=120)
+    assert job["status"] == "done", job
+    assert calls["extract"] == [False]
+    assert len(calls["alive"]) > 8 and max(calls["alive"]) == 0, calls["alive"]
+    sheets = real_client.get(f"/api/projects/{pid}/sheets").json()
+    assert sum(s["counts"]["pipes"] for s in sheets) > 50
+    assert not fixtures._INDEX_CACHE  # released at the end of the job

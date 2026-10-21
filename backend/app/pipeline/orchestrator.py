@@ -22,8 +22,10 @@ sheets the vector parser could not read.
 """
 from __future__ import annotations
 
+import gc
 import json
 import logging
+import sys
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
@@ -239,15 +241,37 @@ def build_project_legend(
     has no legend sheet) on which the vector parser found nothing — on a clean vector set
     it is never called.
     """
-    report = progress or (lambda _f, _m=None: None)
     warnings: list[str] = []
     legend = Legend()
     parts: list[Legend] = []
     for page, meta in zip(pages, metas):
-        part = _guard(warnings, "Legend reading", lambda: legend_parser.build_legend([page], [meta]), Legend())
+        part = _vector_legend_part(page, meta, warnings)
         parts.append(part)
         legend = _guard(warnings, "Legend merge", lambda: legend_parser.merge_legends(legend, part), legend)
+    for w in warnings:
+        log.warning("Legend: %s", w)
+    return _llm_legend(legend, pages, metas, parts, doc_dir, use_llm, progress)
 
+
+def _vector_legend_part(page: PageData, meta: SheetMeta, warnings: list[str]) -> Legend:
+    """The vector legend parse of one page (needs the page's full geometry)."""
+    return _guard(warnings, "Legend reading", lambda: legend_parser.build_legend([page], [meta]), Legend())
+
+
+def _llm_legend(
+    legend: Legend,
+    pages: Sequence[PageData],
+    metas: Sequence[SheetMeta],
+    parts: Sequence[Legend],
+    doc_dir: Path,
+    use_llm: bool,
+    progress: Optional[Progress] = None,
+) -> Legend:
+    """Second legend step: the vision LLM for legend / schedule sheets the vector parse
+    could not read. ``pages`` may be geometry-free stubs (only index, size and image are
+    used); ``parts`` are the per-page vector parses."""
+    report = progress or (lambda _f, _m=None: None)
+    warnings: list[str] = []
     if use_llm:
         has_legend_sheet = any(m.sheet_type == "legend" for m in metas)
         todo: list[tuple[PageData, bool, bool]] = []
@@ -381,20 +405,38 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     pdf_path = storage.source_pdf_path(project_id, document_id)
 
     # 1. Extraction + rendering --------------------------------------------------------
+    # Pages come back as geometry-free stubs; each step below loads one page's geometry
+    # from the page cache at a time, so memory does not grow with the number of sheets.
     progress(_P_EXTRACT[0], "Opening the drawing set")
-    pages: list[PageData] = list(
-        pdf_extract.extract_document(
-            str(pdf_path),
-            str(doc_dir),
-            render_dpi=get_settings().RENDER_DPI,
-            progress=_extract_progress(progress),
+    try:
+        stubs: list[PageData] = list(
+            pdf_extract.extract_document(
+                str(pdf_path),
+                str(doc_dir),
+                render_dpi=get_settings().RENDER_DPI,
+                progress=_extract_progress(progress),
+                keep_geometry=False,
+            )
+            or []
         )
-        or []
-    )
-    if not pages:
-        raise RuntimeError("No pages could be read from the PDF")
-    pages.sort(key=lambda p: p.index)
-    n = len(pages)
+        if not stubs:
+            raise RuntimeError("No pages could be read from the PDF")
+        stubs.sort(key=lambda p: p.index)
+        _analyze_pages(project_id, document_id, doc_dir, stubs, settings, use_llm, progress)
+    finally:
+        _release_memory()
+
+
+def _analyze_pages(
+    project_id: str,
+    document_id: str,
+    doc_dir: Path,
+    stubs: list[PageData],
+    settings: Any,
+    use_llm: bool,
+    progress: Progress,
+) -> None:
+    n = len(stubs)
 
     # 2. Sheet rows right away so thumbnails show while we analyze --------------------
     with db.session_scope() as s:
@@ -403,40 +445,51 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
             storage.delete_document_dir(project_id, document_id)
             return
         s.execute(delete(Sheet).where(Sheet.document_id == document_id))  # re-run: start clean
-        rows = [persistence.new_sheet_from_page(project_id, document_id, p) for p in pages]
+        rows = [persistence.new_sheet_from_page(project_id, document_id, p) for p in stubs]
         s.add_all(rows)
         s.flush()
         sheet_ids = [r.id for r in rows]
         doc.page_count = n
-        doc.kind = _doc_kind(pages)
+        doc.kind = _doc_kind(stubs)
 
-    # 3. Sheet metadata ------------------------------------------------------------------
+    # 3. Sheet metadata + the vector legend parse (one page's geometry at a time) --------
     metas: list[SheetMeta] = []
+    parts: list[Legend] = []
+    legend_warnings: list[str] = []
+    vector_legend = Legend()
     meta_progress = _span(progress, *_P_META)
-    for i, (page, sheet_id) in enumerate(zip(pages, sheet_ids)):
-        ai = use_llm and page.is_raster
+    for i, (stub, sheet_id) in enumerate(zip(stubs, sheet_ids)):
+        ai = use_llm and stub.is_raster
         meta_progress(i / n, f"Reading title blocks{' with AI' if ai else ''} (sheet {i + 1} of {n})")
         warnings: list[str] = []
-        meta = _detect_meta(page, doc_dir / page.image, use_llm, warnings)
+        page = _load_page_data(project_id, document_id, stub.index)
+        meta = _detect_meta(page, doc_dir / stub.image, use_llm, warnings)
         metas.append(meta)
+        part = _vector_legend_part(page, meta, legend_warnings)
+        parts.append(part)
+        vector_legend = _guard(legend_warnings, "Legend merge",
+                               lambda: legend_parser.merge_legends(vector_legend, part), vector_legend)
+        del page
         with db.session_scope() as s:
             sheet = s.get(Sheet, sheet_id)
             if sheet is not None:
                 persistence.apply_meta(sheet, meta)
                 sheet.warnings = persistence.dedupe([*(sheet.warnings or []), *warnings])
+    for w in legend_warnings:
+        log.warning("Legend: %s", w)
 
-    # 4. Project legend + symbol library -------------------------------------------------
+    # 4. Project legend (LLM only where the vector parse found nothing) + symbol library --
     legend_progress = _span(progress, *_P_LEGEND)
     legend_progress(0.0, "Reading legends and schedules")
     legend: Optional[Legend]
     try:
-        legend = build_project_legend(pages, metas, doc_dir, use_llm, progress=legend_progress)
+        legend = _llm_legend(vector_legend, stubs, metas, parts, doc_dir, use_llm, progress=legend_progress)
         _save_legend(legend, doc_dir)
     except Exception:  # noqa: BLE001
         log.warning("Legend assembly failed; analyzing without a legend", exc_info=True)
         legend = None
-    analyzable = [p for p, m in zip(pages, metas) if _skip_reason(p, m) is None]
-    library = _symbol_library(legend, pages) if analyzable else []
+    analyzable = [p for p, m in zip(stubs, metas) if _skip_reason(p, m) is None]
+    library = _symbol_library(legend, _legend_pages(project_id, document_id, legend)) if analyzable else []
 
     # 5. Detection per sheet -------------------------------------------------------------
     base = PipelineSettings(style_overrides=dict(settings.style_overrides), use_llm=use_llm)
@@ -444,18 +497,21 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     totals = {"ready": 0, "pipes": 0, "fittings": 0, "fixtures": 0, "raster": 0}
     n_analyze = max(1, len(analyzable))
     k = 0
-    for i, (page, meta, sheet_id) in enumerate(zip(pages, metas, sheet_ids)):
-        label = sheet_label(meta, page.index)
-        will_analyze = _skip_reason(page, meta) is None
+    for stub, meta, sheet_id in zip(stubs, metas, sheet_ids):
+        label = sheet_label(meta, stub.index)
+        will_analyze = _skip_reason(stub, meta) is None
         step = _span(detect_progress, k / n_analyze, (k + 1) / n_analyze)
         if will_analyze:
             k += 1
             step(0.0, f"Analyzing {label} (sheet {k} of {len(analyzable)})")
         try:
+            page = _load_page_data(project_id, document_id, stub.index) if will_analyze else stub
             _analyze_one(sheet_id, page, meta, legend, library, base, step, totals)
         except Exception as exc:  # noqa: BLE001 - one bad sheet must not fail the set
             log.exception("Analysis of %s failed", label)
             _mark_sheet_error(sheet_id, f"Automatic analysis failed: {type(exc).__name__}: {str(exc)[:300]}")
+        finally:
+            page = None  # noqa: F841 - drop this sheet's geometry before loading the next
 
     # 6. Done ----------------------------------------------------------------------------
     if _cleanup_if_deleted(project_id, document_id):
@@ -466,6 +522,21 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
             doc.status = "ready"
             doc.error = None
     progress(1.0, _summary_message(n, totals))
+
+
+def _release_memory() -> None:
+    """After a job: drop cached page indexes and hand freed memory back to the OS."""
+    try:
+        clear = getattr(fixtures, "clear_index_cache", None)
+        if clear is not None:
+            clear()
+        gc.collect()
+        if sys.platform.startswith("linux"):
+            import ctypes
+
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:  # noqa: BLE001 - best effort only
+        log.debug("Memory release after analysis failed", exc_info=True)
 
 
 def _summary_message(n: int, totals: dict[str, int]) -> str:
@@ -488,6 +559,9 @@ def _skip_reason(page: PageData, meta: SheetMeta) -> Optional[str]:
         kind = " ".join(x for x in (meta.discipline, meta.sheet_type) if x and x not in ("unknown", "other"))
         return f"Automatic detection skipped ({kind or 'not a piping plan'}) — use Re-analyze to force it."
     if not page.has_vector:
+        too_complex = getattr(pdf_extract, "WARN_TOO_COMPLEX", None)
+        if too_complex and too_complex in (page.warnings or []):
+            return too_complex  # extraction already said why (and kept no geometry)
         return NO_VECTOR_WARNING
     return None
 
@@ -609,14 +683,18 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         progress(1.0, f"{label} is a scanned image — use the manual takeoff tools")
         return
 
-    page = _load_page_data(project_id, document_id, page_index)
-    legend = load_legend(project_id, document_id)
-    library = _symbol_library(legend, _legend_pages(project_id, document_id, legend))
-    use_llm = llm_enabled(settings.use_llm)
-    pipeline_settings = PipelineSettings(style_overrides={**settings.style_overrides, **merged}, use_llm=use_llm)
-    analysis = analyze_page(
-        page, meta, legend, pipeline_settings, symbol_library=library, progress=_span(progress, 0.1, 0.9)
-    )
+    try:
+        page = _load_page_data(project_id, document_id, page_index)
+        legend = load_legend(project_id, document_id)
+        library = _symbol_library(legend, _legend_pages(project_id, document_id, legend))
+        use_llm = llm_enabled(settings.use_llm)
+        pipeline_settings = PipelineSettings(style_overrides={**settings.style_overrides, **merged}, use_llm=use_llm)
+        analysis = analyze_page(
+            page, meta, legend, pipeline_settings, symbol_library=library, progress=_span(progress, 0.1, 0.9)
+        )
+        del page, library
+    finally:
+        _release_memory()
 
     progress(0.92, f"Saving results for {label}")
     with db.session_scope() as s:

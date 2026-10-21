@@ -71,6 +71,7 @@ log = logging.getLogger(__name__)
 __all__ = [
     "SymbolTemplate",
     "build_symbol_library",
+    "clear_index_cache",
     "detect_fixtures",
     "find_fixture_tags",
     "find_similar",
@@ -346,6 +347,13 @@ def _index(page: PageData) -> _PageIndex:
         while len(_INDEX_CACHE) > 6:
             _INDEX_CACHE.popitem(last=False)
     return idx
+
+
+def clear_index_cache() -> None:
+    """Drop every cached `_PageIndex` (they hold page paths and spatial trees); called at
+    the end of an analysis job so the worker gives the memory back."""
+    with _INDEX_LOCK:
+        _INDEX_CACHE.clear()
 
 
 # ----------------------------------------------------------------------------- tag tokens

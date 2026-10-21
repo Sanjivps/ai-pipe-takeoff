@@ -10,7 +10,7 @@ Public API (fixed by ``docs/ARCHITECTURE.md``)::
     extract_document(pdf_path, out_dir, render_dpi=150, thumb_width=480, progress=None)
         -> list[PageData]
     extract_page(page, index) -> PageData            # geometry only, no rendering
-    load_page(out_dir, index) -> PageData            # read the JSON cache
+    load_page(out_dir, index) -> PageData            # read the page cache
     render_page(pdf_path, index, out_path, dpi)      # (re-)render one sheet PNG
 
 Coordinate convention
@@ -88,6 +88,8 @@ should take the same lock.
 """
 from __future__ import annotations
 
+import dataclasses
+import gzip
 import json
 import logging
 import math
@@ -95,7 +97,7 @@ import os
 import re
 import threading
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Optional, Sequence
 
@@ -157,6 +159,14 @@ MAX_RENDER_SIDE = 12_000
 MIN_RENDER_DPI = 9
 #: Page size used when a broken page does not even report its size (US letter).
 _FALLBACK_SIZE = (612.0, 792.0)
+#: Complexity guard: a page with more drawing items / segments than this is not kept as
+#: geometry (memory and cache size stay bounded); it goes down the manual-tools path.
+MAX_DRAWINGS_PER_PAGE = 300_000
+MAX_SEGMENTS_PER_PAGE = 1_500_000
+#: Page cache: gzip-compressed, column-by-column JSON (``format`` 2). Legacy row-by-row
+#: ``page_NNN.json`` files are still read.
+CACHE_FORMAT = 2
+_CACHE_GZ_LEVEL = 1
 
 _NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
@@ -165,6 +175,7 @@ WARN_NO_LINEWORK = "The drawing linework on this page could not be read (damaged
 WARN_NO_TEXT = "The text on this page could not be read (damaged PDF content)."
 WARN_UNREADABLE_PAGE = "This page could not be read from the PDF; it is shown blank."
 WARN_RENDER_FAILED = "The sheet image could not be rendered; a blank placeholder is shown."
+WARN_TOO_COMPLEX = "Sheet too complex for automatic detection; use manual tools."
 
 
 # ======================================================================= public API
@@ -176,13 +187,20 @@ def extract_document(
     render_dpi: int = 150,
     thumb_width: int = 480,
     progress: Optional[ProgressFn] = None,
+    *,
+    keep_geometry: bool = True,
 ) -> list[PageData]:
     """Extract, render and cache every page of ``pdf_path`` under ``out_dir``.
 
     Writes ``pages/page_{i:03d}.png`` (at ``render_dpi``, possibly lower for huge
     sheets), ``pages/thumb_{i:03d}.png`` (``thumb_width`` px wide) and
-    ``cache/page_{i:03d}.json`` (the returned ``PageData`` via the ``types`` JSON
-    format). ``PageData.image`` / ``.thumb`` are relative to ``out_dir``.
+    ``cache/page_{i:03d}.json.gz`` (the page, read back by :func:`load_page`).
+    ``PageData.image`` / ``.thumb`` are relative to ``out_dir``.
+
+    ``keep_geometry=False`` returns light *stubs* instead (no styles / paths / segments /
+    texts / layers; index, size, flags, images and warnings kept) so a caller that
+    processes one page at a time never holds the whole set's geometry; it reloads each
+    page with :func:`load_page`.
 
     ``progress(fraction, message)`` is called once before the first page (0.0) and
     after every page; exceptions raised by the callback propagate (that is how a
@@ -215,9 +233,11 @@ def extract_document(
                     page, data, out / image_rel, out / thumb_rel, render_dpi, thumb_width
                 )
                 _drain_mupdf_warnings(i)
-            _write_atomic(out / "cache" / f"page_{i:03d}.json", _page_to_json(data).encode("utf-8"))
-            pages.append(data)
-            _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} ({_page_kind(data)})")
+            _write_atomic(_cache_path(out, i), gzip.compress(_page_to_json(data).encode("utf-8"), _CACHE_GZ_LEVEL))
+            kind = _page_kind(data)
+            pages.append(data if keep_geometry else page_stub(data))
+            del data  # with keep_geometry=False only one page's geometry is alive at a time
+            _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} ({kind})")
         return pages
     finally:
         with MUPDF_LOCK:
@@ -237,7 +257,20 @@ def extract_page(page: pymupdf.Page, index: int) -> PageData:
         matrix = _rotation_matrix(page)
 
         try:
-            geometry = _build_geometry(_get_drawings(page), matrix, width, height)
+            drawings = _get_drawings(page)
+            if len(drawings) > MAX_DRAWINGS_PER_PAGE:
+                log.warning("page %d: %d drawing items; too complex for automatic detection", index, len(drawings))
+                del drawings
+                geometry = _Geometry()
+                warnings.append(WARN_TOO_COMPLEX)
+            else:
+                geometry = _build_geometry(drawings, matrix, width, height)
+                del drawings
+                if len(geometry.segments) > MAX_SEGMENTS_PER_PAGE:
+                    log.warning("page %d: %d segments; too complex for automatic detection", index,
+                                len(geometry.segments))
+                    geometry = _Geometry()
+                    warnings.append(WARN_TOO_COMPLEX)
         except Exception:  # noqa: BLE001 - one broken content stream must not kill the job
             log.warning("page %d: drawing extraction failed; no linework extracted", index, exc_info=True)
             geometry = _Geometry()
@@ -285,10 +318,24 @@ def extract_page(page: pymupdf.Page, index: int) -> PageData:
 def load_page(out_dir: str, index: int) -> PageData:
     """Load the cached ``PageData`` of page ``index`` written by :func:`extract_document`.
 
-    Raises ``FileNotFoundError`` if the page was never extracted into ``out_dir``.
+    Reads ``cache/page_NNN.json.gz`` (columnar format 2), else a legacy
+    ``cache/page_NNN.json`` written by earlier versions. Raises ``FileNotFoundError`` if
+    the page was never extracted into ``out_dir``.
     """
-    path = Path(out_dir) / "cache" / f"page_{index:03d}.json"
-    return page_from_json(path.read_text(encoding="utf-8"))
+    path = _cache_path(Path(out_dir), index)
+    if path.exists():
+        return page_from_json(gzip.decompress(path.read_bytes()).decode("utf-8"))
+    legacy = Path(out_dir) / "cache" / f"page_{index:03d}.json"
+    return page_from_json(legacy.read_text(encoding="utf-8"))
+
+
+def page_stub(data: PageData) -> PageData:
+    """``data`` without its geometry (styles, paths, segments, texts, layers)."""
+    return dataclasses.replace(data, styles={}, paths=[], segments=[], texts=[], layers=[])
+
+
+def _cache_path(out: Path, index: int) -> Path:
+    return out / "cache" / f"page_{index:03d}.json.gz"
 
 
 def render_page(pdf_path: str, index: int, out_path: str, dpi: int) -> int:
@@ -1328,15 +1375,15 @@ def _drain_mupdf_warnings(index: int) -> None:
 
 
 def _page_to_json(data: PageData) -> str:
-    """``types.to_json(data)`` without ``dataclasses.asdict`` (3x faster, same output)."""
-    try:
-        d = dict(vars(data))
-        d["styles"] = {k: vars(v) for k, v in data.styles.items()}
-        d["paths"] = [vars(p) for p in data.paths]
-        d["segments"] = [vars(s) for s in data.segments]
-        d["texts"] = [vars(t) for t in data.texts]
-    except TypeError:  # dataclasses switched to __slots__: use the reference encoder
-        return to_json(data)
+    """The page cache document (format 2): ``types.to_json`` layout, except that paths,
+    segments and texts are stored column by column (one list per dataclass field) - about
+    half the size and much faster to load. ``types.page_from_json`` reads both layouts."""
+    d = {f.name: getattr(data, f.name) for f in fields(PageData)}
+    d["styles"] = {k: dataclasses.asdict(v) for k, v in data.styles.items()}
+    for name, cls, items in (("paths", VPath, data.paths), ("segments", Segment, data.segments),
+                             ("texts", TextSpan, data.texts)):
+        d[name] = {f.name: [getattr(x, f.name) for x in items] for f in fields(cls)}
+    d["format"] = CACHE_FORMAT
     return json.dumps(d, separators=(",", ":"))
 
 

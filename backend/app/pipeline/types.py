@@ -21,7 +21,7 @@ Everything here is plain dataclasses so pages can be cached as JSON
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal, Optional
 
 Point = tuple[float, float]
@@ -319,12 +319,24 @@ def _tup(v: Any) -> Any:
     return tuple(v) if isinstance(v, list) else v
 
 
+def _from_columns(cls: type, cols: dict, tuple_fields: tuple[str, ...] = ()) -> list:
+    """Rebuild dataclass rows from a column-by-column dict (page cache format 2)."""
+    names = [f.name for f in fields(cls)]
+    columns = [map(tuple, cols[n]) if n in tuple_fields else cols[n] for n in names]
+    return list(map(cls, *columns))
+
+
 def page_from_json(s: str) -> PageData:
+    """PageData from ``to_json`` output (row by row) or the columnar page cache (format 2)."""
     d = json.loads(s)
+    d.pop("format", None)
     d["styles"] = {k: Style(**v) for k, v in d.get("styles", {}).items()}
-    d["paths"] = [VPath(**{**p, "bbox": _tup(p["bbox"])}) for p in d.get("paths", [])]
-    d["segments"] = [Segment(**sg) for sg in d.get("segments", [])]
-    d["texts"] = [TextSpan(**{**t, "bbox": _tup(t["bbox"])}) for t in d.get("texts", [])]
+    paths, segs, texts = d.get("paths", []), d.get("segments", []), d.get("texts", [])
+    d["paths"] = (_from_columns(VPath, paths, ("bbox",)) if isinstance(paths, dict)
+                  else [VPath(**{**p, "bbox": _tup(p["bbox"])}) for p in paths])
+    d["segments"] = _from_columns(Segment, segs) if isinstance(segs, dict) else [Segment(**sg) for sg in segs]
+    d["texts"] = (_from_columns(TextSpan, texts, ("bbox",)) if isinstance(texts, dict)
+                  else [TextSpan(**{**t, "bbox": _tup(t["bbox"])}) for t in texts])
     return PageData(**d)
 
 

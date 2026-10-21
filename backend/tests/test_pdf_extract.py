@@ -878,9 +878,8 @@ def test_extract_document_outputs_and_cache(tmp_path):
         assert abs(img.w - page.width * 100 / 72) <= 1 and abs(img.h - page.height * 100 / 72) <= 1
         thumb = pymupdf.Pixmap(str(out / page.thumb))
         assert thumb.w == 200 and abs(thumb.h - 200 * page.height / page.width) <= 1
-        cached = (out / "cache" / f"page_{i:03d}.json").read_text()
-        assert cached == to_json(page), "cache must be exactly types.to_json(PageData)"
-        assert pe.load_page(str(out), i) == page == page_from_json(cached)
+        assert (out / "cache" / f"page_{i:03d}.json.gz").is_file()
+        assert pe.load_page(str(out), i) == page == page_from_json(to_json(page))
     # rendered PNG of the rotated page is in display space: segment midpoints are inked
     gray = np.asarray(cv2_gray(out / pages[1].image))
     for s in pages[1].segments:
@@ -897,12 +896,56 @@ def cv2_gray(path: Path) -> np.ndarray:
     return cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
 
 
-def test_fast_json_matches_reference_encoder():
+def test_columnar_cache_round_trips_and_reads_the_reference_layout():
     page = _scene_page(90)
     data = pe.extract_page(page, 0)
-    assert pe._page_to_json(data) == to_json(data)
-    assert json.loads(pe._page_to_json(data))["segments"][0].keys() == {
-        "id", "x1", "y1", "x2", "y2", "style", "path_id", "curve"}
+    doc = json.loads(pe._page_to_json(data))
+    assert doc["format"] == pe.CACHE_FORMAT
+    assert doc["segments"].keys() == {"id", "x1", "y1", "x2", "y2", "style", "path_id", "curve"}
+    assert len(doc["segments"]["x1"]) == len(data.segments) > 0
+    assert page_from_json(pe._page_to_json(data)) == data == page_from_json(to_json(data))
+
+
+def test_page_cache_is_compressed_and_legacy_json_still_loads(tmp_path):
+    import gzip
+
+    data = pe.extract_page(_scene_page(0), 0)
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "page_000.json").write_text(to_json(data))  # written by an earlier version
+    assert pe.load_page(str(tmp_path), 0) == data
+    gz = tmp_path / "cache" / "page_000.json.gz"
+    gz.write_bytes(gzip.compress(pe._page_to_json(data).encode()))
+    (tmp_path / "cache" / "page_000.json").write_text("{not json")  # the new cache wins
+    assert pe.load_page(str(tmp_path), 0) == data
+    assert gz.stat().st_size < 0.5 * len(to_json(data))
+
+
+def test_extract_document_without_geometry_returns_stubs(tmp_path):
+    src = GENERATED / "set_basic.pdf"
+    if not src.exists():
+        pytest.skip("generated fixtures missing")
+    full = pe.extract_document(str(src), str(tmp_path / "a"), render_dpi=20)
+    stubs = pe.extract_document(str(src), str(tmp_path / "b"), render_dpi=20, keep_geometry=False)
+    assert len(stubs) == len(full) > 1
+    for s, f in zip(stubs, full):
+        assert not (s.segments or s.paths or s.texts or s.styles or s.layers)
+        assert (s.index, s.width, s.height, s.rotation, s.has_vector, s.is_raster, s.image, s.thumb, s.image_dpi,
+                s.warnings) == (f.index, f.width, f.height, f.rotation, f.has_vector, f.is_raster, f.image, f.thumb,
+                                f.image_dpi, f.warnings)
+        assert pe.load_page(str(tmp_path / "b"), s.index) == f
+
+
+def test_too_complex_page_keeps_no_geometry(monkeypatch):
+    page = _scene_page(0)
+    assert pe.extract_page(page, 0).segments
+    monkeypatch.setattr(pe, "MAX_DRAWINGS_PER_PAGE", 3)
+    data = pe.extract_page(page, 0)
+    assert not data.segments and not data.paths and not data.has_vector and not data.is_raster
+    assert data.warnings == [pe.WARN_TOO_COMPLEX] and data.texts  # text is still read
+    monkeypatch.setattr(pe, "MAX_DRAWINGS_PER_PAGE", 10**9)
+    monkeypatch.setattr(pe, "MAX_SEGMENTS_PER_PAGE", 5)
+    data = pe.extract_page(page, 0)
+    assert not data.segments and data.warnings == [pe.WARN_TOO_COMPLEX]
 
 
 def test_load_page_missing_raises(tmp_path):
