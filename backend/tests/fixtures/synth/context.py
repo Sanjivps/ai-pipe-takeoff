@@ -9,12 +9,12 @@ tags and labels, renders the network and records everything as ground truth.
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
-from .canvas import Canvas, text_geometry
+from .canvas import Canvas
 from .geom import BBox, Pt, bbox_of, bbox_union, inflate
-from .layout import HARD, SOFT, Obstacles
+from .layout import HARD, Obstacles
 from .model import FixtureRec, View, ViewKind
 from .network import LABEL_SIZE, Network
 from .styles import Pen, RenderOptions

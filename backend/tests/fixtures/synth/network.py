@@ -10,12 +10,14 @@ from __future__ import annotations
 import math
 import random
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
 
+from shapely.geometry import LineString
+
 from .canvas import Canvas, text_geometry, text_width
-from .geom import (BBox, Pt, Vec, add, angle_between, bbox_of, cumulative, dist, mul, point_at, polyline_length,
-                   project_on_segment, readable_angle, rotated_rect, segment_intersection, sub_polyline, text_axes)
+from .geom import (Pt, Vec, add, angle_between, bbox_of, cumulative, dist, mul, polyline_length, project_on_segment,
+                   readable_angle, rotated_rect, segment_intersection, sub_polyline, text_axes)
 from .layout import HARD, Obstacles, rect_polygon
 from .model import DEFAULT_TOKENS, SYSTEM_RANK, Label, Run, View
 
@@ -120,6 +122,9 @@ class Network:
         """Derive fittings from the run topology (model space). Raises on ambiguous topology
         so a badly designed sheet fails loudly instead of producing a wrong oracle."""
         runs = self.runs
+        if not runs:
+            self._junction_ends = {}
+            return []
         ends: dict[tuple[float, ...], list[tuple[int, str]]] = defaultdict(list)
         interior_vertices: dict[tuple[float, ...], tuple[int, int]] = {}
         for ri, r in enumerate(runs):
@@ -327,9 +332,7 @@ class Network:
                 for cand in self._candidates(lab, p, ang, tv, w, h, size):
                     shapes = [rect_polygon(c) for c in cand["rects"]]
                     if cand.get("leader"):
-                        from shapely.geometry import LineString
-                        shapes.append(LineString(cand["leader"][1:]).buffer(0.3) if len(cand["leader"]) > 2
-                                      else LineString(cand["leader"]).buffer(0.01))
+                        shapes.append(LineString(cand["leader"]).buffer(0.01))
                     score = min(obs.score(sh, own_owner if lab.mode != "leader" else {f"{run.name}#{k}"})
                                 for sh in shapes)
                     score -= pref_pen + cand.get("cost", 0.0)

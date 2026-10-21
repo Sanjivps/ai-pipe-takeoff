@@ -100,7 +100,7 @@ def _enlarged_plan(sc: "SheetContext") -> "ViewContext":
             labels=[Label(pref=0.94), Label(pref=0.73)])
     for f, size, nm, lab in ((wc1, 3, "san_wc1", True), (wc3, 3, "san_wc3", True), (wc2, 3, "san_wc2", True),
                              (wc4, 3, "san_wc4", True), (ur, 2, "san_ur", True), (lv1, 2, "san_lv1", False),
-                             (lv2, 2, "san_lv2", True), (lv3, 2, "san_lv3", True), (lv4, 2, "san_lv4", False)):
+                             (lv2, 2, "san_lv2", False), (lv3, 2, "san_lv3", True), (lv4, 2, "san_lv4", False)):
         net.add("SAN", size, [f["waste"], (14.0, f["waste"][1])], token="W", name=nm,
                 labels=Label(pref=0.4) if lab else False)
     net.add("SAN", 3, [fdm["waste"], (14.0, 8.0)], token="W", name="san_fdm", labels=Label(pref=0.3))

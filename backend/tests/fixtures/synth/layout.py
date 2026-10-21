@@ -70,16 +70,21 @@ class Obstacles:
             o for o in self._dynamic if o.geom.intersects(probe)]
         best = CLEAR_CAP
         penalty = 0.0
+        overlap = 0.0
         for o in cands:
             if o.owner is not None and o.owner in ign:
                 continue
             if o.weight >= HARD and o.geom.intersects(shape):
-                return -1.0 - shape.intersection(o.geom).length - shape.intersection(o.geom).area
+                inter = shape.intersection(o.geom)
+                overlap += 1.0 + inter.length + inter.area
+                continue
             d = o.geom.distance(shape)
             if o.weight >= HARD:
                 best = min(best, d)
             else:
                 penalty += o.weight * (max(0.0, CLEAR_CAP - d) / CLEAR_CAP + (1.0 if d == 0 else 0.0))
+        if overlap:
+            return -overlap  # collides: the least total overlap is the least bad
         return best - penalty * 3.0
 
     def hits(self, shape: BaseGeometry) -> tuple[int, int]:

@@ -72,7 +72,7 @@ def frame(sc: "SheetContext", sheet_number: str, title_lines: Sequence[str]) -> 
     y += 12.0
     cv.line((x0, y), (x1, y), tb)
     # rotated project name block (reads bottom-to-top, like the client's set)
-    band_top, band_bot = y + 20.0, y + 20.0 + 0.36 * H
+    band_bot = y + 20.0 + 0.36 * H
     cx = x0 + 44.0
     cv.text((cx, band_bot), PROJECT["name"], 24.0, angle=90.0, role="titleblock", bold=True)
     cv.text((cx + 26.0, band_bot), PROJECT["store"], 11.0, angle=90.0, role="titleblock", bold=True)

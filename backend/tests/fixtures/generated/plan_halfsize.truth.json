@@ -1104,7 +1104,7 @@
      ],
      "length_ft": 2.164,
      "counted": true,
-     "labeled": true,
+     "labeled": false,
      "riser_start": false,
      "riser_end": false
     },
@@ -3417,27 +3417,6 @@
      "size_in": 0.5,
      "existing": false,
      "pipe_id": "cw_trap_primer",
-     "view_index": 0,
-     "extra": null,
-     "extra_bbox": null
-    },
-    {
-     "text": "3/4\"CW",
-     "bbox": [
-      375.931,
-      265.147,
-      387.869,
-      269.956
-     ],
-     "angle": 0.0,
-     "mode": "leader",
-     "system": "CW",
-     "systems": [
-      "CW"
-     ],
-     "size_in": 0.75,
-     "existing": false,
-     "pipe_id": "cw_wh",
      "view_index": 0,
      "extra": null,
      "extra_bbox": null

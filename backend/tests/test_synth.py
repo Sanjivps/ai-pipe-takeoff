@@ -8,7 +8,6 @@ PDF actually drawn (rendered pixels, extracted text, layers, pens, page geometry
 from __future__ import annotations
 
 import json
-import math
 import random
 from collections import Counter
 from pathlib import Path
@@ -313,7 +312,8 @@ def test_iso_fittings_are_3d():
 
 # ============================================================================ faithful to the PDF
 
-def _pipe_pixel_coverage(page: pymupdf.Page, pipes: list[dict], dpi: int = 100, page_truth: dict | None = None) -> float:
+def _pipe_pixel_coverage(page: pymupdf.Page, pipes: list[dict], dpi: int = 100,
+                         page_truth: dict | None = None) -> float:
     """Fraction of points sampled along truth pipes that land on dark pixels. With
     ``page_truth``, points inside inline-label gaps and crossing breaks are skipped
     (those are intentionally not drawn), so a faithful drawing scores ~1.0."""

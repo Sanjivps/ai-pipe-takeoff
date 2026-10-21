@@ -14,6 +14,7 @@ from .frame import frame
 from .geom import BBox, bbox_union
 from .styles import Pen
 from .symbols import arrow_leader
+from .tables import table
 
 if TYPE_CHECKING:
     from .context import SheetContext
@@ -198,8 +199,8 @@ def _symbols(sc: "SheetContext", x: float, y: float) -> list[dict]:
 
 
 def _materials(sc: "SheetContext", x: float, y: float) -> None:
-    from .tables import table
-    table(sc, x, y, "PIPE MATERIAL SCHEDULE", [("SYSTEM", 150.0, "l"), ("MATERIAL", 200.0, "l"), ("JOINTS", 110.0, "l")],
+    cols = [("SYSTEM", 150.0, "l"), ("MATERIAL", 200.0, "l"), ("JOINTS", 110.0, "l")]
+    table(sc, x, y, "PIPE MATERIAL SCHEDULE", cols,
           [["SANITARY / WASTE / VENT", "PVC DWV SCHEDULE 40", "SOLVENT WELD"],
            ["STORM DRAIN", "PVC DWV SCHEDULE 40", "SOLVENT WELD"],
            ["DOMESTIC WATER (CW/HW/HWR)", "COPPER TYPE L, HARD DRAWN", "SOLDER / PRESS"],
@@ -208,9 +209,8 @@ def _materials(sc: "SheetContext", x: float, y: float) -> None:
 
 
 def _mounting_heights(sc: "SheetContext", x: float, y: float) -> None:
-    from .tables import table
-    table(sc, x, y, "STANDARD MOUNTING HEIGHTS", [("FIXTURE", 200.0, "l"), ("STANDARD", 110.0, "c"),
-                                                   ("ADA", 110.0, "c")],
+    cols = [("FIXTURE", 200.0, "l"), ("STANDARD", 110.0, "c"), ("ADA", 110.0, "c")]
+    table(sc, x, y, "STANDARD MOUNTING HEIGHTS", cols,
           [["LAVATORY (TO RIM)", "34\" AFF", "34\" AFF"], ["URINAL (TO RIM)", "24\" AFF", "17\" AFF"],
            ["WATER CLOSET (TO SEAT)", "15\" AFF", "17\"-19\" AFF"],
            ["WATER COOLER (TO SPOUT)", "41\" AFF", "36\" AFF"], ["HOSE BIBB", "24\" AFF", "-"]])

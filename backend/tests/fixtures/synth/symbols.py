@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Optional, Sequence
 
 from shapely.geometry import LineString, box
 
-from .canvas import CAP, text_geometry, text_width
+from .canvas import text_width
 from .geom import BBox, Pt, bbox_of, bbox_union, dist, inflate
-from .layout import HARD, SOFT
+from .layout import HARD
 from .model import FixtureRec
 
 if TYPE_CHECKING:

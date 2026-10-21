@@ -33,7 +33,7 @@ def build(sc: "SheetContext") -> None:
     cv.text((x0, y0 + 120.0), "PLUMBING AND MECHANICAL CONSTRUCTION DOCUMENTS", 18.0, role="anno", bold=True)
     cv.line((x0, y0 + 130.0), (x0 + 900.0, y0 + 130.0), sc.pen("anno"))
     table(sc, x0, y0 + 200.0, "SHEET INDEX", [("SHEET", 90.0, "c"), ("SHEET TITLE", 380.0, "l")],
-               [list(r) for r in INDEX], row_h=22.0, size=8.0)
+          [list(r) for r in INDEX], row_h=22.0, size=8.0)
     notes_block(sc, x0 + 560.0, y0 + 200.0, 420.0, "PROJECT DIRECTORY:", [
         "OWNER: MERIDIAN MUSIC RETAIL GROUP - FACILITIES DEPARTMENT",
         "ARCHITECT: STUDIO NORTH ARCHITECTS",

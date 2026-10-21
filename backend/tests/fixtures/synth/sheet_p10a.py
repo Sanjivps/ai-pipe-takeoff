@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 
 from . import building_a
 from .frame import frame
-from .geom import bbox_union
 from .model import Label
 from .symbols import fixture, keyed_note, notes_block, revision_cloud, view_title
 
@@ -134,7 +133,7 @@ def build(sc: "SheetContext") -> None:
     net.add("CW", 0.5, [(27.6, 14.6), (21.82, 14.6)], token="T", name="cw_trap_primer", labels=Label(pref=0.5))
     for f, nm in ((lv2, "cw_lv2"), (lv3, "cw_lv3"), (lv4, "cw_lv4")):
         net.add("CW", 0.5, [(f["cw"][0], 19.0), f["cw"]], name=nm, labels=False)
-    net.add("CW", 0.75, [(wh["cw"][0], 19.0), wh["cw"]], name="cw_wh", labels=Label(mode="leader"))
+    net.add("CW", 0.75, [(wh["cw"][0], 19.0), wh["cw"]], name="cw_wh", labels=False)
     net.add("CW", 0.5, [(39.6, 19.0), ewc["cw"]], name="cw_ewc", labels=Label(mode="leader", pref=0.2))
 
     # ---------------------------------------------------------------- domestic hot water / return
@@ -195,4 +194,4 @@ def _rtu_above(vc) -> None:
     vc.track_pts(pts)
     for p, q in zip(pts, pts[1:] + pts[:1]):
         vc.obs.add_polyline([p, q], 0.25)
-    vc.tag("RTU-1", bbox_union([(pts[0][0], pts[0][1], pts[2][0], pts[2][1])]), prefer="NE")
+    vc.tag("RTU-1", (pts[0][0], pts[0][1], pts[2][0], pts[2][1]), prefer="NE")

@@ -1425,7 +1425,7 @@
      ],
      "length_ft": 2.164,
      "counted": true,
-     "labeled": true,
+     "labeled": false,
      "riser_start": false,
      "riser_end": false
     },
@@ -3738,27 +3738,6 @@
      "size_in": 0.5,
      "existing": false,
      "pipe_id": "cw_trap_primer",
-     "view_index": 0,
-     "extra": null,
-     "extra_bbox": null
-    },
-    {
-     "text": "3/4\"CW",
-     "bbox": [
-      751.862,
-      530.295,
-      775.738,
-      539.913
-     ],
-     "angle": 0.0,
-     "mode": "leader",
-     "system": "CW",
-     "systems": [
-      "CW"
-     ],
-     "size_in": 0.75,
-     "existing": false,
-     "pipe_id": "cw_wh",
      "view_index": 0,
      "extra": null,
      "extra_bbox": null
@@ -6464,7 +6443,7 @@
      ],
      "length_ft": 2.25,
      "counted": true,
-     "labeled": true,
+     "labeled": false,
      "riser_start": false,
      "riser_end": false
     },
@@ -9361,27 +9340,6 @@
      "size_in": 2,
      "existing": false,
      "pipe_id": "san_ur",
-     "view_index": 0,
-     "extra": null,
-     "extra_bbox": null
-    },
-    {
-     "text": "2\"W",
-     "bbox": [
-      576.5,
-      644.595,
-      589.485,
-      654.213
-     ],
-     "angle": 0.0,
-     "mode": "break",
-     "system": "SAN",
-     "systems": [
-      "SAN"
-     ],
-     "size_in": 2,
-     "existing": false,
-     "pipe_id": "san_lv2",
      "view_index": 0,
      "extra": null,
      "extra_bbox": null
