@@ -1,0 +1,51 @@
+{
+  "name": "baseline",
+  "seed": 17,
+  "train_tile": 384,
+  "infer_tile": 640,
+  "overlap": 160,
+  "batch": 32,
+  "lr": 0.002,
+  "warmup_iters": 300,
+  "iters_per_epoch": 400,
+  "max_epochs": 14,
+  "patience": 5,
+  "time_budget_min": 40,
+  "workers": 5,
+  "val_tiles": 400,
+  "threshold": 0.35,
+  "classes": "auto",
+  "sources": {
+    "synthetic": {
+      "weight": 1.0
+    },
+    "truth_sets": {
+      "weight": 0.15,
+      "sets": [
+        {
+          "name": "set_raster",
+          "train_sheets": [
+            "P1.0B",
+            "P2.0"
+          ],
+          "eval_sheets": [
+            "P1.0A",
+            "P1.1",
+            "M1.0",
+            "MP1.0",
+            "G0.0"
+          ]
+        },
+        {
+          "name": "set_extended_raster",
+          "train_sheets": null,
+          "eval_sheets": []
+        }
+      ]
+    },
+    "datasets": {
+      "weight": 0.5,
+      "paths": []
+    }
+  }
+}

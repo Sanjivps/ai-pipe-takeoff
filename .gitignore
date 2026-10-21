@@ -34,6 +34,7 @@ frontend/dist/
 *.onnx
 /backend/runs/
 /backend/datasets/
+/backend/models/
 
 # OS / editor
 .DS_Store

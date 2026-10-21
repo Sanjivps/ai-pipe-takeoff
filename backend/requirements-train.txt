@@ -1,0 +1,9 @@
+# Training-only dependencies of the symbol detector (backend/detector, scripts/train_detector.py;
+# docs/DETECTOR.md). The server never imports them: production inference runs the exported
+# ONNX model on onnxruntime (requirements.txt). Permissive licences only:
+# PyTorch (BSD-3-Clause), ONNX (Apache-2.0), onnxscript (MIT). The default PyPI wheels are
+# CPU / Apple-MPS builds; on a rented NVIDIA GPU install the CUDA wheel from pytorch.org instead.
+-r requirements.txt
+torch==2.14.1
+onnx==1.23.2
+onnxscript==0.7.2

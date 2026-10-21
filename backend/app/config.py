@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     API_DOCS: bool = True
     #: Built SPA served in production (index.html fallback for client-side routes).
     FRONTEND_DIST: Path = REPO_DIR / "frontend" / "dist"
+    #: Symbol detector model for scanned sheets (ONNX, docs/DETECTOR.md). Empty = automatic:
+    #: ``$DATA_DIR/models/symbol_detector.onnx``, then ``backend/models/symbol_detector.onnx``.
+    DETECTOR_MODEL: str = ""
 
     @field_validator("DATA_DIR", "FRONTEND_DIST", mode="after")
     @classmethod
