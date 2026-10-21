@@ -202,6 +202,22 @@ export function systemBars(bySystemFt: Record<string, number>): SystemBar[] {
     .sort((a, b) => b.feet - a.feet || a.code.localeCompare(b.code));
 }
 
+/** The takeoff's suffix for a sheet sharing its number: ` (Set B.pdf)`, ` (file 2)`, ` #2`. */
+const COPY_SUFFIX = / (?:\((?:file \d+|[^()]+\.pdf)\)|#\d+)$/i;
+
+/** A takeoff sheet label without the file that tells copies apart: `P1.0A (Set B.pdf)` -> `P1.0A`. */
+export function baseSheetLabel(label: string): string {
+  return label.replace(COPY_SUFFIX, '');
+}
+
+/**
+ * Sheet numbers for a narrow column: copies of one sheet number (from different files) are
+ * listed once, in order. The full labels go in a tooltip.
+ */
+export function compactSheetLabels(sheets: readonly string[]): string[] {
+  return [...new Set(sheets.map(baseSheetLabel))];
+}
+
 /**
  * Compact list of contributing sheets: the first `max` numbers, plus how many are hidden.
  *   (['P1.0A','P1.0B','P2.0','P3.0'], 2) -> { text: 'P1.0A, P1.0B', hidden: 2 }
@@ -303,4 +319,49 @@ export function isFlaggedItemsWarning(text: string): boolean {
 /** Warnings about sheets not marked reviewed: the Sheets tab can list just those. */
 export function isUnreviewedSheetsWarning(text: string): boolean {
   return /\bnot marked reviewed\b/i.test(text);
+}
+
+const REPEATED_SHEET =
+  /^Sheet (.+?) is included (\d+) times(?: \(in (.+?)\))?, so its quantities are counted \2 times\. (.+)$/;
+
+/**
+ * The server warns once per sheet number that is included more than once. When a whole
+ * revision sits next to the original that is one line per sheet, pushing everything else
+ * below the fold; sheets repeated the same way (same count, same files) are merged into one
+ * line. Warnings that don't match the server's wording are left as they are.
+ *
+ *   'Sheet P1.0A is included 2 times (in A.pdf, B.pdf), so its quantities are counted 2 times. …'
+ *   'Sheet P1.0B is included 2 times (in A.pdf, B.pdf), so …'
+ *     -> '2 sheets are included 2 times (P1.0A, P1.0B, in A.pdf, B.pdf), so their quantities
+ *         are counted 2 times. Exclude the copies you don’t need on the Sheets tab.'
+ */
+export function mergeRepeatedSheetWarnings(warnings: readonly string[]): string[] {
+  const parse = (w: string) => {
+    const m = REPEATED_SHEET.exec(w);
+    if (!m) return null;
+    const [, label = '', times = '', files = ''] = m;
+    return { label, times, files, key: `${times}|${files}` };
+  };
+  const labels = new Map<string, string[]>();
+  for (const w of warnings) {
+    const r = parse(w);
+    if (r) labels.set(r.key, [...(labels.get(r.key) ?? []), r.label]);
+  }
+  const out: string[] = [];
+  const done = new Set<string>();
+  for (const w of warnings) {
+    const r = parse(w);
+    const group = r ? (labels.get(r.key) ?? []) : [];
+    if (!r || group.length < 2) {
+      out.push(w);
+    } else if (!done.has(r.key)) {
+      done.add(r.key);
+      const where = r.files ? `, in ${r.files}` : '';
+      out.push(
+        `${group.length} sheets are included ${r.times} times (${group.join(', ')}${where}), so ` +
+          `their quantities are counted ${r.times} times. Exclude the copies you don’t need on the Sheets tab.`,
+      );
+    }
+  }
+  return out;
 }

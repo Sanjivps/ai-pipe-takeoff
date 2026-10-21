@@ -5,9 +5,12 @@ import { EMPTY } from '@/lib/format';
 import { makeSheet, makeTakeoff } from '@/test/fixtures';
 
 import {
+  baseSheetLabel,
   categoryLabel,
+  compactSheetLabels,
   isFlaggedItemsWarning,
   isUnreviewedSheetsWarning,
+  mergeRepeatedSheetWarnings,
   splitWarning,
   takeoffSheetIds,
   formatLF,
@@ -360,5 +363,53 @@ describe('sheet labels in warnings', () => {
       isUnreviewedSheetsWarning('2 sheets with takeoff items are not marked reviewed yet'),
     ).toBe(true);
     expect(isFlaggedItemsWarning('P1 has no scale.')).toBe(false);
+  });
+});
+
+describe('compact sheet labels', () => {
+  it('drops the file that tells copies of a sheet apart', () => {
+    expect(baseSheetLabel('P1.0A (Set rev B.pdf)')).toBe('P1.0A');
+    expect(baseSheetLabel('P1.0A (file 2)')).toBe('P1.0A');
+    expect(baseSheetLabel('P1.0A #2')).toBe('P1.0A');
+    expect(baseSheetLabel('Page 3 (Scan.PDF)')).toBe('Page 3');
+    // Not a copy suffix: left alone.
+    expect(baseSheetLabel('P1.0 (A)')).toBe('P1.0 (A)');
+  });
+
+  it('lists each sheet number once, in order', () => {
+    expect(
+      compactSheetLabels(['P1.0A (A.pdf)', 'P1.0A (B.pdf)', 'P1.1 (A.pdf)', 'P2', 'P1.1 (B.pdf)']),
+    ).toEqual(['P1.0A', 'P1.1', 'P2']);
+  });
+});
+
+describe('mergeRepeatedSheetWarnings', () => {
+  const repeated = (label: string, files = 'A.pdf, B.pdf') =>
+    `Sheet ${label} is included 2 times (in ${files}), so its quantities are counted 2 times. Exclude the copy you don't need on the Sheets tab.`;
+
+  it('merges sheets repeated across the same files into one line, where the first was', () => {
+    expect(
+      mergeRepeatedSheetWarnings([
+        repeated('P1.0A'),
+        repeated('P1.0B'),
+        repeated('M1.0', 'A.pdf, C.pdf'),
+        '1 item is still flagged for review (P1.1: 1).',
+        repeated('P2.0'),
+      ]),
+    ).toEqual([
+      '3 sheets are included 2 times (P1.0A, P1.0B, P2.0, in A.pdf, B.pdf), so their quantities are counted 2 times. Exclude the copies you don’t need on the Sheets tab.',
+      repeated('M1.0', 'A.pdf, C.pdf'),
+      '1 item is still flagged for review (P1.1: 1).',
+    ]);
+  });
+
+  it('leaves a single repeat and other wording alone', () => {
+    const warnings = [repeated('P1.0A'), 'P1.0B has no scale. Set the sheet scale.'];
+    expect(mergeRepeatedSheetWarnings(warnings)).toEqual(warnings);
+    const sameFile =
+      'Sheet P3 is included 2 times, so its quantities are counted 2 times. Exclude the copy you don’t need on the Sheets tab.';
+    expect(mergeRepeatedSheetWarnings([sameFile, sameFile.replace('P3', 'P4')])[0]).toBe(
+      '2 sheets are included 2 times (P3, P4), so their quantities are counted 2 times. Exclude the copies you don’t need on the Sheets tab.',
+    );
   });
 });

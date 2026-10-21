@@ -91,9 +91,11 @@ export function DocumentsPanel({
         open={toRetry !== null}
         onOpenChange={(open) => !open && setToRetry(null)}
         title={`Analyze ${toRetry?.filename ?? 'this file'} again?`}
-        description={`The file is read again from the start. ${
-          retryWork === 1 ? '1 of its sheets has' : `${retryWork} of its sheets have`
-        } takeoff items or a review mark; they are replaced by the new analysis, including pipes, fittings and fixtures you added or corrected.`}
+        description={`${
+          retryWork === 1
+            ? '1 of its sheets already has takeoff work on it'
+            : `${retryWork} of its sheets already have takeoff work on them`
+        }. The new analysis replaces it, including anything you added, corrected or marked reviewed.`}
         confirmLabel="Retry analysis"
         onConfirm={async () => {
           if (toRetry) await startRetry(toRetry);

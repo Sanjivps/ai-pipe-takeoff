@@ -8,7 +8,7 @@
 import './takeoff-print.css';
 
 import { AlertTriangle, FileDown, FileSpreadsheet, FileText, Printer, Upload } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { isSheetBusy, useDocuments, useProjectSettings, useSheets, useTakeoff } from '@/api/hooks';
@@ -46,6 +46,7 @@ import {
   isFlaggedItemsWarning,
   isPriced,
   isUnreviewedSheetsWarning,
+  mergeRepeatedSheetWarnings,
   splitWarning,
   systemBars,
   takeoffSheetIds,
@@ -397,8 +398,9 @@ function Warnings({
   sheetLinks: ReadonlyMap<string, string>;
 }) {
   const [expanded, setExpanded] = useState(false);
-  if (warnings.length === 0) return null;
-  const shown = expanded ? warnings : warnings.slice(0, WARNINGS_SHOWN);
+  const all = useMemo(() => mergeRepeatedSheetWarnings(warnings), [warnings]);
+  if (all.length === 0) return null;
+  const shown = expanded ? all : all.slice(0, WARNINGS_SHOWN);
   return (
     <section
       aria-labelledby="takeoff-warnings"
@@ -406,9 +408,9 @@ function Warnings({
     >
       <h3 id="takeoff-warnings" className="flex items-center gap-2 text-sm font-medium text-ink">
         <AlertTriangle className="size-4 text-warning" aria-hidden="true" />
-        {warnings.length === 1
+        {all.length === 1
           ? 'Check before exporting'
-          : `${warnings.length} things to check before exporting`}
+          : `${all.length} things to check before exporting`}
       </h3>
       <ul className="mt-2 flex list-disc flex-col gap-1.5 break-words pl-10 text-sm leading-5 text-ink-muted">
         {shown.map((w) => (
@@ -417,14 +419,14 @@ function Warnings({
           </li>
         ))}
       </ul>
-      {warnings.length > WARNINGS_SHOWN ? (
+      {all.length > WARNINGS_SHOWN ? (
         <Button
           variant="ghost"
           size="sm"
           className="ml-4 mt-1 print:hidden"
           onClick={() => setExpanded((e) => !e)}
         >
-          {expanded ? 'Show fewer' : `Show all ${warnings.length}`}
+          {expanded ? 'Show fewer' : `Show all ${all.length}`}
         </Button>
       ) : null}
     </section>
@@ -432,6 +434,7 @@ function Warnings({
 }
 
 const LINK = 'focus-ring rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline';
+const SHEETS_TAB = /the Sheets tab/;
 
 /** One warning sentence with the sheets it names linked to the viewer. */
 function WarningText({
@@ -448,7 +451,20 @@ function WarningText({
   return (
     <>
       {parts.map((part, i) => {
-        if (typeof part === 'string') return part;
+        if (typeof part === 'string') {
+          // "Exclude the copy you don't need on the Sheets tab": link the tab.
+          const [before, after] = part.split(SHEETS_TAB);
+          if (after === undefined) return part;
+          return (
+            <Fragment key={i}>
+              {before}
+              <Link to={`/projects/${projectId}/sheets`} className={LINK}>
+                the Sheets tab
+              </Link>
+              {after}
+            </Fragment>
+          );
+        }
         const sheetId = sheetLinks.get(part.label);
         if (!sheetId) return part.label;
         return (

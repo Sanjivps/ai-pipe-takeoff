@@ -263,7 +263,7 @@ describe('SheetsTab: failed analysis', () => {
     const { user } = renderRoute(SHEETS_URL);
     await user.click(await screen.findByRole('button', { name: 'Retry analysis' }));
     const dialog = await screen.findByRole('dialog', { name: 'Analyze Set.pdf again?' });
-    expect(dialog).toHaveTextContent('1 of its sheets has takeoff items or a review mark');
+    expect(dialog).toHaveTextContent('1 of its sheets already has takeoff work on it');
     expect(api.calls.some((c) => c.path.endsWith('/reanalyze'))).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Retry analysis' }));
     await waitFor(() =>

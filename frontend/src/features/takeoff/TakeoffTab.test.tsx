@@ -204,6 +204,12 @@ describe('TakeoffTab', () => {
           'P1.0A (Set rev B.pdf) has no scale. Set the sheet scale before measuring pipe.',
         ],
         sheets_included: ['P1.0A (Set rev A.pdf)', 'P1.0A (Set rev B.pdf)'],
+        lines: [
+          line({
+            sheets: ['P1.0A (Set rev A.pdf)', 'P1.0A (Set rev B.pdf)'],
+            by_sheet: { 'P1.0A (Set rev A.pdf)': 50, 'P1.0A (Set rev B.pdf)': 50 },
+          }),
+        ],
       }),
     });
     const { user } = renderRoute(URL);
@@ -212,6 +218,15 @@ describe('TakeoffTab', () => {
       'href',
       `/projects/${PROJECT_ID}/sheets/sb`,
     );
+    expect(within(warnings).getByRole('link', { name: 'the Sheets tab' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets`,
+    );
+    // The table's narrow Sheets column lists the number once (the tooltip names both files).
+    const row = within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .find((r) => r.textContent?.startsWith('4" PVC DWV Sch 40'));
+    expect(row?.textContent).toMatch(/P1\.0A$/);
 
     await user.click(screen.getByRole('button', { name: 'Sheets: All included sheets (2)' }));
     const panel = await screen.findByRole('dialog', { name: 'Sheets in the takeoff' });

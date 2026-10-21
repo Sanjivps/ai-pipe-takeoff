@@ -17,6 +17,7 @@ import {
   lineSize,
   lineTag,
   sheetBreakdown,
+  compactSheetLabels,
   summarizeSheets,
   type CategoryGroup,
   type Subtotal,
@@ -140,11 +141,14 @@ function LineRow({
   priced: boolean;
   indent: boolean;
 }) {
-  const sheets = summarizeSheets(line.sheets, 3);
+  // Copies of a sheet number from two files are listed once; the tooltip names each file.
+  const compact = compactSheetLabels(line.sheets);
+  const sheets = summarizeSheets(compact, 3);
+  const shortened = sheets.hidden > 0 || compact.length < line.sheets.length;
   const breakdown = sheetBreakdown(line);
   const tag = lineTag(line);
   const sheetsText = (
-    <span className="num" tabIndex={breakdown.length > 0 || sheets.hidden > 0 ? 0 : undefined}>
+    <span className="num" tabIndex={breakdown.length > 0 || shortened ? 0 : undefined}>
       {sheets.text}
       {sheets.hidden > 0 ? <span className="text-ink-subtle"> +{sheets.hidden}</span> : null}
     </span>
@@ -202,7 +206,7 @@ function LineRow({
           >
             {sheetsText}
           </Tooltip>
-        ) : sheets.hidden > 0 ? (
+        ) : shortened ? (
           <Tooltip content={line.sheets.join(', ')}>{sheetsText}</Tooltip>
         ) : (
           sheetsText
