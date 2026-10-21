@@ -59,17 +59,28 @@ src/
   dev/
     UiGallery.tsx        dev-only kitchen sink at /__ui
   features/
-    projects/            ProjectsPage, ProjectPage (tab layout), SheetsTab
-    takeoff/             TakeoffTab
+    projects/            ProjectsPage, ProjectPage (tab layout), SheetsTab, DocumentsPanel
+                         (upload queue, re-analyze), CAD badges (cad.ts)
+    takeoff/             TakeoffTab, TakeoffTable, ApprovalPanel, ShowOnDrawing, SheetFilter
     compare/             CompareTab (manual takeoff upload, column mapping, comparison, report);
                          its API calls, hooks and types live in the folder (api.ts, types.ts)
-    settings/            SettingsTab (MaterialsTable, UnitPrices when pricing is on)
-    exports/             ExcelTemplateCard (client template in Settings), TemplateExportButton and
-                         CsvExportMenu (Takeoff tab); template / per-item CSV hooks in api.ts
-    viewer/              SheetViewerPage (full screen)
+    history/             ActivityTab (project change history), HistoryList, approval hooks
+    settings/            SettingsTab: MaterialsTable, SpecMaterials (material rules read from the
+                         specifications), RiserCouplingSettings (floor levels, typical floor
+                         height, coupling rules), UnitPrices when pricing is on
+    specs/               notes / specification API: useSheetNotes, useMaterialRules,
+                         useUpdateMaterialRule
+    risers/              riser report API: useRiserReport, runForMark, verticalText
+    exports/             ExcelTemplateCard (client template in Settings), TakeoffExports
+                         (Takeoff tab); template / per-item CSV hooks in api.ts
+    viewer/              SheetViewerPage (full screen): canvas/ (SVG layers, highlight, drafts),
+                         inspector/, notes/ (Notes panel, keyed-note markers), risers/ (riser
+                         fields and labels), state/ (store, editor, hotkeys, job progress),
+                         table/, lib/ (hit testing, snapping, undo, review queue, culling)
     auth/                AuthGate (setup / sign-in / choose password before any page), UserMenu,
                          useAuth(), useCanEdit()
-    admin/               UsersPage (admins: add users, roles, reset password, deactivate)
+    admin/               UsersPage (admins: add users, roles, reset password, deactivate),
+                         AccountActivity
   test/
     setup.ts             jest-dom + jsdom shims for Radix
     fixtures.ts          makeProject(), makeSheet(), makePipe(), ... factories
@@ -141,6 +152,14 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
   and `useExtraExport(projectId, query).run('template' | 'items')` for the filled template and the
   per-item CSV. Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
+- **Notes, specifications, risers**: `useSheetNotes(sheetId)` (keyed / general notes, markers,
+  schedule flags for the viewer's Notes panel), `useMaterialRules(projectId)` /
+  `useUpdateMaterialRule(projectId)` (Settings › Materials from specifications) in
+  `features/specs/api.ts`; `useRiserReport(projectId)` (vertical pipe per riser, shown in the
+  viewer's inspector) in `features/risers/api.ts`.
+- **Count-by-example over the project** runs as a server job (`POST
+  /sheets/{id}/fixtures/find-similar/jobs`, then `GET /jobs/{id}/find-similar`); the viewer
+  follows it with a progress toast (`viewer/state/useJobProgress.ts`).
 - **Manual takeoff comparison** (`features/compare/api.ts`): `useBenchmarks(projectId)`,
   `useBenchmark(projectId, id)`, `useComparison(projectId, id)` (recomputed by the server from
   the current takeoff; keys under `['project', projectId, 'benchmarks']`), `useReportHtml`,
