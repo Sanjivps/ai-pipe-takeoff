@@ -330,19 +330,33 @@ def test_sheet_crash_marks_only_that_sheet(data_dir, monkeypatch):
     fp.install(monkeypatch)
     real = fp.detect_pipes
 
-    def flaky(page, *a, **kw):
-        return object() if page.index == 1 else real(page, *a, **kw)  # garbage result object
+    def garbage(page, *a, **kw):
+        return object() if page.index == 1 else real(page, *a, **kw)  # not a PipeDetectionResult
 
-    monkeypatch.setattr(sys.modules["app.pipeline.pipe_network"], "detect_pipes", flaky)
+    monkeypatch.setattr(sys.modules["app.pipeline.pipe_network"], "detect_pipes", garbage)
+    from app.services import persistence
+
+    real_apply = persistence.apply_analysis
+
+    def crash_on_second(session, sheet, analysis, **kw):
+        if sheet.page_index == 1:
+            raise RuntimeError("disk full")
+        return real_apply(session, sheet, analysis, **kw)
+
     with TestClient(create_app()) as c:
         pid = _project(c)
         job = wait_job(c, upload(c, pid, make_pdf(2)).json()["job"]["id"])
+        s1 = c.get(f"/api/projects/{pid}/sheets").json()[1]
+        assert s1["status"] == "ready" and "Pipe detection returned an invalid result" in s1["warnings"]
+
+        monkeypatch.setattr(persistence, "apply_analysis", crash_on_second)
+        job = wait_job(c, upload(c, pid, make_pdf(2)).json()["job"]["id"])
         assert job["status"] == "done"
-        s0, s1 = c.get(f"/api/projects/{pid}/sheets").json()
+        s0, s1 = c.get(f"/api/projects/{pid}/sheets").json()[2:]
         assert s0["status"] == "ready" and s0["counts"]["pipes"] == 4
         assert s1["status"] == "error"
-        assert any(w.startswith("Automatic analysis failed") for w in s1["warnings"])
-        assert c.get(f"/api/projects/{pid}/documents").json()[0]["status"] == "ready"
+        assert "Automatic analysis failed: RuntimeError: disk full" in s1["warnings"]
+        assert c.get(f"/api/projects/{pid}/documents").json()[1]["status"] == "ready"
     jobs.shutdown(wait=True)
 
 

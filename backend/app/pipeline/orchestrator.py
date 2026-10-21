@@ -34,6 +34,7 @@ from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
 from app.pipeline.types import (
     Legend,
     PageData,
+    PipeDetectionResult,
     PipelineSettings,
     ScaleInfo,
     SheetAnalysis,
@@ -113,44 +114,53 @@ def analyze_page(
     *,
     progress: Optional[Progress] = None,
 ) -> SheetAnalysis:
-    """Run every detector on one vector page. Pure (no DB); never raises for detector bugs."""
+    """Run every detector on one vector page. Pure (no DB); never raises for detector bugs.
+
+    Each detector (and its module import) is guarded separately, so a missing or broken
+    detector costs only its own output plus a warning on the sheet.
+    """
     warnings: list[str] = []
     report = progress or (lambda _f, _m=None: None)
     label = sheet_label(meta, page.index)
-    scale_views = _mod("scale_views")
-    labels_mod = _mod("labels")
-    fixtures_mod = _mod("fixtures")
-    pipe_network = _mod("pipe_network")
 
     report(0.05, f"Finding views and scale on {label}")
-    views: list[View] = _guard(warnings, "View detection", lambda: list(scale_views.detect_views(page)), [])
-    scale: ScaleInfo = _guard(warnings, "Scale detection", lambda: scale_views.primary_scale(views, page), ScaleInfo())
+    views: list[View] = _guard(warnings, "View detection", lambda: list(_mod("scale_views").detect_views(page)), [])
+    scale = _guard(warnings, "Scale detection", lambda: _mod("scale_views").primary_scale(views, page), ScaleInfo())
+    if not isinstance(scale, ScaleInfo):
+        warnings.append("Scale detection returned an invalid result")
+        scale = ScaleInfo()
 
     report(0.2, f"Reading pipe labels on {label}")
-    labels = _guard(warnings, "Pipe label reading", lambda: list(labels_mod.find_pipe_labels(page, legend)), [])
-    tags = _guard(warnings, "Fixture tag reading", lambda: list(fixtures_mod.find_fixture_tags(page, legend)), [])
+    labels = _guard(warnings, "Pipe label reading", lambda: list(_mod("labels").find_pipe_labels(page, legend)), [])
+    tags = _guard(warnings, "Fixture tag reading", lambda: list(_mod("fixtures").find_fixture_tags(page, legend)), [])
 
     report(0.35, f"Detecting pipes on {label}")
     detection = _guard(
-        warnings, "Pipe detection", lambda: pipe_network.detect_pipes(page, labels, views, legend, settings), None
+        warnings,
+        "Pipe detection",
+        lambda: _mod("pipe_network").detect_pipes(page, labels, views, legend, settings),
+        PipeDetectionResult(),
     )
+    if not isinstance(detection, PipeDetectionResult):
+        warnings.append("Pipe detection returned an invalid result")
+        detection = PipeDetectionResult()
 
     report(0.85, f"Counting fixtures on {label}")
     fixtures = _guard(
-        warnings, "Fixture detection", lambda: list(fixtures_mod.detect_fixtures(page, tags, legend, views)), []
+        warnings, "Fixture detection", lambda: list(_mod("fixtures").detect_fixtures(page, tags, legend, views)), []
     )
 
-    if not views and not scale.pts_per_ft and not scale.nts:
+    if not scale.pts_per_ft and not scale.nts and not any(getattr(v.scale, "pts_per_ft", None) for v in views):
         warnings.append("No drawing scale found — calibrate the sheet to measure pipe lengths.")
     return SheetAnalysis(
         meta=meta,
         views=views,
         scale=scale,
-        pipes=list(detection.pipes) if detection else [],
-        fittings=list(detection.fittings) if detection else [],
+        pipes=list(detection.pipes or []),
+        fittings=list(detection.fittings or []),
         fixtures=fixtures,
-        style_stats=list(detection.style_stats) if detection else [],
-        warnings=[*(detection.warnings if detection else []), *warnings],
+        style_stats=list(detection.style_stats or []),
+        warnings=[*(str(w) for w in detection.warnings or []), *warnings],
     )
 
 
@@ -184,8 +194,9 @@ def _build_legend(pages: list[PageData], metas: list[SheetMeta], doc_dir: Path, 
                 legend = _guard(warnings, "Legend merge", lambda: _mod("legend").merge_legends(legend, extra), legend)
             if meta.sheet_type == "schedule":
                 tags = _guard(warnings, "AI schedule reading", lambda: llm.read_schedule(image), {})
-                for tag, info in tags.items():
-                    legend.fixture_tags.setdefault(tag.upper(), info)
+                if isinstance(tags, dict):
+                    for tag, info in tags.items():  # vector-parsed schedule rows take precedence
+                        legend.fixture_tags.setdefault(str(tag).upper(), info)
     for w in warnings:
         log.warning("Legend: %s", w)
     try:
@@ -240,9 +251,15 @@ def analyze_document(document_id: str, progress: Progress) -> None:
         doc = s.get(Document, document_id)
         if doc is None:
             return
+        project_id = doc.project_id
         use_llm = llm_enabled(project_settings.load(doc.project).use_llm)
-    with _llm_budget(document_id, use_llm):
-        _analyze_document(document_id, progress, use_llm)
+    try:
+        with _llm_budget(document_id, use_llm):
+            _analyze_document(document_id, progress, use_llm)
+    except Exception:
+        if _cleanup_if_deleted(project_id, document_id):
+            return  # deleted mid-run: the failure is moot, nothing left to report on
+        raise
 
 
 def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> None:
@@ -304,7 +321,11 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
 
     # 4. Project legend ------------------------------------------------------------------
     _span(progress, *_P_LEGEND)(0.0, "Reading legend and schedules")
-    legend = _build_legend(pages, metas, doc_dir, use_llm)
+    try:
+        legend = _build_legend(pages, metas, doc_dir, use_llm)
+    except Exception:
+        log.warning("Legend assembly failed; analyzing without a legend", exc_info=True)
+        legend = None
 
     # 5. Detection per sheet -------------------------------------------------------------
     base = PipelineSettings(style_overrides=dict(settings.style_overrides), use_llm=use_llm)
