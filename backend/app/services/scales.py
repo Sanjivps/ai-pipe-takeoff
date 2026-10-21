@@ -7,9 +7,7 @@ view or its view carries no numeric scale, the sheet's primary scale. Pipes in a
 """
 from __future__ import annotations
 
-import importlib
 import math
-import re
 from collections.abc import Iterable
 from fractions import Fraction
 from typing import Any, Optional
@@ -18,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Pipe, Sheet
+from app.pipeline import scale_views
 from app.schemas import ScaleOut, ScaleSet
 from app.services.errors import InvalidInput
 from app.services.geometry import bbox_area, polyline_length
@@ -68,50 +67,12 @@ def coerce_scale(raw: Any) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------- presets
 
-_FRACTION_RE = re.compile(r"^\s*(\d+(?:\s*-?\s*\d+/\d+)?|\d+/\d+|\d*\.\d+)\s*(?:\"|”|''|IN(?:CH(?:ES)?)?)?\s*=\s*1\s*(?:'|’|FT|FOOT|FEET)\s*(?:-?\s*0\s*(?:\"|”|'')?)?\s*$", re.I)
-_ENG_RE = re.compile(r"^\s*1\s*(?:\"|”|IN)\s*=\s*(\d+(?:\.\d+)?)\s*(?:'|’|FT|FEET)\s*(?:-?\s*0\s*\"?)?\s*$", re.I)
-_RATIO_RE = re.compile(r"^\s*1\s*:\s*(\d+(?:\.\d+)?)\s*$")
-_NTS_RE = re.compile(r"^\s*(?:N\.?T\.?S\.?|NOT\s+TO\s+SCALE|(?:SCALE\s*:?\s*)?NONE)\s*$", re.I)
-
-
-def _parse_mixed_number(s: str) -> float:
-    s = s.strip().replace(" - ", " ").replace("-", " ")
-    total = 0.0
-    for part in s.split():
-        total += float(Fraction(part))
-    return total
-
-
-def _fallback_parse(text: str) -> Optional[dict[str, Any]]:
-    """Minimal parser used only if ``app.pipeline.scale_views`` is unavailable."""
-    t = text.strip().upper().removeprefix("SCALE").strip().lstrip(":").strip()
-    if _NTS_RE.match(t):
-        return scale_dict(text=text, source="text", nts=True, confidence=1.0)
-    if m := _ENG_RE.match(t):
-        ft = float(m.group(1))
-        return scale_dict(pts_per_ft=72.0 / ft, text=text, source="text", confidence=1.0) if ft > 0 else None
-    if m := _FRACTION_RE.match(t):
-        inches = _parse_mixed_number(m.group(1))
-        return scale_dict(pts_per_ft=inches * 72.0, text=text, source="text", confidence=1.0) if inches > 0 else None
-    if m := _RATIO_RE.match(t):
-        n = float(m.group(1))
-        # 1:n metric ratio -> paper ft per real ft = 1/n -> pts per real ft = 864 / n
-        return scale_dict(pts_per_ft=864.0 / n, text=text, source="text", confidence=1.0) if n > 0 else None
-    return None
-
-
 def parse_preset(text: str) -> dict[str, Any]:
     """Parse a scale preset such as ``1/4" = 1'-0"`` or ``NTS`` into a ScaleOut dict."""
     if not text or not text.strip():
         raise InvalidInput("Empty scale preset")
-    parsed: Optional[dict[str, Any]]
-    try:
-        scale_views = importlib.import_module("app.pipeline.scale_views")
-    except ImportError:
-        parsed = _fallback_parse(text)
-    else:
-        info = scale_views.parse_scale_text(text)
-        parsed = None if info is None else coerce_scale(vars(info) if not isinstance(info, dict) else info)
+    info = scale_views.parse_scale_text(text)
+    parsed = None if info is None else coerce_scale(vars(info))
     if parsed is None or (not parsed.get("nts") and not parsed.get("pts_per_ft")):
         raise InvalidInput(f"Could not understand scale '{text}'")
     return parsed

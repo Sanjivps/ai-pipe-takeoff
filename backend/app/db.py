@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -95,11 +95,30 @@ def get_db() -> Iterator[Session]:
         session.close()
 
 
+#: Columns added after the first release: (table, column, SQL type + default). ``init_db``
+#: adds them to databases created by an older version (SQLite ``ALTER TABLE ADD COLUMN``).
+_ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("fittings", "existing", "BOOLEAN NOT NULL DEFAULT 0"),
+)
+
+
 def init_db() -> None:
-    """Create all tables (idempotent)."""
+    """Create all tables and add columns introduced since the database was created (idempotent)."""
     from app import models  # noqa: F401  (register mappers)
 
-    models.Base.metadata.create_all(get_engine())
+    engine = get_engine()
+    models.Base.metadata.create_all(engine)
+    _add_missing_columns(engine)
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, column, ddl in _ADDED_COLUMNS:
+            if not insp.has_table(table):
+                continue
+            if column not in {c["name"] for c in insp.get_columns(table)}:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
 
 def reset_engine() -> None:

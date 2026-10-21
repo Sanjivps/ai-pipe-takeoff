@@ -23,14 +23,19 @@ Counting rules
 
 * **Hangers** (when ``hanger_spacing_ft > 0``): ``ceil(LF / spacing)`` per
   ``(system, size, existing)``, based on LF *without* waste.
-* **Fittings** are counted per ``(type, system, size, size2)``; **fixtures** per
-  ``(type, tag)``. Riser diagrams and details repeat what the plans already
+* **Fittings** are counted per ``(type, system, size, size2, existing)``;
+  existing fittings follow the same ``include_existing`` rule as pipe (separate
+  ``(E)`` lines when included). **Fixtures** are counted per ``(type, tag)``. Riser diagrams and details repeat what the plans already
   show, so *auto-detected* fittings and fixtures inside ``riser``/``detail``
   views are not counted. Items an estimator placed by hand (``source="manual"``)
   always count — that is how vertical fittings seen only on a riser get in.
 * **Costs** are applied only where a price exists (> 0): pipe per LF *with*
   waste, fittings/fixtures per each. ``summary.total_cost`` is ``None`` when
   nothing is priced, so "not priced" is never confused with "$0".
+
+Every line carries ``by_sheet`` (sheet label -> quantity before waste; hangers are
+apportioned to sheets by pipe length so they add up exactly) and fixture lines
+carry their plan ``tag``.
 
 Lines are sorted by category (pipe, fitting, fixture, hanger), then by system in
 :data:`app.systems.SYSTEMS` order, then by size.
@@ -211,12 +216,42 @@ class _PipeAcc:
     unit_cost: Optional[float]
     length_ft: float = 0.0
     sheets: set[str] = field(default_factory=set)
+    by_sheet: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+
+    def add(self, label: str, length: float) -> None:
+        self.length_ft += length
+        self.sheets.add(label)
+        self.by_sheet[label] += length
 
 
 @dataclass
 class _CountAcc:
     count: int = 0
     sheets: set[str] = field(default_factory=set)
+    by_sheet: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+
+    def add(self, label: str) -> None:
+        self.count += 1
+        self.sheets.add(label)
+        self.by_sheet[label] += 1
+
+
+def _by_sheet(values: dict[str, float], digits: int) -> dict[str, float]:
+    """Per-sheet quantities in natural sheet order, rounded."""
+    return {k: round(values[k], digits) for k in sorted_sheet_labels(values)}
+
+
+def _apportion(total: int, weights: dict[str, float]) -> dict[str, float]:
+    """Split an integer ``total`` across sheets by weight (largest remainder; sums exactly)."""
+    wsum = sum(weights.values())
+    if total <= 0 or wsum <= 0:
+        return {}
+    raw = {k: total * w / wsum for k, w in weights.items()}
+    out = {k: math.floor(v) for k, v in raw.items()}
+    rest = total - sum(out.values())
+    for k in sorted(raw, key=lambda k: (-(raw[k] - out[k]), natural_sort_key(k)))[:rest]:
+        out[k] += 1
+    return {k: float(v) for k, v in out.items() if v > 0}
 
 
 @dataclass
@@ -351,8 +386,7 @@ def _pipe_lines(
             acc = groups.get(key)
             if acc is None:
                 acc = groups[key] = _PipeAcc(material=material, stick_length_ft=stick, unit_cost=unit_cost)
-            acc.length_ft += length
-            acc.sheets.add(ctx.labels[pipe.sheet_id])
+            acc.add(ctx.labels[pipe.sheet_id], length)
             if system == "UNKNOWN":
                 unknown_runs += 1
                 unknown_ft += length
@@ -386,14 +420,14 @@ def _pipe_lines(
             hanger = hanger_groups.setdefault(
                 (system, size, existing), _PipeAcc(material=None, stick_length_ft=0.0, unit_cost=None)
             )
-            hanger.length_ft += acc.length_ft
-            hanger.sheets.update(acc.sheets)
+            for label, lf in acc.by_sheet.items():
+                hanger.add(label, lf)
 
     hanger_lines: list[TakeoffLine] = []
     for (system, size, existing), acc in hanger_groups.items():
         count = _ceil(acc.length_ft / hanger_spacing)
         if count > 0:
-            hanger_lines.append(_hanger_line(system, size, existing, count, acc.sheets))
+            hanger_lines.append(_hanger_line(system, size, existing, count, acc.sheets, _apportion(count, acc.by_sheet)))
     return pipe_lines, hanger_lines
 
 
@@ -451,10 +485,13 @@ def _pipe_line(system: str, size: Optional[float], existing: bool, acc: _PipeAcc
         extended_cost=extended,
         existing=existing,
         sheets=sorted_sheet_labels(acc.sheets),
+        by_sheet=_by_sheet(acc.by_sheet, 2),
     )
 
 
-def _hanger_line(system: str, size: Optional[float], existing: bool, count: int, sheets: set[str]) -> TakeoffLine:
+def _hanger_line(
+    system: str, size: Optional[float], existing: bool, count: int, sheets: set[str], by_sheet: dict[str, float]
+) -> TakeoffLine:
     label = size_label(size)
     head = f"{label} {HANGER_DESCRIPTION}" if label else f"{HANGER_DESCRIPTION} (unsized pipe)"
     if existing:
@@ -472,6 +509,7 @@ def _hanger_line(system: str, size: Optional[float], existing: bool, count: int,
         quantity_with_waste=float(count),
         existing=existing,
         sheets=sorted_sheet_labels(sheets),
+        by_sheet=_by_sheet(by_sheet, 0),
     )
 
 
@@ -483,8 +521,9 @@ def _fitting_lines(
     settings: ProjectSettings,
     warnings: _Warnings,
 ) -> list[TakeoffLine]:
-    groups: dict[tuple[str, str, Optional[float], Optional[float]], _CountAcc] = {}
+    groups: dict[tuple[str, str, Optional[float], Optional[float], bool], _CountAcc] = {}
     bad = 0
+    existing_skipped = 0
     for fitting in fittings:
         if fitting.sheet_id not in ctx.sheets:
             continue
@@ -492,21 +531,30 @@ def _fitting_lines(
             ctx.tallies[fitting.sheet_id].items += 1
             if ctx.in_repeat_view(fitting.sheet_id, fitting.view_id, fitting.source):
                 continue
+            existing = bool(getattr(fitting, "existing", False))
+            if existing and not ctx.include_existing:
+                existing_skipped += 1
+                continue
             type_code = (fitting.type or "").strip() or "other"
-            key = (type_code, _system_code(fitting.system), _clean_size(fitting.size_in), _clean_size(fitting.size2_in))
-            acc = groups.setdefault(key, _CountAcc())
-            acc.count += 1
-            acc.sheets.add(ctx.labels[fitting.sheet_id])
+            key = (
+                type_code, _system_code(fitting.system), _clean_size(fitting.size_in), _clean_size(fitting.size2_in),
+                existing,
+            )
+            groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id])
         except Exception:
             log.exception("takeoff: skipping fitting %s", getattr(fitting, "id", "?"))
             bad += 1
+    if existing_skipped:
+        warnings.add(f"Existing (E) fittings not included: {existing_skipped}")
     if bad:
         warnings.add(f"{_plural(bad, 'fitting')} skipped: invalid data")
 
     lines = []
-    for (type_code, system, size, size2), acc in groups.items():
+    for (type_code, system, size, size2, existing), acc in groups.items():
         sizes = " x ".join(s for s in (_size_text(size), _size_text(size2)) if s)
         head = f"{sizes} {fitting_name(type_code)}" if sizes else fitting_name(type_code)
+        if existing:
+            head = f"(E) {head}"
         unit_cost = _price(settings.fitting_unit_cost.get(type_code))
         lines.append(
             TakeoffLine(
@@ -523,7 +571,9 @@ def _fitting_lines(
                 quantity_with_waste=float(acc.count),
                 unit_cost=unit_cost,
                 extended_cost=round(acc.count * unit_cost, 2) if unit_cost else None,
+                existing=existing,
                 sheets=sorted_sheet_labels(acc.sheets),
+                by_sheet=_by_sheet(acc.by_sheet, 0),
             )
         )
     return lines
@@ -548,9 +598,7 @@ def _fixture_lines(
                 continue
             type_code = (fixture.type or "").strip() or "other"
             tag = (fixture.tag or "").strip().upper() or None
-            acc = groups.setdefault((type_code, tag), _CountAcc())
-            acc.count += 1
-            acc.sheets.add(ctx.labels[fixture.sheet_id])
+            groups.setdefault((type_code, tag), _CountAcc()).add(ctx.labels[fixture.sheet_id])
         except Exception:
             log.exception("takeoff: skipping fixture %s", getattr(fixture, "id", "?"))
             bad += 1
@@ -566,12 +614,14 @@ def _fixture_lines(
                 category="fixture",
                 description=f"{name} ({tag})" if tag else name,
                 item_type=type_code,
+                tag=tag,
                 quantity=float(acc.count),
                 unit="EA",
                 quantity_with_waste=float(acc.count),
                 unit_cost=unit_cost,
                 extended_cost=round(acc.count * unit_cost, 2) if unit_cost else None,
                 sheets=sorted_sheet_labels(acc.sheets),
+                by_sheet=_by_sheet(acc.by_sheet, 0),
             )
         )
     return lines
@@ -625,7 +675,8 @@ def _line_sort_key(line: TakeoffLine) -> tuple:
     size_rank = (0, line.size_in) if line.size_in is not None else (1, 0.0)
     if line.category == "fitting":
         type_rank = _FITTING_RANK.get(line.item_type or "", len(_FITTING_RANK))
-        return (category, system_rank, size_rank, type_rank, natural_sort_key(line.size2_label or ""), description)
+        return (category, system_rank, size_rank, type_rank, natural_sort_key(line.size2_label or ""), line.existing,
+                description)
     return (category, system_rank, size_rank, line.existing, description)
 
 

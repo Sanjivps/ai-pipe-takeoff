@@ -202,7 +202,7 @@ def test_upload_analyzes_document(client, analyzed, pipeline):
     pid, plan, raster = analyzed["pid"], analyzed["plan"], analyzed["raster"]
     job = analyzed["job"]
     assert job["kind"] == "analyze_document" and job["progress"] == 1.0 and job["finished_at"]
-    assert job["message"].startswith("Analyzed 1 of 2 sheets")
+    assert job["message"].startswith("Done — 1 of 2 sheets analyzed")
 
     docs = client.get(f"/api/projects/{pid}/documents").json()
     assert len(docs) == 1
@@ -469,6 +469,68 @@ def test_fitting_and_fixture_crud(client, analyzed):
     assert client.get(f"/api/sheets/{sid}").json()["sheet"]["counts"]["fixtures"] == 1
 
 
+def test_fitting_existing_flag(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    f = client.post(f"/api/sheets/{sid}/fittings", json={"x": 50, "y": 60, "type": "tee", "system": "SAN"}).json()
+    assert f["existing"] is False
+    e = client.post(f"/api/sheets/{sid}/fittings",
+                    json={"x": 70, "y": 60, "type": "tee", "system": "SAN", "size_in": 4, "existing": True}).json()
+    assert e["existing"] is True
+    assert client.patch(f"/api/fittings/{f['id']}", json={"existing": True}).json()["existing"] is True
+    assert client.patch(f"/api/fittings/{f['id']}", json={"existing": None}).json()["existing"] is True  # null = keep
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "update", "fitting_ids": [f["id"]], "existing": False})
+    assert next(x for x in r.json()["fittings"] if x["id"] == f["id"])["existing"] is False
+
+    pid = analyzed["pid"]
+    off = client.get(f"/api/projects/{pid}/takeoff").json()
+    assert "Existing (E) fittings not included: 1" in off["warnings"]
+    on = client.get(f"/api/projects/{pid}/takeoff?include_existing=true").json()
+    assert any(ln["category"] == "fitting" and ln["existing"] for ln in on["lines"])
+    assert on["summary"]["fittings"] == off["summary"]["fittings"] + 1
+
+
+def test_existing_pipe_reported_separately_in_stats(client, analyzed):
+    pid, sid = analyzed["pid"], analyzed["plan"]["id"]
+    before = client.get(f"/api/projects/{pid}").json()["stats"]
+    client.post(f"/api/sheets/{sid}/pipes",
+                json={"points": [[100, 500], [280, 500]], "system": "SAN", "size_in": 4, "existing": True})
+    stats = client.get(f"/api/projects/{pid}").json()["stats"]
+    assert stats["total_pipe_ft"] == pytest.approx(before["total_pipe_ft"])
+    assert stats["existing_pipe_ft"] == pytest.approx(10.0)
+
+
+def test_meta_reports_upload_limit(client):
+    assert client.get("/api/meta").json()["max_upload_mb"] == 200
+
+
+def test_sheet_patch_empty_string_clears_number_and_title(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    r = client.patch(f"/api/sheets/{sid}", json={"sheet_number": "", "title": "  "}).json()
+    assert r["sheet_number"] is None and r["title"] is None
+    job = wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={}).json()["id"])
+    assert job["status"] == "done"
+    s = _detail(client, sid)["sheet"]
+    assert s["sheet_number"] is None and s["title"] is None  # the estimator's clear survives re-analysis
+
+
+def test_old_database_gets_new_columns(data_dir, pipeline):
+    import sqlite3
+
+    con = sqlite3.connect(str(data_dir / "app.db"))
+    con.execute("CREATE TABLE fittings (id VARCHAR(32) PRIMARY KEY, sheet_id VARCHAR(32), x FLOAT, y FLOAT, "
+                "type VARCHAR(30), system VARCHAR(20), size_in FLOAT, size2_in FLOAT, angle FLOAT, view_id INTEGER, "
+                "confidence FLOAT, source VARCHAR(10), status VARCHAR(10), created_at DATETIME)")
+    con.commit()
+    con.close()
+    with TestClient(create_app()):
+        pass
+    con = sqlite3.connect(str(data_dir / "app.db"))
+    cols = {row[1] for row in con.execute("PRAGMA table_info(fittings)")}
+    con.close()
+    assert "existing" in cols
+    jobs.shutdown(wait=True)
+
+
 def test_bulk_operations(client, analyzed):
     sid, rid = analyzed["plan"]["id"], analyzed["raster"]["id"]
     d = _detail(client, sid)
@@ -587,24 +649,24 @@ def test_scale_clears_detector_warning(client, analyzed):
         ('3/16" = 1\'-0"', 13.5, False),
         ('1 1/2" = 1\'-0"', 108.0, False),
         ("1\" = 10'", 7.2, False),
-        ("1:50", 864 / 50, False),
         ("NTS", None, True),
         ("SCALE: NONE", None, True),
     ],
 )
-def test_fallback_scale_parser(text, ppf, nts):
-    d = scales._fallback_parse(text)
-    assert d is not None and d["nts"] is nts
+def test_scale_presets(text, ppf, nts):
+    d = scales.parse_preset(text)
+    assert d["nts"] is nts
     if ppf is None:
         assert d["pts_per_ft"] is None
     else:
         assert d["pts_per_ft"] == pytest.approx(ppf)
 
 
-def test_parse_preset_without_scale_views_module(monkeypatch):
-    monkeypatch.setitem(sys.modules, "app.pipeline.scale_views", None)  # -> ImportError
-    assert scales.parse_preset('1/4" = 1\'-0"')["pts_per_ft"] == pytest.approx(18.0)
-    assert scales._fallback_parse("banana") is None
+def test_unparseable_preset_is_rejected():
+    from app.services.errors import InvalidInput
+
+    with pytest.raises(InvalidInput):
+        scales.parse_preset("banana")
 
 
 def test_describe_scale():
@@ -933,12 +995,6 @@ def test_takeoff_and_exports(client, analyzed):
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
     with pymupdf.open(stream=pdf.content, filetype="pdf") as marked:
         assert marked.page_count >= 2  # summary + the marked plan sheet
-
-
-def test_takeoff_unavailable_returns_503(client, analyzed, monkeypatch):
-    monkeypatch.setitem(sys.modules, "app.takeoff.compute", None)
-    r = client.get(f"/api/projects/{analyzed['pid']}/takeoff")
-    assert r.status_code == 503 and "takeoff" in r.json()["detail"].lower()
 
 
 def test_unhandled_errors_return_json_500(client, analyzed, monkeypatch, pipeline):

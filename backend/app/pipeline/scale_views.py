@@ -655,6 +655,7 @@ def _reconcile(s: ScaleInfo, measured: Optional[float], half: Optional[str]) -> 
     return replace(
         s,
         pts_per_ft=measured,
+        source="measured",
         confidence=0.85,
         warning=f"Scale text {stated} but dimensions measure {describe_scale(measured)}{note} — using measured",
     )

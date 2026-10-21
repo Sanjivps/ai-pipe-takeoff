@@ -1309,7 +1309,7 @@ class _Detector:
                 system=(ra.system or rb.system or "UNKNOWN"), size_in=max(sizes) if sizes else None,
                 size2_in=min(sizes) if len(sizes) == 2 and sizes[0] != sizes[1] else None,
                 angle=round(_screen_angle(g.direction(ea, a)), 1), view_id=view.id if view is not None else None,
-                confidence=0.7))
+                confidence=0.7, existing=bool(ra.existing) and bool(rb.existing)))
         for nd, es in enumerate(adj):
             if not es or self.edge_noise[es[0]] or nd in in_bend:
                 continue
@@ -1337,7 +1337,8 @@ class _Detector:
                     out.append(DetectedFitting(
                         x=round(pt[0], 3), y=round(pt[1], 3), type="reducer", system=big.system or "UNKNOWN",
                         size_in=big.size, size2_in=small.size, angle=None,
-                        view_id=view.id if view is not None else None, confidence=0.5))
+                        view_id=view.id if view is not None else None, confidence=0.5,
+                        existing=bool(a.existing) and bool(b.existing)))
         out.sort(key=lambda f: (f.y, f.x, f.type))
         return out
 
@@ -1354,6 +1355,7 @@ class _Detector:
                 dirs = dirs3
         sizes = [r.size for r in runs]
         known = [s for s in sizes if s is not None]
+        existing = all(bool(r.existing) for r in runs)  # a fitting is existing only if every arm is
 
         def make(ftype: str, system: Optional[str], s1: Optional[float], s2: Optional[float], ang: Optional[float],
                  conf: float, at: Optional[Sequence[float]] = None) -> DetectedFitting:
@@ -1363,7 +1365,7 @@ class _Detector:
             return DetectedFitting(x=round(float(q[0]), 3), y=round(float(q[1]), 3), type=ftype,
                                    system=system or "UNKNOWN", size_in=s1, size2_in=s2,
                                    angle=None if ang is None else round(ang, 1), view_id=vid,
-                                   confidence=round(conf * (1.0 if len(known) == n else 0.8), 3))
+                                   confidence=round(conf * (1.0 if len(known) == n else 0.8), 3), existing=existing)
 
         def best_system(rs: Sequence[_Run]) -> Optional[str]:
             cands = [r for r in rs if r.system and r.system != "UNKNOWN"]

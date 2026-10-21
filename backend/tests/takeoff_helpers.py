@@ -114,6 +114,7 @@ def fitting(
     y: float = 100.0,
     view_id: Optional[int] = None,
     source: str = "auto",
+    existing: bool = False,
 ) -> FittingOut:
     return FittingOut(
         id=_next_id("fit"),
@@ -126,6 +127,7 @@ def fitting(
         size2_in=size2_in,
         view_id=view_id,
         source=source,
+        existing=existing,
     )
 
 

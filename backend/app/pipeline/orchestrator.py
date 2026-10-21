@@ -4,33 +4,39 @@
 
     extract pages ─► create sheet rows (pending, thumbnails visible right away)
                  ─► sheet metadata (title block; vision LLM for image-only / unclear sheets)
-                 ─► project legend (legend + schedule sheets, LLM-assisted when enabled)
+                 ─► project legend (legend + schedule sheets; LLM only where the vector
+                    parser found nothing) ─► legend symbol library (once per document)
                  ─► per analyzable sheet: views/scale, labels, fixture tags, pipes, fixtures
                  ─► persist rows (sheet by sheet, so the UI fills in progressively)
 
-Each step is guarded: a failure on one sheet (or in one detector) degrades to a warning on
-that sheet; only a failure to read the document at all fails the job.
+Each detector step is guarded: a failure on one sheet (or in one detector) degrades to a
+warning on that sheet; only a failure to read the document at all fails the job.
 
-The pipeline modules are imported lazily through ``importlib`` (``_mod``) so this module
-works while they are being developed, and tests can substitute fakes via ``sys.modules``.
+The pipeline modules are plain imports: a missing or broken module is a loud import error
+(tests substitute fakes by patching this module's attributes, see tests/api_helpers.py).
+
+Vision-LLM assists run only when ``llm.is_available()`` and the project's ``use_llm``
+setting allow it, inside ``llm.document_budget(document_id)``, and only where geometry
+cannot answer: title blocks of image-only / unreadable sheets, and legend / schedule
+sheets the vector parser could not read.
 """
 from __future__ import annotations
 
-import importlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from pathlib import Path
-from types import ModuleType
-from typing import Optional, TypeVar
+from typing import Any, Optional, TypeVar
 
 from sqlalchemy import delete, func, select
 
 from app import db, storage
 from app.config import get_settings
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
+from app.pipeline import fixtures, labels, llm, pdf_extract, pipe_network, scale_views, sheet_meta
+from app.pipeline import legend as legend_parser
 from app.pipeline.types import (
     Legend,
     PageData,
@@ -52,19 +58,16 @@ T = TypeVar("T")
 
 RASTER_WARNING = "Image-only sheet — automatic detection requires a vector PDF; use manual tools."
 NO_VECTOR_WARNING = "Not enough vector linework on this sheet for automatic detection; use manual tools."
+NO_SCALE_WARNING = "No drawing scale found — calibrate the sheet to measure pipe lengths."
+MEASURED_SCALE_WARNING = "No scale note found — scale {scale} measured from dimension strings; verify by calibrating."
 #: Below this title-block confidence we ask the vision LLM (when enabled) to classify the sheet.
 LLM_META_CONFIDENCE = 0.5
-_LEGEND_SHEET_TYPES = ("legend", "schedule", "cover")
 
 # Progress budget (fractions of the whole job).
-_P_EXTRACT = (0.02, 0.40)
-_P_META = (0.40, 0.50)
-_P_LEGEND = (0.50, 0.55)
-_P_DETECT = (0.55, 0.99)
-
-
-def _mod(name: str) -> ModuleType:
-    return importlib.import_module(f"app.pipeline.{name}")
+_P_EXTRACT = (0.02, 0.35)
+_P_META = (0.35, 0.42)
+_P_LEGEND = (0.42, 0.47)
+_P_DETECT = (0.47, 0.99)
 
 
 def _span(progress: Progress, start: float, end: float) -> Progress:
@@ -92,11 +95,13 @@ def _guard(warnings: list[str], what: str, fn: Callable[[], T], default: T) -> T
 
 
 def llm_enabled(use_llm_setting: bool) -> bool:
+    """Whether vision-LLM assists may run: project setting on AND the helpers configured."""
     if not use_llm_setting:
         return False
     try:
-        return bool(_mod("llm").is_available())
-    except Exception:
+        return bool(llm.is_available())
+    except Exception:  # noqa: BLE001 - a broken LLM config must not stop the analysis
+        log.warning("LLM availability check failed", exc_info=True)
         return False
 
 
@@ -104,7 +109,27 @@ def sheet_label(meta: SheetMeta, page_index: int) -> str:
     return meta.sheet_number or f"page {page_index + 1}"
 
 
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
 # ----------------------------------------------------------------- per-sheet analysis
+
+def _measured_fallback(page: PageData, views: list[View], scale: ScaleInfo, warnings: list[str]) -> ScaleInfo:
+    """No scale note anywhere: measure the scale from dimension strings (largest plan view)."""
+    if scale.pts_per_ft or scale.nts or any(v.scale.pts_per_ft for v in views):
+        return scale
+    plans = [v for v in views if v.kind == "plan"]
+    region = max(plans, key=lambda v: (v.bbox[2] - v.bbox[0]) * (v.bbox[3] - v.bbox[1])).bbox if plans else None
+    measured = _guard(warnings, "Scale measurement", lambda: scale_views.infer_scale_from_dimensions(page, region), None)
+    if not measured or measured <= 0:
+        return scale
+    text = scale_views.describe_scale(measured)
+    return ScaleInfo(
+        pts_per_ft=float(measured), text=text, source="measured", confidence=0.7,
+        warning=MEASURED_SCALE_WARNING.format(scale=text),
+    )
+
 
 def analyze_page(
     page: PageData,
@@ -112,65 +137,67 @@ def analyze_page(
     legend: Optional[Legend],
     settings: PipelineSettings,
     *,
+    symbol_library: Optional[Sequence[Any]] = None,
     progress: Optional[Progress] = None,
 ) -> SheetAnalysis:
-    """Run every detector on one vector page. Pure (no DB); never raises for detector bugs.
-
-    Each detector (and its module import) is guarded separately, so a missing or broken
-    detector costs only its own output plus a warning on the sheet.
-    """
-    warnings: list[str] = []
+    """Run every detector on one vector page. Pure (no DB); never raises for detector bugs."""
+    warnings: list[str] = [str(w) for w in (getattr(page, "warnings", None) or [])]
     report = progress or (lambda _f, _m=None: None)
     label = sheet_label(meta, page.index)
 
-    report(0.05, f"Finding views and scale on {label}")
-    views: list[View] = _guard(warnings, "View detection", lambda: list(_mod("scale_views").detect_views(page)), [])
-    scale = _guard(warnings, "Scale detection", lambda: _mod("scale_views").primary_scale(views, page), ScaleInfo())
+    report(0.05, f"{label}: finding views and scale")
+    views: list[View] = _guard(warnings, "View detection", lambda: list(scale_views.detect_views(page)), [])
+    scale = _guard(warnings, "Scale detection", lambda: scale_views.primary_scale(views, page), ScaleInfo())
     if not isinstance(scale, ScaleInfo):
         warnings.append("Scale detection returned an invalid result")
         scale = ScaleInfo()
+    scale = _measured_fallback(page, views, scale, warnings)
 
-    report(0.2, f"Reading pipe labels on {label}")
-    labels = _guard(warnings, "Pipe label reading", lambda: list(_mod("labels").find_pipe_labels(page, legend)), [])
-    tags = _guard(warnings, "Fixture tag reading", lambda: list(_mod("fixtures").find_fixture_tags(page, legend)), [])
+    report(0.2, f"{label}: reading pipe labels and tags")
+    found_labels = _guard(warnings, "Pipe label reading", lambda: list(labels.find_pipe_labels(page, legend)), [])
+    tags = _guard(warnings, "Fixture tag reading", lambda: list(fixtures.find_fixture_tags(page, legend)), [])
 
-    report(0.35, f"Detecting pipes on {label}")
+    report(0.35, f"{label}: tracing pipes")
     detection = _guard(
         warnings,
         "Pipe detection",
-        lambda: _mod("pipe_network").detect_pipes(page, labels, views, legend, settings),
+        lambda: pipe_network.detect_pipes(page, found_labels, views, legend, settings),
         PipeDetectionResult(),
     )
     if not isinstance(detection, PipeDetectionResult):
         warnings.append("Pipe detection returned an invalid result")
         detection = PipeDetectionResult()
 
-    report(0.85, f"Counting fixtures on {label}")
-    fixtures = _guard(
-        warnings, "Fixture detection", lambda: list(_mod("fixtures").detect_fixtures(page, tags, legend, views)), []
+    report(0.85, f"{label}: counting fixtures")
+    found_fixtures = _guard(
+        warnings,
+        "Fixture detection",
+        lambda: list(fixtures.detect_fixtures(page, tags, legend, views, symbol_library=symbol_library)),
+        [],
     )
 
     if not scale.pts_per_ft and not scale.nts and not any(getattr(v.scale, "pts_per_ft", None) for v in views):
-        warnings.append("No drawing scale found — calibrate the sheet to measure pipe lengths.")
+        warnings.append(NO_SCALE_WARNING)
     return SheetAnalysis(
         meta=meta,
         views=views,
         scale=scale,
         pipes=list(detection.pipes or []),
         fittings=list(detection.fittings or []),
-        fixtures=fixtures,
+        fixtures=found_fixtures,
         style_stats=list(detection.style_stats or []),
-        warnings=[*(str(w) for w in detection.warnings or []), *warnings],
+        warnings=[*warnings, *(str(w) for w in detection.warnings or [])],
     )
 
 
 def _detect_meta(page: PageData, image_path: Path, use_llm: bool, warnings: list[str]) -> SheetMeta:
-    meta: SheetMeta = SheetMeta()
-    if not page.is_raster:
-        meta = _guard(warnings, "Title block reading", lambda: _mod("sheet_meta").analyze_sheet_meta(page), SheetMeta())
+    """Title-block reading; the vision LLM only for image-only or unreadable title blocks."""
+    meta: SheetMeta = _guard(warnings, "Title block reading", lambda: sheet_meta.analyze_sheet_meta(page), SheetMeta())
+    if page.is_raster and not meta.sheet_number:
+        meta = replace(meta, confidence=0.0)
     if use_llm and (page.is_raster or meta.confidence < LLM_META_CONFIDENCE):
-        llm_meta = _guard(warnings, "AI sheet classification", lambda: _mod("llm").classify_sheet(str(image_path)), None)
-        if llm_meta is not None and llm_meta.confidence >= meta.confidence:
+        llm_meta = _guard(warnings, "AI sheet classification", lambda: llm.classify_sheet(str(image_path)), None)
+        if isinstance(llm_meta, SheetMeta) and llm_meta.confidence >= meta.confidence:
             meta = replace(
                 llm_meta,
                 sheet_number=llm_meta.sheet_number or meta.sheet_number,
@@ -179,33 +206,69 @@ def _detect_meta(page: PageData, image_path: Path, use_llm: bool, warnings: list
     return meta
 
 
-def _build_legend(pages: list[PageData], metas: list[SheetMeta], doc_dir: Path, use_llm: bool) -> Optional[Legend]:
+def _has_legend_content(part: Legend) -> bool:
+    return bool(part.line_types or part.symbols or part.abbreviations)
+
+
+def build_project_legend(
+    pages: Sequence[PageData],
+    metas: Sequence[SheetMeta],
+    doc_dir: Path,
+    use_llm: bool,
+    progress: Optional[Progress] = None,
+) -> Legend:
+    """Project legend: vector parse of every page, then the LLM for unread legend/schedule sheets.
+
+    Vector-parsed entries always win (``merge_legends`` keeps the first side's entries;
+    LLM schedule rows only fill tags the drawings' own schedule did not define). The LLM is
+    asked only about sheets classified ``legend`` / ``schedule`` (or ``cover`` when the set
+    has no legend sheet) on which the vector parser found nothing — on a clean vector set
+    it is never called.
+    """
+    report = progress or (lambda _f, _m=None: None)
     warnings: list[str] = []
-    legend: Legend = _guard(warnings, "Legend reading", lambda: _mod("legend").build_legend(pages, metas), Legend())
+    legend = Legend()
+    parts: list[Legend] = []
+    for page, meta in zip(pages, metas):
+        part = _guard(warnings, "Legend reading", lambda: legend_parser.build_legend([page], [meta]), Legend())
+        parts.append(part)
+        legend = _guard(warnings, "Legend merge", lambda: legend_parser.merge_legends(legend, part), legend)
+
     if use_llm:
-        llm = _mod("llm")
-        for page, meta in zip(pages, metas):
-            if meta.sheet_type not in _LEGEND_SHEET_TYPES:
-                continue
+        has_legend_sheet = any(m.sheet_type == "legend" for m in metas)
+        todo: list[tuple[PageData, bool, bool]] = []
+        for page, meta, part in zip(pages, metas, parts):
+            wants_legend = meta.sheet_type == "legend" or (meta.sheet_type == "cover" and not has_legend_sheet)
+            wants_schedule = meta.sheet_type == "schedule"
+            need_legend = wants_legend and not _has_legend_content(part)
+            need_schedule = wants_schedule and not part.fixture_tags
+            if need_legend or need_schedule:
+                todo.append((page, need_legend, need_schedule))
+        for k, (page, need_legend, need_schedule) in enumerate(todo):
+            report(k / max(1, len(todo)), f"Reading legend and schedules with AI ({k + 1} of {len(todo)})")
             image = str(doc_dir / page.image)
-            size = (page.width, page.height)
-            extra = _guard(warnings, "AI legend reading", lambda: llm.read_legend(image, page_size=size), None)
-            if extra is not None:
-                legend = _guard(warnings, "Legend merge", lambda: _mod("legend").merge_legends(legend, extra), legend)
-            if meta.sheet_type == "schedule":
-                tags = _guard(warnings, "AI schedule reading", lambda: llm.read_schedule(image), {})
-                if isinstance(tags, dict):
-                    for tag, info in tags.items():  # vector-parsed schedule rows take precedence
+            if need_legend:
+                size = (page.width, page.height)
+                extra = _guard(warnings, "AI legend reading", lambda: llm.read_legend(image, page_size=size), None)
+                if isinstance(extra, Legend):
+                    legend = _guard(warnings, "Legend merge", lambda: legend_parser.merge_legends(legend, extra), legend)
+            if need_schedule:
+                rows = _guard(warnings, "AI schedule reading", lambda: llm.read_schedule(image), {})
+                if isinstance(rows, dict):
+                    for tag, info in rows.items():  # the drawings' own schedule rows take precedence
                         legend.fixture_tags.setdefault(str(tag).upper(), info)
     for w in warnings:
         log.warning("Legend: %s", w)
+    return legend
+
+
+def _save_legend(legend: Legend, doc_dir: Path) -> None:
     try:
         path = doc_dir / storage.CACHE_DIR / storage.LEGEND_JSON
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(to_json(legend), encoding="utf-8")
-    except Exception:
+    except Exception:  # noqa: BLE001
         log.warning("Could not cache legend", exc_info=True)
-    return legend
 
 
 def load_legend(project_id: str, document_id: str) -> Optional[Legend]:
@@ -214,9 +277,20 @@ def load_legend(project_id: str, document_id: str) -> Optional[Legend]:
         return legend_from_dict(json.loads(path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return None
-    except Exception:
+    except Exception:  # noqa: BLE001
         log.warning("Ignoring unreadable legend cache %s", path, exc_info=True)
         return None
+
+
+def _symbol_library(legend: Optional[Legend], pages: Sequence[PageData]) -> list[Any]:
+    """Legend symbol templates for untagged-fixture matching (built once per document)."""
+    if legend is None or not legend.symbols:
+        return []
+    warnings: list[str] = []
+    library = _guard(warnings, "Legend symbol library", lambda: list(fixtures.build_symbol_library(legend, pages)), [])
+    for w in warnings:
+        log.warning("Legend: %s", w)
+    return library
 
 
 # ------------------------------------------------------------------ analyze_document
@@ -237,12 +311,7 @@ def _cleanup_if_deleted(project_id: str, document_id: str) -> bool:
 
 def _llm_budget(document_id: str, use_llm: bool) -> AbstractContextManager[object]:
     """Scope the vision-LLM call budget to this document's run (no-op when LLM is off)."""
-    if use_llm:
-        try:
-            return _mod("llm").document_budget(document_id)
-        except Exception:
-            log.debug("LLM budget scope unavailable", exc_info=True)
-    return nullcontext()
+    return llm.document_budget(document_id) if use_llm else nullcontext()
 
 
 def analyze_document(document_id: str, progress: Progress) -> None:
@@ -262,6 +331,28 @@ def analyze_document(document_id: str, progress: Progress) -> None:
         raise
 
 
+def _extract_progress(progress: Progress) -> Callable[[float, str], None]:
+    """pdf_extract's per-page progress, reworded for the estimator."""
+    sub = _span(progress, *_P_EXTRACT)
+    state = {"n": 0}
+
+    def report(fraction: float, message: str) -> None:
+        if fraction <= 0.0:
+            n = 0
+            for tok in str(message).replace("(", " ").split():
+                if tok.isdigit():
+                    n = int(tok)
+                    break
+            state["n"] = n
+            sub(0.0, f"Opening the drawing set ({_plural(n, 'page')})" if n else "Opening the drawing set")
+            return
+        n = state["n"]
+        done = round(fraction * n) if n else 0
+        sub(fraction, f"Reading page {done} of {n}" if n else "Reading pages")
+
+    return report
+
+
 def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> None:
     with db.session_scope() as s:
         doc = s.get(Document, document_id)
@@ -276,13 +367,13 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     pdf_path = storage.source_pdf_path(project_id, document_id)
 
     # 1. Extraction + rendering --------------------------------------------------------
-    progress(_P_EXTRACT[0], "Reading drawing set")
+    progress(_P_EXTRACT[0], "Opening the drawing set")
     pages: list[PageData] = list(
-        _mod("pdf_extract").extract_document(
+        pdf_extract.extract_document(
             str(pdf_path),
             str(doc_dir),
             render_dpi=get_settings().RENDER_DPI,
-            progress=_span(progress, *_P_EXTRACT),
+            progress=_extract_progress(progress),
         )
         or []
     )
@@ -309,7 +400,8 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     metas: list[SheetMeta] = []
     meta_progress = _span(progress, *_P_META)
     for i, (page, sheet_id) in enumerate(zip(pages, sheet_ids)):
-        meta_progress(i / n, f"Reading sheet {i + 1} of {n}")
+        ai = use_llm and page.is_raster
+        meta_progress(i / n, f"Reading title blocks{' with AI' if ai else ''} (sheet {i + 1} of {n})")
         warnings: list[str] = []
         meta = _detect_meta(page, doc_dir / page.image, use_llm, warnings)
         metas.append(meta)
@@ -319,24 +411,34 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
                 persistence.apply_meta(sheet, meta)
                 sheet.warnings = persistence.dedupe([*(sheet.warnings or []), *warnings])
 
-    # 4. Project legend ------------------------------------------------------------------
-    _span(progress, *_P_LEGEND)(0.0, "Reading legend and schedules")
+    # 4. Project legend + symbol library -------------------------------------------------
+    legend_progress = _span(progress, *_P_LEGEND)
+    legend_progress(0.0, "Reading legends and schedules")
+    legend: Optional[Legend]
     try:
-        legend = _build_legend(pages, metas, doc_dir, use_llm)
-    except Exception:
+        legend = build_project_legend(pages, metas, doc_dir, use_llm, progress=legend_progress)
+        _save_legend(legend, doc_dir)
+    except Exception:  # noqa: BLE001
         log.warning("Legend assembly failed; analyzing without a legend", exc_info=True)
         legend = None
+    analyzable = [p for p, m in zip(pages, metas) if _skip_reason(p, m) is None]
+    library = _symbol_library(legend, pages) if analyzable else []
 
     # 5. Detection per sheet -------------------------------------------------------------
     base = PipelineSettings(style_overrides=dict(settings.style_overrides), use_llm=use_llm)
     detect_progress = _span(progress, *_P_DETECT)
-    totals = {"ready": 0, "pipes": 0, "fittings": 0, "fixtures": 0}
+    totals = {"ready": 0, "pipes": 0, "fittings": 0, "fixtures": 0, "raster": 0}
+    n_analyze = max(1, len(analyzable))
+    k = 0
     for i, (page, meta, sheet_id) in enumerate(zip(pages, metas, sheet_ids)):
         label = sheet_label(meta, page.index)
-        step = _span(detect_progress, i / n, (i + 1) / n)
-        step(0.0, f"Analyzing {label} ({i + 1} of {n})")
+        will_analyze = _skip_reason(page, meta) is None
+        step = _span(detect_progress, k / n_analyze, (k + 1) / n_analyze)
+        if will_analyze:
+            k += 1
+            step(0.0, f"Analyzing {label} (sheet {k} of {len(analyzable)})")
         try:
-            _analyze_one(sheet_id, page, meta, legend, base, step, totals)
+            _analyze_one(sheet_id, page, meta, legend, library, base, step, totals)
         except Exception as exc:  # noqa: BLE001 - one bad sheet must not fail the set
             log.exception("Analysis of %s failed", label)
             _mark_sheet_error(sheet_id, f"Automatic analysis failed: {type(exc).__name__}: {str(exc)[:300]}")
@@ -349,11 +451,20 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
         if doc is not None:
             doc.status = "ready"
             doc.error = None
-    progress(
-        1.0,
-        f"Analyzed {totals['ready']} of {n} sheets — {totals['pipes']} pipes, "
-        f"{totals['fittings']} fittings, {totals['fixtures']} fixtures",
-    )
+    progress(1.0, _summary_message(n, totals))
+
+
+def _summary_message(n: int, totals: dict[str, int]) -> str:
+    parts = [f"Done — {totals['ready']} of {_plural(n, 'sheet')} analyzed"]
+    if totals["ready"]:
+        parts.append(
+            f": {_plural(totals['pipes'], 'pipe run')}, {_plural(totals['fittings'], 'fitting')}, "
+            f"{_plural(totals['fixtures'], 'fixture')}"
+        )
+    if totals["raster"]:
+        scans = "scanned sheet needs" if totals["raster"] == 1 else "scanned sheets need"
+        parts.append(f" ({totals['raster']} {scans} manual takeoff)")
+    return "".join(parts)
 
 
 def _skip_reason(page: PageData, meta: SheetMeta) -> Optional[str]:
@@ -372,6 +483,7 @@ def _analyze_one(
     page: PageData,
     meta: SheetMeta,
     legend: Optional[Legend],
+    library: Sequence[Any],
     base: PipelineSettings,
     progress: Progress,
     totals: dict[str, int],
@@ -384,12 +496,13 @@ def _analyze_one(
         if reason is not None:
             sheet.status = "skipped"
             sheet.warnings = persistence.dedupe([*(sheet.warnings or []), reason])
+            totals["raster"] += int(page.is_raster)
             return
         sheet.status = "analyzing"
         sheet_overrides = dict(sheet.style_overrides or {})
 
     settings = replace(base, style_overrides={**base.style_overrides, **sheet_overrides})
-    analysis = analyze_page(page, meta, legend, settings, progress=progress)
+    analysis = analyze_page(page, meta, legend, settings, symbol_library=library, progress=progress)
 
     with db.session_scope() as s:
         sheet = s.get(Sheet, sheet_id)
@@ -412,7 +525,7 @@ def _mark_sheet_error(sheet_id: str, message: str) -> None:
             if sheet is not None:
                 sheet.status = "error"
                 sheet.warnings = persistence.dedupe([*(sheet.warnings or []), message])
-    except Exception:
+    except Exception:  # noqa: BLE001
         log.exception("Could not record error on sheet %s", sheet_id)
 
 
@@ -420,16 +533,30 @@ def _mark_sheet_error(sheet_id: str, message: str) -> None:
 
 def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageData:
     """Cached PageData, falling back to re-extracting the page from the source PDF."""
-    pdf_extract = _mod("pdf_extract")
     doc_dir = storage.document_dir(project_id, document_id)
     try:
         return pdf_extract.load_page(str(doc_dir), page_index)
-    except Exception:
+    except Exception:  # noqa: BLE001
         log.warning("Page cache unusable for %s/%d; re-extracting", document_id, page_index, exc_info=True)
     import pymupdf
 
-    with pymupdf.open(str(storage.source_pdf_path(project_id, document_id))) as pdf:
+    with pdf_extract.MUPDF_LOCK, pymupdf.open(str(storage.source_pdf_path(project_id, document_id))) as pdf:
         return pdf_extract.extract_page(pdf[page_index], page_index)
+
+
+def _legend_pages(project_id: str, document_id: str, legend: Optional[Legend]) -> list[PageData]:
+    """Cached pages holding legend symbols (for the symbol library on re-analysis)."""
+    if legend is None or not legend.symbols:
+        return []
+    wanted = {s.page for s in legend.symbols if s.page is not None} | set(legend.source_pages)
+    doc_dir = str(storage.document_dir(project_id, document_id))
+    out = []
+    for index in sorted(wanted):
+        try:
+            out.append(pdf_extract.load_page(doc_dir, index))
+        except Exception:  # noqa: BLE001
+            log.warning("Legend page %d cache unusable for %s", index, document_id, exc_info=True)
+    return out
 
 
 def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progress: Progress) -> None:
@@ -454,6 +581,8 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         is_raster = sheet.is_raster
         # An explicit re-analysis always runs detection, whatever the classifier said.
         meta = persistence.stored_meta(sheet)
+        if sheet.sheet_number:
+            meta = replace(meta, sheet_number=sheet.sheet_number)
 
     label = sheet_label(meta, page_index)
     progress(0.05, f"Loading {label}")
@@ -463,14 +592,17 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             if sheet is not None:
                 sheet.status = "skipped"
                 sheet.warnings = persistence.dedupe([*(sheet.warnings or []), RASTER_WARNING])
-        progress(1.0, f"{label} is image-only — nothing to detect automatically")
+        progress(1.0, f"{label} is a scanned image — use the manual takeoff tools")
         return
 
     page = _load_page_data(project_id, document_id, page_index)
     legend = load_legend(project_id, document_id)
+    library = _symbol_library(legend, _legend_pages(project_id, document_id, legend))
     use_llm = llm_enabled(settings.use_llm)
     pipeline_settings = PipelineSettings(style_overrides={**settings.style_overrides, **merged}, use_llm=use_llm)
-    analysis = analyze_page(page, meta, legend, pipeline_settings, progress=_span(progress, 0.1, 0.9))
+    analysis = analyze_page(
+        page, meta, legend, pipeline_settings, symbol_library=library, progress=_span(progress, 0.1, 0.9)
+    )
 
     progress(0.92, f"Saving results for {label}")
     with db.session_scope() as s:
@@ -483,7 +615,11 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             name: s.scalar(select(func.count()).select_from(model).where(model.sheet_id == sheet_id)) or 0
             for name, model in (("pipes", Pipe), ("fittings", Fitting), ("fixtures", Fixture))
         }
-    progress(1.0, f"Re-analyzed {label} — {counts['pipes']} pipes, {counts['fittings']} fittings, {counts['fixtures']} fixtures")
+    progress(
+        1.0,
+        f"Re-analyzed {label}: {_plural(counts['pipes'], 'pipe run')}, {_plural(counts['fittings'], 'fitting')}, "
+        f"{_plural(counts['fixtures'], 'fixture')}",
+    )
 
 
-__all__ = ["analyze_document", "reanalyze_sheet", "analyze_page", "RASTER_WARNING"]
+__all__ = ["analyze_document", "reanalyze_sheet", "analyze_page", "build_project_legend", "RASTER_WARNING"]

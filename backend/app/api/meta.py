@@ -1,23 +1,22 @@
 """Health check and shared vocabularies."""
 from __future__ import annotations
 
-import importlib
 import logging
 from typing import Any
 
 from fastapi import APIRouter
 
 from app import systems
-from app.config import APP_VERSION
+from app.config import APP_VERSION, get_settings
+from app.pipeline import llm
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["meta"])
 
 
 def llm_available() -> bool:
-    """True when the vision-LLM helpers are installed and configured (API key present)."""
+    """True when the vision-LLM helpers are configured (API key present, not disabled)."""
     try:
-        llm = importlib.import_module("app.pipeline.llm")
         return bool(llm.is_available())
     except Exception:
         log.debug("LLM helpers unavailable", exc_info=True)
@@ -31,4 +30,4 @@ def health() -> dict[str, Any]:
 
 @router.get("/meta")
 def meta() -> dict[str, Any]:
-    return {**systems.meta_payload(), "llm_available": llm_available()}
+    return {**systems.meta_payload(), "llm_available": llm_available(), "max_upload_mb": get_settings().MAX_UPLOAD_MB}

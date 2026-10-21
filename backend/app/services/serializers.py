@@ -155,6 +155,7 @@ def fitting_out(f: Fitting) -> FittingOut:
         size_in=f.size_in,
         size2_in=f.size2_in,
         size_label=fitting_size_label(f.size_in, f.size2_in),
+        existing=bool(f.existing),
         view_id=f.view_id,
         confidence=f.confidence,
         source=f.source,  # type: ignore[arg-type]

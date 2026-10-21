@@ -1,14 +1,13 @@
 """Takeoff & export assembly: query rows, convert to schema objects, call ``app.takeoff``.
 
 ``app.takeoff`` is a pure library (no DB access) built against the signatures in
-docs/ARCHITECTURE.md; it is imported lazily so the service runs even while it is absent.
+docs/ARCHITECTURE.md.
 """
 from __future__ import annotations
 
-import importlib
 import re
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,15 +16,10 @@ from app import storage
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff
 from app.services import project_settings
-from app.services.errors import InvalidInput, Unavailable
+from app.pipeline.pdf_extract import MUPDF_LOCK
+from app.services.errors import InvalidInput
 from app.services.serializers import fitting_out, fixture_out, pipe_out, sheets_out
-
-
-def _module(name: str) -> Any:
-    try:
-        return importlib.import_module(f"app.takeoff.{name}")
-    except ImportError as exc:
-        raise Unavailable("The takeoff engine is not available on this server") from exc
+from app.takeoff import compute, export
 
 
 def parse_sheet_ids(raw: Optional[str]) -> Optional[list[str]]:
@@ -69,7 +63,6 @@ def load_items(session: Session, project: Project, sheet_ids: Optional[list[str]
 
 
 def build(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> tuple[Takeoff, ProjectItems]:
-    compute = _module("compute")
     items = load_items(session, project, sheet_ids)
     settings = project_settings.load_effective(project)
     takeoff = compute.build_takeoff(
@@ -79,20 +72,17 @@ def build(session: Session, project: Project, include_existing: Optional[bool], 
 
 
 def export_csv(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
-    export = _module("export")
     takeoff, _ = build(session, project, include_existing, sheet_ids)
     return export.to_csv(takeoff)
 
 
 def export_xlsx(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
-    export = _module("export")
     takeoff, items = build(session, project, include_existing, sheet_ids)
     return export.to_xlsx(takeoff, project.name, items.sheets)
 
 
 def export_pdf(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
     """Marked-up drawings: every included sheet that carries at least one takeoff item."""
-    export = _module("export")
     takeoff, items = build(session, project, include_existing, sheet_ids)
     by_sheet: dict[str, tuple[list[PipeOut], list[FittingOut], list[FixtureOut]]] = {s.id: ([], [], []) for s in items.sheets}
     for p in items.pipes:
@@ -120,7 +110,8 @@ def export_pdf(session: Session, project: Project, include_existing: Optional[bo
                 fixtures=fixtures,
             )
         )
-    return export.to_marked_pdf(pages, takeoff, project.name)
+    with MUPDF_LOCK:  # MuPDF is not thread-safe; analysis jobs may be running
+        return export.to_marked_pdf(pages, takeoff, project.name)
 
 
 def slug(name: str) -> str:

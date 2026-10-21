@@ -6,7 +6,6 @@ matches into ``manual`` / ``edited`` fixture rows — the estimator initiated th
 """
 from __future__ import annotations
 
-import importlib
 import logging
 from pathlib import Path
 
@@ -15,10 +14,11 @@ from sqlalchemy.orm import Session
 
 from app import storage
 from app.models import Fixture, Sheet
+from app.pipeline import fixtures, pdf_extract
 from app.pipeline.types import PageData
 from app.schemas import FindSimilarRequest, FindSimilarResult, FixtureCreate
 from app.services import validation
-from app.services.errors import InvalidInput, Unavailable
+from app.services.errors import InvalidInput
 from app.services.geometry import bbox_iou, normalize_bbox
 from app.services.items import create_fixture
 from app.services.serializers import fixture_out
@@ -38,7 +38,6 @@ def _sheet_paths(sheet: Sheet) -> tuple[Path, Path]:
 
 
 def _load_page(sheet: Sheet) -> tuple[PageData, str]:
-    pdf_extract = importlib.import_module("app.pipeline.pdf_extract")
     doc_dir, image = _sheet_paths(sheet)
     return pdf_extract.load_page(str(doc_dir), sheet.page_index), str(image)
 
@@ -67,17 +66,14 @@ def find_similar(session: Session, sheet: Sheet, body: FindSimilarRequest) -> Fi
     if not 0.0 < body.threshold <= 1.0:
         raise InvalidInput("threshold must be in (0, 1]")
     try:
-        fixtures_mod = importlib.import_module("app.pipeline.fixtures")
         page, image_path = _load_page(sheet)
-    except ImportError as exc:
-        raise Unavailable("Symbol matching is not available on this server") from exc
     except (OSError, ValueError) as exc:
         raise InvalidInput(f"Sheet data is not available for matching: {exc}") from exc
 
     created: list[Fixture] = []
     matched_sheets = 0
 
-    boxes = fixtures_mod.find_similar(page, example, threshold=body.threshold, image_path=image_path)
+    boxes = fixtures.find_similar(page, example, threshold=body.threshold, image_path=image_path)
     same = _create_matches(session, sheet, list(boxes or []), body, ftype)
     created += same
     matched_sheets += bool(same)
@@ -98,7 +94,7 @@ def find_similar(session: Session, sheet: Sheet, body: FindSimilarRequest) -> Fi
                 continue
             try:
                 target_page, target_image = _load_page(target)
-                boxes = fixtures_mod.find_similar(
+                boxes = fixtures.find_similar(
                     page,
                     example,
                     threshold=body.threshold,

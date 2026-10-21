@@ -1,7 +1,6 @@
 """Document upload / listing / deletion and background-job status."""
 from __future__ import annotations
 
-import importlib
 import logging
 import os
 import shutil
@@ -16,6 +15,8 @@ from app import jobs, storage
 from app.api.deps import DB, get_or_404
 from app.config import get_settings
 from app.models import Document, Job, Project, new_id
+from app.pipeline import orchestrator
+from app.pipeline.pdf_extract import MUPDF_LOCK
 from app.schemas import DocumentOut, JobOut, UploadResult
 from app.services.errors import InvalidInput, NotFound, ServiceError
 from app.services.serializers import document_out, job_out
@@ -58,23 +59,23 @@ def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> int:
 
 def _inspect_pdf(path: Path) -> int:
     """Open the PDF once to reject encrypted / unreadable files early. Returns page count."""
-    try:
-        doc = pymupdf.open(str(path))
-    except Exception as exc:
-        raise InvalidInput("The PDF could not be read (it may be damaged)") from exc
-    try:
-        if doc.needs_pass:
-            raise InvalidInput("Password-protected PDFs are not supported — remove the password and re-upload")
-        if doc.page_count < 1:
-            raise InvalidInput("The PDF has no pages")
-        return int(doc.page_count)
-    finally:
-        doc.close()
+    with MUPDF_LOCK:  # MuPDF is not thread-safe; analysis jobs use it concurrently
+        try:
+            doc = pymupdf.open(str(path))
+        except Exception as exc:
+            raise InvalidInput("The PDF could not be read (it may be damaged)") from exc
+        try:
+            if doc.needs_pass:
+                raise InvalidInput("Password-protected PDFs are not supported — remove the password and re-upload")
+            if doc.page_count < 1:
+                raise InvalidInput("The PDF has no pages")
+            return int(doc.page_count)
+        finally:
+            doc.close()
 
 
 def _start_analysis(document_id: str):
     def run(progress) -> None:
-        orchestrator = importlib.import_module("app.pipeline.orchestrator")
         orchestrator.analyze_document(document_id, progress)
 
     return run

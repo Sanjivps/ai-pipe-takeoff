@@ -95,6 +95,9 @@ class PageData:
     segments: list[Segment] = field(default_factory=list)
     texts: list[TextSpan] = field(default_factory=list)
     layers: list[str] = field(default_factory=list)  # OCG names present on the page
+    #: Human-readable extraction problems on this page (broken content stream, unreadable
+    #: text, render fallback...). Surfaced as sheet warnings by the orchestrator.
+    warnings: list[str] = field(default_factory=list)
 
 
 # ------------------------------------------------------------------ sheet / scale
@@ -117,7 +120,10 @@ class SheetMeta:
     analyze: bool = True
 
 
-ScaleSource = Literal["text", "calibrated", "llm", "default", "none"]
+#: text = read from a scale note; measured = derived from dimension strings (e.g. a
+#: half-size print whose note says 1/4" but whose dimensions measure 1/8");
+#: calibrated = set by the estimator.
+ScaleSource = Literal["text", "measured", "calibrated", "llm", "default", "none"]
 
 
 @dataclass
@@ -151,6 +157,7 @@ class LegendLineType:
     bbox: BBox  # bbox of the sample line
     style: Optional[str] = None  # matched Style.key of the sample linework
     abbreviation: Optional[str] = None  # inline text in the sample, e.g. "CW", "G"
+    page: Optional[int] = None  # PageData.index of the page the sample is on
 
 
 @dataclass
@@ -159,6 +166,7 @@ class LegendSymbol:
     bbox: BBox  # bbox of the symbol graphic
     fixture_type: Optional[str] = None  # app.systems.FIXTURE_TYPES code
     abbreviation: Optional[str] = None
+    page: Optional[int] = None  # PageData.index of the page the symbol graphic is on
 
 
 @dataclass
@@ -237,6 +245,7 @@ class DetectedFitting:
     angle: Optional[float] = None
     view_id: Optional[int] = None
     confidence: float = 0.5
+    existing: bool = False  # on existing "(E)" pipe (all connected runs existing)
 
 
 @dataclass

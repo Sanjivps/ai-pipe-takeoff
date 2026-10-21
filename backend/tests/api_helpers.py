@@ -2,8 +2,10 @@
 
 The service is tested against fakes of every ``app.pipeline.*`` detector so the API tests
 do not depend on (or break with) the real detection modules. ``FakePipeline.install``
-puts fake modules into ``sys.modules`` — the orchestrator imports pipeline modules via
-``importlib.import_module`` so the fakes win even if the real modules were imported.
+replaces the pipeline module references held by the service modules that use them
+(orchestrator, find-similar, scales, meta) and puts the fakes into ``sys.modules`` so
+``sys.modules["app.pipeline.x"]`` patches reach the same objects. The real end-to-end
+pipeline is exercised by tests/test_e2e.py.
 """
 from __future__ import annotations
 
@@ -18,6 +20,8 @@ from typing import Any, Callable, Optional
 
 import pymupdf
 
+from app.pipeline import scale_views as real_scale_views
+from app.pipeline.pdf_extract import MUPDF_LOCK
 from app.pipeline.types import (
     BBox,
     DetectedFitting,
@@ -93,8 +97,19 @@ class FakePipeline:
 
     # ------------------------------------------------------------------ install
     def install(self, monkeypatch) -> None:
-        for name, mod in self.modules().items():
+        from app.api import meta
+        from app.pipeline import orchestrator
+        from app.services import find_similar, scales
+
+        fakes = self.modules()
+        for name, mod in fakes.items():
             monkeypatch.setitem(sys.modules, f"app.pipeline.{name}", mod)
+        for consumer in (orchestrator, find_similar, scales, meta):
+            for attr, value in list(vars(consumer).items()):
+                if isinstance(value, types.ModuleType) and value.__name__.startswith("app.pipeline."):
+                    name = value.__name__.rsplit(".", 1)[1]
+                    if name in fakes:
+                        monkeypatch.setattr(consumer, attr, fakes[name])
 
     def modules(self) -> dict[str, types.ModuleType]:
         def module(name: str, **attrs: Any) -> types.ModuleType:
@@ -108,6 +123,7 @@ class FakePipeline:
                 extract_document=self.extract_document,
                 load_page=self.load_page,
                 extract_page=self.extract_page,
+                MUPDF_LOCK=MUPDF_LOCK,
             ),
             "sheet_meta": module("sheet_meta", analyze_sheet_meta=self.analyze_sheet_meta),
             "legend": module("legend", build_legend=self.build_legend, merge_legends=self.merge_legends),
@@ -116,6 +132,8 @@ class FakePipeline:
                 detect_views=self.detect_views,
                 primary_scale=self.primary_scale,
                 parse_scale_text=self.parse_scale_text,
+                infer_scale_from_dimensions=lambda page, region=None: None,
+                describe_scale=lambda ppf: f"{ppf:.2f} pt/ft",
             ),
             "labels": module("labels", find_pipe_labels=lambda page, legend=None: []),
             "fixtures": module(
@@ -123,6 +141,7 @@ class FakePipeline:
                 find_fixture_tags=lambda page, legend=None: [],
                 detect_fixtures=self.detect_fixtures,
                 find_similar=self.find_similar,
+                build_symbol_library=lambda legend, pages: [],
             ),
             "pipe_network": module("pipe_network", detect_pipes=self.detect_pipes),
             "llm": module(
@@ -178,6 +197,8 @@ class FakePipeline:
     # --------------------------------------------------------------- detectors
     def analyze_sheet_meta(self, page: PageData) -> SheetMeta:
         self._check("meta", page.index)
+        if page.is_raster and page.index not in self.metas:
+            return SheetMeta()  # a scan has no text layer to read
         return self.metas.get(
             page.index,
             SheetMeta(
@@ -204,10 +225,15 @@ class FakePipeline:
         return Legend(abbreviations={"HWR": "HOT WATER RETURN"})
 
     def build_legend(self, pages, metas) -> Legend:
+        """Page 0 carries an abbreviation list; nothing else is readable as vectors."""
+        if not any(p.index == 0 for p in pages):
+            return Legend()
         return Legend(abbreviations={"CW": "DOMESTIC COLD WATER"}, source_pages=[0])
 
     def merge_legends(self, a: Legend, b: Legend) -> Legend:
-        return Legend(abbreviations={**a.abbreviations, **b.abbreviations}, fixture_tags=dict(a.fixture_tags))
+        return Legend(abbreviations={**b.abbreviations, **a.abbreviations},
+                      fixture_tags={**b.fixture_tags, **a.fixture_tags},
+                      source_pages=sorted(set(a.source_pages) | set(b.source_pages)))
 
     def detect_views(self, page: PageData) -> list[View]:
         self._check("views", page.index)
@@ -217,10 +243,7 @@ class FakePipeline:
         return self.scales.get(page.index, ScaleInfo(pts_per_ft=QUARTER_INCH, text='1/4" = 1\'-0"', source="text"))
 
     def parse_scale_text(self, text: str) -> Optional[ScaleInfo]:
-        from app.services.scales import _fallback_parse
-
-        d = _fallback_parse(text)
-        return None if d is None else ScaleInfo(**d)
+        return real_scale_views.parse_scale_text(text)
 
     def detect_pipes(self, page, labels, views, legend=None, settings=None) -> PipeDetectionResult:
         self._check("detect_pipes", page.index)
@@ -232,7 +255,7 @@ class FakePipeline:
             warnings=[],
         )
 
-    def detect_fixtures(self, page, tags, legend, views) -> list[DetectedFixture]:
+    def detect_fixtures(self, page, tags, legend, views, *, symbol_library=None) -> list[DetectedFixture]:
         return list(self.fixtures.get(page.index, []))
 
     def find_similar(self, page, bbox, threshold=0.8, image_path=None, target_page=None, target_image_path=None):

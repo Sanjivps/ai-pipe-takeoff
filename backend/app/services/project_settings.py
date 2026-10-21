@@ -1,7 +1,6 @@
 """Per-project settings (stored as JSON on ``projects.settings``)."""
 from __future__ import annotations
 
-import importlib
 import logging
 import math
 
@@ -9,6 +8,7 @@ from app.models import Project
 from app.schemas import MaterialRule, ProjectSettings
 from app.services import validation
 from app.services.errors import InvalidInput
+from app.takeoff import catalog
 
 log = logging.getLogger(__name__)
 
@@ -24,13 +24,8 @@ def load(project: Project) -> ProjectSettings:
 
 
 def default_materials() -> list[MaterialRule]:
-    """``app.takeoff.catalog.default_materials()`` if that module is available."""
-    try:
-        catalog = importlib.import_module("app.takeoff.catalog")
-        rules = catalog.default_materials()
-    except Exception:  # ImportError while the takeoff module is being built, or a bug in it
-        log.debug("Default material catalog unavailable", exc_info=True)
-        return []
+    """``app.takeoff.catalog.default_materials()`` as API models."""
+    rules = catalog.default_materials()
     return [r if isinstance(r, MaterialRule) else MaterialRule.model_validate(r) for r in rules]
 
 

@@ -88,6 +88,7 @@ def create_fitting(session: Session, sheet: Sheet, body: FittingCreate) -> Fitti
         system=validation.system_code(body.system),
         size_in=validation.snap_size(body.size_in),
         size2_in=validation.snap_size(body.size2_in),
+        existing=bool(body.existing),
         view_id=view_for_points([(body.x, body.y)], sheet.views or []),
         confidence=1.0,
         source="manual",
@@ -117,6 +118,8 @@ def update_fitting(session: Session, fitting: Fitting, body: FittingUpdate) -> F
         fitting.size_in = validation.snap_size(data["size_in"])
     if "size2_in" in data:
         fitting.size2_in = validation.snap_size(data["size2_in"])
+    if data.get("existing") is not None:
+        fitting.existing = bool(data["existing"])
     fitting.status = data.get("status") or "edited"
     return fitting
 
@@ -210,6 +213,8 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
             f.size_in = size
         if fitting_type is not None:
             f.type = fitting_type
+        if body.existing is not None:
+            f.existing = body.existing
         f.status = "edited"
     for fx in fixtures:
         if fixture_type is not None:

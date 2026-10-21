@@ -1,7 +1,6 @@
 """Sheets: listing, detail, metadata edits, images, scale and re-analysis."""
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
 
 from fastapi import APIRouter, Request, Response, status
@@ -11,6 +10,7 @@ from sqlalchemy import or_, select
 from app import jobs, storage
 from app.api.deps import DB, get_or_404
 from app.models import Document, Job, Project, Sheet
+from app.pipeline import orchestrator
 from app.schemas import JobOut, ReanalyzeRequest, ScaleSet, SheetDetail, SheetOut, SheetUpdate
 from app.services import persistence, validation
 from app.services.errors import Conflict, NotFound
@@ -118,7 +118,6 @@ def set_scale(sheet_id: str, body: ScaleSet, session: DB) -> SheetOut:
 
 def _start_reanalysis(sheet_id: str, overrides: dict, keep_reviewed: bool):
     def run(progress) -> None:
-        orchestrator = importlib.import_module("app.pipeline.orchestrator")
         orchestrator.reanalyze_sheet(sheet_id, overrides, keep_reviewed, progress)
 
     return run

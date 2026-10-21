@@ -160,6 +160,12 @@ _FALLBACK_SIZE = (612.0, 792.0)
 
 _NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
+# Page warnings (``PageData.warnings``) — shown to the estimator on the sheet.
+WARN_NO_LINEWORK = "The drawing linework on this page could not be read (damaged PDF content); use the manual tools."
+WARN_NO_TEXT = "The text on this page could not be read (damaged PDF content)."
+WARN_UNREADABLE_PAGE = "This page could not be read from the PDF; it is shown blank."
+WARN_RENDER_FAILED = "The sheet image could not be rendered; a blank placeholder is shown."
+
 
 # ======================================================================= public API
 
@@ -225,6 +231,7 @@ def extract_page(page: pymupdf.Page, index: int) -> PageData:
     fills them. Failures of the drawing, text or image sub-steps are logged and leave
     the corresponding part empty instead of raising.
     """
+    warnings: list[str] = []
     with MUPDF_LOCK:
         width, height, rotation = _page_size(page)
         matrix = _rotation_matrix(page)
@@ -234,12 +241,14 @@ def extract_page(page: pymupdf.Page, index: int) -> PageData:
         except Exception:  # noqa: BLE001 - one broken content stream must not kill the job
             log.warning("page %d: drawing extraction failed; no linework extracted", index, exc_info=True)
             geometry = _Geometry()
+            warnings.append(WARN_NO_LINEWORK)
 
         try:
             texts = _extract_texts(page, matrix, width, height)
         except Exception:  # noqa: BLE001
             log.warning("page %d: text extraction failed; no text extracted", index, exc_info=True)
             texts = []
+            warnings.append(WARN_NO_TEXT)
 
         try:
             texts += _shx_annotation_texts(page, matrix, width, height, texts)
@@ -269,6 +278,7 @@ def extract_page(page: pymupdf.Page, index: int) -> PageData:
         segments=geometry.segments,
         texts=texts,
         layers=geometry.layers,
+        warnings=warnings,
     )
 
 
@@ -1183,6 +1193,8 @@ def _render_outputs(
         except Exception:  # noqa: BLE001
             log.warning("page %d: rendering failed; writing a blank placeholder", data.index, exc_info=True)
             pix = None
+            if WARN_RENDER_FAILED not in data.warnings:
+                data.warnings.append(WARN_RENDER_FAILED)
     if pix is None:
         w = max(1, round(data.width * used / 72.0))
         h = max(1, round(data.height * used / 72.0))
@@ -1270,6 +1282,7 @@ def _extract_page_safely(page: Optional[pymupdf.Page], index: int) -> PageData:
         image="",
         image_dpi=0,
         thumb="",
+        warnings=[WARN_UNREADABLE_PAGE],
     )
 
 

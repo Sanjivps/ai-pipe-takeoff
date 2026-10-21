@@ -6,8 +6,9 @@ download headers.
 * :func:`to_csv` — one row per :class:`~app.schemas.TakeoffLine`, UTF-8 with a
   BOM so Excel opens it with the right encoding.
 * :func:`to_xlsx` — an estimator-ready workbook: ``Summary`` (totals, LF by
-  system, review notes), ``Pipe``, ``Fittings``, ``Fixtures``, ``Hangers`` and a
-  ``By Sheet`` index. Header styling, frozen headers, autofilters, number formats
+  system, review notes), ``Pipe``, ``Fittings``, ``Fixtures``, ``Hangers``,
+  ``By Sheet`` (every takeoff line's quantity on each sheet, from
+  ``TakeoffLine.by_sheet``) and a ``Sheets`` index. Header styling, frozen headers, autofilters, number formats
   and totals rows (static values, so previews that never evaluate formulas
   still show them).
 * :func:`to_marked_pdf` — summary page(s) followed by every requested drawing
@@ -331,6 +332,7 @@ def to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes:
     _write_table(wb.create_sheet("Fixtures"), _FIXTURE_COLS, by_category["fixture"])
     _write_table(wb.create_sheet("Hangers"), _HANGER_COLS, by_category["hanger"])
     _write_by_sheet(wb.create_sheet("By Sheet"), t, sheets)
+    _write_sheet_index(wb.create_sheet("Sheets"), t, sheets)
 
     wb.properties.title = f"{project_name} — Piping takeoff"
     buf = io.BytesIO()
@@ -437,7 +439,59 @@ def _write_summary(
     ws.print_title_rows = None
 
 
+_CATEGORY_TITLES = {"pipe": "Pipe", "fitting": "Fitting", "fixture": "Fixture", "hanger": "Hanger"}
+
+
 def _write_by_sheet(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut]) -> None:
+    """Quantities per sheet: one row per (sheet, takeoff line), from ``TakeoffLine.by_sheet``.
+
+    Rows follow the drawing-set order (``sheets``), then any other sheet label in natural
+    order; within a sheet, the takeoff line order. Quantities are before waste.
+    """
+    titles = {sheet_label(s): s.title for s in sheets}
+    order = list(dict.fromkeys(sheet_label(s) for s in sheets))
+    extra = {label for line in t.lines for label in line.by_sheet} - set(order)
+    order += sorted(extra, key=natural_sort_key)
+
+    header = ("Sheet", "Sheet Title", "Category", "System", "Description", "Size", "Existing", "Qty", "Unit")
+    rows: list[tuple[tuple[Any, ...], tuple[Optional[str], ...]]] = []
+    for label in order:
+        for line in t.lines:
+            qty = line.by_sheet.get(label)
+            if not qty:
+                continue
+            size = line.size_label
+            if line.size2_label and line.size2_label != line.size_label:
+                size = f"{size} x {line.size2_label}" if size else line.size2_label
+            fmt = _FMT_FT if line.unit == "LF" else _FMT_EA
+            rows.append((
+                (label, titles.get(label), _CATEGORY_TITLES.get(line.category, line.category),
+                 line.system_name or line.system, line.description, size, _yes(line.existing), qty, line.unit),
+                (None, None, None, None, None, None, None, fmt, None),
+            ))
+
+    for c, text in enumerate(header, start=1):
+        cell = _set(ws.cell(row=1, column=c), text)
+        cell.font = _HEADER_FONT
+        cell.fill = _HEADER_FILL
+        cell.alignment = Alignment(vertical="center", horizontal="center" if text == "Qty" else "left")
+    widths = [len(h) + 4 for h in header]
+    if not rows:
+        _set(ws.cell(row=2, column=1), "No items").font = _LABEL_FONT
+    for r, (values, fmts) in enumerate(rows, start=2):
+        for c, (value, fmt) in enumerate(zip(values, fmts), start=1):
+            cell = _set(ws.cell(row=r, column=c), value, fmt)
+            cell.border = _CELL_BORDER
+            if value is not None:
+                widths[c - 1] = max(widths[c - 1], min(len(str(value)) + 2, 60))
+    for c, width in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(c)].width = width
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(header))}{max(len(rows) + 1, 2)}"
+    _page_setup(ws, 1)
+
+
+def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut]) -> None:
     """Sheet index with per-sheet counts (from ``sheets``) and takeoff line references."""
     lines_per_sheet: dict[str, int] = defaultdict(int)
     for line in t.lines:

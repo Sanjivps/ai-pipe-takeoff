@@ -461,7 +461,7 @@ def _line_types(ctx: _Ctx, regions: Optional[Sequence[BBox]], used_runs: set[int
         width = ctx.page.styles.get(style).width if style in (ctx.page.styles or {}) else 1.0
         hw = max(float(width or 0.0) / 2.0, 0.5)
         out.append(LegendLineType(system=system, label=desc, bbox=_rb((p.x0, p.y - hw, p.x1, p.y + hw)), style=style,
-                                  abbreviation=abbr))
+                                  abbreviation=abbr, page=ctx.page.index))
         used_runs.add(di)
         used_runs.update(p.inline)
     return out
@@ -587,7 +587,7 @@ def _symbols(ctx: _Ctx, regions: Optional[Sequence[BBox]], used_runs: set[int]) 
         bbox, tag = found
         m = _PAREN_ABBR_RE.search(_clean(desc))
         abbr = m.group(1) if m else tag
-        out.append(LegendSymbol(label=desc, bbox=bbox, fixture_type=ftype, abbreviation=abbr))
+        out.append(LegendSymbol(label=desc, bbox=bbox, fixture_type=ftype, abbreviation=abbr, page=ctx.page.index))
         used_runs.add(ri)
     return out
 

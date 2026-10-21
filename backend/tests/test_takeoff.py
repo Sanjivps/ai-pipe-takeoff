@@ -194,6 +194,40 @@ class TestExistingPipe:
         assert len(_lines(build_takeoff("p", [s], pipes, [], [], on, include_existing=False), "pipe")) == 1
 
 
+class TestExistingFittings:
+    def test_excluded_by_default_and_flagged_when_included(self):
+        s = sheet("P1.0")
+        fits = [fitting(s.id, "tee", "SAN", 4.0), fitting(s.id, "tee", "SAN", 4.0, existing=True)]
+        t = build_takeoff("p", [s], [], fits, [], settings())
+        assert [ln.existing for ln in _lines(t, "fitting")] == [False] and t.summary.fittings == 1
+        assert "Existing (E) fittings not included: 1" in t.warnings
+        t = build_takeoff("p", [s], [], fits, [], settings(), include_existing=True)
+        old = _one(t, "fitting", existing=True)
+        assert old.description == '(E) 4" Tee — Sanitary / Waste' and old.quantity == 1
+        assert t.summary.fittings == 2
+
+
+class TestBySheet:
+    def test_quantities_per_sheet_add_up(self):
+        a, b = sheet("P1.0"), sheet("P1.1", page_index=1)
+        t = build_takeoff(
+            "p", [a, b],
+            [pipe(a.id, 30.0, "CW", 1.0), pipe(b.id, 12.5, "CW", 1.0), pipe(b.id, 5.0, "SAN", 4.0)],
+            [fitting(a.id, "elbow_90", "CW", 1.0), fitting(b.id, "elbow_90", "CW", 1.0), fitting(b.id, "elbow_90", "CW", 1.0)],
+            [fixture(a.id, "water_closet", "WC-1"), fixture(b.id, "water_closet", "WC-1")],
+            settings(hanger_spacing_ft=8.0),
+        )
+        cw = _one(t, "pipe", system="CW")
+        assert cw.by_sheet == {"P1.0": 30.0, "P1.1": 12.5}
+        assert _one(t, "fitting", item_type="elbow_90").by_sheet == {"P1.0": 1.0, "P1.1": 2.0}
+        wc = _one(t, "fixture", item_type="water_closet")
+        assert wc.tag == "WC-1" and wc.by_sheet == {"P1.0": 1.0, "P1.1": 1.0}
+        for line in t.lines:  # hangers are apportioned so sheets add up exactly
+            assert sum(line.by_sheet.values()) == pytest.approx(line.quantity)
+        hanger = _one(t, "hanger", system="CW")
+        assert hanger.quantity == 6 and all(float(v).is_integer() for v in hanger.by_sheet.values())
+
+
 class TestSheetsAndWarnings:
     def test_unmeasured_pipe_gives_one_warning_per_sheet(self):
         plan = sheet("P1.1", views=[view(1), view(2, "riser", scale=NTS)])
@@ -494,7 +528,7 @@ class TestXlsx:
     def test_workbook_structure_and_values(self, sample):
         t = sample["takeoff"]
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Client TI", sample["sheets"])))
-        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet"]
+        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
 
         pipe_ws = wb["Pipe"]
         headers = [c.value for c in pipe_ws[1]]
@@ -531,21 +565,31 @@ class TestXlsx:
         assert "Sanitary / Waste" in values and "Vent" in values  # LF by system table
         assert any(isinstance(k, str) and "NTS/unscaled" in k for k in values)  # review notes
 
+        index = wb["Sheets"]
+        assert [index.cell(row=r, column=1).value for r in (2, 3)] == ["P1.0", "P1.1"]
+        assert index.cell(row=2, column=4).value == "Yes"
+
         by_sheet = wb["By Sheet"]
-        assert [by_sheet.cell(row=r, column=1).value for r in (2, 3)] == ["P1.0", "P1.1"]
-        assert by_sheet.cell(row=2, column=4).value == "Yes"
+        assert [c.value for c in by_sheet[1]] == [
+            "Sheet", "Sheet Title", "Category", "System", "Description", "Size", "Existing", "Qty", "Unit"]
+        rows = [r for r in by_sheet.iter_rows(min_row=2, values_only=True) if r[0]]
+        expected = sum(len(line.by_sheet) for line in t.lines)
+        assert len(rows) == expected
+        for line in t.lines:  # per-sheet rows add up to each line's quantity
+            got = sum(r[7] for r in rows if r[4] == line.description and r[2].lower() == line.category)
+            assert got == pytest.approx(sum(line.by_sheet.values()))
 
     def test_untrusted_text_is_stored_as_text(self):
         s = sheet("=1+1")
         t = build_takeoff("p", [s], [pipe(s.id, 10.0)], [], [], settings())
         wb = load_workbook(io.BytesIO(to_xlsx(t, "=evil()", [s])))
         assert wb["Summary"]["A2"].data_type == "s" and wb["Summary"]["A2"].value == "=evil()"
-        assert wb["By Sheet"]["A2"].data_type == "s"
+        assert wb["By Sheet"]["A2"].data_type == "s" and wb["Sheets"]["A2"].data_type == "s"
 
     def test_empty_takeoff_still_has_every_tab(self):
         t = build_takeoff("p", [], [], [], [], settings())
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Empty", [])))
-        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet"]
+        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
         assert wb["Pipe"]["A2"].value == "No items"
 
 

@@ -1363,19 +1363,22 @@ class SymbolTemplate:
 def build_symbol_library(legend: Legend | None, pages: Sequence[PageData]) -> list[SymbolTemplate]:
     """Turn ``legend.symbols`` into matchable vector templates.
 
-    ``LegendSymbol`` does not record which page its bbox is on, so each symbol is cut
-    from the legend source pages (``legend.source_pages``; all ``pages`` if empty),
-    preferring the page where text near the bbox repeats the symbol's label. Symbols
-    without a resolvable fixture type are skipped (they are not countable fixtures).
-    Call once per document and pass the result to ``detect_fixtures(symbol_library=)``.
+    Each symbol is cut from the page it was read on (``LegendSymbol.page``) when known;
+    otherwise from the legend source pages (``legend.source_pages``; all ``pages`` if
+    empty), preferring the page where text near the bbox repeats the symbol's label.
+    Symbols without a resolvable fixture type are skipped (they are not countable
+    fixtures). Call once per document and pass the result to
+    ``detect_fixtures(symbol_library=)``.
     """
     out: list[SymbolTemplate] = []
     if not legend or not legend.symbols:
         return out
+    by_index = {p.index: p for p in pages}
     src = [p for p in pages if p.index in set(legend.source_pages)] or list(pages)
     for sym in legend.symbols:
         try:
-            tpl = _symbol_template(sym, src, legend)
+            own = by_index.get(sym.page) if getattr(sym, "page", None) is not None else None
+            tpl = _symbol_template(sym, [own] if own is not None else src, legend)
             if tpl is not None:
                 out.append(tpl)
         except Exception as exc:

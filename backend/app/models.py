@@ -179,6 +179,7 @@ class Fitting(Base):
     size_in: Mapped[Optional[float]] = mapped_column(Float)
     size2_in: Mapped[Optional[float]] = mapped_column(Float)
     angle: Mapped[Optional[float]] = mapped_column(Float)
+    existing: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     view_id: Mapped[Optional[int]] = mapped_column(Integer)
     confidence: Mapped[float] = mapped_column(Float, default=1.0)
     source: Mapped[str] = mapped_column(String(10), default="auto")

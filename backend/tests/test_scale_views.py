@@ -603,7 +603,7 @@ def test_half_size_page_without_dimensions_warns():
 def test_half_size_page_dimensions_override_the_note():
     s = detect_views(_half_size_plan(9.0))[0].scale
     assert s.pts_per_ft == pytest.approx(9.0)
-    assert s.source == "text" and s.text == '1/4" = 1\'-0"'
+    assert s.source == "measured" and s.text == '1/4" = 1\'-0"'
     assert s.warning == ('Scale text 1/4" = 1\'-0" but dimensions measure 1/8" = 1\'-0" (half-size set) '
                          "— using measured")
 
@@ -617,7 +617,7 @@ def test_half_size_page_drawn_true_to_scale_has_no_warning():
 
 def test_dimensions_disagreeing_by_another_factor():
     s = detect_views(_half_size_plan(13.5))[0].scale  # drawn at 3/16"
-    assert s.pts_per_ft == pytest.approx(13.5)
+    assert s.pts_per_ft == pytest.approx(13.5) and s.source == "measured"
     assert s.warning == 'Scale text 1/4" = 1\'-0" but dimensions measure 3/16" = 1\'-0" — using measured'
 
 

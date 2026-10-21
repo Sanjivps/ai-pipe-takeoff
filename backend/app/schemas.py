@@ -69,7 +69,8 @@ class ProjectStats(BaseModel):
     pipes: int = 0
     fittings: int = 0
     fixtures: int = 0
-    total_pipe_ft: float = 0.0
+    total_pipe_ft: float = 0.0  # measured NEW pipe on included sheets
+    existing_pipe_ft: float = 0.0  # measured existing "(E)" pipe on included sheets
 
 
 class ProjectOut(ORM):
@@ -119,7 +120,8 @@ class UploadResult(BaseModel):
 class ScaleOut(BaseModel):
     pts_per_ft: Optional[float] = None
     text: Optional[str] = None
-    source: Literal["text", "calibrated", "llm", "default", "none"] = "none"
+    # text = scale note; measured = from dimension strings; calibrated = set by the estimator
+    source: Literal["text", "measured", "calibrated", "llm", "default", "none"] = "none"
     nts: bool = False
     confidence: float = 0.0
     warning: Optional[str] = None
@@ -236,6 +238,7 @@ class FittingOut(ORM):
     size_in: Optional[float] = None
     size2_in: Optional[float] = None
     size_label: Optional[str] = None
+    existing: bool = False  # on existing "(E)" pipe
     view_id: Optional[int] = None
     confidence: float = 1.0
     source: ItemSource = "auto"
@@ -249,6 +252,7 @@ class FittingCreate(BaseModel):
     system: str = "UNKNOWN"
     size_in: Optional[float] = None
     size2_in: Optional[float] = None
+    existing: Optional[bool] = None  # None = new
 
 
 class FittingUpdate(BaseModel):
@@ -258,6 +262,7 @@ class FittingUpdate(BaseModel):
     system: Optional[str] = None
     size_in: Optional[float] = None
     size2_in: Optional[float] = None
+    existing: Optional[bool] = None
     status: Optional[ItemStatus] = None
 
 
@@ -362,7 +367,9 @@ class TakeoffLine(BaseModel):
     unit_cost: Optional[float] = None
     extended_cost: Optional[float] = None
     existing: bool = False
+    tag: Optional[str] = None  # fixture lines: the plan tag, e.g. "WC-1"
     sheets: list[str] = Field(default_factory=list)  # sheet numbers contributing
+    by_sheet: dict[str, float] = Field(default_factory=dict)  # sheet number -> quantity (LF / EA, before waste)
 
 
 class TakeoffSummary(BaseModel):
