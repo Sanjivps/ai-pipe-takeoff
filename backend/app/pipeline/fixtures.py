@@ -690,6 +690,21 @@ def _is_isolated(idx: _PageIndex, i: int, h: float) -> bool:
     return True
 
 
+def _in_text_row(idx: _PageIndex, i: int, h: float, reach_h: float = 40.0) -> bool:
+    """Other text on the same baseline within ``reach_h`` glyph heights: a table row or a
+    sentence. Unenclosed schedule marks inside the schedule itself fail this."""
+    x0, y0, x1, y1 = idx.text_boxes[i]
+    for j in idx.texts_touching((x0 - reach_h * h, y0, x1 + reach_h * h, y1)):
+        if j == i:
+            continue
+        a0, b0, a1, b1 = idx.text_boxes[j]
+        if _iou((x0, y0, x1, y1), (a0, b0, a1, b1)) > 0.5:
+            continue  # duplicate 'bold' span
+        if min(y1, b1) - max(y0, b0) > 0.5 * min(y1 - y0, b1 - b0):
+            return True
+    return False
+
+
 def _grid_line_attached(idx: _PageIndex, encl: _Enclosure) -> bool:
     """A long line starting on the bubble boundary: grid/column-line bubble, not a tag."""
     b = encl.bbox
@@ -706,6 +721,53 @@ def _grid_line_attached(idx: _PageIndex, encl: _Enclosure) -> bool:
     p2 = shapely.points(idx.xy[cand, 2:])
     near = (shapely.distance(boundary, p1) <= 1.5) | (shapely.distance(boundary, p2) <= 1.5)
     return bool(near.any())
+
+
+def _is_table_cell(idx: _PageIndex, encl: _Enclosure, legend: Legend | None) -> bool:
+    """A straight-sided box whose edges continue into neighbouring cells holding ordinary
+    text: a table/grid cell (schedule 'MARK' column), not a tag drawn around its text.
+
+    Stacked tags ('WH' over 'ET' sharing an edge) also continue each other's edges, but
+    their neighbours hold tags, so they are kept.
+    """
+    if encl.curved:
+        return False
+    x0, y0, x1, y1 = encl.bbox
+    w, h = x1 - x0, y1 - y0
+    tol = 0.6
+    cand = idx.seg_query(_expand(encl.bbox, tol))
+    if len(cand) == 0:
+        return False
+    xy, lo, hi = idx.xy[cand], idx.lo[cand], idx.hi[cand]
+    horiz = np.abs(xy[:, 1] - xy[:, 3]) <= tol
+    vert = np.abs(xy[:, 0] - xy[:, 2]) <= tol
+    on_h = horiz & ((np.abs(lo[:, 1] - y0) <= tol) | (np.abs(lo[:, 1] - y1) <= tol))
+    on_v = vert & ((np.abs(lo[:, 0] - x0) <= tol) | (np.abs(lo[:, 0] - x1) <= tol))
+    regions: list[BBox] = []
+    if (on_h & (lo[:, 0] < x0 - 2.0)).any():
+        regions.append((x0 - w, y0, x0, y1))
+    if (on_h & (hi[:, 0] > x1 + 2.0)).any():
+        regions.append((x1, y0, x1 + w, y1))
+    if (on_v & (lo[:, 1] < y0 - 2.0)).any():
+        regions.append((x0, y0 - h, x1, y0))
+    if (on_v & (hi[:, 1] > y1 + 2.0)).any():
+        regions.append((x0, y1, x1, y1 + h))
+    if not regions:
+        return False
+    schedule = {k.upper(): v for k, v in (legend.fixture_tags if legend else {}).items()}
+    seen_text = False
+    for r in regions:
+        for i in idx.texts_in(r):
+            seen_text = True
+            tok = _parse_token(idx.texts[i].text, schedule)
+            if tok is None or resolve_fixture_type(tok.tag, legend) is None:
+                return True  # ordinary text next door: a table row/column
+    # Empty neighbouring cells: a grid if its lines run on well past this box.
+    if not seen_text:
+        ext_h = np.where(on_h, np.maximum(x0 - lo[:, 0], hi[:, 0] - x1), 0.0).max(initial=0.0)
+        ext_v = np.where(on_v, np.maximum(y0 - lo[:, 1], hi[:, 1] - y1), 0.0).max(initial=0.0)
+        return bool(ext_h > 1.2 * w or ext_v > 1.2 * h)
+    return False
 
 
 def find_fixture_tags(page: PageData, legend: Legend | None = None) -> list[FixtureTag]:
@@ -740,10 +802,17 @@ def _find_fixture_tags(page: PageData, legend: Legend | None) -> list[FixtureTag
             known = in_sched or ftype is not None
             frame = _text_frame(span)
             encl = _find_enclosure(idx, span, frame)
+            if encl is not None and _is_table_cell(idx, encl, legend):
+                encl = None  # a schedule/table cell is not a tag enclosure
             if encl is None:
                 # Unenclosed: only exact schedule tags of >= 3 chars standing alone, or "(WC)" text.
                 exact = token.tag in schedule or token.tag.replace("-", "") in schedule
-                ok_sched = exact and len(token.tag) >= 3 and _is_isolated(idx, i, frame.h)
+                ok_sched = (
+                    exact
+                    and len(token.tag) >= 3
+                    and _is_isolated(idx, i, frame.h)
+                    and not _in_text_row(idx, i, frame.h)
+                )
                 ok_paren = token.paren and known and len(token.base) >= 2 and _is_isolated(idx, i, frame.h)
                 if not (ok_sched or ok_paren):
                     continue

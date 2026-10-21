@@ -34,6 +34,7 @@ from app.pipeline.types import (
 )
 from tests.fixtures_helpers import (
     build_tag_sheet,
+    tag_rounded,
     chiral_block,
     page_data_from_pdf,
     tag_oval,
@@ -156,18 +157,21 @@ def test_unenclosed_schedule_tags(tmp_path):
     doc = pymupdf.open()
     page = doc.new_page(width=800, height=600)
     text_centered(page, 100, 100, "WC-1")  # isolated schedule tag
-    text_centered(page, 200, 100, "LV-2")  # isolated but not in the schedule
+    text_centered(page, 200, 150, "LV-2")  # isolated but not in the schedule
     page.insert_text((100, 200), "SEE", fontsize=6, fontname="helv")  # schedule tag inside a sentence
     page.insert_text((114, 200), "WC-1", fontsize=6, fontname="helv")
     page.insert_text((132, 200), "FOR MOUNTING", fontsize=6, fontname="helv")
     page.insert_text((300, 300), "WC-1", fontsize=6, fontname="helv")  # followed by a long note span
     page.insert_text((318, 300), "SHALL BE WALL HUNG WITH CARRIER", fontsize=6, fontname="helv")
-    text_centered(page, 300, 100, "(FD)")  # parenthesised tag text
-    text_centered(page, 400, 100, "WC")  # bare short tag: needs an enclosure
+    text_centered(page, 300, 250, "(FD)")  # parenthesised tag text
+    text_centered(page, 400, 350, "WC")  # bare short tag: needs an enclosure
+    text_centered(page, 100, 400, "WC-1")  # the schedule's own row: MARK | TYPE | ...
+    text_centered(page, 180, 400, "GAS")
+    text_centered(page, 260, 400, "50")
     pd = page_data_from_pdf(page)
     legend = Legend(fixture_tags={"WC-1": FixtureTagInfo("WC-1", "water_closet")})
     tags = find_fixture_tags(pd, legend)
-    assert sorted((t.tag, round(_center(t.bbox)[1])) for t in tags) == [("FD", 100), ("WC-1", 100)]
+    assert sorted((t.tag, round(_center(t.bbox)[1])) for t in tags) == [("FD", 250), ("WC-1", 100)]
     assert all(t.enclosure_bbox is None for t in tags)
     assert [t.tag for t in find_fixture_tags(pd)] == ["FD"]  # without the schedule only '(FD)' remains
 
@@ -196,6 +200,25 @@ def test_text_wipeouts_are_not_enclosures():
     pd = page_data_from_pdf(page)
     assert any(s.style.startswith("fill|#ffffff") for s in pd.segments)
     assert [t.tag for t in find_fixture_tags(pd)] == ["WC"]
+
+
+def test_schedule_table_cells_are_not_tags():
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=200)
+    xs, ys = [40, 100, 160, 220], [40, 60, 80]
+    for x in xs:
+        page.draw_line((x, ys[0]), (x, ys[-1]), width=0.5)
+    for y in ys:
+        page.draw_line((xs[0], y), (xs[-1], y), width=0.5)
+    for (x, y, t) in [(70, 50, "MARK"), (130, 50, "TYPE"), (70, 70, "WH"), (130, 70, "GAS"), (190, 70, "50")]:
+        text_centered(page, x, y, t)
+    # and the same with each cell drawn as its own rectangle
+    for k, t in enumerate(["WC", "FLUSH VALVE"]):
+        page.draw_rect(pymupdf.Rect(40 + 60 * k, 120, 100 + 60 * k, 140), width=0.5)
+        text_centered(page, 70 + 60 * k, 130, t)
+    tag_rounded(page, 300, 130, "WH")  # a real rectangular tag
+    tags = find_fixture_tags(page_data_from_pdf(page))
+    assert [(t.tag, round(_center(t.bbox)[0])) for t in tags] == [("WH", 300)]
 
 
 def test_duplicate_spans_are_merged():
