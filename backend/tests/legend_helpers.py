@@ -223,3 +223,120 @@ def _fallback_extract(page: pymupdf.Page, index: int) -> PageData:  # pragma: no
     return PageData(index=index, width=page.rect.width, height=page.rect.height, rotation=page.rotation,
                     has_vector=len(segs) > 50, is_raster=False, image="", image_dpi=150, thumb="", styles=styles,
                     paths=paths, segments=segs, texts=texts)
+
+
+# ------------------------------------------------------------------------ whole sheets
+
+#: (inline abbreviation, description, dash pattern) of the MP1.0-like piping legend column.
+PIPING_ENTRIES: list[tuple[Optional[str], str, Optional[str]]] = [
+    ("CW", "DOMESTIC COLD WATER", None),
+    ("HW", "DOMESTIC HOT WATER", "[4 2] 0"),
+    ("HWR", "DOMESTIC HOT WATER RECIRC.", "[6 2 1 2] 0"),
+    ("S", "SOIL PIPING - ABOVE FLOOR (S)", None),
+    ("W", "WASTE PIPING - ABOVE FLOOR (W)", None),
+    ("V", "VENT PIPING (V)", "[6 3] 0"),
+    ("G", "NATURAL GAS (G)", None),
+    ("CD", "CONDENSATE DRAIN (CD)", None),
+    ("T", "TRAP PRIMER LINE (T)", None),
+    ("SCW", "SOFTENED COLD WATER (SCW)", None),
+    ("FP", "FIRE PROTECTION (FP)", None),
+    ("MA", "MEDICAL AIR (MA)", None),
+    (None, "STORM DRAIN (ST)", "[8 3] 0"),
+]
+
+ABBREVIATION_LIST: list[tuple[str, str]] = [
+    ("AFF", "ABOVE FINISHED FLOOR"), ("CWS", "CHILLED WATER SUPPLY"), ("D", "DRAIN"), ("G", "GROUND"),
+    ("HWP", "HEATING WATER PUMP"), ("HWR", "HEATING HOT WATER RETURN"), ("RD", "ROOF DRAIN"), ("RD", "RETURN DUCT"),
+    ("T", "TRAP PRIMER"), ("TW", "TEMPERED WATER"), ("V", "VOLT"), ("W", "WASTE"), ("WH", "WATER HEATER"),
+    ("EWC", "ELECTRIC WATER COOLER"),
+]
+
+
+def draw_legend_sheet(page: pymupdf.Page) -> None:
+    """An MP1.0-like symbols legend: piping line types, symbols, an abbreviation list, notes."""
+    put_text(page, 60, 50, "PIPING", 8)
+    y = 70.0
+    for abbr, desc, dashes in PIPING_ENTRIES:
+        line_type(page, 60, y, desc, abbr, dashes=dashes)
+        y += 12
+    put_text(page, 360, 50, "SYMBOLS", 8)
+    y = 70.0
+    for kind, desc, tag in [("floor_drain", "FLOOR DRAIN (FD)", None), ("cleanout", "CLEANOUT", None),
+                            ("wall_cleanout", "WALL CLEANOUT (WCO)", None), ("valve", "BALL VALVE", None),
+                            ("water_closet", "TANK TYPE WATER CLOSET & TYPE", "WC-1"), ("arrow", "DIRECTION OF FLOW", None)]:
+        symbol(page, 340, y, kind, desc, tag)
+        y += 16
+    put_text(page, 600, 50, "ABBREVIATIONS", 8)
+    abbreviation_rows(page, 600, 70, ABBREVIATION_LIST)
+    put_text(page, 800, 70, "DCW - DOMESTIC COLD WATER")
+    put_text(page, 800, 80, "IW = INDIRECT WASTE")
+    put_text(page, 800, 90, "GW: GREASE WASTE")
+    # general notes: list markers and numbers are not abbreviations
+    put_text(page, 60, 400, "GENERAL NOTES", 8)
+    for i, note in enumerate(["ALL PIPING SHALL BE INSTALLED PER CODE AND THE SPECIFICATIONS OF THE PROJECT MANUAL.",
+                              "COORDINATE ALL WORK WITH OTHER TRADES PRIOR TO ROUGH-IN AND FABRICATION OF PIPING."]):
+        put_text(page, 60, 415 + 10 * i, f"{chr(65 + i)}.")
+        put_text(page, 75, 415 + 10 * i, note)
+    for i, note in enumerate(["PROVIDE ACCESS PANELS AT ALL CONCEALED VALVES AND DEVICES REQUIRING SERVICE.",
+                              "VERIFY EXISTING INVERT ELEVATIONS BEFORE STARTING ANY NEW SANITARY WORK HERE."]):
+        put_text(page, 60, 445 + 10 * i, f"{i + 1}")
+        put_text(page, 75, 445 + 10 * i, note)
+
+
+SCHEDULE_ROWS = [
+    ["WC-1", "WATER CLOSET, FLOOR MOUNTED, FLUSH VALVE", "AMERICAN STANDARD", '1"', "–", '4"', '2"'],
+    ["LV-1", "LAVATORY, WALL HUNG", "KOHLER", '1/2"', '1/2"', '1-1/2"', '1-1/2"'],
+    ["", "ADA COMPLIANT, OFFSET DRAIN", "", "", "", "", ""],
+    ["MS-1", "MOP SINK", "FIAT", '3/4"', '3/4"', '3"', '2"'],
+    ["FD-1", "FLOOR DRAIN", "J.R. SMITH", "–", "–", '3"', '2"'],
+    ["WH-1", "ELECTRIC WATER HEATER 50 GAL", "A.O. SMITH", '3/4"', '3/4"', "–", "–"],
+    ["EWC-1", "ELECTRIC WATER COOLER, BI-LEVEL", "ELKAY", '1/2"', "–", '1-1/4"', '1-1/4"'],
+]
+
+BRANCH_ROWS = [
+    ["EWC - ELECTRIC WATER COOLER", '1/2"', "–", '2"', '2"'],
+    ["FD - FLOOR DRAIN", "–", "–", '3"', '2"'],
+    ["JS - JANITOR SINK", '3/4"', '3/4"', '3"', '2"'],
+    ["LV - LAVATORY", '1/2"', '1/2"', '2"', '2"'],
+    ["SINK - BREAK SINK", '1/2"', '1/2"', '2"', '2"'],
+    ["WC - WATER CLOSET", '1-1/4"', "–", '4"', '3"'],
+    ["", "", "", "", ""],
+]
+
+TAG_LIST = [
+    ("DCV", "DOUBLE CHECK VALVE BACKFLOW PREVENTER: WATTS #719QT, MEETING ASSE 1015."),
+    ("EWC", "ELECTRIC WATER COOLER (ADA ACCESSIBLE): ELKAY # EZSTL8C WALL-MOUNTED."),
+    ("JS", "JANITOR'S SINK: STERN-WILLIAMS # MTB-2424, 24\" X 24\" X 10\" HIGH."),
+    ("TP", "TRAP PRIMER: PRECISION PLUMBING PRODUCTS # PR-500 'PRIME RITE'."),
+    ("TS", "TIME SWITCH: INTERMATIC # ET1705CSPST, 7 DAY, RECIRCULATION PUMP CONTROL."),
+    ("WC", "FLOOR-MOUNTED WATER CLOSET (ADA ACCESSIBLE): AMERICAN STANDARD."),
+    ("WHA", "WATER HAMMER ARRESTER: PRECISION PLUMBING PRODUCTS, PDI SIZES."),
+]
+
+
+def draw_schedule_sheet(page: pymupdf.Page) -> None:
+    """A P2.0-like sheet: a MARK/DESCRIPTION schedule, the client's branch-connection schedule,
+    equipment schedules without descriptions, a responsibility matrix and a paragraph tag list."""
+    table(page, 60, 80, "PLUMBING FIXTURE SCHEDULE", ["MARK", "DESCRIPTION", "MANUFACTURER", "CW", "HW", "W", "V"],
+          SCHEDULE_ROWS, [40, 170, 90, 30, 30, 34, 34])
+    table(page, 520, 80, "FIXTURE BRANCH CONNECTION SCHEDULE", ["FIXTURE", "COLD WATER", "HOT WATER", "WASTE", "VENT"],
+          BRANCH_ROWS, [120, 50, 50, 40, 40])
+    put_text(page, 520, 250, "NOTE:")
+    put_text(page, 530, 260, "PIPE SIZES SHOWN ARE MINIMUM.")
+    table(page, 860, 80, "WATER HEATER SCHEDULE", ["MARK", "MANUFACTURER", "MODEL", "GALLONS"],
+          [["WH", "A.O. SMITH", "DEL-40", "40"]], [40, 70, 60, 40])
+    table(page, 860, 160, "EXPANSION TANK SCHEDULE", ["MARK", "MANUFACTURER / MODEL #", "TANK VOLUME (GAL)"],
+          [["ET", "AMTROL THERM-X-TROL #ST-5", "2"]], [40, 110, 60])
+    table(page, 860, 240, "PLUMBING RESPONSIBILITY SCHEDULE", ["ITEM", "EXISTING", "LANDLORD", "TENANT"],
+          [["GAS METER", "X", "-", "-"], ["WATER METER", "X", "-", "-"]], [90, 40, 40, 40])
+    put_text(page, 60, 400, "PLUMBING FIXTURE SCHEDULE:", 8)
+    y = 420.0
+    for tag, desc in TAG_LIST:
+        put_text(page, 60, y, tag)
+        put_text(page, 90, y, desc)
+        put_text(page, 90, y + 9, "FAUCET- CHICAGO FAUCET # 895-317ABXKCP 4\" CENTERSET.")
+        y += 24
+
+
+def new_page(doc: pymupdf.Document, width: float = 1224.0, height: float = 792.0) -> pymupdf.Page:
+    return doc.new_page(width=width, height=height)

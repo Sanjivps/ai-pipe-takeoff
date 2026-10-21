@@ -38,6 +38,8 @@ from typing import Iterable, Optional, Sequence
 
 import numpy as np
 import shapely
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from app.pipeline.labels import TextRun, build_text_runs, normalize_label_text, parse_pipe_label, parse_size
 from app.pipeline.types import (
@@ -265,6 +267,11 @@ class _Ctx:
             xy, curve, seg_len, seg_tree = np.zeros((0, 4)), np.zeros(0, dtype=bool), np.zeros(0), None
         return cls(page, runs, run_tree, xy, [s.style for s in segs], curve, seg_len, seg_tree)
 
+    def with_runs(self, runs: list[TextRun]) -> "_Ctx":
+        """Same page geometry (segment index reused), different text runs."""
+        run_tree = shapely.STRtree(shapely.box(*np.array([r.bbox for r in runs]).T)) if runs else None
+        return _Ctx(self.page, runs, run_tree, self.seg_xy, self.seg_style, self.seg_curve, self.seg_len, self.seg_tree)
+
     def runs_in(self, box: BBox) -> list[int]:
         if self.run_tree is None:
             return []
@@ -371,22 +378,31 @@ def _merge_text_broken(ctx: _Ctx, pieces: list[_Piece]) -> list[_Piece]:
     return out
 
 
+_WIPEOUT_PREFIX = "fill|#ffffff"
+
+
 def _is_clean_sample(ctx: _Ctx, p: _Piece) -> bool:
-    """True if nothing but the sample itself (and its inline text) is drawn on it or at its ends."""
+    """True if nothing but the sample itself (and its inline text) is drawn on it or at its ends.
+
+    Ignored: collinear pens over the sample, white fill-only paths (wipeouts) and any box
+    drawn around / behind an inline abbreviation (a padding of ~one text height).
+    """
     own = set(p.seg_ids)
-    masks = [ctx.runs[i].bbox for i in p.inline]
+    masks = []
+    for i in p.inline:
+        b, pad = ctx.runs[i].bbox, max(2.5, 0.75 * ctx.runs[i].height)
+        masks.append((b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad))
     probes = [(p.x0 + 1.0, p.y - 2.5, p.x1 - 1.0, p.y + 2.5), (p.x0 - 1.0, p.y - 1.0, p.x0 + 1.0, p.y + 1.0),
               (p.x1 - 1.0, p.y - 1.0, p.x1 + 1.0, p.y + 1.0)]
     for box in probes:
         for k in ctx.segs_in(box).tolist():
-            if k in own or ctx.seg_len[k] <= 1.5:
+            if k in own or ctx.seg_len[k] <= 1.5 or ctx.seg_style[k].startswith(_WIPEOUT_PREFIX):
                 continue
             x1, y1, x2, y2 = ctx.seg_xy[k]
             if abs(y2 - y1) <= 0.35 and abs((y1 + y2) / 2.0 - p.y) <= 0.6 and not ctx.seg_curve[k]:
                 continue  # collinear: another pen drawn over the sample (e.g. a background line)
-            if any(m[0] - 2.5 <= min(x1, x2) and max(x1, x2) <= m[2] + 2.5 and m[1] - 2.5 <= min(y1, y2)
-                   and max(y1, y2) <= m[3] + 2.5 for m in masks):
-                continue  # the mask / box drawn behind inline text
+            if any(_box_in((min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)), m, 0.0) for m in masks):
+                continue  # a box drawn around / behind the inline text
             return False
     return True
 
@@ -457,30 +473,20 @@ def _rb(b: BBox) -> BBox:
 
 
 def _clusters(ctx: _Ctx, idx: Sequence[int], tol: float = 1.5) -> list[list[int]]:
-    """Connected groups of segments (bounding boxes within ``tol``), via union-find."""
+    """Connected groups of segments (bounding boxes within ``tol``) via sparse connected components."""
     idx = list(idx)
     if not idx:
         return []
-    parent = list(range(len(idx)))
-
-    def find(a: int) -> int:
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
     xy = ctx.seg_xy[idx]
     lo = np.minimum(xy[:, :2], xy[:, 2:]) - tol
     hi = np.maximum(xy[:, :2], xy[:, 2:]) + tol
-    tree = shapely.STRtree(shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1]))
-    a_idx, b_idx = tree.query(shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1]), predicate="intersects")
-    for a, b in zip(a_idx.tolist(), b_idx.tolist()):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
+    boxes = shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1])
+    a, b = shapely.STRtree(boxes).query(boxes, predicate="intersects")
+    graph = coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(len(idx), len(idx)))
+    _, labels = connected_components(graph, directed=False)
     groups: dict[int, list[int]] = defaultdict(list)
-    for k in range(len(idx)):
-        groups[find(k)].append(idx[k])
+    for k, lab in enumerate(labels.tolist()):
+        groups[lab].append(idx[k])
     return list(groups.values())
 
 
@@ -498,7 +504,7 @@ def _symbol_for(ctx: _Ctx, ri: int) -> Optional[tuple[BBox, Optional[str]]]:
     x_right = run.bbox[0] - 0.5
     window = (x_right - SYMBOL_WINDOW_PT, run.cy - half, x_right, run.cy + half)
     cand = ctx.segs_in(window).tolist()
-    if not cand or len(cand) > 600:
+    if not cand or len(cand) > 400:
         return None
     blockers = [ctx.runs[i] for i in ctx.runs_in(window) if i != ri and abs(ctx.runs[i].cy - run.cy) <= 0.6 * h]
     chosen: list[list[int]] = []
@@ -536,6 +542,19 @@ def _symbol_for(ctx: _Ctx, ri: int) -> Optional[tuple[BBox, Optional[str]]]:
                 tag = _norm_token(m.group(1))
                 break
     return _rb(bbox), tag
+
+
+class _BoxIndex:
+    """'Is this box inside any of those boxes?' in O(log n) per query."""
+
+    def __init__(self, boxes: Sequence[BBox]) -> None:
+        self.boxes = list(boxes)
+        self.tree = shapely.STRtree([shapely.box(*b) for b in self.boxes]) if self.boxes else None
+
+    def contains(self, box: BBox, tol: float) -> bool:
+        if self.tree is None:
+            return False
+        return any(_box_in(box, self.boxes[int(k)], tol) for k in self.tree.query(shapely.box(*box)))
 
 
 def _box_in(inner: BBox, outer: BBox, tol: float) -> bool:
@@ -581,7 +600,8 @@ class _AbbrRow:
 def _abbreviation_rows(ctx: _Ctx, exclude: Sequence[BBox]) -> list[_AbbrRow]:
     """Candidate ``token -> definition`` rows (single-run and two-run forms), unfiltered by region."""
     rows: list[_AbbrRow] = []
-    skip = {ri for ri, run in enumerate(ctx.runs) if any(_box_in(run.bbox, e, 1.0) for e in exclude)}
+    excluded = _BoxIndex(exclude)
+    skip = {ri for ri, run in enumerate(ctx.runs) if excluded.contains(run.bbox, 1.0)}
     single: set[int] = set()
     for ri, run in enumerate(ctx.runs):
         if ri in skip:
@@ -825,14 +845,29 @@ def _column_system(name: str) -> Optional[str]:
     return None
 
 
-def _horizontal_rules(ctx: _Ctx) -> tuple[np.ndarray, np.ndarray]:
-    """(horizontal, vertical) stroked straight segment indices usable as table rules."""
-    xy = ctx.seg_xy
-    if not len(xy):
-        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
-    stroked = np.array([not st.startswith("fill|") for st in ctx.seg_style]) & ~ctx.seg_curve
-    dx, dy = np.abs(xy[:, 2] - xy[:, 0]), np.abs(xy[:, 3] - xy[:, 1])
-    return np.flatnonzero(stroked & (dy <= 0.35) & (dx >= 8.0)), np.flatnonzero(stroked & (dx <= 0.35) & (dy >= 4.0))
+@dataclass
+class _Rules:
+    """Horizontal stroked straight segments usable as table rules, as sorted-by-y arrays."""
+
+    x0: np.ndarray
+    x1: np.ndarray
+    y: np.ndarray
+
+    @classmethod
+    def build(cls, ctx: _Ctx) -> "_Rules":
+        xy = ctx.seg_xy
+        if not len(xy):
+            return cls(np.zeros(0), np.zeros(0), np.zeros(0))
+        stroked = np.array([not st.startswith("fill|") for st in ctx.seg_style]) & ~ctx.seg_curve
+        dx, dy = np.abs(xy[:, 2] - xy[:, 0]), np.abs(xy[:, 3] - xy[:, 1])
+        sel = xy[stroked & (dy <= 0.35) & (dx >= 8.0)]
+        y = (sel[:, 1] + sel[:, 3]) / 2.0
+        order = np.argsort(y)
+        return cls(np.minimum(sel[:, 0], sel[:, 2])[order], np.maximum(sel[:, 0], sel[:, 2])[order], y[order])
+
+    def band(self, y0: float, y1: float) -> slice:
+        """Index range of rules with y0 <= y <= y1."""
+        return slice(int(np.searchsorted(self.y, y0, "left")), int(np.searchsorted(self.y, y1, "right")))
 
 
 def _schedule_runs(page: PageData) -> list[TextRun]:
@@ -857,13 +892,13 @@ def _find_tables(ctx: _Ctx) -> list[_Table]:
     runs = ctx.runs
     if not runs:
         return tables
-    h_rules, _ = _horizontal_rules(ctx)
+    rules = _Rules.build(ctx)
     taken: set[int] = set()
     for ai, anchor in enumerate(runs):
         if ai in taken or not _TAG_HEADER_RE.match(_clean(anchor.text).rstrip(":. ")):
             continue
         try:
-            table = _table_at(ctx, ai, h_rules, taken)
+            table = _table_at(ctx, ai, rules, taken)
         except Exception:
             logger.debug("schedule table parse failed at %r", anchor.text, exc_info=True)
             continue
@@ -872,30 +907,28 @@ def _find_tables(ctx: _Ctx) -> list[_Table]:
     return tables
 
 
-def _table_at(ctx: _Ctx, ai: int, h_rules: np.ndarray, taken: set[int]) -> Optional[_Table]:
+def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int]) -> Optional[_Table]:
     runs = ctx.runs
     anchor = runs[ai]
     h = anchor.height
     # --- header band: bounded by the nearest rules above / below the anchor when drawn
     below = above = None
     table_x: Optional[tuple[float, float]] = None
-    if len(h_rules):
-        xy = ctx.seg_xy[h_rules]
-        rx0, rx1 = np.minimum(xy[:, 0], xy[:, 2]), np.maximum(xy[:, 0], xy[:, 2])
-        ry = (xy[:, 1] + xy[:, 3]) / 2.0
-        across = (rx0 - 1.0 <= anchor.cx) & (anchor.cx <= rx1 + 1.0)
-        lo = np.flatnonzero(across & (ry >= anchor.bbox[3] - 0.5) & (ry <= anchor.cy + 3.5 * h))
-        hi = np.flatnonzero(across & (ry >= anchor.cy - 3.5 * h) & (ry <= anchor.bbox[1] + 0.5))
-        if lo.size:
-            k = lo[np.argmin(ry[lo])]
-            below = (float(ry[k]), float(rx0[k]), float(rx1[k]))
-        if hi.size:
-            k = hi[np.argmax(ry[hi])]
-            above = (float(ry[k]), float(rx0[k]), float(rx1[k]))
+    near = rules.band(anchor.cy - 3.5 * h, anchor.cy + 3.5 * h)
+    rx0, rx1, ry = rules.x0[near], rules.x1[near], rules.y[near]
+    across = (rx0 - 1.0 <= anchor.cx) & (anchor.cx <= rx1 + 1.0)
+    lo = np.flatnonzero(across & (ry >= anchor.bbox[3] - 0.5))
+    hi = np.flatnonzero(across & (ry <= anchor.bbox[1] + 0.5))
+    if lo.size:
+        k = lo[np.argmin(ry[lo])]
+        below = (float(ry[k]), float(rx0[k]), float(rx1[k]))
+    if hi.size:
+        k = hi[np.argmax(ry[hi])]
+        above = (float(ry[k]), float(rx0[k]), float(rx1[k]))
     if below is not None:
         band = (above[0] if above else anchor.bbox[1] - 0.2 * h, below[0])
         table_x = (min(below[1], above[1]) if above else below[1], max(below[2], above[2]) if above else below[2])
-        table_x = _extend_rule(ctx, h_rules, below[0], table_x)
+        table_x = _extend_rule(rules, below[0], table_x)
     else:
         band = (anchor.bbox[1] - 0.2 * h, anchor.bbox[3] + 0.2 * h)
     band_runs = [i for i in ctx.runs_in((anchor.bbox[0] - 1500, band[0] - 0.5, anchor.bbox[2] + 1500, band[1] + 0.5))
@@ -988,14 +1021,10 @@ def _table_at(ctx: _Ctx, ai: int, h_rules: np.ndarray, taken: set[int]) -> Optio
                   columns=columns, rows=rows, row_gaps=row_gaps)
 
 
-def _extend_rule(ctx: _Ctx, h_rules: np.ndarray, y: float, span: tuple[float, float]) -> tuple[float, float]:
-    """Grow a header rule's x-extent across collinear pieces (rules drawn per cell)."""
-    xy = ctx.seg_xy
-    pieces = sorted(
-        (min(xy[k, 0], xy[k, 2]), max(xy[k, 0], xy[k, 2]))
-        for k in h_rules.tolist()
-        if abs((xy[k, 1] + xy[k, 3]) / 2.0 - y) <= 0.5
-    )
+def _extend_rule(rules: _Rules, y: float, span: tuple[float, float]) -> tuple[float, float]:
+    """Grow a header rule's x-extent across touching collinear pieces (rules drawn per cell)."""
+    sl = rules.band(y - 0.5, y + 0.5)
+    pieces = sorted(zip(rules.x0[sl].tolist(), rules.x1[sl].tolist()))
     x0, x1 = span
     changed = True
     while changed:
@@ -1159,12 +1188,13 @@ def _tag_list_records(ctx: _Ctx, tables: list[_Table]) -> dict[str, FixtureTagIn
     """Paragraph-style schedules: 'PLUMBING FIXTURE SCHEDULE:' then rows 'WC   FLOOR-MOUNTED WATER CLOSET: ...'."""
     out: dict[str, FixtureTagInfo] = {}
     runs = ctx.runs
+    in_table = _BoxIndex([t.bbox for t in tables])
+    table_titles = _BoxIndex([t.title_bbox for t in tables if t.title_bbox is not None])
     for title in runs:
         ttext = _clean(title.text)
         if not _TAG_LIST_TITLE_RE.search(ttext) or len(ttext) > 60:
             continue
-        if any(_box_in(title.bbox, t.bbox, 2.0) or (t.title_bbox is not None and _box_in(title.bbox, t.title_bbox, 1.0))
-               for t in tables):
+        if in_table.contains(title.bbox, 2.0) or table_titles.contains(title.bbox, 1.0):
             continue
         region = (title.bbox[0] - 40.0, title.bbox[3], title.bbox[0] + 450.0, title.bbox[3] + 700.0)
         cands: list[tuple[TextRun, TextRun]] = []
@@ -1173,7 +1203,7 @@ def _tag_list_records(ctx: _Ctx, tables: list[_Table]) -> dict[str, FixtureTagIn
             if r.cy <= title.bbox[3] or not (region[0] <= r.bbox[0] <= region[2]):
                 continue
             tag = _norm_tag(r.text) if " " not in r.text.strip() else None
-            if tag is None or any(_box_in(r.bbox, t.bbox, 1.0) for t in tables):
+            if tag is None or in_table.contains(r.bbox, 1.0):
                 continue
             reach = 12.0 * r.em + 20.0
             best: Optional[tuple[float, TextRun]] = None
@@ -1210,26 +1240,27 @@ def _tag_list_records(ctx: _Ctx, tables: list[_Table]) -> dict[str, FixtureTagIn
 def parse_schedule_page(page: PageData) -> dict[str, FixtureTagInfo]:
     """Fixture / equipment schedule rows on one sheet: ``{tag: FixtureTagInfo}``."""
     try:
-        if not page.texts:
-            return {}
-        ctx = _Ctx.build(page, runs=_schedule_runs(page))
-        tables = _find_tables(ctx)
-        out: dict[str, FixtureTagInfo] = {}
-        for t in tables:
-            for tag, info in _records_from_table(t).items():
-                if tag in out:
-                    _merge_tag_info(out[tag], info)
-                else:
-                    out[tag] = info
-        for tag, info in _tag_list_records(ctx, tables).items():
-            if tag in out:
-                _merge_tag_info(out[tag], info)
-            else:
-                out[tag] = info
-        return out
+        return _parse_schedules(page)
     except Exception:
         logger.exception("schedule parsing failed on page %s", getattr(page, "index", "?"))
         return {}
+
+
+def _parse_schedules(page: PageData, base: Optional[_Ctx] = None) -> dict[str, FixtureTagInfo]:
+    if not page.texts:
+        return {}
+    runs = _schedule_runs(page)
+    ctx = base.with_runs(runs) if base is not None else _Ctx.build(page, runs=runs)
+    tables = _find_tables(ctx)
+    found = [rec for t in tables for rec in _records_from_table(t).items()]
+    found += list(_tag_list_records(ctx, tables).items())
+    out: dict[str, FixtureTagInfo] = {}
+    for tag, info in found:
+        if tag in out:
+            _merge_tag_info(out[tag], info)
+        else:
+            out[tag] = info
+    return out
 
 
 def _merge_tag_info(into: FixtureTagInfo, other: FixtureTagInfo) -> None:
@@ -1287,13 +1318,13 @@ def _legend_for_page(page: PageData, meta: Optional[SheetMeta]) -> Optional[Lege
     if not (want_legend or want_schedule):
         return None
     part = Legend()
+    ctx = _Ctx.build(page)
     if want_legend:
-        ctx = _Ctx.build(page)
         regions = None if kind == "legend" else _legend_regions(ctx)
         if regions is None or regions:
             part = _parse_legend(page, regions, ctx)
     if want_schedule:
-        part.fixture_tags = parse_schedule_page(page)
+        part.fixture_tags = _parse_schedules(page, base=ctx)
     if not (part.line_types or part.symbols or part.abbreviations or part.fixture_tags):
         return None
     part.source_pages = [page.index]
