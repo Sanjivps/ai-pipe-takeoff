@@ -66,7 +66,10 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | PATCH | `/projects/{pid}` | `ProjectUpdate` | `ProjectOut` |
 | DELETE | `/projects/{pid}` | | 204 (removes files too) |
 | GET | `/projects/{pid}/settings` | | `ProjectSettings` (materials filled with defaults when empty) |
-| PUT | `/projects/{pid}/settings` | `ProjectSettings` | `ProjectSettings` (the stored `export_template` is always kept; it is managed by `/export-template`) |
+| PUT | `/projects/{pid}/settings` | `ProjectSettings` | `ProjectSettings` (the stored `export_template` and `spec_rule_edits` are always kept; they are managed by `/export-template` and `/material-rules`) |
+| GET | `/projects/{pid}/material-rules` | | `SpecMaterialRulesOut` (`app/schemas_specs.py`): `rules` — pipe material rules read from the project's specification sheets, specific first (location / size-limited before general): `key` (`section\|paragraph\|system\|location\|min-max`), `system`, `location` (`above_grade` / `below_grade` / null = any), `min_size_in` / `max_size_in`, `material` (edited), `material_code` (`CI_NOHUB`, `PVC_SCH40`, `CU_L` …), `stick_length_ft`, `enabled`, `edited`, `derived_material` / `derived_stick_length_ft` (as read), `source` {`sheet_id`, `sheet_number`, `section`, `section_title`, `paragraph`, `text`, `bbox`, `read_by` `parser`/`ai`}; `sections` — every CSI section found (number, title, paragraphs, sheet); `unstructured` — piping sections that name a material but could not be read as rules |
+| PATCH | `/projects/{pid}/material-rules/{key}` | `SpecRuleUpdate` (`material?`, `stick_length_ft?` 0–100, `enabled?`) | `SpecMaterialRuleOut`; stored as an edit in `ProjectSettings.spec_rule_edits` and recorded in the history. 404 unknown key (URL-encode the key) |
+| DELETE | `/projects/{pid}/material-rules/{key}` | | `SpecMaterialRuleOut` back as the specification says (or `null` when the rule is gone) |
 | POST | `/projects/{pid}/export-template` | multipart `file` (.xlsx / .xltx, up to 10 MB) | `ExportTemplateInfo` (201). Stores the client's Excel form (replacing an earlier one) and detects the worksheet, header row, first data row and the column of each takeoff field from the header names (fuzzy: `Desc.`, `Qty`, `U/M`, `Pipe Size`, `Qty w/ Waste`, `Dwg Ref` …; pricing columns are never matched). Nothing recognizable: kept with no columns for manual mapping. 415 not a workbook name; 413 too large; 422 old `.xls`, macro-enabled, damaged or not a workbook |
 | GET | `/projects/{pid}/export-template` | | `ExportTemplateInfo`: `template` (the `ExportTemplate` mapping), `sheets`, `columns` (header row: letter, header text, mapped field), `fields` (what can be mapped), `rows_available` / `footer_row` (blank rows before the form's totals or footer; `null` = no limit), `line_count`, `preview` (first 5 rows as written: letter -> value), `warnings` (plain sentences: unmapped description or quantity, shapes or header pictures that are not kept). 404 when none |
 | PUT | `/projects/{pid}/export-template` | `ExportTemplateUpdate` (`sheet?`, `header_row?`, `start_row?`, `columns?` field -> letter, `categories?`, `add_items_sheet?`) | `ExportTemplateInfo`. A new `sheet` / `header_row` without `columns` re-detects the columns there. 422: a column used twice, a bad letter, an unknown field, an unknown sheet, `start_row` not below `header_row`, no categories |
@@ -92,6 +95,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | PATCH | `/sheets/{sid}` | `SheetUpdate` | `SheetOut` — `""` (or blank) clears `sheet_number` / `title`; edited fields survive re-analysis |
 | GET | `/sheets/{sid}/image` | | PNG (rendered at `image_dpi`) |
 | GET | `/sheets/{sid}/thumb` | | PNG |
+| GET | `/sheets/{sid}/notes` | | `SheetNotesOut`: `blocks` (general / keyed notes as printed: `heading`, `kind`, `bbox`, `items[{number, text, bbox, markers}]`), `markers` (keyed-note numbers found on the drawing in a hexagon / circle / diamond: `number`, `bbox`, `shape`, `block`, `item`), `specifications` (CSI sections on this sheet), `schedule_flags` (branches whose drawn size differs from the fixture connection schedule: `pipe_id`, `fixture_tag`, `system`, `schedule_size_in`, `drawn_size_in`, `reason`, `resolved` once the pipe is verified / edited), `read` (false: analyzed before notes were read — re-analyze) |
 | POST | `/sheets/{sid}/scale` | `ScaleSet` | `SheetOut` (pipe `length_ft` recomputed). With `view_id` only that view changes. Without it the sheet scale changes, and so do the views that follow it; a view with its own different scale keeps it, NTS risers/details stay NTS unless every view is NTS (then the scale overrides the note); `NTS` makes every view NTS. Scales outside 0.01–10,000 pt/ft are refused (422) |
 | POST | `/sheets/{sid}/reanalyze` | `ReanalyzeRequest` | `JobOut` (202). A scale the estimator set (sheet or view, `source: calibrated`) is kept, and every pipe — kept reviewed and manual ones too — is re-measured with the final scale |
 
@@ -213,6 +217,21 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   `Project:`, `Client:`, `Date:`, `Status:` labels above the header, are filled in. With
   `add_items_sheet` a "Takeoff Items" tab (the Items tab) is appended. Text boxes, shapes and
   header/footer pictures are not kept (`warnings` says so).
+* **Pipe materials** (`app/pipeline/materials.py`, `app/services/spec_materials.py`): the
+  takeoff gives each pipe the first of — the estimator's own `material`; a material named in
+  the pipe's label (`PipeOut.material_label`, e.g. `4"S PVC`, `2" CW TYPE L`; a family-only
+  `CU` / `CI` / `PVC` takes the specification's or the catalog's member of that family); the
+  first enabled specification rule for its system, location and size; the Materials table.
+  Location: sanitary and storm piping on the project's lowest floor plan (LEVEL 1 / FIRST
+  FLOOR, or the basement) is below grade, a plan titled UNDERGROUND / UNDER SLAB / BELOW GRADE
+  puts everything below grade, everything else is above grade. Takeoff pipes carry
+  `material_source` (`Estimator`, `Label "4"S PVC"`, `Spec 22 13 16 2.2 (P3.0)`, `Default
+  catalog`) and `location`; drawing-derived materials get their standard stick length
+  (no-hub cast iron 10 ft, steel 21 ft, PVC / copper 20 ft) unless the project's rules list them.
+* **Fixture schedule cross-check**: a labelled branch ending at a tagged fixture whose size
+  differs from the fixture connection schedule keeps its drawn size; it is flagged for review
+  (confidence below 0.6, `notes` says `Fixture schedule: WC CW 1"; drawn 3/4". Check the branch
+  size.`) and the sheet gets one warning with the count. Never a silent change.
 * **Takeoff lines**: `TakeoffLine.by_sheet` maps sheet label → quantity before waste (LF or
   EA; hangers are apportioned by pipe length so they add up exactly, a sheet may round to 0
   and be omitted); fixture lines carry `tag` (e.g. `"WC-1"`). `TakeoffLine.item_refs` lists

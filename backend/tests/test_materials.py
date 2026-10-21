@@ -140,3 +140,14 @@ def test_annotate_pipes_reads_the_label_text():
     assert pipes[0].meta == {"material_label": "PVC", "material_text": '4"S PVC'}
     assert pipes[1].meta == {} and pipes[3].meta == {}
     assert pipes[2].meta["material_label"] == "CU_L"
+
+
+def test_catalog_knows_drawing_material_stick_lengths():
+    from app.takeoff import catalog
+
+    rules = catalog.default_materials()
+    ci = catalog.find_rule_by_material("Cast Iron No-Hub (CISPI 301)", rules, "SAN")
+    assert ci is not None and ci.stick_length_ft == 10.0 and ci.unit_cost_per_ft == 0.0
+    # a catalog entry still wins (its stick and price)
+    assert catalog.find_rule_by_material("PVC DWV Sch 40", rules, "SAN").stick_length_ft == 20.0
+    assert catalog.find_rule_by_material("Unobtainium", rules, "SAN") is None

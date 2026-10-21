@@ -134,6 +134,15 @@ The fastest way through a sheet is the review queue:
 When the counter reaches *Nothing to review*, look over the whole sheet once more for anything
 that was missed, then click **Mark sheet reviewed**.
 
+**Notes.** With nothing selected, the inspector's **Notes** section lists the sheet's general
+and keyed notes as read from the drawing. Click a keyed note to ring its number(s) on the plan
+and zoom to them; the × clears the rings. A keyed note whose number was not found on the
+drawing says so. Under **Fixture schedule check** are branches whose size on the drawing
+differs from the fixture connection schedule (for example a water closet drawn with a 3/4"
+cold water branch where the schedule says 1"). The drawn size is never changed: click the line
+to select the pipe, check the drawing and either verify it or change the size. On a
+specification sheet the section lists its CSI sections.
+
 ## 4. Correct what's wrong
 
 Select an item (click it, or click its row in the items table). Shift-click adds to the
@@ -277,6 +286,13 @@ click **Save changes** in the bar at the bottom.
 - **Materials**: the material, stick length (and price, if pricing is on) by system and size
   range. Rules are checked top to bottom, so put specific rules above general ones. **Reset to
   defaults** brings back the standard list.
+- **Materials from specifications**: the pipe materials read from the project's specification
+  sheets, one rule per system, above or below grade and size range, each with the sheet, CSI
+  section and paragraph it came from (hover the source to read the paragraph). Change a
+  rule's material or stick length, switch it off, or reset it to what the specification says;
+  these changes save at once. The takeoff gives each pipe the first of: a material you set on
+  the pipe, a material written in its label (`4"S PVC`), these rules, then the Materials list.
+  Sanitary and storm piping on the lowest floor plan counts as below grade (under the slab).
 - **Excel template**: upload your company's takeoff form once. Its columns are matched to the
   takeoff automatically; check them, change any that are wrong, and see the first rows as they
   will be written. Choose which lines to write and whether to add the Items tab. Changes here

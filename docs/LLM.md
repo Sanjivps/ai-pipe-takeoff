@@ -23,6 +23,7 @@ client's real drawings**. A failed or unsure answer is retried once on the next 
 | `read_legend` | Claude Opus 5.5 | low | 94% line types (98% and 90% in two runs), 97% codes, 0 invented systems | $0.10 / tile | Only model at ≥ 90% recall; Haiku and Sonnet stop at 78-84% |
 | `review_labels` | Claude Sonnet 5.5 | low | 27/27 verdicts, in both runs | $0.008 (≈ 7 labels) | Ties Opus at half the price; Haiku misreads one label in both runs (96%) |
 | `classify_symbols` | Claude Opus 5.5 | low | 22/22, in both runs | $0.023 (≤ 16 crops) | Sonnet 91% and Haiku 82% miss drawn symbols (tags are easy for all) |
+| `structure_spec` | Claude Haiku 5.5 | low | not evaluated: the parser read every section of the synthetic and client specification sheets, so the assist has not run on them | ≈ $0.0004 (1-2k tokens in, ~0.3k out) | Text only; runs only for a piping section on a specification sheet that names a material the parser could not turn into rules (`app/pipeline/specs.py`). Off unless the AI is enabled; cached, inside the per-document budget and the daily cap |
 | `describe_sheet_for_raster` | Claude Haiku 5.5 | medium | 64-80% recall of verified labels (3 runs) | $0.002 / tile | Best recall of all models (Opus 48%, Sonnet 40%); raster detection is outside the MVP |
 
 **Escalation** (on by default, `LLM_ESCALATE`): when an answer fails (refusal, unparseable
