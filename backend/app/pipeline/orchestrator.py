@@ -625,6 +625,9 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             return
         persistence.apply_analysis(s, sheet, analysis, keep_reviewed=keep_reviewed)
         sheet.status = "ready"
+        # Sessions run with autoflush=False: flush so the COUNTs see the new detections
+        # (the message reports the sheet's real totals, kept reviewed items included).
+        s.flush()
         counts = {
             name: s.scalar(select(func.count()).select_from(model).where(model.sheet_id == sheet_id)) or 0
             for name, model in (("pipes", Pipe), ("fittings", Fitting), ("fixtures", Fixture))
