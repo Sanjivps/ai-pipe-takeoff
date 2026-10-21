@@ -113,6 +113,18 @@ export const disciplineLabel = (code: string | null | undefined): string =>
 export const sheetTypeLabel = (code: string | null | undefined): string =>
   (code && SHEET_TYPE_LABELS[code]) || humanize(code);
 
+/** "Plumbing plan", "Plan", or null when neither discipline nor type is known. */
+export function sheetKindText(discipline: string, sheetType: string): string | null {
+  const knownDiscipline = discipline && discipline !== 'unknown' && discipline !== 'other';
+  const knownType = sheetType && sheetType !== 'other';
+  if (knownDiscipline && knownType) {
+    return `${disciplineLabel(discipline)} ${sheetTypeLabel(sheetType).toLowerCase()}`;
+  }
+  if (knownDiscipline) return disciplineLabel(discipline);
+  if (knownType) return sheetTypeLabel(sheetType);
+  return null;
+}
+
 // ------------------------------------------------------------------ vocabulary
 
 export interface Vocabulary {

@@ -41,6 +41,12 @@
   stroke-linejoin: round;
 }
 
+/* Existing fittings: dashed outline, like existing pipe. */
+.sv-fitting[data-existing] {
+  stroke-dasharray: 2 1.5;
+  opacity: 0.8;
+}
+
 .sv-fixture {
   fill: rgb(51 65 85 / 0.06);
   stroke: #334155;

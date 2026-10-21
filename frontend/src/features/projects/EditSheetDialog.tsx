@@ -41,10 +41,10 @@ export function EditSheetDialog({ projectId, sheet, onClose }: EditSheetDialogPr
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!sheet) return;
-    // The API treats null as "unchanged", so blank text fields are simply not sent.
+    // null means "unchanged" to the API; an empty string clears the field.
     const patch: SheetUpdate = {};
-    if (number.trim() && number.trim() !== sheet.sheet_number) patch.sheet_number = number.trim();
-    if (title.trim() && title.trim() !== sheet.title) patch.title = title.trim();
+    if (number.trim() !== (sheet.sheet_number ?? '')) patch.sheet_number = number.trim();
+    if (title.trim() !== (sheet.title ?? '')) patch.title = title.trim();
     if (discipline !== sheet.discipline) patch.discipline = discipline;
     if (sheetType !== sheet.sheet_type) patch.sheet_type = sheetType;
     if (Object.keys(patch).length === 0) {

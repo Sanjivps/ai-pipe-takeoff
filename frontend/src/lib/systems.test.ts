@@ -7,6 +7,7 @@ import {
   disciplineLabel,
   FALLBACK_SYSTEM_COLOR,
   readableTextColor,
+  sheetKindText,
   sheetTypeLabel,
 } from './systems';
 
@@ -57,5 +58,12 @@ describe('labels', () => {
     expect(readableTextColor('#1F4BB5')).toBe('#FFFFFF');
     expect(readableTextColor('#ff0')).toBe('#0F172A');
     expect(readableTextColor('not-a-color')).toBe('#0F172A');
+  });
+
+  it('describes a sheet kind in plain words', () => {
+    expect(sheetKindText('plumbing', 'plan')).toBe('Plumbing plan');
+    expect(sheetKindText('unknown', 'plan')).toBe('Plan');
+    expect(sheetKindText('mechanical', 'other')).toBe('Mechanical');
+    expect(sheetKindText('unknown', 'other')).toBeNull();
   });
 });

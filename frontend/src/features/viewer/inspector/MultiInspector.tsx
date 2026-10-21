@@ -47,7 +47,7 @@ export function MultiInspector({
 
   const system = shared(withSystem.map((i) => i.system.toUpperCase()));
   const size = shared(withSize.map((i) => i.size_in));
-  const existing = shared(pipes.map((p) => p.existing));
+  const existing = shared(withSystem.map((i) => i.existing));
   const onlyFittings = fittings.length > 0 && pipes.length === 0 && fixtures.length === 0;
   const onlyFixtures = fixtures.length > 0 && pipes.length === 0 && fittings.length === 0;
   const fittingType = shared(fittings.map((f) => f.type));
@@ -131,7 +131,7 @@ export function MultiInspector({
                   />
                 </Field>
               ) : null}
-              {pipes.length > 0 ? (
+              {withSystem.length > 0 ? (
                 <Checkbox
                   checked={existing === true}
                   indeterminate={existing === undefined}
@@ -143,7 +143,7 @@ export function MultiInspector({
                     )
                   }
                   label="Existing (E)"
-                  description="Applies to the selected pipes."
+                  description="Existing items are left out of purchase totals by default."
                 />
               ) : null}
             </div>

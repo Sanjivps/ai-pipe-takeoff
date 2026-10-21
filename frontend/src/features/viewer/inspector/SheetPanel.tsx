@@ -3,14 +3,15 @@
  * per-system legend (visibility, counts, footage), category toggles, and the line-style
  * "Layers" list where the estimator corrects how detection classified each pen.
  */
-import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
-import { memo, useMemo } from 'react';
+import { AlertTriangle, Eye, EyeOff, PencilLine } from 'lucide-react';
+import { memo, useMemo, useState } from 'react';
 
 import { useReanalyzeSheet } from '@/api/hooks';
 import type { ItemKind, SheetDetail, StyleStatOut } from '@/api/types';
-import { ProgressBar, Select, Switch, Tooltip } from '@/components/ui';
+import { IconButton, ProgressBar, Select, Switch } from '@/components/ui';
+import { EditSheetDialog } from '@/features/projects/EditSheetDialog';
 import { formatInteger, pluralize } from '@/lib/format';
-import { disciplineLabel, sheetTypeLabel, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
+import { sheetKindText, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 
 import { formatLengthFtIn } from '../lib/measure';
@@ -233,16 +234,11 @@ const LayersSection = memo(function LayersSection({
   };
 
   return (
-    <InspectorSection
-      title="Line styles"
-      aside={
-        <Tooltip content="How each pen on the drawing was classified. Changing one re-runs detection on this sheet; your edits are kept.">
-          <span className="cursor-help underline decoration-dotted underline-offset-2">
-            What’s this?
-          </span>
-        </Tooltip>
-      }
-    >
+    <InspectorSection title="Line styles">
+      <p className="mb-3 text-xs text-ink-subtle">
+        Each kind of line on the drawing and what it was read as. If pipe was missed, or walls were
+        picked up as pipe, change the line here. The sheet is re-checked and your edits are kept.
+      </p>
       {busy ? (
         <div className="mb-3 flex flex-col gap-1.5">
           <ProgressBar
@@ -283,22 +279,45 @@ const LayersSection = memo(function LayersSection({
   );
 });
 
+/** Image-only sheets already explain themselves in the banner above the drawing. */
+const isRasterNotice = (warning: string) => /vector pdf|image-only/i.test(warning);
+
 export function SheetPanel() {
   const { detail } = useViewerModel();
   const sheet = detail.sheet;
+  const [editing, setEditing] = useState(false);
+  const kind = sheetKindText(sheet.discipline, sheet.sheet_type);
+  const warnings = sheet.is_raster
+    ? sheet.warnings.filter((w) => !isRasterNotice(w))
+    : sheet.warnings;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="border-b border-line px-4 py-3">
-        <p className="text-xs text-ink-subtle">
-          {disciplineLabel(sheet.discipline)} {sheetTypeLabel(sheet.sheet_type).toLowerCase()}
-        </p>
-        <h2 className="text-base font-semibold text-ink">
-          {sheet.sheet_number ?? `Page ${sheet.page_index + 1}`}
-        </h2>
-        {sheet.title ? <p className="text-sm text-ink-muted">{sheet.title}</p> : null}
-        {sheet.warnings.length > 0 ? (
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            {kind ? <p className="text-xs text-ink-subtle">{kind}</p> : null}
+            <h2 className="text-base font-semibold text-ink">
+              {sheet.sheet_number ?? `Page ${sheet.page_index + 1}`}
+            </h2>
+            <p className={cn('text-sm', sheet.title ? 'text-ink-muted' : 'text-ink-subtle')}>
+              {sheet.title ?? 'Untitled sheet'}
+            </p>
+          </div>
+          <IconButton
+            size="sm"
+            label="Edit sheet number and title"
+            icon={<PencilLine />}
+            onClick={() => setEditing(true)}
+          />
+        </div>
+        <EditSheetDialog
+          projectId={sheet.project_id}
+          sheet={editing ? sheet : null}
+          onClose={() => setEditing(false)}
+        />
+        {warnings.length > 0 ? (
           <ul className="mt-2 flex flex-col gap-1">
-            {sheet.warnings.map((w) => (
+            {warnings.map((w) => (
               <li key={w} className="flex items-start gap-1.5 text-xs text-warning-fg">
                 <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden="true" />
                 {w}

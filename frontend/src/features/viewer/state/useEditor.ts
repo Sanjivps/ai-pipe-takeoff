@@ -193,7 +193,6 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
             await editor.updateItem('fixture', only.item.id, { type: fields.type }, label);
             return;
           }
-          if (only.kind === 'fitting') delete patch.existing;
           await editor.updateItem(
             only.kind,
             only.item.id,

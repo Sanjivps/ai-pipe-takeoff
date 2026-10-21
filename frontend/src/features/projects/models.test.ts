@@ -165,6 +165,11 @@ describe('labels and chips', () => {
     expect(scaleChip(scale({ source: 'default' })).tone).toBe('warning');
     const halfSize = scaleChip(scale({ warning: 'Printed half size: check the scale' }));
     expect(halfSize).toMatchObject({ tone: 'warning', hint: 'Printed half size: check the scale' });
+    // Half-size set: the printed text says 1/4" but the scale in use (measured) is 1/8".
+    expect(
+      scaleChip(scale({ text: '1/4" = 1\'-0"', pts_per_ft: 9, source: 'measured' })),
+    ).toMatchObject({ label: '1/8" = 1\'-0" (measured)', tone: 'ok' });
+    expect(scaleChip(scale({ text: '1/4" = 1\'-0"', pts_per_ft: 9 })).label).toBe('1/8" = 1\'-0"');
   });
 
   it('labels sheet status, with image-only pages called out', () => {

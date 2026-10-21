@@ -125,7 +125,8 @@ export interface ScaleChip {
 
 const SCALE_SOURCE_HINT: Record<string, string> = {
   text: 'Read from the drawing.',
-  calibrated: 'Calibrated on the drawing.',
+  measured: 'Measured from dimensions on the drawing.',
+  calibrated: 'Set by you.',
   llm: 'Read by AI assist. Check it against a known dimension.',
   default: 'Assumed, not read from the drawing. Check it before trusting lengths.',
 };
@@ -167,10 +168,13 @@ export function scaleChip(sheet: Pick<SheetOut, 'scale'>): ScaleChip {
       hint: scale.warning ?? 'Set the scale in the viewer so pipe lengths can be measured.',
     };
   }
-  const label =
-    scale.text?.trim() ||
+  // The scale in use (pts_per_ft) wins over the printed text: they differ on half-size
+  // sets, where the scale is measured from the dimensions instead.
+  const base =
     architecturalScale(scale.pts_per_ft) ||
+    scale.text?.trim() ||
     (scale.source === 'calibrated' ? 'Calibrated' : 'Custom scale');
+  const label = scale.source === 'measured' ? `${base} (measured)` : base;
   const risky = Boolean(scale.warning) || scale.source === 'default';
   return {
     label,

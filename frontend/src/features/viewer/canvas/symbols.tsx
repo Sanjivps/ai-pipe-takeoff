@@ -59,15 +59,18 @@ export const FittingMarker = memo(function FittingMarker({
   x,
   y,
   type,
+  existing = false,
 }: {
   x: number;
   y: number;
   type: string;
+  existing?: boolean;
 }) {
   return (
     <use
       href={`#${symbolId(type)}`}
       className="sv-marker sv-fitting"
+      data-existing={existing || undefined}
       style={{ '--x': `${x}px`, '--y': `${y}px` } as CSSProperties}
     />
   );

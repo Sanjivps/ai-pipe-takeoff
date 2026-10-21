@@ -154,6 +154,20 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
               }
             />
           </Field>
+          <Switch
+            size="sm"
+            checked={fitting.existing}
+            onCheckedChange={(existing) =>
+              void editor.updateItem(
+                'fitting',
+                fitting.id,
+                { existing },
+                existing ? 'Mark existing' : 'Mark new',
+              )
+            }
+            label="Existing (E)"
+            description="Existing fittings are left out of purchase totals by default."
+          />
         </div>
       </InspectorSection>
       <InspectorSection title="System">

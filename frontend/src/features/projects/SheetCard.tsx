@@ -211,7 +211,9 @@ function SheetCardImpl({
         <div className="relative border-b border-line">
           <Thumbnail sheet={sheet} />
           <div className="absolute left-2 top-2 flex flex-wrap gap-1">
-            <Badge outline>{sheetTypeLabel(sheet.sheet_type)}</Badge>
+            {sheet.sheet_type && sheet.sheet_type !== 'other' ? (
+              <Badge outline>{sheetTypeLabel(sheet.sheet_type)}</Badge>
+            ) : null}
             {status.kind !== 'ready' ? <StatusBadge status={status} /> : null}
             {showImageOnlyBadge(sheet) ? (
               <Badge tone="warning" icon={<FileImage />}>

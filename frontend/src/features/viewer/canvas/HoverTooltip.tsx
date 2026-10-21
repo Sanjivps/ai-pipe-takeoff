@@ -44,6 +44,7 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
           'Size',
           f.size_label ?? (f.size_in != null ? vocab.sizeLabel(f.size_in) : 'Not set'),
         ]);
+        if (f.existing) rows.push(['Existing', 'Yes']);
         break;
       }
       case 'fixture': {

@@ -184,7 +184,7 @@ describe('SheetViewer', () => {
         }),
       }),
     );
-    expect(await screen.findByText('This sheet is a flattened image')).toBeInTheDocument();
+    expect(await screen.findByText('This sheet is a scanned image')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Draw pipe' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Calibrate scale' })).toBeEnabled();
     expect(screen.getByRole('button', { name: /scale: not set/i })).toBeInTheDocument();

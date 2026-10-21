@@ -752,6 +752,7 @@ export function applyBulkOptimistic(detail: SheetDetail, body: BulkItems): Sheet
   const fittingPatch: FittingUpdate = {
     system: body.system ?? undefined,
     type: body.type ?? undefined,
+    existing: body.existing ?? undefined,
   };
   if (body.size_in !== undefined && body.size_in !== null) fittingPatch.size_in = body.size_in;
   const fixturePatch: FixtureUpdate = { type: body.type ?? undefined };

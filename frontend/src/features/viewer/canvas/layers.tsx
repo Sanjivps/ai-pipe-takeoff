@@ -136,7 +136,7 @@ export const FittingLayer = memo(function FittingLayer({
 }) {
   // The system color comes from the group's `stroke`, inherited by each marker.
   const element = useElementCache<FittingOut>((f) => (
-    <FittingMarker key={f.id} x={f.x} y={f.y} type={f.type} />
+    <FittingMarker key={f.id} x={f.x} y={f.y} type={f.type} existing={f.existing} />
   ));
   const groups = useMemo(
     () => groupBySystem(fittings).map(([system, list]) => [system, list.map(element)] as const),

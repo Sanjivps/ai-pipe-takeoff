@@ -130,7 +130,15 @@ function useColumns(kind: ItemKind): Column[] {
           {
             key: 'type',
             label: 'Type',
-            render: (e) => fittingName(vocab, (e.item as FittingOut).type),
+            render: (e) => {
+              const f = e.item as FittingOut;
+              return (
+                <>
+                  {f.existing ? <span className="mr-1.5 text-xs text-ink-subtle">(E)</span> : null}
+                  {fittingName(vocab, f.type)}
+                </>
+              );
+            },
             value: (e) => fittingName(vocab, (e.item as FittingOut).type),
           },
           systemCol,

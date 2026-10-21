@@ -80,6 +80,7 @@ export function createBodyFor(entry: AnyItem): CreateBodies[ItemKind] {
         system: f.system,
         size_in: f.size_in,
         size2_in: f.size2_in,
+        existing: f.existing,
       } satisfies FittingCreate;
     }
     case 'fixture': {
@@ -115,7 +116,7 @@ export function inversePatch<K extends ItemKind>(
 /** Fields of a bulk update that apply to each kind (mirrors the server's bulk semantics). */
 const BULK_FIELDS: Record<ItemKind, readonly ('system' | 'size_in' | 'existing' | 'type')[]> = {
   pipe: ['system', 'size_in', 'existing'],
-  fitting: ['system', 'size_in', 'type'],
+  fitting: ['system', 'size_in', 'type', 'existing'],
   fixture: ['type'],
 };
 

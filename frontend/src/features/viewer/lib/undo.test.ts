@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BulkItems } from '@/api/types';
-import { makeFixture, makePipe } from '@/test/fixtures';
+import { makeFitting, makeFixture, makePipe } from '@/test/fixtures';
 
 import {
   bulkChangedCommand,
@@ -257,6 +257,17 @@ describe('item commands', () => {
     expect(bulkPatchFor('pipe', body)).toEqual({ system: 'CW', size_in: 2 });
     expect(bulkPatchFor('fitting', body)).toEqual({ system: 'CW', size_in: 2, type: 'tee' });
     expect(bulkPatchFor('fixture', body)).toEqual({ type: 'tee' });
+    // "Existing" applies to pipes and fittings, never fixtures.
+    const existing: BulkItems = { op: 'update', existing: true };
+    expect(bulkPatchFor('pipe', existing)).toEqual({ existing: true });
+    expect(bulkPatchFor('fitting', existing)).toEqual({ existing: true });
+    expect(bulkPatchFor('fixture', existing)).toEqual({});
+  });
+
+  it('recreates existing fittings as existing', () => {
+    expect(createBodyFor({ kind: 'fitting', item: makeFitting({ existing: true }) })).toMatchObject(
+      { existing: true },
+    );
   });
 
   it('describes selections', () => {
