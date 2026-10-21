@@ -6,7 +6,7 @@
  * Owns the upload queue (shared with the Sheets tab through `UploadsContext`) so an upload
  * keeps going when the estimator switches tabs, and raises a toast when analysis finishes.
  */
-import { Outlet, useParams } from 'react-router-dom';
+import { Outlet, useLocation, useParams } from 'react-router-dom';
 
 import { isApiError } from '@/api/client';
 import { useActiveJobs, useDocuments, useProject, useSheets, useUpdateProject } from '@/api/hooks';
@@ -20,6 +20,7 @@ import {
 } from '@/components/layout';
 import { ProgressBar, Skeleton, Spinner } from '@/components/ui';
 import { formatDateTime, formatFraction, formatInteger, formatRelativeDate } from '@/lib/format';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 import { jobTitle, UploadsContext, useJobNotifications, useUploadQueue } from './api';
 import { InlineEdit } from './InlineEdit';
@@ -32,6 +33,13 @@ export function ProjectPage() {
   const uploads = useUploadQueue(projectId);
   useJobNotifications(projectId, activeJobs.data);
   useBreadcrumbs([{ label: 'Projects', to: '/' }, { label: project.data?.name ?? 'Project' }]);
+  const { pathname } = useLocation();
+  const section = pathname.endsWith('/takeoff')
+    ? 'Takeoff'
+    : pathname.endsWith('/settings')
+      ? 'Settings'
+      : 'Sheets';
+  useDocumentTitle(project.data ? `${section} – ${project.data.name}` : null);
 
   if (project.error && !project.data) {
     if (isApiError(project.error) && project.error.isNotFound) return <NotFoundPage />;

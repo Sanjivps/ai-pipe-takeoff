@@ -262,7 +262,10 @@ function ExampleForm({
     store.set({ fixtureType: type, exampleBox: null });
     const title = describeFindSimilar(result, sheetId);
     if (result.created.length === 0) {
-      toast.info(title, 'Try a tighter box around a single symbol.');
+      toast.info(
+        title,
+        'Symbols that are already counted are skipped. For new ones, try a tighter box around a single symbol.',
+      );
       return;
     }
     toast.success(title, undefined, {

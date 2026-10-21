@@ -374,10 +374,13 @@ function SheetsOverview({
     [keepOpen, patchSheet, reanalyze],
   );
 
-  // "Other sheets" opens by default when it is all there is (e.g. a scanned set).
+  // "Other sheets" opens by default when it is all there is (e.g. a scanned set), or when
+  // it holds scanned pages counted in the takeoff: those are taken off by hand.
   const noTakeoffGroups = groups.plumbing.length === 0 && groups.mechanical.length === 0;
+  const otherNeedsWork = groups.other.some((s) => s.is_raster && s.included);
   const isCollapsed = (key: SheetGroupKey) =>
-    collapsed[key] ?? (key === 'other' ? !noTakeoffGroups : DEFAULT_COLLAPSED[key]);
+    collapsed[key] ??
+    (key === 'other' ? !(noTakeoffGroups || otherNeedsWork) : DEFAULT_COLLAPSED[key]);
 
   const scanned = documents.filter((d) => d.kind === 'raster' || d.kind === 'mixed');
   const preparing = documents.filter(

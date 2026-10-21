@@ -32,6 +32,7 @@ import {
   TR,
 } from '@/components/ui';
 import { EMPTY, formatDateTime, formatInteger, formatRelativeDate } from '@/lib/format';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 import { NewProjectDialog } from './NewProjectDialog';
 import {
@@ -45,6 +46,7 @@ import {
 } from './projectsModel';
 
 export function ProjectsPage() {
+  useDocumentTitle('Projects');
   useBreadcrumbs([{ label: 'Projects' }]);
   const projects = useProjects();
   const [creating, setCreating] = useState(false);
