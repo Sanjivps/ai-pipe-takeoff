@@ -16,6 +16,7 @@ from app.pipeline.types import PageData, page_from_json, to_json
 
 try:
     from pdf_extract_helpers import (
+        add_raw_shx_annots,
         cubic,
         darkest_in_bbox,
         darkest_near,
@@ -30,6 +31,7 @@ try:
     )
 except ImportError:  # tests/ became a package
     from tests.pdf_extract_helpers import (  # type: ignore[no-redef]
+        add_raw_shx_annots,
         cubic,
         darkest_in_bbox,
         darkest_near,
@@ -712,6 +714,79 @@ def test_text_extraction_isolates_malformed_spans():
     # (10..25, 20..30) unrotated -> x' = 400 - y, y' = x
     assert texts[0].bbox == (370.0, 10.0, 380.0, 25.0)
     assert [t.id for t in texts] == [0, 1]
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_autocad_shx_text_comments_become_spans(rotation):
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    page.insert_text((50, 50), "REAL TEXT", fontsize=10)
+    horiz = page.add_rect_annot(pymupdf.Rect(100, 100, 130, 108))
+    horiz.set_border(width=0)
+    vert = page.add_polygon_annot([(200, 200), (200, 150), (208, 150), (208, 200)])  # reads upwards
+    dup = page.add_rect_annot(pymupdf.Rect(50, 41, 110, 53))  # duplicates real text: skipped
+    note = page.add_rect_annot(pymupdf.Rect(300, 300, 340, 320))  # reviewer comment: ignored
+    for annot, content, title in (
+        (horiz, '2"V', "AutoCAD SHX Text"),
+        (vert, '4"S\n', "AutoCAD SHX Text"),
+        (dup, "REAL TEXT", "AutoCAD SHX Text"),
+        (note, "check slope", "J. Reviewer"),
+    ):
+        annot.set_info(content=content, title=title, subject=title)
+        annot.set_opacity(0)
+        annot.update()
+    page.set_rotation(rotation)
+    data = pe.extract_page(reopen(doc)[0], 0)
+    check_invariants(data)
+    by_text = {t.text: t for t in data.texts}
+    assert set(by_text) == {"REAL TEXT", '2"V', '4"S'}
+    assert by_text["REAL TEXT"].font != "SHX"
+    shx_h, shx_v = by_text['2"V'], by_text['4"S']
+    assert shx_h.font == shx_v.font == "SHX"
+    m = reopen(doc)[0].rotation_matrix
+    expect_h = pymupdf.Rect(100, 100, 130, 108) * m
+    expect_v = pymupdf.Rect(200, 150, 208, 200) * m
+    assert shx_h.bbox == pytest.approx(tuple(expect_h), abs=0.01)
+    assert shx_v.bbox == pytest.approx(tuple(expect_v), abs=0.01)
+    assert shx_h.size == pytest.approx(8) and shx_v.size == pytest.approx(8)
+    assert (shx_h.angle, shx_v.angle) == ((0.0, 90.0) if rotation == 0 else (-90.0, 0.0))
+
+
+@pytest.mark.parametrize("mediabox", ["[0 0 600 400]", "[-100 -50 500 350]"])
+@pytest.mark.parametrize("cropbox", [None, "[60 70 400 330]"])
+@pytest.mark.parametrize("rotation", [0, 90, 270])
+def test_shx_text_bbox_matches_annotation_rect(mediabox, cropbox, rotation):
+    """Raw xref reads must map PDF space exactly like PyMuPDF's own Annot.rect."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    lo = -100 if mediabox.startswith("[-100") else 0
+    add_raw_shx_annots(doc, page, [('3/4"HW', (lo + 150, 200, lo + 190, 208))])
+    doc.xref_set_key(page.xref, "MediaBox", mediabox)
+    if cropbox:
+        doc.xref_set_key(page.xref, "CropBox", cropbox if lo == 0 else "[-60 -20 300 300]")
+    doc.xref_set_key(page.xref, "Rotate", str(rotation))
+    page = reopen(doc)[0]
+    data = pe.extract_page(page, 0)
+    (span,) = data.texts
+    expected = next(page.annots()).rect * page.rotation_matrix
+    assert span.text == '3/4"HW' and span.font == "SHX"
+    assert span.bbox == pytest.approx(tuple(expected), abs=1e-3)
+    assert span.size == pytest.approx(8)
+    assert span.angle == {0: 0.0, 90: -90.0, 270: 90.0}[rotation]
+
+
+def test_many_shx_comments_are_fast():
+    doc = pymupdf.open()
+    page = doc.new_page(width=2592, height=1728)
+    rng = np.random.default_rng(1)
+    specs = [(f'{i % 4 + 1}"V', (x, y, x + 30, y + 8)) for i, (x, y) in
+             enumerate(zip(rng.uniform(0, 2500, 5000), rng.uniform(0, 1700, 5000)))]
+    add_raw_shx_annots(doc, page, specs)
+    page = reopen(doc)[0]
+    t0 = time.perf_counter()
+    data = pe.extract_page(page, 0)
+    assert time.perf_counter() - t0 < 3.0
+    assert len(data.texts) == 5000 and all(t.font == "SHX" for t in data.texts)
 
 
 # ------------------------------------------------------------- page classification

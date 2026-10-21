@@ -161,3 +161,21 @@ def cubic(p0, p1, p2, p3, t: np.ndarray) -> np.ndarray:
     t = np.asarray(t, dtype=float)[:, None]
     u = 1 - t
     return u**3 * P[0] + 3 * u**2 * t * P[1] + 3 * u * t**2 * P[2] + t**3 * P[3]
+
+
+def add_raw_shx_annots(doc: pymupdf.Document, page: pymupdf.Page, specs: Sequence[tuple[str, Sequence[float]]]) -> None:
+    """Attach AutoCAD-style "SHX Text" comments as raw annotation objects (fast).
+
+    ``specs`` are ``(text, rect)`` with ``rect`` in PDF user space (y up).
+    """
+    refs = []
+    for text, rect in specs:
+        xref = doc.get_new_xref()
+        escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        doc.update_object(
+            xref,
+            f"<</Type/Annot/Subtype/Square/Rect[{' '.join(f'{v:g}' for v in rect)}]/Contents({escaped})"
+            f"/T(AutoCAD SHX Text)/Subj(AutoCAD SHX Text)/CA 0/F 4/BS<</W 0>>/P {page.xref} 0 R>>",
+        )
+        refs.append(f"{xref} 0 R")
+    doc.xref_set_key(page.xref, "Annots", "[" + " ".join(refs) + "]")

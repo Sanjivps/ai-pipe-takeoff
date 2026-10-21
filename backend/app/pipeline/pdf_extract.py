@@ -59,6 +59,11 @@ the gap between two glyphs exceeds :data:`TEXT_SPLIT_GAP_EM` x font size (the sa
 expressed by glyph positioning instead of space characters). Split pieces get exact bboxes
 from the character boxes.
 
+AutoCAD exports SHX-font text as plain linework and (``PDFSHX=1``, the default) keeps the
+strings as invisible "AutoCAD SHX Text" comment annotations. Those are read back as
+spans too (``font == "SHX"``): bbox from the annotation's vertices / rect, angle from the
+vertex baseline (or the box aspect), size = text height. Duplicates of real text are skipped.
+
 Page classification
 -------------------
 * ``has_vector``: at least :data:`VECTOR_MIN_LINEWORK` stroked line elements (straight
@@ -235,6 +240,11 @@ def extract_page(page: pymupdf.Page, index: int) -> PageData:
         except Exception:  # noqa: BLE001
             log.warning("page %d: text extraction failed; no text extracted", index, exc_info=True)
             texts = []
+
+        try:
+            texts += _shx_annotation_texts(page, matrix, width, height, texts)
+        except Exception:  # noqa: BLE001
+            log.warning("page %d: reading SHX text comments failed", index, exc_info=True)
 
         try:
             coverage = _image_coverage(page, matrix, width, height)
@@ -926,6 +936,98 @@ def _append_span_pieces(
         if dbox[2] < 0 or dbox[3] < 0 or dbox[0] > width or dbox[1] > height:
             continue  # outside the visible (cropped) page
         out.append(TextSpan(id=len(out), text=text, bbox=dbox, size=round(size, 2), angle=angle, font=font))
+
+
+def _shx_annotation_texts(
+    page: pymupdf.Page, matrix: Sequence[float], width: float, height: float, existing: Sequence[TextSpan]
+) -> list[TextSpan]:
+    """Text spans for AutoCAD "SHX Text" comment annotations (see module docstring).
+
+    Reads the annotation dictionaries by xref: ``page.annots()`` is quadratic in the
+    number of annotations and SHX sheets carry thousands of them.
+    """
+    entries = page.annot_xrefs()
+    if not entries:
+        return []
+    doc = page.parent
+    a, b, c, d, e, f = (float(v) for v in matrix)
+    # PDF user space -> unrotated page space (origin top-left of the CropBox, y down)
+    ox, oy = float(page.cropbox.x0), float(page.mediabox.y1 - page.cropbox.y0)
+    real: dict[str, list[BBox]] = {}
+    for t in existing:
+        real.setdefault(" ".join(t.text.upper().split()), []).append(t.bbox)
+    out: list[TextSpan] = []
+    for entry in entries:
+        try:
+            xref = int(entry[0])
+            tag = f"{_pdf_string(doc, xref, 'T')} {_pdf_string(doc, xref, 'Subj')}".upper()
+            if "SHX" not in tag:
+                continue
+            text = " ".join(_pdf_string(doc, xref, "Contents").split())
+            if not text:
+                continue
+            verts = _pdf_numbers(doc, xref, "Vertices")
+            if len(verts) >= 4 and len(verts) % 2 == 0:
+                xs = [v - ox for v in verts[0::2]]
+                ys = [oy - v for v in verts[1::2]]
+                bbox: BBox = (min(xs), min(ys), max(xs), max(ys))
+                ux, uy = xs[1] - xs[0], ys[1] - ys[0]  # first edge = baseline direction
+            else:
+                r = _pdf_numbers(doc, xref, "Rect")
+                if len(r) != 4:
+                    continue
+                x0, x1 = sorted((r[0] - ox, r[2] - ox))
+                y0, y1 = sorted((oy - r[1], oy - r[3]))
+                left, top, right, bottom = _annot_insets(doc, xref)
+                if x1 - x0 > left + right and y1 - y0 > top + bottom:
+                    x0, y0, x1, y1 = x0 + left, y0 + top, x1 - right, y1 - bottom
+                bbox = (x0, y0, x1, y1)
+                ux, uy = (1.0, 0.0) if x1 - x0 >= y1 - y0 else (0.0, -1.0)
+            if not all(math.isfinite(v) for v in bbox):
+                continue
+            dbox = _transform_bbox(bbox, a, b, c, d, e, f)
+            if dbox[2] < 0 or dbox[3] < 0 or dbox[0] > width or dbox[1] > height:
+                continue
+            if any(_boxes_overlap(dbox, bb) for bb in real.get(text.upper(), ())):
+                continue  # the same string exists as real text
+            angle = _display_angle(ux, uy, (a, b, c, d))
+            along_x = abs(math.cos(math.radians(angle))) >= abs(math.sin(math.radians(angle)))
+            size = (dbox[3] - dbox[1]) if along_x else (dbox[2] - dbox[0])
+            out.append(
+                TextSpan(id=len(existing) + len(out), text=text, bbox=dbox, size=round(size, 2), angle=angle, font="SHX")
+            )
+        except Exception:  # noqa: BLE001 - one odd annotation must not cost the others
+            log.debug("skipping unreadable annotation %r", entry, exc_info=True)
+    return out
+
+
+def _pdf_string(doc: pymupdf.Document, xref: int, key: str) -> str:
+    kind, value = doc.xref_get_key(xref, key)
+    return value if kind == "string" else ""
+
+
+def _pdf_numbers(doc: pymupdf.Document, xref: int, key: str) -> list[float]:
+    kind, value = doc.xref_get_key(xref, key)
+    if kind not in ("array", "int", "real"):
+        return []
+    return [float(v) for v in _NUMBER_RE.findall(value)]
+
+
+def _annot_insets(doc: pymupdf.Document, xref: int) -> tuple[float, float, float, float]:
+    """(left, top, right, bottom) distance from an annotation's /Rect to its drawn box.
+
+    Uses /RD (rectangle differences) when present, else half the border width.
+    """
+    rd = _pdf_numbers(doc, xref, "RD")
+    if len(rd) == 4 and all(math.isfinite(v) and v >= 0 for v in rd):
+        return rd[0], rd[1], rd[2], rd[3]
+    w = _pdf_numbers(doc, xref, "BS/W") or _pdf_numbers(doc, xref, "Border")[2:3]
+    half = max(0.0, w[0]) / 2 if w and math.isfinite(w[0]) else 0.0
+    return half, half, half, half
+
+
+def _boxes_overlap(p: BBox, q: BBox) -> bool:
+    return p[0] < q[2] and q[0] < p[2] and p[1] < q[3] and q[1] < p[3]
 
 
 def _is_blank(c: str) -> bool:
