@@ -9,7 +9,9 @@ How it works
    exports often split a single string into several spans (font changes, kerning).
 2. **Sheet layout.** The sheet border and the title-block strip (a right-hand strip or
    a bottom band) are found from long axis-aligned linework (``sheet_layout``). The
-   remaining *drawing area* is what ``scale_views`` partitions into viewports.
+   remaining *drawing area* is what ``scale_views`` partitions into viewports. A
+   boxed title block in the bottom-right corner (Revit style) is recognised once
+   the sheet number is known.
 3. **Sheet number.** Every token matching the discipline-prefix pattern (``P1.0A``,
    ``P-101``, ``M2.01``, ``MEP2.0``, ``FP-1``, ``T24`` ...) is a candidate. Candidates
    are scored by font size relative to the page's typical text, closeness to the
