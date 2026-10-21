@@ -50,6 +50,7 @@ export function UserMenu({ className }: { className?: string }) {
           variant="ghost"
           leftIcon={<ShieldCheck />}
           className={className}
+          aria-label="Set up sign-in"
           onClick={() => setSettingUp(true)}
         >
           <span className="hidden sm:inline">Set up sign-in</span>

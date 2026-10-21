@@ -124,16 +124,16 @@ function useSignedIn() {
   const queryClient = useQueryClient();
   return async (user: AuthUser) => {
     const previous = queryClient.getQueryData<AuthStatus>(authKeys.status);
+    // Show the app right away; the status refetch below confirms the server's view (e.g. that
+    // sign-in is now required after first-run setup on an open install).
     queryClient.setQueryData<AuthStatus>(authKeys.status, {
       mode: 'accounts',
-      auth_required: previous?.auth_required ?? true,
+      auth_required: previous?.mode === 'accounts' ? previous.auth_required : true,
       setup_required: false,
       user,
     });
     resetSignInRequired();
-    await queryClient.invalidateQueries({
-      predicate: (query) => query.queryKey[0] !== authKeys.status[0],
-    });
+    await queryClient.invalidateQueries();
   };
 }
 
@@ -174,6 +174,7 @@ export function useLogout() {
         setup_required: previous?.setup_required ?? false,
         user: null,
       });
+      return queryClient.invalidateQueries({ queryKey: authKeys.status });
     },
   });
 }

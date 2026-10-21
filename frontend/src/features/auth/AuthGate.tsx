@@ -5,7 +5,7 @@ import { isApiError } from '@/api/client';
 import { FullPageSpinner } from '@/components/layout/FullPageSpinner';
 import { SignInRequired } from '@/components/layout/SignInRequired';
 
-import { useAuthStatus, type AuthStatus } from './api';
+import { useAuthStatus, useLogout, type AuthStatus } from './api';
 import { AuthContext, type AuthContextValue } from './auth-context';
 import { AuthLayout } from './AuthLayout';
 import { ChangePasswordForm } from './ChangePasswordForm';
@@ -59,16 +59,31 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return <LoginPage expired={sessionEnded} />;
   }
   if (data.user?.must_change_password && !sessionEnded) {
-    return (
-      <AuthLayout
-        title="Choose your password"
-        description="You signed in with a temporary password. Choose your own to continue."
-      >
-        <ChangePasswordForm currentLabel="Temporary password" submitLabel="Save and continue" />
-      </AuthLayout>
-    );
+    return <ChooseOwnPassword />;
   }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+/** After signing in with a temporary password (new account or admin reset). */
+function ChooseOwnPassword() {
+  const logout = useLogout();
+  return (
+    <AuthLayout
+      title="Choose your password"
+      description="You signed in with a temporary password. Choose your own to continue."
+      footer={
+        <button
+          type="button"
+          className="focus-ring rounded text-ink-muted underline-offset-2 hover:text-ink hover:underline"
+          onClick={() => logout.mutate()}
+        >
+          Sign out
+        </button>
+      }
+    >
+      <ChangePasswordForm currentLabel="Temporary password" submitLabel="Save and continue" />
+    </AuthLayout>
+  );
 }
 
 function contextFor(status: AuthStatus): AuthContextValue {

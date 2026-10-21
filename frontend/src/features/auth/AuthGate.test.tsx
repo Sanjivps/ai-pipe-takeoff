@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { setAccountSignIn } from '@/api/auth';
 import { makeHealth, makeMeta, makeProject } from '@/test/fixtures';
-import { mockApi } from '@/test/mockApi';
+import { type mockApi } from '@/test/mockApi';
 
 import type { AuthStatus } from './api';
-import { makeAuthStatus, makeAuthUser, renderApp } from './testUtils';
+import { makeAuthStatus, makeAuthUser, mockAuthApi, renderApp } from './testUtils';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -20,8 +20,7 @@ function server(
   status: AuthStatus | { status: number; body?: unknown },
   extra: Parameters<typeof mockApi>[0] = {},
 ) {
-  return mockApi({
-    'GET /api/auth/status': status,
+  return mockAuthApi(status, {
     'GET /api/health': makeHealth(),
     'GET /api/meta': makeMeta(),
     'GET /api/projects': [PROJECT],
@@ -245,6 +244,7 @@ describe('UserMenu', () => {
           status: 201,
           body: makeAuthUser({ name: 'Pat Admin', email: 'pat@example.com' }),
         },
+        'POST /api/auth/logout': { status: 204 },
       },
     );
     const { user } = renderApp('/');
@@ -259,5 +259,11 @@ describe('UserMenu', () => {
       await screen.findByRole('button', { name: 'Account: Pat Admin (Admin)' }),
     ).toBeInTheDocument();
     expect(api.calls.some((c) => c.path === '/api/auth/setup')).toBe(true);
+    expect(await screen.findByText('Sign-in is set up')).toBeInTheDocument();
+
+    // From now on this install requires sign-in: signing out shows the sign-in page.
+    await user.click(screen.getByRole('button', { name: 'Account: Pat Admin (Admin)' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
   });
 });
