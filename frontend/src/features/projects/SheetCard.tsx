@@ -8,6 +8,7 @@ import {
   Check,
   Clock,
   FileImage,
+  FolderInput,
   ImageOff,
   MoreHorizontal,
   PencilLine,
@@ -56,6 +57,8 @@ export interface SheetCardProps {
   onReviewedChange: (sheet: SheetOut, reviewed: boolean) => void;
   onEdit: (sheet: SheetOut) => void;
   onReanalyze: (sheet: SheetOut) => void;
+  /** List an "Other sheets" sheet under Plumbing or Mechanical. */
+  onMoveToGroup: (sheet: SheetOut, group: 'plumbing' | 'mechanical') => void;
 }
 
 function StatusBadge({ status }: { status: StatusInfo }) {
@@ -186,12 +189,14 @@ function SheetCardImpl({
   onReviewedChange,
   onEdit,
   onReanalyze,
+  onMoveToGroup,
 }: SheetCardProps) {
   const status = sheetStatus(sheet);
   const label = sheetLabel(sheet);
   const busy = isSheetBusy(sheet);
   const warnings = sheet.warnings.filter(Boolean);
   const canReanalyze = !busy && !sheet.is_raster;
+  const inOther = sheetGroupKey(sheet) === 'other';
 
   return (
     <article
@@ -294,7 +299,24 @@ function SheetCardImpl({
               <DropdownMenuItem icon={<PencilLine />} onSelect={() => onEdit(sheet)}>
                 Edit sheet details…
               </DropdownMenuItem>
-              {canReanalyze ? (
+              {inOther && !busy ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    icon={<FolderInput />}
+                    onSelect={() => onMoveToGroup(sheet, 'plumbing')}
+                  >
+                    List under Plumbing
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    icon={<FolderInput />}
+                    onSelect={() => onMoveToGroup(sheet, 'mechanical')}
+                  >
+                    List under Mechanical
+                  </DropdownMenuItem>
+                </>
+              ) : null}
+              {canReanalyze && !inOther ? (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem icon={<RotateCw />} onSelect={() => onReanalyze(sheet)}>

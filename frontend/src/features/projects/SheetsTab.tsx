@@ -51,8 +51,11 @@ import { SheetCard } from './SheetCard';
 import {
   groupSheets,
   matchesFilters,
+  moveToGroupPatch,
+  needsAnalysisAfterMove,
   needsReview,
   SHEET_GROUPS,
+  sheetGroupKey,
   sheetLabel,
   type DisciplineFilter,
   type SheetGroupKey,
@@ -326,6 +329,41 @@ function SheetsOverview({
     [reanalyze],
   );
 
+  // Working through "Other sheets" (e.g. sorting a scanned set) keeps it open, even once
+  // the takeoff groups fill up and its default would be collapsed.
+  const keepOpen = useCallback((sheet: SheetOut) => {
+    const key = sheetGroupKey(sheet);
+    setCollapsed((c) => (key in c ? c : { ...c, [key]: false }));
+  }, []);
+  const onEdit = useCallback(
+    (sheet: SheetOut) => {
+      keepOpen(sheet);
+      setEditing(sheet);
+    },
+    [keepOpen],
+  );
+
+  const onMoveToGroup = useCallback(
+    (sheet: SheetOut, group: 'plumbing' | 'mechanical') => {
+      keepOpen(sheet);
+      patchSheet(
+        { sheetId: sheet.id, patch: moveToGroupPatch(sheet, group) },
+        {
+          onSuccess: () => {
+            const where = group === 'plumbing' ? 'Plumbing' : 'Mechanical';
+            if (needsAnalysisAfterMove(sheet)) {
+              reanalyze({ sheetId: sheet.id });
+              toast.info(`${sheetLabel(sheet)} listed under ${where}`, 'Analyzing it now.');
+            } else {
+              toast.success(`${sheetLabel(sheet)} listed under ${where}`);
+            }
+          },
+        },
+      );
+    },
+    [keepOpen, patchSheet, reanalyze],
+  );
+
   // "Other sheets" opens by default when it is all there is (e.g. a scanned set).
   const noTakeoffGroups = groups.plumbing.length === 0 && groups.mechanical.length === 0;
   const isCollapsed = (key: SheetGroupKey) =>
@@ -394,9 +432,9 @@ function SheetsOverview({
       {scanned.length > 0 ? (
         <Callout tone="warning" title="Scanned drawings: pipes can’t be detected automatically">
           {scanned.length === 1 ? scanned[0]?.filename : `${scanned.length} files`}{' '}
-          {scanned.some((d) => d.kind === 'raster') ? 'contains' : 'contain'} image-only pages. Open
-          a sheet to set its scale, trace pipe and count fixtures by hand. For automatic takeoff,
-          ask for the PDF exported from CAD.
+          {scanned.length === 1 ? 'contains' : 'contain'} image-only pages. Open a sheet to set its
+          scale, trace pipe and count fixtures by hand. For automatic takeoff, ask for the PDF
+          exported from CAD.
         </Callout>
       ) : null}
 
@@ -417,8 +455,9 @@ function SheetsOverview({
         </Callout>
       ) : noneReviewed ? (
         <Callout title="Next: review each sheet">
-          Open a sheet to check the detected pipe, fittings and fixtures against the drawing, then
-          mark it reviewed. The takeoff updates as you go.
+          {takeoffSheets.every((sheet) => sheet.is_raster)
+            ? 'Open a sheet to set its scale, then trace pipe and count fittings and fixtures by hand. Mark it reviewed when it’s complete; the takeoff updates as you go.'
+            : 'Open a sheet to check the detected pipe, fittings and fixtures against the drawing, then mark it reviewed. The takeoff updates as you go.'}
         </Callout>
       ) : null}
 
@@ -478,8 +517,9 @@ function SheetsOverview({
                 href={`/projects/${projectId}/sheets/${sheet.id}`}
                 onIncludedChange={onIncludedChange}
                 onReviewedChange={onReviewedChange}
-                onEdit={setEditing}
+                onEdit={onEdit}
                 onReanalyze={onReanalyze}
+                onMoveToGroup={onMoveToGroup}
               />
             ))}
           </SheetGroup>

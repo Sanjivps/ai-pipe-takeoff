@@ -15,6 +15,8 @@ import {
   groupSheets,
   hasCounts,
   matchesFilters,
+  moveToGroupPatch,
+  needsAnalysisAfterMove,
   needsReview,
   scaleChip,
   sheetGroupKey,
@@ -93,6 +95,37 @@ describe('groupSheets / filters', () => {
     expect(ids({ discipline: 'mechanical', needsReviewOnly: false })).toEqual(['m1']);
     expect(ids({ discipline: 'plumbing', needsReviewOnly: true })).toEqual(['p1']);
     expect(ids({ discipline: 'mechanical', needsReviewOnly: true })).toEqual([]);
+  });
+});
+
+describe('moving sheets into a takeoff group', () => {
+  it('sets the discipline and turns non-drawing types into plans', () => {
+    expect(moveToGroupPatch({ sheet_type: 'riser' }, 'plumbing')).toEqual({
+      discipline: 'plumbing',
+    });
+    expect(moveToGroupPatch({ sheet_type: 'other' }, 'mechanical')).toEqual({
+      discipline: 'mechanical',
+      sheet_type: 'plan',
+    });
+    expect(moveToGroupPatch({ sheet_type: 'legend' }, 'plumbing').sheet_type).toBe('plan');
+  });
+
+  it('lands the moved sheet in that group', () => {
+    const raster = makeSheet({
+      discipline: 'unknown',
+      sheet_type: 'other',
+      status: 'skipped',
+      is_raster: true,
+    });
+    expect(sheetGroupKey({ ...raster, ...moveToGroupPatch(raster, 'plumbing') } as SheetOut)).toBe(
+      'plumbing',
+    );
+  });
+
+  it('re-analyzes only skipped vector sheets', () => {
+    expect(needsAnalysisAfterMove({ status: 'skipped', is_raster: false })).toBe(true);
+    expect(needsAnalysisAfterMove({ status: 'skipped', is_raster: true })).toBe(false);
+    expect(needsAnalysisAfterMove({ status: 'ready', is_raster: false })).toBe(false);
   });
 });
 

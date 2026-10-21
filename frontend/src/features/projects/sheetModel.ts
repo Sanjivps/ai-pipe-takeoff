@@ -3,7 +3,7 @@
  * filtering, and the text for scale and status chips.
  */
 import { isSheetBusy } from '@/api/hooks';
-import type { SheetOut } from '@/api/types';
+import type { SheetOut, SheetUpdate } from '@/api/types';
 
 // ------------------------------------------------------------------ groups
 
@@ -59,6 +59,31 @@ export function groupSheets(sheets: readonly SheetOut[]): Record<SheetGroupKey, 
   const groups: Record<SheetGroupKey, SheetOut[]> = { plumbing: [], mechanical: [], other: [] };
   for (const sheet of sheets) groups[sheetGroupKey(sheet)].push(sheet);
   return groups;
+}
+
+/** Sheet types that are taken off (anything else is listed under "Other sheets"). */
+const TAKEOFF_TYPES = new Set(['plan', 'enlarged_plan', 'riser', 'detail']);
+
+/**
+ * The PATCH that lists a sheet under Plumbing or Mechanical: sets the discipline and, when
+ * the type isn't a drawing that is taken off, makes it a plan.
+ */
+export function moveToGroupPatch(
+  sheet: Pick<SheetOut, 'sheet_type'>,
+  group: Exclude<SheetGroupKey, 'other'>,
+): SheetUpdate {
+  const patch: SheetUpdate = { discipline: group };
+  if (!TAKEOFF_TYPES.has(sheet.sheet_type)) patch.sheet_type = 'plan';
+  return patch;
+}
+
+/**
+ * Whether a sheet moved into a takeoff group must be re-analyzed to get there: vector
+ * sheets the classifier skipped have no detection yet (and stay under "Other sheets" while
+ * skipped). Image-only sheets are taken off by hand, so they move as they are.
+ */
+export function needsAnalysisAfterMove(sheet: Pick<SheetOut, 'status' | 'is_raster'>): boolean {
+  return sheet.status === 'skipped' && !sheet.is_raster;
 }
 
 /**

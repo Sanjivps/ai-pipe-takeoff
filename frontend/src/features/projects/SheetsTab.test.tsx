@@ -279,6 +279,70 @@ describe('SheetsTab: sheets', () => {
     expect(await screen.findByText('Sheet updated')).toBeInTheDocument();
   });
 
+  it('lists an unclassified sheet under Plumbing in one step', async () => {
+    const { api } = mockProjectServer(
+      {
+        documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+        sheets: [
+          makeSheet({
+            id: 'r1',
+            sheet_number: 'P2.0',
+            discipline: 'unknown',
+            sheet_type: 'other',
+            status: 'skipped',
+            is_raster: true,
+          }),
+          makeSheet({
+            id: 'v1',
+            sheet_number: 'P3.0',
+            discipline: 'architectural',
+            sheet_type: 'plan',
+            status: 'skipped',
+            is_raster: false,
+          }),
+        ],
+      },
+      {
+        'POST /api/sheets/:sid/reanalyze': ({ params }) => ({
+          status: 202,
+          body: makeJob({
+            id: 'j9',
+            project_id: PROJECT_ID,
+            kind: 'reanalyze_sheet',
+            sheet_id: params.sid,
+          }),
+        }),
+      },
+    );
+    const { user } = renderRoute(SHEETS_URL);
+
+    const raster = await screen.findByRole('article', { name: 'Sheet P2.0' });
+    await user.click(within(raster).getByRole('button', { name: 'More actions for P2.0' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'List under Plumbing' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/sheets/r1',
+          body: { discipline: 'plumbing', sheet_type: 'plan' },
+        }),
+      ),
+    );
+    expect(await screen.findByText('P2.0 listed under Plumbing')).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: /Plumbing 1 sheet/ })).toBeInTheDocument();
+    expect(api.calls.some((c) => c.path.endsWith('/reanalyze'))).toBe(false);
+
+    // A vector sheet the classifier skipped is re-analyzed after the move.
+    const vector = screen.getByRole('article', { name: 'Sheet P3.0' });
+    await user.click(within(vector).getByRole('button', { name: 'More actions for P3.0' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'List under Mechanical' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ method: 'POST', path: '/api/sheets/v1/reanalyze' }),
+      ),
+    );
+  });
+
   it('deletes a drawing file after confirmation', async () => {
     let documents = [
       makeDocument({ id: 'd1', project_id: PROJECT_ID, filename: 'Set.pdf', page_count: 7 }),
