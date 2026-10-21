@@ -2,7 +2,12 @@
 
 Base path `/api`. JSON unless noted. Models are in `backend/app/schemas.py`
 (mirrored in `frontend/src/api/types.ts`). IDs are UUID4 hex strings.
-Errors: `{"detail": "..."}` with 4xx/5xx.
+Errors: `{"detail": "..."}` with 4xx/5xx; `detail` is a sentence written for the estimator.
+
+**Access.** With `APP_PASSWORD` set every route except `/health` needs HTTP Basic auth (any
+user name, that password; 401 with `WWW-Authenticate: Basic` otherwise). Requests whose
+`Host` is not in `ALLOWED_HOSTS` get 400. Responses over 1 KB are gzip-compressed when the
+client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOCS` is on.
 
 ## Meta
 | Method | Path | Body | Returns |
@@ -24,8 +29,9 @@ Errors: `{"detail": "..."}` with 4xx/5xx.
 ## Documents & jobs
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/projects/{pid}/documents` | multipart `file` (PDF) | `UploadResult` (201) — starts `analyze_document` job |
+| POST | `/projects/{pid}/documents` | multipart `file` (PDF); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) |
 | GET | `/projects/{pid}/documents` | | `DocumentOut[]` |
+| POST | `/documents/{did}/reanalyze` | | `JobOut` (202) — analyzes a file again from scratch, rebuilding its sheets. Only for a document with status `error` (failed or interrupted by a restart; 409 otherwise, and 409 while a job for it is active); 404 when the uploaded file is gone |
 | DELETE | `/documents/{did}` | | 204 (removes its sheets/items/files) |
 | GET | `/documents/{did}/file` | | original PDF (`application/pdf`) |
 | GET | `/jobs/{jid}` | | `JobOut` |
@@ -39,8 +45,8 @@ Errors: `{"detail": "..."}` with 4xx/5xx.
 | PATCH | `/sheets/{sid}` | `SheetUpdate` | `SheetOut` — `""` (or blank) clears `sheet_number` / `title`; edited fields survive re-analysis |
 | GET | `/sheets/{sid}/image` | | PNG (rendered at `image_dpi`) |
 | GET | `/sheets/{sid}/thumb` | | PNG |
-| POST | `/sheets/{sid}/scale` | `ScaleSet` | `SheetOut` (pipe `length_ft` recomputed) |
-| POST | `/sheets/{sid}/reanalyze` | `ReanalyzeRequest` | `JobOut` (202) |
+| POST | `/sheets/{sid}/scale` | `ScaleSet` | `SheetOut` (pipe `length_ft` recomputed). With `view_id` only that view changes. Without it the sheet scale changes, and so do the views that follow it; a view with its own different scale keeps it, NTS risers/details stay NTS unless every view is NTS (then the scale overrides the note); `NTS` makes every view NTS. Scales outside 0.01–10,000 pt/ft are refused (422) |
+| POST | `/sheets/{sid}/reanalyze` | `ReanalyzeRequest` | `JobOut` (202). A scale the estimator set (sheet or view, `source: calibrated`) is kept, and every pipe — kept reviewed and manual ones too — is re-measured with the final scale |
 
 ## Takeoff items
 | Method | Path | Body | Returns |
@@ -55,7 +61,7 @@ Errors: `{"detail": "..."}` with 4xx/5xx.
 | PATCH | `/fixtures/{id}` | `FixtureUpdate` | `FixtureOut` |
 | DELETE | `/fixtures/{id}` | | 204 |
 | POST | `/sheets/{sid}/items/bulk` | `BulkItems` | `SheetDetail` |
-| POST | `/sheets/{sid}/fixtures/find-similar` | `FindSimilarRequest` | `FindSimilarResult` |
+| POST | `/sheets/{sid}/fixtures/find-similar` | `FindSimilarRequest` | `FindSimilarResult` — `created` (new manual fixtures) and `already_counted` (matches an existing fixture already stands for: same box, or a detected fixture placed at its tag next to the symbol) |
 
 ## Takeoff & export
 | Method | Path | Query | Returns |
@@ -74,12 +80,28 @@ In production the backend also serves the built SPA from `frontend/dist` with an
 * **Scale** (`ScaleOut.source`): `text` (scale note), `measured` (from dimension strings —
   e.g. a half-size print whose note says 1/4" but whose dimensions measure 1/8"; comes with
   a `warning`), `calibrated` (set by the estimator), `llm`, `default`, `none`.
+* **Coordinates** of created/edited items must lie on the sheet (a margin of a quarter of
+  the sheet's long side is allowed); anything else is a 422.
+* **Fittings follow their pipes**: changing a pipe's size, system, existing flag or
+  geometry, or creating / deleting a pipe, re-derives the untouched detected fittings it
+  joins (status `auto`) with the detector's rules: system, sizes (run × branch for tees) and
+  existing. Fittings placed, edited or verified by the estimator never change. Item edits
+  racing a re-analysis that replaced the item return 404.
 * **Existing work**: `PipeOut.existing` and `FittingOut.existing` (a fitting is existing when
   every pipe it joins is). `FittingCreate.existing` / `FittingUpdate.existing` are optional
   (`null` = new / unchanged); `BulkItems.existing` applies to pipes and fittings. The
   takeoff's `include_existing` (default: project setting) applies to both; included existing
   items are separate lines flagged `existing` with an `(E)` description.
-* **Takeoff lines**: `TakeoffLine.by_sheet` maps sheet number → quantity before waste (LF or
+* **Sheet labels** in `by_sheet`, `sheets` and `sheets_included` are the sheet number (or
+  `Page N`); when two included sheets share a number, each gets its file name — `P1.0A
+  (Set rev A.pdf)` — or `(file 2)` / `#2`, and a warning says the sheet is counted twice.
+* **Takeoff warnings** (`Takeoff.warnings`, also printed in the Excel and PDF review notes),
+  most important first: sheets included twice, items still flagged for review (same rule as
+  the viewer's review queue), sheets with items not marked reviewed, detected fittings that
+  no longer match their pipe, then per-sheet notes (scans, missing scale, unmeasured pipe,
+  riser/detail pipe left out, scale doubts). Auto-detected pipe, fittings and fixtures in
+  riser/detail views are not counted (they repeat the plans); hand-drawn ones are.
+* **Takeoff lines**: `TakeoffLine.by_sheet` maps sheet label → quantity before waste (LF or
   EA; hangers are apportioned by pipe length so they add up exactly, a sheet may round to 0
   and be omitted); fixture lines carry `tag` (e.g. `"WC-1"`).
 * **Project stats**: `ProjectStats.total_pipe_ft` = measured NEW pipe on included sheets;

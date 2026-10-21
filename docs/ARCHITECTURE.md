@@ -19,6 +19,7 @@ reuse everything downstream.
 | Jobs | In-process worker thread pool, job rows in DB, polled by the UI |
 | Frontend | React 18 + TypeScript + Vite, Tailwind CSS, React Router, TanStack Query; SVG overlay viewer |
 | Packaging | one Docker image (FastAPI serves the API and the built SPA on :8000) via `docker compose up`; `make dev` for development |
+| Access | single-user by default (answers only on `localhost`, published on `127.0.0.1`); a hosted install sets `APP_PASSWORD` (HTTP Basic), `ALLOWED_HOSTS` and runs behind an HTTPS proxy — see README > Deploying |
 
 ## Coordinate convention (critical)
 
@@ -114,7 +115,7 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 | File | Public API |
 |---|---|
 | `catalog.py` | `default_materials() -> list[MaterialRule]`; `material_for(system: str, size_in: float \| None, rules: list[MaterialRule]) -> MaterialRule \| None` |
-| `compute.py` | `build_takeoff(project_id: str, sheets: list[SheetOut], pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut], settings: ProjectSettings, include_existing: bool \| None = None) -> Takeoff` — only `included` sheets count; fixtures in `riser`/`detail` views are ignored; pipes with `length_ft is None` are excluded with a warning |
+| `compute.py` | `build_takeoff(project_id: str, sheets: list[SheetOut], pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut], settings: ProjectSettings, include_existing: bool \| None = None, *, filenames: Mapping[str, str] \| None = None) -> Takeoff` — only `included` sheets count; auto-detected pipe, fittings and fixtures in `riser`/`detail` views are ignored (hand-drawn ones count); pipes with `length_ft is None` are excluded with a warning; sheets sharing a number are labelled with their file name (`sheet_labels`); warnings list what the estimator still has to check (flagged items, unreviewed sheets, fittings off their pipe) |
 | `export.py` | `to_csv(t: Takeoff) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → convert with `page.derotation_matrix` before drawing). XLSX tabs: Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet (per-sheet quantities from `TakeoffLine.by_sheet`), Sheets (index) |
 
 ### Storage layout

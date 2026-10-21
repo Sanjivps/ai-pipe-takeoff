@@ -5,7 +5,9 @@ services:
     build: .
     image: estimator:latest
     ports:
-      - "8000:8000"
+      # This machine only. To serve others, set APP_PASSWORD / ALLOWED_HOSTS and put an HTTPS
+      # reverse proxy in front first (README > Deploying).
+      - "127.0.0.1:8000:8000"
     env_file:
       - path: backend/.env
         required: false

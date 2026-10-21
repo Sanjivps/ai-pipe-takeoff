@@ -2,7 +2,10 @@
 # Estimator — AI pipe takeoff. One image: FastAPI backend + the built web app on :8000.
 #
 #   docker build -t estimator .
-#   docker run -p 8000:8000 -v estimator-data:/data --env-file backend/.env estimator
+#   docker run -p 127.0.0.1:8000:8000 -v estimator-data:/data --env-file backend/.env estimator
+#
+# The app has no sign-in unless APP_PASSWORD is set: publish it beyond localhost only behind
+# an HTTPS proxy with APP_PASSWORD and ALLOWED_HOSTS set (README > Deploying).
 #
 # Data (SQLite DB, uploaded PDFs, renders, LLM cache) lives in /data — mount a volume.
 

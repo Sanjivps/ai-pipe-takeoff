@@ -24,7 +24,30 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
 
 ## Screenshots
 
-_Screenshots of the project list, sheet review and takeoff screens will be added here._
+Taken on the synthetic test set (no client data).
+
+**Projects** — every bid with its sheet count, review progress and measured pipe.
+
+![Project list](docs/screenshots/projects.png)
+
+**Sheets** — the uploaded set, sorted and classified from the title blocks; plans are
+analyzed, covers, legends and schedules are listed but skipped.
+
+![Sheets of a project](docs/screenshots/sheets.png)
+
+**Viewer** — every detected pipe, fitting and fixture drawn over the sheet, colored by system.
+
+![Sheet viewer](docs/screenshots/viewer.png)
+
+**Review** — step through the items that need a look (inferred sizes, unidentified systems,
+low confidence), fix them in the inspector and mark them verified.
+
+![Reviewing flagged items](docs/screenshots/viewer-review.png)
+
+**Takeoff** — pipe by system, size and material with waste and sticks, fittings, fixtures
+and hangers, the list of things to check before exporting, and the exports.
+
+![Takeoff](docs/screenshots/takeoff.png)
 
 ## Quick start
 
@@ -35,11 +58,19 @@ make install     # backend venv + Python deps, frontend npm ci, backend/.env fro
 make dev         # API on http://localhost:8000, web app on http://localhost:5173 (Ctrl-C stops both)
 ```
 
+Open **http://localhost:5173**, create a project and upload a PDF set (try
+`backend/tests/fixtures/generated/set_basic.pdf`). If `python3.12` is not on your PATH, run
+`make install PYTHON=/path/to/python3.12`. The AI assists are optional: put
+`ANTHROPIC_API_KEY` in `backend/.env` to enable them.
+
 Or run everything in one container:
 
 ```bash
 docker compose up --build    # http://localhost:8000  (data persists in the estimator-data volume)
 ```
+
+The container is published on `127.0.0.1` only. Before anyone else can reach it, read
+[Deploying](#deploying).
 
 Other targets: `make test` (all test suites), `make eval` (accuracy report), `make build`
 (production web build), `make docker` (image only), `make help`.
@@ -61,6 +92,9 @@ never committed). `docker compose` reads the same file if it exists.
 | `MAX_UPLOAD_MB` | `200` | Upload size limit. |
 | `WORKERS` | `2` | Documents analyzed in parallel. |
 | `CORS_ORIGINS` | `http://localhost:5173` | Allowed browser origins in development. |
+| `APP_PASSWORD` | empty | Shared password for the whole app (browser sign-in prompt, any user name). Set it for any install other people can reach. |
+| `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Host names the server answers to (comma-separated); blocks DNS-rebinding attacks on a laptop install. |
+| `API_DOCS` | `1` | Serve the interactive API docs at `/api/docs`; set `0` on a hosted install. |
 
 Per-project options (waste factor, include existing work, hanger spacing, material catalog
 and unit prices, AI on/off) are edited in the app's **Settings** tab.
@@ -69,6 +103,24 @@ and unit prices, AI on/off) are edited in the app's **Settings** tab.
 is purely geometric and makes no AI calls. The assists are used only to read the title block
 of scanned or unreadable sheets and legend / schedule sheets the vector parser could not
 read; answers are cached, budgeted per document, and never override what is drawn.
+
+## Deploying
+
+Out of the box the app has no sign-in and answers only on `localhost`: right for one
+estimator on their own machine. Before putting it where others can reach it:
+
+1. **Set a password and your host name** in `backend/.env` (or the container environment):
+   `APP_PASSWORD=<a long shared password>` and `ALLOWED_HOSTS=takeoff.example.com`. The
+   browser asks for the password once (any user name); `/api/health` stays open for health checks.
+2. **Run it behind an HTTPS reverse proxy** (Caddy, nginx, a cloud load balancer). Uvicorn
+   already trusts the proxy's forwarded headers (`--proxy-headers`). Set the proxy's body
+   limit a little above `MAX_UPLOAD_MB` (e.g. nginx `client_max_body_size 201m`).
+3. **Only then open the port**: `docker-compose.yml` binds `127.0.0.1:8000`; change it (or
+   point the proxy at it on the same host) only when the app sits behind that proxy.
+4. **Turn off the API explorer**: `API_DOCS=0`.
+
+AI spend is capped per document (`LLM_MAX_CALLS_PER_DOC`); with a password in place only
+your team can upload, so only your team can spend.
 
 ## How it works (pipeline)
 

@@ -55,8 +55,8 @@ build: ## Production build of the web app (served by the API from frontend/dist)
 docker: ## Build the Docker image
 	docker build -t $(IMAGE) .
 
-docker-run: docker ## Run the image on :8000 with a persistent data volume
-	docker run --rm -p 8000:8000 -v estimator-data:/data $$(test -f backend/.env && echo --env-file backend/.env) -e DATA_DIR=/data $(IMAGE)
+docker-run: docker ## Run the image on localhost:8000 with a persistent data volume
+	docker run --rm -p 127.0.0.1:8000:8000 -v estimator-data:/data $$(test -f backend/.env && echo --env-file backend/.env) -e DATA_DIR=/data $(IMAGE)
 
 up: ## docker compose up --build
 	docker compose up --build
