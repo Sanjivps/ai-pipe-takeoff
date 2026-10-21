@@ -488,6 +488,10 @@ export function useCanvasInput({
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    // Middle-button drag pans; stop the browser's autoscroll from starting.
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
 
     // Keep the cursor in sync with tool / space-pan changes.
     const unsubscribe = store.subscribe(() => {
@@ -504,6 +508,7 @@ export function useCanvasInput({
     el.addEventListener('gesturechange', onGestureChange);
     el.addEventListener('dblclick', onDoubleClick);
     el.addEventListener('contextmenu', onContextMenu);
+    el.addEventListener('mousedown', onMouseDown);
     updateCursor();
 
     return () => {
@@ -519,6 +524,7 @@ export function useCanvasInput({
       el.removeEventListener('gesturechange', onGestureChange);
       el.removeEventListener('dblclick', onDoubleClick);
       el.removeEventListener('contextmenu', onContextMenu);
+      el.removeEventListener('mousedown', onMouseDown);
       store.set({ draft: EMPTY_DRAFT, dragBox: null, hovered: null });
     };
   }, [containerRef, tooltipRef, services]);

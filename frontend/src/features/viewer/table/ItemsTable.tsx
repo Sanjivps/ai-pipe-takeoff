@@ -389,7 +389,15 @@ export function ItemsTable() {
                       interactive
                       selected={selection.has(key)}
                       style={{ height: ROW_H }}
+                      tabIndex={0}
+                      className="outline-offset-[-2px]"
                       onClick={(e) => onRowClick(key, e.shiftKey || e.metaKey || e.ctrlKey)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onRowClick(key, e.shiftKey);
+                        }
+                      }}
                     >
                       <TD className="w-7 pr-0">
                         {flagged ? (

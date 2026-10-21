@@ -111,7 +111,9 @@ function inMenu(target: EventTarget | null): boolean {
 function isActivatable(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
-    target.closest('button,a[href],[role=button],[role=radio],[role=tab],[role=option]') !== null &&
+    target.closest(
+      'button,a[href],tr[tabindex],[role=button],[role=radio],[role=tab],[role=option]',
+    ) !== null &&
     safeMatches(target, ':focus-visible')
   );
 }
