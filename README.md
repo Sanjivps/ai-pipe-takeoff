@@ -8,7 +8,8 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
 ## How it works for the estimator
 
 1. **Create a project and upload the drawing set** (PDF, up to 200 MB and 500 pages by
-   default). Uploading the same file to a project twice is caught (it would count every
+   default — or the CAD file itself: DXF, or DWG when the ODA File Converter or LibreDWG's
+   `dwg2dxf` is installed; each layout becomes a sheet with its exact viewport scale). Uploading the same file to a project twice is caught (it would count every
    sheet twice); a file whose analysis failed or was interrupted can be re-analyzed from the
    project page.
 2. **Sheets are classified automatically**: sheet number, title, discipline and type are
@@ -23,7 +24,22 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
    *count-by-example* find the rest. Re-analyze a sheet after reclassifying a line style.
 5. **Takeoff and export**: pipe length by system, size and material (with waste and stick
    counts), fittings, fixtures and hangers, per sheet and in total — as CSV, a formatted
-   Excel workbook, or the original drawings marked up with the takeoff.
+   Excel workbook, the company's own Excel takeoff form (uploaded once in Settings; columns
+   matched automatically), or the original drawings marked up with the takeoff. Every
+   export carries the approval status, and the Excel *Items* tab (or the per-item CSV) lists
+   each counted pipe, fitting and fixture with its sheet and location. Pricing is not part
+   of the takeoff, so cost columns appear only when a project turns them on.
+6. **Approve and trace**: approve the takeoff to record who signed off and when (it says
+   *Changed since approval* as soon as a quantity changes); every takeoff line has *Show on
+   drawing*, and the **Activity** tab (and each item's and sheet's History in the viewer)
+   lists every change — who, what, when, before → after.
+7. **Validate against a manual takeoff**: on the **Compare** tab, upload an estimator's own
+   takeoff (Excel or CSV, any layout — the header row and columns are found automatically
+   and can be corrected). Pipe length by system and size, fittings, valves and fixtures are
+   compared row by row (*Match*, *Over*, *Under*, *Missing in ours*, *Not in manual*), each row
+   opens on the drawing, and the comparison exports as a workbook or a **feasibility report**
+   (drawing characteristics, discrepancies, limitations and a proposed acceptance checklist —
+   see [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).
 
 ## Screenshots
 
@@ -93,16 +109,23 @@ never committed). `docker compose` reads the same file if it exists.
 | `LLM_MAX_CALLS_PER_DAY` | `300` | Cap on AI requests per UTC day for the whole install, counted on disk (about $4 a day at the measured worst case). `-1` = no daily cap. |
 | `DATA_DIR` | `backend/data` | Database, uploaded PDFs, sheet images, AI response cache. |
 | `RENDER_DPI` | `150` | Resolution of the sheet images shown in the viewer. |
+| `OCR_ENABLED` | `1` | Read the text back (local OCR, nothing is sent anywhere) on vector sheets whose text is drawn as shapes, e.g. sets printed with "Microsoft Print to PDF". Adds about 15 s per such sheet. |
+| `OCR_DPI` | `300` | Resolution those sheets are read at. |
 | `MAX_UPLOAD_MB` | `200` | Upload size limit. |
 | `MAX_PAGES` | `500` | Page limit per uploaded PDF (checked before any analysis starts). |
 | `WORKERS` | `2` | Documents analyzed in parallel. |
 | `CORS_ORIGINS` | `http://localhost:5173` | Allowed browser origins in development. |
-| `APP_PASSWORD` | empty | Shared password for the whole app (browser sign-in prompt, any user name). Set it for any install other people can reach. |
+| `AUTH_REQUIRED` | empty (auto) | User accounts: sign-in is required as soon as one account exists; `true` also before the first one (the app shows first-run setup). See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | empty | Create the first admin at start-up when no account exists (headless deploys). |
+| `SESSION_DAYS` | `14` | Sign-in sessions end after this many days without use. |
+| `DATABASE_URL` | SQLite in `DATA_DIR` | Optional PostgreSQL: `postgresql+psycopg://…` (install `backend/requirements-postgres.txt`). |
+| `APP_PASSWORD` | empty | Legacy shared password (browser prompt, any user name). Ignored once any user account exists. |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Host names the server answers to (comma-separated); blocks DNS-rebinding attacks on a laptop install. |
 | `API_DOCS` | `1` | Serve the interactive API docs at `/api/docs`; set `0` on a hosted install. |
 
-Per-project options (waste factor, include existing work, hanger spacing, material catalog
-and unit prices, AI on/off) are edited in the app's **Settings** tab.
+Per-project options (waste factor, include existing work, hanger spacing, material catalog,
+AI on/off, the client Excel template and, optionally, unit prices) are edited in the app's
+**Settings** tab.
 
 **AI spend is kept to what geometry cannot do.** On a vector (CAD-exported) set the analysis
 is purely geometric and makes no AI calls. The assists are used only to read the title block
@@ -116,26 +139,33 @@ or key rejected).
 Out of the box the app has no sign-in and answers only on `localhost`: right for one
 estimator on their own machine (`make dev` and `docker compose` both bind to `127.0.0.1`,
 and requests for any other host name are refused). Before putting it where others can reach
-it:
+it (details, backups and PostgreSQL in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)):
 
-1. **Set a password and your host name** in `backend/.env` (or the container environment):
-   `APP_PASSWORD=<a long shared password>` and `ALLOWED_HOSTS=takeoff.example.com`. The
-   browser asks for the password once (any user name); `/api/health` stays open for health
-   checks. `ALLOWED_HOSTS` lists every name the app is reached by; anything else gets a 400.
+1. **Turn on user accounts and set your host name** in `backend/.env` (or the container
+   environment): `AUTH_REQUIRED=true` and `ALLOWED_HOSTS=takeoff.example.com`. The first
+   visit shows a setup page that creates the admin account (or set `ADMIN_EMAIL` /
+   `ADMIN_PASSWORD` for a headless start); the admin then adds the team from **Manage users**
+   as admins, estimators or view-only viewers. `/api/health` stays open for health checks.
+   `ALLOWED_HOSTS` lists every name the app is reached by; anything else gets a 400.
 2. **Run it behind an HTTPS reverse proxy** (Caddy, nginx, a cloud load balancer). Uvicorn
-   already trusts the proxy's forwarded headers (`--proxy-headers`). Set the proxy's body
-   limit a little above `MAX_UPLOAD_MB` (e.g. nginx `client_max_body_size 201m`).
+   already trusts the proxy's forwarded headers (`--proxy-headers`), so the session cookie
+   is marked `Secure`. Set the proxy's body limit a little above `MAX_UPLOAD_MB` (e.g. nginx
+   `client_max_body_size 201m`).
 3. **Only then open the port**: `docker-compose.yml` binds `127.0.0.1:8000`; change it (or
    point the proxy at it on the same host) only when the app sits behind that proxy.
 4. **Turn off the API explorer**: `API_DOCS=0`.
-5. **Size the upload limits for your sets**: `MAX_UPLOAD_MB` (default 200) and `MAX_PAGES`
+5. **Back up nightly**: `backend/scripts/backup.py backup --out <dir> --keep 14` (database
+   snapshot plus uploaded drawings; safe while the server runs) and copy the archives off the
+   machine. `restore` puts one back.
+6. **Size the upload limits for your sets**: `MAX_UPLOAD_MB` (default 200) and `MAX_PAGES`
    (default 500) refuse oversized files at upload with a plain message. Each page is
    processed on its own, and a page with an unreasonable amount of linework or text is kept
    for manual takeoff instead of being analyzed, so one bad file cannot exhaust the server.
 
 AI spend is capped per document (`LLM_MAX_CALLS_PER_DOC`) and per day for the whole install
-(`LLM_MAX_CALLS_PER_DAY`); with a password in place only your team can upload, so only your
-team can spend.
+(`LLM_MAX_CALLS_PER_DAY`); with sign-in in place only your team can upload, so only your
+team can spend. Installs that used the shared `APP_PASSWORD` keep working until the first
+account is created (**Set up sign-in** in the top bar); accounts then replace it.
 
 ## How it works (pipeline)
 
@@ -170,8 +200,10 @@ prints. A 7-sheet set analyzes in about 2 seconds. Full table and method:
   flagged; the AI can already read their title blocks (sheet number and title), and all manual
   tools work on them (calibrate, draw pipe, count, count-by-example). Automatic detection on
   scans is the next milestone.
-- Sheet text drawn as stroked lines (SHX fonts exported without text) cannot be read without
-  the AI assist; pipes are still traced and the sheet asks for a scale calibration.
+- Sheet text drawn as filled glyph outlines (sets printed with "Microsoft Print to PDF" and
+  similar) is read back with local OCR, about 15 s per sheet; each such sheet says so, so the
+  estimator checks sizes and tags. Text drawn as stroked lines (SHX fonts exported without
+  text) is not OCR'd yet: pipes are still traced and the sheet asks for a scale calibration.
 - Piping only — ductwork is out of scope.
 - Validated on synthetic sets; real-world CAD exports vary, so the review step is part of the
   workflow by design.
@@ -186,7 +218,7 @@ backend/                FastAPI service (Python 3.12)
   tests/                unit, API and end-to-end tests; synthetic drawing generator (fixtures/synth)
   scripts/              evaluate.py (accuracy report), eval_pipes.py, eval_llm_models.py
 frontend/               React + TypeScript web app (Vite, Tailwind, TanStack Query)
-docs/                   ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md
+docs/                   ARCHITECTURE.md, API.md, ACCURACY.md, LLM.md, ACCEPTANCE.md
 Dockerfile, docker-compose.yml, Makefile
 ```
 

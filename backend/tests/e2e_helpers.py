@@ -34,7 +34,7 @@ from typing import Any, Optional
 from pipe_helpers import GENERATED, _in_view, _polylen, _PolyIndex, _sample, load_truth  # noqa: F401
 
 VECTOR_VARIANTS = ("set_basic", "plan_rotated", "plan_layers", "plan_exploded", "plan_samestyle",
-                   "plan_halfsize", "plan_shx")
+                   "plan_halfsize", "plan_shx", "plan_outlined")
 RASTER_VARIANTS = ("set_raster",)
 SCALE_TOL = 0.015
 

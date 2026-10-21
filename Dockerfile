@@ -4,8 +4,8 @@
 #   docker build -t estimator .
 #   docker run -p 127.0.0.1:8000:8000 -v estimator-data:/data --env-file backend/.env estimator
 #
-# The app has no sign-in unless APP_PASSWORD is set: publish it beyond localhost only behind
-# an HTTPS proxy with APP_PASSWORD and ALLOWED_HOSTS set (README > Deploying).
+# The app has no sign-in until a user account exists: publish it beyond localhost only behind
+# an HTTPS proxy with AUTH_REQUIRED=true and ALLOWED_HOSTS set (docs/DEPLOYMENT.md).
 #
 # Data (SQLite DB, uploaded PDFs, renders, LLM cache) lives in /data — mount a volume.
 
@@ -26,9 +26,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_ROOT_USER_ACTION=ignore \
     DATA_DIR=/data
 WORKDIR /app/backend
-COPY backend/requirements.txt ./
-RUN pip install -r requirements.txt
+COPY backend/requirements.txt backend/requirements-postgres.txt ./
+# Includes the optional PostgreSQL driver (DATABASE_URL=postgresql+psycopg://...).
+RUN pip install -r requirements-postgres.txt
 COPY backend/app ./app
+COPY backend/scripts/backup.py ./scripts/backup.py
+# OCR self-check: the bundled models load and read a test label (fails the build otherwise).
+RUN python -m app.pipeline.ocr_text
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 RUN useradd --create-home --uid 10001 estimator \
     && mkdir -p /data && chown estimator:estimator /data

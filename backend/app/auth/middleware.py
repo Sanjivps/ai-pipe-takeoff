@@ -1,0 +1,205 @@
+"""Authentication for every request (pure ASGI middleware).
+
+Sets ``request.state.user`` to an ``AuthUser`` (id, email, name, role) for a request made with
+a valid session cookie, and to ``None`` otherwise (health check, sign-in, setup, an install
+without accounts). It also enforces, in this order:
+
+1. the legacy shared password (HTTP Basic) while no account exists and ``APP_PASSWORD`` is set;
+2. sign-in for every ``/api`` route except the public auth endpoints and ``/api/health``
+   (the built web app's files stay public so the sign-in page can load);
+3. CSRF: a state-changing request carrying credentials (or signing in) must come from this
+   site: its ``Origin`` (or ``Referer``) must match the ``Host`` it was sent to, a configured
+   ``CORS_ORIGINS`` entry, or be loopback-to-loopback (the Vite dev proxy). Browsers always
+   send ``Origin`` on cross-site POST/PUT/PATCH/DELETE; together with the ``SameSite=Lax``
+   session cookie that stops cross-site request forgery without any token plumbing in the SPA;
+4. viewers are read-only: any non-GET/HEAD/OPTIONS request from a viewer gets 403, except
+   signing out and changing their own password.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import hmac
+from urllib.parse import urlsplit
+
+import anyio.to_thread
+from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.requests import cookie_parser
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.auth import service
+from app.config import get_settings
+
+SESSION_COOKIE = "estimator_session"
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+HEALTH_PATH = "/api/health"
+#: Answer without a session (each checks what it needs itself).
+PUBLIC_API_PATHS = frozenset({HEALTH_PATH, "/api/auth/status", "/api/auth/login", "/api/auth/setup", "/api/auth/logout"})
+#: The only changes a view-only account may make (signing in again switches accounts).
+VIEWER_WRITABLE_PATHS = frozenset({"/api/auth/logout", "/api/auth/password", "/api/auth/login"})
+#: Sign-in endpoints get the same-site check even with no credentials (login CSRF).
+SIGN_IN_PATHS = frozenset({"/api/auth/login", "/api/auth/setup"})
+
+VIEWER_DETAIL = "View-only accounts can't make changes."
+SIGN_IN_DETAIL = "Sign in required"
+SETUP_DETAIL = "Create the first admin account to start."
+CROSS_SITE_DETAIL = "Request blocked: it didn't come from this site. Reload the page and try again."
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
+
+
+def cookie_secure(scope: Scope) -> bool:
+    configured = get_settings().SESSION_COOKIE_SECURE
+    return configured if configured is not None else scope.get("scheme") == "https"
+
+
+def session_cookie(token: str, *, secure: bool, max_age: int | None) -> str:
+    """``Set-Cookie`` value for the session cookie (``max_age=0`` deletes it)."""
+    parts = [f"{SESSION_COOKIE}={token}", "Path=/", "HttpOnly", "SameSite=Lax"]
+    if max_age is not None:
+        parts.append(f"Max-Age={max_age}")
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def session_max_age() -> int:
+    return get_settings().SESSION_DAYS * 24 * 3600
+
+
+def _hostname(netloc: str) -> str:
+    try:
+        return (urlsplit(f"//{netloc}").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def same_site_request(headers: Headers) -> bool:
+    """CSRF check (see module docstring). A request without ``Origin`` and ``Referer`` is not
+    from a browser page (curl, scripts, tests) and is allowed."""
+    source = headers.get("origin") or headers.get("referer")
+    if not source:
+        return True
+    if source == "null":
+        return False
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        return False
+    if not parsed.scheme or not parsed.netloc:
+        return False
+    netloc = parsed.netloc.lower()
+    for host in (headers.get("host"), headers.get("x-forwarded-host")):
+        if host and netloc == host.split(",")[0].strip().lower():
+            return True
+    if f"{parsed.scheme}://{netloc}" in {o.rstrip("/").lower() for o in get_settings().cors_origins}:
+        return True
+    request_host = _hostname(headers.get("host") or "")
+    return _hostname(netloc) in _LOOPBACK and request_host in _LOOPBACK
+
+
+def _basic_password_ok(headers: Headers, password: str) -> bool:
+    value = headers.get("authorization")
+    if not value:
+        return False
+    scheme, _, encoded = value.partition(" ")
+    if scheme.lower() != "basic":
+        return False
+    try:
+        _, _, given = base64.b64decode(encoded.strip(), validate=True).decode("utf-8").partition(":")
+    except (binascii.Error, UnicodeDecodeError):
+        return False
+    return hmac.compare_digest(given.encode(), password.encode())
+
+
+class AuthMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        state = scope.setdefault("state", {})
+        state["user"] = None
+        state["auth_session_id"] = None
+        path: str = scope.get("path", "")
+        if path == HEALTH_PATH:
+            await self.app(scope, receive, send)
+            return
+
+        settings = get_settings()
+        headers = Headers(scope=scope)
+        method = scope.get("method", "GET").upper()
+        unsafe = method not in SAFE_METHODS
+        is_api = path == "/api" or path.startswith("/api/")
+        token = cookie_parser(headers.get("cookie", "")).get(SESSION_COOKIE, "")
+
+        def resolve() -> tuple[service.Mode, service.ResolvedSession | None]:
+            mode = service.auth_mode(settings)
+            return mode, (service.resolve_session(token) if token and mode == "accounts" else None)
+
+        mode, resolved = await anyio.to_thread.run_sync(resolve)
+        state["auth_mode"] = mode
+
+        async def deny(status: int, detail: str, *, basic: bool = False, clear_cookie: bool = False) -> None:
+            response = JSONResponse({"detail": detail}, status_code=status)
+            if basic:
+                response.headers["WWW-Authenticate"] = 'Basic realm="Estimator"'
+            if clear_cookie:
+                response.headers.append("set-cookie", session_cookie("", secure=cookie_secure(scope), max_age=0))
+            await response(scope, receive, send)
+
+        if mode == "open":
+            if unsafe and path in SIGN_IN_PATHS and not same_site_request(headers):
+                await deny(403, CROSS_SITE_DETAIL)
+                return
+            await self.app(scope, receive, send)
+            return
+
+        if mode == "password":
+            if not _basic_password_ok(headers, settings.APP_PASSWORD):
+                await deny(401, SIGN_IN_DETAIL, basic=True)
+                return
+            if unsafe and not same_site_request(headers):
+                await deny(403, CROSS_SITE_DETAIL)
+                return
+            await self.app(scope, receive, send)
+            return
+
+        # accounts / setup
+        if resolved is not None:
+            state["user"] = resolved.user
+            state["auth_session_id"] = resolved.session_id
+        stale_cookie = bool(token) and resolved is None
+        # CORS preflights never carry cookies: let them through to the CORS middleware.
+        needs_session = is_api and path not in PUBLIC_API_PATHS and method != "OPTIONS"
+        if needs_session and resolved is None and service.sign_in_required(mode, settings):
+            await deny(401, SETUP_DETAIL if mode == "setup" else SIGN_IN_DETAIL, clear_cookie=stale_cookie)
+            return
+        if is_api and unsafe and (resolved is not None or path in SIGN_IN_PATHS) and not same_site_request(headers):
+            await deny(403, CROSS_SITE_DETAIL)
+            return
+        if resolved is not None and resolved.user.role == "viewer" and unsafe and path not in VIEWER_WRITABLE_PATHS:
+            await deny(403, VIEWER_DETAIL)
+            return
+
+        if not (resolved is not None and resolved.refreshed) and not stale_cookie:
+            await self.app(scope, receive, send)
+            return
+
+        refreshed_cookie = (
+            session_cookie(token, secure=cookie_secure(scope), max_age=session_max_age())
+            if resolved is not None
+            else session_cookie("", secure=cookie_secure(scope), max_age=0)
+        )
+
+        async def send_with_cookie(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                response_headers = MutableHeaders(scope=message)
+                # The handler may have set or cleared the cookie itself (sign-in, sign-out).
+                if not any(v.startswith(f"{SESSION_COOKIE}=") for v in response_headers.getlist("set-cookie")):
+                    response_headers.append("set-cookie", refreshed_cookie)
+            await send(message)
+
+        await self.app(scope, receive, send_with_cookie)

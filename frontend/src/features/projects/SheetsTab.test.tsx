@@ -59,9 +59,9 @@ describe('SheetsTab: upload', () => {
     const { container } = renderRoute(SHEETS_URL);
 
     expect(
-      await screen.findByText('Drop your PDF drawing set here, or click to browse'),
+      await screen.findByText('Drop your drawings here (PDF, DXF or DWG), or click to browse'),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Vector PDFs exported from CAD give the best results/)).toBeVisible();
+    expect(screen.getByText(/vector PDFs exported from CAD give the best results/)).toBeVisible();
 
     const file = new File(['%PDF-1.7'], 'Client_Plans.pdf', { type: 'application/pdf' });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -104,16 +104,43 @@ describe('SheetsTab: upload', () => {
     expect(screen.getByRole('button', { name: 'Delete Client_Plans.pdf' })).toBeInTheDocument();
   });
 
-  it('rejects files that are not PDFs', async () => {
+  it('rejects files that are not drawings', async () => {
     const xhr = installFakeXhr();
     mockProjectServer();
     renderRoute(SHEETS_URL);
-    const zone = await screen.findByRole('button', { name: /Drop your PDF drawing set here/ });
+    const zone = await screen.findByRole('button', { name: /Drop your drawings here/ });
     const notes = new File(['hello'], 'notes.txt', { type: 'text/plain' });
     fireEvent.drop(zone, { dataTransfer: { files: [notes], types: ['Files'] } });
     expect(await screen.findByText('File not added')).toBeInTheDocument();
     expect(screen.getByText(/notes\.txt isn’t a supported file type/)).toBeInTheDocument();
     expect(xhr).toHaveLength(0);
+  });
+
+  it('accepts CAD drawings (DXF, DWG) and labels them CAD', async () => {
+    const xhr = installFakeXhr();
+    mockProjectServer({
+      documents: [
+        makeDocument({ id: 'c1', filename: 'Level 1.dxf', source_format: 'dxf', page_count: 2 }),
+        makeDocument({ id: 'c2', filename: 'Level 2.dwg', source_format: 'dwg', page_count: 1 }),
+        makeDocument({ id: 'p1', filename: 'Set.pdf', page_count: 3 }),
+      ],
+    });
+    const { container } = renderRoute(SHEETS_URL);
+    expect(await screen.findByText('Level 1.dxf')).toBeInTheDocument();
+    expect(screen.getAllByText('CAD')).toHaveLength(2);
+    expect(screen.getByText(/^2 sheets,/)).toBeInTheDocument();
+    expect(screen.getByText(/^1 sheet,/)).toBeInTheDocument();
+    expect(screen.getByText(/^3 pages,/)).toBeInTheDocument();
+
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(input.accept).toContain('.dxf');
+    expect(input.accept).toContain('.dwg');
+    const dxf = new File(['  0\nSECTION\n'], 'Plumbing.dxf', { type: '' });
+    const dwg = new File(['AC1032'], 'Plumbing.dwg', { type: '' });
+    fireEvent.change(input, { target: { files: [dxf, dwg] } });
+    await waitFor(() => expect(xhr).toHaveLength(2));
+    expect((xhr[0]?.body?.get('file') as File).name).toBe('Plumbing.dxf');
+    expect((xhr[1]?.body?.get('file') as File).name).toBe('Plumbing.dwg');
   });
 
   it('uses the server upload limit', async () => {
@@ -123,8 +150,10 @@ describe('SheetsTab: upload', () => {
       { 'GET /api/meta': () => makeMeta({ max_upload_mb: 1, max_pages: 500 }) },
     );
     renderRoute(SHEETS_URL);
-    expect(await screen.findByText(/PDF up to 1(\.0)? MB and 500 pages\./)).toBeInTheDocument();
-    const zone = screen.getByRole('button', { name: /Drop your PDF drawing set here/ });
+    expect(
+      await screen.findByText(/PDF, DXF or DWG up to 1(\.0)? MB and 500 pages\./),
+    ).toBeInTheDocument();
+    const zone = screen.getByRole('button', { name: /Drop your drawings here/ });
     const big = new File([new Uint8Array(2 * 1024 * 1024)], 'big.pdf', {
       type: 'application/pdf',
     });

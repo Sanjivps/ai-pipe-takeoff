@@ -4,7 +4,7 @@
  * No drawings yet: one large drop zone. Otherwise: the drawing files, filters, and the
  * sheets grouped Plumbing / Mechanical / Other sheets. Sheets appear and update as the
  * analysis progresses (the sheet list polls while anything is busy). Clicking a sheet
- * opens it in the viewer. PDFs can also be dropped anywhere on the tab.
+ * opens it in the viewer. Drawings (PDF, DXF, DWG) can also be dropped anywhere on the tab.
  */
 import { ChevronDown, FileUp, ListChecks, Upload } from 'lucide-react';
 import {
@@ -43,7 +43,8 @@ import {
 import { cn } from '@/lib/cn';
 import { formatBytes, formatInteger } from '@/lib/format';
 
-import { PDF_ACCEPT, useMaxUploadBytes, useMaxUploadPages, useUploads } from './api';
+import { useMaxUploadBytes, useMaxUploadPages, useUploads } from './api';
+import { DRAWING_ACCEPT, DRAWING_FORMATS } from './cad';
 import { Callout } from './Callout';
 import { DocumentsPanel } from './DocumentsPanel';
 import { EditSheetDialog } from './EditSheetDialog';
@@ -69,11 +70,11 @@ function reportRejections(rejections: FileRejection[]) {
   if (rejections.length === 0) return;
   toast.error(
     rejections.length === 1 ? 'File not added' : `${rejections.length} files not added`,
-    `${rejections.map((r) => r.reason).join(' ')} Upload PDF drawing sets.`,
+    `${rejections.map((r) => r.reason).join(' ')} Upload ${DRAWING_FORMATS} drawings.`,
   );
 }
 
-/** Split dropped/chosen files into accepted PDFs and rejections (type and size). */
+/** Split dropped/chosen files into accepted drawings (PDF, DXF, DWG) and rejections (type and size). */
 function validateFiles(
   files: readonly File[],
   maxBytes: number,
@@ -81,8 +82,8 @@ function validateFiles(
   const accepted: File[] = [];
   const rejected: FileRejection[] = [];
   for (const file of files) {
-    if (!fileMatchesAccept(file, PDF_ACCEPT)) {
-      rejected.push({ file, reason: `${file.name} isn’t a PDF.` });
+    if (!fileMatchesAccept(file, DRAWING_ACCEPT)) {
+      rejected.push({ file, reason: `${file.name} isn’t a ${DRAWING_FORMATS} file.` });
     } else if (file.size > maxBytes) {
       rejected.push({
         file,
@@ -162,28 +163,28 @@ function FirstUpload({
   return (
     <div className="flex flex-col gap-4">
       <FileDropzone
-        accept={PDF_ACCEPT}
+        accept={DRAWING_ACCEPT}
         multiple
         maxSizeBytes={maxBytes}
         onFiles={onFiles}
         onReject={reportRejections}
         title={
           <span className="text-lg font-semibold">
-            Drop your PDF drawing set here, or click to browse
+            Drop your drawings here ({DRAWING_FORMATS}), or click to browse
           </span>
         }
         hint={
           <span className="text-sm">
-            PDF up to {formatBytes(maxBytes)}
-            {maxPages ? ` and ${formatInteger(maxPages)} pages` : ''}. Vector PDFs exported from CAD
-            give the best results; scanned sets work too, with manual takeoff.
+            {DRAWING_FORMATS} up to {formatBytes(maxBytes)}
+            {maxPages ? ` and ${formatInteger(maxPages)} pages` : ''}. CAD files and vector PDFs
+            exported from CAD give the best results; scanned sets work too, with manual takeoff.
           </span>
         }
         className="py-20"
       />
       <p className="text-center text-sm text-ink-subtle">
-        Each page becomes a sheet. Plumbing and mechanical plans are analyzed for pipe, fittings and
-        fixtures; specs, schedules and legends are kept for reference.
+        Each page (or CAD layout) becomes a sheet. Plumbing and mechanical plans are analyzed for
+        pipe, fittings and fixtures; specs, schedules and legends are kept for reference.
       </p>
     </div>
   );
@@ -197,7 +198,7 @@ function DropOverlay() {
     >
       <div className="flex flex-col items-center gap-2 text-accent-fg">
         <FileUp className="size-8" />
-        <p className="text-lg font-semibold">Drop PDFs to add them to this project</p>
+        <p className="text-lg font-semibold">Drop drawings to add them to this project</p>
       </div>
     </div>
   );
@@ -440,7 +441,7 @@ function SheetsOverview({
         <input
           ref={fileInput}
           type="file"
-          accept={PDF_ACCEPT}
+          accept={DRAWING_ACCEPT}
           multiple
           className="sr-only"
           tabIndex={-1}

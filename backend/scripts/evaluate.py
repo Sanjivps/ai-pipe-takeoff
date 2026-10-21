@@ -35,7 +35,7 @@ for p in (BACKEND, BACKEND / "tests"):
         sys.path.insert(0, str(p))
 
 ALL_VARIANTS = ("set_basic", "plan_rotated", "plan_layers", "plan_exploded", "plan_samestyle", "plan_halfsize",
-                "plan_shx", "set_raster")
+                "plan_shx", "plan_outlined", "set_raster")
 DESCRIPTIONS = {
     "set_basic": "7-sheet set (cover, legend, plans, enlarged plan + risers, schedules, mechanical)",
     "plan_rotated": "plan page with /Rotate 90",
@@ -44,6 +44,7 @@ DESCRIPTIONS = {
     "plan_samestyle": "every system drawn with the same pen",
     "plan_halfsize": "half-size print: note says 1/4\" but drawn at 1/8\"",
     "plan_shx": "all text except pipe labels is stroked SHX linework (no text layer)",
+    "plan_outlined": "half-size print with every glyph drawn as a filled outline, no text layer (read with OCR)",
     "set_raster": "the 7-sheet set as scanned images (raster only)",
 }
 
@@ -105,7 +106,7 @@ def evaluate(names: list[str], verbose: bool) -> tuple[list[dict[str, str]], lis
     with tempfile.TemporaryDirectory(prefix="takeoff-eval-") as data:
         os.environ.update({
             "DATA_DIR": data, "DATABASE_URL": f"sqlite:///{data}/app.db", "LLM_DISABLED": "1",
-            "ANTHROPIC_API_KEY": "", "FRONTEND_DIST": str(Path(data) / "no-dist"),
+            "ANTHROPIC_API_KEY": "", "ALLOWED_HOSTS": "localhost,127.0.0.1,testserver", "APP_PASSWORD": "", "FRONTEND_DIST": str(Path(data) / "no-dist"),
         })
         with TestClient(create_app()) as client:
             for name in names:

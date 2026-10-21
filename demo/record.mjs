@@ -204,10 +204,12 @@ const pdfBytes = Buffer.from(await (await fetch(`${API}/api/projects/${projectId
 writeFileSync(join(OUT, 'marked.pdf'), pdfBytes);
 const png = join(OUT, 'marked-p2.png');
 execFileSync(join(HERE, '..', 'backend', '.venv', 'bin', 'python'), ['-c', `
-import pymupdf, sys
-d = pymupdf.open(sys.argv[1]); p = next(pg for pg in d if pg.rect.width > 1500)
-r = p.rect; clip = pymupdf.Rect(r.width*0.03, r.height*0.05, r.width*0.48, r.height*0.42)
-p.get_pixmap(dpi=100, clip=clip).save(sys.argv[2])`, join(OUT, 'marked.pdf'), png]);
+import cv2, sys
+from app.pipeline.pdf_engine import PdfFile
+d = PdfFile(sys.argv[1]); p = next(pg for pg in d if pg.width > 1500)
+clip = (p.width*0.03, p.height*0.05, p.width*0.48, p.height*0.42)
+cv2.imwrite(sys.argv[2], cv2.cvtColor(p.render(100, clip=clip), cv2.COLOR_RGB2BGR))`, join(OUT, 'marked.pdf'), png],
+  { cwd: join(HERE, '..', 'backend') });
 const img = `data:image/png;base64,${readFileSync(png).toString('base64')}`;
 await caption(s, null);
 await card(s, `<img src="${img}" style="max-width:1360px;max-height:640px;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 10px 40px rgba(15,23,42,.12)"/>

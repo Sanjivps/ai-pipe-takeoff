@@ -292,9 +292,12 @@ def extract_generated_page(pdf: Path, index: int) -> PageData:
 
 
 def has_text_layer(page_truth: dict) -> bool:
-    """False for flattened (raster) pages and SHX-text variants: nothing to read."""
+    """False for flattened (raster) pages, SHX-text and outlined-text variants: nothing to
+    read from the extracted page (outlined text is read by the pipeline's OCR step, which
+    test_e2e covers end to end)."""
     v = page_truth.get("_variant", {})
-    return not page_truth.get("raster") and not v.get("raster_dpi") and not v.get("shx_text")
+    return (not page_truth.get("raster") and not v.get("raster_dpi") and not v.get("shx_text")
+            and not v.get("outlined_text"))
 
 
 # ----------------------------------------------------------------------------- real PDFs

@@ -1,0 +1,31 @@
+/**
+ * CAD drawings next to PDF sets: what the upload accepts and how a CAD file is labelled.
+ *
+ * The server reads DXF directly and DWG when a converter is installed (otherwise it
+ * answers with a plain message saying how to export the file); each paper-space layout
+ * becomes a sheet, with the exact scale of its viewports.
+ */
+import type { DocumentOut } from '@/api/types';
+
+/** File picker / dropzone filter: PDF sets and CAD drawings. */
+export const DRAWING_ACCEPT = '.pdf,application/pdf,.dxf,.dwg,image/vnd.dxf,image/vnd.dwg';
+
+/** Formats in plain words, for copy ("PDF, DXF or DWG"). */
+export const DRAWING_FORMATS = 'PDF, DXF or DWG';
+
+export function isCadDocument(doc: Pick<DocumentOut, 'source_format'>): boolean {
+  return doc.source_format === 'dxf' || doc.source_format === 'dwg';
+}
+
+/** Tooltip of the CAD badge. */
+export function cadHint(doc: Pick<DocumentOut, 'source_format'>): string {
+  const from = doc.source_format === 'dwg' ? 'Converted from DWG and read' : 'Read';
+  return `${from} straight from the CAD drawing: layers, linework and the exact viewport scale. Each layout is a sheet.`;
+}
+
+/** "3 sheets" for CAD files (layouts), "3 pages" for PDFs. */
+export function pageCountLabel(doc: Pick<DocumentOut, 'source_format' | 'page_count'>): string {
+  const n = doc.page_count;
+  const unit = isCadDocument(doc) ? 'sheet' : 'page';
+  return `${n} ${n === 1 ? unit : `${unit}s`}`;
+}

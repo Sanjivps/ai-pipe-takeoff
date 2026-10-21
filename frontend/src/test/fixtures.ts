@@ -46,6 +46,7 @@ export function makeProject(overrides: Partial<ProjectOut> = {}): ProjectOut {
       total_pipe_ft: 2875.5,
       existing_pipe_ft: 0,
     },
+    approval: null,
     ...overrides,
   };
 }
@@ -69,6 +70,8 @@ export function makeSettings(overrides: Partial<ProjectSettings> = {}): ProjectS
       },
     ],
     style_overrides: {},
+    show_pricing: false,
+    export_template: null,
     ...overrides,
   };
 }
@@ -264,6 +267,7 @@ export function makeTakeoff(overrides: Partial<Takeoff> = {}): Takeoff {
         sheets: ['P1.0A'],
         by_sheet: { 'P1.0A': 120.5 },
         tag: null,
+        item_refs: [],
       },
     ],
     summary: {
@@ -276,6 +280,7 @@ export function makeTakeoff(overrides: Partial<Takeoff> = {}): Takeoff {
     },
     warnings: [],
     sheets_included: ['P1.0A'],
+    approval: null,
     ...overrides,
   };
 }

@@ -1,0 +1,417 @@
+/**
+ * Settings card for the client's own Excel takeoff form: upload it once, check which of its
+ * columns get which takeoff field (matched automatically, editable), see the first rows as
+ * they will be written, and remove it. Every change is saved right away.
+ */
+import { Download, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
+import { useRef, useState, type ChangeEvent } from 'react';
+
+import type { ExportTemplate, TakeoffCategory } from '@/api/types';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  Field,
+  FileDropzone,
+  fileMatchesAccept,
+  NumberInput,
+  Select,
+  Skeleton,
+  Spinner,
+  Switch,
+  Table,
+  TableContainer,
+  TBody,
+  TD,
+  TH,
+  THead,
+  toast,
+  TR,
+} from '@/components/ui';
+import { Callout } from '@/features/projects/Callout';
+import { formatBytes, formatRelativeDate } from '@/lib/format';
+
+import {
+  MAX_TEMPLATE_BYTES,
+  TEMPLATE_ACCEPT,
+  useDeleteExportTemplate,
+  useExportTemplate,
+  useExtraExport,
+  useUpdateExportTemplate,
+  useUploadExportTemplate,
+} from './api';
+import {
+  assignField,
+  CATEGORY_OPTIONS,
+  fieldLabel,
+  fieldOptions,
+  mappedColumns,
+  NO_FIELD,
+  placementText,
+  previewText,
+} from './templateModel';
+import type { ExportTemplateInfo } from './types';
+
+export interface ExcelTemplateCardProps {
+  projectId: string;
+  /** The saved template (`ProjectSettings.export_template`). */
+  template: ExportTemplate | null;
+}
+
+export function ExcelTemplateCard({ projectId, template }: ExcelTemplateCardProps) {
+  const upload = useUploadExportTemplate(projectId);
+  const info = useExportTemplate(projectId, template !== null);
+
+  const onFile = (file: File) => {
+    upload.mutate(file, {
+      onSuccess: (result) => {
+        const n = result.columns.filter((c) => c.field).length;
+        toast.success(
+          'Template ready',
+          n > 0
+            ? `${n} ${n === 1 ? 'column' : 'columns'} matched on ${result.template.sheet}. Check them below.`
+            : 'No columns could be matched automatically. Choose them below.',
+        );
+      },
+    });
+  };
+
+  if (template === null && !info.data) {
+    return (
+      <div className="px-4 py-4">
+        {upload.isPending ? (
+          <UploadProgress name={upload.variables?.name} />
+        ) : (
+          <FileDropzone
+            accept={TEMPLATE_ACCEPT}
+            maxSizeBytes={MAX_TEMPLATE_BYTES}
+            onFiles={([file]) => file && onFile(file)}
+            onReject={([rejection]) =>
+              rejection && toast.warning('Choose an Excel workbook', rejection.reason)
+            }
+            title="Drop your Excel takeoff form here, or click to choose it"
+            hint={`.xlsx up to ${formatBytes(MAX_TEMPLATE_BYTES)}. Your logo, header block, formulas and totals stay as they are.`}
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (info.isPending || upload.isPending) {
+    return upload.isPending ? (
+      <div className="px-4 py-4">
+        <UploadProgress name={upload.variables?.name} />
+      </div>
+    ) : (
+      <div className="flex flex-col gap-3 px-4 py-4" aria-busy="true" aria-label="Loading template">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
+  }
+
+  if (!info.data) {
+    return (
+      <div className="flex flex-col gap-4 px-4 py-4">
+        <Callout tone="danger" title="The template file couldn’t be read">
+          Upload it again to keep exporting to your form.
+        </Callout>
+        <FileDropzone
+          compact
+          accept={TEMPLATE_ACCEPT}
+          maxSizeBytes={MAX_TEMPLATE_BYTES}
+          onFiles={([file]) => file && onFile(file)}
+          title="Upload the template again"
+        />
+      </div>
+    );
+  }
+
+  return <TemplateMapping projectId={projectId} info={info.data} onReplace={onFile} />;
+}
+
+function UploadProgress({ name }: { name: string | undefined }) {
+  return (
+    <p className="flex items-center gap-2 rounded-md border border-dashed border-line-strong px-4 py-6 text-sm text-ink-muted">
+      <Spinner size="sm" /> Reading {name ?? 'the template'} and matching its columns…
+    </p>
+  );
+}
+
+function TemplateMapping({
+  projectId,
+  info,
+  onReplace,
+}: {
+  projectId: string;
+  info: ExportTemplateInfo;
+  onReplace: (file: File) => void;
+}) {
+  const update = useUpdateExportTemplate(projectId);
+  const remove = useDeleteExportTemplate(projectId);
+  const exporter = useExtraExport(projectId);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const { template } = info;
+  const busy = update.isPending;
+
+  const onPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!fileMatchesAccept(file, TEMPLATE_ACCEPT)) {
+      toast.warning('Choose an Excel workbook', `${file.name} isn’t an .xlsx file.`);
+    } else if (file.size > MAX_TEMPLATE_BYTES) {
+      toast.warning('Template too large', `The limit is ${formatBytes(MAX_TEMPLATE_BYTES)}.`);
+    } else {
+      onReplace(file);
+    }
+  };
+
+  const setCategories = (category: TakeoffCategory, on: boolean) => {
+    const next = CATEGORY_OPTIONS.map((o) => o.value).filter((c) =>
+      c === category ? on : template.categories.includes(c),
+    );
+    if (next.length === 0) {
+      toast.warning('Keep at least one kind of line', 'The export needs something to write.');
+      return;
+    }
+    update.mutate({ categories: next });
+  };
+
+  const preview = mappedColumns(info);
+
+  return (
+    <div className="flex flex-col gap-6 px-4 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-success-subtle text-success [&_svg]:size-5">
+            <FileSpreadsheet aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate font-medium text-ink" title={template.filename}>
+              {template.filename}
+            </p>
+            <p className="text-xs text-ink-subtle">
+              {template.uploaded_at
+                ? `Uploaded ${formatRelativeDate(template.uploaded_at)}`
+                : 'Uploaded'}
+              {busy ? (
+                <span className="ml-2 inline-flex items-center gap-1">
+                  <Spinner size="xs" /> Saving
+                </span>
+              ) : null}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            leftIcon={<Download />}
+            loading={exporter.pending === 'template'}
+            disabled={preview.length === 0}
+            onClick={() => void exporter.run('template')}
+          >
+            Download filled copy
+          </Button>
+          <Button size="sm" leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
+            Replace
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            leftIcon={<Trash2 />}
+            onClick={() => setConfirmRemove(true)}
+          >
+            Remove
+          </Button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept={TEMPLATE_ACCEPT}
+            className="hidden"
+            aria-label="Replace the Excel template"
+            onChange={onPick}
+          />
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Worksheet">
+          <Select
+            value={template.sheet}
+            onValueChange={(sheet) => update.mutate({ sheet })}
+            options={info.sheets.map((s) => ({ value: s, label: s }))}
+            disabled={busy}
+          />
+        </Field>
+        <Field label="Header row" hint="The row with the column names.">
+          <NumberInput
+            value={template.header_row}
+            onChange={(v) => v && v !== template.header_row && update.mutate({ header_row: v })}
+            min={1}
+            max={1000}
+            precision={0}
+            allowEmpty={false}
+            disabled={busy}
+          />
+        </Field>
+        <Field label="First data row" hint="Its style is used for every row written.">
+          <NumberInput
+            value={template.start_row}
+            onChange={(v) => v && v !== template.start_row && update.mutate({ start_row: v })}
+            min={template.header_row + 1}
+            max={1048576}
+            precision={0}
+            allowEmpty={false}
+            disabled={busy}
+          />
+        </Field>
+      </div>
+
+      <p className="text-sm text-ink-muted">{placementText(info)}</p>
+
+      {info.warnings.length > 0 ? (
+        <Callout tone="warning" title="Check before exporting">
+          <ul className="list-disc pl-4">
+            {info.warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </Callout>
+      ) : null}
+
+      <section aria-labelledby="template-columns" className="flex flex-col gap-2">
+        <h4 id="template-columns" className="text-sm font-medium text-ink">
+          Columns
+        </h4>
+        <TableContainer>
+          <Table dense>
+            <THead sticky={false}>
+              <TR>
+                <TH width={72}>Column</TH>
+                <TH>Header in your template</TH>
+                <TH width={240}>Filled with</TH>
+                <TH>First row</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {info.columns.map((col) => (
+                <TR key={col.column}>
+                  <TD>
+                    <Badge outline className="num">
+                      {col.column}
+                    </Badge>
+                  </TD>
+                  <TD className={col.header ? 'text-ink' : 'text-ink-faint'}>
+                    {col.header || 'No header'}
+                  </TD>
+                  <TD>
+                    <Select
+                      size="sm"
+                      aria-label={`Column ${col.column} is filled with`}
+                      value={col.field ?? NO_FIELD}
+                      onValueChange={(v) =>
+                        update.mutate({
+                          columns: assignField(
+                            template.columns,
+                            col.column,
+                            v === NO_FIELD ? null : v,
+                          ),
+                        })
+                      }
+                      options={fieldOptions(info.fields, template.columns, col.column)}
+                      disabled={busy}
+                    />
+                  </TD>
+                  <TD className="max-w-[260px] truncate text-ink-muted">
+                    {previewText(info.preview[0]?.[col.column])}
+                  </TD>
+                </TR>
+              ))}
+            </TBody>
+          </Table>
+        </TableContainer>
+      </section>
+
+      {preview.length > 0 && info.preview.length > 0 ? (
+        <section aria-labelledby="template-preview" className="flex flex-col gap-2">
+          <h4 id="template-preview" className="text-sm font-medium text-ink">
+            Preview of the first rows
+          </h4>
+          <TableContainer>
+            <Table dense aria-labelledby="template-preview">
+              <THead sticky={false}>
+                <TR>
+                  <TH width={56}>Row</TH>
+                  {preview.map((col) => (
+                    <TH key={col.column}>
+                      {col.header || fieldLabel(info, col.field)}{' '}
+                      <span className="font-normal text-ink-subtle">({col.column})</span>
+                    </TH>
+                  ))}
+                </TR>
+              </THead>
+              <TBody zebra>
+                {info.preview.map((row, i) => (
+                  <TR key={i}>
+                    <TD numeric className="text-ink-subtle">
+                      {template.start_row + i}
+                    </TD>
+                    {preview.map((col) => (
+                      <TD
+                        key={col.column}
+                        numeric={typeof row[col.column] === 'number'}
+                        className="whitespace-nowrap"
+                      >
+                        {previewText(row[col.column])}
+                      </TD>
+                    ))}
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+          </TableContainer>
+        </section>
+      ) : null}
+
+      <div className="flex flex-col gap-4">
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-sm font-medium text-ink">Lines to write</legend>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            {CATEGORY_OPTIONS.map((o) => (
+              <Checkbox
+                key={o.value}
+                label={o.label}
+                checked={template.categories.includes(o.value)}
+                onCheckedChange={(on) => setCategories(o.value, on)}
+                disabled={busy}
+              />
+            ))}
+          </div>
+        </fieldset>
+        <Switch
+          checked={template.add_items_sheet}
+          onCheckedChange={(v) => update.mutate({ add_items_sheet: v })}
+          disabled={busy}
+          label="Add a “Takeoff Items” tab"
+          description="Lists every pipe, fitting and fixture behind the quantities, with its sheet and location. Your own sheets are not changed."
+        />
+      </div>
+
+      <ConfirmDialog
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title="Remove the Excel template?"
+        description="Exports go back to the standard Excel workbook. The uploaded form is deleted from this project; your copy is not affected."
+        confirmLabel="Remove template"
+        tone="danger"
+        onConfirm={async () => {
+          await remove.mutateAsync();
+          toast.success('Template removed');
+        }}
+      />
+    </div>
+  );
+}

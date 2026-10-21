@@ -1,6 +1,7 @@
 """Document assembly: sheets -> PDF pages + ground truth, and the variant catalogue."""
 from __future__ import annotations
 
+import ctypes
 import io
 import random
 import zlib
@@ -10,6 +11,7 @@ from typing import Any, Callable
 
 import cv2
 import pikepdf
+import pypdfium2.raw as pdfium_c
 
 from app import pdfdraw
 from app.pipeline import pdf_engine
@@ -59,7 +61,7 @@ class Variant:
     raster_dpi: int | None = None  # set -> pages are flattened to JPEG images
 
     def variant_info(self) -> dict[str, Any]:
-        return {
+        info: dict[str, Any] = {
             "pen_mode": self.opts.pen_mode,
             "layers": self.opts.layers,
             "exploded": self.opts.exploded,
@@ -69,6 +71,9 @@ class Variant:
             "sheet_size": self.sheet_size,
             "raster_dpi": self.raster_dpi,
         }
+        if self.opts.outlined:
+            info["outlined_text"] = True
+        return info
 
 
 VARIANTS: dict[str, Variant] = {v.name: v for v in [
@@ -85,6 +90,9 @@ VARIANTS: dict[str, Variant] = {v.name: v for v in [
             "scale is 1/8\".", ("P1.0A",), RenderOptions(scale=0.5), sheet_size="ANSI_D"),
     Variant("plan_shx", "P1.0A with most text as stroked SHX-style vectors (no text layer); pipe labels are "
             "real text.", ("P1.0A",), RenderOptions(shx=True)),
+    Variant("plan_outlined", "P1.0A printed half-size on 11x17 with every glyph drawn as a filled outline and no "
+            "text layer, like a set printed with Microsoft Print to PDF.", ("P1.0A",),
+            RenderOptions(scale=0.5, outlined=True), sheet_size="ANSI_D"),
     Variant("set_raster", "Full set flattened to ~170 dpi grayscale JPEG pages on 11x17 (half-size), like a "
             "scanned set: no vector, no text.", ALL_SHEETS, RenderOptions(scale=0.5), sheet_size="ANSI_D",
             raster_dpi=170),
@@ -119,6 +127,8 @@ def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
         cv.commit()
         pages.append(truth.to_dict())
     pdf = _save(doc, variant.name)
+    if opts.outlined:
+        pdf = outline_text(pdf, variant.name)
     if variant.raster_dpi:
         pdf = rasterize(pdf, variant.raster_dpi, variant.name)
     for pg in pages:
@@ -136,6 +146,85 @@ def _save(doc: pikepdf.Pdf, name: str) -> bytes:
     buf = io.BytesIO()
     doc.save(buf, compress_streams=True, deterministic_id=True)
     return buf.getvalue()
+
+
+def outline_text(pdf: bytes, name: str) -> bytes:
+    """Replace the text layer by filled glyph outlines ("Microsoft Print to PDF" look).
+
+    Every character's glyph outline (from PDFium, which substitutes its own fonts for the
+    standard 14) is filled in the text's colour over the page, and the text objects
+    (``BT`` ... ``ET``) are removed from the page content.
+    """
+    out = pikepdf.open(io.BytesIO(pdf))
+    with pdf_engine.PDF_LOCK, pdf_engine.PdfFile(pdf) as src:
+        for page, dst in zip(src, out.pages):
+            assert page.rotation == 0 and page.box[:2] == (0.0, 0.0), "outline_text expects plain pages"
+            outlines = _glyph_outlines(page.raw.raw)
+            page.close()
+            kept = pikepdf.unparse_content_stream(list(_without_text(dst)))
+            dst.obj.Contents = out.make_stream(kept + b"\n" + outlines)
+    return _save(out, name)
+
+
+def _without_text(page: pikepdf.Page):
+    """The page's content-stream instructions outside ``BT`` ... ``ET``."""
+    in_text = False
+    for operands, op in pikepdf.parse_content_stream(page):
+        if str(op) == "BT":
+            in_text = True
+        elif str(op) == "ET":
+            in_text = False
+        elif not in_text:
+            yield operands, op
+
+
+def _glyph_outlines(handle: Any) -> bytes:
+    """Content-stream operators filling the glyph outline of every visible character."""
+    tp = pdfium_c.FPDFText_LoadPage(handle)
+    ox, oy = ctypes.c_double(), ctypes.c_double()
+    x, y, size = ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
+    r, g, b, a = (ctypes.c_uint() for _ in range(4))
+    m = pdfium_c.FS_MATRIX()
+    ops: list[str] = []
+    try:
+        for i in range(pdfium_c.FPDFText_CountChars(tp)):
+            u = pdfium_c.FPDFText_GetUnicode(tp, i)
+            if pdfium_c.FPDFText_IsGenerated(tp, i) == 1 or chr(u).isspace():
+                continue
+            obj = pdfium_c.FPDFText_GetTextObject(tp, i)
+            if not (obj and pdfium_c.FPDFText_GetCharOrigin(tp, i, ox, oy) and pdfium_c.FPDFText_GetMatrix(tp, i, m)
+                    and pdfium_c.FPDFTextObj_GetFontSize(obj, size)):
+                continue
+            glyph = pdfium_c.FPDFFont_GetGlyphPath(pdfium_c.FPDFTextObj_GetFont(obj), u, size.value)
+            n = pdfium_c.FPDFGlyphPath_CountGlyphSegments(glyph) if glyph else 0
+            if n <= 0:
+                continue
+            # glyph points are in em units: scale by the font size, then the text matrix
+            ta, tb, tc, td = (v * size.value for v in (m.a, m.b, m.c, m.d))
+            body: list[str] = []
+            curve: list[str] = []
+            for j in range(n):
+                seg = pdfium_c.FPDFGlyphPath_GetGlyphPathSegment(glyph, j)
+                pdfium_c.FPDFPathSegment_GetPoint(seg, x, y)
+                pt = (f"{pdfdraw.fmt(ox.value + ta * x.value + tc * y.value)} "
+                      f"{pdfdraw.fmt(oy.value + tb * x.value + td * y.value)}")
+                kind = pdfium_c.FPDFPathSegment_GetType(seg)
+                if kind == pdfium_c.FPDF_SEGMENT_BEZIERTO:  # two control points, then the end point
+                    curve.append(pt)
+                    if len(curve) < 3:
+                        continue
+                    body.append(" ".join(curve) + " c")
+                    curve = []
+                else:
+                    body.append(pt + (" m" if kind == pdfium_c.FPDF_SEGMENT_MOVETO else " l"))
+                if pdfium_c.FPDFPathSegment_GetClose(seg):
+                    body.append("h")
+            pdfium_c.FPDFPageObj_GetFillColor(obj, r, g, b, a)
+            color = pdfdraw.color_ops((r.value / 255, g.value / 255, b.value / 255), "f")
+            ops.append(f"{color}\n" + "\n".join(body) + "\nf")
+    finally:
+        pdfium_c.FPDFText_ClosePage(tp)
+    return ("q\n" + "\n".join(ops) + "\nQ\n").encode() if ops else b""
 
 
 def rasterize(pdf: bytes, dpi: int, name: str) -> bytes:

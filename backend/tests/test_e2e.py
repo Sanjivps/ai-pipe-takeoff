@@ -23,6 +23,7 @@ from openpyxl import load_workbook
 
 from app import jobs, systems
 from app.main import create_app
+from app.pipeline.ocr_text import WARN_OCR_USED
 from app.pipeline.orchestrator import NO_SCALE_WARNING, RASTER_WARNING
 import pdf_testkit as kit
 from e2e_helpers import (
@@ -137,12 +138,27 @@ def test_scale_detected_or_flagged(runs, name):
     assert score.totals["scale_ok"] == score.totals["scale_views"], [m["scale"] for m in score.sheets if "scale" in m]
 
 
-def test_half_size_print_is_measured_and_flagged(runs):
-    run = runs("plan_halfsize")
+@pytest.mark.parametrize("name", ["plan_halfsize", "plan_outlined"])
+def test_half_size_print_is_measured_and_flagged(runs, name):
+    run = runs(name)
     sheet = run.sheets[0]
     assert sheet["scale"]["source"] == "measured"
     assert sheet["scale"]["pts_per_ft"] == pytest.approx(9.0, rel=0.015)
     assert "half-size" in (sheet["scale"]["warning"] or "") and sheet["scale"]["warning"] in sheet["warnings"]
+
+
+def test_text_drawn_as_outlines_is_read_back(runs):
+    """plan_outlined ("Print to PDF": every glyph a filled outline, no text layer) is read
+    with OCR and analyzed like its text-layer twin plan_halfsize; the sheet says so."""
+    run = runs("plan_outlined")
+    _check_job(run)
+    assert "Reading the text on page 1 of 1" in run.messages
+    sheet = run.sheets[0]
+    assert WARN_OCR_USED in sheet["warnings"]
+    twin = runs("plan_halfsize").sheets[0]
+    for key in ("sheet_number", "title", "discipline", "sheet_type"):
+        assert sheet[key] == twin[key], key
+    assert sheet["counts"] == twin["counts"]
 
 
 def test_text_as_linework_degrades_gracefully_and_calibration_recovers_lengths(client, runs):
@@ -247,7 +263,9 @@ def test_exports_are_valid(client, runs):
 
     r = client.get(f"/api/projects/{pid}/export.csv")
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
-    rows = list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig"))))
+    text = r.content.decode("utf-8-sig")
+    assert text.startswith("# E2E set_basic") and "# Status: DRAFT" in text  # project + approval stamp
+    rows = list(csv.DictReader(line for line in io.StringIO(text) if not line.startswith("#")))
     assert len(rows) == len(run.takeoff["lines"])
     pipe_lf = sum(float(row["Quantity"]) for row in rows if row["Category"] == "pipe")
     assert pipe_lf == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
@@ -255,11 +273,20 @@ def test_exports_are_valid(client, runs):
     r = client.get(f"/api/projects/{pid}/export.xlsx")
     assert r.status_code == 200
     wb = load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
+    assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets", "Items"]
     by_sheet = [row for row in wb["By Sheet"].iter_rows(min_row=2, values_only=True) if row[0]]
     assert {row[0] for row in by_sheet} == {"P1.0A", "P1.0B", "P1.1", "M1.0"}
     pipe_rows = sum(row[7] for row in by_sheet if row[2] == "Pipe")
     assert pipe_rows == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
+    # Items tab: every counted drawing item; pipe rows add up to the measured pipe
+    items_ws = wb["Items"]
+    head = [c.value for c in items_ws[1]]
+    items = [dict(zip(head, row)) for row in items_ws.iter_rows(min_row=2, values_only=True) if row[head.index("Item ID")]]
+    item_lf = sum(i["Quantity"] for i in items if i["Category"] == "Pipe")
+    assert item_lf == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
+    assert sum(1 for i in items if i["Category"] == "Fitting") == run.takeoff["summary"]["fittings"]
+    assert sum(1 for i in items if i["Category"] == "Fixture") == run.takeoff["summary"]["fixtures"]
+    assert {i["Sheet"] for i in items} <= {"P1.0A", "P1.0B", "P1.1", "M1.0"}
 
     r = client.get(f"/api/projects/{pid}/export.pdf")
     assert r.status_code == 200 and r.content.startswith(b"%PDF-")

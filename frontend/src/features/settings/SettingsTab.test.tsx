@@ -123,7 +123,9 @@ describe('SettingsTab', () => {
   });
 
   it('edits, reorders and removes material rules', async () => {
-    const { api } = mockProjectServer({ settings: makeSettings({ materials: DEFAULT_RULES }) });
+    const { api } = mockProjectServer({
+      settings: makeSettings({ materials: DEFAULT_RULES, show_pricing: true }),
+    });
     const { user } = renderRoute(URL);
 
     const material = await screen.findByRole('textbox', { name: 'Row 2 material' });

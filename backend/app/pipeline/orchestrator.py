@@ -37,7 +37,17 @@ from sqlalchemy import delete, func, select
 from app import db, storage
 from app.config import get_settings
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
-from app.pipeline import fixtures, labels, llm, pdf_extract, pipe_network, scale_views, sheet_meta
+from app.pipeline import (
+    dxf_extract,
+    fixtures,
+    labels,
+    llm,
+    ocr_text,
+    pdf_extract,
+    pipe_network,
+    scale_views,
+    sheet_meta,
+)
 from app.pipeline import legend as legend_parser
 from app.pipeline.types import (
     Legend,
@@ -175,6 +185,9 @@ def analyze_page(
 
     report(0.05, f"{label}: finding views and scale")
     views: list[View] = _guard(warnings, "finding the drawing views", lambda: list(scale_views.detect_views(page)), [])
+    if getattr(page, "cad_views", None):  # CAD viewports: exact scales (DXF / DWG)
+        views = _guard(warnings, "reading the CAD viewports", lambda: dxf_extract.with_cad_views(page.cad_views, views),
+                       views)
     scale = _guard(warnings, "reading the drawing scale", lambda: scale_views.primary_scale(views, page), ScaleInfo())
     if not isinstance(scale, ScaleInfo):
         warnings.append(INVALID_SCALE_WARNING)
@@ -427,6 +440,25 @@ def _extract_progress(progress: Progress) -> Callable[[float, str], None]:
     return report
 
 
+def _text_recovery_hook(pdf_path: Path, doc_dir: Path, progress: Progress) -> Callable[[PageData, int], None]:
+    """pdf_extract page hook: OCR the pages whose text is drawn as shapes (see ocr_text)."""
+    settings = get_settings()
+    sub = _span(progress, *_P_EXTRACT)
+
+    flush = getattr(progress, "flush", None)  # the job writer throttles; OCR takes a while
+
+    def hook(page: PageData, n_pages: int) -> None:
+        if settings.OCR_ENABLED and ocr_text.needs_ocr(page):
+            sub(page.index / max(1, n_pages), f"Reading the text on page {page.index + 1} of {n_pages}")
+            if callable(flush):
+                flush()
+        ocr_text.recover_drawn_text(
+            str(pdf_path), page, enabled=settings.OCR_ENABLED, dpi=settings.OCR_DPI, workdir=str(doc_dir)
+        )
+
+    return hook
+
+
 def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> None:
     with db.session_scope() as s:
         doc = s.get(Document, document_id)
@@ -434,11 +466,18 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
             return
         settings = project_settings.load(doc.project)
         project_id = doc.project_id
+        source_format = getattr(doc, "source_format", None) or "pdf"
         doc.status = "processing"
         doc.error = None
 
     doc_dir = storage.ensure_document_dir(project_id, document_id)
     pdf_path = storage.source_pdf_path(project_id, document_id)
+    extract = pdf_extract.extract_document
+    # PDF pages whose text is drawn as shapes get it back by OCR before they are cached.
+    hook: dict[str, Any] = {"page_hook": _text_recovery_hook(pdf_path, doc_dir, progress)}
+    if source_format in ("dxf", "dwg"):  # CAD upload: same PageData + artifacts (incl. source.pdf), real text
+        extract, pdf_path = dxf_extract.extract_document, dxf_extract.cad_source_path(doc_dir, source_format)
+        hook = {}
 
     # 1. Extraction + rendering --------------------------------------------------------
     # Pages come back as geometry-free stubs; each step below loads one page's geometry
@@ -446,12 +485,13 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     progress(_P_EXTRACT[0], "Opening the drawing set")
     try:
         stubs: list[PageData] = list(
-            pdf_extract.extract_document(
+            extract(
                 str(pdf_path),
                 str(doc_dir),
                 render_dpi=get_settings().RENDER_DPI,
                 progress=_extract_progress(progress),
                 keep_geometry=False,
+                **hook,
             )
             or []
         )
@@ -671,12 +711,16 @@ def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageD
         return pdf_extract.load_page(str(doc_dir), page_index)
     except Exception:  # noqa: BLE001
         log.warning("Page cache unusable for %s/%d; re-extracting", document_id, page_index, exc_info=True)
-    with pdf_extract.PDF_LOCK, pdf_extract.open_pdf(str(storage.source_pdf_path(project_id, document_id))) as pdf:
-        page = pdf.load_page(page_index)
+    pdf_path = str(storage.source_pdf_path(project_id, document_id))
+    with pdf_extract.PDF_LOCK, pdf_extract.open_pdf(pdf_path) as pdf:
+        pdf_page = pdf.load_page(page_index)
         try:
-            return pdf_extract.extract_page(page, page_index)
+            page = pdf_extract.extract_page(pdf_page, page_index)
         finally:
-            page.close()
+            pdf_page.close()
+    settings = get_settings()
+    ocr_text.recover_drawn_text(pdf_path, page, enabled=settings.OCR_ENABLED, dpi=settings.OCR_DPI)
+    return page
 
 
 def _legend_pages(project_id: str, document_id: str, legend: Optional[Legend]) -> list[PageData]:

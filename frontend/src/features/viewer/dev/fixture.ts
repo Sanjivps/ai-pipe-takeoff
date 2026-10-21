@@ -1168,6 +1168,7 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
       total_pipe_ft: plan.pipes.reduce((s, p) => s + (p.existing ? 0 : (p.length_ft ?? 0)), 0),
       existing_pipe_ft: plan.pipes.reduce((s, p) => s + (p.existing ? (p.length_ft ?? 0) : 0), 0),
     },
+    approval: null,
   };
 
   return { project, sheets, details, symbols, meta };

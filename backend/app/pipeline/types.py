@@ -98,6 +98,10 @@ class PageData:
     #: Human-readable extraction problems on this page (broken content stream, unreadable
     #: text, render fallback...). Surfaced as sheet warnings by the orchestrator.
     warnings: list[str] = field(default_factory=list)
+    #: Drawing views known exactly from the source file (CAD viewports, read by
+    #: ``dxf_extract``): bbox and exact scale. Empty for PDFs. When set, the
+    #: orchestrator uses them instead of guessing scales from the sheet text.
+    cad_views: list["View"] = field(default_factory=list)
 
 
 # ------------------------------------------------------------------ sheet / scale
@@ -337,7 +341,13 @@ def page_from_json(s: str) -> PageData:
     d["segments"] = _from_columns(Segment, segs) if isinstance(segs, dict) else [Segment(**sg) for sg in segs]
     d["texts"] = (_from_columns(TextSpan, texts, ("bbox",)) if isinstance(texts, dict)
                   else [TextSpan(**{**t, "bbox": _tup(t["bbox"])}) for t in texts])
+    d["cad_views"] = [view_from_dict(v) for v in d.get("cad_views") or []]
     return PageData(**d)
+
+
+def view_from_dict(v: dict) -> "View":
+    """A ``View`` from its ``asdict`` form (nested ``ScaleInfo``)."""
+    return View(**{**v, "bbox": _tup(v["bbox"]), "scale": ScaleInfo(**(v.get("scale") or {}))})
 
 
 def legend_from_dict(d: dict) -> Legend:

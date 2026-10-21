@@ -15,6 +15,7 @@ import { CULL_MIN_ITEMS, cullList, itemsInView, nextCullBox } from '../lib/cull'
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
 import { DraftLayer } from './DraftLayer';
+import { HighlightLayer } from './HighlightLayer';
 import { HoverTooltip } from './HoverTooltip';
 import {
   FittingLayer,
@@ -179,6 +180,7 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
           onLoad={() => setImage({ src, state: 'loaded' })}
           onError={() => setImage({ src, state: 'error' })}
         />
+        <HighlightLayer lookup={lookup} />
         <SelectionHaloLayer lookup={lookup} />
         <HoverLayer lookup={lookup} />
         {hiddenKinds.has('fixture') ? null : <FixtureLayer fixtures={fixtures} />}

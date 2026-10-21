@@ -1,0 +1,4 @@
+# Optional: PostgreSQL driver, for DATABASE_URL=postgresql+psycopg://... (docs/DEPLOYMENT.md).
+# SQLite (the default) needs nothing extra.
+-r requirements.txt
+psycopg[binary]==3.3.6

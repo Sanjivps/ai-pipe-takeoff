@@ -541,14 +541,14 @@ class TestXlsx:
 
         pipe_ws = wb["Pipe"]
         headers = [c.value for c in pipe_ws[1]]
-        assert headers[:6] == ["System", "Size", "Material", "Description", "Existing", "LF"]
+        assert headers[:7] == ["System", "System Code", "Size", "Material", "Description", "Existing", "LF"]
         assert pipe_ws["A1"].font.bold and pipe_ws["A1"].fill.fgColor.rgb.endswith("1F2937")
         assert pipe_ws.freeze_panes == "A2"
         pipe_lines = _lines(t, "pipe")
-        assert pipe_ws.auto_filter.ref == f"A1:L{len(pipe_lines) + 1}"
+        assert pipe_ws.auto_filter.ref == f"A1:M{len(pipe_lines) + 1}"
         lf_col = headers.index("LF") + 1
         for r, line in enumerate(pipe_lines, start=2):
-            assert pipe_ws.cell(row=r, column=4).value == line.description
+            assert pipe_ws.cell(row=r, column=5).value == line.description
             cell = pipe_ws.cell(row=r, column=lf_col)
             assert cell.value == pytest.approx(line.quantity) and cell.number_format == "#,##0.0"
         total_row = len(pipe_lines) + 2
@@ -556,12 +556,12 @@ class TestXlsx:
         assert pipe_ws.cell(row=total_row, column=lf_col).value == pytest.approx(sum(ln.quantity for ln in pipe_lines))
         assert not any(isinstance(c.value, str) and c.value.startswith("=") for ws in wb for row in ws.iter_rows()
                        for c in row)  # no formulas: previews must show real numbers
-        assert pipe_ws.column_dimensions["D"].width > 20
+        assert pipe_ws.column_dimensions["E"].width > 20
 
         fit_ws = wb["Fittings"]
         qty_col = [c.value for c in fit_ws[1]].index("Qty (EA)") + 1
         assert fit_ws.cell(row=2, column=qty_col).number_format == "#,##0"
-        assert {fit_ws.cell(row=r, column=2).value for r in (2, 3)} == {"Tee", "90° Elbow"}
+        assert {fit_ws.cell(row=r, column=3).value for r in (2, 3)} == {"Tee", "90° Elbow"}
         assert wb["Fixtures"].cell(row=2, column=1).value in {"Water Closet (WC)", "Floor Drain (FD)"}
         assert wb["Hangers"].max_row == len(_lines(t, "hanger")) + 2
 

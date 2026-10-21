@@ -4,16 +4,52 @@ Base path `/api`. JSON unless noted. Models are in `backend/app/schemas.py`
 (mirrored in `frontend/src/api/types.ts`). IDs are UUID4 hex strings.
 Errors: `{"detail": "..."}` with 4xx/5xx; `detail` is a sentence written for the estimator.
 
-**Access.** With `APP_PASSWORD` set every route except `/health` needs HTTP Basic auth (any
-user name, that password; 401 with `WWW-Authenticate: Basic` otherwise). Requests whose
-`Host` is not in `ALLOWED_HOSTS` get 400. Responses over 1 KB are gzip-compressed when the
-client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOCS` is on.
+**Access.** Requests whose `Host` is not in `ALLOWED_HOSTS` get 400. Responses over 1 KB are
+gzip-compressed when the client accepts it. `/api/docs` and `/api/openapi.json` exist only
+while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
+
+- **No account yet** (a local install): every route is open, unless `AUTH_REQUIRED=true`
+  (then everything but `/health` and the public auth endpoints answers 401 *"Create the first
+  admin account to start."*) or the legacy `APP_PASSWORD` is set (then every route except
+  `/health` needs HTTP Basic auth: any user name, that password; 401 with
+  `WWW-Authenticate: Basic` otherwise).
+- **Once an account exists**: every `/api` route except `/health` and `/auth/status|login|setup|logout`
+  needs the session cookie `estimator_session` (HttpOnly, SameSite=Lax, Secure over HTTPS),
+  401 `{"detail":"Sign in required"}` otherwise (no `WWW-Authenticate`, so browsers don't
+  prompt). `APP_PASSWORD` is then ignored. The built web app's files stay public.
+- **CSRF:** a POST/PUT/PATCH/DELETE sent with a session (or Basic credentials), and any
+  sign-in/setup request, gets 403 when its `Origin` (or `Referer`) is another site: it must
+  match the request's `Host` (or `X-Forwarded-Host`), an entry of `CORS_ORIGINS`, or be
+  loopback-to-loopback. Requests with neither header (scripts) are allowed.
+- **Roles:** `viewer` accounts get 403 `{"detail":"View-only accounts can't make changes."}`
+  for every non-GET/HEAD/OPTIONS request except `/auth/logout` and `/auth/password`;
+  `/users` needs `admin` (403 *"Only admins can do this."*).
+- Handlers read the signed-in user from `request.state.user`: an object with `id`, `email`,
+  `name`, `role` (`admin`|`estimator`|`viewer`), or `None` (no one signed in, e.g. a local
+  install without accounts). Dependencies: `app.auth.CurrentUser`, `SignedInUser`, `AdminUser`.
 
 ## Meta
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/health` | | `{"status":"ok","llm_available":bool,"version":str}` |
 | GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "llm_reason": "no_key" \| "disabled_by_server" \| "key_rejected" \| null, "max_upload_mb": int, "max_pages": int}` |
+
+## Accounts
+Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/auth/status` | | `AuthStatus` `{"mode": "open"\|"password"\|"setup"\|"accounts", "auth_required": bool, "setup_required": bool, "user": AuthUserOut\|null}` — public; what the web app shows first |
+| GET | `/auth/me` | | `AuthUserOut` `{id, email, name, role, must_change_password}`; 401 when not signed in (403 on an install without accounts) |
+| POST | `/auth/login` | `{"email", "password"}` | `AuthUserOut` + session cookie. 401 *"Email or password is incorrect."* (same for unknown emails and deactivated accounts); 429 with `Retry-After` after `LOGIN_MAX_FAILURES` failures for an account (locked `LOGIN_LOCKOUT_MINUTES`) or 30 failures from one address in 15 min; 401 while no account exists |
+| POST | `/auth/logout` | | 204, clears the cookie and ends the session (idempotent) |
+| POST | `/auth/password` | `{"current_password", "new_password"}` | 204; signs out the user's other sessions. 422 wrong current password / weak or unchanged new password |
+| POST | `/auth/setup` | `{"email", "name", "password"}` | `AuthUserOut` (201) + session cookie: creates the first account (an admin). 409 once any account exists |
+| GET | `/users` | | `UserOut[]` `{id, email, name, role, active, must_change_password, locked_until, created_at, last_login_at}` (admins) |
+| POST | `/users` | `{"email", "name", "role"="estimator", "password"?}` | `UserResult` `{"user": UserOut, "temporary_password": str\|null}` (201). Without `password` a temporary one is generated and returned once; the user must choose their own at first sign-in. 409 email taken |
+| GET | `/users/{uid}` | | `UserOut` |
+| PATCH | `/users/{uid}` | `{"name"?, "role"?, "active"?, "reset_password"?: bool, "password"?}` | `UserResult`. A reset (generated or given password) unlocks the account and signs it out everywhere. Admins can't demote, deactivate or reset themselves (403); the last active admin can't be removed (409) |
+| DELETE | `/users/{uid}` | | 204 — deactivates (signs out everywhere, blocks sign-in; the account is kept for history). `PATCH {"active": true}` restores it |
 
 ## Projects & settings
 | Method | Path | Body | Returns |
@@ -24,16 +60,20 @@ client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOC
 | PATCH | `/projects/{pid}` | `ProjectUpdate` | `ProjectOut` |
 | DELETE | `/projects/{pid}` | | 204 (removes files too) |
 | GET | `/projects/{pid}/settings` | | `ProjectSettings` (materials filled with defaults when empty) |
-| PUT | `/projects/{pid}/settings` | `ProjectSettings` | `ProjectSettings` |
+| PUT | `/projects/{pid}/settings` | `ProjectSettings` | `ProjectSettings` (the stored `export_template` is always kept; it is managed by `/export-template`) |
+| POST | `/projects/{pid}/export-template` | multipart `file` (.xlsx / .xltx, up to 10 MB) | `ExportTemplateInfo` (201). Stores the client's Excel form (replacing an earlier one) and detects the worksheet, header row, first data row and the column of each takeoff field from the header names (fuzzy: `Desc.`, `Qty`, `U/M`, `Pipe Size`, `Qty w/ Waste`, `Dwg Ref` …; pricing columns are never matched). Nothing recognizable: kept with no columns for manual mapping. 415 not a workbook name; 413 too large; 422 old `.xls`, macro-enabled, damaged or not a workbook |
+| GET | `/projects/{pid}/export-template` | | `ExportTemplateInfo`: `template` (the `ExportTemplate` mapping), `sheets`, `columns` (header row: letter, header text, mapped field), `fields` (what can be mapped), `rows_available` / `footer_row` (blank rows before the form's totals or footer; `null` = no limit), `line_count`, `preview` (first 5 rows as written: letter -> value), `warnings` (plain sentences: unmapped description or quantity, shapes or header pictures that are not kept). 404 when none |
+| PUT | `/projects/{pid}/export-template` | `ExportTemplateUpdate` (`sheet?`, `header_row?`, `start_row?`, `columns?` field -> letter, `categories?`, `add_items_sheet?`) | `ExportTemplateInfo`. A new `sheet` / `header_row` without `columns` re-detects the columns there. 422: a column used twice, a bad letter, an unknown field, an unknown sheet, `start_row` not below `header_row`, no categories |
+| DELETE | `/projects/{pid}/export-template` | | 204 (removes the file and the mapping; 404 when none) |
 
 ## Documents & jobs
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/projects/{pid}/documents` | multipart `file` (PDF); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`; the message names the earlier upload); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) or over `MAX_PAGES` pages; 415 not a PDF; 422 damaged, password-protected or empty PDF |
+| POST | `/projects/{pid}/documents` | multipart `file` (PDF, DXF or DWG — recognized from the file's first bytes); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`; the message names the earlier upload); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) or over `MAX_PAGES` pages (sheets for a DXF); 415 not a PDF / DXF / DWG, a DWG while no converter is installed ("DWG files need conversion — save as DXF or PDF from AutoCAD/Revit, or ask your administrator to install the ODA File Converter."), or an IFC model ("IFC models are not supported yet; export sheets as PDF or DXF."); 422 damaged, password-protected or empty PDF, unreadable or empty DXF. `DocumentOut.source_format` is `pdf`, `dxf` or `dwg`; a DXF's `page_count` is its sheet count (0 for a DWG, or a DXF over 40 MB, until the analysis has read it) |
 | GET | `/projects/{pid}/documents` | | `DocumentOut[]` |
 | POST | `/documents/{did}/reanalyze` | | `JobOut` (202) — analyzes a file again from scratch, rebuilding its sheets. Only for a document with status `error` (failed or interrupted by a restart; 409 otherwise, and 409 while a job for it is active); 404 when the uploaded file is gone |
 | DELETE | `/documents/{did}` | | 204 (removes its sheets/items/files) |
-| GET | `/documents/{did}/file` | | original PDF (`application/pdf`) |
+| GET | `/documents/{did}/file` | | original PDF (`application/pdf`); for a DXF / DWG, the PDF of its sheets written by the analysis (`<name>.pdf`) |
 | GET | `/jobs/{jid}` | | `JobOut` |
 | GET | `/projects/{pid}/jobs?active=true` | | `JobOut[]` |
 
@@ -67,15 +107,58 @@ client accepts it. `/api/docs` and `/api/openapi.json` exist only while `API_DOC
 | Method | Path | Query | Returns |
 |---|---|---|---|
 | GET | `/projects/{pid}/takeoff` | `include_existing`, `sheet_ids` (comma list) | `Takeoff` |
-| GET | `/projects/{pid}/export.csv` | same | `text/csv` attachment |
-| GET | `/projects/{pid}/export.xlsx` | same | xlsx attachment (Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets). The Sheets tab lists each sheet's takeoff quantities next to what was detected on it: `Detected Pipe Runs`, `Detected New Pipe LF`, `Detected Existing Pipe LF`, fittings, fixtures |
-| GET | `/projects/{pid}/export.pdf` | same | marked-up drawings PDF attachment. Each page's footer gives the pipe the takeoff counts on it; existing pipe is shown as `Existing N LF not counted`, or as `incl. N LF existing` when existing work is included |
+| GET | `/projects/{pid}/export.csv` | same, plus `detail` (`lines` default, or `items`) and `comments` (default true) | `text/csv` attachment. Starts with `# <project> — piping takeoff, generated …` and `# Status: APPROVED by … on …` / `DRAFT — not approved` / `CHANGED SINCE APPROVAL — …` (+ `# Approval note: …`) lines; `comments=false` leaves them out for imports. `lines`: one row per takeoff line with `Category, System, System Name, Description, Item Type, Tag, Size, Size 2, Material, Quantity, Unit, Waste %, Quantity w/ Waste, Sticks, [Unit Cost, Extended Cost,] Existing, Sheets`. `items`: one row per counted drawing item (same columns as the Excel Items tab), file name `…-takeoff-items-….csv` |
+| GET | `/projects/{pid}/export.xlsx` | same, plus `template` (default false) | xlsx attachment (Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets, Items). Summary row 3 is the approval stamp. Every tab carries the line's system code and name, size(s), material, type code and existing flag. The Sheets tab lists each sheet's takeoff quantities next to what was detected on it: `Detected Pipe Runs`, `Detected New Pipe LF`, `Detected Existing Pipe LF`, fittings, fixtures. The Items tab has one row per counted pipe, fitting and fixture: takeoff line, classification, quantity (LF / 1 EA; the rows of a line add up to it), sheet, view, X / Y from the sheet's top-left (ft with the sheet scale, else PDF points), status (`Detected`, `Edited`, `Verified`, `Added by hand`), confidence, source (`automatic` / `manual`) and item id. `template=1`: the project's client template filled in instead (404 without one, 422 when no column is mapped), file name `…-takeoff-template-….xlsx` |
+| GET | `/projects/{pid}/export.pdf` | same | marked-up drawings PDF attachment; the summary page shows the approval stamp. Each page's footer gives the pipe the takeoff counts on it; existing pipe is shown as `Existing N LF not counted`, or as `incl. N LF existing` when existing work is included |
+
+## History & approval
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | `/projects/{pid}/history` | `sheet_id`, `entity_id`, `entity_type` (comma list of `pipe fitting fixture sheet scale project settings document approval`), `actor` (id or name), `limit` (1–200, default 50), `before` (event id) | `AuditEventOut[]`, newest first; page with `before` = the last id received. `sheet_id` / `entity_id` also match bulk and count-by-example events that touched items there |
+| GET | `/projects/{pid}/history/people` | | `HistoryPerson[]` (everyone who changed the project, most active first) |
+| GET | `/sheets/{sid}/history` | `entity_id`, `limit`, `before` | `AuditEventOut[]` for the sheet (or one item on it) |
+| POST | `/projects/{pid}/approve` | `ApproveRequest` (`note?`) | `ApproveResult` (`approval`, `warnings`: sheets not marked reviewed, items still flagged — approving is allowed anyway). Replaces an earlier approval. 403 when the signed-in user is not an `admin` or `estimator` |
+| DELETE | `/projects/{pid}/approve` | | 204 (withdraws the current approval; no-op when there is none). Same role rule |
+
+## Validation against a manual takeoff
+Models in `backend/app/schemas_benchmark.py` (mirrored in `frontend/src/features/compare/types.ts`).
+A *benchmark* is an estimator-completed manual takeoff uploaded to compare with the project's takeoff.
+
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | `/projects/{pid}/benchmarks` | | `BenchmarkOut[]` newest first (name, file, `stats`, `warnings`) |
+| POST | `/projects/{pid}/benchmarks` | multipart `file` (.xlsx / .xlsm / .csv / .tsv / .txt, ≤ 20 MB), optional form field `name` | `BenchmarkDetail` (201): the column `mapping` found per worksheet, every `lines` row as read (`ManualLine`: category `pipe`/`fitting`/`valve`/`fixture`/`other`, system, size, item type, quantity in LF or EA, `compared`, `reason` when not, `notes` on how it was read), `previews` (first rows of each worksheet), `settings`. 413 over 20 MB; 415 `.xls`, PDF or another format; 422 empty / unreadable file |
+| GET | `/benchmarks/{bid}` | | `BenchmarkDetail` |
+| PATCH | `/benchmarks/{bid}` | `BenchmarkUpdate` (`name?`, `mapping?` = `WorksheetMapping[]` → the file is read again, `settings?` = `BenchmarkSettings`, `redetect?`) | `BenchmarkDetail`. 422 for an unknown worksheet, a column or header row outside the sheet, an unknown role |
+| DELETE | `/benchmarks/{bid}` | | 204 (removes the stored file too) |
+| GET | `/benchmarks/{bid}/file` | | the uploaded spreadsheet |
+| GET | `/benchmarks/{bid}/comparison` | | `Comparison`: `rows` keyed `category\|system\|item type\|size\|N/E` with `ours`, `theirs`, `difference`, `difference_pct`, `status` (`match` within tolerance, `over`, `under`, `missing` = only in the manual takeoff, `extra` = only in ours), `our_sheets` / `our_by_sheet` / `our_items` (drawing items, for *Show on drawing*) and `manual_refs` (worksheet rows); `systems` (pipe LF per system) and `categories` totals; `status_counts`; `pipe_agreement_pct` / `count_agreement_pct` (Σ min / Σ max); `not_compared` lines with reasons; `granularity` (fittings / valves per system, or `all` when the manual takeoff does not name systems); `correction` (from the change history, else from item status); `acceptance` checks (docs/ACCEPTANCE.md). Always computed from the current takeoff |
+| GET | `/benchmarks/{bid}/comparison.xlsx` | | workbook attachment: Summary (totals, pipe by system, acceptance checklist), Comparison, Manual lines, Correction effort |
+| GET | `/benchmarks/{bid}/report` | `format` (`html` default, or `md`), `download` | Phase 1 feasibility report: drawing characteristics per sheet (vector / scanned / outlined text, scale), what was detected, comparison tables, discrepancies (missed items, possible false positives, ambiguous labels, repeated details, lines not compared), correction effort, limitations, proposed acceptance checklist. HTML is a standalone page served with a restrictive CSP (no scripts); `md` and `download=true` are attachments |
+
+Reading a manual takeoff: the header row is the row whose cells best match known column
+names (Description, Size, Dia., System / Service, Material, Qty / Quantity, Takeoff Qty,
+Length / LF, Count / EA, Unit / U/M, Category / Section, Sheet / Page Label, Tag …; pricing and
+numbering columns are recognized and never read); without one the columns are guessed from
+their contents. Heading rows (`DOMESTIC COLD WATER`, `FITTINGS`) and worksheet names give
+the system / category of the rows below; subtotal rows are skipped; worksheets that look like
+summaries, repeat the quantities of earlier worksheets or hold nothing comparable are left
+out (with a note). Descriptions are read with the label grammar (`2" CW TYPE L COPPER` → CW
+2"; `4" NH CI SANITARY` → SAN 4"; `3/4" BALL VALVE` → valve 3/4"; `WATER CLOSET WC-1` →
+water closet; `2"V` → vent 2"). Insulation, hangers, labor, ductwork, sprinklers, electrical
+and site work are kept as lines *not compared* with the reason.
 
 Static: `/files/...` is NOT exposed; images are only served via the sheet endpoints.
 In production the backend also serves the built SPA from `frontend/dist` with an
 `index.html` fallback for client-side routes.
 
 ## Field notes
+
+* **CAD uploads** (DXF; DWG through the ODA File Converter or LibreDWG's `dwg2dxf`, found on
+  `PATH` or via `DWG_CONVERTER`): each paper-space layout with a viewport is a sheet (model
+  space alone is fitted on an ARCH D sheet at a standard scale, with a warning). View scales
+  come from the viewports exactly (`source: "text"`, confidence 1); everything else (sheets,
+  pipes, review, exports) works as for a PDF.
 
 * **Scale** (`ScaleOut.source`): `text` (scale note), `measured` (from dimension strings —
   e.g. a half-size print whose note says 1/4" but whose dimensions measure 1/8"; comes with
@@ -101,9 +184,43 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   no longer match their pipe, then per-sheet notes (scans, missing scale, unmeasured pipe,
   riser/detail pipe left out, scale doubts). Auto-detected pipe, fittings and fixtures in
   riser/detail views are not counted (they repeat the plans); hand-drawn ones are.
+* **Pricing** is outside the takeoff scope and off by default (`ProjectSettings.show_pricing`
+  false): `TakeoffLine.unit_cost` / `extended_cost` and `TakeoffSummary.total_cost` are `null`
+  (the fields stay) and CSV / Excel / PDF exports have no cost columns or totals. With it on,
+  costs come from the material rules (`unit_cost_per_ft`) and `fitting_unit_cost` /
+  `fixture_unit_cost`.
+* **Client Excel template** (`ProjectSettings.export_template`, file
+  `$DATA_DIR/projects/{pid}/export_template.xlsx`): `export.xlsx?template=1` writes one row per
+  takeoff line (of the chosen `categories`) from `start_row` into the mapped columns of `sheet`;
+  everything outside those cells is kept (styles, formulas, merged cells, pictures, charts,
+  conditional formats, data validation, tables, defined names, print setup). When the form has
+  fewer blank rows than lines, rows are inserted above its totals / footer and everything below
+  moves consistently (`=SUM(H6:H10)` ending at the last blank row grows with the block,
+  references from other sheets follow). New rows take the first data row's style and its
+  per-row formulas in unmapped columns. `{{project}}`, `{{client}}`, `{{date}}`, `{{status}}`,
+  `{{approved_by}}`, `{{approved_on}}` placeholders anywhere, and empty cells right of
+  `Project:`, `Client:`, `Date:`, `Status:` labels above the header, are filled in. With
+  `add_items_sheet` a "Takeoff Items" tab (the Items tab) is appended. Text boxes, shapes and
+  header/footer pictures are not kept (`warnings` says so).
 * **Takeoff lines**: `TakeoffLine.by_sheet` maps sheet label → quantity before waste (LF or
   EA; hangers are apportioned by pipe length so they add up exactly, a sheet may round to 0
-  and be omitted); fixture lines carry `tag` (e.g. `"WC-1"`).
+  and be omitted); fixture lines carry `tag` (e.g. `"WC-1"`). `TakeoffLine.item_refs` lists
+  the drawing items counted in the line (`sheet_id`, `sheet_label`, `kind`, `id`); hanger lines
+  list the pipes they were counted from.
+* **History** (`AuditEventOut`, `backend/app/schemas_audit.py`): every change is recorded in
+  the same transaction as the change itself, with a plain sentence (`summary`, e.g.
+  `Changed 2" Vent pipe to 3"`), compact field diffs (`before` / `after`: changed fields only;
+  a bulk edit's `before` is `{item id: {field: old value}}`), the items a bulk or
+  count-by-example event touched (`item_ids`, `item_count`) and who did it (`actor_name` from
+  the signed-in user; `Unknown user` without accounts, `System` for automatic analysis; a
+  re-analysis is attributed to whoever asked for it). Recording never blocks the change. History
+  outlives deleted sheets and items; deleting the project deletes it.
+* **Approval** (`ProjectOut.approval`, `Takeoff.approval`; `null` = not approved): who
+  approved, when, the note and a SHA-256 fingerprint of the project's default takeoff (every
+  sheet, the project's include-existing setting): lines, quantities with waste, sticks and
+  per-sheet quantities, never item ids or prices. `stale` is true when the current takeoff's
+  fingerprint differs ("changed since approval"); changes that keep every quantity (verifying,
+  marking a sheet reviewed, a re-analysis that finds the same quantities) keep it valid.
 * **Project stats** (`ProjectStats`): `total_pipe_ft` = measured NEW pipe on included sheets;
   `existing_pipe_ft` = measured existing pipe on included sheets; `sheets_included` = sheets
   counted in the takeoff and `sheets_included_reviewed` = those of them marked reviewed (the

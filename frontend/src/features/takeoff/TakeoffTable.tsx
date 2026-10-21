@@ -11,6 +11,7 @@ import { cn } from '@/lib/cn';
 import { EMPTY, formatCurrency, formatInteger } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
 
+import { ShowOnDrawing } from './ShowOnDrawing';
 import {
   formatQty,
   lineDescription,
@@ -26,9 +27,11 @@ import {
 export interface TakeoffTableProps {
   groups: CategoryGroup[];
   priced: boolean;
+  /** Enables "Show on drawing" on each line (the items it counts, traced in the viewer). */
+  projectId?: string;
 }
 
-export function TakeoffTable({ groups, priced }: TakeoffTableProps) {
+export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
   const vocab = useVocabulary();
   const columns = priced ? 10 : 8;
 
@@ -104,6 +107,7 @@ export function TakeoffTable({ groups, priced }: TakeoffTableProps) {
                     line={line}
                     priced={priced}
                     indent={group.bySystem}
+                    projectId={projectId}
                   />
                 ))}
                 {group.bySystem && group.systems.length > 1 ? (
@@ -136,10 +140,12 @@ function LineRow({
   line,
   priced,
   indent,
+  projectId,
 }: {
   line: TakeoffLine;
   priced: boolean;
   indent: boolean;
+  projectId?: string;
 }) {
   // Copies of a sheet number from two files are listed once; the tooltip names each file.
   const compact = compactSheetLabels(line.sheets);
@@ -156,19 +162,26 @@ function LineRow({
   return (
     <TR className="hover:[&>td]:bg-subtle">
       <TD className={cn(indent && 'group-data-[dense]/table:pl-7')}>
-        <span className="inline-flex items-center gap-2">
-          {lineDescription(line)}
-          {tag ? (
-            <span className="num rounded border border-line px-1 text-xs text-ink-muted">
-              {tag}
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            {lineDescription(line)}
+            {tag ? (
+              <span className="num rounded border border-line px-1 text-xs text-ink-muted">
+                {tag}
+              </span>
+            ) : null}
+            {line.existing ? (
+              <Badge tone="warning" outline>
+                Existing
+              </Badge>
+            ) : null}
+          </span>
+          {projectId ? (
+            <span className="-my-1 shrink-0">
+              <ShowOnDrawing projectId={projectId} line={line} label={line.description} />
             </span>
           ) : null}
-          {line.existing ? (
-            <Badge tone="warning" outline>
-              Existing
-            </Badge>
-          ) : null}
-        </span>
+        </div>
       </TD>
       <TD className="num whitespace-nowrap">{lineSize(line)}</TD>
       <TD muted>{line.material ?? <span className="text-ink-faint">{EMPTY}</span>}</TD>

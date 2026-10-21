@@ -130,6 +130,7 @@ class RenderOptions:
     layers: bool = False
     exploded: bool = False
     shx: bool = False
+    outlined: bool = False  # every glyph drawn as a filled outline, no text layer
     rotation: int = 0
     scale: float = 1.0
     seed: int = 1234

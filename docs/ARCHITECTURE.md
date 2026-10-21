@@ -19,7 +19,7 @@ reuse everything downstream.
 | Jobs | In-process worker thread pool, job rows in DB, polled by the UI |
 | Frontend | React 18 + TypeScript + Vite, Tailwind CSS, React Router, TanStack Query; SVG overlay viewer |
 | Packaging | one Docker image (FastAPI serves the API and the built SPA on :8000) via `docker compose up`; `make dev` for development |
-| Access | single-user by default (answers only on `localhost`, published on `127.0.0.1`); a hosted install sets `APP_PASSWORD` (HTTP Basic), `ALLOWED_HOSTS` and runs behind an HTTPS proxy — see README > Deploying |
+| Access | single-user by default (answers only on `localhost`, published on `127.0.0.1`); a hosted install turns on user accounts (`AUTH_REQUIRED`; roles admin / estimator / viewer, server-side sessions in an HttpOnly cookie, Argon2id passwords), sets `ALLOWED_HOSTS` and runs behind an HTTPS proxy — see docs/DEPLOYMENT.md. The legacy shared `APP_PASSWORD` (HTTP Basic) applies only while no account exists |
 
 ## Coordinate convention (critical)
 
@@ -39,12 +39,16 @@ risers, details) have no length.
 
 ```
 upload PDF ─► documents row + job ─► worker: orchestrator.analyze_document()
-  1. pdf_extract.extract_document(..., keep_geometry=False)
+  1. pdf_extract.extract_document(..., keep_geometry=False, page_hook=…)
                                          → geometry-free PageData stubs (+ PNG renders, the
                                            page cache cache/page_NNN.json.gz, PageData.warnings);
                                            sheet rows created at once. Every later step loads
                                            ONE page's geometry from the cache (load_page), so
                                            memory does not grow with the size of the set
+     ocr_text.recover_drawn_text()       (the page hook, before a page is cached) a vector page
+                                           whose text is drawn as glyph outlines ("Print to
+                                           PDF") gets its text back as TextSpans via local OCR;
+                                           the outlines it replaces leave the geometry
   2. sheet_meta.analyze_sheet_meta()     → sheet number / title / discipline / type
      (+ llm.classify_sheet only for scans / unreadable title blocks)
   3. legend.build_legend() per page, merged → abbreviations, line types, symbols, schedule tags
@@ -103,8 +107,10 @@ if you need a change in someone else's module, note it in your final report.
 | File | Public API |
 |---|---|
 | `types.py` (contract, fixed) | dataclasses; `to_json`, `page_from_json`, `legend_from_dict` |
-| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None, *, keep_geometry: bool = True) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json.gz` (gzip, column-by-column JSON, `format` 2; paths in PageData are relative to `out_dir`); `keep_geometry=False` returns light stubs (no styles / paths / segments / texts / layers) for callers that process one page at a time. `open_pdf(pdf_path: str) -> pdf_engine.PdfFile` (UI-friendly `ValueError`s; pages via `.load_page(i)`); `extract_page(page: pdf_engine.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData` (reads the `.json.gz` cache, or a legacy `page_NNN.json`). `render_page(pdf_path, index, out_path, dpi)`. Per-page caps: `MAX_DRAWINGS_PER_PAGE`, `MAX_SEGMENTS_PER_PAGE`, `MAX_TEXTS_PER_PAGE`. |
+| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None, *, keep_geometry: bool = True, page_hook: Callable[[PageData, int], None] \| None = None) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json.gz` (gzip, column-by-column JSON, `format` 2; paths in PageData are relative to `out_dir`); `keep_geometry=False` returns light stubs (no styles / paths / segments / texts / layers) for callers that process one page at a time; `page_hook(page, page_count)` may complete each page in place before it is cached (the orchestrator's OCR text recovery). `open_pdf(pdf_path: str) -> pdf_engine.PdfFile` (UI-friendly `ValueError`s; pages via `.load_page(i)`); `extract_page(page: pdf_engine.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData` (reads the `.json.gz` cache, or a legacy `page_NNN.json`). `render_page(pdf_path, index, out_path, dpi)`. Per-page caps: `MAX_DRAWINGS_PER_PAGE`, `MAX_SEGMENTS_PER_PAGE`, `MAX_TEXTS_PER_PAGE`. |
 | `pdf_engine.py` | The only module that talks to the PDF libraries: `PdfFile(source)` / `Page` (boxes, rotation matrices, `render(dpi, gray=, clip=)`), `line_art(page)`, `text_lines(page)`, `image_boxes(page)`, `annotations(file, index)`, `PDF_LOCK`. Reproduces the line-art / structured-text rules the pipeline was tuned on (see its docstring and [Licensing](#licensing)). |
+| `dxf_extract.py` | CAD intake (ezdxf + matplotlib rendering). `extract_document(cad_path, out_dir, render_dpi=150, thumb_width=480, progress=None, *, keep_geometry=True) -> list[PageData]` — same artifacts and contract as `pdf_extract`, plus `out_dir/source.pdf` (one page per sheet in the same display space, used by the marked-up export and the file download); a `.dwg` is converted first (`dwg_converter()`: `DWG_CONVERTER`, `ODAFileConverter` or `dwg2dxf`). One sheet per paper-space layout with viewports (model space through each VIEWPORT's transform, clip and frozen layers, plus the layout's own entities); otherwise model space fitted on a sheet. INSERTs exploded recursively (BYBLOCK / layer-0 inheritance, MINSERT, ATTRIBs); linetypes → `Style.dashes`, layers → `Style.layer`; TEXT / MTEXT / ATTRIB / dimension text → `TextSpan`. Exact view scales in `PageData.cad_views`; `with_cad_views(cad_views, detected_views)` merges them with the text-detected views (titles, NTS risers) in `orchestrator.analyze_page`. `sniff_format(head, filename)` |
+| `ocr_text.py` | Text recovery for vector pages whose text is drawn as shapes. `needs_ocr(page) -> bool` (many glyph-sized fill-only paths, little real text); `recover_drawn_text(pdf_path, page, *, enabled=True, dpi=300, workdir=None) -> int \| None` (in place: appends `TextSpan`s with `font="OCR"`, strips the glyph outlines they replace, adds a sheet warning; never raises); `read_page_image(gray, px_per_pt, glyphs=None) -> list[TextSpan]`; `clean_text(raw) -> str`. Local RapidOCR (PP-OCR models bundled in the wheel, onnxruntime): two passes (0° and 90°) over full-width strips, plus direct recognition of glyph lines the detector missed; `python -m app.pipeline.ocr_text` is a self-check |
 | `sheet_meta.py` | `analyze_sheet_meta(page: PageData) -> SheetMeta` (title-block parsing: sheet number like `P1.0A`, `P-101`, `M2.01`; title; discipline from prefix+title; sheet type) |
 | `scale_views.py` | `parse_scale_text(text: str) -> ScaleInfo \| None` (`1/4" = 1'-0"`, `1/8"=1'-0"`, `3/16" = 1'-0"`, `1" = 10'`, `1:50`, `NTS`, `SCALE: NONE`); `detect_views(page: PageData) -> list[View]`; `primary_scale(views, page) -> ScaleInfo`; `calibrate(p1, p2, distance_ft) -> float`; `half_size_format(w, h)`, `scanned_half_size_warning(w, h)`. View kinds from titles: RISER / ISOMETRIC / DIAGRAM → `riser`; a title with PLAN is a `plan` (`PLUMBING PLAN - SECTION A`, `FLOOR PLAN SECTION`) unless it ends in DETAIL; otherwise SECTION / DETAIL / ELEVATION → `detail` |
 | `labels.py` | `parse_pipe_label(text: str, aliases: dict[str,str] \| None = None) -> PipeLabel \| None`; `find_pipe_labels(page: PageData, legend: Legend \| None = None) -> list[PipeLabel]` (merges adjacent spans, e.g. `2"` + `V`) |
@@ -118,13 +124,19 @@ if you need a change in someone else's module, note it in your final report.
 
 | File | Purpose |
 |---|---|
-| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `APP_PASSWORD` (HTTP Basic for every route but `/api/health`), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md) |
+| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `OCR_ENABLED` (1), `OCR_DPI` (300), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS`, `WORKERS` (2), `AUTH_REQUIRED` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_DAYS` / `SESSION_COOKIE_SECURE` / `LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES` (accounts, docs/DEPLOYMENT.md), `APP_PASSWORD` (legacy HTTP Basic while no account exists), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md) |
 | `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). `init_db()` creates tables and adds columns introduced later (`_ADDED_COLUMNS`, e.g. `fittings.existing`) to older databases |
 | `services/` | ORM → schema serializers (`sheet_out`, `pipe_out`, …), persistence of `SheetAnalysis`, length recomputation |
+| `models_audit.py`, `schemas_audit.py` | history and approval tables (`audit_events`, `audit_event_items`, `takeoff_approvals`) and their API models (`AuditEventOut`, `ApprovalInfo`, `ItemRef`, `ApproveRequest`, `ApproveResult`) |
+| `services/audit.py` | `record(session, …)` adds one history event to the caller's transaction (never raises); actor from `request.state.user` (bound to the request's session by `api/deps.get_request_db`), `System` for jobs; item snapshots, diffs and the plain-English summaries. Item events come from `services/items.py`, `find_similar.py` and `scales.py`; sheets, documents, jobs, projects and settings from `services/history_events.py` |
+| `services/approval.py` | `takeoff_hash(takeoff)`, `approve`, `withdraw`, `info` (stale = current hash ≠ approved hash) |
+| `schemas_exports.py`, `services/exports.py`, `api/exports.py` | client Excel template (`ExportTemplate` on `ProjectSettings.export_template`, `ExportTemplateInfo`, `ExportTemplateUpdate`); `services/exports.py`: `export_csv(..., detail="lines"\|"items", comments=True)`, `export_xlsx(..., template=False)`, `attach_approval(...)` (the takeoff route's approval, for exports), template upload / describe / update / delete. `services/takeoff.build` blanks every cost unless `ProjectSettings.show_pricing` |
+| `models_benchmark.py`, `schemas_benchmark.py`, `services/benchmarks.py`, `api/benchmarks.py` | validation against an estimator's manual takeoff (`benchmarks` table: file name, column `mapping`, lines read, `settings`); upload, mapping edits (the stored file is read again), comparison with the current takeoff, correction effort (`audit_events` when present, else item status), feasibility report (with per-sheet text statistics from the page cache, cached in `benchmarks/sheet_text.json`) and comparison workbook — see `docs/API.md` and `docs/ACCEPTANCE.md` |
 | `storage.py` | file layout helpers (below) |
 | `jobs.py` | worker pool: `submit(job_id, fn)`, progress updates, crash-safe status |
 | `api/*.py` | routers per resource (see `docs/API.md`) |
-| `main.py` | app factory, routers, CORS, password check, trusted hosts, gzip for responses over 1 KB, optional API docs, SPA fallback in prod |
+| `main.py` | app factory, routers, CORS, sign-in (`auth.middleware.AuthMiddleware`), trusted hosts, gzip for responses over 1 KB, optional API docs, SPA fallback in prod |
+| `auth/` | user accounts: `models` (`users`, `auth_sessions`), `passwords` (Argon2id), `service` (sign-in mode, lockout, sessions, user management), `middleware` (sets `request.state.user` = `AuthUser(id, email, name, role)` or None on every request; sign-in, CSRF origin check, viewers read-only), `schemas`, `cli` (`python -m app.auth.cli` account recovery); routers `api/auth.py`, `api/users.py` |
 | `systems.py` (contract) | system / fixture / fitting / size vocabularies |
 | `pdfdraw.py` | vector drawing + standard-font text on PDF pages with pikepdf (`Shape`, `text_width`); used by the marked-up PDF export and the synthetic test drawings |
 | `schemas.py` (contract) | API models |
@@ -140,7 +152,20 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 |---|---|
 | `catalog.py` | `default_materials() -> list[MaterialRule]`; `material_for(system: str, size_in: float \| None, rules: list[MaterialRule]) -> MaterialRule \| None` |
 | `compute.py` | `build_takeoff(project_id: str, sheets: list[SheetOut], pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut], settings: ProjectSettings, include_existing: bool \| None = None, *, filenames: Mapping[str, str] \| None = None) -> Takeoff` — only `included` sheets count; auto-detected pipe, fittings and fixtures in `riser`/`detail` views are ignored (hand-drawn ones count); pipes with `length_ft is None` are excluded with a warning; sheets sharing a number are labelled with their file name (`sheet_labels`); warnings list what the estimator still has to check (flagged items, unreviewed sheets, fittings off their pipe) |
-| `export.py` | `to_csv(t: Takeoff) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → converted to unrotated page space before drawing; pages are copied with pikepdf and marked up through `app/pdfdraw.py`). XLSX tabs: Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet (per-sheet quantities from `TakeoffLine.by_sheet`), Sheets (index) |
+| `export.py` | `to_csv(t: Takeoff, *, pricing: bool = True, comment_lines: Sequence[str] = ()) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut], filenames=None, *, pricing: bool = True, item_rows=None, approval=None) -> bytes` (no cost columns without pricing; approval stamp on Summary row 3; Items tab when `item_rows` is given); `add_items_tab(wb, rows, title="Items")`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → converted to unrotated page space before drawing; pages are copied with pikepdf and marked up through `app/pdfdraw.py`). XLSX tabs: Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet (per-sheet quantities from `TakeoffLine.by_sheet`), Sheets (index), Items (source references) |
+| `export_items.py` | `item_rows(t, sheets, pipes, fittings, fixtures, settings, include_existing=None, filenames=None) -> list[ItemRow]` — every counted drawing item with its takeoff line (from `TakeoffLine.item_refs`, else derived with the engine's own rules), sheet, location (ft from the sheet's top-left with its scale, else points), view, status, confidence, source; `items_csv(rows, comment_lines)`; `write_items_sheet(...)` |
+| `export_template.py` | client Excel templates: `load_template(bytes)` (refuses .xls / macros / non-workbooks, lists what is not kept), `detect_layout(wb)` / `detect_columns(headers)` (fuzzy header matching), `data_block(ws, start_row)` (rows before the totals / footer), `fill_template(bytes, ExportTemplate, Takeoff, FillContext, extra_sheets=None) -> bytes` (inserts rows above the footer keeping formulas, merges, names, validation, conditional formats, drawings, tables and print setup consistent), `preview_rows(...)` |
+| `report.py` | `approval_stamp(approval) -> ApprovalStamp` (`APPROVED by … on …` / `DRAFT — not approved` / `CHANGED SINCE APPROVAL — …`), `without_pricing(t)`, `is_priced(t)` |
+
+### `backend/app/benchmark/` (validation against a manual takeoff; pure, no DB access)
+
+| File | Public API |
+|---|---|
+| `parse.py` | `read_file(data, filename) -> (list[Grid], warnings)` (.xlsx / .xlsm / .csv; `ParseError` with a sentence for unreadable files); `detect_mapping(grid) -> WorksheetMapping` (header row by known column names, contents check, inference without a header); `detect_mappings(grids)` (also leaves out summaries, worksheets repeating earlier ones and worksheets with nothing comparable); `read_lines(grids, mappings) -> list[ManualLine]` (heading / worksheet context, subtotals, sizes, systems, materials, fittings, valves, fixtures, units, existing, reasons for lines not compared); `parse_quantity`, `size_from_cell`, `sizes_in_text`, `previews`, `stats` |
+| `vocab.py` | estimator vocabulary: system names and abbreviations, materials, fixture names and tags, fitting and valve names, out-of-scope words (insulation, hangers, labor, ductwork, sprinklers, electrical, site work), units, subtotal rows |
+| `compare.py` | `compare(lines, takeoff, settings, *, include_existing, benchmark_id, project_id) -> Comparison` (rows keyed by category / system / item type / size / existing; fittings and valves across systems when the manual takeoff names none; hangers not compared); `status_of`, `system_totals`, `category_totals`, `agreement`; `acceptance(comparison, settings, correction, flagged_items) -> list[AcceptanceCheck]` |
+| `report.py` | `build(ReportInput) -> (title, blocks)` (Phase 1 feasibility report), `to_markdown`, `to_html` (standalone, escaped, no scripts), `text_kind(sheet, SheetText)` (text layer / outlined / SHX / image only) |
+| `workbook.py` | `to_xlsx(comparison, lines, project_name, benchmark_name) -> bytes` (Summary, Comparison, Manual lines, Correction effort) |
 
 ### Storage layout
 
@@ -148,9 +173,12 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 $DATA_DIR/app.db
 $DATA_DIR/llm_cache/{key[:2]}/{key}.json                AI answers (shared by all projects)
 $DATA_DIR/llm_cache/usage/calls_YYYY-MM-DD.txt          AI requests made that UTC day
-$DATA_DIR/projects/{project_id}/documents/{document_id}/source.pdf
+$DATA_DIR/projects/{project_id}/documents/{document_id}/source.pdf   (CAD upload: source.dxf / .dwg + the sheets' PDF)
                                                      /pages/page_000.png, thumb_000.png
                                                      /cache/page_000.json.gz, legend.json
+$DATA_DIR/projects/{project_id}/export_template.xlsx     the client's Excel form (mapping in project settings)
+$DATA_DIR/projects/{project_id}/benchmarks/{benchmark_id}/source.xlsx | source.csv   manual takeoffs for validation
+$DATA_DIR/projects/{project_id}/benchmarks/sheet_text.json   text statistics per page (feasibility report)
 ```
 
 `cache/page_NNN.json.gz` is the extracted page (`PageData`), gzip-compressed and stored
@@ -206,10 +234,20 @@ fixture types (`water_closet`, `lavatory`, `floor_drain`, `cleanout`, …), fitt
 
 `backend/tests/fixtures/synth/` generates vector plumbing sheets with exact ground truth
 (LF per system/size, fittings, fixtures, scale); variants cover rotation, CAD layers, exploded
-linework, one pen for all systems, half-size prints, SHX text and a scanned copy.
+linework, one pen for all systems, half-size prints, SHX text, text drawn as glyph outlines
+(`plan_outlined`, read back with OCR) and a scanned copy.
 `pytest` runs unit tests per module, API tests against fake detectors (`tests/api_helpers.py`)
 and **end-to-end tests of the real pipeline through the API** (`tests/test_e2e.py`, thresholds:
 total LF within 3 % with the detected scale, ≥ 95 % LF on the right system, ≥ 90 % right size,
 fittings within 10 % per type, fixtures ≥ 95 % precision/recall, overlays on rotated pages).
 `scripts/evaluate.py` (`make eval`) writes the full-stack report `docs/ACCURACY.md`;
 `scripts/eval_pipes.py` evaluates the pipe engine alone.
+
+`backend/tests/fixtures/manual_takeoffs/` holds three estimator-style manual takeoffs of
+`set_basic.pdf` generated from its ground truth by `make_manual_takeoffs.py` (one worksheet
+with headings, subtotals and pricing; a markup-software CSV with feet-inch lengths and no
+system on fittings; a tab-per-system workbook with a Summary tab), each with three deliberate
+human differences (a missed fixture, an extra valve, a size typo) and the expected comparison
+in `expected.json`. `tests/test_benchmark_compare.py` checks each against a perfect takeoff;
+`tests/test_benchmark_e2e.py` runs the real pipeline and the comparison API, and reads the
+takeoff's own Excel / CSV export back as a manual takeoff (every row must match).

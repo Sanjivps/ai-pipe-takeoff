@@ -114,7 +114,7 @@ const STEPS = [
   },
   {
     title: 'Upload the drawing set',
-    text: 'Drop the plumbing and mechanical PDF. Sheets are sorted, and pipes, fittings and fixtures are detected for you.',
+    text: 'Drop the plumbing and mechanical drawings (PDF, DXF or DWG). Sheets are sorted, and pipes, fittings and fixtures are detected for you.',
   },
   {
     title: 'Review and export',

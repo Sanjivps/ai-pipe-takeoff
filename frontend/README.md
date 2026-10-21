@@ -57,8 +57,15 @@ src/
   features/
     projects/            ProjectsPage, ProjectPage (tab layout), SheetsTab
     takeoff/             TakeoffTab
-    settings/            SettingsTab
+    compare/             CompareTab (manual takeoff upload, column mapping, comparison, report);
+                         its API calls, hooks and types live in the folder (api.ts, types.ts)
+    settings/            SettingsTab (MaterialsTable, UnitPrices when pricing is on)
+    exports/             ExcelTemplateCard (client template in Settings), TemplateExportButton and
+                         CsvExportMenu (Takeoff tab); template / per-item CSV hooks in api.ts
     viewer/              SheetViewerPage (full screen)
+    auth/                AuthGate (setup / sign-in / choose password before any page), UserMenu,
+                         useAuth(), useCanEdit()
+    admin/               UsersPage (admins: add users, roles, reset password, deactivate)
   test/
     setup.ts             jest-dom + jsdom shims for Radix
     fixtures.ts          makeProject(), makeSheet(), makePipe(), ... factories
@@ -76,8 +83,11 @@ Tests live next to the code (`*.test.ts(x)`).
 | `/projects/:projectId`                 | `features/projects/ProjectPage`   | header + tabs, renders `<Outlet/>`; index redirects to `sheets` |
 | `/projects/:projectId/sheets`          | `features/projects/SheetsTab`     |                                                                 |
 | `/projects/:projectId/takeoff`         | `features/takeoff/TakeoffTab`     |                                                                 |
+| `/projects/:projectId/compare`         | `features/compare/CompareTab`     | validation against a manual takeoff; `?takeoff=<id>` selects one |
+| `/projects/:projectId/activity`        | `features/history/ActivityTab`    | change history; `?type=&sheet=&person=` filters                 |
 | `/projects/:projectId/settings`        | `features/settings/SettingsTab`   |                                                                 |
-| `/projects/:projectId/sheets/:sheetId` | `features/viewer/SheetViewerPage` | full screen, outside the top-bar layout                         |
+| `/projects/:projectId/sheets/:sheetId` | `features/viewer/SheetViewerPage` | full screen; `?review=1`, `?highlight=<ids>` (see below)        |
+| `/admin/users`                         | `features/admin/UsersPage`        | admins only (others see a short explanation)                    |
 
 Each feature file must keep its **named export** (`export function SheetsTab()`), because
 `app/routes.tsx` lazy-loads it by name. Pages set the top-bar trail with
@@ -106,15 +116,42 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
 - **Errors**: every mutation sets `meta.errorMessage`. Failures show a toast with that title
   and the server's `detail`, so you don't need your own error toasts. Queries don't toast;
   render `ErrorPanel` or inline text from `query.error` (an `ApiError` with `status` and `detail`).
-  A 401 (an install with `APP_PASSWORD`) replaces every page with a "Sign-in required, reload the
-  page" screen (`api/auth.ts`), which also stops polling so the browser doesn't keep prompting.
+  A 401 unmounts every page (which also stops polling) and shows a sign-in screen: with user
+  accounts, `features/auth/AuthGate`'s sign-in form, which returns to the same page after
+  signing in; on a legacy `APP_PASSWORD` install, a "Sign-in required, reload the page" screen
+  (`api/auth.ts`) so the browser doesn't keep prompting.
+- **Who is signed in**: `useAuth()` (status, user, `isAdmin`, `canEdit`) and `useCanEdit()`
+  from `@/features/auth`. Hide or disable edit controls with `useCanEdit()` for view-only
+  accounts (the server refuses their changes with 403 anyway). Outside `AuthGate` (tests that
+  render pages directly) `useAuth()` is null and `useCanEdit()` is true.
 - **Uploads**: `upload.mutate({ file, onProgress })`. The result has the `job`; follow it with
   `useJob(job.id)` or rely on `useActiveJobs`. A file already in the project is refused with 409
   (`isDuplicateUpload(error)`); `allowDuplicate: true` uploads it anyway. The upload queue in
-  `features/projects/api.ts` reports upload failures itself (the hook is `silent`).
+  `features/projects/api.ts` reports upload failures itself (the hook is `silent`). Drawings
+  are PDF, DXF or DWG (`DRAWING_ACCEPT` in `features/projects/cad.ts`); a document with
+  `source_format` `dxf` / `dwg` gets a CAD badge and counts sheets (layouts), not pages.
 - **Exports**: `downloadExport(projectId, 'xlsx' | 'csv' | 'pdf', opts)` fetches the file and
   saves it under the server's filename (it rejects with `ApiError`), and `exportUrl(...)` gives a plain link.
+  `features/exports/api.ts` adds the client template (`useExportTemplate`, `useUploadExportTemplate`,
+  `useUpdateExportTemplate`, `useDeleteExportTemplate`; they keep `settings.export_template` in step)
+  and `useExtraExport(projectId, query).run('template' | 'items')` for the filled template and the
+  per-item CSV. Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
+- **Manual takeoff comparison** (`features/compare/api.ts`): `useBenchmarks(projectId)`,
+  `useBenchmark(projectId, id)`, `useComparison(projectId, id)` (recomputed by the server from
+  the current takeoff; keys under `['project', projectId, 'benchmarks']`), `useReportHtml`,
+  `useUploadBenchmark` (multipart via `fetch`), `useUpdateBenchmark` (name, column mapping,
+  tolerances), `useDeleteBenchmark` and `useCompareDownload(id).run('xlsx' | 'html' | 'md' | 'source')`.
+  The feasibility report is shown in a sandboxed `<iframe srcdoc>` (no scripts). Upload, column,
+  tolerance and delete controls are hidden for view-only accounts (`useCanEdit()`).
+- **History, approval, traceability** (`features/history`): `useProjectHistory(id, filters)` and
+  `useSheetHistory(sheetId, itemId?)` are infinite queries (newest first, "show older" pages back);
+  `useHistoryAutoRefresh()` refreshes every history list after any successful mutation.
+  `useApproveTakeoff` / `useWithdrawApproval` show their errors in the approval dialog. "Show on
+  drawing" links come from `highlightHref(projectId, sheetId, ids, { label, source })`
+  (`features/viewer/lib/highlight.ts`): the viewer selects, traces (amber) and frames those items
+  with a dismissible "Showing N items from the takeoff" bar; more than 120 ids travel through
+  session storage (`?highlight=@token`) instead of the URL.
 
 ### Adding an endpoint / hook
 

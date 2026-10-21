@@ -1,0 +1,238 @@
+/**
+ * Pure helpers for showing the change history: type filters, day groups, before → after
+ * rows written for estimators, and which items an entry can show on the drawing.
+ */
+import type { ItemKind } from '@/api/types';
+import { formatLength, formatNumber, formatSize, humanize, parseApiDate } from '@/lib/format';
+import { disciplineLabel, ITEM_STATUS, sheetTypeLabel } from '@/lib/systems';
+
+import type { AuditEventOut, AuditEntityType } from './types';
+
+// ------------------------------------------------------------------ type filter
+
+export interface TypeFilter {
+  value: string;
+  label: string;
+  /** Comma list sent as `entity_type`, or null for everything. */
+  types: string | null;
+}
+
+export const TYPE_FILTERS: readonly TypeFilter[] = [
+  { value: 'all', label: 'All changes', types: null },
+  { value: 'pipe', label: 'Pipes', types: 'pipe' },
+  { value: 'fitting', label: 'Fittings', types: 'fitting' },
+  { value: 'fixture', label: 'Fixtures', types: 'fixture' },
+  { value: 'sheet', label: 'Sheets and scales', types: 'sheet,scale' },
+  { value: 'document', label: 'Files and analysis', types: 'document' },
+  { value: 'approval', label: 'Approvals', types: 'approval' },
+  { value: 'project', label: 'Project and settings', types: 'project,settings' },
+];
+
+export function typeFilter(value: string | null | undefined): TypeFilter {
+  return TYPE_FILTERS.find((f) => f.value === value) ?? TYPE_FILTERS[0]!;
+}
+
+// ------------------------------------------------------------------ day groups
+
+export interface DayGroup {
+  key: string;
+  label: string;
+  events: AuditEventOut[];
+}
+
+function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/** Events (newest first) grouped by local day: Today, Yesterday, then `Mon, Oct 19`. */
+export function groupByDay(events: readonly AuditEventOut[], now: Date = new Date()): DayGroup[] {
+  const today = dayKey(now);
+  const yesterday = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+  const groups: DayGroup[] = [];
+  for (const event of events) {
+    const date = parseApiDate(event.created_at) ?? now;
+    const key = dayKey(date);
+    let group = groups[groups.length - 1];
+    if (!group || group.key !== key) {
+      const label =
+        key === today
+          ? 'Today'
+          : key === yesterday
+            ? 'Yesterday'
+            : date.toLocaleDateString('en-US', {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+                ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+              });
+      group = { key, label, events: [] };
+      groups.push(group);
+    }
+    group.events.push(event);
+  }
+  return groups;
+}
+
+// ------------------------------------------------------------------ before -> after
+
+export interface NameLookups {
+  systemName: (code: string | null | undefined) => string;
+  fittingName: (code: string | null | undefined) => string;
+  fixtureName: (code: string | null | undefined) => string;
+}
+
+export interface ChangeRow {
+  label: string;
+  before: string | null;
+  after: string | null;
+}
+
+type Formatter = (value: unknown, names: NameLookups, kind: AuditEntityType) => string;
+
+const str = (v: unknown): string =>
+  typeof v === 'string'
+    ? v
+    : typeof v === 'number' || typeof v === 'boolean'
+      ? String(v)
+      : JSON.stringify(v);
+const text = (v: unknown) => (v == null || v === '' ? '—' : str(v));
+const num = (v: unknown) => (typeof v === 'number' ? v : null);
+const yesNo = (yes: string, no: string) => (v: unknown) => (v ? yes : no);
+
+const FIELDS: Record<string, { label: string; format: Formatter }> = {
+  size_in: { label: 'Size', format: (v) => (num(v) != null ? formatSize(num(v)) : 'None') },
+  size2_in: { label: 'Branch size', format: (v) => (num(v) != null ? formatSize(num(v)) : 'None') },
+  system: { label: 'System', format: (v, n) => n.systemName(v as string) },
+  type: {
+    label: 'Type',
+    format: (v, n, kind) =>
+      kind === 'fixture' ? n.fixtureName(v as string) : n.fittingName(v as string),
+  },
+  tag: { label: 'Tag', format: text },
+  existing: { label: 'Work', format: yesNo('Existing (E)', 'New') },
+  material: { label: 'Material', format: (v) => (v ? str(v) : 'From the material list') },
+  notes: { label: 'Note', format: text },
+  status: {
+    label: 'Status',
+    format: (v) => ITEM_STATUS[v as keyof typeof ITEM_STATUS]?.label ?? humanize(v as string),
+  },
+  length_ft: {
+    label: 'Length',
+    format: (v) => (num(v) != null ? `${formatLength(num(v))}` : 'Not measured'),
+  },
+  included: { label: 'Takeoff', format: yesNo('Included', 'Excluded') },
+  reviewed: { label: 'Review', format: yesNo('Reviewed', 'Not reviewed') },
+  sheet_number: { label: 'Sheet number', format: text },
+  title: { label: 'Title', format: text },
+  discipline: { label: 'Discipline', format: (v) => disciplineLabel(v as string) },
+  sheet_type: { label: 'Sheet type', format: (v) => sheetTypeLabel(v as string) },
+  scale: { label: 'Scale', format: text },
+  name: { label: 'Name', format: text },
+  client: { label: 'Client', format: text },
+  waste_factor_pct: { label: 'Waste factor', format: (v) => `${formatNumber(num(v))}%` },
+  hanger_spacing_ft: {
+    label: 'Hanger spacing',
+    format: (v) => ((num(v) ?? 0) > 0 ? `${formatNumber(num(v))} ft` : 'Off'),
+  },
+  include_existing: { label: 'Existing work', format: yesNo('Included', 'Left out') },
+  use_llm: { label: 'AI assists', format: yesNo('On', 'Off') },
+  show_pricing: { label: 'Pricing', format: yesNo('Shown', 'Hidden') },
+  note: { label: 'Note', format: text },
+  pipe_ft: { label: 'Pipe', format: (v) => `${formatNumber(num(v))} LF` },
+  pipes: { label: 'Pipes', format: (v) => formatNumber(num(v)) },
+  fittings: { label: 'Fittings', format: (v) => formatNumber(num(v)) },
+  fixtures: { label: 'Fixtures', format: (v) => formatNumber(num(v)) },
+};
+
+/** Geometry is described by the summary ("Moved", "Redrew"); it has no readable value. */
+const GEOMETRY = new Set(['points', 'bbox', 'x', 'y']);
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** The per-item before values of a bulk edit, or the event's own before values. */
+function beforeFor(event: AuditEventOut, itemId: string | null): Record<string, unknown> {
+  const before = event.before ?? {};
+  const own = itemId ? before[itemId] : undefined;
+  return isRecord(own) ? own : before;
+}
+
+/**
+ * Readable before → after rows for one event (optionally for one item of a bulk edit).
+ * Fields without a readable value (geometry, ids, internal flags) are left out.
+ */
+export function changeRows(
+  event: AuditEventOut,
+  names: NameLookups,
+  itemId: string | null = null,
+): ChangeRow[] {
+  const isBulk =
+    event.item_count > 1 || (event.before != null && Object.values(event.before).some(isRecord));
+  if (isBulk && !itemId) return [];
+  const before = beforeFor(event, itemId);
+  const after = event.after ?? {};
+  const kind: AuditEntityType =
+    (typeof before.kind === 'string' ? (before.kind as AuditEntityType) : null) ??
+    event.entity_type;
+  const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter(
+    (k) => k in FIELDS && !GEOMETRY.has(k),
+  );
+  const rows: ChangeRow[] = [];
+  for (const key of keys) {
+    const field = FIELDS[key]!;
+    const hasBefore = key in before;
+    const hasAfter = key in after;
+    if (event.action === 'create' && !hasAfter) continue;
+    const b =
+      hasBefore && event.action !== 'create' ? field.format(before[key], names, kind) : null;
+    const a = hasAfter && event.action !== 'delete' ? field.format(after[key], names, kind) : null;
+    if (b === a || (b === null && a === '—')) continue;
+    rows.push({ label: field.label, before: b, after: a });
+  }
+  // Creation / deletion snapshots: keep them short and useful.
+  if (event.action === 'create' || event.action === 'delete') {
+    return rows.filter((r) => r.label !== 'Status' && r.label !== 'Note');
+  }
+  return rows;
+}
+
+// ------------------------------------------------------------------ drawing links
+
+const ITEM_TYPES = new Set<AuditEntityType>(['pipe', 'fitting', 'fixture']);
+
+/** Item ids an entry can show on its sheet (nothing for deletions and non-item entries). */
+export function eventItemIds(event: AuditEventOut): string[] {
+  if (event.action === 'delete' || !event.sheet_id) return [];
+  if (event.item_ids.length > 0) return event.item_ids;
+  if (ITEM_TYPES.has(event.entity_type) && event.entity_id) return [event.entity_id];
+  return [];
+}
+
+export function isItemEntity(type: AuditEntityType): type is ItemKind {
+  return ITEM_TYPES.has(type);
+}
+
+/** Group label of an entry, e.g. for screen readers: "Pipe change". */
+export function entityLabel(type: AuditEntityType): string {
+  switch (type) {
+    case 'pipe':
+      return 'Pipe';
+    case 'fitting':
+      return 'Fitting';
+    case 'fixture':
+      return 'Fixture';
+    case 'sheet':
+      return 'Sheet';
+    case 'scale':
+      return 'Scale';
+    case 'project':
+      return 'Project';
+    case 'settings':
+      return 'Settings';
+    case 'document':
+      return 'File';
+    case 'approval':
+      return 'Approval';
+  }
+}

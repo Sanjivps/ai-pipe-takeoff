@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     #: Empty = per-task model routing (see docs/LLM.md); set only to force ONE model for every task.
     LLM_MODEL: str = ""
     RENDER_DPI: int = 150
+    #: Read text back with local OCR on vector pages whose text is drawn as shapes
+    #: (e.g. sets printed with "Microsoft Print to PDF"); see app/pipeline/ocr_text.py.
+    OCR_ENABLED: bool = True
+    #: Resolution the OCR reads such pages at (300 suits 3/32" text printed half size).
+    OCR_DPI: int = 300
     MAX_UPLOAD_MB: int = 200
     #: Pages per uploaded PDF (checked at upload, before any analysis starts).
     MAX_PAGES: int = 500
@@ -43,6 +48,21 @@ class Settings(BaseSettings):
     WORKERS: int = 2
     #: Shared password (HTTP Basic, any user name) — set it for any install others can reach.
     APP_PASSWORD: str = ""
+    #: Sign-in with user accounts (docs/DEPLOYMENT.md). Empty = automatic: required as soon as
+    #: one account exists. ``true`` also requires it before the first account (the app then shows
+    #: the first-run setup page); ``false`` lets requests without a session through (local dev).
+    AUTH_REQUIRED: bool | None = None
+    #: Sessions expire after this many days without use (sliding).
+    SESSION_DAYS: int = 14
+    #: Secure flag on the session cookie. Empty = automatic (set when the request came over https).
+    SESSION_COOKIE_SECURE: bool | None = None
+    #: Headless bootstrap: creates this admin at start-up when no account exists yet.
+    ADMIN_EMAIL: str = ""
+    ADMIN_PASSWORD: str = ""
+    ADMIN_NAME: str = "Administrator"
+    #: Failed sign-ins before an account is locked, and for how long.
+    LOGIN_MAX_FAILURES: int = 5
+    LOGIN_LOCKOUT_MINUTES: int = 15
     #: Host names the server answers to (blocks DNS rebinding); "*" allows any.
     ALLOWED_HOSTS: str = "localhost,127.0.0.1,[::1]"
     #: Serve the interactive API docs at /api/docs (turn off for a hosted install).
@@ -61,6 +81,26 @@ class Settings(BaseSettings):
     def _dpi(cls, v: int) -> int:
         if not 36 <= v <= 600:
             raise ValueError("RENDER_DPI must be between 36 and 600")
+        return v
+
+    @field_validator("AUTH_REQUIRED", "SESSION_COOKIE_SECURE", mode="before")
+    @classmethod
+    def _auto_bool(cls, v: object) -> object:
+        # "" / "auto" in the environment mean "decide automatically".
+        return None if isinstance(v, str) and v.strip().lower() in ("", "auto") else v
+
+    @field_validator("SESSION_DAYS", "LOGIN_MAX_FAILURES", "LOGIN_LOCKOUT_MINUTES")
+    @classmethod
+    def _positive_auth(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("must be >= 1")
+        return v
+
+    @field_validator("OCR_DPI")
+    @classmethod
+    def _ocr_dpi(cls, v: int) -> int:
+        if not 150 <= v <= 600:
+            raise ValueError("OCR_DPI must be between 150 and 600")
         return v
 
     @field_validator("WORKERS", "MAX_UPLOAD_MB", "MAX_PAGES")

@@ -6,7 +6,8 @@
  *   /                                        ProjectsPage
  *   /projects/:projectId                     ProjectPage (header + tabs, renders <Outlet/>)
  *     index                                  -> redirect to "sheets"
- *     sheets | takeoff | settings            SheetsTab | TakeoffTab | SettingsTab
+ *     sheets | takeoff | activity | settings SheetsTab | TakeoffTab | ActivityTab | SettingsTab
+ *   /admin/users                             UsersPage (admins: accounts and roles)
  *   /projects/:projectId/sheets/:sheetId     SheetViewerPage (full screen, no top bar)
  *   *                                        404
  */
@@ -49,10 +50,22 @@ export const routes: RouteObject[] = [
                 lazy: page(() => import('@/features/takeoff/TakeoffTab'), 'TakeoffTab'),
               },
               {
+                path: 'compare',
+                lazy: page(() => import('@/features/compare/CompareTab'), 'CompareTab'),
+              },
+              {
+                path: 'activity',
+                lazy: page(() => import('@/features/history/ActivityTab'), 'ActivityTab'),
+              },
+              {
                 path: 'settings',
                 lazy: page(() => import('@/features/settings/SettingsTab'), 'SettingsTab'),
               },
             ],
+          },
+          {
+            path: 'admin/users',
+            lazy: page(() => import('@/features/admin/UsersPage'), 'UsersPage'),
           },
           // Dev-only UI kit gallery; compiled out of production builds.
           ...(import.meta.env.DEV

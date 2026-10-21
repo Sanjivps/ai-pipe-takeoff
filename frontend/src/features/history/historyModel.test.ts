@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  changeRows,
+  eventItemIds,
+  groupByDay,
+  typeFilter,
+  TYPE_FILTERS,
+  type NameLookups,
+} from './historyModel';
+import { makeEvent } from './testData';
+
+const names: NameLookups = {
+  systemName: (c) => ({ SAN: 'Sanitary / Waste', VENT: 'Vent' })[c ?? ''] ?? String(c),
+  fittingName: (c) => ({ tee: 'Tee', wye: 'Wye' })[c ?? ''] ?? String(c),
+  fixtureName: (c) => ({ water_closet: 'Water Closet' })[c ?? ''] ?? String(c),
+};
+
+describe('changeRows', () => {
+  it('lists the changed fields before → after in estimator terms', () => {
+    const rows = changeRows(
+      makeEvent({
+        before: { size_in: 2, system: 'VENT', status: 'auto', points: [[0, 0]] },
+        after: { size_in: 3, system: 'SAN', status: 'edited', points: [[1, 1]] },
+      }),
+      names,
+    );
+    expect(rows).toEqual([
+      { label: 'Size', before: '2"', after: '3"' },
+      { label: 'System', before: 'Vent', after: 'Sanitary / Waste' },
+      { label: 'Status', before: 'Detected', after: 'Edited' },
+    ]);
+  });
+
+  it('describes fitting and fixture types with their names', () => {
+    const fitting = makeEvent({
+      entity_type: 'fitting',
+      before: { type: 'tee' },
+      after: { type: 'wye' },
+    });
+    expect(changeRows(fitting, names)).toEqual([{ label: 'Type', before: 'Tee', after: 'Wye' }]);
+    const fixture = makeEvent({
+      entity_type: 'fixture',
+      before: { tag: 'WC' },
+      after: { tag: 'WC-1' },
+    });
+    expect(changeRows(fixture, names)).toEqual([{ label: 'Tag', before: 'WC', after: 'WC-1' }]);
+  });
+
+  it('shows one item of a bulk edit, and nothing for the bulk event itself', () => {
+    const bulk = makeEvent({
+      action: 'bulk',
+      entity_id: null,
+      item_ids: ['a', 'b'],
+      item_count: 2,
+      before: { a: { system: 'VENT', size_in: 2 }, b: { system: 'SAN' } },
+      after: { system: 'SAN', size_in: 3 },
+    });
+    expect(changeRows(bulk, names)).toEqual([]);
+    expect(changeRows(bulk, names, 'a')).toEqual([
+      { label: 'System', before: 'Vent', after: 'Sanitary / Waste' },
+      { label: 'Size', before: '2"', after: '3"' },
+    ]);
+  });
+
+  it('keeps creation and deletion snapshots short', () => {
+    const created = makeEvent({
+      action: 'create',
+      before: null,
+      after: { system: 'SAN', size_in: 4, status: 'edited', length_ft: 12.5, existing: false },
+    });
+    const rows = changeRows(created, names);
+    expect(rows.map((r) => r.label)).toEqual(['System', 'Size', 'Length', 'Work']);
+    expect(rows.every((r) => r.before === null)).toBe(true);
+    const deleted = makeEvent({ action: 'delete', before: { system: 'SAN' }, after: null });
+    expect(changeRows(deleted, names)).toEqual([
+      { label: 'System', before: 'Sanitary / Waste', after: null },
+    ]);
+  });
+
+  it('formats sheet, scale and settings changes', () => {
+    expect(
+      changeRows(
+        makeEvent({
+          entity_type: 'sheet',
+          before: { included: true, reviewed: false },
+          after: { included: false, reviewed: true },
+        }),
+        names,
+      ),
+    ).toEqual([
+      { label: 'Takeoff', before: 'Included', after: 'Excluded' },
+      { label: 'Review', before: 'Not reviewed', after: 'Reviewed' },
+    ]);
+    expect(
+      changeRows(
+        makeEvent({
+          entity_type: 'scale',
+          action: 'scale',
+          before: { scale: '1/4" = 1\'-0"', pts_per_ft: 18, source: 'text' },
+          after: { scale: '1/8" = 1\'-0"', pts_per_ft: 9, source: 'calibrated' },
+        }),
+        names,
+      ),
+    ).toEqual([{ label: 'Scale', before: '1/4" = 1\'-0"', after: '1/8" = 1\'-0"' }]);
+    expect(
+      changeRows(
+        makeEvent({
+          entity_type: 'settings',
+          before: { waste_factor_pct: 10, hanger_spacing_ft: 8 },
+          after: { waste_factor_pct: 15, hanger_spacing_ft: 0 },
+        }),
+        names,
+      ),
+    ).toEqual([
+      { label: 'Waste factor', before: '10%', after: '15%' },
+      { label: 'Hanger spacing', before: '8 ft', after: 'Off' },
+    ]);
+  });
+});
+
+describe('groupByDay', () => {
+  it('groups newest-first events into Today, Yesterday and dated days', () => {
+    const now = new Date(2026, 9, 21, 18, 0);
+    const at = (d: number, h: number) => new Date(2026, 9, d, h, 0).toISOString();
+    const groups = groupByDay(
+      [
+        makeEvent({ created_at: at(21, 12) }),
+        makeEvent({ created_at: at(21, 9) }),
+        makeEvent({ created_at: at(20, 16) }),
+        makeEvent({ created_at: at(17, 10) }),
+      ],
+      now,
+    );
+    expect(groups.map((g) => [g.label, g.events.length])).toEqual([
+      ['Today', 2],
+      ['Yesterday', 1],
+      ['Sat, Oct 17', 1],
+    ]);
+  });
+});
+
+describe('eventItemIds', () => {
+  it('links what is still on the drawing', () => {
+    expect(eventItemIds(makeEvent())).toEqual(['pipe-1']);
+    expect(eventItemIds(makeEvent({ item_ids: ['a', 'b'], item_count: 2 }))).toEqual(['a', 'b']);
+    expect(eventItemIds(makeEvent({ action: 'delete' }))).toEqual([]);
+    expect(eventItemIds(makeEvent({ entity_type: 'sheet', entity_id: 's1' }))).toEqual([]);
+    expect(eventItemIds(makeEvent({ sheet_id: null }))).toEqual([]);
+  });
+});
+
+describe('typeFilter', () => {
+  it('maps filter values to entity types', () => {
+    expect(typeFilter('sheet').types).toBe('sheet,scale');
+    expect(typeFilter('nonsense')).toBe(TYPE_FILTERS[0]);
+    expect(typeFilter(null).types).toBeNull();
+  });
+});
+
+describe('approval entries', () => {
+  it('show the approved totals and the note', () => {
+    const names: NameLookups = {
+      systemName: String,
+      fittingName: String,
+      fixtureName: String,
+    };
+    const rows = changeRows(
+      makeEvent({
+        entity_type: 'approval',
+        action: 'approve',
+        before: null,
+        after: {
+          takeoff_hash: 'abc',
+          note: 'Bid set rev B',
+          pipe_ft: 527.7,
+          fittings: 66,
+          fixtures: 19,
+          lines: 75,
+          open_issues: ['x'],
+        },
+      }),
+      names,
+    );
+    expect(rows).toEqual([
+      { label: 'Note', before: null, after: 'Bid set rev B' },
+      { label: 'Pipe', before: null, after: '527.7 LF' },
+      { label: 'Fittings', before: null, after: '66' },
+      { label: 'Fixtures', before: null, after: '19' },
+    ]);
+  });
+});

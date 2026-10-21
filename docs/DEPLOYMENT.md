@@ -1,0 +1,180 @@
+# Deploying Estimator
+
+How to run Estimator for a team: user accounts, HTTPS, backups and (optionally) PostgreSQL.
+For a single estimator on their own machine none of this is needed: `make dev` or
+`docker compose up` answer only on `localhost` and need no sign-in.
+
+## 1. Checklist
+
+1. **Host name and HTTPS.** Put the app behind an HTTPS reverse proxy (Caddy, nginx, a cloud
+   load balancer) and set `ALLOWED_HOSTS=takeoff.example.com` (every name the app is reached
+   by). Uvicorn trusts the proxy's forwarded headers (`--proxy-headers`, already in the
+   Docker image), so the app knows the request came over HTTPS and marks the session cookie
+   `Secure`. Set the proxy body limit a little above `MAX_UPLOAD_MB` (nginx
+   `client_max_body_size 201m`).
+2. **Accounts.** Set `AUTH_REQUIRED=true`, start the app and create the first admin on the
+   setup page — or set `ADMIN_EMAIL` / `ADMIN_PASSWORD` for a headless start (section 2).
+3. **API explorer off**: `API_DOCS=0`.
+4. **Backups** on a schedule, copied off the machine (section 4).
+5. **Only then open the port.** `docker-compose.yml` publishes `127.0.0.1:8000`; point the
+   proxy at it on the same host, or change the binding once the proxy is in front.
+
+A minimal `backend/.env` for a hosted install:
+
+```ini
+ALLOWED_HOSTS=takeoff.example.com
+AUTH_REQUIRED=true
+API_DOCS=0
+# Optional headless bootstrap (remove after the first start and change the password in the app):
+# ADMIN_EMAIL=you@example.com
+# ADMIN_PASSWORD=<a long password>
+```
+
+## 2. User accounts
+
+Everyone signs in with their own email and password. There are three roles:
+
+| Role | Can |
+|---|---|
+| **Admin** | Everything, plus managing users (Users page in the account menu). |
+| **Estimator** | Upload drawings, review and correct takeoffs, approve, export. |
+| **Viewer** | Read and export only. Every change is refused by the server ("View-only accounts can't make changes."); the app shows a *View only* badge. |
+
+**First admin.** While no account exists the app runs as before. With `AUTH_REQUIRED=true`
+the app shows a *Set up Estimator* page instead, where the first admin is created (and
+signed in). Without it, an admin can be created any time from **Set up sign-in** in the top
+bar. For a headless deploy set `ADMIN_EMAIL` and `ADMIN_PASSWORD`: the account is created at
+start-up when no account exists yet, and the variables are ignored afterwards.
+
+**Adding people.** Admin > account menu > **Manage users** > **Add user** (name, email,
+role). The app shows a temporary password once; give it to the person. They choose their own
+password at first sign-in. There is no email sending (no third-party services); share the
+temporary password the way you share any credential.
+
+**Forgotten password / locked out.** An admin uses **Reset password** on the Users page:
+a new temporary password, the account is unlocked and signed out everywhere. If no admin can
+sign in, use the command line on the server:
+
+```bash
+cd backend
+.venv/bin/python -m app.auth.cli list
+.venv/bin/python -m app.auth.cli reset-password you@example.com      # prints a temporary password
+.venv/bin/python -m app.auth.cli create-admin ops@example.com "Ops"  # asks for a password
+# Docker: docker compose exec estimator python -m app.auth.cli reset-password you@example.com
+```
+
+**Leaving the team.** **Deactivate** signs the person out everywhere and blocks sign-in; the
+account is kept (never deleted) so their name stays on the history of their work, and it can
+be reactivated.
+
+### How sign-in works
+
+- Passwords are hashed with Argon2id (`argon2-cffi`); the minimum is 8 characters (no
+  composition rules; the account's own email or name and a few obvious passwords are refused).
+- Sessions are stored on the server (`auth_sessions` table, only a SHA-256 of the token). The
+  browser holds a random token in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS).
+  A session lasts `SESSION_DAYS` (14) days from its last use. Changing your password signs
+  out your other sessions; an admin reset or deactivation signs out all of them.
+- **Cross-site request forgery:** a state-changing request carrying a session must come from
+  the app's own origin (`Origin`/`Referer` matching the `Host` the request was sent to, an
+  entry in `CORS_ORIGINS`, or loopback-to-loopback for the Vite dev proxy). Together with the
+  `SameSite=Lax` cookie this needs no token handling in the web app.
+- **Password guessing:** after `LOGIN_MAX_FAILURES` (5) wrong passwords an account is locked
+  for `LOGIN_LOCKOUT_MINUTES` (15); unknown emails behave the same so accounts can't be
+  discovered. Each client address is also limited to 30 failed attempts per 15 minutes (per
+  server process). Behind a proxy, run uvicorn with `--forwarded-allow-ips` set to the
+  proxy's address so the real client address is used.
+- Every API request except `/api/health` and the sign-in endpoints needs a session once an
+  account exists; the web app's own files stay public so the sign-in page can load. When a
+  session ends mid-work the app shows the sign-in page and returns to the same page after
+  signing in.
+
+### Settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AUTH_REQUIRED` | empty (auto) | Empty: sign-in is required as soon as one account exists. `true`: also before the first account (shows first-run setup). `false`: requests without a session are let through even when accounts exist (local development only; viewers who sign in are still read-only). |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | empty, empty, `Administrator` | Create the first admin at start-up when no account exists. |
+| `SESSION_DAYS` | `14` | Sessions end after this many days without use. |
+| `SESSION_COOKIE_SECURE` | empty (auto) | Force the cookie's `Secure` flag on/off; auto = on for HTTPS requests. |
+| `LOGIN_MAX_FAILURES`, `LOGIN_LOCKOUT_MINUTES` | `5`, `15` | Account lockout after repeated failed sign-ins. |
+
+### The old shared password (`APP_PASSWORD`)
+
+Installs protected by `APP_PASSWORD` (one shared password, browser prompt) keep working
+unchanged **until the first account is created**: accounts supersede it. To switch, sign in
+with the shared password, choose **Set up sign-in** in the top bar and create the admin
+account; from then on everyone uses their own account and `APP_PASSWORD` is ignored (remove
+it from the environment). Only someone who knows the shared password can create that first
+admin.
+
+## 3. PostgreSQL (optional)
+
+SQLite (the default, `DATA_DIR/app.db`) is fine for a team on one server. To use PostgreSQL
+instead:
+
+```bash
+backend/.venv/bin/pip install -r backend/requirements-postgres.txt   # psycopg 3 (the Docker image includes it)
+DATABASE_URL=postgresql+psycopg://estimator:<password>@db-host:5432/estimator
+```
+
+Tables are created on first start. Uploaded files and sheet images still live in `DATA_DIR`,
+so keep that on persistent storage too. The test-suite runs against PostgreSQL with an
+opt-in plugin (it empties the database's `public` schema, so use a throwaway database):
+
+```bash
+docker run -d --name estimator-pg -e POSTGRES_USER=estimator -e POSTGRES_PASSWORD=pgtest \
+    -e POSTGRES_DB=estimator -p 127.0.0.1:55432:5432 postgres:16-alpine
+cd backend
+TEST_POSTGRES_URL=postgresql+psycopg://estimator:pgtest@127.0.0.1:55432/estimator \
+    .venv/bin/python -m pytest -p tests.postgres_plugin tests/test_api.py tests/test_auth.py tests/test_orchestrator.py
+```
+
+## 4. Backups
+
+`backend/scripts/backup.py` writes one `.tar.gz` with the database and every file in
+`DATA_DIR` (uploaded drawings, sheet images, analysis and AI caches). It is safe to run while
+the server is up: SQLite is copied with its online backup API (a consistent snapshot even
+mid-write) and checked with `PRAGMA integrity_check`; PostgreSQL is dumped with `pg_dump`
+(install the client tools of the server's major version).
+
+```bash
+cd backend
+.venv/bin/python scripts/backup.py backup --out /srv/backups --keep 14   # newest 14 kept
+.venv/bin/python scripts/backup.py verify /srv/backups/estimator-backup-20261021-020000.tar.gz
+```
+
+Schedule it (cron, systemd timer) and copy the archives to another machine or bucket: a
+backup on the same disk doesn't survive losing the disk. Example crontab line:
+
+```cron
+0 2 * * * cd /opt/estimator/backend && .venv/bin/python scripts/backup.py backup --out /srv/backups --keep 14
+```
+
+With Docker, mount a backup directory and run the script in the container:
+
+```bash
+docker compose exec estimator python scripts/backup.py backup --out /data/backups --keep 14
+```
+
+(Archives under `DATA_DIR` are skipped by later backups; still copy them off the host.)
+
+### Restore
+
+1. Stop the server.
+2. Point `DATA_DIR` / `DATABASE_URL` at where the data should go (an empty directory, and
+   for PostgreSQL an existing, empty database).
+3. Restore and start the server:
+
+```bash
+cd backend
+.venv/bin/python scripts/backup.py restore /srv/backups/estimator-backup-20261021-020000.tar.gz
+# replacing an existing install's data instead (everything since the backup is lost):
+.venv/bin/python scripts/backup.py restore <archive> --force
+```
+
+`restore` verifies the archive first (checksums, integrity) and refuses to overwrite
+existing data without `--force`. Accounts and passwords are part of the database, so
+everyone signs in as before (existing sessions from after the backup are gone).
+Test a restore into a scratch directory now and then: `DATA_DIR=/tmp/restore-test
+.venv/bin/python scripts/backup.py restore <archive>`.

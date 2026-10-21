@@ -11,6 +11,9 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas_audit import ApprovalInfo, ItemRef
+from app.schemas_exports import ExportTemplate
+
 Point = tuple[float, float]
 BBox = tuple[float, float, float, float]
 
@@ -45,6 +48,10 @@ class ProjectSettings(BaseModel):
     fixture_unit_cost: dict[str, float] = Field(default_factory=dict)  # fixture type -> $/ea (optional)
     materials: list[MaterialRule] = Field(default_factory=list)  # empty -> app.takeoff.catalog defaults
     style_overrides: dict[str, Optional[str]] = Field(default_factory=dict)  # project-wide style -> system|None
+    # Pricing is outside the takeoff scope: off = no cost fields in the takeoff API (nulled) or exports.
+    show_pricing: bool = False
+    # Client Excel template mapping (managed by /projects/{pid}/export-template; PUT /settings keeps it).
+    export_template: Optional[ExportTemplate] = None
 
 
 # ------------------------------------------------------------------ projects
@@ -83,6 +90,7 @@ class ProjectOut(ORM):
     created_at: datetime
     updated_at: datetime
     stats: ProjectStats = Field(default_factory=ProjectStats)
+    approval: Optional[ApprovalInfo] = None  # current takeoff approval (None = not approved)
 
 
 # ------------------------------------------------------------- docs / jobs
@@ -96,6 +104,8 @@ class DocumentOut(ORM):
     kind: Optional[Literal["vector", "raster", "mixed"]] = None
     error: Optional[str] = None
     created_at: datetime
+    #: The uploaded file's format: a PDF set, or a CAD drawing (DXF, or DWG converted to DXF).
+    source_format: Literal["pdf", "dxf", "dwg"] = "pdf"
 
 
 class JobOut(ORM):
@@ -377,6 +387,7 @@ class TakeoffLine(BaseModel):
     tag: Optional[str] = None  # fixture lines: the plan tag, e.g. "WC-1"
     sheets: list[str] = Field(default_factory=list)  # sheet numbers contributing
     by_sheet: dict[str, float] = Field(default_factory=dict)  # sheet number -> quantity (LF / EA, before waste)
+    item_refs: list[ItemRef] = Field(default_factory=list)  # the drawing items counted in this line
 
 
 class TakeoffSummary(BaseModel):
@@ -395,3 +406,4 @@ class Takeoff(BaseModel):
     summary: TakeoffSummary
     warnings: list[str] = Field(default_factory=list)  # e.g. "P1.0B has no scale — pipe lengths excluded"
     sheets_included: list[str] = Field(default_factory=list)
+    approval: Optional[ApprovalInfo] = None  # current takeoff approval (None = not approved)

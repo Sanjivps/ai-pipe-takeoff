@@ -8,6 +8,7 @@ import { useEffect, useId, useState } from 'react';
 import type { FittingOut, FixtureOut, PipeOut } from '@/api/types';
 import { Badge, Button, ColorDot, Field, IconButton, Input, Kbd, Switch } from '@/components/ui';
 import { formatPercent } from '@/lib/format';
+import { HistoryList } from '@/features/history/HistoryList';
 import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
 
 import { type AnyItem, itemKey } from '../lib/items';
@@ -293,6 +294,13 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
         {entry.kind === 'fixture' ? <FixtureFields fixture={entry.item} /> : null}
         <InspectorSection title="Review">
           <Provenance entry={entry} />
+        </InspectorSection>
+        <InspectorSection title="History">
+          <HistoryList
+            sheetId={entry.item.sheet_id}
+            itemId={entry.item.id}
+            emptyText="Not changed since it was detected."
+          />
         </InspectorSection>
       </div>
 

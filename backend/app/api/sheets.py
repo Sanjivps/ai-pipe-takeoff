@@ -12,7 +12,7 @@ from app.api.deps import DB, get_or_404
 from app.models import Document, Job, Project, Sheet
 from app.pipeline import orchestrator
 from app.schemas import JobOut, ReanalyzeRequest, ScaleSet, SheetDetail, SheetOut, SheetUpdate
-from app.services import persistence, validation
+from app.services import audit, persistence, history_events, validation
 from app.services.errors import Conflict, NotFound
 from app.services.scales import apply_scale
 from app.services.serializers import job_out, sheet_counts, sheet_detail, sheet_out, sheets_out
@@ -50,6 +50,7 @@ def update_sheet(sheet_id: str, body: SheetUpdate, session: DB) -> SheetOut:
     sheet = get_or_404(session, Sheet, sheet_id)
     data = body.model_dump(exclude_unset=True)
     edited: list[str] = []
+    before = history_events.sheet_state(sheet)
     if "sheet_number" in data:
         sheet.sheet_number = validation.clean_text(data["sheet_number"] or "").strip()[:50] or None
         edited.append("sheet_number")
@@ -69,6 +70,7 @@ def update_sheet(sheet_id: str, body: SheetUpdate, session: DB) -> SheetOut:
         sheet.reviewed = bool(data["reviewed"])
     if edited:
         persistence.mark_user_fields(sheet, edited)
+    history_events.record_sheet_update(session, sheet, before)
     session.commit()
     return _sheet_out(session, sheet)
 
@@ -116,9 +118,15 @@ def set_scale(sheet_id: str, body: ScaleSet, session: DB) -> SheetOut:
 
 # --------------------------------------------------------------------- reanalyze
 
-def _start_reanalysis(sheet_id: str, overrides: dict, keep_reviewed: bool):
+def _start_reanalysis(sheet_id: str, overrides: dict, keep_reviewed: bool, actor=None):
     def run(progress) -> None:
-        orchestrator.reanalyze_sheet(sheet_id, overrides, keep_reviewed, progress)
+        before = history_events.item_counts(sheet_id)
+        try:
+            orchestrator.reanalyze_sheet(sheet_id, overrides, keep_reviewed, progress)
+        except BaseException as exc:
+            history_events.record_reanalysis(sheet_id, before, overrides, keep_reviewed, actor, failed=exc)
+            raise
+        history_events.record_reanalysis(sheet_id, before, overrides, keep_reviewed, actor)
 
     return run
 
@@ -149,5 +157,5 @@ def reanalyze(sheet_id: str, body: ReanalyzeRequest, session: DB) -> JobOut:
         message="Waiting to re-analyze",
     )
     session.commit()
-    jobs.submit(job.id, _start_reanalysis(sheet.id, overrides, body.keep_reviewed))
+    jobs.submit(job.id, _start_reanalysis(sheet.id, overrides, body.keep_reviewed, audit.current_actor(session)))
     return job_out(job)

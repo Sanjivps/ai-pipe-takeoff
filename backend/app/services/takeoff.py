@@ -19,7 +19,7 @@ from app.services import project_settings
 from app.pipeline.pdf_extract import PDF_LOCK
 from app.services.errors import InvalidInput
 from app.services.serializers import fitting_out, fixture_out, pipe_out, sheets_out
-from app.takeoff import compute, export
+from app.takeoff import compute, export, report
 
 
 def parse_sheet_ids(raw: Optional[str]) -> Optional[list[str]]:
@@ -74,22 +74,29 @@ def build(session: Session, project: Project, include_existing: Optional[bool], 
         project.id, items.sheets, items.pipes, items.fittings, items.fixtures, settings,
         include_existing=include_existing, filenames=items.filenames,
     )
+    if not settings.show_pricing:  # pricing is outside the takeoff scope unless the project turns it on
+        takeoff = report.without_pricing(takeoff)
     return takeoff, items
 
 
 def export_csv(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
-    takeoff, _ = build(session, project, include_existing, sheet_ids)
-    return export.to_csv(takeoff)
+    from app.services import exports  # exports builds on this module
+
+    return exports.export_csv(session, project, include_existing, sheet_ids)
 
 
 def export_xlsx(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
-    takeoff, items = build(session, project, include_existing, sheet_ids)
-    return export.to_xlsx(takeoff, project.name, items.sheets, items.filenames)
+    from app.services import exports
+
+    return exports.export_xlsx(session, project, include_existing, sheet_ids)
 
 
 def export_pdf(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:
     """Marked-up drawings: every included sheet that carries at least one takeoff item."""
+    from app.services import exports
+
     takeoff, items = build(session, project, include_existing, sheet_ids)
+    takeoff = exports.attach_approval(session, project, takeoff, include_existing, sheet_ids)  # summary-page stamp
     effective_existing = (
         include_existing if include_existing is not None else project_settings.load_effective(project).include_existing
     )

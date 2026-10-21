@@ -36,6 +36,9 @@ plan_halfsize      P1.0A laid out on a 34x22 sheet and printed half size on 11x1
                    (truth ``pts_per_ft`` = 9.0, ``scale_text`` still says 1/4").
 plan_shx           P1.0A with all text except pipe labels drawn as stroked SHX-style
                    glyph vectors (no text layer for them). Pipe labels are real text.
+plan_outlined      plan_halfsize with every glyph redrawn as a filled outline and no text
+                   layer at all, like a set printed with "Microsoft Print to PDF" (text is
+                   read back with OCR). Truth identical to plan_halfsize.
 set_raster         The 7 sheets half-size (11x17) flattened to one ~170 dpi grayscale JPEG
                    per page (2890x1870 px, like the client's set): no vector, no text.
                    Truth geometry is identical to the half-size vector layout.

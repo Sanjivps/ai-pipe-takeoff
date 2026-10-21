@@ -1,5 +1,7 @@
 import { Link, useNavigation } from 'react-router-dom';
 
+import { UserMenu } from '@/features/auth/UserMenu';
+
 import { Breadcrumbs } from './Breadcrumbs';
 import { HealthIndicator } from './HealthIndicator';
 
@@ -20,6 +22,7 @@ export function TopBar() {
         <span aria-hidden="true" className="h-5 w-px shrink-0 bg-line" />
         <Breadcrumbs className="flex-1" />
         <HealthIndicator className="ml-auto shrink-0" />
+        <UserMenu className="shrink-0" />
       </div>
       {loading ? (
         <div

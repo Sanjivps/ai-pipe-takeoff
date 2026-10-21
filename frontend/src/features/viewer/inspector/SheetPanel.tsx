@@ -9,6 +9,7 @@ import { memo, useMemo, useState } from 'react';
 import { useReanalyzeSheet } from '@/api/hooks';
 import type { ItemKind, SheetDetail, StyleStatOut } from '@/api/types';
 import { IconButton, ProgressBar, Select, Switch } from '@/components/ui';
+import { HistoryList } from '@/features/history/HistoryList';
 import { EditSheetDialog } from '@/features/projects/EditSheetDialog';
 import { formatInteger, pluralize } from '@/lib/format';
 import { sheetKindText, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
@@ -375,6 +376,10 @@ export function SheetPanel() {
       </InspectorSection>
 
       <LayersSection sheetId={sheet.id} styleStats={detail.style_stats} />
+
+      <InspectorSection title="History">
+        <HistoryList sheetId={sheet.id} emptyText="No changes on this sheet yet." />
+      </InspectorSection>
     </div>
   );
 }

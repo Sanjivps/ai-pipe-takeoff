@@ -21,6 +21,7 @@ import {
 import { formatBytes, formatDateTime, formatFraction, formatRelativeDate } from '@/lib/format';
 
 import type { UploadItem, UploadQueue } from './api';
+import { cadHint, isCadDocument, pageCountLabel } from './cad';
 
 const KIND_LABEL: Record<string, { label: string; hint: string }> = {
   vector: { label: 'Vector', hint: 'Exported from CAD: pipes are detected automatically.' },
@@ -235,9 +236,7 @@ function DocumentRow({
       <div className="flex min-w-48 flex-1 flex-col">
         <span className="truncate text-sm font-medium text-ink">{doc.filename}</span>
         <span className="text-xs text-ink-subtle">
-          {doc.page_count > 0
-            ? `${doc.page_count} ${doc.page_count === 1 ? 'page' : 'pages'}, `
-            : ''}
+          {doc.page_count > 0 ? `${pageCountLabel(doc)}, ` : ''}
           uploaded{' '}
           <time dateTime={doc.created_at} title={formatDateTime(doc.created_at)}>
             {formatRelativeDate(doc.created_at)}
@@ -250,7 +249,15 @@ function DocumentRow({
         ) : null}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        {kind ? (
+        {isCadDocument(doc) ? (
+          <Tooltip content={cadHint(doc)}>
+            <span>
+              <Badge outline tone="accent">
+                CAD
+              </Badge>
+            </span>
+          </Tooltip>
+        ) : kind ? (
           <Tooltip content={kind.hint}>
             <span>
               <Badge outline tone={doc.kind === 'vector' ? 'neutral' : 'warning'}>

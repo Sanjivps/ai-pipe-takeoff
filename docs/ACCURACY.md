@@ -5,23 +5,25 @@ Full-stack results of the automatic takeoff on the synthetic test sets, generate
 
 | Variant / sheet | Truth LF | LF err | Recall | System | Size | FP | Scale | Fittings | Fixtures P / R | Time |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| set_basic | 1655.5 | +0.0% | 100.0% | 100.0% | 99.6% | 0.0% | 4/4 | 134/135 | 100.0% / 100.0% | 1.8s |
+| set_basic | 1655.5 | +0.0% | 100.0% | 100.0% | 99.6% | 0.0% | 4/4 | 134/135 | 100.0% / 100.0% | 1.9s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 |   P1.0B | 758.3 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 20/20 | 100.0% / 100.0% | – |
 |   P1.1 | 169.1 | +0.0% | 100.0% | 100.0% | 95.9% | 0.0% | 1/1 | 37/38 | 100.0% / 100.0% | – |
 |   M1.0 | 126.9 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 9/9 | 100.0% / 100.0% | – |
-| plan_rotated | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.4s |
+| plan_rotated | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.3s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_layers | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.3s |
+| plan_layers | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.4s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_exploded | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.3s |
+| plan_exploded | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.4s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_samestyle | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.3s |
+| plan_samestyle | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.4s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 | plan_halfsize | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.2s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_shx | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | 0.4s |
+| plan_shx | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | 0.5s |
 |   P1.0A | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | – |
+| plan_outlined | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 9.7s |
+|   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 | set_raster | 1655.5 | manual | – | – | – | – | – | – | manual | 0.8s |
 
 LF err = measured length vs. truth with the detected scale · Recall / System / Size = share
@@ -38,6 +40,7 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
 * **plan_samestyle** — every system drawn with the same pen. Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 19 fixtures”
 * **plan_halfsize** — half-size print: note says 1/4" but drawn at 1/8". Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 19 fixtures”
 * **plan_shx** — all text except pipe labels is stroked SHX linework (no text layer). Sheet info: 0/1 numbers, 0/1 titles, 0/1 types; takeoff new pipe 0.0 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 0 fixtures”
+* **plan_outlined** — half-size print with every glyph drawn as a filled outline, no text layer (read with OCR). Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 19 fixtures”
 * **set_raster** — the 7-sheet set as scanned images (raster only). Sheet info: 0/7 numbers, 0/7 titles, 0/7 types; takeoff new pipe 0.0 LF vs truth 1445.0 LF; job: “Done — 0 of 7 sheets analyzed (7 scanned sheets need manual takeoff)”
 
 * **plan_shx**: the title block, scale notes, dimensions and fixture tags are stroked
