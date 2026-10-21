@@ -24,7 +24,11 @@ anything before exporting the takeoff to CSV, Excel or a marked-up PDF.
    *count-by-example* find the rest. Re-analyze a sheet after reclassifying a line style.
 5. **Takeoff and export**: pipe length by system, size and material (with waste and stick
    counts), fittings, fixtures and hangers, per sheet and in total — as CSV, a formatted
-   Excel workbook, or the original drawings marked up with the takeoff.
+   Excel workbook, the company's own Excel takeoff form (uploaded once in Settings; columns
+   matched automatically), or the original drawings marked up with the takeoff. Every
+   export carries the approval status, and the Excel *Items* tab (or the per-item CSV) lists
+   each counted pipe, fitting and fixture with its sheet and location. Pricing is not part
+   of the takeoff, so cost columns appear only when a project turns them on.
 6. **Approve and trace**: approve the takeoff to record who signed off and when (it says
    *Changed since approval* as soon as a quantity changes); every takeoff line has *Show on
    drawing*, and the **Activity** tab (and each item's and sheet's History in the viewer)
@@ -110,8 +114,9 @@ never committed). `docker compose` reads the same file if it exists.
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Host names the server answers to (comma-separated); blocks DNS-rebinding attacks on a laptop install. |
 | `API_DOCS` | `1` | Serve the interactive API docs at `/api/docs`; set `0` on a hosted install. |
 
-Per-project options (waste factor, include existing work, hanger spacing, material catalog
-and unit prices, AI on/off) are edited in the app's **Settings** tab.
+Per-project options (waste factor, include existing work, hanger spacing, material catalog,
+AI on/off, the client Excel template and, optionally, unit prices) are edited in the app's
+**Settings** tab.
 
 **AI spend is kept to what geometry cannot do.** On a vector (CAD-exported) set the analysis
 is purely geometric and makes no AI calls. The assists are used only to read the title block

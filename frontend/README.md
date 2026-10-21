@@ -57,7 +57,9 @@ src/
   features/
     projects/            ProjectsPage, ProjectPage (tab layout), SheetsTab
     takeoff/             TakeoffTab
-    settings/            SettingsTab
+    settings/            SettingsTab (MaterialsTable, UnitPrices when pricing is on)
+    exports/             ExcelTemplateCard (client template in Settings), TemplateExportButton and
+                         CsvExportMenu (Takeoff tab); template / per-item CSV hooks in api.ts
     viewer/              SheetViewerPage (full screen)
     auth/                AuthGate (setup / sign-in / choose password before any page), UserMenu,
                          useAuth(), useCanEdit()
@@ -127,6 +129,10 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
   `source_format` `dxf` / `dwg` gets a CAD badge and counts sheets (layouts), not pages.
 - **Exports**: `downloadExport(projectId, 'xlsx' | 'csv' | 'pdf', opts)` fetches the file and
   saves it under the server's filename (it rejects with `ApiError`), and `exportUrl(...)` gives a plain link.
+  `features/exports/api.ts` adds the client template (`useExportTemplate`, `useUploadExportTemplate`,
+  `useUpdateExportTemplate`, `useDeleteExportTemplate`; they keep `settings.export_template` in step)
+  and `useExtraExport(projectId, query).run('template' | 'items')` for the filled template and the
+  per-item CSV. Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
 - **History, approval, traceability** (`features/history`): `useProjectHistory(id, filters)` and
   `useSheetHistory(sheetId, itemId?)` are infinite queries (newest first, "show older" pages back);

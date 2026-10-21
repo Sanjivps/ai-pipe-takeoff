@@ -60,7 +60,11 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | PATCH | `/projects/{pid}` | `ProjectUpdate` | `ProjectOut` |
 | DELETE | `/projects/{pid}` | | 204 (removes files too) |
 | GET | `/projects/{pid}/settings` | | `ProjectSettings` (materials filled with defaults when empty) |
-| PUT | `/projects/{pid}/settings` | `ProjectSettings` | `ProjectSettings` |
+| PUT | `/projects/{pid}/settings` | `ProjectSettings` | `ProjectSettings` (the stored `export_template` is always kept; it is managed by `/export-template`) |
+| POST | `/projects/{pid}/export-template` | multipart `file` (.xlsx / .xltx, up to 10 MB) | `ExportTemplateInfo` (201). Stores the client's Excel form (replacing an earlier one) and detects the worksheet, header row, first data row and the column of each takeoff field from the header names (fuzzy: `Desc.`, `Qty`, `U/M`, `Pipe Size`, `Qty w/ Waste`, `Dwg Ref` …; pricing columns are never matched). Nothing recognizable: kept with no columns for manual mapping. 415 not a workbook name; 413 too large; 422 old `.xls`, macro-enabled, damaged or not a workbook |
+| GET | `/projects/{pid}/export-template` | | `ExportTemplateInfo`: `template` (the `ExportTemplate` mapping), `sheets`, `columns` (header row: letter, header text, mapped field), `fields` (what can be mapped), `rows_available` / `footer_row` (blank rows before the form's totals or footer; `null` = no limit), `line_count`, `preview` (first 5 rows as written: letter -> value), `warnings` (plain sentences: unmapped description or quantity, shapes or header pictures that are not kept). 404 when none |
+| PUT | `/projects/{pid}/export-template` | `ExportTemplateUpdate` (`sheet?`, `header_row?`, `start_row?`, `columns?` field -> letter, `categories?`, `add_items_sheet?`) | `ExportTemplateInfo`. A new `sheet` / `header_row` without `columns` re-detects the columns there. 422: a column used twice, a bad letter, an unknown field, an unknown sheet, `start_row` not below `header_row`, no categories |
+| DELETE | `/projects/{pid}/export-template` | | 204 (removes the file and the mapping; 404 when none) |
 
 ## Documents & jobs
 | Method | Path | Body | Returns |
@@ -103,9 +107,9 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | Method | Path | Query | Returns |
 |---|---|---|---|
 | GET | `/projects/{pid}/takeoff` | `include_existing`, `sheet_ids` (comma list) | `Takeoff` |
-| GET | `/projects/{pid}/export.csv` | same | `text/csv` attachment |
-| GET | `/projects/{pid}/export.xlsx` | same | xlsx attachment (Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets). The Sheets tab lists each sheet's takeoff quantities next to what was detected on it: `Detected Pipe Runs`, `Detected New Pipe LF`, `Detected Existing Pipe LF`, fittings, fixtures |
-| GET | `/projects/{pid}/export.pdf` | same | marked-up drawings PDF attachment. Each page's footer gives the pipe the takeoff counts on it; existing pipe is shown as `Existing N LF not counted`, or as `incl. N LF existing` when existing work is included |
+| GET | `/projects/{pid}/export.csv` | same, plus `detail` (`lines` default, or `items`) and `comments` (default true) | `text/csv` attachment. Starts with `# <project> — piping takeoff, generated …` and `# Status: APPROVED by … on …` / `DRAFT — not approved` / `CHANGED SINCE APPROVAL — …` (+ `# Approval note: …`) lines; `comments=false` leaves them out for imports. `lines`: one row per takeoff line with `Category, System, System Name, Description, Item Type, Tag, Size, Size 2, Material, Quantity, Unit, Waste %, Quantity w/ Waste, Sticks, [Unit Cost, Extended Cost,] Existing, Sheets`. `items`: one row per counted drawing item (same columns as the Excel Items tab), file name `…-takeoff-items-….csv` |
+| GET | `/projects/{pid}/export.xlsx` | same, plus `template` (default false) | xlsx attachment (Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets, Items). Summary row 3 is the approval stamp. Every tab carries the line's system code and name, size(s), material, type code and existing flag. The Sheets tab lists each sheet's takeoff quantities next to what was detected on it: `Detected Pipe Runs`, `Detected New Pipe LF`, `Detected Existing Pipe LF`, fittings, fixtures. The Items tab has one row per counted pipe, fitting and fixture: takeoff line, classification, quantity (LF / 1 EA; the rows of a line add up to it), sheet, view, X / Y from the sheet's top-left (ft with the sheet scale, else PDF points), status (`Detected`, `Edited`, `Verified`, `Added by hand`), confidence, source (`automatic` / `manual`) and item id. `template=1`: the project's client template filled in instead (404 without one, 422 when no column is mapped), file name `…-takeoff-template-….xlsx` |
+| GET | `/projects/{pid}/export.pdf` | same | marked-up drawings PDF attachment; the summary page shows the approval stamp. Each page's footer gives the pipe the takeoff counts on it; existing pipe is shown as `Existing N LF not counted`, or as `incl. N LF existing` when existing work is included |
 
 ## History & approval
 | Method | Path | Body / query | Returns |
@@ -152,6 +156,24 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   no longer match their pipe, then per-sheet notes (scans, missing scale, unmeasured pipe,
   riser/detail pipe left out, scale doubts). Auto-detected pipe, fittings and fixtures in
   riser/detail views are not counted (they repeat the plans); hand-drawn ones are.
+* **Pricing** is outside the takeoff scope and off by default (`ProjectSettings.show_pricing`
+  false): `TakeoffLine.unit_cost` / `extended_cost` and `TakeoffSummary.total_cost` are `null`
+  (the fields stay) and CSV / Excel / PDF exports have no cost columns or totals. With it on,
+  costs come from the material rules (`unit_cost_per_ft`) and `fitting_unit_cost` /
+  `fixture_unit_cost`.
+* **Client Excel template** (`ProjectSettings.export_template`, file
+  `$DATA_DIR/projects/{pid}/export_template.xlsx`): `export.xlsx?template=1` writes one row per
+  takeoff line (of the chosen `categories`) from `start_row` into the mapped columns of `sheet`;
+  everything outside those cells is kept (styles, formulas, merged cells, pictures, charts,
+  conditional formats, data validation, tables, defined names, print setup). When the form has
+  fewer blank rows than lines, rows are inserted above its totals / footer and everything below
+  moves consistently (`=SUM(H6:H10)` ending at the last blank row grows with the block,
+  references from other sheets follow). New rows take the first data row's style and its
+  per-row formulas in unmapped columns. `{{project}}`, `{{client}}`, `{{date}}`, `{{status}}`,
+  `{{approved_by}}`, `{{approved_on}}` placeholders anywhere, and empty cells right of
+  `Project:`, `Client:`, `Date:`, `Status:` labels above the header, are filled in. With
+  `add_items_sheet` a "Takeoff Items" tab (the Items tab) is appended. Text boxes, shapes and
+  header/footer pictures are not kept (`warnings` says so).
 * **Takeoff lines**: `TakeoffLine.by_sheet` maps sheet label → quantity before waste (LF or
   EA; hangers are apportioned by pipe length so they add up exactly, a sheet may round to 0
   and be omitted); fixture lines carry `tag` (e.g. `"WC-1"`). `TakeoffLine.item_refs` lists
