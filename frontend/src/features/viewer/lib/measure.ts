@@ -137,3 +137,27 @@ export function scaleNeedsAttention(sheet: Pick<SheetOut, 'scale'>): boolean {
   const s = sheet.scale;
   return Boolean(s.warning) || (!s.nts && !s.pts_per_ft);
 }
+
+/** (short side, long side) in inches of prints that are usually half-size reductions. */
+const HALF_SIZE_SHEETS: readonly (readonly [number, number])[] = [
+  [11, 17],
+  [12, 18],
+  [15, 21],
+];
+
+/**
+ * `"11×17"` (etc.) when a page of `width`×`height` points matches a common half-size print,
+ * else null. Mirrors the server's `half_size_format` (±1.5% plus a 0.05″ slack).
+ */
+export function halfSizeFormat(width: number, height: number): string | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+  const [a, b] = [width / 72, height / 72].sort((x, y) => x - y) as [number, number];
+  for (const [s, l] of HALF_SIZE_SHEETS) {
+    if (Math.abs(a - s) <= 0.015 * s + 0.05 && Math.abs(b - l) <= 0.015 * l + 0.05) {
+      return `${s}×${l}`;
+    }
+  }
+  return null;
+}

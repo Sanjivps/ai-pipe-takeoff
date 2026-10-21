@@ -10,7 +10,13 @@ import type { ScaleSource, SheetOut } from '@/api/types';
 import { Button, Kbd, toast } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
-import { describeScale, presetFor, SCALE_PRESETS, scaleShortText } from '../lib/measure';
+import {
+  describeScale,
+  halfSizeFormat,
+  presetFor,
+  SCALE_PRESETS,
+  scaleShortText,
+} from '../lib/measure';
 import { useViewerServices } from '../state/context';
 
 const SOURCE_LABEL: Record<ScaleSource, string> = {
@@ -29,16 +35,50 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
   const text = scaleShortText(sheet);
   const current = presetFor(s.pts_per_ft);
   const viewsWithScale = sheet.views.filter((v) => v.scale.nts || v.scale.pts_per_ft);
+  // A scan can't be checked against dimension strings, and scanned 11x17 sets are usually
+  // half-size prints, where the scale printed on the sheet is 2x too large. Lead with
+  // calibration and never let a preset look verified.
+  const scanned = sheet.is_raster;
+  const halfSize = halfSizeFormat(sheet.width, sheet.height);
+  const missing = !s.nts && !s.pts_per_ft;
+  const warning =
+    s.warning ??
+    (missing
+      ? scanned && halfSize
+        ? `Page is ${halfSize}: scanned ${halfSize} sets are usually half-size prints, so the scale printed on the sheet is likely 2× too large (a 1/4″ note measures as 1/8″). Calibrate from a known dimension.`
+        : 'Pipe lengths can’t be measured until the scale is set. Calibrate from a known dimension, or pick the sheet’s scale (on half-size prints, half the printed one).'
+      : null);
 
   const applyPreset = (label: string) => {
     setScale.mutate(
       { sheetId: sheet.id, scale: { preset: label } },
       {
-        onSuccess: () => toast.success(`Scale set to ${label}`, 'Pipe lengths were recalculated.'),
+        onSuccess: () =>
+          scanned
+            ? toast.warning(
+                `Scale set to ${label}`,
+                'Check it against a known dimension with Measure (M): on a half-size print use half the printed scale.',
+              )
+            : toast.success(`Scale set to ${label}`, 'Pipe lengths were recalculated.'),
       },
     );
     onDone?.();
   };
+
+  const calibrate = (
+    <Button
+      size="sm"
+      variant={scanned ? 'primary' : 'secondary'}
+      leftIcon={<RulerDimensionLine />}
+      onClick={() => {
+        actions.setTool('calibrate');
+        onDone?.();
+      }}
+    >
+      Calibrate from a dimension…
+      <Kbd className="ml-auto">K</Kbd>
+    </Button>
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -52,13 +92,10 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
         </p>
       </div>
 
-      {s.warning || (!s.nts && !s.pts_per_ft) ? (
+      {warning ? (
         <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-subtle px-3 py-2 text-xs text-warning-fg">
           <AlertTriangle className="mt-px size-4 shrink-0" aria-hidden="true" />
-          <span>
-            {s.warning ??
-              'Pipe lengths can’t be measured until the scale is set. Pick the scale printed on the sheet or calibrate from a known dimension.'}
-          </span>
+          <span>{warning}</span>
         </div>
       ) : null}
 
@@ -77,8 +114,12 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
         </ul>
       ) : null}
 
+      {scanned ? calibrate : null}
+
       <div>
-        <p className="mb-1.5 text-xs font-medium text-ink-muted">Set the sheet scale</p>
+        <p className="mb-1.5 text-xs font-medium text-ink-muted">
+          {scanned ? 'Or pick a scale' : 'Set the sheet scale'}
+        </p>
         <div className="grid grid-cols-3 gap-1">
           {SCALE_PRESETS.map((p) => (
             <button
@@ -98,20 +139,14 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
             </button>
           ))}
         </div>
-        <p className="mt-1 text-2xs text-ink-subtle">Each is the paper length of 1′-0″.</p>
+        <p className="mt-1 text-2xs text-ink-subtle">
+          {scanned
+            ? 'Half-size print? Use half the printed scale (1/4″ printed → 1/8″).'
+            : 'Each is the paper length of 1′-0″.'}
+        </p>
       </div>
 
-      <Button
-        size="sm"
-        leftIcon={<RulerDimensionLine />}
-        onClick={() => {
-          actions.setTool('calibrate');
-          onDone?.();
-        }}
-      >
-        Calibrate from a dimension…
-        <Kbd className="ml-auto">K</Kbd>
-      </Button>
+      {scanned ? null : calibrate}
     </div>
   );
 }

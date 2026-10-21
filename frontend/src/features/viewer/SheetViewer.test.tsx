@@ -61,9 +61,10 @@ function detail(overrides: Partial<SheetDetail> = {}): SheetDetail {
 }
 
 /** Mock API with an in-memory pipe list so PATCH/DELETE round-trip. */
-function setup(initial: SheetDetail = detail()) {
+function setup(initial: SheetDetail = detail(), extra: Parameters<typeof mockApi>[0] = {}) {
   const state = { detail: structuredClone(initial) };
   const api = mockApi({
+    ...extra,
     'GET /api/meta': makeMeta(),
     [`GET /api/sheets/${SHEET_ID}`]: () => state.detail,
     'GET /api/projects/proj/sheets': () => [state.detail.sheet],
@@ -190,6 +191,57 @@ describe('SheetViewer', () => {
     expect(screen.getByRole('button', { name: /scale: not set/i })).toBeInTheDocument();
     // No items at all: no review counter.
     expect(screen.queryByRole('button', { name: /needs review/i })).not.toBeInTheDocument();
+  });
+
+  it('on a half-size 11x17 scan, leads with calibration and warns that the printed scale is 2x', async () => {
+    const noScale = {
+      pts_per_ft: null,
+      text: null,
+      source: 'none' as const,
+      nts: false,
+      confidence: 0,
+      warning: null,
+    };
+    const scan = makeSheetDetail({
+      sheet: makeSheet({
+        id: SHEET_ID,
+        is_raster: true,
+        has_vector: false,
+        status: 'skipped',
+        width: 1224,
+        height: 792,
+        scale: noScale,
+      }),
+    });
+    const { user } = setup(scan, {
+      'POST /api/sheets/:id/scale': () => ({
+        ...scan.sheet,
+        scale: { ...noScale, pts_per_ft: 18, text: '1/4" = 1\'-0"', source: 'calibrated' },
+      }),
+    });
+    const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
+    // No server warning: the card still explains the half-size trap, not "pick the printed scale".
+    expect(within(panel).getByText(/likely 2× too large/)).toBeInTheDocument();
+    expect(
+      within(panel).queryByText(/Pick the scale printed on the sheet/),
+    ).not.toBeInTheDocument();
+    expect(within(panel).getByText(/Use half the printed scale/)).toBeInTheDocument();
+    const calibrate = within(panel).getByRole('button', { name: /calibrate from a dimension/i });
+    expect(calibrate.className).toContain('bg-accent');
+
+    // A preset on a scan is not verified: the toast says to check it, not "done".
+    await user.click(within(panel).getByRole('button', { name: '1/4"' }));
+    expect(
+      await screen.findByText(/on a half-size print use half the printed scale/),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the plain scale card on vector sheets', async () => {
+    setup();
+    const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
+    const calibrate = within(panel).getByRole('button', { name: /calibrate from a dimension/i });
+    expect(calibrate.className).not.toContain('bg-accent');
+    expect(within(panel).getByText('Each is the paper length of 1′-0″.')).toBeInTheDocument();
   });
 
   it('shows a clear message when the sheet no longer exists', async () => {

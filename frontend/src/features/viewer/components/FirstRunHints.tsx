@@ -57,8 +57,8 @@ function ManualSteps() {
   return (
     <ol className="flex list-decimal flex-col gap-1.5 pl-4 marker:text-ink-subtle">
       <li>
-        Set the scale: pick the one printed on the sheet, or calibrate from a dimension (
-        <Kbd>K</Kbd>).
+        Set the scale: calibrate from a known dimension (<Kbd>K</Kbd>). Scanned 11×17 sets are often
+        half-size, so the printed scale may be 2× off.
       </li>
       <li>
         Choose <span className="font-medium text-ink">Draw pipe</span> (<Kbd>P</Kbd>), pick the

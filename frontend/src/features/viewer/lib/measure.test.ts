@@ -7,6 +7,7 @@ import {
   calibrationPtsPerFt,
   describeScale,
   formatLengthFtIn,
+  halfSizeFormat,
   lengthFtAt,
   presetFor,
   SCALE_PRESETS,
@@ -112,5 +113,21 @@ describe('scale presets', () => {
     expect(describeScale(7.2)).toBe('1" = 10\'-0"');
     expect(describeScale(null)).toBeNull();
     expect(describeScale(0)).toBeNull();
+  });
+});
+
+describe('halfSizeFormat', () => {
+  it('recognizes 11x17 and friends in either orientation, mirroring the server', () => {
+    expect(halfSizeFormat(1224, 792)).toBe('11×17');
+    expect(halfSizeFormat(792, 1224)).toBe('11×17');
+    expect(halfSizeFormat(1296, 864)).toBe('12×18');
+    expect(halfSizeFormat(1512, 1080)).toBe('15×21');
+  });
+
+  it('rejects full-size sheets and junk', () => {
+    expect(halfSizeFormat(2592, 1728)).toBeNull(); // 24x36
+    expect(halfSizeFormat(3024, 2160)).toBeNull(); // 30x42
+    expect(halfSizeFormat(0, 792)).toBeNull();
+    expect(halfSizeFormat(Number.NaN, 792)).toBeNull();
   });
 });

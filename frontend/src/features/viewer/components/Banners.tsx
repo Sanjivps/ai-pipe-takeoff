@@ -14,8 +14,8 @@ export function SheetBanners({ sheet }: { sheet: SheetOut }) {
           <ImageIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <p>
             <span className="font-medium">This sheet is a scanned image</span>, so pipes and
-            fixtures can’t be found automatically. Set the scale, then take it off by hand with Draw
-            pipe and Count.
+            fixtures can’t be found automatically. Calibrate the scale from a known dimension, then
+            take it off by hand with Draw pipe and Count.
           </p>
         </div>
       ) : null}
