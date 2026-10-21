@@ -5,26 +5,34 @@ Full-stack results of the automatic takeoff on the synthetic test sets, generate
 
 | Variant / sheet | Truth LF | LF err | Recall | System | Size | FP | Scale | Fittings | Fixtures P / R | Time |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| set_basic | 1655.5 | +0.0% | 100.0% | 100.0% | 99.6% | 0.0% | 4/4 | 134/135 | 100.0% / 100.0% | 1.9s |
+| set_basic | 1655.5 | +0.0% | 100.0% | 100.0% | 99.6% | 0.0% | 4/4 | 134/135 | 100.0% / 100.0% | 2.3s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 |   P1.0B | 758.3 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 20/20 | 100.0% / 100.0% | – |
 |   P1.1 | 169.1 | +0.0% | 100.0% | 100.0% | 95.9% | 0.0% | 1/1 | 37/38 | 100.0% / 100.0% | – |
 |   M1.0 | 126.9 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 9/9 | 100.0% / 100.0% | – |
-| plan_rotated | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.3s |
+| plan_rotated | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.5s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_layers | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.4s |
+| plan_layers | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.5s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_exploded | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.4s |
+| plan_exploded | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.6s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_samestyle | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.4s |
+| plan_samestyle | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.5s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_halfsize | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.2s |
+| plan_halfsize | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.3s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_shx | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | 0.5s |
+| plan_shx | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | 0.4s |
 |   P1.0A | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | – |
-| plan_outlined | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 9.7s |
+| plan_outlined | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 10.7s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| set_raster | 1655.5 | manual | – | – | – | – | – | – | manual | 0.8s |
+| set_raster | 1655.5 | +93.8% | 95.9% | 93.4% | 77.6% | 98.5% | 4/4 | 386/135 | 92.7% / 80.9% | 54.8s |
+|   P1.0A | 601.2 | +56.8% | 92.2% | 88.1% | 78.7% | 65.7% | 1/1 | 122/68 | 87.5% / 73.7% | – |
+|   P1.0B | 758.3 | +96.9% | 99.3% | 98.0% | 78.4% | 97.8% | 1/1 | 45/20 | 100.0% / 85.7% | – |
+|   P1.1 | 169.1 | +40.0% | 90.3% | 86.5% | 60.7% | 50.7% | 1/1 | 121/38 | 92.3% / 85.7% | – |
+|   M1.0 | 126.9 | +321.8% | 99.8% | 99.8% | 89.8% | 322.1% | 1/1 | 98/9 | 100.0% / 100.0% | – |
+| set_extended | 530.4 | +56.3% | 100.0% | 100.0% | 90.6% | 56.1% | 3/3 | 100/78 | 59.5% / 100.0% | 1.8s |
+|   P1.0 | 242.3 | +39.0% | 100.0% | 100.0% | 100.0% | 38.8% | 1/1 | 31/19 | 40.0% / 100.0% | – |
+|   P1.1 | 239.1 | +0.0% | 100.0% | 100.0% | 79.2% | 0.0% | 1/1 | 55/55 | 100.0% / 100.0% | – |
+|   P1.2 | 49.0 | +416.6% | 100.0% | 100.0% | 100.0% | 415.7% | 1/1 | 14/4 | 0.0% / 100.0% | – |
 
 LF err = measured length vs. truth with the detected scale · Recall / System / Size = share
 of truth pipe length found / on the right system / of the right size · FP = detected length
@@ -41,15 +49,19 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
 * **plan_halfsize** — half-size print: note says 1/4" but drawn at 1/8". Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 19 fixtures”
 * **plan_shx** — all text except pipe labels is stroked SHX linework (no text layer). Sheet info: 0/1 numbers, 0/1 titles, 0/1 types; takeoff new pipe 0.0 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 0 fixtures”
 * **plan_outlined** — half-size print with every glyph drawn as a filled outline, no text layer (read with OCR). Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Done — 1 of 1 sheet analyzed: 53 pipe runs, 68 fittings, 19 fixtures”
-* **set_raster** — the 7-sheet set as scanned images (raster only). Sheet info: 0/7 numbers, 0/7 titles, 0/7 types; takeoff new pipe 0.0 LF vs truth 1445.0 LF; job: “Done — 0 of 7 sheets analyzed (7 scanned sheets need manual takeoff)”
+* **set_raster** — the 7-sheet set as ~170 dpi scanned images (raster only), traced from the image. Sheet info: 7/7 numbers, 6/7 titles, 7/7 types; takeoff new pipe 3127.3 LF vs truth 1445.0 LF; job: “Done — 4 of 7 sheets analyzed: 494 pipe runs, 479 fittings, 41 fixtures (4 scanned sheets were traced from the image — check sizes and runs)”
+* **set_extended** — two-level 7-sheet set: risers, valves / in-line components, materials, keyed notes, enlarged-plan callouts (reference-only piping on the level plans). Sheet info: 7/7 numbers, 7/7 titles, 7/7 types; takeoff new pipe 664.1 LF vs truth 529.1 LF; job: “Done — 3 of 7 sheets analyzed: 80 pipe runs, 133 fittings, 37 fixtures”
+* **set_extended** risers, valves, couplings — valves / in-line components 17/17 found (17 right type, 17 right system, 17 right size, 0 false); riser marks 16/16; vertical pipe 112.0 LF vs truth 112.0 LF (exact by system and size); couplings 123 vs truth 96 (13/20 material / system / size rows equal)
 
 * **plan_shx**: the title block, scale notes, dimensions and fixture tags are stroked
   linework with no text layer, so geometry alone cannot read them: pipes are still traced and
   classified (recall / system / size above), the sheet asks the estimator to calibrate, and
   after calibration the lengths are exact (asserted in `test_e2e.py`). With the vision LLM
   enabled the sheet number and title are read from the image.
-* **set_raster**: scanned sheets are flagged (“This is an image-only (scanned) sheet …”), kept in
-  the takeoff for manual work (calibrate, draw, count-by-example), and nothing is invented.
+* **set_raster**: scanned sheets are traced from the image (``raster_extract``: lines, dashes and
+  line weights, tag circles, local OCR of labels, tags and title blocks at 2x the scan resolution)
+  and analyzed like vector sheets; every item is flagged for review (“Detected from a scanned
+  image — check sizes and runs”). Sheets that cannot be traced stay flagged for manual takeoff.
 
 ## Methodology
 
@@ -78,6 +90,7 @@ The same scoring backs `backend/tests/test_e2e.py`, which fails the build below:
 within 3 %, ≥ 95 % of LF on the right system, ≥ 90 % on the right size, fitting counts within
 10 % per type, fixtures ≥ 95 % precision and recall.
 
-Synthetic sets are clean by construction; real CAD exports are messier. The client's own
-set (`samples/scan_set.pdf`) is raster-only (scanned), which the current release flags for
-manual takeoff — see *Limitations* in the README.
+Synthetic sets are clean by construction; real CAD exports are messier. The client's scanned
+set (`samples/scan_set.pdf`, ~170 dpi) is traced the same way as `set_raster`; its results are
+reported against the vector copy of the same sheets in `docs/SCANNED.md` — see *Limitations*
+in the README.

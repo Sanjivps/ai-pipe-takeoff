@@ -1,0 +1,109 @@
+# Scanned drawings: what automatic detection achieves
+
+Measured results of the scanned-sheet front end (`backend/app/pipeline/raster_extract.py`)
+and of the parallel text reading (`ocr_text.PageReader`), 2026-10-21. Numbers only: the
+client's drawings are never committed, and neither are renders, crops or per-item dumps.
+
+## What happens to a scanned sheet
+
+1. The page image is rendered at the scan's own resolution (the placed image's pixels per
+   inch, capped at 300 dpi and 60 MP).
+2. Paper tone and uneven lighting are removed (local background estimate), the ink is
+   binarized, and the text is read with the local OCR at 2x the scan resolution when the
+   scan is below 250 dpi. Readings that a low-resolution scan predictably damages are
+   repaired: a lost inch mark (`3W` -> `3"W`), a lost fraction slash (`34"CW` -> `3/4"CW`),
+   a lost space (`11/2CW` -> `1 1/2"CW`), scale notes (`1/8" = 1-0°` -> `1/8" = 1'-0"`).
+3. Text is erased, small closed shapes (tag circles, ovals, hexagons) become closed paths,
+   the sheet border and the title-block column are dropped, and straight strokes are traced
+   at 0 / 90 degrees and on the 30 / 45 / 60 degree families (isometric risers), merged
+   across small breaks, with dashed runs recognized as dashed pens.
+4. Every stroke's ink width is measured across it; the page's pens are the peaks of the
+   length-weighted ink-width histogram, so each pen keeps one style, as in a CAD export.
+5. Breaks in dashed lines are read directly (labels inlaid in vent lines).
+6. The page then goes through the same views / scale / labels / pipe / fixture detectors as
+   a vector sheet. Every item found on a scan is capped below the review screen's confidence
+   bar, the sheet says "Detected from a scanned image — check sizes and runs", and the job
+   message counts the traced sheets. A trained symbol detector (`symbol_detector`), when one
+   is installed, adds fixtures and in-line components found in the image.
+
+Settings: `SCAN_DETECTION` (default on), `OCR_ENABLED`, `OCR_WORKERS`.
+
+## Synthetic scans with ground truth
+
+Full stack through the API, scored like `docs/ACCURACY.md` (counted plan views only).
+
+| Set | Recall | System | Size | Scale | Fixtures P / R | LF err | Fittings det / truth | Sheet info (number / title / type) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `set_raster` (11x17 half size, ~170 dpi JPEG) | 95.9% | 93.4% | 77.6% | 4/4 | 92.7% / 80.9% | +93.8% | 386 / 135 | 7/7, 6/7, 7/7 |
+| `set_basic` rasterized at 300 dpi, full size (scratch only) | 96.3% | 95.9% | 92.0% | 4/4 | 97.9% / 97.9% | +10.1% | 354 / 135 | 7/7, 5/7, 6/7 |
+
+Read: on a scan, nearly every pipe is found and most of it gets the right system, and the
+sizes follow the labels the OCR can read. The scale notes are read and the half-size print
+is recognized. The weak point is **extra linework taken for pipe** (the "LF err" column):
+at 170 dpi, building outlines, ductwork and fixture outlines are drawn with pens that cannot
+be told apart from thin pipe by line weight, and every junction between them becomes a
+fitting. At 300 dpi the same set is far better (+10 % LF, sizes 92 %).
+
+## The client's scan against the vector copy of the same sheets
+
+`samples/scan_set.pdf` (18 sheets, 2890 x 1870 grayscale JPEG pages, ~170 dpi, 11x17 half-size
+prints) against the same sheets of `samples/vector_set.pdf` read through the vector + OCR
+path (the reference: there is no manual takeoff yet). Both were analyzed by the same code,
+with each set's own project legend. Lengths in feet at each sheet's scale note.
+
+| Sheet | Title block | Scale note | Pipe labels read (matched / reference) | Reference pipe covered | Same system | Same size | Pipe LF scan / reference | Fixtures scan / reference (matched in place) |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| P1.0A | same number and title | 3/16" read, same | 16 / 23 | 59% | 31% | 28% | 1879 / 521 | 0 / 1 (0) |
+| P1.0B | same number and title | 3/16" read, same | 7 / 13 | 79% | 54% | 29% | 690 / 264 | 0 / 1 (0) |
+| P1.1 | same number and title | 3/8" read, same | 56 / 107 | 64% | 33% | 33% | 431 / 450 | 33 / 37 (21) |
+
+All 18 sheets were traced; every sheet number and title read on these three sheets matches
+the vector copy. Fixtures on the enlarged plan (P1.1) come from the tags and nearly match
+the reference by type (33 of 37). Pipe is where the scan falls short: the set was printed in
+one color with thin lines, and at 170 dpi the pipe pen (0.25 pt black) and the screened
+architectural background (0.25 pt gray) measure the same ink width (median 0.23 vs 0.21 pt)
+and nearly the same darkness, so walls and room outlines are traced as pipe on P1.0A /
+P1.0B (3.6x / 2.6x the reference LF), and half of the labels are too small to read.
+**At this resolution, automatic detection on these sheets is a starting point for the
+estimator, not a takeoff.** Fixture counts on enlarged plans, sheet numbers, titles and
+scales are dependable; pipe lengths are not.
+
+What would change this, in order of effect:
+
+1. The CAD-exported (or "Print to PDF") set of the same drawings: the vector path reads it.
+2. Scans at 300 dpi or more, and not reduced to 11x17 (see the 300 dpi row above).
+3. A symbol / line-type detector trained on reviewed scanned projects (the hook is in place).
+
+## Time and memory
+
+Measured on the shared 12-core development machine while other jobs ran; the load average
+is given with every number because it moved between 30 and 330 during the day.
+
+* **Scanned sheet** (client P1.0A / P1.0B / P1.1, one process, nothing cached): 21.0 / 17.5 /
+  17.3 s per sheet (load 44 / 32 / 27), of which OCR 16-20 s and tracing under 2 s. With the
+  OCR result cached, re-tracing a sheet takes about 1.7 s.
+* **Whole client scan** (18 sheets, 4 workers, nothing cached): 56 min at load 100-330; that
+  figure says more about the machine that day than about the code.
+* **Memory**: one sheet at a time per worker; a worker peaks at about 1-3.5 GB reading an
+  11x17 sheet at 300-340 dpi (onnxruntime), tracing adds about 60 MB.
+
+### Parallel OCR of the "Print to PDF" set (`vector_set.pdf`, 18 sheets, all need OCR)
+
+| Run | Workers | Wall time | Load average during the run |
+|---|---|---:|---|
+| Before (serial, one engine with every core) | 1 | 7465 s | 110-330 |
+| After (`PageReader`) | 4 | 1634 s | 48-136 |
+| 8-sheet subset, back to back, before / after | 1 / 4 | 420 s / 184 s | 28-44 |
+| same, second pair | 1 / 4 | 237 s / 164 s | 44-50 |
+
+The recognized text is identical: 10,591 spans on 18 sheets, the same text, boxes, sizes and
+angles before and after (one scale note now reads `3/16" = 1'-0"` where `°` stood for the
+inch mark, from a cleanup rule added for scans). On a busy machine the gain is 1.4-2.3x; the
+full-set times are not comparable with each other because the load differed so much. Each
+reading is also remembered by image (`$DATA_DIR/ocr_cache`), so uploading the same set again
+or re-reading a sheet whose page cache was lost costs a render, not an OCR run.
+
+How the work is split: pages that need OCR or tracing are sent to one shared pool of
+`OCR_WORKERS` processes (default min(4, cores - 2), each with its own OCR engine reused for
+every page and cores / workers threads) while extraction goes on; at most `OCR_WORKERS`
+pages are in flight, and two documents analyzed at once share the same pool.

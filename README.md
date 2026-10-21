@@ -116,7 +116,7 @@ never committed). `docker compose` reads the same file if it exists.
 | `RENDER_DPI` | `150` | Resolution of the sheet images shown in the viewer. |
 | `OCR_ENABLED` | `1` | Read the text back (local OCR, nothing is sent anywhere) on vector sheets whose text is drawn as shapes, e.g. sets printed with "Microsoft Print to PDF". Adds about 15 s per such sheet. |
 | `OCR_DPI` | `300` | Resolution those sheets are read at. |
-| `OCR_WORKERS` | `0` | Worker processes that read (OCR) and trace pages in parallel; `0` = min(4, CPU cores - 2). Each uses about 0.5-1 GB while it reads a sheet. |
+| `OCR_WORKERS` | `0` | Worker processes that read (OCR) and trace pages in parallel; `0` = min(4, CPU cores - 2). Each holds one sheet at a time and peaks at about 1-3.5 GB on an 11x17 sheet read at 300-340 dpi. |
 | `SCAN_DETECTION` | `1` | Trace scanned (image-only) sheets into pipes, labels and tags. Every item found on a scan is flagged for review. `0` = scans are left for manual takeoff. |
 | `MAX_UPLOAD_MB` | `200` | Upload size limit. |
 | `MAX_PAGES` | `500` | Page limit per uploaded PDF (checked before any analysis starts). |
