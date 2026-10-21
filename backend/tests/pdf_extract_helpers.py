@@ -1,8 +1,7 @@
 """Builders and pixel probes for ``test_pdf_extract.py``.
 
 Every builder produces a small in-memory PDF; ``reopen`` round-trips it through bytes so
-tests see exactly what an uploaded file looks like (e.g. OCG visibility only takes
-effect after a save).
+tests see exactly what an uploaded file looks like.
 """
 from __future__ import annotations
 
@@ -11,41 +10,38 @@ from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
 import numpy as np
-import pymupdf
+import pikepdf
 
-HELVETICA = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"
+try:
+    import pdf_testkit as kit
+except ImportError:  # tests/ became a package
+    from tests import pdf_testkit as kit  # type: ignore[no-redef]
+
+from app.pipeline import pdf_extract as pe
+from app.pipeline.types import PageData
+
+reopen = kit.reopen
 
 
-def reopen(doc: pymupdf.Document) -> pymupdf.Document:
-    """Save ``doc`` to bytes and open the result (what an upload would look like)."""
-    return pymupdf.open("pdf", doc.tobytes())
+def extract(page: "kit.Page", index: int = 0) -> PageData:
+    """``pdf_extract.extract_page`` on a kit page (as the engine sees the saved file)."""
+    with pe.PDF_LOCK:
+        return pe.extract_page(page.engine(), index)
 
 
-def save(doc: pymupdf.Document, path: Path) -> Path:
-    doc.save(str(path))
+def save(doc: "kit.Document", path: Path) -> Path:
+    doc.save(path)
     return Path(path)
 
 
-def set_raw_content(doc: pymupdf.Document, page: pymupdf.Page, content: str | bytes, font: bool = False) -> None:
-    """Replace the page's content stream with raw PDF operators (PDF space: y up).
+def raw_page_doc(content: str | bytes, width: float = 600, height: float = 400, font: bool = False
+                 ) -> "kit.Document":
+    """A one-page document whose content stream is ``content``; returned reopened.
 
     With ``font=True`` the page resources define ``/F1`` as Helvetica.
     """
-    if isinstance(content, str):
-        content = content.encode("latin-1")
-    xref = doc.get_new_xref()
-    doc.update_object(xref, "<<>>")
-    doc.update_stream(xref, content)
-    doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
-    if font:
-        doc.xref_set_key(page.xref, "Resources", f"<</Font <</F1 {HELVETICA}>>>>")
-
-
-def raw_page_doc(content: str | bytes, width: float = 600, height: float = 400, font: bool = False) -> pymupdf.Document:
-    """A one-page document whose content stream is ``content``; returned reopened."""
-    doc = pymupdf.open()
-    page = doc.new_page(width=width, height=height)
-    set_raw_content(doc, page, content, font=font)
+    doc = kit.Document()
+    doc.new_page(width=width, height=height).set_contents(content, font=font)
     return reopen(doc)
 
 
@@ -59,16 +55,16 @@ def random_lines_content(n: int, width: float, height: float, seed: int = 0, len
     return "\n".join(ops)
 
 
-def draw_scene(page: pymupdf.Page) -> None:
+def draw_scene(page: "kit.Page") -> None:
     """Lines in several orientations, a rectangle, a bezier, a circle and text."""
     shape = page.new_shape()
     for p, q in [((40, 40), (240, 40)), ((40, 80), (40, 300)), ((80, 120), (220, 260)), ((300, 300), (460, 140))]:
         shape.draw_line(p, q)
-        shape.finish(color=(0, 0, 0), width=1.5, closePath=False)
-    shape.draw_rect(pymupdf.Rect(300, 40, 420, 100))
+        shape.finish(color=(0, 0, 0), width=1.5, close_path=False)
+    shape.draw_rect((300, 40, 420, 100))
     shape.finish(color=(0, 0, 0), width=1.5)
     shape.draw_bezier((80, 340), (140, 280), (200, 390), (260, 330))
-    shape.finish(color=(0, 0, 0), width=1.5, closePath=False)
+    shape.finish(color=(0, 0, 0), width=1.5, close_path=False)
     shape.draw_circle((500, 300), 30)
     shape.finish(color=(0, 0, 0), width=1.5)
     shape.commit()
@@ -76,11 +72,9 @@ def draw_scene(page: pymupdf.Page) -> None:
     page.insert_text((560, 230), "UPWARD", fontsize=14, rotate=90)
 
 
-def gray_render(page: pymupdf.Page, dpi: int) -> np.ndarray:
+def gray_render(page: "kit.Page", dpi: int) -> np.ndarray:
     """Render ``page`` (display space) as a 2-D uint8 grayscale array."""
-    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
-    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.h, pix.stride)[:, : pix.w]
-    return arr.copy()
+    return page.get_pixmap(dpi=dpi, colorspace=kit.GRAY).array.copy()
 
 
 def darkest_near(img: np.ndarray, x_pt: float, y_pt: float, dpi: int, radius_px: int = 1) -> int:
@@ -106,7 +100,7 @@ def darkest_in_bbox(img: np.ndarray, bbox: Sequence[float], dpi: int, shrink: fl
     return int(region.min()) if region.size else 255
 
 
-def scan_like_pixmap(width_px: int, height_px: int, seed: int = 0) -> pymupdf.Pixmap:
+def scan_like_image(width_px: int, height_px: int, seed: int = 0) -> np.ndarray:
     """A grayscale 'scanned drawing': white paper with dark lines and speckle noise."""
     rng = np.random.default_rng(seed)
     img = np.full((height_px, width_px), 245, dtype=np.uint8)
@@ -120,27 +114,22 @@ def scan_like_pixmap(width_px: int, height_px: int, seed: int = 0) -> pymupdf.Pi
             x = int(rng.integers(0, width_px))
             y0, y1 = sorted(rng.integers(0, height_px, size=2))
             img[y0:y1, max(0, x - 1) : x + 1] = 20
-    return pymupdf.Pixmap(pymupdf.csGRAY, width_px, height_px, img.tobytes(), False)
+    return img
 
 
 def image_page_doc(
     width: float = 1224,
     height: float = 792,
-    rects: Optional[Iterable[pymupdf.Rect]] = None,
+    rects: Optional[Iterable[Sequence[float]]] = None,
     extra_content: Optional[str] = None,
-) -> pymupdf.Document:
+) -> "kit.Document":
     """Image-only page(s) like a scanned set; ``rects`` are the image placements."""
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=width, height=height)
     for i, rect in enumerate(rects or [page.rect]):
-        page.insert_image(rect, pixmap=scan_like_pixmap(600, 400, seed=i), keep_proportion=False)
+        page.insert_image(rect, scan_like_image(600, 400, seed=i))
     if extra_content:
-        xref = doc.get_new_xref()
-        doc.update_object(xref, "<<>>")
-        doc.update_stream(xref, extra_content.encode("latin-1"))
-        contents = page.get_contents()
-        refs = " ".join(f"{c} 0 R" for c in contents)
-        doc.xref_set_key(page.xref, "Contents", f"[{refs} {xref} 0 R]")
+        page.append_contents(extra_content)
     return reopen(doc)
 
 
@@ -163,19 +152,18 @@ def cubic(p0, p1, p2, p3, t: np.ndarray) -> np.ndarray:
     return u**3 * P[0] + 3 * u**2 * t * P[1] + 3 * u * t**2 * P[2] + t**3 * P[3]
 
 
-def add_raw_shx_annots(doc: pymupdf.Document, page: pymupdf.Page, specs: Sequence[tuple[str, Sequence[float]]]) -> None:
+def add_raw_shx_annots(page: "kit.Page", specs: Sequence[tuple[str, Sequence[float]]]) -> None:
     """Attach AutoCAD-style "SHX Text" comments as raw annotation objects (fast).
 
     ``specs`` are ``(text, rect)`` with ``rect`` in PDF user space (y up).
     """
+    pdf = page.doc.pdf
     refs = []
     for text, rect in specs:
-        xref = doc.get_new_xref()
-        escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-        doc.update_object(
-            xref,
-            f"<</Type/Annot/Subtype/Square/Rect[{' '.join(f'{v:g}' for v in rect)}]/Contents({escaped})"
-            f"/T(AutoCAD SHX Text)/Subj(AutoCAD SHX Text)/CA 0/F 4/BS<</W 0>>/P {page.xref} 0 R>>",
-        )
-        refs.append(f"{xref} 0 R")
-    doc.xref_set_key(page.xref, "Annots", "[" + " ".join(refs) + "]")
+        refs.append(pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Square, Rect=pikepdf.Array([float(v) for v in rect]),
+            Contents=pikepdf.String(text), T=pikepdf.String("AutoCAD SHX Text"),
+            Subj=pikepdf.String("AutoCAD SHX Text"), CA=0, F=4, BS=pikepdf.Dictionary(W=0), P=page.obj,
+        )))
+    page.obj.Annots = pikepdf.Array(refs)
+    page.doc.changed()

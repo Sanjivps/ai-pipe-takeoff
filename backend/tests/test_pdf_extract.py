@@ -1,6 +1,7 @@
 """Tests for app.pipeline.pdf_extract (vector/raster PDF -> PageData + renders)."""
 from __future__ import annotations
 
+import io
 import json
 import math
 import re
@@ -8,19 +9,21 @@ import time
 from pathlib import Path
 
 import numpy as np
-import pymupdf
+import pikepdf
 import pytest
 
 from app.pipeline import pdf_extract as pe
 from app.pipeline.types import PageData, page_from_json, to_json
 
 try:
+    import pdf_testkit as kit
     from pdf_extract_helpers import (
         add_raw_shx_annots,
         cubic,
         darkest_in_bbox,
         darkest_near,
         draw_scene,
+        extract,
         gray_render,
         image_page_doc,
         random_lines_content,
@@ -30,12 +33,14 @@ try:
         segments_polyline_distance,
     )
 except ImportError:  # tests/ became a package
+    from tests import pdf_testkit as kit  # type: ignore[no-redef]
     from tests.pdf_extract_helpers import (  # type: ignore[no-redef]
         add_raw_shx_annots,
         cubic,
         darkest_in_bbox,
         darkest_near,
         draw_scene,
+        extract,
         gray_render,
         image_page_doc,
         random_lines_content,
@@ -160,8 +165,8 @@ def test_style_key_helpers_none_color_and_fill():
 # ------------------------------------------------------------------ basic geometry
 
 
-def _scene_page(rotation: int = 0, cropbox: pymupdf.Rect | None = None) -> pymupdf.Page:
-    doc = pymupdf.open()
+def _scene_page(rotation: int = 0, cropbox: kit.Rect | None = None) -> kit.Page:
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     draw_scene(page)
     if cropbox is not None:
@@ -172,7 +177,7 @@ def _scene_page(rotation: int = 0, cropbox: pymupdf.Rect | None = None) -> pymup
 
 def test_lines_rect_curve_circle_geometry():
     page = _scene_page()
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     check_invariants(data)
     assert (data.width, data.height, data.rotation) == (600, 400, 0)
     assert data.image == data.thumb == "" and data.image_dpi == 0
@@ -218,9 +223,9 @@ def test_lines_rect_curve_circle_geometry():
 @pytest.mark.parametrize("cropped", [False, True], ids=["full", "cropbox"])
 def test_display_space_matches_render(rotation, cropped):
     """Every segment midpoint and text box must land on ink in the rendered sheet."""
-    cropbox = pymupdf.Rect(20, 25, 590, 390) if cropped else None
+    cropbox = kit.Rect(20, 25, 590, 390) if cropped else None
     page = _scene_page(rotation, cropbox)
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     check_invariants(data)
     dpi = 144
     img = gray_render(page, dpi)
@@ -253,36 +258,28 @@ def test_display_space_matches_render(rotation, cropped):
 
 
 def test_segments_outside_cropbox_are_dropped():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     shape = page.new_shape()
     shape.draw_line((10, 10), (100, 10))  # outside the crop below
     shape.draw_line((200, 200), (300, 200))  # inside
     shape.draw_line((150, 200), (250, 250))  # crosses the crop edge -> trimmed
-    shape.finish(color=(0, 0, 0), width=1, closePath=False)
+    shape.finish(color=(0, 0, 0), width=1, close_path=False)
     shape.commit()  # Shape content is clipped to the page area
-    page.set_cropbox(pymupdf.Rect(160, 100, 500, 350))
-    data = pe.extract_page(reopen(doc)[0], 0)
+    page.set_cropbox(kit.Rect(160, 100, 500, 350))
+    data = extract(reopen(doc)[0], 0)
     check_invariants(data)
     segs = seg_array(data)
     assert {tuple(r) for r in segs} == {(40, 100, 140, 100), (0, 105, 90, 150)}
 
     # raw content without clip paths: MuPDF clips to the CropBox itself (like the render)
     content = "0 0 0 RG 1 w 10 390 m 100 390 l S 150 200 m 250 150 l S"
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
-    doc.update_stream(_new_stream(doc, page), content.encode())
-    page.set_cropbox(pymupdf.Rect(160, 100, 500, 350))
-    data = pe.extract_page(reopen(doc)[0], 0)
+    page.set_contents(content)
+    page.set_cropbox(kit.Rect(160, 100, 500, 350))
+    data = extract(reopen(doc)[0], 0)
     assert {tuple(r) for r in seg_array(data)} == {(0, 105, 90, 150)}
-
-
-def _new_stream(doc: pymupdf.Document, page: pymupdf.Page) -> int:
-    xref = doc.get_new_xref()
-    doc.update_object(xref, "<<>>")
-    doc.update_stream(xref, b" ")
-    doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
-    return xref
 
 
 VIEWPORT_CONTENT = "\n".join(
@@ -307,13 +304,12 @@ VIEWPORT_CONTENT = "\n".join(
 
 @pytest.mark.parametrize("rotation", [0, 90, 270])
 def test_clip_paths_hide_linework_outside_viewports(rotation):
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
-    _new_stream(doc, page)
-    doc.update_stream(page.get_contents()[0], VIEWPORT_CONTENT.encode())
+    page.set_contents(VIEWPORT_CONTENT)
     page.set_rotation(rotation)
     page = reopen(doc)[0]
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     check_invariants(data)
     dpi = 144
     img = gray_render(page, dpi)
@@ -325,8 +321,8 @@ def test_clip_paths_hide_linework_outside_viewports(rotation):
     inv = ~page.rotation_matrix
     unrot = []
     for s in data.segments:
-        p1 = pymupdf.Point(s.x1, s.y1) * inv
-        p2 = pymupdf.Point(s.x2, s.y2) * inv
+        p1 = kit.Point(s.x1, s.y1) * inv
+        p2 = kit.Point(s.x2, s.y2) * inv
         # back to PDF space (y up) for readability
         a = (round(p1.x, 2), round(400 - p1.y, 2))
         b = (round(p2.x, 2), round(400 - p2.y, 2))
@@ -346,20 +342,20 @@ def test_clip_paths_hide_linework_outside_viewports(rotation):
 
 
 def test_form_xobject_shown_with_clip_only_yields_visible_part():
-    src = pymupdf.open()
+    src = kit.Document()
     sp = src.new_page(width=600, height=400)
     shape = sp.new_shape()
     for y in range(20, 400, 40):
         shape.draw_line((10, y), (590, y))
-    shape.finish(color=(0, 0, 0), width=1, closePath=False)
+    shape.finish(color=(0, 0, 0), width=1, close_path=False)
     shape.commit()
     src = reopen(src)
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     # place the left half of the source sheet, like a viewport onto model space
-    page.show_pdf_page(pymupdf.Rect(0, 0, 300, 400), src, 0, clip=pymupdf.Rect(0, 0, 300, 400))
+    page.show_pdf_page(kit.Rect(0, 0, 300, 400), src, 0, clip=kit.Rect(0, 0, 300, 400))
     page = reopen(doc)[0]
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     segs = seg_array(data)
     assert len(segs) == 10
     assert segs[:, [0, 2]].max() <= 300.01 and segs[:, [0, 2]].min() >= 9.99
@@ -417,13 +413,13 @@ def test_clip_stack_tracking():
 
 
 def test_closepath_line_and_duplicates_are_deduped():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     shape = page.new_shape()
     shape.draw_line((10, 20), (110, 20))
-    shape.finish(color=(0, 0, 0), width=1)  # closePath=True default -> A->B + B->A
+    shape.finish(color=(0, 0, 0), width=1)  # close_path=True default -> A->B + B->A
     shape.commit()
-    data = pe.extract_page(reopen(doc)[0], 0)
+    data = extract(reopen(doc)[0], 0)
     check_invariants(data)
     assert len(data.segments) == 1 and len(data.paths) == 1
 
@@ -440,7 +436,7 @@ def test_closepath_line_and_duplicates_are_deduped():
             "200 200 m 300 200 l 300.0002 200.0001 m 200.0001 200 l S",
         ]
     )
-    data = pe.extract_page(raw_page_doc(content)[0], 0)
+    data = extract(raw_page_doc(content)[0], 0)
     check_invariants(data)
     assert [len(p.seg_ids) for p in data.paths] == [2, 1, 1]
     first = seg_array(data, data.paths[0].seg_ids)
@@ -457,14 +453,11 @@ def test_invisible_and_degenerate_paths_are_ignored():
             "q 0 0 0 RG 1 w 1e9 1e9 m 2e9 2e9 l S Q",  # far off page
         ]
     )
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
-    xref = doc.get_new_xref()
-    doc.update_object(xref, "<<>>")
-    doc.update_stream(xref, content.encode())
-    doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
-    doc.xref_set_key(page.xref, "Resources", "<</ExtGState <</GS0 <</CA 0>>>>>>")
-    data = pe.extract_page(reopen(doc)[0], 0)
+    page.set_contents(content)
+    page.obj.Resources = pikepdf.Dictionary(ExtGState=pikepdf.Dictionary(GS0=pikepdf.Dictionary(CA=0)))
+    data = extract(reopen(doc)[0], 0)
     check_invariants(data)
     assert seg_array(data).tolist() == [[10, 350, 100, 350]]
 
@@ -473,7 +466,7 @@ def test_invisible_and_degenerate_paths_are_ignored():
 
 
 def test_style_keys_layers_and_dashes():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     san = doc.add_ocg("P-SANR-PIPE")
     vent = doc.add_ocg("P-VENT|PIPE")  # '|' must not break the key format
@@ -487,9 +480,9 @@ def test_style_keys_layers_and_dashes():
     ]
     for p, q, kw in specs:
         shape.draw_line(p, q)
-        shape.finish(closePath=False, **kw)
+        shape.finish(close_path=False, **kw)
     shape.commit()
-    data = pe.extract_page(reopen(doc)[0], 0)
+    data = extract(reopen(doc)[0], 0)
     check_invariants(data)
     keys = [s.style for s in data.segments]
     assert keys == [
@@ -505,18 +498,18 @@ def test_style_keys_layers_and_dashes():
 
 
 def test_fill_only_and_fill_stroke_paths():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     layer = doc.add_ocg("P-FIXT")
     shape = page.new_shape()
-    shape.draw_rect(pymupdf.Rect(150, 50, 200, 80))
+    shape.draw_rect(kit.Rect(150, 50, 200, 80))
     shape.finish(color=None, fill=(0, 0, 1), oc=layer)  # fill only
-    shape.draw_rect(pymupdf.Rect(50, 50, 100, 80))
+    shape.draw_rect(kit.Rect(50, 50, 100, 80))
     shape.finish(color=(1, 0, 0), fill=(0, 1, 0), width=0.5)  # fill + stroke
     shape.draw_polyline([(300, 300), (350, 300), (325, 340)])
     shape.finish(color=None, fill=(0.2, 0.2, 0.2))  # filled triangle (arrow head)
     shape.commit()
-    data = pe.extract_page(reopen(doc)[0], 0)
+    data = extract(reopen(doc)[0], 0)
     check_invariants(data)
     fill_only, fill_stroke, tri = data.paths
     assert fill_only.style == "" and fill_only.fill == "#0000ff" and fill_only.closed
@@ -533,7 +526,7 @@ def test_seqno_and_drawing_order_preserved():
         f"{10 + i * 5} 10 m {10 + i * 5} 100 l {10 + i * 5} 100 {12 + i * 5} 110 {14 + i * 5} 90 {16 + i * 5} 100 c S"
         for i in range(20)
     )
-    data = pe.extract_page(raw_page_doc(content)[0], 0)
+    data = extract(raw_page_doc(content)[0], 0)
     check_invariants(data)
     seqnos = [p.seqno for p in data.paths]
     assert seqnos == sorted(seqnos)
@@ -555,11 +548,11 @@ def test_build_geometry_accepts_both_drawing_formats_and_quads():
          "color": (0, 0, 1), "width": 0.25, "dashes": "[ 2 1 ] 0", "layer": "L2", "seqno": 2, "closePath": True},
     ]
     object_drawings = [
-        {**tuple_drawings[0], "items": [("qu", pymupdf.Quad((10, 10), (60, 20), (5, 40), (55, 50)))]},
-        {**tuple_drawings[1], "items": [("re", pymupdf.Rect(100, 100, 150, 120), 1)]},
-        {**tuple_drawings[2], "items": [("l", pymupdf.Point(0, 0), pymupdf.Point(10, 0)),
-                                        ("c", pymupdf.Point(10, 0), pymupdf.Point(12, 5), pymupdf.Point(18, 5),
-                                         pymupdf.Point(20, 0))]},
+        {**tuple_drawings[0], "items": [("qu", kit.Quad((10, 10), (60, 20), (5, 40), (55, 50)))]},
+        {**tuple_drawings[1], "items": [("re", kit.Rect(100, 100, 150, 120), 1)]},
+        {**tuple_drawings[2], "items": [("l", kit.Point(0, 0), kit.Point(10, 0)),
+                                        ("c", kit.Point(10, 0), kit.Point(12, 5), kit.Point(18, 5),
+                                         kit.Point(20, 0))]},
     ]
     identity = (1, 0, 0, 1, 0, 0)
     g1 = pe._build_geometry(tuple_drawings, identity, 600, 400)
@@ -611,7 +604,7 @@ def test_flatten_beziers_degenerate_inputs():
 
 
 def test_text_spans_split_on_padding_runs():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     page.insert_text((50, 50), 'HELLO   WORLD', fontsize=10)
     page.insert_text((50, 80), '2" V', fontsize=10)  # one space: one span
@@ -620,12 +613,12 @@ def test_text_spans_split_on_padding_runs():
     page.insert_text((50, 170), "   PADDED   ", fontsize=10)
     page.insert_text((50, 200), "    ", fontsize=10)  # blank span: skipped
     page = reopen(doc)[0]
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     check_invariants(data)
     assert [t.text for t in data.texts] == [
         "HELLO", "WORLD", '2" V', '(E)4"S  3/4"HW', '1/2"CW', '1/2"HWR', '3/4"HW', "PADDED",
     ]
-    words = {w[4]: w[:4] for w in page.get_text("words")}
+    words = {w[4]: w[:4] for w in page.words()}
     for t in data.texts:
         if t.text in words:  # split pieces get exact (character) bboxes
             assert t.bbox == pytest.approx(words[t.text], abs=0.01)
@@ -639,7 +632,7 @@ def test_text_split_on_glyph_gap():
     # The second string is positioned (TJ offset) far from the first inside one text object.
     content = "BT /F1 10 Tf 1 0 0 1 100 300 Tm [(2\"V) -2500 (4\"S)] TJ ET " \
               "BT /F1 10 Tf 1 0 0 1 100 200 Tm [(1/2) -150 (\"CW)] TJ ET"
-    data = pe.extract_page(raw_page_doc(content, font=True)[0], 0)
+    data = extract(raw_page_doc(content, font=True)[0], 0)
     check_invariants(data)
     texts = [t.text for t in data.texts]
     assert texts[:2] == ['2"V', '4"S']
@@ -653,7 +646,7 @@ def test_text_outside_clip_paths_is_dropped():
         "BT /F1 10 Tf 1 0 0 1 20 20 Tm (4\"S) Tj ET "  # outside: hidden
         "Q BT /F1 10 Tf 1 0 0 1 20 40 Tm (TITLE) Tj ET"  # unclipped
     )
-    data = pe.extract_page(raw_page_doc(content, font=True)[0], 0)
+    data = extract(raw_page_doc(content, font=True)[0], 0)
     assert [t.text for t in data.texts] == ['2"V', "TITLE"]
 
 
@@ -696,20 +689,14 @@ def test_control_characters_count_as_blanks():
     assert [t.text for t in out] == ['2" V']
 
 
-def test_text_extraction_isolates_malformed_spans():
-    class FakePage:
-        def get_text(self, *args, **kwargs):
-            good = {"chars": _chars("4\"S", x0=10, y0=20), "size": 8, "font": "Helv"}
-            bad = {"chars": [{"c": "X", "bbox": ("a", "b")}], "size": 8}
-            rotated = {"chars": [{"c": "U", "bbox": (100, 90, 110, 100)}, {"c": "P", "bbox": (100, 80, 110, 90)}],
-                       "size": 9}
-            return {"blocks": [
-                {"type": 1},  # image block
-                {"type": 0, "lines": [{"dir": (1, 0), "spans": [bad, good]},
-                                      {"dir": (0, -1), "spans": [rotated]}]},
-            ]}
-
-    texts = pe._extract_texts(FakePage(), (0, 1, -1, 0, 400, 0), 400, 600)  # /Rotate 90
+def test_text_extraction_isolates_malformed_spans(monkeypatch):
+    good = {"chars": _chars("4\"S", x0=10, y0=20), "size": 8, "font": "Helv"}
+    bad = {"chars": [{"c": "X", "bbox": ("a", "b")}], "size": 8}
+    rotated = {"chars": [{"c": "U", "bbox": (100, 90, 110, 100)}, {"c": "P", "bbox": (100, 80, 110, 90)}],
+               "size": 9}
+    lines = [{"dir": (1, 0), "spans": [bad, good]}, {"dir": (0, -1), "spans": [rotated]}]
+    monkeypatch.setattr(pe.eng, "text_lines", lambda page: lines)
+    texts = pe._extract_texts(object(), (0, 1, -1, 0, 400, 0), 400, 600)  # /Rotate 90
     assert [(t.text, t.angle, t.size, t.font) for t in texts] == [('4"S', -90.0, 8.0, "Helv"), ("UP", 0.0, 9.0, "")]
     # (10..25, 20..30) unrotated -> x' = 400 - y, y' = x
     assert texts[0].bbox == (370.0, 10.0, 380.0, 25.0)
@@ -718,25 +705,17 @@ def test_text_extraction_isolates_malformed_spans():
 
 @pytest.mark.parametrize("rotation", [0, 90])
 def test_autocad_shx_text_comments_become_spans(rotation):
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     page.insert_text((50, 50), "REAL TEXT", fontsize=10)
-    horiz = page.add_rect_annot(pymupdf.Rect(100, 100, 130, 108))
-    horiz.set_border(width=0)
-    vert = page.add_polygon_annot([(200, 200), (200, 150), (208, 150), (208, 200)])  # reads upwards
-    dup = page.add_rect_annot(pymupdf.Rect(50, 41, 110, 53))  # duplicates real text: skipped
-    note = page.add_rect_annot(pymupdf.Rect(300, 300, 340, 320))  # reviewer comment: ignored
-    for annot, content, title in (
-        (horiz, '2"V', "AutoCAD SHX Text"),
-        (vert, '4"S\n', "AutoCAD SHX Text"),
-        (dup, "REAL TEXT", "AutoCAD SHX Text"),
-        (note, "check slope", "J. Reviewer"),
-    ):
-        annot.set_info(content=content, title=title, subject=title)
-        annot.set_opacity(0)
-        annot.update()
+    shx = dict(T="AutoCAD SHX Text", Subj="AutoCAD SHX Text", CA=0)
+    page.add_rect_annot(kit.Rect(100, 100, 130, 108), Contents='2"V', **shx, BS=pikepdf.Dictionary(W=0))
+    page.add_polygon_annot([(200, 200), (200, 150), (208, 150), (208, 200)], Contents='4"S\n', **shx)  # upwards
+    page.add_rect_annot(kit.Rect(50, 41, 110, 53), Contents="REAL TEXT", **shx)  # duplicates real text: skipped
+    page.add_rect_annot(kit.Rect(300, 300, 340, 320), Contents="check slope", T="J. Reviewer",
+                        Subj="J. Reviewer")  # reviewer comment: ignored
     page.set_rotation(rotation)
-    data = pe.extract_page(reopen(doc)[0], 0)
+    data = extract(reopen(doc)[0], 0)
     check_invariants(data)
     by_text = {t.text: t for t in data.texts}
     assert set(by_text) == {"REAL TEXT", '2"V', '4"S'}
@@ -744,8 +723,8 @@ def test_autocad_shx_text_comments_become_spans(rotation):
     shx_h, shx_v = by_text['2"V'], by_text['4"S']
     assert shx_h.font == shx_v.font == "SHX"
     m = reopen(doc)[0].rotation_matrix
-    expect_h = pymupdf.Rect(100, 100, 130, 108) * m
-    expect_v = pymupdf.Rect(200, 150, 208, 200) * m
+    expect_h = kit.Rect(100, 100, 130, 108) * m
+    expect_v = kit.Rect(200, 150, 208, 200) * m
     assert shx_h.bbox == pytest.approx(tuple(expect_h), abs=0.01)
     assert shx_v.bbox == pytest.approx(tuple(expect_v), abs=0.01)
     assert shx_h.size == pytest.approx(8) and shx_v.size == pytest.approx(8)
@@ -756,19 +735,22 @@ def test_autocad_shx_text_comments_become_spans(rotation):
 @pytest.mark.parametrize("cropbox", [None, "[60 70 400 330]"])
 @pytest.mark.parametrize("rotation", [0, 90, 270])
 def test_shx_text_bbox_matches_annotation_rect(mediabox, cropbox, rotation):
-    """Raw xref reads must map PDF space exactly like PyMuPDF's own Annot.rect."""
-    doc = pymupdf.open()
+    """Annotation /Rect (PDF space) must map to display space like the page content does."""
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     lo = -100 if mediabox.startswith("[-100") else 0
-    add_raw_shx_annots(doc, page, [('3/4"HW', (lo + 150, 200, lo + 190, 208))])
-    doc.xref_set_key(page.xref, "MediaBox", mediabox)
+    annot_rect = (lo + 150, 200, lo + 190, 208)
+    add_raw_shx_annots(page, [('3/4"HW', annot_rect)])
+    page.obj.MediaBox = pikepdf.Array([float(v) for v in mediabox.strip("[]").split()])
     if cropbox:
-        doc.xref_set_key(page.xref, "CropBox", cropbox if lo == 0 else "[-60 -20 300 300]")
-    doc.xref_set_key(page.xref, "Rotate", str(rotation))
+        crop = cropbox if lo == 0 else "[-60 -20 300 300]"
+        page.obj.CropBox = pikepdf.Array([float(v) for v in crop.strip("[]").split()])
+    page.obj.Rotate = rotation
     page = reopen(doc)[0]
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     (span,) = data.texts
-    expected = next(page.annots()).rect * page.rotation_matrix
+    with pe.PDF_LOCK:
+        expected = kit.Rect(annot_rect) * page.engine().display_matrix
     assert span.text == '3/4"HW' and span.font == "SHX"
     assert span.bbox == pytest.approx(tuple(expected), abs=1e-3)
     assert span.size == pytest.approx(8)
@@ -776,15 +758,15 @@ def test_shx_text_bbox_matches_annotation_rect(mediabox, cropbox, rotation):
 
 
 def test_many_shx_comments_are_fast():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=2592, height=1728)
     rng = np.random.default_rng(1)
     specs = [(f'{i % 4 + 1}"V', (x, y, x + 30, y + 8)) for i, (x, y) in
              enumerate(zip(rng.uniform(0, 2500, 5000), rng.uniform(0, 1700, 5000)))]
-    add_raw_shx_annots(doc, page, specs)
+    add_raw_shx_annots(page, specs)
     page = reopen(doc)[0]
     t0 = time.perf_counter()
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     assert time.perf_counter() - t0 < 3.0
     assert len(data.texts) == 5000 and all(t.font == "SHX" for t in data.texts)
 
@@ -794,15 +776,15 @@ def test_many_shx_comments_are_fast():
 
 def test_has_vector_threshold_and_border():
     border = "0 0 0 RG 2 w 10 10 1204 772 re S 20 20 1184 752 re S"
-    data = pe.extract_page(raw_page_doc(border, 1224, 792)[0], 0)
+    data = extract(raw_page_doc(border, 1224, 792)[0], 0)
     assert not data.has_vector and not data.is_raster and len(data.segments) == 8
 
     few = border + "\n" + random_lines_content(100, 1224, 792)
-    data = pe.extract_page(raw_page_doc(few, 1224, 792)[0], 0)
+    data = extract(raw_page_doc(few, 1224, 792)[0], 0)
     assert not data.has_vector
 
     many = border + "\n" + random_lines_content(pe.VECTOR_MIN_LINEWORK, 1224, 792)
-    data = pe.extract_page(raw_page_doc(many, 1224, 792)[0], 0)
+    data = extract(raw_page_doc(many, 1224, 792)[0], 0)
     assert data.has_vector and not data.is_raster
     check_invariants(data)
 
@@ -811,34 +793,34 @@ def test_has_vector_threshold_and_border():
         f"{x} 100 m {x} 111 {x + 9} 120 {x + 20} 120 c {x + 31} 120 {x + 40} 111 {x + 40} 100 c S"
         for x in range(10, 1100, 50)
     )
-    data = pe.extract_page(raw_page_doc(circles, 1224, 792)[0], 0)
+    data = extract(raw_page_doc(circles, 1224, 792)[0], 0)
     assert len(data.segments) > pe.VECTOR_MIN_LINEWORK and not data.has_vector
 
 
 def test_raster_detection_image_only_page():
-    data = pe.extract_page(image_page_doc()[0], 0)
+    data = extract(image_page_doc()[0], 0)
     assert data.is_raster and not data.has_vector
     assert data.segments == [] and data.paths == []
 
     # two images tiling the page -> union coverage counts
-    halves = [pymupdf.Rect(0, 0, 612, 792), pymupdf.Rect(612, 0, 1224, 792)]
-    data = pe.extract_page(image_page_doc(rects=halves)[0], 0)
+    halves = [kit.Rect(0, 0, 612, 792), kit.Rect(612, 0, 1224, 792)]
+    data = extract(image_page_doc(rects=halves)[0], 0)
     assert data.is_raster
 
     # image on half the page only -> not a scan
-    data = pe.extract_page(image_page_doc(rects=[pymupdf.Rect(0, 0, 612, 792)])[0], 0)
+    data = extract(image_page_doc(rects=[kit.Rect(0, 0, 612, 792)])[0], 0)
     assert not data.is_raster
 
     # scanned background with real CAD linework on top -> vector, not raster
     lines = random_lines_content(400, 1224, 792)
-    data = pe.extract_page(image_page_doc(extra_content=lines)[0], 0)
+    data = extract(image_page_doc(extra_content=lines)[0], 0)
     assert data.has_vector and not data.is_raster
 
 
 def test_rotated_raster_page():
     doc = image_page_doc(width=792, height=1224)
     doc[0].set_rotation(90)
-    data = pe.extract_page(reopen(doc)[0], 0)
+    data = extract(reopen(doc)[0], 0)
     assert (data.width, data.height) == (1224, 792)
     assert data.is_raster and not data.has_vector
 
@@ -847,11 +829,10 @@ def test_rotated_raster_page():
 
 
 def _three_page_pdf(path: Path) -> Path:
-    doc = pymupdf.open()
+    doc = kit.Document()
     p0 = doc.new_page(width=1224, height=792)
     draw_scene(p0)
-    content = random_lines_content(300, 1224, 792, seed=3)
-    doc.update_stream(p0.get_contents()[0], doc.xref_stream(p0.get_contents()[0]) + b"\n" + content.encode())
+    p0.append_contents(random_lines_content(300, 1224, 792, seed=3))
     p1 = doc.new_page(width=600, height=400)
     draw_scene(p1)
     p1.set_rotation(90)
@@ -874,9 +855,9 @@ def test_extract_document_outputs_and_cache(tmp_path):
         check_invariants(page)
         assert page.image == f"pages/page_{i:03d}.png" and page.thumb == f"pages/thumb_{i:03d}.png"
         assert page.image_dpi == 100
-        img = pymupdf.Pixmap(str(out / page.image))
+        img = kit.Pixmap((out / page.image))
         assert abs(img.w - page.width * 100 / 72) <= 1 and abs(img.h - page.height * 100 / 72) <= 1
-        thumb = pymupdf.Pixmap(str(out / page.thumb))
+        thumb = kit.Pixmap((out / page.thumb))
         assert thumb.w == 200 and abs(thumb.h - 200 * page.height / page.width) <= 1
         assert (out / "cache" / f"page_{i:03d}.json.gz").is_file()
         assert pe.load_page(str(out), i) == page == page_from_json(to_json(page))
@@ -898,7 +879,7 @@ def cv2_gray(path: Path) -> np.ndarray:
 
 def test_columnar_cache_round_trips_and_reads_the_reference_layout():
     page = _scene_page(90)
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     doc = json.loads(pe._page_to_json(data))
     assert doc["format"] == pe.CACHE_FORMAT
     assert doc["segments"].keys() == {"id", "x1", "y1", "x2", "y2", "style", "path_id", "curve"}
@@ -909,7 +890,7 @@ def test_columnar_cache_round_trips_and_reads_the_reference_layout():
 def test_page_cache_is_compressed_and_legacy_json_still_loads(tmp_path):
     import gzip
 
-    data = pe.extract_page(_scene_page(0), 0)
+    data = extract(_scene_page(0), 0)
     (tmp_path / "cache").mkdir()
     (tmp_path / "cache" / "page_000.json").write_text(to_json(data))  # written by an earlier version
     assert pe.load_page(str(tmp_path), 0) == data
@@ -937,23 +918,23 @@ def test_extract_document_without_geometry_returns_stubs(tmp_path):
 
 def test_too_complex_page_keeps_no_geometry(monkeypatch):
     page = _scene_page(0)
-    assert pe.extract_page(page, 0).segments
+    assert extract(page, 0).segments
     monkeypatch.setattr(pe, "MAX_DRAWINGS_PER_PAGE", 3)
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     assert not data.segments and not data.paths and not data.has_vector and not data.is_raster
     assert data.warnings == [pe.WARN_TOO_COMPLEX] and data.texts  # text is still read
     monkeypatch.setattr(pe, "MAX_DRAWINGS_PER_PAGE", 10**9)
     monkeypatch.setattr(pe, "MAX_SEGMENTS_PER_PAGE", 5)
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     assert not data.segments and data.warnings == [pe.WARN_TOO_COMPLEX]
 
 
 def test_page_with_too_much_text_keeps_the_first_spans(monkeypatch):
     page = _scene_page(0)
-    full = pe.extract_page(page, 0)
+    full = extract(page, 0)
     assert len(full.texts) == 2 and not full.warnings
     monkeypatch.setattr(pe, "MAX_TEXTS_PER_PAGE", 1)
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     assert data.texts == full.texts[:1] and data.segments == full.segments  # linework is untouched
     assert data.warnings == [pe.WARN_TOO_MUCH_TEXT]
 
@@ -968,7 +949,7 @@ def test_render_page(tmp_path):
     out = tmp_path / "x" / "p1.png"
     dpi = pe.render_page(str(pdf), 1, str(out), 72)
     assert dpi == 72
-    pix = pymupdf.Pixmap(str(out))
+    pix = kit.Pixmap((out))
     assert (pix.w, pix.h) == (400, 600)  # rotated page -> display space
     with pytest.raises(IndexError):
         pe.render_page(str(pdf), 3, str(out), 72)
@@ -976,13 +957,13 @@ def test_render_page(tmp_path):
 
 def test_huge_sheet_render_is_capped(tmp_path, monkeypatch):
     monkeypatch.setattr(pe, "MAX_RENDER_PIXELS", 400_000)
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=2592, height=1728)  # 36x24 in
     draw_scene(page)
     pdf = save(doc, tmp_path / "big.pdf")
     (page_data,) = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=150)
     assert page_data.image_dpi < 150
-    pix = pymupdf.Pixmap(str(tmp_path / "o" / page_data.image))
+    pix = kit.Pixmap((tmp_path / "o" / page_data.image))
     assert pix.w * pix.h <= 400_000
     assert abs(pix.w - page_data.width * page_data.image_dpi / 72) <= 1
 
@@ -1000,18 +981,18 @@ def test_open_errors(tmp_path):
     junk.write_bytes(np.random.default_rng(0).integers(0, 256, 4000, dtype=np.uint8).tobytes())
     html = tmp_path / "page.pdf"
     html.write_bytes(b"<html><body>not a drawing</body></html>")
-    ok = pymupdf.open()
+    ok = kit.Document()
     ok.new_page()
     truncated = tmp_path / "trunc.pdf"
     truncated.write_bytes(ok.tobytes()[:60])
     locked = tmp_path / "locked.pdf"
-    d = pymupdf.open()
+    d = kit.Document()
     d.new_page().insert_text((50, 50), "secret")
-    d.save(str(locked), encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="user")
+    d.save(locked, owner_pw="owner", user_pw="user")
     for bad in (empty, junk, html, truncated, locked):
         with pytest.raises(ValueError) as exc:
             pe.extract_document(str(bad), str(tmp_path / "o"))
-        msg = str(exc.value)  # a sentence for the estimator: no internal file name, no MuPDF detail
+        msg = str(exc.value)  # a sentence for the estimator: no internal file name, no engine detail
         assert "PDF" in msg and msg.endswith(".") and bad.name not in msg
     with pytest.raises(ValueError, match="password"):
         pe.render_page(str(locked), 0, str(tmp_path / "x.png"), 72)
@@ -1019,10 +1000,10 @@ def test_open_errors(tmp_path):
 
 def test_owner_password_only_pdf_is_readable(tmp_path):
     path = tmp_path / "restricted.pdf"
-    d = pymupdf.open()
+    d = kit.Document()
     page = d.new_page(width=600, height=400)
     draw_scene(page)
-    d.save(str(path), encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="", permissions=0)
+    d.save(path, owner_pw="owner", user_pw="", permissions=0)
     (data,) = pe.extract_document(str(path), str(tmp_path / "o"))
     assert len(data.segments) > 20 and data.texts
 
@@ -1052,18 +1033,18 @@ def test_render_failure_writes_placeholder(tmp_path, monkeypatch):
     def boom(page, dpi):
         raise RuntimeError("simulated render failure")
 
-    monkeypatch.setattr(pe, "_render_pixmap", boom)
+    monkeypatch.setattr(pe, "_render_image", boom)
     pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=50, thumb_width=64)
     for p in pages:
-        pix = pymupdf.Pixmap(str(tmp_path / "o" / p.image))
+        pix = kit.Pixmap((tmp_path / "o" / p.image))
         assert abs(pix.w - p.width * 50 / 72) <= 1
         assert set(pix.samples) == {255}
-        assert pymupdf.Pixmap(str(tmp_path / "o" / p.thumb)).w == 64
+        assert kit.Pixmap((tmp_path / "o" / p.thumb)).w == 64
     assert pages[0].has_vector  # geometry is unaffected by the render failure
 
 
 def test_garbage_content_streams_do_not_crash(tmp_path):
-    doc = pymupdf.open()
+    doc = kit.Document()
     garbage = [
         b"q 1 0 0 RG BT /F9 12 Tf (x) Tj ]]] << /Foo 10 10 m 100 l S Q",
         b"0 0 0 RG 1 w 10 10 m 100 100 l S BI /W 10 /H 10 /BPC 8 /CS /G ID \x00\x01 EI",
@@ -1071,16 +1052,15 @@ def test_garbage_content_streams_do_not_crash(tmp_path):
         b"0 0 0 RG 1 w 10 10 m 100 100 l S q q q q 1e400 0 0 1 0 0 cm 5 5 m 50 50 l S",
     ]
     for content in garbage:
-        page = doc.new_page(width=300, height=300)
-        xref = doc.get_new_xref()
-        doc.update_object(xref, "<<>>")
-        doc.update_stream(xref, content)
-        doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
+        doc.new_page(width=300, height=300).set_contents(content)
     page = doc.new_page(width=300, height=300)
-    doc.xref_set_key(page.xref, "Contents", "999 0 R")  # dangling reference
+    page.obj.Contents = pikepdf.Name("/DANGLE")  # becomes a dangling reference below
     page = doc.new_page(width=300, height=300)
-    doc.xref_set_key(page.xref, "MediaBox", "[0 0 0 0]")  # degenerate size
-    pdf = save(doc, tmp_path / "garbage.pdf")
+    page.obj.MediaBox = pikepdf.Array([0, 0, 0, 0])  # degenerate size
+    buf = io.BytesIO()
+    doc.pdf.save(buf, object_stream_mode=pikepdf.ObjectStreamMode.disable)
+    pdf = tmp_path / "garbage.pdf"
+    pdf.write_bytes(buf.getvalue().replace(b"/DANGLE", b"999 0 R"))
     pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=36)
     assert len(pages) == 6
     for p in pages:
@@ -1111,7 +1091,7 @@ def test_performance_100k_lines():
     content = random_lines_content(100_000, 2592, 1728, seed=7)
     page = raw_page_doc(content, 2592, 1728)[0]
     t0 = time.perf_counter()
-    data = pe.extract_page(page, 0)
+    data = extract(page, 0)
     elapsed = time.perf_counter() - t0
     assert len(data.segments) == 100_000 and len(data.paths) == 100_000
     assert data.has_vector
@@ -1127,19 +1107,16 @@ def test_performance_100k_lines():
 
 @pytest.mark.skipif(not SCAN_SET.is_file(), reason="client sample set not available")
 def test_scan_set_raster_set(tmp_path):
-    doc = pymupdf.open(str(SCAN_SET))
-    try:
-        first = pe.extract_page(doc[0], 0)
+    with pe.PDF_LOCK, pe.open_pdf(str(SCAN_SET)) as doc:
+        first = pe.extract_page(doc.load_page(0), 0)
         assert first.is_raster and not first.has_vector
         assert (first.width, first.height, first.rotation) == (1224, 792, 0)
         for i in range(1, doc.page_count):
-            data = pe.extract_page(doc[i], i)
+            data = pe.extract_page(doc.load_page(i), i)
             assert data.is_raster and not data.has_vector
-    finally:
-        doc.close()
     out = tmp_path / "scan_set.png"  # rendered only into pytest's temp dir
     assert pe.render_page(str(SCAN_SET), 0, str(out), 150) == 150
-    pix = pymupdf.Pixmap(str(out))
+    pix = kit.Pixmap((out))
     assert (pix.w, pix.h) == (2550, 1650)
 
 
@@ -1153,7 +1130,7 @@ def test_generated_fixtures_smoke(pdf, tmp_path):
     pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=72, thumb_width=120)
     assert pages
     rng = np.random.default_rng(0)
-    doc = pymupdf.open(str(pdf))
+    doc = kit.Document(pdf)
     for p in pages:
         check_invariants(p)
         assert (tmp_path / "o" / p.image).is_file()
@@ -1176,9 +1153,9 @@ def test_generated_rotated_variant_matches_unrotated_plan():
     """The /Rotate 90 variant displays exactly like the plain plan: so must its extraction."""
     from scipy.spatial import cKDTree
 
-    rotated = pe.extract_page(pymupdf.open(str(GENERATED / "plan_rotated.pdf"))[0], 0)
-    basic_doc = pymupdf.open(str(GENERATED / "set_basic.pdf"))
-    candidates = (pe.extract_page(page, page.number) for page in basic_doc)
+    rotated = extract(kit.Document(GENERATED / "plan_rotated.pdf")[0], 0)
+    basic_doc = kit.Document(GENERATED / "set_basic.pdf")
+    candidates = (extract(page, page.index) for page in basic_doc)
     plain = next(
         (p for p in candidates if (len(p.segments), len(p.texts)) == (len(rotated.segments), len(rotated.texts))),
         None,

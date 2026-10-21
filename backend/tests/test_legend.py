@@ -8,7 +8,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-import pymupdf
+import numpy as np
 import pytest
 
 from app.pipeline.labels import find_pipe_labels
@@ -32,6 +32,7 @@ from app.pipeline.types import (
     TextSpan,
     legend_from_dict,
 )
+from tests import pdf_testkit as kit
 from tests.legend_helpers import (
     abbreviation_rows,
     draw_legend_sheet,
@@ -178,7 +179,7 @@ def test_classify_fixture_text(text, expected):
 
 @pytest.fixture(scope="module")
 def legend_page() -> PageData:
-    doc = pymupdf.open()
+    doc = kit.Document()
     draw_legend_sheet(new_page(doc))
     return extract(doc[0], 0)
 
@@ -264,7 +265,7 @@ def test_source_pages(legend):
 
 
 def test_plumbing_tokens_never_remapped_to_hydronic():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = new_page(doc)
     put_text(page, 60, 50, "ABBREVIATIONS", 8)
     abbreviation_rows(page, 60, 70, [("HWR", "HEATING HOT WATER RETURN"), ("RD", "REFRIGERANT DISCHARGE"),
@@ -279,7 +280,7 @@ def test_plumbing_tokens_never_remapped_to_hydronic():
 
 
 def test_abbreviation_list_needs_rows_or_header():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = new_page(doc)
     abbreviation_rows(page, 60, 70, [("CW", "COLD WATER"), ("HW", "HOT WATER")])  # 2 rows, no header
     abbreviation_rows(page, 400, 300, [("SS", "SANITARY SEWER")])  # 1 row under a header
@@ -290,7 +291,7 @@ def test_abbreviation_list_needs_rows_or_header():
 
 
 def test_exploded_dashes_and_masked_inline_text():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = new_page(doc)
     # a vent sample drawn as loose 5 pt dashes broken by 'V'
     for x in range(60, 85, 7):
@@ -301,13 +302,13 @@ def test_exploded_dashes_and_masked_inline_text():
     put_text(page, 140, 70, "VENT")
     # a continuous gas line with 'G' drawn on a white mask
     page.draw_line((60, 90), (130, 90), width=0.8)
-    page.draw_rect(pymupdf.Rect(90, 86, 100, 94), color=None, fill=(1, 1, 1))
+    page.draw_rect(kit.Rect(90, 86, 100, 94), color=None, fill=(1, 1, 1))
     put_text(page, 92.5, 90, "G")
     put_text(page, 140, 90, "GAS PIPING")
     # a long rule and a boxed sample are not line types
     page.draw_line((60, 120), (400, 120), width=0.8)
     put_text(page, 408, 120, "COLD WATER")
-    page.draw_rect(pymupdf.Rect(60, 135, 130, 145), width=0.5)
+    page.draw_rect(kit.Rect(60, 135, 130, 145), width=0.5)
     put_text(page, 138, 140, "HOT WATER")
     lg = parse_legend_page(extract(doc[0], 0))
     got = {(lt.abbreviation, lt.system) for lt in lg.line_types}
@@ -317,7 +318,7 @@ def test_exploded_dashes_and_masked_inline_text():
 
 
 def test_legend_aliases_drive_label_parsing(legend):
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = new_page(doc)
     put_text(page, 100, 100, '3/4"SCW')
     put_text(page, 100, 200, '3/4"CWS')
@@ -333,7 +334,7 @@ def test_legend_aliases_drive_label_parsing(legend):
 
 @pytest.fixture(scope="module")
 def schedule_tags() -> dict[str, FixtureTagInfo]:
-    doc = pymupdf.open()
+    doc = kit.Document()
     draw_schedule_sheet(new_page(doc))
     return parse_schedule_page(extract(doc[0], 0))
 
@@ -391,7 +392,7 @@ def test_non_fixture_tables_and_notes_ignored(schedule_tags):
 
 
 def test_text_only_table_with_stacked_headers():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = new_page(doc)
     put_text(page, 60, 50, "FIXTURE CONNECTION SCHEDULE", 8)
     for x, top, bottom in [(60, "", "TAG"), (100, "", "DESCRIPTION"), (260, "COLD", "WATER"), (300, "HOT", "WATER"),
@@ -412,7 +413,7 @@ def test_text_only_table_with_stacked_headers():
 
 
 def test_group_header_and_mark_beats_fixture_column():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = new_page(doc)
     table(page, 60, 80, "PLUMBING FIXTURE SCHEDULE", [], [
         ["P-1", "LAVATORY", '1/2"', '1/2"', '2"', '1-1/2"'],
@@ -427,16 +428,14 @@ def test_group_header_and_mark_beats_fixture_column():
 # ======================================================================== build / merge
 
 
-def _image_page(doc: pymupdf.Document) -> None:
+def _image_page(doc: "kit.Document") -> None:
     page = new_page(doc)
-    pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 200, 130), False)
-    pix.clear_with(200)
-    page.insert_image(page.rect, pixmap=pix)
+    page.insert_image(page.rect, np.full((130, 200), 200, dtype=np.uint8))
 
 
 @pytest.fixture(scope="module")
 def drawing_set() -> tuple[list[PageData], list[SheetMeta]]:
-    doc = pymupdf.open()
+    doc = kit.Document()
     plan = new_page(doc)  # 0: a plan with labels and a note pointing at the legend
     put_text(plan, 100, 100, '2"V')
     put_text(plan, 100, 120, '3/4"SCW')
@@ -598,13 +597,13 @@ def test_client_raster_set_yields_empty_legend():
     sample = REPO / "samples" / "scan_set.pdf"
     if not sample.exists():
         pytest.skip("client sample not present")
-    doc = pymupdf.open(str(sample))
+    doc = kit.Document(sample)
     pages = [extract(doc[i], i) for i in range(len(doc))]
     metas = [SheetMeta(sheet_type="legend" if i == 10 else "schedule" if i == 15 else "plan") for i in range(len(doc))]
     assert build_legend(pages, metas) == Legend()
 
 
-def _synthetic_doc(tmp_dir: Path) -> tuple[pymupdf.Document, dict]:
+def _synthetic_doc(tmp_dir: Path) -> tuple["kit.Document", dict]:
     pdf, truth = GENERATED / "set_basic.pdf", GENERATED / "set_basic.truth.json"
     if not (pdf.exists() and truth.exists()):
         try:
@@ -614,7 +613,7 @@ def _synthetic_doc(tmp_dir: Path) -> tuple[pymupdf.Document, dict]:
             truth = pdf.with_name("set_basic.truth.json")
         except Exception as exc:  # the generator is owned elsewhere; never fail on its account
             pytest.skip(f"synthetic set unavailable: {exc}")
-    return pymupdf.open(str(pdf)), json.loads(truth.read_text())
+    return kit.Document(pdf), json.loads(truth.read_text())
 
 
 def _sheet_index(truth: dict, number: str) -> int | None:
@@ -654,7 +653,7 @@ def test_merge_sanitizes_aliases_from_any_source():
 
 
 def test_symbol_header_and_tag_fallback():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = new_page(doc)
     table(page, 60, 80, "PLUMBING FIXTURE SCHEDULE", ["SYMBOL", "DESCRIPTION", "COLD WATER", "WASTE", "VENT"], [
         ["HB-1", "FROST PROOF, KEYED", '3/4"', "", ""],  # no keyword: the tag decides (hose bibb)

@@ -1,10 +1,9 @@
-"""Helpers for tests/test_fixtures.py: synthetic vector sheets drawn with PyMuPDF.
+"""Helpers for tests/test_fixtures.py: synthetic vector sheets drawn with the test PDF kit.
 
-`page_data_from_pdf` converts a PyMuPDF page into the pipeline's `PageData` following
-the contract in app/pipeline/types.py (display space, style keys, flattened curves).
-It deliberately mirrors what `pipeline/pdf_extract.py` produces so the fixture module
-can be tested in isolation; when the real extractor is available the tests also run
-through it.
+`page_data_from_pdf` converts a page into the pipeline's `PageData` following the
+contract in app/pipeline/types.py (display space, style keys, flattened curves) with a
+deliberately simple converter, so the fixture module can be tested in isolation; the
+tests also run through the real extractor.
 """
 from __future__ import annotations
 
@@ -12,9 +11,12 @@ import math
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
-import pymupdf
-
 from app.pipeline.types import PageData, Segment, Style, TextSpan, VPath
+
+try:
+    import pdf_testkit as kit
+except ImportError:  # tests/ became a package
+    from tests import pdf_testkit as kit  # type: ignore[no-redef]
 
 FONT = "helv"
 
@@ -31,10 +33,7 @@ def _hex(c) -> str:
 def _dash(d) -> str:
     if not d:
         return ""
-    s = str(d).strip()
-    if s.startswith("["):
-        s = s[1 : s.index("]")]
-    return " ".join(s.split())
+    return " ".join(f"{v:g}" for v in d)
 
 
 def _bezier(p0, p1, p2, p3, n=8):
@@ -46,11 +45,11 @@ def _bezier(p0, p1, p2, p3, n=8):
     return out
 
 
-def page_data_from_pdf(page: pymupdf.Page, index: int = 0) -> PageData:
+def page_data_from_pdf(page: "kit.Page", index: int = 0) -> PageData:
     m = page.rotation_matrix
 
     def tp(x: float, y: float) -> tuple[float, float]:
-        p = pymupdf.Point(x, y) * m
+        p = kit.Point(x, y) * m
         return (p.x, p.y)
 
     styles: dict[str, Style] = {}
@@ -94,11 +93,6 @@ def page_data_from_pdf(page: pymupdf.Page, index: int = 0) -> PageData:
                 q = [tp(r.x0, r.y0), tp(r.x1, r.y0), tp(r.x1, r.y1), tp(r.x0, r.y1)]
                 for a, b in zip(q, q[1:] + q[:1]):
                     add(a, b)
-            elif op == "qu":
-                qd = it[1]
-                q = [tp(qd.ul.x, qd.ul.y), tp(qd.ur.x, qd.ur.y), tp(qd.lr.x, qd.lr.y), tp(qd.ll.x, qd.ll.y)]
-                for a, b in zip(q, q[1:] + q[:1]):
-                    add(a, b)
         if d.get("closePath") and first is not None and last is not None and math.dist(first, last) > 1e-6:
             add(last, first)
         if not sids:
@@ -111,16 +105,13 @@ def page_data_from_pdf(page: pymupdf.Page, index: int = 0) -> PageData:
         )
 
     texts: list[TextSpan] = []
-    for b in page.get_text("dict")["blocks"]:
-        for line in b.get("lines", []):
-            dx, dy = line.get("dir", (1, 0))
-            ang = round(math.degrees(math.atan2(-dy, dx)), 1)
-            for s in line["spans"]:
-                if not s["text"].strip():
-                    continue
-                r = pymupdf.Rect(s["bbox"]) * m
-                r.normalize()
-                texts.append(TextSpan(len(texts), s["text"], (r.x0, r.y0, r.x1, r.y1), s["size"], ang, s.get("font", "")))
+    for line in page.text_lines():  # spans already in display space
+        dx, dy = line["dir"]
+        ang = round(math.degrees(math.atan2(-dy, dx)), 1)
+        for s in line["spans"]:
+            if not s["text"].strip():
+                continue
+            texts.append(TextSpan(len(texts), s["text"], tuple(s["bbox"]), round(s["size"], 2), ang, s.get("font", "")))
     rect = page.rect
     return PageData(
         index=index, width=rect.width, height=rect.height, rotation=page.rotation, has_vector=len(segs) > 50,
@@ -131,70 +122,70 @@ def page_data_from_pdf(page: pymupdf.Page, index: int = 0) -> PageData:
 # ----------------------------------------------------------------------------- drawing kit
 
 
-def text_centered(page: pymupdf.Page, cx: float, cy: float, text: str, size: float = 6.0, rotate: int = 0) -> None:
-    w = pymupdf.get_text_length(text, fontname=FONT, fontsize=size)
+def text_centered(page: "kit.Page", cx: float, cy: float, text: str, size: float = 6.0, rotate: int = 0) -> None:
+    w = kit.text_length(text, fontname=FONT, fontsize=size)
     if rotate == 90:  # reads bottom-to-top
         page.insert_text((cx + 0.35 * size, cy + w / 2), text, fontsize=size, fontname=FONT, rotate=90)
     else:
         page.insert_text((cx - w / 2, cy + 0.35 * size), text, fontsize=size, fontname=FONT)
 
 
-def tag_oval(page, cx, cy, text, size=6.0, rotate=0) -> pymupdf.Rect:
-    w = pymupdf.get_text_length(text, fontname=FONT, fontsize=size) + 1.6 * size
+def tag_oval(page, cx, cy, text, size=6.0, rotate=0) -> kit.Rect:
+    w = kit.text_length(text, fontname=FONT, fontsize=size) + 1.6 * size
     h = 1.9 * size
-    r = pymupdf.Rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+    r = kit.Rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
     if rotate == 90:
-        r = pymupdf.Rect(cx - h / 2, cy - w / 2, cx + h / 2, cy + w / 2)
+        r = kit.Rect(cx - h / 2, cy - w / 2, cx + h / 2, cy + w / 2)
     page.draw_oval(r, color=(0, 0, 0), width=0.5)
     text_centered(page, cx, cy, text, size, rotate)
     return r
 
 
-def tag_slot_pieces(page, cx, cy, text, size=6.0) -> pymupdf.Rect:
+def tag_slot_pieces(page, cx, cy, text, size=6.0) -> kit.Rect:
     """Oval drawn the CAD way: two half-circle arcs and two straight lines, separate paths."""
-    tw = pymupdf.get_text_length(text, fontname=FONT, fontsize=size)
+    tw = kit.text_length(text, fontname=FONT, fontsize=size)
     r = 0.95 * size
     xl, xr = cx - tw / 2 - 0.2 * size, cx + tw / 2 + 0.2 * size
     page.draw_line((xl, cy - r), (xr, cy - r), width=0.5)
     page.draw_line((xl, cy + r), (xr, cy + r), width=0.5)
     sh = page.new_shape()
-    sh.draw_sector((xr, cy), (xr, cy - r), -180, fullSector=False)
-    sh.finish(width=0.5, color=(0, 0, 0), closePath=False)
+    sh.draw_sector((xr, cy), (xr, cy - r), -180)
+    sh.finish(width=0.5, color=(0, 0, 0), close_path=False)
     sh.commit()
     sh = page.new_shape()
-    sh.draw_sector((xl, cy), (xl, cy + r), -180, fullSector=False)
-    sh.finish(width=0.5, color=(0, 0, 0), closePath=False)
+    sh.draw_sector((xl, cy), (xl, cy + r), -180)
+    sh.finish(width=0.5, color=(0, 0, 0), close_path=False)
     sh.commit()
     text_centered(page, cx, cy, text, size)
-    return pymupdf.Rect(xl - r, cy - r, xr + r, cy + r)
+    return kit.Rect(xl - r, cy - r, xr + r, cy + r)
 
 
-def tag_rounded(page, cx, cy, text, size=6.0) -> pymupdf.Rect:
-    w = pymupdf.get_text_length(text, fontname=FONT, fontsize=size) + 1.4 * size
+def tag_rounded(page, cx, cy, text, size=6.0) -> kit.Rect:
+    w = kit.text_length(text, fontname=FONT, fontsize=size) + 1.4 * size
     h = 1.8 * size
-    r = pymupdf.Rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+    r = kit.Rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
     page.draw_rect(r, color=(0, 0, 0), width=0.5, radius=0.35)
     text_centered(page, cx, cy, text, size)
     return r
 
 
-def tag_circle(page, cx, cy, text, radius, size=6.0) -> pymupdf.Rect:
+def tag_circle(page, cx, cy, text, radius, size=6.0) -> kit.Rect:
     page.draw_circle((cx, cy), radius, color=(0, 0, 0), width=0.5)
     text_centered(page, cx, cy, text, size)
-    return pymupdf.Rect(cx - radius, cy - radius, cx + radius, cy + radius)
+    return kit.Rect(cx - radius, cy - radius, cx + radius, cy + radius)
 
 
-def hexagon(page, cx, cy, rx, ry, divider=False) -> pymupdf.Rect:
+def hexagon(page, cx, cy, rx, ry, divider=False) -> kit.Rect:
     pts = [(cx - rx, cy), (cx - rx / 2, cy - ry), (cx + rx / 2, cy - ry), (cx + rx, cy), (cx + rx / 2, cy + ry), (cx - rx / 2, cy + ry)]
-    page.draw_polyline(pts + [pts[0]], color=(0, 0, 0), width=0.5, closePath=True)
+    page.draw_polyline(pts + [pts[0]], color=(0, 0, 0), width=0.5, close_path=True)
     if divider:
         page.draw_line((cx - rx, cy), (cx + rx, cy), width=0.5)
-    return pymupdf.Rect(cx - rx, cy - ry, cx + rx, cy + ry)
+    return kit.Rect(cx - rx, cy - ry, cx + rx, cy + ry)
 
 
-def tag_hex_numbered(page, cx, cy, text, num, size=6.0) -> pymupdf.Rect:
+def tag_hex_numbered(page, cx, cy, text, num, size=6.0) -> kit.Rect:
     """Equipment tag: hexagon split by a line, letters on top, number below ('HU' / '1')."""
-    r = hexagon(page, cx, cy, 1.6 * size + 0.5 * pymupdf.get_text_length(text, fontname=FONT, fontsize=size), 1.45 * size, True)
+    r = hexagon(page, cx, cy, 1.6 * size + 0.5 * kit.text_length(text, fontname=FONT, fontsize=size), 1.45 * size, True)
     text_centered(page, cx, cy - 0.72 * size, text, size)
     text_centered(page, cx, cy + 0.75 * size, num, size)
     return r
@@ -208,7 +199,7 @@ def grid_bubble(page, cx, cy, label, radius=14.0, line_to=None, size=14.0) -> No
 
 def delta(page, cx, cy, label, size=6.0) -> None:
     s = 1.6 * size
-    page.draw_polyline([(cx, cy - s), (cx + s, cy + s * 0.8), (cx - s, cy + s * 0.8), (cx, cy - s)], width=0.5, closePath=True)
+    page.draw_polyline([(cx, cy - s), (cx + s, cy + s * 0.8), (cx - s, cy + s * 0.8), (cx, cy - s)], width=0.5, close_path=True)
     text_centered(page, cx, cy + 0.2 * size, label, size)
 
 
@@ -220,26 +211,26 @@ def leader(page, pts: list[tuple[float, float]]) -> None:
     l, w = 3.0, 1.2
     p1 = (x1 - l * math.cos(a) + w * math.sin(a), y1 - l * math.sin(a) - w * math.cos(a))
     p2 = (x1 - l * math.cos(a) - w * math.sin(a), y1 - l * math.sin(a) + w * math.cos(a))
-    page.draw_polyline([(x1, y1), p1, p2, (x1, y1)], color=(0, 0, 0), fill=(0, 0, 0), width=0.2, closePath=True)
+    page.draw_polyline([(x1, y1), p1, p2, (x1, y1)], color=(0, 0, 0), fill=(0, 0, 0), width=0.2, close_path=True)
 
 
-def toilet(page, x, y) -> pymupdf.Rect:
+def toilet(page, x, y) -> kit.Rect:
     """Water closet plan symbol: tank rectangle + bowl ellipse (27 x 45 pt at 1/4")."""
-    page.draw_rect(pymupdf.Rect(x, y, x + 27, y + 10), width=0.5)
-    page.draw_oval(pymupdf.Rect(x + 3, y + 10, x + 24, y + 45), width=0.5)
-    return pymupdf.Rect(x, y, x + 27, y + 45)
+    page.draw_rect(kit.Rect(x, y, x + 27, y + 10), width=0.5)
+    page.draw_oval(kit.Rect(x + 3, y + 10, x + 24, y + 45), width=0.5)
+    return kit.Rect(x, y, x + 27, y + 45)
 
 
-def floor_drain(page, cx, cy, r=4.0) -> pymupdf.Rect:
+def floor_drain(page, cx, cy, r=4.0) -> kit.Rect:
     """Floor drain symbol: circle with an inscribed square and a cross."""
     page.draw_circle((cx, cy), r, width=0.5)
     s = r * 0.62
-    page.draw_rect(pymupdf.Rect(cx - s, cy - s, cx + s, cy + s), width=0.35)
+    page.draw_rect(kit.Rect(cx - s, cy - s, cx + s, cy + s), width=0.35)
     page.draw_line((cx - s, cy), (cx + s, cy), width=0.35)
-    return pymupdf.Rect(cx - r, cy - r, cx + r, cy + r)
+    return kit.Rect(cx - r, cy - r, cx + r, cy + r)
 
 
-def chiral_block(page, ox, oy, rot=0, mirror=False, scale=1.0, variant="full") -> pymupdf.Rect:
+def chiral_block(page, ox, oy, rot=0, mirror=False, scale=1.0, variant="full") -> kit.Rect:
     """Asymmetric test symbol (body + triangle + offset dot), placed with rotation/mirror.
 
     Local geometry spans x in [0, 24], y in [0, 12]. ``variant='body'`` draws only the
@@ -256,7 +247,7 @@ def chiral_block(page, ox, oy, rot=0, mirror=False, scale=1.0, variant="full") -
 
     def poly(points, close=True):
         pts = [T(*p) for p in points]
-        page.draw_polyline(pts + ([pts[0]] if close else []), width=0.5, closePath=close)
+        page.draw_polyline(pts + ([pts[0]] if close else []), width=0.5, close_path=close)
 
     poly([(0, 2), (16, 2), (16, 10), (0, 10)])
     if variant == "full":
@@ -267,7 +258,7 @@ def chiral_block(page, ox, oy, rot=0, mirror=False, scale=1.0, variant="full") -
         page.draw_line(a, b, width=0.5)
     xs = [T(x, y)[0] for x in (0, 24) for y in (0, 12)]
     ys = [T(x, y)[1] for x in (0, 24) for y in (0, 12)]
-    return pymupdf.Rect(min(xs), min(ys), max(xs), max(ys))
+    return kit.Rect(min(xs), min(ys), max(xs), max(ys))
 
 
 # ----------------------------------------------------------------------------- the test sheet
@@ -277,11 +268,11 @@ def chiral_block(page, ox, oy, rot=0, mirror=False, scale=1.0, variant="full") -
 class SheetTruth:
     tags: dict[str, int] = field(default_factory=dict)  # expected find_fixture_tags tag -> count
     plan_fixtures: dict[str, int] = field(default_factory=dict)  # expected detect_fixtures type -> count
-    toilet_bbox: Optional[pymupdf.Rect] = None
+    toilet_bbox: Optional["kit.Rect"] = None
     riser_bbox: Optional[tuple[float, float, float, float]] = None
     plan_bbox: Optional[tuple[float, float, float, float]] = None
     legend_fd_bbox: Optional[tuple[float, float, float, float]] = None
-    fd_symbols: list[pymupdf.Rect] = field(default_factory=list)
+    fd_symbols: list["kit.Rect"] = field(default_factory=list)
 
 
 def _inc(d: dict[str, int], k: str, n: int = 1) -> None:
@@ -290,7 +281,7 @@ def _inc(d: dict[str, int], k: str, n: int = 1) -> None:
 
 def build_tag_sheet(path: str) -> SheetTruth:
     """A 36x24 sheet with a plan, a riser view repeating tags, a legend and many distractors."""
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=2592, height=1728)
     t = SheetTruth(plan_bbox=(100, 100, 1500, 1200), riser_bbox=(1600, 100, 2400, 900))
 
@@ -329,7 +320,7 @@ def build_tag_sheet(path: str) -> SheetTruth:
 
     # ---- plan: distractors
     text_centered(page, 300, 700, "MENS", 8)
-    page.draw_rect(pymupdf.Rect(290, 708, 310, 718), width=0.5); text_centered(page, 300, 713, "128")
+    page.draw_rect(kit.Rect(290, 708, 310, 718), width=0.5); text_centered(page, 300, 713, "128")
     text_centered(page, 380, 700, "JANITOR", 8)
     text_centered(page, 300, 760, "PROVIDE WC PER SPECIFICATION AND CONNECT TO 4\"S", 6)
     text_centered(page, 300, 780, "S", 6)  # bare single letter

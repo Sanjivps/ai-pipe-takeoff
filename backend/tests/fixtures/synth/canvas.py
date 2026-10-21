@@ -1,4 +1,4 @@
-"""Drawing surface that maps *sheet space* onto a PyMuPDF page.
+"""Drawing surface that maps *sheet space* onto a PDF page (``app.pdfdraw`` on pikepdf).
 
 Sheet builders draw in sheet points (y down, origin top-left of the sheet as the
 reader sees it). The canvas applies, in order:
@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Literal, Sequence
+from typing import Any, Literal, Optional, Sequence
 
-import pymupdf
+import numpy as np
+import pikepdf
+
+from app import pdfdraw
 
 from . import shxfont
 from .geom import BBox, Pt, bbox_of, dist, text_axes
@@ -26,28 +29,36 @@ from .styles import Pen, RenderOptions
 Anchor = Literal["l", "c", "r"]
 VAlign = Literal["base", "mid", "top", "bottom"]
 
-FONT_ASC = 1.075  # Helvetica ascender (what PyMuPDF reports for span bboxes)
+FONT_ASC = 1.075  # Helvetica ascender (what the PDF engine reports for span bboxes)
 FONT_DESC = 0.299
 CAP = 0.72  # cap height / font size
 
 
 def text_width(s: str, size: float, bold: bool = False) -> float:
     """Advance width of ``s`` in Helvetica. Used for ALL layout (also in SHX mode)."""
-    return pymupdf.get_text_length(s, "hebo" if bold else "helv", size)
+    return pdfdraw.text_width(s, size, "hebo" if bold else "helv")
+
+
+def _f32(v: float) -> float:
+    return float(np.float32(v))
 
 
 class Canvas:
-    def __init__(self, doc: pymupdf.Document, page: pymupdf.Page, opts: RenderOptions, ocgs: dict[str, int],
-                 rng: random.Random):
-        self.doc = doc
+    def __init__(self, pdf: pikepdf.Pdf, page: pikepdf.Page, opts: RenderOptions,
+                 ocgs: dict[str, tuple[str, Any]], rng: random.Random):
+        self.pdf = pdf
         self.page = page
         self.opts = opts
         self.scale = opts.scale
-        self._ocgs = ocgs
+        self._ocgs = ocgs  # layer -> (resource name, OCG dictionary), shared by the document's pages
         self._rng = rng
-        self._derot = page.derotation_matrix
-        self._shape = page.new_shape()
-        self._rot = page.rotation
+        x0, y0, x1, y1 = (float(v) for v in page.obj.MediaBox)
+        width, height = x1 - x0, y1 - y0
+        self._rot = int(page.obj.get("/Rotate", 0)) % 360
+        # display -> unrotated page space (inverse of the /Rotate display transform)
+        self._derot = {0: (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), 90: (0.0, -1.0, 1.0, 0.0, 0.0, height),
+                       180: (-1.0, 0.0, 0.0, -1.0, width, height), 270: (0.0, 1.0, -1.0, 0.0, width, 0.0)}[self._rot]
+        self._shape = pdfdraw.Shape(height)
 
     # ------------------------------------------------------------------ transforms
     def D(self, p: Sequence[float]) -> Pt:
@@ -57,15 +68,18 @@ class Canvas:
     def D_bbox(self, b: BBox) -> BBox:
         return (b[0] * self.scale, b[1] * self.scale, b[2] * self.scale, b[3] * self.scale)
 
-    def _P(self, p: Sequence[float]) -> pymupdf.Point:
-        return pymupdf.Point(p[0] * self.scale, p[1] * self.scale) * self._derot
+    def _P(self, p: Sequence[float]) -> tuple[float, float]:
+        """Sheet -> unrotated page space, rounded to float32 like a PDF reader would."""
+        x, y = _f32(p[0] * self.scale), _f32(p[1] * self.scale)
+        a, b, c, d, e, f = self._derot
+        return _f32(x * a + y * c + e), _f32(x * b + y * d + f)
 
-    def _oc(self, layer: str | None) -> int:
+    def _oc(self, layer: str | None) -> Optional[str]:
         if not layer:
-            return 0
+            return None
         if layer not in self._ocgs:
-            self._ocgs[layer] = self.doc.add_ocg(layer, on=True)
-        return self._ocgs[layer]
+            self._ocgs[layer] = (f"MC{len(self._ocgs)}", pdfdraw.add_ocg(self.pdf, layer, on=True))
+        return self._ocgs[layer][0]
 
     def _finish(self, pen: Pen, *, fill: Sequence[float] | None = None, close: bool = False,
                 stroke: bool = True) -> None:
@@ -77,9 +91,9 @@ class Canvas:
             color=pen.color if stroke else None,
             fill=fill,
             dashes=dashes,
-            closePath=close,
-            lineCap=0,
-            lineJoin=1,
+            close_path=close,
+            line_cap=0,
+            line_join=1,
             oc=self._oc(pen.layer),
         )
 
@@ -114,9 +128,8 @@ class Canvas:
 
     def oval(self, b: BBox, pen: Pen, fill: Sequence[float] | None = None) -> None:
         """Ellipse inscribed in a sheet-space box (box edges are axis-aligned)."""
-        q = pymupdf.Rect(self._P((b[0], b[1])), self._P((b[2], b[3])))
-        q.normalize()
-        self._shape.draw_oval(q)
+        (ax, ay), (bx, by) = self._P((b[0], b[1])), self._P((b[2], b[3]))
+        self._shape.draw_oval((min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)))
         self._finish(pen, fill=fill, close=True)
 
     def arc(self, c: Pt, r: float, a0: float, a1: float, pen: Pen) -> None:
@@ -235,11 +248,14 @@ class Canvas:
                    layer: str | None) -> None:
         P = self._P(base)
         tot = (angle + self._rot) % 360.0
-        kw = dict(fontsize=size * self.scale, fontname="hebo" if bold else "helv", color=color, oc=self._oc(layer))
+        kw: dict[str, Any] = dict(fontsize=size * self.scale, fontname="hebo" if bold else "helv", color=color,
+                                  oc=self._oc(layer))
         if abs(tot - round(tot / 90.0) * 90.0) < 1e-6:
             self._shape.insert_text(P, s, rotate=int(round(tot)) % 360, **kw)
         else:
-            self._shape.insert_text(P, s, morph=(P, pymupdf.Matrix(tot)), **kw)
+            theta = math.radians(tot)
+            c, s_ = round(math.cos(theta), 8), round(math.sin(theta), 8)
+            self._shape.insert_text(P, s, morph=(P, (c, s_, -s_, c, 0.0, 0.0)), **kw)
 
     def _shx_text(self, base: Pt, s: str, size: float, angle: float, width: float, bold: bool,
                   color: Sequence[float], layer: str | None) -> None:
@@ -252,7 +268,7 @@ class Canvas:
         self._finish(pen)
 
     def commit(self) -> None:
-        self._shape.commit()
+        self._shape.commit(self.pdf, self.page, {res: ocg for res, ocg in self._ocgs.values()})
 
 
 def text_geometry(pos: Pt, s: str, size: float, *, angle: float = 0.0, anchor: Anchor = "l",

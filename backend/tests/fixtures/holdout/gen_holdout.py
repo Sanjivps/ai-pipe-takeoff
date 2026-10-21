@@ -2,7 +2,7 @@
 """Independent hold-out drawing generator (does NOT use ``tests/fixtures/synth``).
 
 Purpose: check that the detection pipeline generalizes beyond the conventions of the
-main synthetic generator. Each sheet is drawn with PyMuPDF primitives directly, using
+main synthetic generator. Each sheet is drawn with the test PDF kit's primitives directly, using
 drafting conventions seen in real CAD / Revit exports that differ from the synth set:
 
 * H1 ``holdout_h1_cad.pdf`` - 36x24, 1/4"=1'-0", Revit-style view title (scale under the
@@ -32,11 +32,18 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-import pymupdf
+import pikepdf
+
+BACKEND = Path(__file__).resolve().parents[3]
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+from tests import pdf_testkit as kit  # noqa: E402
 
 OUT = Path(__file__).resolve().parent
 Pt = tuple[float, float]
@@ -134,7 +141,7 @@ class Sheet:
     def __init__(self, name: str, width: float, height: float, number: str, title: str, sheet_type: str,
                  type3: bool = False) -> None:
         self.name = name
-        self.doc = pymupdf.open()
+        self.doc = kit.Document()
         self.page = self.doc.new_page(width=width, height=height)
         self.W, self.H = width, height
         self.number, self.title, self.sheet_type = number, title, sheet_type
@@ -152,14 +159,14 @@ class Sheet:
         sh = self.shape
         for a, b in zip(pts[:-1], pts[1:]):
             sh.draw_line(a, b)
-        sh.finish(width=pen.width, color=pen.color, dashes=pen.dashes, lineCap=pen.cap, closePath=closed,
+        sh.finish(width=pen.width, color=pen.color, dashes=pen.dashes, line_cap=pen.cap, close_path=closed,
                   fill=fill)
 
     def line(self, a: Pt, b: Pt, pen: Pen) -> None:
         self.stroke([a, b], pen)
 
     def rect(self, r, pen: Optional[Pen], fill=None) -> None:
-        self.shape.draw_rect(pymupdf.Rect(*r))
+        self.shape.draw_rect(r)
         self.shape.finish(width=pen.width if pen else 0, color=pen.color if pen else None, fill=fill)
 
     def circle(self, c: Pt, r: float, pen: Optional[Pen], fill=None) -> None:
@@ -167,11 +174,11 @@ class Sheet:
         self.shape.finish(width=pen.width if pen else 0, color=pen.color if pen else None, fill=fill)
 
     def oval(self, r, pen: Pen) -> None:
-        self.shape.draw_oval(pymupdf.Rect(*r))
+        self.shape.draw_oval(r)
         self.shape.finish(width=pen.width, color=pen.color)
 
     def arc(self, center: Pt, start: Pt, deg: float, pen: Pen) -> None:
-        self.shape.draw_sector(center, start, deg, fullSector=False)
+        self.shape.draw_sector(center, start, deg)
         self.shape.finish(width=pen.width, color=pen.color)
 
     def text(self, p: Pt, s: str, size: float = 6.75, rotate: int = 0, color=BLACK) -> None:
@@ -183,7 +190,7 @@ class Sheet:
 
     @staticmethod
     def tw(s: str, size: float = 6.75) -> float:
-        return pymupdf.get_text_length(s, fontname="helv", fontsize=size)
+        return kit.text_length(s, fontname="helv", fontsize=size)
 
     def ctext(self, c: Pt, s: str, size: float = 6.75) -> None:
         """Horizontally centred text, vertically centred on c (cap height)."""
@@ -214,38 +221,29 @@ class Sheet:
             glyph_names[c] = n
         for c in range(65, 91):
             glyph_names[c] = chr(c)
-        procs = {}
+        pdf = doc.pdf
+        procs = pikepdf.Dictionary()
+        widths_by_name = {}
         for code, n in glyph_names.items():
             w = 300 if n == "space" else (220 if n in ("quotedbl", "quotesingle", "period", "comma", "colon") else 560)
             body = f"{w} 0 d0\n" if n == "space" else f"{w} 0 0 0 {w} 700 d1\n{0.1 * w:.0f} 0 {0.8 * w:.0f} 700 re f\n"
-            x = doc.get_new_xref()
-            doc.update_object(x, "<<>>")
-            doc.update_stream(x, body.encode())
-            procs[n] = (x, w)
-        cp = " ".join(f"/{n} {x} 0 R" for n, (x, _) in procs.items())
-        diffs = " ".join(f"{c} /{n}" for c, n in sorted(glyph_names.items()))
-        widths = " ".join(str(procs[glyph_names[c]][1]) if c in glyph_names else "0" for c in range(32, 217))
-        fx = doc.get_new_xref()
-        doc.update_object(fx, f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [0.001 0 0 0.001 0 0]"
-                              f" /CharProcs << {cp} >> /Encoding << /Type /Encoding /Differences [{diffs}] >>"
-                              f" /FirstChar 32 /LastChar 216 /Widths [{widths}] /Resources << >> >>")
+            procs[pikepdf.Name("/" + n)] = pdf.make_stream(body.encode())
+            widths_by_name[n] = w
+        diffs = []
+        for c, n in sorted(glyph_names.items()):
+            diffs += [c, pikepdf.Name("/" + n)]
+        widths = [widths_by_name[glyph_names[c]] if c in glyph_names else 0 for c in range(32, 217)]
+        font = pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type3, FontBBox=[0, 0, 0, 0],
+            FontMatrix=[0.001, 0, 0, 0.001, 0, 0], CharProcs=procs,
+            Encoding=pikepdf.Dictionary(Type=pikepdf.Name.Encoding, Differences=diffs),
+            FirstChar=32, LastChar=216, Widths=widths, Resources=pikepdf.Dictionary()))
         page.insert_text((1, 1), " ", fontsize=1)  # make sure the page has a font resource dict
-        r = doc.xref_get_key(page.xref, "Resources")
-        fd = doc.xref_get_key(page.xref, "Resources/Font")
-        if fd[0] == "xref":
-            doc.xref_set_key(int(fd[1].split()[0]), "T3a", f"{fx} 0 R")
-        elif r[0] == "xref":
-            doc.xref_set_key(int(r[1].split()[0]), "Font/T3a", f"{fx} 0 R")
-        else:
-            doc.xref_set_key(page.xref, "Resources/Font/T3a", f"{fx} 0 R")
-        cx = doc.get_new_xref()
-        doc.update_object(cx, "<<>>")
-        doc.update_stream(cx, ("q 0 g\n" + "\n".join(self._t3_ops) + "\nQ\n").encode("latin-1"))
-        c = doc.xref_get_key(page.xref, "Contents")
-        if c[0] == "array":
-            doc.xref_set_key(page.xref, "Contents", c[1][:-1] + f" {cx} 0 R]")
-        else:
-            doc.xref_set_key(page.xref, "Contents", f"[{c[1]} {cx} 0 R]")
+        res = page.obj.Resources
+        fonts = pikepdf.Dictionary(res.get("/Font", pikepdf.Dictionary()))
+        fonts.T3a = font
+        res.Font = fonts
+        page.append_contents("q 0 g\n" + "\n".join(self._t3_ops) + "\nQ\n")
 
     # ------------------------------------------------------------------ pipes
     def add_run(self, run: Run) -> Run:
@@ -292,8 +290,8 @@ class Sheet:
                     sh.draw_line(lerp(a, b, k / n), lerp(a, b, (k + 1) / n))
             else:
                 sh.draw_curve(pr[1], pr[2], pr[3])
-        sh.finish(width=run.pen.width, color=run.pen.color, dashes=run.pen.dashes, lineCap=run.pen.cap,
-                  closePath=False)
+        sh.finish(width=run.pen.width, color=run.pen.color, dashes=run.pen.dashes, line_cap=run.pen.cap,
+                  close_path=False)
 
     def gas_letters(self, run: Run, every: float = 80.0, size: float = 6.0) -> None:
         """Interrupt the gas line with 'G' letters along its straight parts."""
@@ -432,7 +430,7 @@ class Sheet:
         self.shape.commit()
         self._flush_type3()
         pdf = OUT / f"{self.name}.pdf"
-        self.doc.save(pdf, garbage=3, deflate=True)
+        self.doc.save(pdf)
         pipes = []
         for r in self.runs:
             L = polylen(r.pts)

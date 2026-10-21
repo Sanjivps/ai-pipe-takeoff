@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-import pymupdf
 import pytest
 from openpyxl import load_workbook
 
@@ -17,6 +16,7 @@ from app.systems import SYSTEMS
 from app.takeoff.catalog import default_materials, find_rule_by_material, material_for
 from app.takeoff.compute import build_takeoff, natural_sort_key, sheet_label
 from app.takeoff.export import CSV_COLUMNS, MarkedPage, to_csv, to_marked_pdf, to_xlsx
+from tests import pdf_testkit as kit
 from tests.takeoff_helpers import (
     NO_SCALE,
     NTS,
@@ -604,10 +604,8 @@ class TestXlsx:
 
 # --------------------------------------------------------------------- marked PDF
 
-def _render(page: pymupdf.Page, dpi: int = 144) -> tuple[np.ndarray, float]:
-    pix = page.get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csRGB)
-    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width * 3]
-    return img.reshape(pix.height, pix.width, 3).astype(int), dpi / 72.0
+def _render(page: kit.Page, dpi: int = 144) -> tuple[np.ndarray, float]:
+    return page.get_pixmap(dpi=dpi).array.astype(int), dpi / 72.0
 
 
 def _rgb_at(img: np.ndarray, zoom: float, x: float, y: float) -> tuple[int, int, int]:
@@ -623,7 +621,7 @@ class TestMarkedPdf:
         cw = pipe(s.id, 20.0, "CW", 4.0, points=[(60.0, 300.0), (340.0, 300.0)])  # horizontal on screen
         fx = fixture(s.id, bbox=(150.0, 450.0, 200.0, 500.0))
         t = build_takeoff("p", [s], [cw], [], [fx], settings())
-        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(src), 0, s, [cw], [], [fx])], t, "Rotation test"))
+        out = kit.Document(to_marked_pdf([MarkedPage(str(src), 0, s, [cw], [], [fx])], t, "Rotation test"))
         page = out[1]
         assert page.rotation == 90 and (page.rect.width, page.rect.height) == (400, 600)
         img, zoom = _render(page)
@@ -638,7 +636,7 @@ class TestMarkedPdf:
         r, g, b = _rgb_at(img, zoom, 175, 475)  # fixture highlight: yellow tint
         assert r > 235 and r - b > 25
 
-        footer = page.get_text("text")
+        footer = page.get_text()
         assert "P1.0 — PLUMBING PLAN" in footer and "Pipe 20.0 LF (1 run)" in footer
 
     @pytest.mark.parametrize("include_existing", [False, True])
@@ -648,9 +646,9 @@ class TestMarkedPdf:
         new = pipe(s.id, 20.0, "CW", 1.0, points=[(60.0, 100.0), (340.0, 100.0)])
         old = pipe(s.id, 5.0, "CW", 1.0, points=[(60.0, 200.0), (130.0, 200.0)], existing=True)
         t = build_takeoff("p", [s], [new, old], [], [], settings(), include_existing=include_existing)
-        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(src), 0, s, [new, old])], t, "E",
-                                                include_existing=include_existing))
-        footer = " ".join(out[1].get_text("text").split())
+        out = kit.Document(to_marked_pdf([MarkedPage(str(src), 0, s, [new, old])], t, "E",
+                                         include_existing=include_existing))
+        footer = " ".join(out[1].get_text().split())
         if include_existing:
             assert "Pipe 25.0 LF (2 runs, incl. 5.0 LF existing)" in footer and "not counted" not in footer
         else:
@@ -658,22 +656,22 @@ class TestMarkedPdf:
 
     @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
     def test_overlay_follows_source_linework_on_cropped_rotated_pages(self, tmp_path, rotation):
-        """CropBox not at the origin + /Rotate: PyMuPDF's own drawing transform gets this wrong."""
-        doc = pymupdf.open()
+        """CropBox not at the origin + /Rotate: the overlay must follow the page transform."""
+        doc = kit.Document()
         page = doc.new_page(width=800, height=600)
         page.draw_line((200, 200), (400, 200), color=(0, 0, 0), width=1)  # the 'pipe' in the source
-        page.set_cropbox(pymupdf.Rect(100, 50, 700, 550))
+        page.set_cropbox(kit.Rect(100, 50, 700, 550))
         page.set_rotation(rotation)
         path = tmp_path / "cropped.pdf"
-        doc.save(str(path))
+        doc.save(path)
 
-        src = pymupdf.open(str(path))[0]  # display coords exactly as the pipeline computes them
+        src = kit.Document(path)[0]  # display coords exactly as the pipeline computes them
         item = src.get_drawings()[0]["items"][0]
         a, b = item[1] * src.rotation_matrix, item[2] * src.rotation_matrix
         s = sheet("P1.0", width=src.rect.width, height=src.rect.height, rotation=rotation)
         cw = pipe(s.id, 10.0, "CW", 2.0, points=[(a.x, a.y), (b.x, b.y)])
         t = build_takeoff("p", [s], [cw], [], [], settings())
-        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(path), 0, s, [cw])], t, "Crop"))
+        out = kit.Document(to_marked_pdf([MarkedPage(str(path), 0, s, [cw])], t, "Crop"))
         assert out[1].rotation == rotation
         img, zoom = _render(out[1])
         mid = (a + b) / 2
@@ -691,7 +689,7 @@ class TestMarkedPdf:
                        [f for f in sample["fittings"] if f.sheet_id == s2.id],
                        [f for f in sample["fixtures"] if f.sheet_id == s2.id]),
         ]
-        out = pymupdf.open(stream=to_marked_pdf(pages, sample["takeoff"], "Client TI"))
+        out = kit.Document(to_marked_pdf(pages, sample["takeoff"], "Client TI"))
         assert out.page_count == 3
         assert [entry[1:] for entry in out.get_toc()] == [
             ["Takeoff summary", 1], ["P1.0 — PLUMBING PLAN", 2], ["P1.1 — WASTE & VENT", 3]
@@ -719,7 +717,7 @@ class TestMarkedPdf:
             MarkedPage(str(junk), 0, s_junk),
             MarkedPage(str(good), 5, s_range),
         ]
-        out = pymupdf.open(stream=to_marked_pdf(pages, t, "Robust"))
+        out = kit.Document(to_marked_pdf(pages, t, "Robust"))
         assert out.page_count == 2
         text = out[0].get_text()
         assert "P9.9 is not in this PDF: the uploaded drawing file is missing." in text
@@ -738,38 +736,37 @@ class TestMarkedPdf:
         fittings = [fitting(s.id, "mystery", "??", x=float("inf"), y=3.0), fitting(s.id, "cap", x=50, y=50)]
         fixtures = [fixture(s.id, bbox=(500.0, 500.0, 400.0, 400.0), tag="=X"), fixture(s.id, bbox=(1, 1, 1, 1), tag=None)]
         t = build_takeoff("p", [s], pipes, fittings, fixtures, settings())
-        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(src), 0, s, pipes, fittings, fixtures)], t, "Junk"))
+        out = kit.Document(to_marked_pdf([MarkedPage(str(src), 0, s, pipes, fittings, fixtures)], t, "Junk"))
         assert out.page_count == 2
         assert "Scale not set" in out[1].get_text()
 
     def test_legend_goes_to_an_empty_corner(self, tmp_path):
         path = tmp_path / "busy.pdf"
-        doc = pymupdf.open()
+        doc = kit.Document()
         page = doc.new_page(width=1224, height=792)
-        page.draw_rect(pymupdf.Rect(0, 0, 612, 396), color=(0, 0, 0), fill=(0, 0, 0))  # top-left busy
-        page.draw_rect(pymupdf.Rect(0, 396, 612, 792), color=(0, 0, 0), fill=(0.2, 0.2, 0.2))  # bottom-left busy
-        page.draw_rect(pymupdf.Rect(900, 500, 1224, 792), color=(0, 0, 0), fill=(0, 0, 0))  # title block
-        doc.save(str(path))
+        page.draw_rect(kit.Rect(0, 0, 612, 396), color=(0, 0, 0), fill=(0, 0, 0))  # top-left busy
+        page.draw_rect(kit.Rect(0, 396, 612, 792), color=(0, 0, 0), fill=(0.2, 0.2, 0.2))  # bottom-left busy
+        page.draw_rect(kit.Rect(900, 500, 1224, 792), color=(0, 0, 0), fill=(0, 0, 0))  # title block
+        doc.save(path)
         s = sheet("P1.0")
         t = build_takeoff("p", [s], [], [], [], settings())
-        out = pymupdf.open(stream=to_marked_pdf([MarkedPage(str(path), 0, s)], t, "Legend"))
+        out = kit.Document(to_marked_pdf([MarkedPage(str(path), 0, s)], t, "Legend"))
         hits = out[1].search_for("TAKEOFF MARKUP")
         assert hits, "legend title not found"
         assert hits[0].x0 > 612 and hits[0].y1 < 396  # top-right is the only clean corner
 
     def test_pages_from_one_source_share_resources(self, tmp_path):
         path = tmp_path / "img.pdf"
-        samples = np.random.default_rng(0).integers(0, 255, size=400 * 300, dtype=np.uint8).tobytes()
-        pix = pymupdf.Pixmap(pymupdf.csGRAY, 400, 300, samples, False)  # incompressible noise
-        doc = pymupdf.open()
-        xref = doc.new_page(width=1224, height=792).insert_image(pymupdf.Rect(0, 0, 1224, 792), pixmap=pix)
+        noise = np.random.default_rng(0).integers(0, 255, size=(300, 400), dtype=np.uint8)  # incompressible
+        doc = kit.Document()
+        image = doc.new_page(width=1224, height=792).insert_image(kit.Rect(0, 0, 1224, 792), noise)
         for _ in range(2):
-            doc.new_page(width=1224, height=792).insert_image(pymupdf.Rect(0, 0, 1224, 792), xref=xref)
-        doc.save(str(path))
+            doc.new_page(width=1224, height=792).insert_image(kit.Rect(0, 0, 1224, 792), xobject=image)
+        doc.save(path)
         sheets = [sheet(f"P{i}.0", page_index=i) for i in range(3)]
         t = build_takeoff("p", sheets, [], [], [], settings())
         data = to_marked_pdf([MarkedPage(str(path), i, s) for i, s in enumerate(sheets)], t, "Images")
-        out = pymupdf.open(stream=data)
+        out = kit.Document(data)
         assert len({img[0] for page in out for img in page.get_images()}) == 1
         assert len(data) < 2 * path.stat().st_size
 
@@ -777,7 +774,7 @@ class TestMarkedPdf:
         s = sheet("P1.0")
         pipes = [pipe(s.id, 10.0 + i, "SAN", 2.0, material=f"Material {i:03d}") for i in range(150)]
         t = build_takeoff("p", [s], pipes, [], [], settings())
-        out = pymupdf.open(stream=to_marked_pdf([], t, "Big"))
+        out = kit.Document(to_marked_pdf([], t, "Big"))
         assert out.page_count >= 3
         texts = [page.get_text() for page in out]
         assert f"Page 1 of {out.page_count}" in texts[0]
@@ -796,20 +793,20 @@ class TestMarkedPdf:
         start = time.perf_counter()
         data = to_marked_pdf([MarkedPage(str(src), 0, s, pipes, fittings, [])], t, "Perf")
         assert time.perf_counter() - start < 10.0
-        assert pymupdf.open(stream=data).page_count == 2
+        assert kit.Document(data).page_count == 2
 
 
 @pytest.mark.skipif(not SCAN_SET.exists(), reason="client sample set not available")
 def test_marked_pdf_on_raster_client_set():
     """The real set is raster-only: manual items must still mark up cleanly."""
-    src = pymupdf.open(str(SCAN_SET))
+    src = kit.Document(SCAN_SET)
     rect = src[0].rect
     sheets = [sheet(f"P{i}.0", page_index=i, is_raster=True, width=rect.width, height=rect.height, scale=NO_SCALE)
               for i in range(2)]
     pipes = [pipe(s.id, None, "SAN", 4.0, points=[(300.0, 300.0), (700.0, 300.0)], source="manual") for s in sheets]
     t = build_takeoff("p", sheets, pipes, [], [], settings())
     assert t.warnings[0].startswith("P0.0 has no scale, so 1 pipe run has no length.")
-    out = pymupdf.open(stream=to_marked_pdf(
+    out = kit.Document(to_marked_pdf(
         [MarkedPage(str(SCAN_SET), i, s, [pipes[i]]) for i, s in enumerate(sheets)], t, "Client set"))
     assert out.page_count == 3
     img, zoom = _render(out[1], dpi=72)

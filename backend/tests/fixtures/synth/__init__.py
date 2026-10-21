@@ -1,7 +1,7 @@
 """Synthetic CAD-like plumbing / mechanical drawing sets with exact ground truth.
 
 This package is the test oracle for the whole takeoff pipeline. It draws realistic
-vector MEP sheets with PyMuPDF (imitating the client's real set: inline pipe labels
+vector MEP sheets with app.pdfdraw on pikepdf (imitating the client's real set: inline pipe labels
 breaking the pipe, fixture tags in ovals/hexagons, keyed notes, revision clouds,
 dashed vents, view titles with scales, title-block strip with rotated project name)
 and writes, next to every PDF, a ``<name>.truth.json`` derived from the very same
@@ -98,7 +98,7 @@ fittings[], fixtures[], labels[], crossings[], [extra], aggregates``.
 * ``fixtures[]``: ``bbox (symbol; the tag bbox in riser views), type (FIXTURE_TYPES code),
   tag, tag_bbox, view_index, counted`` (False in riser/detail views).
 * ``labels[]``: ``text (exact string drawn), bbox (span-style: ascender..descender, as
-  PyMuPDF reports), angle (deg ccw on screen), mode (break|above|below|leader), system,
+  the PDF engine reports), angle (deg ccw on screen), mode (break|above|below|leader), system,
   systems (['CW','HW'] for '3/4"CW/HW'), size_in, existing, pipe_id (null for a label
   shared by two pipes), view_index, extra ('(84.5 CFH)'...), extra_bbox``.
 * ``crossings[]``: ``x, y, over, under (pipe ids), systems, broken, view_index``.

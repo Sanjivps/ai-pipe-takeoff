@@ -7,7 +7,13 @@ from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
 import numpy as np
-import pymupdf
+
+from app.pipeline.pdf_extract import normalize_dashes
+
+try:
+    import pdf_testkit as kit
+except ImportError:  # tests/ became a package
+    from tests import pdf_testkit as kit  # type: ignore[no-redef]
 
 GENERATED = Path(__file__).resolve().parent / "fixtures" / "generated"
 Point = tuple[float, float]
@@ -53,10 +59,9 @@ def bbox_center(b: Sequence[float]) -> Point:
     return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
 
 
-def render_gray(page: pymupdf.Page, dpi: int) -> np.ndarray:
+def render_gray(page: "kit.Page", dpi: int) -> np.ndarray:
     """Display-space grayscale render (rows = y, cols = x)."""
-    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
-    return np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
+    return page.get_pixmap(dpi=dpi, colorspace=kit.GRAY).array
 
 
 def dark_hits(img: np.ndarray, dpi: int, points: Iterable[Point], radius_px: int = 2,
@@ -76,27 +81,22 @@ def dark_hits(img: np.ndarray, dpi: int, points: Iterable[Point], radius_px: int
     return hits, total
 
 
-def text_spans(page: pymupdf.Page) -> list[tuple[str, pymupdf.Rect]]:
+def text_spans(page: "kit.Page") -> list[tuple[str, "kit.Rect"]]:
     """All text spans with their bboxes in DISPLAY space."""
-    out = []
-    for block in page.get_text("dict")["blocks"]:
-        for line in block.get("lines", []):
-            for span in line["spans"]:
-                out.append((span["text"], pymupdf.Rect(span["bbox"]) * page.rotation_matrix))
-    return out
+    return [(span["text"], kit.Rect(span["bbox"])) for line in page.text_lines() for span in line["spans"]]
 
 
 class StrokeIndex:
     """Stroked line items of a page in DISPLAY space, with vectorised proximity queries."""
 
-    def __init__(self, page: pymupdf.Page) -> None:
+    def __init__(self, page: "kit.Page") -> None:
         m = page.rotation_matrix
         a_pts, b_pts, self.attrs = [], [], []
         for d in page.get_drawings():
             if d.get("color") is None:
                 continue
             attr = {"width": round(d.get("width") or 0.0, 2), "color": tuple(round(c, 3) for c in d["color"]),
-                    "dashes": d.get("dashes") or "", "layer": d.get("layer") or ""}
+                    "dashes": normalize_dashes(d.get("dashes")), "layer": d.get("layer") or ""}
             for it in d["items"]:
                 if it[0] == "l":
                     a, b = it[1] * m, it[2] * m

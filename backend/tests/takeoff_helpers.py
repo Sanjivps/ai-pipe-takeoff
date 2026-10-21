@@ -6,8 +6,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-import pymupdf
-
+try:
+    import pdf_testkit as kit
+except ImportError:  # tests/ became a package
+    from tests import pdf_testkit as kit  # type: ignore[no-redef]
 from app.schemas import (
     FittingOut,
     FixtureOut,
@@ -168,14 +170,14 @@ def make_source_pdf(path: Path, pages: Sequence[tuple[float, float, int]]) -> Pa
     Every page gets a light grey frame and a few black 'pipes' so the marked-up
     output has some underlying linework to sit on.
     """
-    doc = pymupdf.open()
+    doc = kit.Document()
     for w, h, rot in pages:
         page = doc.new_page(width=w, height=h)
-        page.draw_rect(pymupdf.Rect(18, 18, w - 18, h - 18), color=(0.6, 0.6, 0.6), width=1)
+        page.draw_rect(kit.Rect(18, 18, w - 18, h - 18), color=(0.6, 0.6, 0.6), width=1)
         page.draw_line((40, 40), (w / 2, 40), color=(0, 0, 0), width=0.7)
         page.insert_text((40, h - 40), "BACKGROUND TEXT", fontsize=9)
         if rot:
             page.set_rotation(rot)
-    doc.save(str(path))
+    doc.save(path)
     doc.close()
     return path

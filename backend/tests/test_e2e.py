@@ -17,7 +17,6 @@ import io
 import os
 from collections import Counter
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
@@ -25,6 +24,7 @@ from openpyxl import load_workbook
 from app import jobs, systems
 from app.main import create_app
 from app.pipeline.orchestrator import NO_SCALE_WARNING, RASTER_WARNING
+import pdf_testkit as kit
 from e2e_helpers import (
     GENERATED,
     RASTER_VARIANTS,
@@ -263,8 +263,8 @@ def test_exports_are_valid(client, runs):
 
     r = client.get(f"/api/projects/{pid}/export.pdf")
     assert r.status_code == 200 and r.content.startswith(b"%PDF-")
-    with pymupdf.open(stream=r.content, filetype="pdf") as marked:
-        texts = [marked[i].get_text("text") for i in range(marked.page_count)]
+    with kit.Document(r.content) as marked:
+        texts = [marked[i].get_text() for i in range(marked.page_count)]
     # summary page(s) + one marked page per analyzed sheet carrying items
     for number in ("P1.0A", "P1.0B", "P1.1", "M1.0"):
         assert any(f"{number} — " in t for t in texts), number
@@ -287,8 +287,8 @@ def test_marked_pdf_page_counts_match_the_takeoff(client, runs, include_existing
             elif line["category"] == "pipe":
                 pipe_ft[label] += qty
     r = client.get(f"/api/projects/{run.project_id}/export.pdf{q}")
-    with pymupdf.open(stream=r.content, filetype="pdf") as marked:
-        texts = [marked[i].get_text("text") for i in range(marked.page_count)]
+    with kit.Document(r.content) as marked:
+        texts = [marked[i].get_text() for i in range(marked.page_count)]
     seen = set()
     for text in texts:
         m = re.search(r"(\S+) — [^\n|]*\|\s+Pipe ([\d,.]+) LF[^|]*\|\s+Fittings ([\d,]+)", text)
@@ -325,13 +325,13 @@ def test_marked_pdf_overlays_land_on_the_pipes(client, runs, name):
     r = client.get(f"/api/projects/{run.project_id}/export.pdf")
     truth = load_truth(name)
     colors = {code: s.color for code, s in systems.SYSTEMS.items()}
-    with pymupdf.open(stream=r.content, filetype="pdf") as marked:
+    with kit.Document(r.content) as marked:
         n = marked.page_count
-        footers = [marked[i].get_text("text") for i in range(n)]
+        footers = [marked[i].get_text() for i in range(n)]
     tp = next(p for p in truth["pages"] if p["sheet_number"] == "P1.0A")
     page_no = next(i for i in range(n) if "P1.0A — " in footers[i] and i > 0)
     if name == "plan_rotated":
-        with pymupdf.open(stream=r.content, filetype="pdf") as marked:
+        with kit.Document(r.content) as marked:
             assert marked[page_no].rotation == 90
     hits, samples = overlay_hits(r.content, page_no, tp, colors)
     assert samples > 50 and hits / samples >= 0.95, (hits, samples)

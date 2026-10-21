@@ -6,11 +6,12 @@ import math
 import sys
 from pathlib import Path
 
-import pymupdf
+import pikepdf
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+import pdf_testkit as kit
 from api_helpers import (
     QUARTER_INCH,
     FakePipeline,
@@ -211,11 +212,13 @@ def test_upload_validation(client):
     assert not docs_dir.exists() or not any(docs_dir.iterdir())
 
 
-def test_upload_rejects_encrypted_pdf(client):
+def test_upload_rejects_encrypted_pdf(client, tmp_path):
     pid = _project(client)
-    doc = pymupdf.open()
+    doc = kit.Document()
     doc.new_page()
-    data = doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="o", user_pw="u")
+    locked = tmp_path / "locked.pdf"
+    doc.save(locked, owner_pw="o", user_pw="u")
+    data = locked.read_bytes()
     r = upload(client, pid, data)
     assert r.status_code == 422 and "Password" in r.json()["detail"]
 
@@ -597,10 +600,12 @@ def test_real_pipeline_never_crashes_on_raster_sample(data_dir, monkeypatch):
     if not sample.is_file():
         pytest.skip("samples/scan_set.pdf not available")
     # Only the first pages, to keep the test quick.
-    src = pymupdf.open(str(sample))
-    small = pymupdf.open()
-    small.insert_pdf(src, from_page=0, to_page=min(2, src.page_count - 1))
-    data = small.tobytes()
+    src = pikepdf.open(sample)
+    small = pikepdf.new()
+    small.pages.extend(src.pages[: min(3, len(src.pages))])
+    buf = io.BytesIO()
+    small.save(buf)
+    data = buf.getvalue()
     monkeypatch.setenv("RENDER_DPI", "36")
     with TestClient(create_app()) as c:
         pid = _project(c)
@@ -1474,8 +1479,8 @@ def test_takeoff_and_exports(client, analyzed):
 
     pdf = client.get(f"/api/projects/{pid}/export.pdf")
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
-    with pymupdf.open(stream=pdf.content, filetype="pdf") as marked:
-        assert marked.page_count >= 2  # summary + the marked plan sheet
+    with pikepdf.open(io.BytesIO(pdf.content)) as marked:
+        assert len(marked.pages) >= 2  # summary + the marked plan sheet
 
 
 def test_unhandled_errors_return_json_500(client, analyzed, monkeypatch, pipeline):

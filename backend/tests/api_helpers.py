@@ -18,10 +18,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import pymupdf
+import cv2
 
 from app.pipeline import scale_views as real_scale_views
-from app.pipeline.pdf_extract import MUPDF_LOCK
+from app.pipeline.pdf_extract import PDF_LOCK, open_pdf
 from app.pipeline.types import (
     BBox,
     DetectedFitting,
@@ -46,7 +46,12 @@ QUARTER_INCH = 18.0  # pts per ft at 1/4" = 1'-0"
 
 def make_pdf(n_pages: int = 2, *, width: float = PAGE_W, height: float = PAGE_H) -> bytes:
     """A small vector PDF: one line and a label per page."""
-    doc = pymupdf.open()
+    try:
+        import pdf_testkit as kit
+    except ImportError:  # tests/ became a package
+        from tests import pdf_testkit as kit  # type: ignore[no-redef]
+
+    doc = kit.Document()
     for i in range(n_pages):
         page = doc.new_page(width=width, height=height)
         page.draw_line((100, 100), (460, 100), width=1.4)
@@ -125,7 +130,8 @@ class FakePipeline:
                 extract_document=self.extract_document,
                 load_page=self.load_page,
                 extract_page=self.extract_page,
-                MUPDF_LOCK=MUPDF_LOCK,
+                open_pdf=open_pdf,
+                PDF_LOCK=PDF_LOCK,
             ),
             "sheet_meta": module("sheet_meta", analyze_sheet_meta=self.analyze_sheet_meta),
             "legend": module("legend", build_legend=self.build_legend, merge_legends=self.merge_legends),
@@ -162,12 +168,12 @@ class FakePipeline:
             raise RuntimeError(f"fake {stage} failure on page {index}")
 
     # -------------------------------------------------------------- pdf_extract
-    def extract_page(self, page: pymupdf.Page, index: int) -> PageData:
+    def extract_page(self, page: Any, index: int) -> PageData:
         raster = index in self.raster_pages
         return PageData(
             index=index,
-            width=page.rect.width,
-            height=page.rect.height,
+            width=page.width,
+            height=page.height,
             rotation=page.rotation,
             has_vector=not raster,
             is_raster=raster,
@@ -183,12 +189,12 @@ class FakePipeline:
         (out / "pages").mkdir(parents=True, exist_ok=True)
         (out / "cache").mkdir(parents=True, exist_ok=True)
         pages: list[PageData] = []
-        with pymupdf.open(pdf_path) as doc:
+        with PDF_LOCK, open_pdf(pdf_path) as doc:
             for i, page in enumerate(doc):
                 pd = self.extract_page(page, i)
-                pix = page.get_pixmap(dpi=10)
-                pix.save(str(out / pd.image))
-                pix.save(str(out / pd.thumb))
+                img = cv2.cvtColor(page.render(10), cv2.COLOR_RGB2BGR)
+                cv2.imwrite(str(out / pd.image), img)
+                cv2.imwrite(str(out / pd.thumb), img)
                 (out / "cache" / f"page_{i:03d}.json").write_text(to_json(pd))
                 pages.append(pd if keep_geometry else replace(pd, styles={}, paths=[], segments=[], texts=[], layers=[]))
                 if progress:

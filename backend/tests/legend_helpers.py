@@ -1,4 +1,4 @@
-"""Draw small legend / schedule sheets with PyMuPDF and extract them to PageData.
+"""Draw small legend / schedule sheets with the test PDF kit and extract them to PageData.
 
 The drawings imitate the client's MP1.0 legend (line samples broken by inline
 abbreviations, symbol glyphs left of fixture names, a long abbreviation list) and its
@@ -9,7 +9,11 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-import pymupdf
+
+try:
+    import pdf_testkit as kit
+except ImportError:  # tests/ became a package
+    from tests import pdf_testkit as kit  # type: ignore[no-redef]
 
 from app.pipeline.types import PageData
 
@@ -24,14 +28,14 @@ def baseline_for(center_y: float, size: float = FS) -> float:
 
 
 def text_width(text: str, size: float = FS) -> float:
-    return pymupdf.get_text_length(text, fontname=FONT, fontsize=size)
+    return kit.text_length(text, fontname=FONT, fontsize=size)
 
 
-def put_text(page: pymupdf.Page, x: float, cy: float, text: str, size: float = FS) -> None:
+def put_text(page: "kit.Page", x: float, cy: float, text: str, size: float = FS) -> None:
     page.insert_text((x, baseline_for(cy, size)), text, fontname=FONT, fontsize=size, color=BLACK)
 
 
-def put_centered(page: pymupdf.Page, cx: float, cy: float, text: str, size: float = FS) -> None:
+def put_centered(page: "kit.Page", cx: float, cy: float, text: str, size: float = FS) -> None:
     put_text(page, cx - text_width(text, size) / 2.0, cy, text, size)
 
 
@@ -39,7 +43,7 @@ def put_centered(page: pymupdf.Page, cx: float, cy: float, text: str, size: floa
 
 
 def line_type(
-    page: pymupdf.Page,
+    page: "kit.Page",
     x: float,
     y: float,
     description: str,
@@ -63,7 +67,7 @@ def line_type(
     return (x, y, x + length, y)
 
 
-def symbol(page: pymupdf.Page, x: float, y: float, kind: str, description: str, tag: Optional[str] = None) -> None:
+def symbol(page: "kit.Page", x: float, y: float, kind: str, description: str, tag: Optional[str] = None) -> None:
     """A symbol glyph whose right edge is ~x+24, then the description at x+30."""
     if kind == "floor_drain":
         page.draw_circle((x + 18, y), 5.0, color=BLACK, width=0.5)
@@ -84,17 +88,17 @@ def symbol(page: pymupdf.Page, x: float, y: float, kind: str, description: str, 
         put_text(page, description_x, y, description)
         return
     elif kind == "water_closet":
-        page.draw_rect(pymupdf.Rect(x - 20, y - 5, x - 8, y + 5), color=BLACK, width=0.5)
-        page.draw_oval(pymupdf.Rect(x, y - 4.5, x + 24, y + 4.5), color=BLACK, width=0.5)
+        page.draw_rect(kit.Rect(x - 20, y - 5, x - 8, y + 5), color=BLACK, width=0.5)
+        page.draw_oval(kit.Rect(x, y - 4.5, x + 24, y + 4.5), color=BLACK, width=0.5)
         if tag:
             put_centered(page, x + 12, y, tag, 5.0)
     elif kind == "arrow":
         page.draw_line((x, y), (x + 20, y), color=BLACK, width=0.8)
-        page.draw_polyline([(x + 18, y - 2), (x + 24, y), (x + 18, y + 2)], color=BLACK, fill=BLACK, closePath=True)
+        page.draw_polyline([(x + 18, y - 2), (x + 24, y), (x + 18, y + 2)], color=BLACK, fill=BLACK, close_path=True)
     put_text(page, x + 30, y, description)
 
 
-def abbreviation_rows(page: pymupdf.Page, x: float, y: float, rows: Sequence[tuple[str, str]], pitch: float = 10.0,
+def abbreviation_rows(page: "kit.Page", x: float, y: float, rows: Sequence[tuple[str, str]], pitch: float = 10.0,
                       def_dx: float = 40.0) -> None:
     for i, (tok, definition) in enumerate(rows):
         cy = y + i * pitch
@@ -103,7 +107,7 @@ def abbreviation_rows(page: pymupdf.Page, x: float, y: float, rows: Sequence[tup
 
 
 def table(
-    page: pymupdf.Page,
+    page: "kit.Page",
     x: float,
     y: float,
     title: Optional[str],
@@ -120,7 +124,7 @@ def table(
     total_w = sum(widths)
     n_header = 2 if header_lines else 1
     total_h = row_h * (len(rows) + n_header)
-    page.draw_rect(pymupdf.Rect(x, y, x + total_w, y + total_h), color=BLACK, width=0.6)
+    page.draw_rect(kit.Rect(x, y, x + total_w, y + total_h), color=BLACK, width=0.6)
     cx = x
     for w in widths[:-1]:
         cx += w
@@ -152,11 +156,12 @@ def table(
 # --------------------------------------------------------------------------- extraction
 
 
-def extract(page: pymupdf.Page, index: int = 0) -> PageData:
+def extract(page: "kit.Page", index: int = 0) -> PageData:
     """PageData via the real extractor."""
-    from app.pipeline.pdf_extract import extract_page
+    from app.pipeline.pdf_extract import PDF_LOCK, extract_page
 
-    return extract_page(page, index)
+    with PDF_LOCK:
+        return extract_page(page.engine(), index)
 
 
 # ------------------------------------------------------------------------ whole sheets
@@ -186,7 +191,7 @@ ABBREVIATION_LIST: list[tuple[str, str]] = [
 ]
 
 
-def draw_legend_sheet(page: pymupdf.Page) -> None:
+def draw_legend_sheet(page: "kit.Page") -> None:
     """An MP1.0-like symbols legend: piping line types, symbols, an abbreviation list, notes."""
     put_text(page, 60, 50, "PIPING", 8)
     y = 70.0
@@ -248,7 +253,7 @@ TAG_LIST = [
 ]
 
 
-def draw_schedule_sheet(page: pymupdf.Page) -> None:
+def draw_schedule_sheet(page: "kit.Page") -> None:
     """A P2.0-like sheet: a MARK/DESCRIPTION schedule, the client's branch-connection schedule,
     equipment schedules without descriptions, a responsibility matrix and a paragraph tag list."""
     table(page, 60, 80, "PLUMBING FIXTURE SCHEDULE", ["MARK", "DESCRIPTION", "MANUFACTURER", "CW", "HW", "W", "V"],
@@ -272,5 +277,5 @@ def draw_schedule_sheet(page: pymupdf.Page) -> None:
         y += 24
 
 
-def new_page(doc: pymupdf.Document, width: float = 1224.0, height: float = 792.0) -> pymupdf.Page:
+def new_page(doc: "kit.Document", width: float = 1224.0, height: float = 792.0) -> "kit.Page":
     return doc.new_page(width=width, height=height)

@@ -743,8 +743,7 @@ def test_large_sheet_is_fast():
 @pytest.mark.skipif(not SAMPLE.exists(), reason="client sample not present")
 def test_client_raster_set_has_no_views():
     pdf_extract = pytest.importorskip("app.pipeline.pdf_extract")
-    pymupdf = pytest.importorskip("pymupdf")
-    doc = pymupdf.open(str(SAMPLE))
+    doc = pdf_extract.open_pdf(str(SAMPLE))
     try:
         for i, pg in enumerate(doc):
             page = pdf_extract.extract_page(pg, i)
@@ -804,17 +803,16 @@ def test_generated_view_scales_match_truth(pdf, index, truth):
 
 
 # =============================================================================
-# Through the real extractor (PyMuPDF -> pdf_extract -> scale_views)
+# Through the real extractor (PDF engine -> pdf_extract -> scale_views)
 # =============================================================================
 
 def test_real_pdf_through_extractor_including_rotated_page(tmp_path):
     pdf_extract = pytest.importorskip("app.pipeline.pdf_extract")
-    pymupdf = pytest.importorskip("pymupdf")
     from app.pipeline.sheet_meta import analyze_sheet_meta
 
     path = tmp_path / "sheet.pdf"
     write_vector_pdf(path, rotations=(0, 90))
-    doc = pymupdf.open(str(path))
+    doc = pdf_extract.open_pdf(str(path))
     try:
         results = []
         for i, pg in enumerate(doc):

@@ -12,13 +12,14 @@ import random
 from collections import Counter
 from pathlib import Path
 
-import pymupdf
+import pikepdf
 import pytest
 
 from app.systems import FITTING_TYPES, FIXTURE_TYPES, SYSTEMS, TAG_TO_FIXTURE, size_label
 from tests.fixtures.synth import VARIANTS, aggregate, dumps, render_variant
 from tests.fixtures.synth.model import View
 from tests.fixtures.synth.network import Network
+from tests import pdf_testkit as kit
 from tests.synth_helpers import (GENERATED, StrokeIndex, bbox_center, dark_hits, distance_to_polyline,
                                  polyline_length, render_gray, sample_along, text_spans)
 
@@ -44,8 +45,8 @@ def _page(truth: dict, sheet: str) -> dict:
     return next(p for p in truth["pages"] if p["sheet_number"] == sheet)
 
 
-def _open(built, name: str) -> pymupdf.Document:
-    return pymupdf.open(stream=built[name][0], filetype="pdf")
+def _open(built, name: str) -> kit.Document:
+    return kit.Document(built[name][0])
 
 
 # ============================================================================ determinism
@@ -312,7 +313,7 @@ def test_iso_fittings_are_3d():
 
 # ============================================================================ faithful to the PDF
 
-def _pipe_pixel_coverage(page: pymupdf.Page, pipes: list[dict], dpi: int = 100,
+def _pipe_pixel_coverage(page: kit.Page, pipes: list[dict], dpi: int = 100,
                          page_truth: dict | None = None) -> float:
     """Fraction of points sampled along truth pipes that land on dark pixels. With
     ``page_truth``, points inside inline-label gaps and crossing breaks are skipped
@@ -340,7 +341,7 @@ def test_rotated_variant_truth_is_in_display_space(built):
     pg = built["plan_rotated"][1]["pages"][0]
     assert page.rotation == 90 and pg["rotation"] == 90
     assert (page.rect.width, page.rect.height) == (pg["page_width"], pg["page_height"]) == (2592.0, 1728.0)
-    assert page.mediabox.width == 1728.0  # really a portrait page turned by /Rotate
+    assert page.unrotated_size[0] == 1728.0  # really a portrait page turned by /Rotate
     pipes = [p for p in pg["pipes"] if polyline_length(p["points"]) > 30]
     covered = _pipe_pixel_coverage(page, pipes)
     assert covered > 0.85, covered
@@ -366,11 +367,11 @@ def test_labels_are_real_text_at_truth_bbox(built, name):
     for pg in built[name][1]["pages"]:
         spans = text_spans(doc[pg["index"]])
         for lab in pg["labels"]:
-            lb = pymupdf.Rect(lab["bbox"])
+            lb = kit.Rect(lab["bbox"])
             ok = [s for s, r in spans if s.strip() == lab["text"] and (r & lb).get_area() > 0.6 * lb.get_area()]
             assert ok, (pg["sheet_number"], lab["text"], lab["bbox"])
             if lab["extra"]:
-                eb = pymupdf.Rect(lab["extra_bbox"])
+                eb = kit.Rect(lab["extra_bbox"])
                 assert any(s.strip() == lab["extra"] and (r & eb).get_area() > 0.6 * eb.get_area() for s, r in spans)
 
 
@@ -381,8 +382,8 @@ def test_sheet_numbers_and_titles_in_title_block(built):
         page = doc[pg["index"]]
         W, H = page.rect.width, page.rect.height
         spans = text_spans(page)
-        number_zone = pymupdf.Rect(W - 230, H - 96, W, H)
-        title_zone = pymupdf.Rect(W - 230, H - 174, W, H - 96)
+        number_zone = kit.Rect(W - 230, H - 96, W, H)
+        title_zone = kit.Rect(W - 230, H - 174, W, H - 96)
         assert [s for s, r in spans if r.intersects(number_zone) and len(s) < 8][-1] == pg["sheet_number"]
         title_lines = [s for s, r in sorted(spans, key=lambda t: t[1].y0) if r.intersects(title_zone)]
         assert " ".join(t for t in title_lines if t != "SHEET TITLE:") == pg["title"]
@@ -421,7 +422,7 @@ def test_samestyle_variant_uses_one_pen(built):
         for pt in sample_along(p["points"], 9.0, margin=8.0):
             for i in idx.near(pt, 0.2):
                 a = idx.attrs[i]
-                pens[(a["width"], a["color"], p["system"] == "VENT", a["dashes"] != "[] 0")] += 1
+                pens[(a["width"], a["color"], p["system"] == "VENT", a["dashes"] != "")] += 1
     pipe_pens = {(w, c) for (w, c, vent, dashed), n in pens.items() if n > 20 and vent == dashed}
     assert pipe_pens == {(0.7, (0.0, 0.0, 0.0))}, pens.most_common(8)
 
@@ -434,7 +435,7 @@ def test_exploded_variant_has_no_dash_attributes_on_pipes(built):
     dashed_on_pipes = 0
     for p in pg["pipes"]:
         for pt in sample_along(p["points"], 9.0, margin=6.0):
-            dashed_on_pipes += sum(1 for i in idx.near(pt, 0.3) if idx.attrs[i]["dashes"] not in ("", "[] 0")
+            dashed_on_pipes += sum(1 for i in idx.near(pt, 0.3) if idx.attrs[i]["dashes"] != ""
                                    and idx.attrs[i]["width"] >= 0.55)
     assert dashed_on_pipes == 0
     assert len(idx) > 1.3 * len(StrokeIndex(basic_page))
@@ -443,7 +444,7 @@ def test_exploded_variant_has_no_dash_attributes_on_pipes(built):
     assert _near_miss_joints(built, "set_basic", basic_page) <= 2
 
 
-def _near_miss_joints(built, name: str, page: pymupdf.Page) -> int:
+def _near_miss_joints(built, name: str, page: kit.Page) -> int:
     """Endpoints of (non-vent) pipe line items whose nearest other endpoint is 0.05-3 pt away."""
     import numpy as np
 
@@ -479,24 +480,23 @@ def test_raster_variant_is_image_only(built):
     for page in doc:
         assert (page.rect.width, page.rect.height) == (1224.0, 792.0)
         assert page.get_text().strip() == "" and not page.get_drawings()
-        imgs = page.get_images(full=True)
-        assert len(imgs) == 1
-        xref, w, h = imgs[0][0], imgs[0][2], imgs[0][3]
-        assert (w, h) == (2890, 1870)
-        assert doc.extract_image(xref)["ext"] in ("jpeg", "jpg")
-        assert doc.extract_image(xref)["colorspace"] == 1  # grayscale, like a scan
+        (img,) = page.pike.images.values()
+        image = pikepdf.PdfImage(img)
+        assert (image.width, image.height) == (2890, 1870)
+        assert image.filters == ["/DCTDecode"]
+        assert image.colorspace == "/DeviceGray"  # grayscale, like a scan
 
 
 def test_raster_variant_matches_client_set_format(built):
     """Our flattened pages have the same page/image geometry as the client's raster set."""
     if not SAMPLE.exists():
         pytest.skip("client sample not present")
-    client = pymupdf.open(str(SAMPLE))
+    client = kit.Document(SAMPLE)
     ours = _open(built, "set_raster")
     cp, op = client[0], ours[0]
     assert (cp.rect.width, cp.rect.height) == (op.rect.width, op.rect.height)
-    (cimg,), (oimg,) = cp.get_images(full=True), op.get_images(full=True)
-    assert (cimg[2], cimg[3]) == (oimg[2], oimg[3])
+    (cimg,), (oimg,) = cp.pike.images.values(), op.pike.images.values()
+    assert (cimg.Width, cimg.Height) == (oimg.Width, oimg.Height)
 
 
 def test_truth_json_is_byte_stable_text():

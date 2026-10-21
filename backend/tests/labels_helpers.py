@@ -1,6 +1,6 @@
 """Hand-built PageData / TextSpan factories for label tests (no PDF needed).
 
-Spans are laid out like PyMuPDF reports them: an axis-aligned bbox (display space,
+Spans are laid out like the PDF engine reports them: an axis-aligned bbox (display space,
 y down) around the rotated text box, line height 1.2 x font size with the baseline at
 75% of it, an average glyph advance of 0.6 x font size.
 """

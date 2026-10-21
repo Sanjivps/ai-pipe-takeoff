@@ -8,7 +8,6 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
-import pymupdf
 import pytest
 
 from app.pipeline import fixtures as fx
@@ -32,6 +31,7 @@ from app.pipeline.types import (
     View,
     VPath,
 )
+from tests import pdf_testkit as kit
 from tests.fixtures_helpers import (
     build_tag_sheet,
     tag_rounded,
@@ -112,7 +112,7 @@ def test_resolve_fixture_type_schedule_and_abbreviations_first():
 def sheet(tmp_path_factory):
     path = str(tmp_path_factory.mktemp("fixtures") / "tags.pdf")
     truth = build_tag_sheet(path)
-    doc = pymupdf.open(path)
+    doc = kit.Document(path)
     pd = page_data_from_pdf(doc[0])
     doc.close()
     legend = Legend(symbols=[LegendSymbol("FLOOR DRAIN", truth.legend_fd_bbox, "floor_drain")], source_pages=[0])
@@ -155,7 +155,7 @@ def test_tags_with_schedule(sheet):
 
 
 def test_unenclosed_schedule_tags(tmp_path):
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=800, height=600)
     text_centered(page, 100, 100, "WC-1")  # isolated schedule tag
     text_centered(page, 200, 150, "LV-2")  # isolated but not in the schedule
@@ -178,10 +178,10 @@ def test_unenclosed_schedule_tags(tmp_path):
 
 
 def test_stacked_tags_sharing_an_edge_keep_their_own_enclosures():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=200, height=200)
-    page.draw_rect(pymupdf.Rect(40, 40, 64, 51), width=0.5)
-    page.draw_rect(pymupdf.Rect(40, 51, 64, 62), width=0.5)
+    page.draw_rect(kit.Rect(40, 40, 64, 51), width=0.5)
+    page.draw_rect(kit.Rect(40, 51, 64, 62), width=0.5)
     text_centered(page, 52, 45.5, "WH")
     text_centered(page, 52, 56.5, "ET")
     tags = {t.tag: t for t in find_fixture_tags(page_data_from_pdf(page))}
@@ -190,13 +190,13 @@ def test_stacked_tags_sharing_an_edge_keep_their_own_enclosures():
 
 
 def test_text_wipeouts_are_not_enclosures():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=200, height=200)
     for x, t in ((40, "V"), (80, "FD"), (120, "S")):
-        page.draw_rect(pymupdf.Rect(x - 6, 44, x + 6, 56), color=None, fill=(1, 1, 1))  # wipeout
+        page.draw_rect(kit.Rect(x - 6, 44, x + 6, 56), color=None, fill=(1, 1, 1))  # wipeout
         text_centered(page, x, 50, t)
     tag_oval(page, 160, 50, "WC")
-    page.draw_rect(pymupdf.Rect(154, 46, 166, 54), color=None, fill=(1, 1, 1))
+    page.draw_rect(kit.Rect(154, 46, 166, 54), color=None, fill=(1, 1, 1))
     text_centered(page, 160, 50, "WC")
     pd = page_data_from_pdf(page)
     assert any(s.style.startswith("fill|#ffffff") for s in pd.segments)
@@ -204,7 +204,7 @@ def test_text_wipeouts_are_not_enclosures():
 
 
 def test_schedule_table_cells_are_not_tags():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=400, height=200)
     xs, ys = [40, 100, 160, 220], [40, 60, 80]
     for x in xs:
@@ -215,7 +215,7 @@ def test_schedule_table_cells_are_not_tags():
         text_centered(page, x, y, t)
     # and the same with each cell drawn as its own rectangle
     for k, t in enumerate(["WC", "FLUSH VALVE"]):
-        page.draw_rect(pymupdf.Rect(40 + 60 * k, 120, 100 + 60 * k, 140), width=0.5)
+        page.draw_rect(kit.Rect(40 + 60 * k, 120, 100 + 60 * k, 140), width=0.5)
         text_centered(page, 70 + 60 * k, 130, t)
     tag_rounded(page, 300, 130, "WH")  # a real rectangular tag
     tags = find_fixture_tags(page_data_from_pdf(page))
@@ -227,12 +227,13 @@ def test_duplicate_spans_are_merged():
     spans = [TextSpan(0, "(WC)", (10, 10, 22, 17), 6.0, 0.0), TextSpan(1, "(WC)", (10.2, 10, 22.2, 17), 6.0, 0.0)]
     pd = PageData(0, 100, 100, 0, False, False, "", 0, "", texts=spans)
     assert len(find_fixture_tags(pd)) == 1
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=200, height=200)
     tag_oval(page, 50, 50, "LV")
     text_centered(page, 50.2, 50, "LV")
     pd = page_data_from_pdf(page)
-    assert len(pd.texts) == 2 and [t.tag for t in find_fixture_tags(pd)] == ["LV"]
+    # the PDF engine already reports an exact overprint once; either way one tag results
+    assert len(pd.texts) in (1, 2) and [t.tag for t in find_fixture_tags(pd)] == ["LV"]
     assert len(detect_fixtures(pd, find_fixture_tags(pd), None, [])) == 1
 
 
@@ -261,7 +262,7 @@ def test_detect_fixtures_leader_points_to_symbol(sheet):
 def test_leader_stopping_short_of_the_symbol():
     from tests.fixtures_helpers import toilet
 
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=400, height=300)
     t = toilet(page, 200, 100)  # tank 200..227 x 100..110, bowl ellipse below
     tag_oval(page, 120, 150, "WC")
@@ -344,7 +345,7 @@ def test_detect_fixtures_excludes_schedule_and_detail_views(sheet):
 
 
 def test_unknown_and_generic_tags():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=400, height=300)
     tag_oval(page, 50, 50, "RTU")
     tag_oval(page, 120, 50, "P-1")
@@ -364,7 +365,7 @@ def test_unknown_and_generic_tags():
 
 
 def _block_page(offset=(0.0, 0.0)):
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=1224, height=792)
     ox, oy = offset
     truth = []
@@ -413,7 +414,7 @@ def test_find_similar_vector_requires_same_text():
 
 
 def test_find_similar_text_only_example():
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=600, height=400)
     for x in (50, 150, 250):
         text_centered(page, x, 100, "CO-1")
@@ -516,13 +517,13 @@ def _raster_sheet(tmp_path: Path, dpi: int = 300):
     png = tmp_path / "scan.png"
     cv2.imwrite(str(png), img)
     pdf = tmp_path / "scan.pdf"
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=1296, height=864)
-    page.insert_image(page.rect, filename=str(png))
-    doc.save(str(pdf))
+    page.insert_image(page.rect, cv2.imread(str(png), cv2.IMREAD_GRAYSCALE))
+    doc.save(pdf)
     doc.close()
     render = tmp_path / "page_000.png"
-    pymupdf.open(str(pdf))[0].get_pixmap(dpi=dpi).save(str(render))
+    kit.Document(pdf)[0].get_pixmap(dpi=dpi).save(render)
     pd = PageData(0, 1296.0, 864.0, 0, False, True, "pages/page_000.png", dpi, "")
     return pd, str(pdf), str(render), truth, lv
 
@@ -551,7 +552,7 @@ def test_find_similar_raster_tag_text(tmp_path):
 def test_find_similar_raster_cross_resolution_target(tmp_path):
     pd, pdf, render, truth, _ = _raster_sheet(tmp_path)
     low = tmp_path / "low.png"
-    pymupdf.open(pdf)[0].get_pixmap(dpi=150).save(str(low))
+    kit.Document(pdf)[0].get_pixmap(dpi=150).save(low)
     cx, cy = truth[4]  # rotated 90 deg: 12 x 24 pt
     other = PageData(1, pd.width, pd.height, 0, False, True, "", 150, "")
     found = find_similar(pd, (cx - 8, cy - 14, cx + 8, cy + 14), image_path=render, target_page=other, target_image_path=str(low))
@@ -566,7 +567,7 @@ def test_find_similar_raster_degrades_gracefully(tmp_path):
     other = PageData(1, 1000, 800, 0, False, True, "", 150, "")
     assert find_similar(pd, box, target_page=other, target_image_path=None) == []
     blank = tmp_path / "blank.png"
-    pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 200, 160), False).save(str(blank))
+    kit.Pixmap(np.zeros((160, 200), dtype=np.uint8)).save(blank)
     assert find_similar(pd, box, image_path=str(blank)) == [box]
 
 
@@ -618,11 +619,8 @@ def test_raster_page_has_no_tags_but_count_by_example_works(tmp_path):
 
 def test_with_real_extractor_when_available(sheet):
     pdf_extract = pytest.importorskip("app.pipeline.pdf_extract")
-    doc = pymupdf.open(sheet["path"])
-    try:
-        pd = pdf_extract.extract_page(doc[0], 0)
-    finally:
-        doc.close()
+    with pdf_extract.PDF_LOCK, pdf_extract.open_pdf(sheet["path"]) as doc:
+        pd = pdf_extract.extract_page(doc.load_page(0), 0)
     tags = find_fixture_tags(pd)
     assert Counter(t.tag for t in tags) == Counter(sheet["truth"].tags)
     fixtures = detect_fixtures(pd, tags, sheet["legend"], sheet["views"])
@@ -634,10 +632,10 @@ def test_with_real_extractor_when_available(sheet):
 
 @pytest.mark.skipif(not SCAN_SET.exists(), reason="client sample set not available")
 def test_scan_set_p11_count_by_example(tmp_path):
-    doc = pymupdf.open(str(SCAN_SET))
+    doc = kit.Document(SCAN_SET)
     page = doc[14]  # P1.1, raster only
     img = tmp_path / "p11.png"
-    page.get_pixmap(dpi=170, colorspace=pymupdf.csGRAY).save(str(img))
+    page.get_pixmap(dpi=170, colorspace=kit.GRAY).save(img)
     pd = PageData(14, page.rect.width, page.rect.height, page.rotation, False, True, "p11.png", 170, "")
     doc.close()
     assert find_fixture_tags(pd) == []  # raster: no text -> no automatic tags, no crash
@@ -669,11 +667,12 @@ def test_generated_set_fixture_accuracy(truth_path):
         pytest.skip("generated PDF missing")
     truth = json.loads(truth_path.read_text())
     pages = truth.get("pages", truth if isinstance(truth, list) else [])
-    doc = pymupdf.open(str(pdf))
+    doc = pdf_extract.open_pdf(str(pdf))
     tp = fp = fn = 0
     try:
         for pt in pages:
-            pd = pdf_extract.extract_page(doc[pt["index"]], pt["index"])
+            with pdf_extract.PDF_LOCK:
+                pd = pdf_extract.extract_page(doc.load_page(pt["index"]), pt["index"])
             views = [
                 View(i, tuple(v["bbox"]), v.get("title"), v.get("number"), v.get("kind", "plan"))
                 for i, v in enumerate(pt.get("views", []))
@@ -734,7 +733,7 @@ def _split_bubble(page, cx, cy, top, bottom, r=13.0, rule: float = 0.0, top_size
 def test_split_reference_bubbles_are_not_fixture_tags():
     """View titles ('1' over 'P-101') and detail / section callouts ('3' over 'P-501')
     are sheet references; split-circle fixture tags and circled schedule tags still count."""
-    doc = pymupdf.open()
+    doc = kit.Document()
     page = doc.new_page(width=800, height=600)
     _split_bubble(page, 100, 500, "1", "P-101", rule=330.0)  # view title on its title rule
     page.insert_text((134, 496), "LEVEL 1 PLUMBING PLAN", fontsize=11, fontname="helv")

@@ -21,11 +21,11 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
 import numpy as np
-import pymupdf
 import shapely
 
+from app.pdfdraw import text_width
 from app.pipeline.labels import find_pipe_labels
-from app.pipeline.pdf_extract import extract_page
+from app.pipeline.pdf_extract import extract_page, open_pdf
 from app.pipeline.pipe_network import detect_pipes
 from app.pipeline.types import (
     Legend,
@@ -92,7 +92,7 @@ class PageBuilder:
         return self.add_polyline(pts, style, closed=True, curve=True)
 
     def add_text(self, text: str, center: tuple[float, float], size: float = 7.0, angle: float = 0.0) -> int:
-        w = pymupdf.get_text_length(text, "helv", size)
+        w = text_width(text, size, "helv")
         h = 1.374 * size
         if abs(angle) % 180 == 90:
             bbox = (center[0] - h / 2, center[1] - w / 2, center[0] + h / 2, center[1] + w / 2)
@@ -217,11 +217,8 @@ def analyze_variant(name: str, directory: Path = GENERATED, use_truth_views: boo
     import time
 
     truth = load_truth(name, directory)
-    doc = pymupdf.open(str(directory / f"{name}.pdf"))
-    try:
-        pages = [extract_page(doc[i], i) for i in range(doc.page_count)]
-    finally:
-        doc.close()
+    with open_pdf(str(directory / f"{name}.pdf")) as doc:
+        pages = [extract_page(doc.load_page(i), i) for i in range(doc.page_count)]
     legend = _legend_for(pages) if len(pages) > 1 else None
     out = []
     for pd, tp in zip(pages, truth["pages"]):

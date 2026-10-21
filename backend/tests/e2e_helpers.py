@@ -342,13 +342,11 @@ def overlay_hits(pdf_bytes: bytes, page_number: int, truth_page: dict, system_co
     """Sample truth pipe centrelines (counted, new) on a marked-up PDF page and count how many
     land on overlay ink of the pipe's system color. Returns (hits, samples)."""
     import numpy as np
-    import pymupdf
 
-    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
-        page = doc[page_number]
-        pix = page.get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csRGB)
-        img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width * 3]
-        img = img.reshape(pix.height, pix.width, 3).astype(int)
+    from app.pipeline import pdf_engine
+
+    with pdf_engine.PDF_LOCK, pdf_engine.PdfFile(pdf_bytes) as doc:
+        img = doc.load_page(page_number).render(dpi).astype(int)
     zoom = dpi / 72.0
     hits = n = 0
     for p in truth_page["pipes"]:

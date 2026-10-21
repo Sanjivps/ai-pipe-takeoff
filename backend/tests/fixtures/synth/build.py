@@ -1,14 +1,18 @@
 """Document assembly: sheets -> PDF pages + ground truth, and the variant catalogue."""
 from __future__ import annotations
 
-import hashlib
+import io
 import random
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-import pymupdf
+import cv2
+import pikepdf
+
+from app import pdfdraw
+from app.pipeline import pdf_engine
 
 from .canvas import Canvas
 from .context import SheetContext
@@ -96,18 +100,16 @@ def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
     defs = _sheet_defs()
     w_sheet, h_sheet = SHEET_SIZES[variant.sheet_size]
     opts = variant.opts
-    doc = pymupdf.open()
-    ocgs: dict[str, int] = {}
+    doc = pikepdf.new()
+    ocgs: dict[str, tuple[str, Any]] = {}
     pages: list[dict[str, Any]] = []
     for idx, number in enumerate(variant.sheets):
         sd = defs[number]
         wd, hd = w_sheet * opts.scale, h_sheet * opts.scale
         if opts.rotation in (90, 270):
-            page = doc.new_page(width=hd, height=wd)
+            page = pdfdraw.new_page(doc, hd, wd, opts.rotation)
         else:
-            page = doc.new_page(width=wd, height=hd)
-        if opts.rotation:
-            page.set_rotation(opts.rotation)
+            page = pdfdraw.new_page(doc, wd, hd, opts.rotation)
         rng = random.Random(_seed("canvas", str(opts.seed), number, variant.name))
         cv = Canvas(doc, page, opts, ocgs, rng)
         truth = PageTruth(index=idx, sheet_number=sd.number, title=sd.title, discipline=sd.discipline,
@@ -126,25 +128,33 @@ def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
     return pdf, truth_doc
 
 
-def _save(doc: pymupdf.Document, name: str) -> bytes:
-    """Deterministic PDF bytes: empty metadata, fixed /ID derived from the variant name."""
-    doc.set_metadata({"title": f"Synthetic plumbing set - {name}", "producer": "tests.fixtures.synth",
-                      "creator": "tests.fixtures.synth"})
-    ident = hashlib.md5(name.encode("utf-8")).hexdigest().upper()
-    doc.xref_set_key(-1, "ID", f"[<{ident}><{ident}>]")
-    return doc.tobytes(garbage=3, deflate=True, no_new_id=True)
+def _save(doc: pikepdf.Pdf, name: str) -> bytes:
+    """Deterministic PDF bytes: fixed metadata, /ID derived from the content."""
+    doc.docinfo = doc.make_indirect(pikepdf.Dictionary(Title=pikepdf.String(f"Synthetic plumbing set - {name}"),
+                                     Producer=pikepdf.String("tests.fixtures.synth"),
+                                     Creator=pikepdf.String("tests.fixtures.synth")))
+    buf = io.BytesIO()
+    doc.save(buf, compress_streams=True, deterministic_id=True)
+    return buf.getvalue()
 
 
 def rasterize(pdf: bytes, dpi: int, name: str) -> bytes:
     """Flatten every page to one grayscale JPEG image covering the page (scanned-set look)."""
-    src = pymupdf.open(stream=pdf, filetype="pdf")
-    out = pymupdf.open()
-    for page in src:
-        pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
-        jpg = pix.tobytes("jpeg", jpg_quality=72)
-        r = page.rect
-        dst = out.new_page(width=r.width, height=r.height)
-        dst.insert_image(dst.rect, stream=jpg)
+    out = pikepdf.new()
+    with pdf_engine.PDF_LOCK, pdf_engine.PdfFile(pdf) as src:
+        for page in src:
+            img = page.render(dpi, gray=True)
+            ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 72])
+            if not ok:
+                raise RuntimeError("JPEG encoding failed")
+            w, h = page.width, page.height
+            dst = pdfdraw.new_page(out, w, h)
+            image = out.make_stream(jpg.tobytes(), Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image,
+                                    Width=img.shape[1], Height=img.shape[0], ColorSpace=pikepdf.Name.DeviceGray,
+                                    BitsPerComponent=8, Filter=pikepdf.Name.DCTDecode)
+            dst.obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=image))
+            dst.obj.Contents = out.make_stream(f"q\n{pdfdraw.fmt(w)} 0 0 {pdfdraw.fmt(h)} 0 0 cm\n/Im0 Do\nQ\n".encode())
+            page.close()
     return _save(out, name)
 
 

@@ -15,9 +15,9 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
-import pymupdf
 import pytest
 
+from app.pdfdraw import text_width
 from app.pipeline.pipe_network import detect_pipes
 from app.pipeline.pipe_styles import classify_layer
 from app.pipeline.types import (
@@ -32,6 +32,7 @@ from app.pipeline.types import (
     VPath,
     to_json,
 )
+from tests import pdf_testkit as kit
 from tests.pipe_helpers import (
     GENERATED,
     VECTOR_VARIANTS,
@@ -553,14 +554,12 @@ SCAN_SET = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
 
 @pytest.mark.skipif(not SCAN_SET.exists(), reason="client sample set not present")
 def test_client_raster_set_is_flagged_fast():
-    import pymupdf
+    from app.pipeline.pdf_extract import extract_page, open_pdf
 
-    from app.pipeline.pdf_extract import extract_page
-
-    doc = pymupdf.open(str(SCAN_SET))
+    doc = open_pdf(str(SCAN_SET))
     try:
         for i in range(doc.page_count):
-            page = extract_page(doc[i], i)
+            page = extract_page(doc.load_page(i), i)
             t0 = time.perf_counter()
             res = detect_pipes(page, [], [])
             assert time.perf_counter() - t0 < 0.5
@@ -684,7 +683,7 @@ def _multileader(pb: PageBuilder, text: str, tip, elbow, terminator: str = "arro
     elif terminator == "dot":
         pts = [(tip[0] + 1.0 * math.cos(k * math.pi / 4), tip[1] + 1.0 * math.sin(k * math.pi / 4)) for k in range(8)]
         pb.add_polyline(pts, LEADER, closed=True, curve=True)
-    w = pymupdf.get_text_length(text, "helv", 7.0)
+    w = text_width(text, 7.0, "helv")
     cx = end[0] + side * (7.0 + w / 2)
     return label(pb, text, (cx, elbow[1]))
 
@@ -753,7 +752,7 @@ def test_pipe_polyline_ending_near_a_label_is_not_a_landing_leader():
     pb = PageBuilder()
     pb.add_line((100, 300), (600, 300), CW)
     pb.add_polyline([(400, 300), (400, 260), (430, 260)], CW)  # branch with an elbow, ends at the text
-    lab = label(pb, '1" CW', (430 + 7.0 + pymupdf.get_text_length('1" CW', "helv", 7.0) / 2, 260))
+    lab = label(pb, '1" CW', (430 + 7.0 + text_width('1" CW', 7.0, "helv") / 2, 260))
     res = _run(pb, [label(pb, '2" CW', (200, 294.4)), lab])
     assert _length(_pipe_near(res, (400, 280)).points) == pytest.approx(70, abs=0.5)
     assert _types(res) == Counter({"tee": 1, "elbow_90": 1})
@@ -816,7 +815,7 @@ def test_dash_dot_pen_defined_by_the_legend_is_a_pipe_with_a_single_label():
 def _add_gray_grid(src: Path, dst: Path, specs: dict) -> None:
     """Copy ``src`` with a 0.25 pt #999999 ceiling / tile grid drawn into some views:
     ``specs`` = {page: (bbox, dx, dy, broken at intersections)}."""
-    doc = pymupdf.open(str(src))
+    doc = kit.Document(src)
     try:
         for pno, ((x0, y0, x1, y1), dx, dy, broken) in specs.items():
             sh = doc[pno].new_shape()
@@ -836,7 +835,7 @@ def _add_gray_grid(src: Path, dst: Path, specs: dict) -> None:
                     sh.draw_line((x, y0), (x, y1))
             sh.finish(color=(0.6, 0.6, 0.6), width=0.25)
             sh.commit()
-        doc.save(str(dst))
+        doc.save(dst)
     finally:
         doc.close()
 

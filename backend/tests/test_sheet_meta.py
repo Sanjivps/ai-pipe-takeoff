@@ -409,11 +409,11 @@ def test_large_sheet_is_fast():
 @pytest.mark.skipif(not SAMPLE.exists(), reason="client sample not present")
 def test_client_raster_set_degrades_gracefully():
     pdf_extract = pytest.importorskip("app.pipeline.pdf_extract")
-    pymupdf = pytest.importorskip("pymupdf")
-    doc = pymupdf.open(str(SAMPLE))
+    doc = pdf_extract.open_pdf(str(SAMPLE))
     try:
-        for i, pg in enumerate(doc):
-            page = pdf_extract.extract_page(pg, i)
+        for i in range(doc.page_count):
+            with pdf_extract.PDF_LOCK:
+                page = pdf_extract.extract_page(doc.load_page(i), i)
             meta = analyze_sheet_meta(page)
             assert meta.confidence == 0.0
             assert meta.discipline == "unknown"

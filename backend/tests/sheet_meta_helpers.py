@@ -285,15 +285,10 @@ def generated_pages() -> list[tuple[Path, int, dict]]:
 
 def extract_generated_page(pdf: Path, index: int) -> PageData:
     """Extract one page with the real extractor."""
-    import pymupdf
-
     from app.pipeline import pdf_extract
 
-    doc = pymupdf.open(str(pdf))
-    try:
-        return pdf_extract.extract_page(doc[index], index)
-    finally:
-        doc.close()
+    with pdf_extract.PDF_LOCK, pdf_extract.open_pdf(str(pdf)) as doc:
+        return pdf_extract.extract_page(doc.load_page(index), index)
 
 
 def has_text_layer(page_truth: dict) -> bool:
@@ -309,9 +304,12 @@ def write_vector_pdf(path: Path, rotations: tuple[int, ...] = (0, 90)) -> None:
     ``page.derotation_matrix`` (so every page looks identical when displayed):
     right title strip "P1.0A / PLUMBING PLAN", a plan titled 1/4" = 1'-0" whose
     dimension strings measure 1/8" = 1'-0" (half-size print), and an NTS riser."""
-    import pymupdf
+    try:
+        import pdf_testkit as kit
+    except ImportError:  # tests/ became a package
+        from tests import pdf_testkit as kit  # type: ignore[no-redef]
 
-    doc = pymupdf.open()
+    doc = kit.Document()
     for rot in rotations:
         W, H = HALF_11X17
         page = doc.new_page(width=H, height=W) if rot in (90, 270) else doc.new_page(width=W, height=H)
@@ -319,8 +317,8 @@ def write_vector_pdf(path: Path, rotations: tuple[int, ...] = (0, 90)) -> None:
             page.set_rotation(rot)
         M = page.derotation_matrix
 
-        def P(x: float, y: float) -> "pymupdf.Point":
-            return pymupdf.Point(x, y) * M
+        def P(x: float, y: float) -> "kit.Point":
+            return kit.Point(x, y) * M
 
         sh = page.new_shape()
 
@@ -369,5 +367,5 @@ def write_vector_pdf(path: Path, rotations: tuple[int, ...] = (0, 90)) -> None:
         text(850, 480, "WATER RISER DIAGRAM", 10)
         text(850, 496, "SCALE: NONE", 6)
         sh.commit()
-    doc.save(str(path))
+    doc.save(path)
     doc.close()

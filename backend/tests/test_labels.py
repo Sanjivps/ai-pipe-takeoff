@@ -622,10 +622,9 @@ def _overlaps(a, b, tol: float) -> bool:
 @pytest.mark.parametrize("variant", ["set_basic", "plan_rotated", "plan_exploded", "plan_layers"])
 def test_synthetic_set_label_precision_recall(variant, tmp_path):
     extract = pytest.importorskip("app.pipeline.pdf_extract")
-    import pymupdf
 
     pdf, truth = _synthetic_set(variant, tmp_path)
-    doc = pymupdf.open(str(pdf))
+    doc = extract.open_pdf(str(pdf))
     tp = fp = fn = 0
     for page_truth in truth.get("pages", []):
         expected = page_truth.get("labels") or []
@@ -652,9 +651,8 @@ def test_client_raster_set_yields_no_labels_and_no_crash():
     if not sample.exists():
         pytest.skip("client sample not present")
     extract = pytest.importorskip("app.pipeline.pdf_extract")
-    import pymupdf
 
-    doc = pymupdf.open(str(sample))
+    doc = extract.open_pdf(str(sample))
     for i in range(min(len(doc), 4)):
         page = extract.extract_page(doc[i], i)
         assert find_pipe_labels(page) == []
