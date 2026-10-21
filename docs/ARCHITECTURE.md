@@ -18,7 +18,7 @@ reuse everything downstream.
 | Vision LLM | Anthropic Claude (`anthropic` SDK), optional — enabled when `ANTHROPIC_API_KEY` is set |
 | Jobs | In-process worker thread pool, job rows in DB, polled by the UI |
 | Frontend | React 18 + TypeScript + Vite, Tailwind CSS, React Router, TanStack Query; SVG overlay viewer |
-| Packaging | `docker compose up` (backend + nginx-served frontend), or `make dev` |
+| Packaging | one Docker image (FastAPI serves the API and the built SPA on :8000) via `docker compose up`; `make dev` for development |
 
 ## Coordinate convention (critical)
 
@@ -37,19 +37,38 @@ risers, details) have no length.
 
 ```
 upload PDF ─► documents row + job ─► worker: orchestrator.analyze_document()
-  1. pdf_extract.extract_document()      → PageData per page (+ PNG renders, JSON cache)
+  1. pdf_extract.extract_document()      → PageData per page (+ PNG renders, JSON cache,
+                                           PageData.warnings); sheet rows created at once
   2. sheet_meta.analyze_sheet_meta()     → sheet number / title / discipline / type
-  3. legend.build_legend(all pages)      → abbreviations, line types, symbols, fixture schedule tags
-     (+ llm.read_legend / llm.read_schedule on legend & schedule sheets when enabled)
-  4. per analyzable sheet:
-       scale_views.detect_views()        → viewports with their own scale (plan 1/4", riser NTS…)
+     (+ llm.classify_sheet only for scans / unreadable title blocks)
+  3. legend.build_legend() per page, merged → abbreviations, line types, symbols, schedule tags
+     (+ llm.read_legend / llm.read_schedule ONLY on legend / schedule sheets the vector
+      parser found nothing on; drawn schedule rows always win)
+     fixtures.build_symbol_library(legend, pages) — once per document
+  4. per analyzable sheet (vector, plumbing/mechanical plan / enlarged plan / riser):
+       scale_views.detect_views()        → viewports with their own scale (plan 1/4", riser NTS…),
+                                           cross-checked against dimension strings
+       scale_views.primary_scale()       → sheet scale; no note at all → infer_scale_from_dimensions()
+                                           (source "measured", with a warning)
        labels.find_pipe_labels()         → '2"V', '(E)4"S', '1/2"HWR' with positions
        fixtures.find_fixture_tags()      → '(WC)', '(FD)', 'P-1' tags
-       pipe_network.detect_pipes()       → pipe polylines + system + size, fittings, style stats
-       fixtures.detect_fixtures()        → fixtures (tags + repeated symbols)
-  5. persist → sheets / pipes / fittings / fixtures rows
-UI review/edit ─► REST CRUD ─► takeoff.compute.compute_takeoff() ─► exports
+       pipe_network.detect_pipes()       → pipe polylines + system + size, fittings (+ existing),
+                                           style stats
+       fixtures.detect_fixtures(..., symbol_library=…) → fixtures (tags + legend symbols)
+  5. persist → sheets / pipes / fittings / fixtures rows (sheet by sheet; UI fills in live)
+UI review/edit ─► REST CRUD ─► takeoff.compute.build_takeoff() ─► exports
 ```
+
+Vision-LLM assists run only when `llm.is_available()` (API key set, `LLM_DISABLED` not 1)
+and the project's `use_llm` setting is on, inside `llm.document_budget(document_id)`.
+On a clean vector set no AI call is made at all; see `docs/LLM.md` for models and cost.
+
+Scanned (raster) pages are flagged ("Image-only sheet …"), get their sheet number / title
+from the LLM when enabled, stay **included** in the takeoff for manual work (unless known to
+be a cover / legend / schedule / specs or non-piping discipline), and are never auto-detected.
+
+MuPDF is not thread-safe: every PyMuPDF call (extraction, upload inspection, marked-PDF
+export) runs under `pdf_extract.MUPDF_LOCK`.
 
 ## Module map & ownership
 
@@ -61,7 +80,7 @@ if you need a change in someone else's module, note it in your final report.
 | File | Public API |
 |---|---|
 | `types.py` (contract, fixed) | dataclasses; `to_json`, `page_from_json`, `legend_from_dict` |
-| `pdf_extract.py` | `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json` (paths in PageData are relative to `out_dir`). `extract_page(page: pymupdf.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData`. `render_page(pdf_path, index, out_path, dpi)`. |
+| `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json` (paths in PageData are relative to `out_dir`). `extract_page(page: pymupdf.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData`. `render_page(pdf_path, index, out_path, dpi)`. |
 | `sheet_meta.py` | `analyze_sheet_meta(page: PageData) -> SheetMeta` (title-block parsing: sheet number like `P1.0A`, `P-101`, `M2.01`; title; discipline from prefix+title; sheet type) |
 | `scale_views.py` | `parse_scale_text(text: str) -> ScaleInfo \| None` (`1/4" = 1'-0"`, `1/8"=1'-0"`, `3/16" = 1'-0"`, `1" = 10'`, `1:50`, `NTS`, `SCALE: NONE`); `detect_views(page: PageData) -> list[View]`; `primary_scale(views, page) -> ScaleInfo`; `calibrate(p1, p2, distance_ft) -> float` |
 | `labels.py` | `parse_pipe_label(text: str, aliases: dict[str,str] \| None = None) -> PipeLabel \| None`; `find_pipe_labels(page: PageData, legend: Legend \| None = None) -> list[PipeLabel]` (merges adjacent spans, e.g. `2"` + `V`) |
@@ -69,14 +88,14 @@ if you need a change in someone else's module, note it in your final report.
 | `pipe_network.py` | `detect_pipes(page: PageData, labels: list[PipeLabel], views: list[View], legend: Legend \| None = None, settings: PipelineSettings \| None = None) -> PipeDetectionResult` (style classification, segment graph, gap bridging, label association, size propagation, runs, fitting inference) |
 | `fixtures.py` | `find_fixture_tags(page: PageData, legend: Legend \| None = None) -> list[FixtureTag]`; `detect_fixtures(page: PageData, tags: list[FixtureTag], legend: Legend \| None, views: list[View]) -> list[DetectedFixture]` (tags inside `riser`/`detail` views are NOT returned — iso diagrams repeat plan tags); `find_similar(page: PageData, bbox: BBox, threshold: float = 0.8, image_path: str \| None = None, target_page: PageData \| None = None, target_image_path: str \| None = None) -> list[BBox]` (count-by-example: the example is cut from `page`/`image_path` at `bbox`; matches are searched on the target page if given, else on the same page; vector signature match, raster template-match fallback; the example's own bbox is included in same-page results) |
 | `llm.py` | Claude vision helpers, all optional & cached: `is_available() -> bool`; `classify_sheet(image_path) -> SheetMeta \| None`; `read_legend(image_path) -> Legend \| None`; `read_schedule(image_path) -> dict[str, FixtureTagInfo]`; `classify_symbols(crops: list[bytes], candidates: list[str]) -> list[str \| None]`; `review_labels(image_path, region: BBox, labels: list[PipeLabel]) -> list[PipeLabel]` |
-| `orchestrator.py` | `analyze_document(document_id: str, progress: Callable[[float,str],None]) -> None`; `reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progress) -> None` — the only pipeline file that touches the DB |
+| `orchestrator.py` | `analyze_document(document_id: str, progress: Callable[[float,str],None]) -> None`; `reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progress) -> None`; `analyze_page(page, meta, legend, settings, *, symbol_library=None, progress=None) -> SheetAnalysis`; `build_project_legend(pages, metas, doc_dir, use_llm) -> Legend` — the only pipeline file that touches the DB. Pipeline modules are plain imports (a broken module fails loudly); tests swap them by patching the orchestrator's module attributes |
 
 ### `backend/app/` (service)
 
 | File | Purpose |
 |---|---|
-| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (default `claude-opus-5-5`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `CORS_ORIGINS` |
-| `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs, project_settings |
+| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `MAX_UPLOAD_MB` (200), `CORS_ORIGINS`, `WORKERS` (2), `FRONTEND_DIST` |
+| `db.py`, `models.py` | SQLAlchemy engine/session, ORM tables: projects, documents, sheets, pipes, fittings, fixtures, jobs (project settings are JSON on `projects`). `init_db()` creates tables and adds columns introduced later (`_ADDED_COLUMNS`, e.g. `fittings.existing`) to older databases |
 | `services/` | ORM → schema serializers (`sheet_out`, `pipe_out`, …), persistence of `SheetAnalysis`, length recomputation |
 | `storage.py` | file layout helpers (below) |
 | `jobs.py` | worker pool: `submit(job_id, fn)`, progress updates, crash-safe status |
@@ -96,7 +115,7 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 |---|---|
 | `catalog.py` | `default_materials() -> list[MaterialRule]`; `material_for(system: str, size_in: float \| None, rules: list[MaterialRule]) -> MaterialRule \| None` |
 | `compute.py` | `build_takeoff(project_id: str, sheets: list[SheetOut], pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut], settings: ProjectSettings, include_existing: bool \| None = None) -> Takeoff` — only `included` sheets count; fixtures in `riser`/`detail` views are ignored; pipes with `length_ft is None` are excluded with a warning |
-| `export.py` | `to_csv(t: Takeoff) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → convert with `page.derotation_matrix` before drawing) |
+| `export.py` | `to_csv(t: Takeoff) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut]) -> bytes`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → convert with `page.derotation_matrix` before drawing). XLSX tabs: Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet (per-sheet quantities from `TakeoffLine.by_sheet`), Sheets (index) |
 
 ### Storage layout
 
@@ -131,12 +150,18 @@ fixture types (`water_closet`, `lavatory`, `floor_drain`, `cleanout`, …), fitt
 - Keyed notes (numbers in circles/hexagons), revision clouds and delta triangles — not pipes.
 - Sheets carry several views: plans with `SCALE: 1/4" = 1'-0"` and isometric riser diagrams
   `SCALE: NONE` (no lengths measured from NTS views).
-- Sets may be printed half-size (11x17 page of a 22x34 sheet) → scale text is then off by 2×;
-  flag as a warning and let the estimator calibrate.
+- Sets may be printed half-size (11x17 page of a 22x34 sheet) → scale text is then off by 2×.
+  When dimension strings are present the measured scale is used (`source: "measured"`) with a
+  warning; otherwise the sheet is flagged and the estimator calibrates.
 
 ## Testing
 
 `backend/tests/fixtures/synth/` generates vector plumbing sheets with exact ground truth
-(LF per system/size, fittings, fixtures, scale). `pytest` runs unit tests per module plus an
-end-to-end accuracy test through the API. `scripts/evaluate.py` prints precision/recall and
-length error versus ground truth.
+(LF per system/size, fittings, fixtures, scale); variants cover rotation, CAD layers, exploded
+linework, one pen for all systems, half-size prints, SHX text and a scanned copy.
+`pytest` runs unit tests per module, API tests against fake detectors (`tests/api_helpers.py`)
+and **end-to-end tests of the real pipeline through the API** (`tests/test_e2e.py`, thresholds:
+total LF within 3 % with the detected scale, ≥ 95 % LF on the right system, ≥ 90 % right size,
+fittings within 10 % per type, fixtures ≥ 95 % precision/recall, overlays on rotated pages).
+`scripts/evaluate.py` (`make eval`) writes the full-stack report `docs/ACCURACY.md`;
+`scripts/eval_pipes.py` evaluates the pipe engine alone.
