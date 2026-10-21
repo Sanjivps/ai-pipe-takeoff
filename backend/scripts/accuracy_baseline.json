@@ -99,14 +99,14 @@
     "truth_lf": "530.4"
   },
   "set_raster": {
-    "fittings": "–",
-    "fixtures": "manual",
-    "fp": "–",
-    "lf_err": "manual",
-    "recall": "–",
-    "scale": "–",
-    "size": "–",
-    "system": "–",
+    "fittings": "187/135",
+    "fixtures": "92.7% / 80.9%",
+    "fp": "6.8%",
+    "lf_err": "+0.2%",
+    "recall": "93.8%",
+    "scale": "4/4",
+    "size": "77.1%",
+    "system": "91.3%",
     "truth_lf": "1655.5"
   }
 }
