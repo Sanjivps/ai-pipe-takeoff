@@ -22,7 +22,7 @@ function PipeDefaults() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="focus-ring flex items-center gap-1.5 rounded border border-line px-2 py-0.5 text-xs font-medium text-ink hover:bg-muted"
+          className="focus-ring flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line px-2 py-0.5 text-xs font-medium text-ink hover:bg-muted"
         >
           <ColorDot color={vocab.systemColor(defaults.system)} />
           {vocab.systemName(defaults.system)}

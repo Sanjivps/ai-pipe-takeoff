@@ -1,7 +1,7 @@
 /**
  * DEV ONLY — `/dev/viewer[/:sheetId][?stress]`: the sheet viewer on bundled demo data, backed
  * by an in-memory mock API, for demos and UI work without the backend. `?stress` adds a
- * 16-tile sheet with 5,000+ pipes for performance checks.
+ * 30-tile sheet with 5,500+ pipes for performance checks.
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';

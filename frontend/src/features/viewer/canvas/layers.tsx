@@ -2,14 +2,18 @@
  * Overlay layers drawn on top of the sheet image. All geometry is in sheet points.
  *
  * Performance notes (sheets can carry 5,000+ items):
- *  - every layer and every item component is memoized; an edit re-renders one element;
+ *  - each item's React element is cached per item object (`useElementCache`), so an edit
+ *    creates one new element and React skips every unchanged one by identity;
+ *  - items are grouped per system in memoized groups: toggling a system's visibility
+ *    re-renders that group's `display` attribute only;
  *  - hover/selection live in their own small layers, so the big layers never re-render on
  *    pointer movement;
  *  - strokes use non-scaling-stroke and markers scale with --mk, so zooming re-renders nothing.
  */
-import { memo, useMemo, type CSSProperties } from 'react';
+import { memo, useMemo, useRef, type CSSProperties, type ReactElement } from 'react';
 
 import type { FittingOut, FixtureOut, PipeOut } from '@/api/types';
+import { UNKNOWN_SYSTEM } from '@/lib/systems';
 
 import { anyItemAnchor, svgPoints, type AnyItem, type ItemLookup } from '../lib/items';
 import { useViewer } from '../state/store';
@@ -20,6 +24,62 @@ type ColorOf = (system: string | null | undefined) => string;
 
 const markerStyle = (x: number, y: number) =>
   ({ '--x': `${x}px`, '--y': `${y}px` }) as CSSProperties;
+
+const systemKey = (system: string | null | undefined) => (system || UNKNOWN_SYSTEM).toUpperCase();
+
+/**
+ * Returns a function mapping an item to its React element, reusing the element while the
+ * item object is unchanged (API data is immutable: an edit produces a new object).
+ */
+function useElementCache<T extends object>(
+  render: (item: T) => ReactElement,
+): (item: T) => ReactElement {
+  const cache = useRef(new WeakMap<T, ReactElement>());
+  const renderRef = useRef(render);
+  renderRef.current = render;
+  return useMemo(
+    () => (item: T) => {
+      let element = cache.current.get(item);
+      if (!element) {
+        element = renderRef.current(item);
+        cache.current.set(item, element);
+      }
+      return element;
+    },
+    [],
+  );
+}
+
+/** Items grouped by system code, UNKNOWN first so classified systems paint on top. */
+function groupBySystem<T extends { system: string | null }>(items: readonly T[]): [string, T[]][] {
+  const by = new Map<string, T[]>();
+  for (const item of items) {
+    const key = systemKey(item.system);
+    const list = by.get(key);
+    if (list) list.push(item);
+    else by.set(key, [item]);
+  }
+  return [...by.entries()].sort(([a], [b]) =>
+    a === UNKNOWN_SYSTEM ? -1 : b === UNKNOWN_SYSTEM ? 1 : 0,
+  );
+}
+
+/** One system's items; re-renders only when its items, color or visibility change. */
+const SystemGroup = memo(function SystemGroup({
+  color,
+  hidden,
+  items,
+}: {
+  color: string;
+  hidden: boolean;
+  items: readonly ReactElement[];
+}) {
+  return (
+    <g stroke={color} display={hidden ? 'none' : undefined}>
+      {items}
+    </g>
+  );
+});
 
 // ------------------------------------------------------------------ pipes
 
@@ -44,31 +104,20 @@ export const PipeLayer = memo(function PipeLayer({
   colorOf: ColorOf;
   hiddenSystems: ReadonlySet<string>;
 }) {
-  // Group by system: one <g> per system carries the color and the visibility toggle.
-  const groups = useMemo(() => {
-    const by = new Map<string, PipeOut[]>();
-    for (const pipe of pipes) {
-      const key = (pipe.system || 'UNKNOWN').toUpperCase();
-      const list = by.get(key);
-      if (list) list.push(pipe);
-      else by.set(key, [pipe]);
-    }
-    // UNKNOWN first so classified systems paint on top of grey candidates.
-    return [...by.entries()].sort(([a], [b]) => (a === 'UNKNOWN' ? -1 : b === 'UNKNOWN' ? 1 : 0));
-  }, [pipes]);
-
+  const element = useElementCache<PipeOut>((pipe) => <PipePath key={pipe.id} pipe={pipe} />);
+  const groups = useMemo(
+    () => groupBySystem(pipes).map(([system, list]) => [system, list.map(element)] as const),
+    [pipes, element],
+  );
   return (
     <g data-layer="pipes">
-      {groups.map(([system, list]) => (
-        <g
+      {groups.map(([system, items]) => (
+        <SystemGroup
           key={system}
-          stroke={colorOf(system)}
-          display={hiddenSystems.has(system) ? 'none' : undefined}
-        >
-          {list.map((pipe) => (
-            <PipePath key={pipe.id} pipe={pipe} />
-          ))}
-        </g>
+          color={colorOf(system)}
+          hidden={hiddenSystems.has(system)}
+          items={items}
+        />
       ))}
     </g>
   );
@@ -85,13 +134,24 @@ export const FittingLayer = memo(function FittingLayer({
   colorOf: ColorOf;
   hiddenSystems: ReadonlySet<string>;
 }) {
+  // The system color comes from the group's `stroke`, inherited by each marker.
+  const element = useElementCache<FittingOut>((f) => (
+    <FittingMarker key={f.id} x={f.x} y={f.y} type={f.type} />
+  ));
+  const groups = useMemo(
+    () => groupBySystem(fittings).map(([system, list]) => [system, list.map(element)] as const),
+    [fittings, element],
+  );
   return (
     <g data-layer="fittings">
-      {fittings.map((f) =>
-        hiddenSystems.has((f.system || 'UNKNOWN').toUpperCase()) ? null : (
-          <FittingMarker key={f.id} x={f.x} y={f.y} type={f.type} color={colorOf(f.system)} />
-        ),
-      )}
+      {groups.map(([system, items]) => (
+        <SystemGroup
+          key={system}
+          color={colorOf(system)}
+          hidden={hiddenSystems.has(system)}
+          items={items}
+        />
+      ))}
     </g>
   );
 });
@@ -128,35 +188,44 @@ export const FixtureLayer = memo(function FixtureLayer({
 }: {
   fixtures: readonly FixtureOut[];
 }) {
-  return (
-    <g data-layer="fixtures">
-      {fixtures.map((f) => (
-        <FixtureBox key={f.id} fixture={f} />
-      ))}
-    </g>
-  );
+  const element = useElementCache<FixtureOut>((f) => <FixtureBox key={f.id} fixture={f} />);
+  const items = useMemo(() => fixtures.map(element), [fixtures, element]);
+  return <g data-layer="fixtures">{items}</g>;
 });
 
 // ------------------------------------------------------------------ review flags
 
+function ReviewDot({ entry }: { entry: AnyItem }) {
+  let [x, y] = anyItemAnchor(entry);
+  // Fixtures and fittings: offset to the top-right so the dot doesn't hide the symbol.
+  if (entry.kind === 'fixture') [x, y] = [entry.item.bbox[2], entry.item.bbox[1]];
+  const offset = entry.kind === 'pipe' ? 0 : 6;
+  return (
+    <g className="sv-marker" style={markerStyle(x, y)}>
+      <circle className="sv-review" r={3.5} cx={offset} cy={-offset} />
+    </g>
+  );
+}
+
 /** Amber dots on items that still need a human look. */
 export const ReviewLayer = memo(function ReviewLayer({ entries }: { entries: readonly AnyItem[] }) {
+  // Entries are rebuilt per change; cache dots on the underlying (immutable) item objects.
+  const cache = useRef(new WeakMap<object, ReactElement>());
+  const items = useMemo(
+    () =>
+      entries.map((entry) => {
+        let element = cache.current.get(entry.item);
+        if (!element) {
+          element = <ReviewDot key={`${entry.kind}:${entry.item.id}`} entry={entry} />;
+          cache.current.set(entry.item, element);
+        }
+        return element;
+      }),
+    [entries],
+  );
   return (
     <g data-layer="review" pointerEvents="none">
-      {entries.map((entry) => {
-        let [x, y] = anyItemAnchor(entry);
-        if (entry.kind === 'fixture') [x, y] = [entry.item.bbox[2], entry.item.bbox[1]];
-        return (
-          <g key={`${entry.kind}:${entry.item.id}`} className="sv-marker" style={markerStyle(x, y)}>
-            <circle
-              className="sv-review"
-              r={3.5}
-              cx={entry.kind === 'pipe' ? 0 : 6}
-              cy={entry.kind === 'pipe' ? 0 : -6}
-            />
-          </g>
-        );
-      })}
+      {items}
     </g>
   );
 });

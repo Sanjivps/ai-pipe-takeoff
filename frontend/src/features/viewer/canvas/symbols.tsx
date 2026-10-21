@@ -51,23 +51,23 @@ export function FittingSymbolDefs() {
 
 const symbolId = (type: string): string => (type in SHAPES ? `sv-fit-${type}` : 'sv-fit-other');
 
-/** One fitting marker on the canvas (constant screen size via the .sv-marker transform). */
+/**
+ * One fitting marker on the canvas (constant screen size via the .sv-marker transform). The
+ * stroke color is inherited from the enclosing system group.
+ */
 export const FittingMarker = memo(function FittingMarker({
   x,
   y,
   type,
-  color,
 }: {
   x: number;
   y: number;
   type: string;
-  color: string;
 }) {
   return (
     <use
       href={`#${symbolId(type)}`}
       className="sv-marker sv-fitting"
-      stroke={color}
       style={{ '--x': `${x}px`, '--y': `${y}px` } as CSSProperties}
     />
   );

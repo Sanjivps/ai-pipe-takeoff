@@ -133,7 +133,6 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
               placeholder={'e.g. 12\'-6"'}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onBlur={() => setTouched(true)}
               invalid={touched && !valid}
               autoComplete="off"
             />

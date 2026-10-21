@@ -56,11 +56,12 @@ export const DraftLayer = memo(function DraftLayer({
   let label: string | null = null;
   if (drawing && all.length >= 2) {
     const total = lengthText(sheet, all);
-    if (tool === 'pipe' && pts.length >= 2 && cursor && last) {
-      label = `${lengthText(sheet, [last, cursor])}   total ${total}`;
-    } else {
-      label = total;
-    }
+    const segment = cursor && last ? distance(last, cursor) : 0;
+    // While drawing a multi-segment pipe, show the current segment and the running total.
+    label =
+      tool === 'pipe' && pts.length >= 2 && cursor && last && segment > 0
+        ? `${lengthText(sheet, [last, cursor])}   total ${total}`
+        : total;
   }
   const labelAt = cursor ?? last ?? null;
 

@@ -4,7 +4,7 @@
  * "Layers" list where the estimator corrects how detection classified each pen.
  */
 import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 
 import { useReanalyzeSheet } from '@/api/hooks';
 import type { ItemKind, SheetDetail, StyleStatOut } from '@/api/types';
@@ -179,7 +179,14 @@ function StyleSwatch({ style }: { style: StyleStatOut }) {
   );
 }
 
-function LayersSection({ detail }: { detail: SheetDetail }) {
+/** Memoized: 40 selects are not cheap, and they only change with the style stats. */
+const LayersSection = memo(function LayersSection({
+  sheetId,
+  styleStats,
+}: {
+  sheetId: string;
+  styleStats: readonly StyleStatOut[];
+}) {
   const { projectId, store } = useViewerServices();
   const vocab = useVocabulary();
   const reanalyze = useReanalyzeSheet(projectId);
@@ -188,11 +195,11 @@ function LayersSection({ detail }: { detail: SheetDetail }) {
 
   const styles = useMemo(
     () =>
-      [...detail.style_stats]
+      [...styleStats]
         .filter((s) => !s.style.startsWith('fill|'))
         .sort((a, b) => b.n_segments - a.n_segments)
         .slice(0, 40),
-    [detail.style_stats],
+    [styleStats],
   );
   if (styles.length === 0) return null;
 
@@ -220,7 +227,7 @@ function LayersSection({ detail }: { detail: SheetDetail }) {
     const next = value === NOT_PIPE ? null : value;
     if (next === style.classification) return;
     reanalyze.mutate(
-      { sheetId: detail.sheet.id, request: { style_overrides: { [style.style]: next } } },
+      { sheetId, request: { style_overrides: { [style.style]: next } } },
       { onSuccess: (j) => store.set({ jobId: j.id }) },
     );
   };
@@ -274,7 +281,7 @@ function LayersSection({ detail }: { detail: SheetDetail }) {
       </ul>
     </InspectorSection>
   );
-}
+});
 
 export function SheetPanel() {
   const { detail } = useViewerModel();
@@ -313,7 +320,7 @@ export function SheetPanel() {
         <CategoryToggles detail={detail} />
       </InspectorSection>
 
-      <LayersSection detail={detail} />
+      <LayersSection sheetId={sheet.id} styleStats={detail.style_stats} />
     </div>
   );
 }

@@ -41,6 +41,9 @@ const W = 1224;
 const H = 792;
 /** 1/8" = 1'-0" */
 const PTS_PER_FT = 9;
+/** Plan tiles on the stress-test sheet. */
+const STRESS_COLS = 6;
+const STRESS_ROWS = 5;
 
 // ------------------------------------------------------------------ seeded randomness
 
@@ -1095,19 +1098,19 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
   );
 
   if (stress) {
-    // 4 x 4 copies of the plan on a large sheet: ~5,000+ pipes for performance checks.
+    // 6 x 5 copies of the plan on one large sheet: 5,500+ pipes and ~9,000 items in all.
     const tiles: PlanBuilder[] = [];
     let seed = 100;
-    for (let r = 0; r < 4; r += 1)
-      for (let c = 0; c < 4; c += 1)
+    for (let r = 0; r < STRESS_ROWS; r += 1)
+      for (let c = 0; c < STRESS_COLS; c += 1)
         tiles.push(buildPlan(DEV_SHEET_IDS.stress, (seed += 1), [c * W, r * H]));
     const stressSheet = sheetOut(DEV_SHEET_IDS.stress, 3, {
       sheet_number: 'P9.9',
-      title: 'STRESS TEST - 16 PLAN TILES',
-      width: W * 4,
-      height: H * 4,
+      title: `STRESS TEST - ${STRESS_ROWS * STRESS_COLS} PLAN TILES`,
+      width: W * STRESS_COLS,
+      height: H * STRESS_ROWS,
       image_url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${W * 2}" height="${H * 2}" viewBox="0 0 ${W * 4} ${H * 4}"><rect width="100%" height="100%" fill="#fff"/></svg>`,
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${W * 2}" height="${H * 2}" viewBox="0 0 ${W * STRESS_COLS} ${H * STRESS_ROWS}"><rect width="100%" height="100%" fill="#fff"/></svg>`,
       )}`,
       scale: scale(PTS_PER_FT, '1/8" = 1\'-0"'),
     });

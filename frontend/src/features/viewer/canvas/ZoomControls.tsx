@@ -14,10 +14,11 @@ import { useViewer } from '../state/store';
 function useZoomPercent(): number {
   const { controller } = useViewerServices();
   const [percent, setPercent] = useState(() => zoomPercent(controller.viewport));
-  useEffect(
-    () => controller.subscribe(() => setPercent(zoomPercent(controller.viewport))),
-    [controller],
-  );
+  useEffect(() => {
+    // Sync first: the initial fit may have been applied before this effect subscribed.
+    setPercent(zoomPercent(controller.viewport));
+    return controller.subscribe(() => setPercent(zoomPercent(controller.viewport)));
+  }, [controller]);
   return percent;
 }
 

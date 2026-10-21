@@ -109,7 +109,9 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
         ref={svgRef}
         className="sv-canvas absolute inset-0 h-full w-full"
         preserveAspectRatio="xMinYMin meet"
-        style={{ opacity: ready ? 1 : 0 }}
+        // transform-origin/will-change: pan & zoom move this layer on the compositor (see
+        // ViewportController.apply).
+        style={{ opacity: ready ? 1 : 0, transformOrigin: '0 0', willChange: 'transform' }}
         role="img"
         aria-label="Sheet with takeoff overlay"
       >
