@@ -55,6 +55,13 @@ export function TakeoffTab() {
     () => (sheets.data ?? []).filter((s) => s.included),
     [sheets.data],
   );
+  const countedSheets = sheetIds
+    ? includedSheets.filter((s) => sheetIds.includes(s.id))
+    : includedSheets;
+  // Sheet count from the sheet list (sheets_included holds sheet numbers, which can repeat).
+  const sheetCount = sheets.data
+    ? countedSheets.length
+    : (takeoff.data?.sheets_included.length ?? 0);
   const existingOn = includeExisting ?? settings.data?.include_existing ?? false;
   const updating = takeoff.isFetching && takeoff.isPlaceholderData;
 
@@ -67,8 +74,7 @@ export function TakeoffTab() {
           </h2>
           {takeoff.data ? (
             <p className="mt-0.5 text-sm text-ink-muted">
-              From {takeoff.data.sheets_included.length}{' '}
-              {takeoff.data.sheets_included.length === 1 ? 'sheet' : 'sheets'}, calculated{' '}
+              From {sheetCount} {sheetCount === 1 ? 'sheet' : 'sheets'}, calculated{' '}
               <time
                 dateTime={takeoff.data.generated_at}
                 title={formatDateTime(takeoff.data.generated_at)}
@@ -130,9 +136,7 @@ export function TakeoffTab() {
           projectId={projectId}
           takeoff={takeoff.data}
           sheets={sheets.data}
-          countedSheets={
-            sheetIds ? includedSheets.filter((s) => sheetIds.includes(s.id)) : includedSheets
-          }
+          countedSheets={countedSheets}
           hasIncludedSheets={includedSheets.length > 0}
           controls={
             <div className="flex flex-wrap items-center gap-4 print:hidden">

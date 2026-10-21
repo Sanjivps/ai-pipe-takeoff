@@ -81,9 +81,10 @@ function StatusBadge({ status }: { status: StatusInfo }) {
 
 function Thumbnail({ sheet }: { sheet: SheetOut }) {
   const [failed, setFailed] = useState(false);
-  const ratio = sheet.width > 0 && sheet.height > 0 ? sheet.width / sheet.height : 11 / 17;
+  // One frame for every card, so rows line up whatever the sheet size (24x36, 22x34,
+  // 11x17, portrait details); the drawing is fitted inside it.
   return (
-    <div className="relative overflow-hidden bg-white" style={{ aspectRatio: String(ratio) }}>
+    <div className="relative aspect-[3/2] overflow-hidden bg-white">
       {failed ? (
         <div className="flex size-full items-center justify-center text-ink-faint">
           <ImageOff className="size-6" aria-hidden="true" />
