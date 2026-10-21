@@ -149,6 +149,7 @@ backend/app/pipeline/   drawing analysis: PDF / DXF extraction, OCR, scan tracin
 backend/app/takeoff/    takeoff engine (incl. vertical pipe, couplings) and CSV / Excel / PDF exports
 backend/app/benchmark/  manual-takeoff reading, comparison, feasibility report
 backend/app/            API routers, services, accounts, history, health and logging
+backend/alembic/        database migrations (applied at start-up; `python -m app.db upgrade`)
 backend/detector/       symbol detector training (PyTorch, training only)
 backend/scripts/        evaluate / check_accuracy, eval_*, backup, training-data export, training
 backend/tests/          unit, API and end-to-end tests; synthetic drawing generator
