@@ -25,8 +25,7 @@ export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
   'unknown-type': 'Type not identified',
 };
 
-const isUnknownSystem = (s: string | null | undefined) =>
-  !s || s.toUpperCase() === UNKNOWN_SYSTEM;
+const isUnknownSystem = (s: string | null | undefined) => !s || s.toUpperCase() === UNKNOWN_SYSTEM;
 
 export function reviewReasons(entry: AnyItem): ReviewReason[] {
   const { item } = entry;
@@ -99,7 +98,8 @@ export function stepReviewQueue(
     index = (at + direction + queue.length) % queue.length;
   } else if (lastIndex >= 0) {
     // The item at lastIndex was removed: the one that slid into its place is "next".
-    index = direction === 1 ? lastIndex % queue.length : (lastIndex - 1 + queue.length) % queue.length;
+    index =
+      direction === 1 ? lastIndex % queue.length : (lastIndex - 1 + queue.length) % queue.length;
   } else {
     index = direction === 1 ? 0 : queue.length - 1;
   }

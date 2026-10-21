@@ -37,10 +37,30 @@ describe('reviewReasons', () => {
 });
 
 describe('review queue', () => {
-  const a = makePipe({ id: 'a', size_in: null, points: [[500, 10], [600, 10]] });
-  const b = makePipe({ id: 'b', size_in: null, points: [[10, 20], [100, 20]] });
+  const a = makePipe({
+    id: 'a',
+    size_in: null,
+    points: [
+      [500, 10],
+      [600, 10],
+    ],
+  });
+  const b = makePipe({
+    id: 'b',
+    size_in: null,
+    points: [
+      [10, 20],
+      [100, 20],
+    ],
+  });
   const c = makeFixture({ id: 'c', type: 'other', bbox: [50, 700, 60, 710] });
-  const ok = makePipe({ id: 'ok', points: [[0, 0], [1, 1]] });
+  const ok = makePipe({
+    id: 'ok',
+    points: [
+      [0, 0],
+      [1, 1],
+    ],
+  });
   const queue = buildReviewQueue({ pipes: [a, b, ok], fittings: [], fixtures: [c] }, 800);
 
   it('orders flagged items in reading order and skips clean ones', () => {

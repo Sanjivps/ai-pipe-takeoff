@@ -1,0 +1,105 @@
+/**
+ * Tool and shortcut metadata, shared by the toolbar, the tool hint bar and the shortcuts
+ * dialog so names and keys never drift apart.
+ */
+import type { Tool } from './state/store';
+
+export interface ToolInfo {
+  id: Tool;
+  name: string;
+  /** Single-key shortcut (lower case). */
+  key: string;
+  /** One-line instruction shown while the tool is active. */
+  hint: string;
+}
+
+export const TOOLS: readonly ToolInfo[] = [
+  {
+    id: 'select',
+    name: 'Select',
+    key: 'v',
+    hint: 'Click an item to inspect it. Shift-click adds to the selection; drag to select an area.',
+  },
+  { id: 'pan', name: 'Pan', key: 'h', hint: 'Drag to move around the sheet.' },
+  {
+    id: 'pipe',
+    name: 'Draw pipe',
+    key: 'p',
+    hint: 'Click to add points. Double-click or Enter to finish, Backspace removes a point, Shift keeps 45° angles.',
+  },
+  {
+    id: 'fixture',
+    name: 'Count fixture',
+    key: 'c',
+    hint: 'Click each fixture symbol to count it.',
+  },
+  {
+    id: 'fitting',
+    name: 'Add fitting',
+    key: 'f',
+    hint: 'Click on a pipe to add a fitting; it takes the pipe’s system and size.',
+  },
+  {
+    id: 'example',
+    name: 'Count by example',
+    key: 'e',
+    hint: 'Drag a box around one symbol. Matching symbols are found and counted.',
+  },
+  {
+    id: 'calibrate',
+    name: 'Calibrate scale',
+    key: 'k',
+    hint: 'Click both ends of a known dimension, then enter its real length.',
+  },
+  {
+    id: 'measure',
+    name: 'Measure',
+    key: 'm',
+    hint: 'Click points to measure a run. Double-click or Enter to finish. Measurements are not saved.',
+  },
+];
+
+export const TOOL_BY_ID: Record<Tool, ToolInfo> = Object.fromEntries(
+  TOOLS.map((t) => [t.id, t]),
+) as Record<Tool, ToolInfo>;
+
+export interface ShortcutInfo {
+  /** Hotkey spec rendered by <Kbd combo>, or literal keys joined by " / ". */
+  combo: string;
+  label: string;
+}
+
+export const SHORTCUT_GROUPS: readonly { title: string; items: readonly ShortcutInfo[] }[] = [
+  {
+    title: 'Review',
+    items: [
+      { combo: 'n', label: 'Next item to review' },
+      { combo: 'shift+n', label: 'Previous item to review' },
+      { combo: 'enter', label: 'Mark selection verified (and go to the next)' },
+      { combo: 'delete', label: 'Delete selection' },
+      { combo: 'mod+a', label: 'Select all visible items' },
+      { combo: 'escape', label: 'Cancel / clear selection' },
+    ],
+  },
+  {
+    title: 'View',
+    items: [
+      { combo: '0', label: 'Fit sheet' },
+      { combo: 'z', label: 'Zoom to selection' },
+      { combo: '+', label: 'Zoom in' },
+      { combo: '-', label: 'Zoom out' },
+      { combo: 'space', label: 'Hold to pan' },
+      { combo: 't', label: 'Show or hide the items table' },
+      { combo: '[', label: 'Previous sheet' },
+      { combo: ']', label: 'Next sheet' },
+    ],
+  },
+  {
+    title: 'Edit',
+    items: [
+      { combo: 'mod+z', label: 'Undo' },
+      { combo: 'shift+mod+z', label: 'Redo' },
+      { combo: '?', label: 'Show shortcuts' },
+    ],
+  },
+];

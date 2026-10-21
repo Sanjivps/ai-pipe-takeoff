@@ -1,0 +1,319 @@
+/**
+ * Inspector content when nothing is selected: the sheet itself. Sheet facts, scale, a
+ * per-system legend (visibility, counts, footage), category toggles, and the line-style
+ * "Layers" list where the estimator corrects how detection classified each pen.
+ */
+import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
+import { useMemo } from 'react';
+
+import { useReanalyzeSheet } from '@/api/hooks';
+import type { ItemKind, SheetDetail, StyleStatOut } from '@/api/types';
+import { ProgressBar, Select, Switch, Tooltip } from '@/components/ui';
+import { formatInteger, pluralize } from '@/lib/format';
+import { disciplineLabel, sheetTypeLabel, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
+import { cn } from '@/lib/cn';
+
+import { formatLengthFtIn } from '../lib/measure';
+import { useViewerModel, useViewerServices } from '../state/context';
+import { useViewer } from '../state/store';
+import { useJobProgress } from '../state/useJobProgress';
+import { InspectorSection } from './InspectorSection';
+import { ScaleCard } from './ScaleCard';
+
+const NOT_PIPE = '__not_pipe';
+
+interface SystemRow {
+  code: string;
+  pipes: number;
+  fittings: number;
+  feet: number;
+}
+
+function systemRows(detail: SheetDetail): SystemRow[] {
+  const rows = new Map<string, SystemRow>();
+  const row = (code: string) => {
+    const key = (code || UNKNOWN_SYSTEM).toUpperCase();
+    let r = rows.get(key);
+    if (!r) {
+      r = { code: key, pipes: 0, fittings: 0, feet: 0 };
+      rows.set(key, r);
+    }
+    return r;
+  };
+  for (const p of detail.pipes) {
+    const r = row(p.system);
+    r.pipes += 1;
+    r.feet += p.length_ft ?? 0;
+  }
+  for (const f of detail.fittings) row(f.system).fittings += 1;
+  return [...rows.values()];
+}
+
+function SystemLegend({ detail }: { detail: SheetDetail }) {
+  const { store } = useViewerServices();
+  const vocab = useVocabulary();
+  const hidden = useViewer((s) => s.hiddenSystems);
+  const rows = useMemo(() => {
+    const byCode = new Map(systemRows(detail).map((r) => [r.code, r]));
+    // Vocabulary order, then unknown codes.
+    const ordered = vocab.systems.map((s) => byCode.get(s.code)).filter((r): r is SystemRow => !!r);
+    for (const r of byCode.values()) if (!ordered.includes(r)) ordered.push(r);
+    return ordered;
+  }, [detail, vocab.systems]);
+
+  const toggle = (code: string) =>
+    store.set((s) => {
+      const next = new Set(s.hiddenSystems);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return { hiddenSystems: next };
+    });
+
+  if (rows.length === 0) {
+    return <p className="text-sm text-ink-subtle">No pipes on this sheet yet.</p>;
+  }
+  const anyHidden = hidden.size > 0;
+  return (
+    <div className="flex flex-col">
+      <ul className="-mx-2 flex flex-col">
+        {rows.map((r) => {
+          const off = hidden.has(r.code);
+          return (
+            <li key={r.code}>
+              <button
+                type="button"
+                onClick={() => toggle(r.code)}
+                aria-pressed={!off}
+                className={cn(
+                  'focus-ring group flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-muted',
+                  off && 'text-ink-faint',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-0.5 w-4 shrink-0 rounded-full"
+                  style={{ backgroundColor: vocab.systemColor(r.code), opacity: off ? 0.35 : 1 }}
+                />
+                <span className={cn('min-w-0 flex-1 truncate', !off && 'text-ink')}>
+                  {vocab.systemName(r.code)}
+                </span>
+                <span className="num shrink-0 text-xs text-ink-subtle">
+                  {r.feet > 0 ? formatLengthFtIn(r.feet) : pluralize(r.pipes + r.fittings, 'item')}
+                </span>
+                <span className="flex w-4 shrink-0 justify-end text-ink-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-aria-[pressed=false]:opacity-100">
+                  {off ? (
+                    <EyeOff className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <Eye className="size-3.5" aria-hidden="true" />
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {anyHidden ? (
+        <button
+          type="button"
+          className="focus-ring mt-1 self-start rounded text-xs font-medium text-accent hover:underline"
+          onClick={() => store.set({ hiddenSystems: new Set() })}
+        >
+          Show all systems
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function CategoryToggles({ detail }: { detail: SheetDetail }) {
+  const { store } = useViewerServices();
+  const hidden = useViewer((s) => s.hiddenKinds);
+  const rows: [ItemKind, string, number][] = [
+    ['pipe', 'Pipes', detail.pipes.length],
+    ['fitting', 'Fittings', detail.fittings.length],
+    ['fixture', 'Fixtures', detail.fixtures.length],
+  ];
+  return (
+    <div className="flex flex-col gap-2">
+      {rows.map(([kind, label, count]) => (
+        <div key={kind} className="flex items-center justify-between gap-2">
+          <Switch
+            size="sm"
+            checked={!hidden.has(kind)}
+            onCheckedChange={(on) =>
+              store.set((s) => {
+                const next = new Set(s.hiddenKinds);
+                if (on) next.delete(kind);
+                else next.add(kind);
+                return { hiddenKinds: next };
+              })
+            }
+            label={label}
+          />
+          <span className="num text-xs text-ink-subtle">{formatInteger(count)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A short line drawn with the style's own width, dash pattern and color. */
+function StyleSwatch({ style }: { style: StyleStatOut }) {
+  const dash = style.dashes.trim();
+  const color = /^#[0-9a-f]{6}$/i.test(style.color) ? style.color : '#334155';
+  // Widths are in points; exaggerate thin pens a little so they're visible.
+  const width = Math.min(Math.max(style.width * 1.4, 0.75), 5);
+  return (
+    <svg width={40} height={12} aria-hidden="true" className="shrink-0">
+      <line
+        x1={2}
+        y1={6}
+        x2={38}
+        y2={6}
+        stroke={color}
+        strokeWidth={width}
+        strokeDasharray={dash || undefined}
+        strokeLinecap="butt"
+      />
+    </svg>
+  );
+}
+
+function LayersSection({ detail }: { detail: SheetDetail }) {
+  const { projectId, store } = useViewerServices();
+  const vocab = useVocabulary();
+  const reanalyze = useReanalyzeSheet(projectId);
+  const job = useJobProgress();
+  const busy = Boolean(job.active) || reanalyze.isPending;
+
+  const styles = useMemo(
+    () =>
+      [...detail.style_stats]
+        .filter((s) => !s.style.startsWith('fill|'))
+        .sort((a, b) => b.n_segments - a.n_segments)
+        .slice(0, 40),
+    [detail.style_stats],
+  );
+  if (styles.length === 0) return null;
+
+  const options = [
+    {
+      label: 'Piping system',
+      options: vocab.systems
+        .filter((s) => s.code !== UNKNOWN_SYSTEM)
+        .map((s) => ({ value: s.code, label: s.name, color: s.color })),
+    },
+    {
+      label: 'Other',
+      options: [
+        {
+          value: UNKNOWN_SYSTEM,
+          label: 'Pipe, system unknown',
+          color: vocab.systemColor(UNKNOWN_SYSTEM),
+        },
+        { value: NOT_PIPE, label: 'Not a pipe' },
+      ],
+    },
+  ];
+
+  const classify = (style: StyleStatOut, value: string) => {
+    const next = value === NOT_PIPE ? null : value;
+    if (next === style.classification) return;
+    reanalyze.mutate(
+      { sheetId: detail.sheet.id, request: { style_overrides: { [style.style]: next } } },
+      { onSuccess: (j) => store.set({ jobId: j.id }) },
+    );
+  };
+
+  return (
+    <InspectorSection
+      title="Line styles"
+      aside={
+        <Tooltip content="How each pen on the drawing was classified. Changing one re-runs detection on this sheet; your edits are kept.">
+          <span className="cursor-help underline decoration-dotted underline-offset-2">
+            What’s this?
+          </span>
+        </Tooltip>
+      }
+    >
+      {busy ? (
+        <div className="mb-3 flex flex-col gap-1.5">
+          <ProgressBar
+            size="sm"
+            value={job.active ? job.progress : null}
+            label="Re-analyzing sheet"
+          />
+          <p className="text-xs text-ink-subtle">
+            {job.message ?? 'Re-analyzing with your changes…'}
+          </p>
+        </div>
+      ) : null}
+      <ul className="flex flex-col gap-2">
+        {styles.map((style) => (
+          <li key={style.style} className="flex flex-col gap-1">
+            <div className="flex items-center gap-2 text-xs">
+              <StyleSwatch style={style} />
+              <span className="min-w-0 flex-1 truncate text-ink-muted" title={style.style}>
+                {style.layer ||
+                  `${style.width.toFixed(2)} pt ${style.dashes.trim() ? 'dashed' : 'solid'}`}
+              </span>
+              <span className="num shrink-0 text-ink-subtle">
+                {pluralize(style.n_segments, 'segment')}
+              </span>
+            </div>
+            <Select
+              size="sm"
+              aria-label={`Classification of ${style.layer || style.style}`}
+              disabled={busy}
+              value={style.classification ?? NOT_PIPE}
+              options={options}
+              onValueChange={(v) => classify(style, v)}
+            />
+          </li>
+        ))}
+      </ul>
+    </InspectorSection>
+  );
+}
+
+export function SheetPanel() {
+  const { detail } = useViewerModel();
+  const sheet = detail.sheet;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="border-b border-line px-4 py-3">
+        <p className="text-xs text-ink-subtle">
+          {disciplineLabel(sheet.discipline)} {sheetTypeLabel(sheet.sheet_type).toLowerCase()}
+        </p>
+        <h2 className="text-base font-semibold text-ink">
+          {sheet.sheet_number ?? `Page ${sheet.page_index + 1}`}
+        </h2>
+        {sheet.title ? <p className="text-sm text-ink-muted">{sheet.title}</p> : null}
+        {sheet.warnings.length > 0 ? (
+          <ul className="mt-2 flex flex-col gap-1">
+            {sheet.warnings.map((w) => (
+              <li key={w} className="flex items-start gap-1.5 text-xs text-warning-fg">
+                <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+                {w}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+
+      <InspectorSection title="Scale">
+        <ScaleCard sheet={sheet} />
+      </InspectorSection>
+
+      <InspectorSection title="Systems" aside="Click to show or hide">
+        <SystemLegend detail={detail} />
+      </InspectorSection>
+
+      <InspectorSection title="Show">
+        <CategoryToggles detail={detail} />
+      </InspectorSection>
+
+      <LayersSection detail={detail} />
+    </div>
+  );
+}

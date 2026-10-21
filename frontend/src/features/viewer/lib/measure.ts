@@ -124,3 +124,16 @@ export function padBBox(b: BBox, minSize: number): BBox {
   const padY = Math.max(0, (minSize - h) / 2);
   return [b[0] - padX, b[1] - padY, b[2] + padX, b[3] + padY];
 }
+
+/** Short scale text for chips: `1/4" = 1'-0"`, `NTS`, or null when unknown. */
+export function scaleShortText(sheet: Pick<SheetOut, 'scale'>): string | null {
+  const s = sheet.scale;
+  if (s.nts) return 'NTS';
+  return describeScale(s.pts_per_ft) ?? s.text ?? null;
+}
+
+/** True when the scale needs the estimator's attention. */
+export function scaleNeedsAttention(sheet: Pick<SheetOut, 'scale'>): boolean {
+  const s = sheet.scale;
+  return Boolean(s.warning) || (!s.nts && !s.pts_per_ft);
+}

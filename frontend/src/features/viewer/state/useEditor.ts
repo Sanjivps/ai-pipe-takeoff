@@ -1,0 +1,333 @@
+/**
+ * Every item edit made in the viewer goes through the editor: it executes the change through
+ * the API (optimistically, via the shared mutation hooks), records an undoable command and
+ * keeps the selection in sync. Components never call the item mutations directly.
+ */
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+
+import { queryKeys, useFindSimilar } from '@/api/hooks';
+import type {
+  BBox,
+  BulkItems,
+  FindSimilarRequest,
+  FindSimilarResult,
+  FittingCreate,
+  FixtureCreate,
+  ItemStatus,
+  PipeCreate,
+  Point,
+  SheetDetail,
+} from '@/api/types';
+import { toast } from '@/components/ui';
+import { pluralize } from '@/lib/format';
+
+import { useItemOps } from '../api';
+import {
+  bulkChangedCommand,
+  bulkDeletedCommand,
+  createdCommand,
+  deletedCommand,
+  describeEntries,
+  foundSimilarCommand,
+  inversePatch,
+  updatedCommand,
+  type CommandContext,
+  type ItemsOf,
+  type UpdateBodies,
+} from '../lib/commands';
+import {
+  ItemLookup,
+  itemKey,
+  splitKeys,
+  type AnyItem,
+  type ItemKey,
+  type ItemKind,
+} from '../lib/items';
+import { IdAliases, UndoStack, type Command, type UndoSnapshot } from '../lib/undo';
+import type { ViewerStore } from './store';
+
+export interface BulkFields {
+  system?: string;
+  size_in?: number;
+  existing?: boolean;
+  type?: string;
+}
+
+export interface Editor {
+  readonly undoStack: UndoStack;
+  /** Current items of the sheet, by key (from the query cache). */
+  lookup(): ItemLookup;
+  drawPipe(points: Point[]): Promise<void>;
+  placeFixture(bbox: BBox, type: string, tag: string | null): Promise<void>;
+  placeFitting(body: FittingCreate): Promise<void>;
+  updateItem<K extends ItemKind>(
+    kind: K,
+    id: string,
+    patch: UpdateBodies[K],
+    label?: string,
+  ): Promise<void>;
+  /** Bulk edit of several items; a single item uses the single-item endpoint. */
+  updateMany(keys: readonly ItemKey[], fields: BulkFields, label?: string): Promise<void>;
+  verify(keys: readonly ItemKey[]): Promise<void>;
+  remove(keys: readonly ItemKey[]): Promise<void>;
+  findSimilar(request: FindSimilarRequest): Promise<FindSimilarResult | null>;
+  undo(): Promise<void>;
+  redo(): Promise<void>;
+}
+
+/** Sentinel so callers can ignore failures that were already reported by a toast. */
+const swallow = () => undefined;
+
+export function useEditor(sheetId: string, projectId: string, store: ViewerStore): Editor {
+  const qc = useQueryClient();
+  const ops = useItemOps(sheetId, projectId);
+  const findSimilarMutation = useFindSimilar(sheetId);
+  const findSimilarRef = useRef(findSimilarMutation);
+  findSimilarRef.current = findSimilarMutation;
+
+  // Undo history is per sheet and lives as long as this viewer instance.
+  const historyRef = useRef<{ sheetId: string; stack: UndoStack; aliases: IdAliases } | null>(null);
+  if (!historyRef.current || historyRef.current.sheetId !== sheetId) {
+    historyRef.current = { sheetId, stack: new UndoStack(), aliases: new IdAliases() };
+  }
+  const { stack, aliases } = historyRef.current;
+
+  return useMemo<Editor>(() => {
+    const ctx: CommandContext = { ops, aliases };
+    let lookupCache: { detail: SheetDetail | undefined; lookup: ItemLookup } | null = null;
+
+    const detail = () => qc.getQueryData<SheetDetail>(queryKeys.sheetDetail(sheetId));
+    const lookup = () => {
+      const d = detail();
+      if (!lookupCache || lookupCache.detail !== d)
+        lookupCache = { detail: d, lookup: new ItemLookup(d) };
+      return lookupCache.lookup;
+    };
+    const entriesFor = (keys: readonly ItemKey[]): AnyItem[] => {
+      const l = lookup();
+      return keys.map((k) => l.get(k)).filter((e): e is AnyItem => Boolean(e));
+    };
+
+    const select = (keys: ItemKey[]) => store.set({ selection: new Set(keys) });
+    const deselect = (keys: readonly ItemKey[]) =>
+      store.set((s) => {
+        const next = new Set(s.selection);
+        for (const k of keys) next.delete(k);
+        return {
+          selection: next,
+          hovered: s.hovered && keys.includes(s.hovered) ? null : s.hovered,
+        };
+      });
+
+    const record = (command: Command) => stack.push(command);
+
+    const rememberPipeDefaults = (patch: {
+      system?: string | null;
+      size_in?: number | null;
+      existing?: boolean | null;
+    }) => {
+      const current = store.get().pipeDefaults;
+      const next = { ...current };
+      if (patch.system) next.system = patch.system;
+      if (patch.size_in !== undefined) next.size_in = patch.size_in;
+      if (patch.existing != null) next.existing = patch.existing;
+      store.set({ pipeDefaults: next });
+    };
+
+    const editor: Editor = {
+      undoStack: stack,
+      lookup,
+
+      async drawPipe(points) {
+        if (points.length < 2) return;
+        const d = store.get().pipeDefaults;
+        const body: PipeCreate = {
+          points: points.map(([x, y]) => [x, y]),
+          system: d.system,
+          size_in: d.size_in,
+          existing: d.existing,
+        };
+        const created = await ops.create('pipe', body).catch(swallow);
+        if (!created) return;
+        record(createdCommand(ctx, 'pipe', created.id, body, 'Draw pipe'));
+        select([itemKey('pipe', created.id)]);
+      },
+
+      async placeFixture(bbox, type, tag) {
+        const body: FixtureCreate = { bbox, type, tag };
+        const created = await ops.create('fixture', body).catch(swallow);
+        if (!created) return;
+        record(createdCommand(ctx, 'fixture', created.id, body, 'Count fixture'));
+      },
+
+      async placeFitting(body) {
+        const created = await ops.create('fitting', body).catch(swallow);
+        if (!created) return;
+        record(createdCommand(ctx, 'fitting', created.id, body, 'Add fitting'));
+      },
+
+      async updateItem(kind, id, patch, label = 'Edit') {
+        const entry = lookup().get(itemKey(kind, id));
+        if (!entry) return;
+        const before = inversePatch(entry.item as ItemsOf[typeof kind], patch);
+        if (kind === 'pipe') rememberPipeDefaults(patch as UpdateBodies['pipe']);
+        try {
+          await ops.update(kind, id, patch);
+        } catch {
+          return;
+        }
+        record(updatedCommand(ctx, kind, id, before, patch, label));
+      },
+
+      async updateMany(keys, fields, label = 'Edit selection') {
+        const entries = entriesFor(keys);
+        if (entries.length === 0) return;
+        if (entries.length === 1) {
+          const only = entries[0]!;
+          const patch: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(fields)) if (v !== undefined) patch[k] = v;
+          // Fixtures have no system/size: only forward what applies.
+          if (only.kind === 'fixture') {
+            if (fields.type === undefined) return;
+            await editor.updateItem('fixture', only.item.id, { type: fields.type }, label);
+            return;
+          }
+          if (only.kind === 'fitting') delete patch.existing;
+          await editor.updateItem(
+            only.kind,
+            only.item.id,
+            patch as UpdateBodies[typeof only.kind],
+            label,
+          );
+          return;
+        }
+        const ids = splitKeys(keys);
+        const body: BulkItems = {
+          op: 'update',
+          pipe_ids: ids.pipe,
+          fitting_ids: ids.fitting,
+          fixture_ids: ids.fixture,
+          ...fields,
+        };
+        if (ids.pipe.length) rememberPipeDefaults(fields);
+        try {
+          await ops.bulk(body);
+        } catch {
+          return;
+        }
+        record(bulkChangedCommand(ctx, entries, body, label));
+      },
+
+      async verify(keys) {
+        const entries = entriesFor(keys).filter((e) => e.item.status !== 'verified');
+        if (entries.length === 0) return;
+        if (entries.length === 1) {
+          const only = entries[0]!;
+          const status: ItemStatus = 'verified';
+          await editor.updateItem(only.kind, only.item.id, { status }, 'Mark verified');
+          return;
+        }
+        const ids = splitKeys(entries.map((e) => itemKey(e.kind, e.item.id)));
+        const body: BulkItems = {
+          op: 'verify',
+          pipe_ids: ids.pipe,
+          fitting_ids: ids.fitting,
+          fixture_ids: ids.fixture,
+        };
+        try {
+          await ops.bulk(body);
+        } catch {
+          return;
+        }
+        record(bulkChangedCommand(ctx, entries, body, `Verify ${describeEntries(entries)}`));
+      },
+
+      async remove(keys) {
+        const entries = entriesFor(keys);
+        if (entries.length === 0) return;
+        const label = `Delete ${describeEntries(entries)}`;
+        const removedKeys = entries.map((e) => itemKey(e.kind, e.item.id));
+        deselect(removedKeys);
+        if (entries.length === 1) {
+          const only = entries[0]!;
+          try {
+            await ops.remove(only.kind, only.item.id);
+          } catch {
+            return;
+          }
+          record(deletedCommand(ctx, only, label));
+          return;
+        }
+        const ids = splitKeys(removedKeys);
+        try {
+          await ops.bulk({
+            op: 'delete',
+            pipe_ids: ids.pipe,
+            fitting_ids: ids.fitting,
+            fixture_ids: ids.fixture,
+          });
+        } catch {
+          return;
+        }
+        record(bulkDeletedCommand(ctx, entries, label));
+        toast.info(`Deleted ${describeEntries(entries)}`, undefined, {
+          action: { label: 'Undo', onClick: () => void editor.undo() },
+        });
+      },
+
+      async findSimilar(request) {
+        let result: FindSimilarResult;
+        try {
+          result = await findSimilarRef.current.mutateAsync(request);
+        } catch {
+          return null;
+        }
+        if (result.created.length > 0) {
+          const command = foundSimilarCommand(ctx, result.created, 'Count by example');
+          record(command);
+        }
+        return result;
+      },
+
+      async undo() {
+        try {
+          const command = await stack.undo();
+          if (command)
+            toast.info(`Undid: ${command.label}`, undefined, { duration: 2500, id: 'viewer-undo' });
+        } catch {
+          // The failed request already raised a toast; the command stays undoable.
+        }
+      },
+
+      async redo() {
+        try {
+          const command = await stack.redo();
+          if (command)
+            toast.info(`Redid: ${command.label}`, undefined, { duration: 2500, id: 'viewer-undo' });
+        } catch {
+          // Already reported.
+        }
+      },
+    };
+    return editor;
+  }, [qc, ops, sheetId, store, stack, aliases]);
+}
+
+/** "Found 12 matches" style summary for count-by-example. */
+export function describeFindSimilar(result: FindSimilarResult, sheetId: string): string {
+  const here = result.created.filter((f) => f.sheet_id === sheetId).length;
+  const elsewhere = result.created.length - here;
+  if (result.created.length === 0) return 'No new matches found';
+  if (elsewhere === 0) return `Found ${pluralize(here, 'match', 'matches')}`;
+  return `Found ${pluralize(result.created.length, 'match', 'matches')} on ${pluralize(
+    result.matched_sheets,
+    'sheet',
+  )}`;
+}
+
+/** Reactive undo/redo availability and labels. */
+export function useUndoSnapshot(stack: UndoStack): UndoSnapshot {
+  const subscribe = useCallback((listener: () => void) => stack.subscribe(listener), [stack]);
+  return useSyncExternalStore(subscribe, stack.getSnapshot, stack.getSnapshot);
+}

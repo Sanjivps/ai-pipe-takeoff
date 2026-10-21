@@ -1,0 +1,45 @@
+/** Notices shown above the canvas: flattened (raster) sheets, analysis in progress/failed. */
+import { ImageIcon, Loader2, TriangleAlert } from 'lucide-react';
+
+import type { SheetOut } from '@/api/types';
+
+export function SheetBanners({ sheet }: { sheet: SheetOut }) {
+  return (
+    <>
+      {sheet.is_raster ? (
+        <div
+          role="note"
+          className="flex shrink-0 items-start gap-3 border-b border-warning/30 bg-warning-subtle px-4 py-2 text-sm text-warning-fg"
+        >
+          <ImageIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p>
+            <span className="font-medium">This sheet is a flattened image</span> — automatic
+            detection needs a vector PDF. Use the manual tools (Draw pipe, Count, Calibrate) to take
+            off this sheet.
+          </p>
+        </div>
+      ) : null}
+      {sheet.status === 'analyzing' || sheet.status === 'pending' ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-3 border-b border-accent-muted bg-accent-subtle px-4 py-2 text-sm text-accent-fg"
+        >
+          <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+          Analyzing this sheet. Detected items appear when it finishes.
+        </div>
+      ) : null}
+      {sheet.status === 'error' ? (
+        <div
+          role="alert"
+          className="flex shrink-0 items-start gap-3 border-b border-danger/30 bg-danger-subtle px-4 py-2 text-sm text-danger-fg"
+        >
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p>
+            <span className="font-medium">Analysis failed for this sheet.</span> You can still take
+            it off by hand, or try Re-analyze.
+          </p>
+        </div>
+      ) : null}
+    </>
+  );
+}

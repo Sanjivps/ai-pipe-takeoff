@@ -1,0 +1,330 @@
+/**
+ * Dialogs that complete a canvas gesture:
+ *  - Calibrate: two points were clicked; ask for the real distance and set the scale.
+ *  - Count by example: a box was drawn around a symbol; ask what it is and find the rest.
+ */
+import { ScanSearch } from 'lucide-react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+
+import { resolveApiUrl } from '@/api/client';
+import { useSetSheetScale } from '@/api/hooks';
+import type { BBox, SheetOut } from '@/api/types';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  Field,
+  Input,
+  SegmentedControl,
+  toast,
+} from '@/components/ui';
+import { distance } from '@/lib/geometry';
+import { formatNumber, parseLength } from '@/lib/format';
+import { useVocabulary } from '@/lib/systems';
+
+import { calibrationPtsPerFt, describeScale, viewAt } from '../lib/measure';
+import { useViewerServices } from '../state/context';
+import { EMPTY_DRAFT, useViewer } from '../state/store';
+import { describeFindSimilar } from '../state/useEditor';
+import { fixtureTypesOf } from '../vocabulary';
+import { FixtureTypeSelect } from './fields';
+
+// ------------------------------------------------------------------ calibrate
+
+export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
+  const { store } = useViewerServices();
+  const points = useViewer((s) => s.calibration);
+  const setScale = useSetSheetScale(sheet.project_id);
+  const inputId = useId();
+  const [text, setText] = useState('');
+  const [touched, setTouched] = useState(false);
+  const [scope, setScope] = useState<'sheet' | 'view'>('sheet');
+
+  useEffect(() => {
+    if (points) {
+      setText('');
+      setTouched(false);
+      setScope('sheet');
+    }
+  }, [points]);
+
+  const view = useMemo(() => {
+    if (!points || sheet.views.length < 2) return null;
+    const a = viewAt(sheet.views, points[0]);
+    const b = viewAt(sheet.views, points[1]);
+    return a && b && a.id === b.id ? a : null;
+  }, [points, sheet.views]);
+
+  const feet = parseLength(text);
+  const valid = feet != null && feet > 0;
+  const ptsPerFt = points && valid ? calibrationPtsPerFt(points[0], points[1], feet) : null;
+  const paperInches = points ? distance(points[0], points[1]) / 72 : 0;
+
+  const close = (done: boolean) => {
+    store.set({
+      calibration: null,
+      draft: EMPTY_DRAFT,
+      ...(done ? { tool: 'select' as const } : {}),
+    });
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTouched(true);
+    if (!points || !valid || !ptsPerFt) return;
+    setScale.mutate(
+      {
+        sheetId: sheet.id,
+        scale: {
+          p1: points[0],
+          p2: points[1],
+          distance_ft: feet,
+          view_id: scope === 'view' && view ? view.id : null,
+        },
+      },
+      {
+        onSuccess: () => {
+          toast.success(
+            'Scale calibrated',
+            `${describeScale(ptsPerFt) ?? `${formatNumber(ptsPerFt, { digits: 2 })} pt/ft`}. Pipe lengths were recalculated.`,
+          );
+          close(true);
+        },
+      },
+    );
+  };
+
+  return (
+    <Dialog open={Boolean(points)} onOpenChange={(open) => !open && close(false)}>
+      <DialogContent
+        size="sm"
+        title="Calibrate scale"
+        description="Enter the real length of the line you drew, as dimensioned on the drawing."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => close(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="sv-calibrate"
+              loading={setScale.isPending}
+            >
+              Set scale
+            </Button>
+          </>
+        }
+      >
+        <form id="sv-calibrate" onSubmit={submit} className="flex flex-col gap-4">
+          <Field
+            label="Real distance"
+            id={inputId}
+            error={touched && !valid ? "Enter a length like 10' or 12'-6\"." : undefined}
+            hint={
+              ptsPerFt
+                ? `Scale: ${describeScale(ptsPerFt)}`
+                : `Line drawn: ${formatNumber(paperInches, { digits: 2 })} in on paper`
+            }
+          >
+            <Input
+              id={inputId}
+              autoFocus
+              placeholder={'e.g. 12\'-6"'}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onBlur={() => setTouched(true)}
+              invalid={touched && !valid}
+              autoComplete="off"
+            />
+          </Field>
+          {view ? (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-sm font-medium text-ink">Apply to</span>
+              <SegmentedControl
+                aria-label="Apply the scale to"
+                value={scope}
+                onValueChange={setScope}
+                fullWidth
+                options={[
+                  { value: 'sheet', label: 'Whole sheet' },
+                  { value: 'view', label: view.title ? `“${view.title}” only` : 'This view only' },
+                ]}
+              />
+            </div>
+          ) : null}
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ------------------------------------------------------------------ count by example
+
+function Preview({ sheet, box }: { sheet: SheetOut; box: BBox }) {
+  const pad = Math.max(box[2] - box[0], box[3] - box[1]) * 0.15;
+  const vb: BBox = [
+    box[0] - pad,
+    box[1] - pad,
+    box[2] - box[0] + pad * 2,
+    box[3] - box[1] + pad * 2,
+  ];
+  return (
+    <svg
+      viewBox={vb.join(' ')}
+      className="size-24 shrink-0 rounded-md border border-line bg-white"
+      aria-label="The symbol you selected"
+      role="img"
+    >
+      <image
+        href={resolveApiUrl(sheet.image_url)}
+        x={0}
+        y={0}
+        width={sheet.width}
+        height={sheet.height}
+        preserveAspectRatio="none"
+      />
+      <rect
+        x={box[0]}
+        y={box[1]}
+        width={box[2] - box[0]}
+        height={box[3] - box[1]}
+        fill="none"
+        stroke="#1F4BB5"
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
+        strokeDasharray="4 3"
+      />
+    </svg>
+  );
+}
+
+export function ExampleDialog({ sheet }: { sheet: SheetOut }) {
+  const { store } = useViewerServices();
+  const box = useViewer((s) => s.exampleBox);
+  const [pending, setPending] = useState(false);
+  const close = () => store.set({ exampleBox: null });
+  return (
+    <Dialog open={Boolean(box)} onOpenChange={(open) => !open && !pending && close()}>
+      {box ? (
+        <ExampleForm
+          key={box.join(',')}
+          sheet={sheet}
+          box={box}
+          pending={pending}
+          setPending={setPending}
+          onClose={close}
+        />
+      ) : null}
+    </Dialog>
+  );
+}
+
+function ExampleForm({
+  sheet,
+  box,
+  pending,
+  setPending,
+  onClose,
+}: {
+  sheet: SheetOut;
+  box: BBox;
+  pending: boolean;
+  setPending: (pending: boolean) => void;
+  onClose: () => void;
+}) {
+  const { store, editor, sheetId } = useViewerServices();
+  const vocab = useVocabulary();
+  const typeId = useId();
+  const tagId = useId();
+  const tagFor = (code: string | null) =>
+    code ? (fixtureTypesOf(vocab).find((f) => f.code === code)?.tags[0] ?? '') : '';
+  const [type, setType] = useState<string | null>(() => store.get().fixtureType);
+  const [tag, setTag] = useState(() => tagFor(store.get().fixtureType));
+  const [scope, setScope] = useState<'sheet' | 'project'>('sheet');
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!type) return;
+    setPending(true);
+    const result = await editor.findSimilar({ bbox: box, type, tag: tag.trim() || null, scope });
+    setPending(false);
+    if (!result) return;
+    store.set({ fixtureType: type, exampleBox: null });
+    const title = describeFindSimilar(result, sheetId);
+    if (result.created.length === 0) {
+      toast.info(title, 'Try a tighter box around a single symbol.');
+      return;
+    }
+    toast.success(title, undefined, {
+      action: { label: 'Undo', onClick: () => void editor.undo() },
+      duration: 8000,
+    });
+  };
+
+  return (
+    <DialogContent
+      size="md"
+      title="Count by example"
+      description="Every symbol on the drawing that matches this one is counted as the type you choose."
+      preventOutsideClose={pending}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={pending}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            type="submit"
+            form="sv-example"
+            loading={pending}
+            disabled={!type}
+            leftIcon={<ScanSearch />}
+          >
+            Find matches
+          </Button>
+        </>
+      }
+    >
+      <form id="sv-example" onSubmit={(e) => void submit(e)} className="flex gap-4">
+        <Preview sheet={sheet} box={box} />
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <Field label="Fixture type" id={typeId}>
+            <FixtureTypeSelect
+              id={typeId}
+              value={type}
+              onChange={(code) => {
+                // Follow the type with its usual tag unless the user typed their own.
+                if (!tag || tag === tagFor(type)) setTag(tagFor(code));
+                setType(code);
+              }}
+            />
+          </Field>
+          <Field label="Tag" id={tagId} hint="Optional, as written on the plan.">
+            <Input
+              id={tagId}
+              size="sm"
+              value={tag}
+              onChange={(e) => setTag(e.target.value)}
+              maxLength={24}
+            />
+          </Field>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-ink">Search</span>
+            <SegmentedControl
+              aria-label="Where to search"
+              value={scope}
+              onValueChange={setScope}
+              fullWidth
+              size="sm"
+              options={[
+                { value: 'sheet', label: 'This sheet' },
+                { value: 'project', label: 'All sheets' },
+              ]}
+            />
+          </div>
+        </div>
+      </form>
+    </DialogContent>
+  );
+}

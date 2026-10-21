@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { makeFitting, makeFixture, makePipe } from '@/test/fixtures';
 
-import { buildHitIndex, hitTest, itemsInBox, nearestPipePoint, segmentIntersectsBox } from './hitTest';
+import {
+  buildHitIndex,
+  hitTest,
+  itemsInBox,
+  nearestPipePoint,
+  segmentIntersectsBox,
+} from './hitTest';
 import { GridIndex } from './spatialIndex';
 
 describe('GridIndex', () => {

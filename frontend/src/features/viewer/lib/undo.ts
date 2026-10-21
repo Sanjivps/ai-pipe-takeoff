@@ -186,6 +186,8 @@ export async function runLimited<T>(
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, worker));
-  if (firstError !== null) throw firstError;
+  if (firstError !== null) {
+    throw firstError instanceof Error ? firstError : new Error('A queued task failed');
+  }
   return results;
 }

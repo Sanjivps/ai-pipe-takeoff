@@ -223,7 +223,7 @@ export function bulkChangedCommand(
       body.op === 'verify'
         ? ({ status: 'verified' } as UpdateBodies[ItemKind])
         : bulkPatchFor(entry.kind, body);
-    return { entry, before: inversePatch(entry.item as ItemsOf[ItemKind], patch) };
+    return { entry, before: inversePatch(entry.item, patch) };
   });
   return {
     label,

@@ -1,0 +1,286 @@
+/**
+ * The sheet review workspace: header, tool rail, drawing canvas, inspector and items table.
+ *
+ * `SheetViewer` loads the sheet and handles loading/error states; `ViewerWorkspace` (keyed by
+ * sheet) owns the per-sheet services: UI store, viewport controller, editor (undo history)
+ * and the derived model (indexes, review queue).
+ */
+import { ArrowLeft, FileQuestion } from 'lucide-react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Link } from 'react-router-dom';
+
+import { isApiError } from '@/api/client';
+import { useSheetDetail } from '@/api/hooks';
+import type { ItemKind, SheetDetail } from '@/api/types';
+import { ErrorPanel } from '@/components/layout';
+import { buttonClasses, EmptyState, Skeleton, Spinner } from '@/components/ui';
+
+import { CalibrateDialog, ExampleDialog } from './components/ToolDialogs';
+import { SheetBanners } from './components/Banners';
+import { ShortcutsDialog } from './components/ShortcutsDialog';
+import { Toolbar } from './components/Toolbar';
+import { ToolHint } from './components/ToolHint';
+import { ViewerHeader, type SheetNav } from './components/ViewerHeader';
+import { SheetCanvas } from './canvas/SheetCanvas';
+import { Inspector } from './inspector/Inspector';
+import { buildHitIndex, type ItemFilter } from './lib/hitTest';
+import { ItemLookup } from './lib/items';
+import { buildReviewQueue } from './lib/review';
+import { buildVertexIndex } from './lib/snapping';
+import { ItemsTable } from './table/ItemsTable';
+import {
+  useViewerModel,
+  useViewerServices,
+  ViewerModelContext,
+  ViewerServicesContext,
+  type ViewerModel,
+  type ViewerServices,
+} from './state/context';
+import {
+  createStore,
+  initialViewerState,
+  loadPrefs,
+  savePrefs,
+  useViewer,
+  ViewerStoreContext,
+  type ViewerState,
+  type ViewerStore,
+} from './state/store';
+import { useEditor } from './state/useEditor';
+import { useJobWatcher } from './state/useJobProgress';
+import { useViewerActions } from './state/useViewerActions';
+import { useViewerHotkeys } from './state/useViewerHotkeys';
+import { ViewportController } from './state/viewportController';
+
+export type { SheetNav };
+
+export interface SheetViewerProps {
+  projectId: string;
+  sheetId: string;
+  nav: SheetNav;
+}
+
+/**
+ * View settings carried from one sheet to the next within the session (visibility, chosen
+ * types, table tab), so paging through a set doesn't reset the estimator's setup.
+ */
+let carryOver: Partial<ViewerState> = {};
+
+function carry(state: ViewerState): Partial<ViewerState> {
+  return {
+    hiddenSystems: state.hiddenSystems,
+    hiddenKinds: state.hiddenKinds,
+    fixtureType: state.fixtureType,
+    fittingType: state.fittingType,
+    tableTab: state.tableTab,
+    tableFilter: state.tableFilter,
+  };
+}
+
+export function SheetViewer({ projectId, sheetId, nav }: SheetViewerProps) {
+  const query = useSheetDetail(sheetId);
+
+  useEffect(() => {
+    const s = query.data?.sheet;
+    if (!s) return;
+    const previous = document.title;
+    document.title = `${s.sheet_number ?? `Page ${s.page_index + 1}`}${s.title ? ` ${s.title}` : ''} – Estimator`;
+    return () => {
+      document.title = previous;
+    };
+  }, [query.data?.sheet]);
+
+  if (query.isPending) return <ViewerSkeleton nav={nav} />;
+  if (query.isError) {
+    const notFound = isApiError(query.error) && query.error.isNotFound;
+    return (
+      <div className="flex h-dvh flex-col bg-canvas">
+        <BareHeader nav={nav} />
+        <div className="flex flex-1 items-center justify-center p-6">
+          {notFound ? (
+            <EmptyState
+              icon={<FileQuestion />}
+              title="This sheet doesn’t exist anymore"
+              description="It may have been removed with its document. Go back to the sheet list to pick another one."
+              action={
+                <Link to={nav.backHref} className={buttonClasses({ variant: 'primary' })}>
+                  Back to sheets
+                </Link>
+              }
+            />
+          ) : (
+            <ErrorPanel
+              title="The sheet couldn’t be loaded"
+              error={query.error}
+              onRetry={() => void query.refetch()}
+              showHomeLink={false}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <ViewerWorkspace
+      key={sheetId}
+      detail={query.data}
+      projectId={projectId}
+      sheetId={sheetId}
+      nav={nav}
+    />
+  );
+}
+
+function BareHeader({ nav }: { nav: SheetNav }) {
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
+      <Link to={nav.backHref} className={buttonClasses({ variant: 'ghost', size: 'sm' })}>
+        <ArrowLeft aria-hidden="true" />
+        Sheets
+      </Link>
+    </header>
+  );
+}
+
+function ViewerSkeleton({ nav }: { nav: SheetNav }) {
+  return (
+    <div className="flex h-dvh flex-col bg-canvas" aria-busy="true">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
+        <Link to={nav.backHref} className={buttonClasses({ variant: 'ghost', size: 'sm' })}>
+          <ArrowLeft aria-hidden="true" />
+          Sheets
+        </Link>
+        <Skeleton className="h-5 w-48" />
+        <div className="ml-auto flex gap-2">
+          <Skeleton className="h-8 w-36" />
+          <Skeleton className="h-8 w-28" />
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <div className="w-12 shrink-0 border-r border-line bg-surface" />
+        <div className="flex flex-1 items-center justify-center bg-line">
+          <Spinner size="md" label="Loading sheet" />
+        </div>
+        <div className="flex w-[320px] shrink-0 flex-col gap-3 border-l border-line bg-surface p-4 max-lg:w-[280px]">
+          <Skeleton className="h-5 w-24" />
+          <Skeleton className="h-4 w-48" />
+          <Skeleton className="mt-4 h-24 w-full" />
+          <Skeleton className="h-40 w-full" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Visibility filter from the store's hidden systems/kinds. */
+function useVisibility(store: ViewerStore): ItemFilter {
+  const hiddenSystems = useSyncExternalStore(store.subscribe, () => store.get().hiddenSystems);
+  const hiddenKinds = useSyncExternalStore(store.subscribe, () => store.get().hiddenKinds);
+  return useMemo<ItemFilter>(
+    () => (kind: ItemKind, system: string | null) => {
+      if (hiddenKinds.has(kind)) return false;
+      if (kind === 'fixture' || hiddenSystems.size === 0) return true;
+      return !hiddenSystems.has((system || 'UNKNOWN').toUpperCase());
+    },
+    [hiddenSystems, hiddenKinds],
+  );
+}
+
+function ViewerWorkspace({
+  detail,
+  projectId,
+  sheetId,
+  nav,
+}: {
+  detail: SheetDetail;
+  projectId: string;
+  sheetId: string;
+  nav: SheetNav;
+}) {
+  const [store] = useState(() => createStore(initialViewerState({ ...loadPrefs(), ...carryOver })));
+  const [controller] = useState(() => new ViewportController());
+  useEffect(() => () => controller.dispose(), [controller]);
+
+  // Persist preferences and carry view settings to the next sheet.
+  useEffect(() => {
+    let timer = 0;
+    const unsubscribe = store.subscribe(() => {
+      carryOver = carry(store.get());
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => savePrefs(store.get()), 400);
+    });
+    return () => {
+      unsubscribe();
+      window.clearTimeout(timer);
+    };
+  }, [store]);
+
+  const editor = useEditor(sheetId, projectId, store);
+  const visible = useVisibility(store);
+
+  const indexes = useMemo(
+    () => ({
+      lookup: new ItemLookup(detail),
+      hitIndex: buildHitIndex(detail),
+      vertexIndex: buildVertexIndex(detail.pipes),
+    }),
+    [detail],
+  );
+  const reviewQueue = useMemo(
+    () =>
+      buildReviewQueue(detail, detail.sheet.height, (e) =>
+        visible(e.kind, e.kind === 'fixture' ? null : e.item.system),
+      ),
+    [detail, visible],
+  );
+  const model = useMemo<ViewerModel>(
+    () => ({ detail, ...indexes, reviewQueue, visible }),
+    [detail, indexes, reviewQueue, visible],
+  );
+
+  const actions = useViewerActions(store, controller, editor, model);
+  const services = useMemo<ViewerServices>(
+    () => ({ sheetId, projectId, store, controller, editor, actions }),
+    [sheetId, projectId, store, controller, editor, actions],
+  );
+
+  return (
+    <ViewerStoreContext.Provider value={store}>
+      <ViewerServicesContext.Provider value={services}>
+        <ViewerModelContext.Provider value={model}>
+          <WorkspaceLayout nav={nav} />
+        </ViewerModelContext.Provider>
+      </ViewerServicesContext.Provider>
+    </ViewerStoreContext.Provider>
+  );
+}
+
+function WorkspaceLayout({ nav }: { nav: SheetNav }) {
+  const services = useViewerServices();
+  const { detail } = useViewerModel();
+  useViewerHotkeys(services, nav);
+  useJobWatcher();
+  const tool = useViewer((s) => s.tool);
+  const sheet = detail.sheet;
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-canvas" data-tool={tool}>
+      <ViewerHeader nav={nav} />
+      <div className="flex min-h-0 flex-1">
+        <Toolbar />
+        <main className="flex min-w-0 flex-1 flex-col" aria-label="Drawing">
+          <SheetBanners sheet={sheet} />
+          <div className="relative min-h-0 flex-1">
+            <SheetCanvas sheet={sheet} />
+            <ToolHint />
+          </div>
+          <ItemsTable />
+        </main>
+        <Inspector />
+      </div>
+      <CalibrateDialog sheet={sheet} />
+      <ExampleDialog sheet={sheet} />
+      <ShortcutsDialog />
+    </div>
+  );
+}

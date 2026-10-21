@@ -69,7 +69,12 @@ export function scaleLimits(fitScale: number): ScaleLimits {
  * Viewport that fits `rect` (sheet points) into `container`, centered, with `padding` px on
  * every side. Degenerate input yields a sane viewport instead of NaN/Infinity.
  */
-export function fitRect(rect: BBox, container: Size, padding = 24, maxScale = ABS_MAX_SCALE): Viewport {
+export function fitRect(
+  rect: BBox,
+  container: Size,
+  padding = 24,
+  maxScale = ABS_MAX_SCALE,
+): Viewport {
   const rw = Math.max(rect[2] - rect[0], 1e-6);
   const rh = Math.max(rect[3] - rect[1], 1e-6);
   const cw = Math.max(container.width - padding * 2, 1);
@@ -154,7 +159,9 @@ export function frameRect(
 export function isRectVisible(v: Viewport, rect: BBox, container: Size, inset = 24): boolean {
   const [x0, y0] = sheetToScreen(v, [rect[0], rect[1]]);
   const [x1, y1] = sheetToScreen(v, [rect[2], rect[3]]);
-  return x0 >= inset && y0 >= inset && x1 <= container.width - inset && y1 <= container.height - inset;
+  return (
+    x0 >= inset && y0 >= inset && x1 <= container.width - inset && y1 <= container.height - inset
+  );
 }
 
 /**

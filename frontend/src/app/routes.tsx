@@ -14,6 +14,7 @@ import type { ComponentType } from 'react';
 import { Navigate, Outlet, type RouteObject } from 'react-router-dom';
 
 import { AppLayout, FullPageSpinner, NotFoundPage, RouteErrorPage } from '@/components/layout';
+import { devViewerRoutes } from '@/features/viewer/devRoutes';
 
 /** Lazy route module that renders the named export `name` of the imported module. */
 function page<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) {
@@ -64,6 +65,8 @@ export const routes: RouteObject[] = [
         path: 'projects/:projectId/sheets/:sheetId',
         lazy: page(() => import('@/features/viewer/SheetViewerPage'), 'SheetViewerPage'),
       },
+      // Dev-only viewer on bundled demo data; compiled out of production builds.
+      ...(import.meta.env.DEV ? devViewerRoutes : []),
     ],
   },
 ];

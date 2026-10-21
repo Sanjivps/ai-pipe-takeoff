@@ -1,0 +1,197 @@
+/**
+ * High-level viewer actions shared by the keyboard shortcuts, toolbar, header, table and
+ * canvas: switching tools, cancelling, stepping through the review queue, acting on the
+ * selection. The returned object is stable; it reads the latest model through a ref.
+ */
+import { useEffect, useMemo, useRef } from 'react';
+
+import { bboxesUnion, distance } from '@/lib/geometry';
+
+import { anyItemBBox, itemKey, type AnyItem, type ItemKey } from '../lib/items';
+import { stepReviewQueue } from '../lib/review';
+import type { ViewerModel } from './context';
+import { EMPTY_DRAFT, type Tool, type ViewerStore } from './store';
+import type { Editor } from './useEditor';
+import type { ViewportController } from './viewportController';
+
+export interface ViewerActions {
+  setTool(tool: Tool): void;
+  /** Esc: cancel the current gesture/draft, else clear the selection, else back to Select. */
+  cancel(): void;
+  /** Enter while drawing: finish the pipe / ruler. Returns true when it handled the key. */
+  finishDraft(): boolean;
+  /** Backspace while drawing: drop the last point. Returns true when it handled the key. */
+  removeLastPoint(): boolean;
+  /** Select an item (optionally adding to the selection) and bring it into view. */
+  focusItem(key: ItemKey, options?: { additive?: boolean; frame?: boolean }): void;
+  /** Go to the next/previous item needing review. */
+  stepReview(direction: 1 | -1): void;
+  selectAll(): void;
+  deleteSelection(): void;
+  /** Verify the selection; when it was a flagged item, move on to the next flagged one. */
+  verifySelection(): void;
+  zoomToSelection(): void;
+}
+
+export function useViewerActions(
+  store: ViewerStore,
+  controller: ViewportController,
+  editor: Editor,
+  model: ViewerModel | null,
+): ViewerActions {
+  const modelRef = useRef(model);
+  useEffect(() => {
+    modelRef.current = model;
+  });
+
+  return useMemo<ViewerActions>(() => {
+    const entriesOf = (keys: Iterable<ItemKey>): AnyItem[] => {
+      const m = modelRef.current;
+      if (!m) return [];
+      return [...keys].map((k) => m.lookup.get(k)).filter((e): e is AnyItem => Boolean(e));
+    };
+
+    const frameKeys = (keys: Iterable<ItemKey>, exact = false) => {
+      const box = bboxesUnion(entriesOf(keys).map(anyItemBBox));
+      if (!box) return;
+      if (exact) controller.fitRect(box);
+      else controller.frame(box);
+    };
+
+    const actions: ViewerActions = {
+      setTool(tool) {
+        const s = store.get();
+        const needsType =
+          (tool === 'fixture' && !s.fixtureType) || (tool === 'fitting' && !s.fittingType);
+        store.set({
+          tool,
+          draft: EMPTY_DRAFT,
+          dragBox: null,
+          hovered: null,
+          toolPicker: needsType ? tool : null,
+        });
+      },
+
+      cancel() {
+        const s = store.get();
+        if (s.toolPicker) {
+          store.set({ toolPicker: null });
+          return;
+        }
+        if (s.dragBox) {
+          store.set({ dragBox: null });
+          return;
+        }
+        if (s.draft.points.length > 0) {
+          store.set({ draft: EMPTY_DRAFT });
+          return;
+        }
+        if (s.selection.size > 0) {
+          store.set({ selection: new Set() });
+          return;
+        }
+        if (s.tool !== 'select') actions.setTool('select');
+      },
+
+      finishDraft() {
+        const s = store.get();
+        if (s.tool === 'pipe' && s.draft.points.length > 0) {
+          const points = s.draft.points;
+          store.set({ draft: EMPTY_DRAFT });
+          if (points.length >= 2) void editor.drawPipe(points);
+          return true;
+        }
+        if (s.tool === 'measure' && s.draft.points.length > 0 && !s.draft.done) {
+          store.set({ draft: { ...s.draft, cursor: null, done: true } });
+          return true;
+        }
+        return false;
+      },
+
+      removeLastPoint() {
+        const s = store.get();
+        const drawing = s.tool === 'pipe' || s.tool === 'measure' || s.tool === 'calibrate';
+        if (!drawing || s.draft.points.length === 0 || s.draft.done) return false;
+        store.set({ draft: { ...s.draft, points: s.draft.points.slice(0, -1) } });
+        return true;
+      },
+
+      focusItem(key, { additive = false, frame = true } = {}) {
+        store.set((s) => {
+          if (!additive) return { selection: new Set([key]) };
+          const next = new Set(s.selection);
+          next.add(key);
+          return { selection: next };
+        });
+        if (frame) frameKeys([key]);
+      },
+
+      stepReview(direction) {
+        const m = modelRef.current;
+        if (!m) return;
+        const s = store.get();
+        const current = s.selection.size === 1 ? [...s.selection][0]! : null;
+        const step = stepReviewQueue(m.reviewQueue, current, direction, s.reviewIndex);
+        if (!step) return;
+        if (s.tool !== 'select') actions.setTool('select');
+        store.set({ reviewIndex: step.index });
+        actions.focusItem(step.key);
+      },
+
+      selectAll() {
+        const m = modelRef.current;
+        if (!m) return;
+        const keys: ItemKey[] = [];
+        const { detail, visible } = m;
+        for (const p of detail.pipes)
+          if (visible('pipe', p.system)) keys.push(itemKey('pipe', p.id));
+        for (const f of detail.fittings)
+          if (visible('fitting', f.system)) keys.push(itemKey('fitting', f.id));
+        for (const f of detail.fixtures)
+          if (visible('fixture', f.system)) keys.push(itemKey('fixture', f.id));
+        store.set({ selection: new Set(keys), tool: 'select', draft: EMPTY_DRAFT });
+      },
+
+      deleteSelection() {
+        const keys = [...store.get().selection];
+        if (keys.length > 0) void editor.remove(keys);
+      },
+
+      verifySelection() {
+        const m = modelRef.current;
+        const s = store.get();
+        const keys = [...s.selection];
+        if (!m || keys.length === 0) return;
+        // A flagged single item: continue the review loop with the next flagged item.
+        if (keys.length === 1) {
+          const at = m.reviewQueue.indexOf(keys[0]!);
+          if (at >= 0) {
+            const rest = m.reviewQueue.filter((k) => k !== keys[0]);
+            void editor.verify(keys);
+            if (rest.length > 0) {
+              const next = rest[at % rest.length]!;
+              store.set({ reviewIndex: at });
+              actions.focusItem(next);
+            }
+            return;
+          }
+        }
+        void editor.verify(keys);
+      },
+
+      zoomToSelection() {
+        const sel = store.get().selection;
+        if (sel.size > 0) frameKeys(sel, true);
+        else controller.fit();
+      },
+    };
+    return actions;
+  }, [store, controller, editor]);
+}
+
+/** Two clicks this close (screen px) count as a double click on the same spot. */
+export const SAME_POINT_PX = 4;
+
+export function isSamePoint(a: readonly number[], b: readonly number[], ptsPerPx: number): boolean {
+  return distance([a[0]!, a[1]!], [b[0]!, b[1]!]) <= SAME_POINT_PX * ptsPerPx;
+}

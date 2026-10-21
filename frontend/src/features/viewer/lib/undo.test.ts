@@ -169,9 +169,9 @@ describe('runLimited', () => {
     const done: number[] = [];
     const tasks = [
       () => Promise.reject(new Error('first')),
-      async () => {
+      () => {
         done.push(1);
-        return 1;
+        return Promise.resolve(1);
       },
     ];
     await expect(runLimited(tasks, 1)).rejects.toThrow('first');
@@ -209,15 +209,21 @@ function fakeServer() {
     },
     bulk: (body: BulkItems, sheetId) => {
       calls.push(`bulk ${body.op}${sheetId ? `@${sheetId}` : ''}`);
-      const ids = [...(body.pipe_ids ?? []), ...(body.fitting_ids ?? []), ...(body.fixture_ids ?? [])];
+      const ids = [
+        ...(body.pipe_ids ?? []),
+        ...(body.fitting_ids ?? []),
+        ...(body.fixture_ids ?? []),
+      ];
       for (const id of ids) {
         if (body.op === 'delete') rows.delete(id);
         else if (body.op === 'verify') rows.set(id, { ...rows.get(id), status: 'verified' });
         else {
           const patch = Object.fromEntries(
-            Object.entries({ system: body.system, size_in: body.size_in, existing: body.existing }).filter(
-              ([, v]) => v != null,
-            ),
+            Object.entries({
+              system: body.system,
+              size_in: body.size_in,
+              existing: body.existing,
+            }).filter(([, v]) => v != null),
           );
           rows.set(id, { ...rows.get(id), ...patch, status: 'edited' });
         }
@@ -267,8 +273,24 @@ describe('item commands', () => {
   it('create -> undo deletes, redo recreates under a new id', async () => {
     const server = fakeServer();
     const ctx: CommandContext = { ops: server.ops, aliases: new IdAliases() };
-    const { id } = await server.ops.create('pipe', { points: [[0, 0], [1, 1]] });
-    const cmd = createdCommand(ctx, 'pipe', id, { points: [[0, 0], [1, 1]] }, 'Draw pipe');
+    const { id } = await server.ops.create('pipe', {
+      points: [
+        [0, 0],
+        [1, 1],
+      ],
+    });
+    const cmd = createdCommand(
+      ctx,
+      'pipe',
+      id,
+      {
+        points: [
+          [0, 0],
+          [1, 1],
+        ],
+      },
+      'Draw pipe',
+    );
     await cmd.undo();
     expect(server.rows.has(id)).toBe(false);
     await cmd.redo();
