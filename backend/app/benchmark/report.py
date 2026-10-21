@@ -99,6 +99,10 @@ def _qty(v: float, unit: str) -> str:
     return f"{_num(v, 1 if unit == 'LF' else 0)} {unit}"
 
 
+def _whole(v: float, unit: str) -> str:
+    return f"{_num(v, 0)} {unit}"
+
+
 def _signed(v: float, unit: str) -> str:
     digits = 1 if unit == "LF" else 0
     if abs(v) < (0.05 if unit == "LF" else 0.5):
@@ -207,7 +211,7 @@ def _summary(inp: ReportInput) -> list[Block]:
     for total in c.categories:
         figures.append((
             total.label,
-            f"{_qty(total.ours, total.unit)} vs {_qty(total.theirs, total.unit)}",
+            f"{_whole(total.ours, total.unit)} vs {_whole(total.theirs, total.unit)}",
             f"{_pct(total.difference_pct)} · {total.rows_matched} of {total.rows} rows match",
         ))
     n_rows = len(c.rows)
@@ -246,8 +250,8 @@ def _drawing_set(inp: ReportInput) -> list[Block]:
     kinds = Counter(_sheet_kind(s) for s in sheets)
     texts = Counter(text_kind(s, inp.sheet_text.get(s.id)) for s in sheets)
     out.append(Para(
-        f"{_plural(len(sheets), 'sheet')}: " + ", ".join(f"{n} {k.lower()}" for k, n in kinds.most_common())
-        + ". Text: " + ", ".join(f"{n} {k.lower()}" for k, n in texts.most_common()) + "."
+        f"{_plural(len(sheets), 'sheet')}. Content: " + ", ".join(f"{k.lower()} ({n})" for k, n in kinds.most_common())
+        + ". Text: " + ", ".join(f"{k.lower()} ({n})" for k, n in texts.most_common()) + "."
     ))
     multi = len({s.document_id for s in sheets}) > 1
     file_names = {d.id: d.filename for d in docs}

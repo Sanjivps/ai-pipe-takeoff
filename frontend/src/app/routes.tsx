@@ -50,6 +50,10 @@ export const routes: RouteObject[] = [
                 lazy: page(() => import('@/features/takeoff/TakeoffTab'), 'TakeoffTab'),
               },
               {
+                path: 'compare',
+                lazy: page(() => import('@/features/compare/CompareTab'), 'CompareTab'),
+              },
+              {
                 path: 'activity',
                 lazy: page(() => import('@/features/history/ActivityTab'), 'ActivityTab'),
               },

@@ -1,0 +1,239 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
+import { renderRoute } from '@/test/utils';
+
+import { makeBenchmark, makeComparison } from './testData';
+import type { BenchmarkDetail, BenchmarkUpdate } from './types';
+
+const URL = `/projects/${PROJECT_ID}/compare`;
+
+function server({
+  benchmarks = [makeBenchmark()],
+  comparison = makeComparison(),
+  extra = {},
+}: {
+  benchmarks?: BenchmarkDetail[];
+  comparison?: ReturnType<typeof makeComparison> | { status: number; body: unknown };
+  extra?: Parameters<typeof mockProjectServer>[1];
+} = {}) {
+  const state = { benchmarks: [...benchmarks] };
+  const mock = mockProjectServer(
+    {},
+    {
+      'GET /api/projects/:pid/benchmarks': () => state.benchmarks,
+      'GET /api/benchmarks/:id': ({ params }) =>
+        state.benchmarks.find((b) => b.id === params.id) ?? {
+          status: 404,
+          body: { detail: 'Manual takeoff not found' },
+        },
+      'GET /api/benchmarks/:id/comparison': () => comparison,
+      'PATCH /api/benchmarks/:id': ({ params, body }) => {
+        const b = state.benchmarks.find((x) => x.id === params.id)!;
+        const patch = body as BenchmarkUpdate;
+        const next = {
+          ...b,
+          ...(patch.settings ? { settings: patch.settings } : {}),
+          ...(patch.mapping ? { mapping: patch.mapping } : {}),
+        };
+        state.benchmarks = state.benchmarks.map((x) => (x.id === next.id ? next : x));
+        return next;
+      },
+      'DELETE /api/benchmarks/:id': ({ params }) => {
+        state.benchmarks = state.benchmarks.filter((b) => b.id !== params.id);
+        return { status: 204 };
+      },
+      ...extra,
+    },
+  );
+  return { ...mock, state };
+}
+
+describe('CompareTab', () => {
+  it('offers an upload first and shows the comparison once the file is read', async () => {
+    const uploaded = makeBenchmark({ id: 'b9', name: 'Estimator B' });
+    const { api, state } = server({
+      benchmarks: [],
+      extra: {
+        'POST /api/projects/:pid/benchmarks': () => {
+          state.benchmarks = [uploaded];
+          return { status: 201, body: uploaded };
+        },
+      },
+    });
+    const { user, container } = renderRoute(URL);
+
+    expect(await screen.findByText(/Drop the estimator’s takeoff here/)).toBeInTheDocument();
+    expect(screen.getByText('What gets compared')).toBeInTheDocument();
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await user.upload(input, new File(['a,b'], 'manual.csv', { type: 'text/csv' }));
+
+    expect(await screen.findByText('Estimator B')).toBeInTheDocument();
+    expect(
+      api.calls.some(
+        (c) => c.method === 'POST' && c.path === `/api/projects/${PROJECT_ID}/benchmarks`,
+      ),
+    ).toBe(true);
+    expect(await screen.findByRole('heading', { name: 'Pipe by system' })).toBeInTheDocument();
+  });
+
+  it('shows totals, statuses and traceability', async () => {
+    server();
+    const { router } = renderRoute(URL);
+
+    expect(await screen.findByText('Estimator A')).toBeInTheDocument();
+    expect(
+      screen.getByText(/8 lines compared · 2 not compared \(subtotal rows 1, insulation 1\)/),
+    ).toBeInTheDocument();
+    const table = await screen
+      .findByRole('table', { name: '' })
+      .catch(() => screen.getAllByRole('table')[0]!);
+    expect(within(table).getByText('Under')).toBeInTheDocument();
+    expect(within(table).getByText('Missing in ours')).toBeInTheDocument();
+    expect(within(table).getByText('Not in manual')).toBeInTheDocument();
+    expect(within(table).getByText('−31.3%')).toBeInTheDocument();
+    expect(within(table).getByText('Floor Drain')).toBeInTheDocument();
+
+    const show = within(table).getByRole('link', { name: 'Show 3" Vent on the drawing' });
+    expect(show.getAttribute('href')).toBe(
+      `/projects/${PROJECT_ID}/sheets/s1?highlight=pipe1&label=3%22+Vent`,
+    );
+    expect(router.state.location.pathname).toBe(URL);
+  });
+
+  it('filters the rows', async () => {
+    server();
+    const { user } = renderRoute(URL);
+    await screen.findByText('Floor Drain');
+
+    await user.click(screen.getByRole('radio', { name: 'Missing in ours (1)' }));
+    expect(screen.getByText('3/4" Valve')).toBeInTheDocument();
+    expect(screen.queryByText('Floor Drain')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: 'All (5)' }));
+    await user.type(
+      screen.getByRole('textbox', { name: 'Search the comparison' }),
+      'nothing like this',
+    );
+    expect(screen.getByText(/No row matches these filters/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show all rows' }));
+    expect(screen.getByText('Floor Drain')).toBeInTheDocument();
+  });
+
+  it('lists lines not compared, the acceptance checklist and the correction effort', async () => {
+    server();
+    const { user } = renderRoute(URL);
+    // Opens by itself when a line needs a look.
+    const notCompared = await screen.findByRole('button', { name: /Lines not compared \(2\)/ });
+    expect(notCompared).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('MISC PARTS')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Acceptance checklist/ }));
+    expect(screen.getByText('Total pipe length')).toBeInTheDocument();
+    expect(screen.getByText('Met')).toBeInTheDocument();
+    expect(screen.getByText('Not met')).toBeInTheDocument();
+    expect(screen.getByText('To confirm')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Correction effort/ }));
+    expect(screen.getByText('From the items as they are now.')).toBeInTheDocument();
+  });
+
+  it('saves tolerances', async () => {
+    const { api } = server();
+    const { user } = renderRoute(URL);
+    await user.click(await screen.findByRole('button', { name: 'Tolerances' }));
+    const field = screen.getByRole('spinbutton', { name: 'Pipe length tolerance in percent' });
+    await user.clear(field);
+    await user.type(field, '10{Enter}');
+    await user.click(screen.getByRole('radio', { name: 'Leave out' }));
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+
+    await waitFor(() => {
+      const patch = api.calls.find((c) => c.method === 'PATCH');
+      expect((patch?.body as BenchmarkUpdate).settings).toMatchObject({
+        pipe_tolerance_pct: 10,
+        include_existing: false,
+        fixture_tolerance_pct: 0,
+      });
+    });
+  });
+
+  it('edits the column mapping', async () => {
+    const { api } = server();
+    const { user } = renderRoute(URL);
+    await user.click(await screen.findByRole('button', { name: 'Check columns' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Check the columns' });
+    expect(within(dialog).getByText('COPPER')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('combobox', { name: 'Column B holds' }));
+    await user.click(await screen.findByRole('option', { name: 'Material' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save and compare' }));
+
+    await waitFor(() => {
+      const patch = api.calls.find((c) => c.method === 'PATCH');
+      expect((patch?.body as BenchmarkUpdate).mapping?.[0]?.columns).toEqual({
+        description: 0,
+        material: 1,
+        quantity: 2,
+        unit: 3,
+      });
+    });
+  });
+
+  it('blocks saving a mapping without a quantity column', async () => {
+    server();
+    const { user } = renderRoute(URL);
+    await user.click(await screen.findByRole('button', { name: 'Check columns' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Check the columns' });
+    await user.click(within(dialog).getByRole('combobox', { name: 'Column C holds' }));
+    await user.click(await screen.findByRole('option', { name: 'Not used' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/quantities/);
+    expect(within(dialog).getByRole('button', { name: 'Save and compare' })).toBeDisabled();
+  });
+
+  it('previews the feasibility report in a sandboxed frame', async () => {
+    server({
+      extra: {
+        'GET /api/benchmarks/:id/report': {
+          status: 200,
+          body: '<!doctype html><h1>Feasibility report — Riverside MOB</h1>',
+          headers: { 'content-type': 'text/html' },
+        },
+      },
+    });
+    const { user } = renderRoute(URL);
+    await user.click(await screen.findByRole('button', { name: 'Feasibility report' }));
+    const frame = await screen.findByTitle('Feasibility report');
+    await waitFor(() =>
+      expect(frame.getAttribute('srcdoc')).toContain('Feasibility report — Riverside MOB'),
+    );
+    expect(frame.getAttribute('sandbox')).toBe('');
+  });
+
+  it('deletes a manual takeoff', async () => {
+    const { api } = server();
+    const { user } = renderRoute(URL);
+    await user.click(await screen.findByRole('button', { name: 'Delete this manual takeoff' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete manual takeoff' }));
+    await waitFor(() => expect(api.calls.some((c) => c.method === 'DELETE')).toBe(true));
+    expect(await screen.findByText(/Drop the estimator’s takeoff here/)).toBeInTheDocument();
+  });
+
+  it('says when the comparison fails', async () => {
+    server({ comparison: { status: 500, body: { detail: 'Boom' } } });
+    renderRoute(URL);
+    expect(await screen.findByText('Couldn’t compare the takeoffs')).toBeInTheDocument();
+  });
+
+  it('switches between manual takeoffs', async () => {
+    const second = makeBenchmark({ id: 'b2', name: 'Estimator C', filename: 'c.xlsx' });
+    server({ benchmarks: [makeBenchmark(), second] });
+    const { user, router } = renderRoute(URL);
+    await screen.findByText('Estimator A');
+    await user.click(screen.getByRole('combobox', { name: 'Manual takeoff' }));
+    await user.click(await screen.findByRole('option', { name: /Estimator C/ }));
+    await waitFor(() => expect(router.state.location.search).toBe('?takeoff=b2'));
+    expect(await screen.findByText('c.xlsx')).toBeInTheDocument();
+  });
+});
