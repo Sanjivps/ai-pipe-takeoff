@@ -372,8 +372,13 @@ def test_client_raster_set_smoke(client):
     if not sample.is_file():
         pytest.skip("samples/scan_set.pdf not available")
     run = run_document(client, sample, "scan_set", timeout=600)
-    _check_job(run)
-    assert len(run.sheets) == 18 and all(s["is_raster"] for s in run.sheets)
+    try:
+        _check_job(run)
+        assert len(run.sheets) == 18 and all(s["is_raster"] for s in run.sheets)
+        assert all(s["status"] == "skipped" and RASTER_WARNING in s["warnings"] for s in run.sheets)
+        assert run.seconds < 120
+    finally:  # client data: never leave renders behind in the test temp dir
+        client.delete(f"/api/projects/{run.project_id}")
 
 
 assert set(RASTER_VARIANTS) == {"set_raster"}
