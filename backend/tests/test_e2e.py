@@ -247,7 +247,9 @@ def test_exports_are_valid(client, runs):
 
     r = client.get(f"/api/projects/{pid}/export.csv")
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
-    rows = list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig"))))
+    text = r.content.decode("utf-8-sig")
+    assert text.startswith("# E2E set_basic") and "# Status: DRAFT" in text  # project + approval stamp
+    rows = list(csv.DictReader(line for line in io.StringIO(text) if not line.startswith("#")))
     assert len(rows) == len(run.takeoff["lines"])
     pipe_lf = sum(float(row["Quantity"]) for row in rows if row["Category"] == "pipe")
     assert pipe_lf == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
@@ -255,11 +257,20 @@ def test_exports_are_valid(client, runs):
     r = client.get(f"/api/projects/{pid}/export.xlsx")
     assert r.status_code == 200
     wb = load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
+    assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets", "Items"]
     by_sheet = [row for row in wb["By Sheet"].iter_rows(min_row=2, values_only=True) if row[0]]
     assert {row[0] for row in by_sheet} == {"P1.0A", "P1.0B", "P1.1", "M1.0"}
     pipe_rows = sum(row[7] for row in by_sheet if row[2] == "Pipe")
     assert pipe_rows == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
+    # Items tab: every counted drawing item; pipe rows add up to the measured pipe
+    items_ws = wb["Items"]
+    head = [c.value for c in items_ws[1]]
+    items = [dict(zip(head, row)) for row in items_ws.iter_rows(min_row=2, values_only=True) if row[head.index("Item ID")]]
+    item_lf = sum(i["Quantity"] for i in items if i["Category"] == "Pipe")
+    assert item_lf == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
+    assert sum(1 for i in items if i["Category"] == "Fitting") == run.takeoff["summary"]["fittings"]
+    assert sum(1 for i in items if i["Category"] == "Fixture") == run.takeoff["summary"]["fixtures"]
+    assert {i["Sheet"] for i in items} <= {"P1.0A", "P1.0B", "P1.1", "M1.0"}
 
     r = client.get(f"/api/projects/{pid}/export.pdf")
     assert r.status_code == 200 and r.content.startswith(b"%PDF-")

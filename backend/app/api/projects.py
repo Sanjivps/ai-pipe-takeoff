@@ -102,6 +102,8 @@ def read_settings(project_id: str, session: DB) -> ProjectSettings:
 def write_settings(project_id: str, body: ProjectSettings, session: DB) -> ProjectSettings:
     project = get_or_404(session, Project, project_id)
     before = history_events.settings_state(project_settings.load_effective(project))
+    # The Excel template is managed by /export-template (its file lives on disk): keep the stored one.
+    body = body.model_copy(update={"export_template": project_settings.load(project).export_template})
     project_settings.save(project, body)
     history_events.record_settings(
         session, project, before, history_events.settings_state(project_settings.load_effective(project))

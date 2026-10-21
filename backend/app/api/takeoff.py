@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Response
 
@@ -10,6 +10,7 @@ from app.api.deps import DB, get_or_404
 from app.models import Project
 from app.schemas import Takeoff
 from app.services import approval
+from app.services import exports as exports_service
 from app.services import takeoff as takeoff_service
 
 router = APIRouter(tags=["takeoff"])
@@ -17,9 +18,9 @@ router = APIRouter(tags=["takeoff"])
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def _attachment(content: bytes, media_type: str, project: Project, suffix: str) -> Response:
+def _attachment(content: bytes, media_type: str, project: Project, suffix: str, kind: str = "takeoff") -> Response:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
-    filename = f"{takeoff_service.slug(project.name)}-takeoff-{stamp}.{suffix}"
+    filename = f"{takeoff_service.slug(project.name)}-{kind}-{stamp}.{suffix}"
     return Response(
         content=content,
         media_type=media_type,
@@ -42,20 +43,35 @@ def get_takeoff(
 
 @router.get("/projects/{project_id}/export.csv")
 def export_csv(
-    project_id: str, session: DB, include_existing: Optional[bool] = None, sheet_ids: Optional[str] = None
+    project_id: str,
+    session: DB,
+    include_existing: Optional[bool] = None,
+    sheet_ids: Optional[str] = None,
+    detail: Literal["lines", "items"] = "lines",
+    comments: bool = True,
 ) -> Response:
+    """Takeoff lines, or with ``detail=items`` every counted drawing item with its sheet and location.
+    ``comments=false`` leaves out the ``# project / status`` lines above the header (for imports)."""
     project = get_or_404(session, Project, project_id)
-    data = takeoff_service.export_csv(session, project, include_existing, takeoff_service.parse_sheet_ids(sheet_ids))
-    return _attachment(data, "text/csv; charset=utf-8", project, "csv")
+    ids = takeoff_service.parse_sheet_ids(sheet_ids)
+    data = exports_service.export_csv(session, project, include_existing, ids, detail=detail, comments=comments)
+    return _attachment(data, "text/csv; charset=utf-8", project, "csv",
+                       "takeoff-items" if detail == "items" else "takeoff")
 
 
 @router.get("/projects/{project_id}/export.xlsx")
 def export_xlsx(
-    project_id: str, session: DB, include_existing: Optional[bool] = None, sheet_ids: Optional[str] = None
+    project_id: str,
+    session: DB,
+    include_existing: Optional[bool] = None,
+    sheet_ids: Optional[str] = None,
+    template: bool = False,
 ) -> Response:
+    """The formatted workbook, or with ``template=1`` the project's client template filled in."""
     project = get_or_404(session, Project, project_id)
-    data = takeoff_service.export_xlsx(session, project, include_existing, takeoff_service.parse_sheet_ids(sheet_ids))
-    return _attachment(data, XLSX, project, "xlsx")
+    ids = takeoff_service.parse_sheet_ids(sheet_ids)
+    data = exports_service.export_xlsx(session, project, include_existing, ids, template=template)
+    return _attachment(data, XLSX, project, "xlsx", "takeoff-template" if template else "takeoff")
 
 
 @router.get("/projects/{project_id}/export.pdf")

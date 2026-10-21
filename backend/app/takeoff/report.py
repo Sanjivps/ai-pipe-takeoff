@@ -1,0 +1,97 @@
+"""Report helpers shared by every export: the approval stamp and hiding pricing.
+
+* :func:`approval_stamp` turns ``Takeoff.approval`` (``ApprovalInfo``: ``approved``, ``stale``,
+  ``approved_by``, ``approved_at``, ``note``) into the line every export prints:
+  ``APPROVED by Dana on 2026-10-21``, ``DRAFT — not approved`` or
+  ``CHANGED SINCE APPROVAL — approved by Dana on 2026-10-21``. The approval is read with
+  ``getattr`` so a takeoff without the field (older server, tests) is simply a draft.
+* :func:`without_pricing` blanks every cost field. Pricing is outside the takeoff scope, so
+  it is hidden unless the project turns it on (``ProjectSettings.show_pricing``).
+
+Pure functions over schema objects; no I/O.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Literal, Optional
+
+from app.schemas import Takeoff
+
+__all__ = ["ApprovalStamp", "approval_stamp", "is_priced", "without_pricing"]
+
+StampState = Literal["approved", "changed", "draft"]
+
+
+@dataclass(frozen=True)
+class ApprovalStamp:
+    state: StampState
+    text: str  # the one-line stamp
+    approved_by: Optional[str] = None
+    approved_at: Optional[datetime] = None
+    note: Optional[str] = None
+
+    @property
+    def date_text(self) -> Optional[str]:
+        return _day(self.approved_at)
+
+
+def _get(obj: Any, name: str) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(name)
+    return getattr(obj, name, None)
+
+
+def _clean(text: Any) -> Optional[str]:
+    if not isinstance(text, str):
+        return None
+    value = " ".join(text.split())  # no newlines / control whitespace in one-line stamps
+    return value or None
+
+
+def _day(when: Optional[datetime]) -> Optional[str]:
+    if not isinstance(when, datetime):
+        return None
+    if when.tzinfo is not None:
+        when = when.astimezone(timezone.utc)
+    return when.strftime("%Y-%m-%d")
+
+
+def approval_stamp(approval: Any) -> ApprovalStamp:
+    """Stamp for an ``ApprovalInfo`` (object or dict); ``None`` or not approved -> draft."""
+    if approval is None or not bool(_get(approval, "approved")):
+        return ApprovalStamp("draft", "DRAFT — not approved")
+    by = _clean(_get(approval, "approved_by"))
+    at = _get(approval, "approved_at")
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at)
+        except ValueError:
+            at = None
+    at = at if isinstance(at, datetime) else None
+    note = _clean(_get(approval, "note"))
+    who = f" by {by}" if by else ""
+    when = f" on {_day(at)}" if at else ""
+    if bool(_get(approval, "stale")):
+        return ApprovalStamp("changed", f"CHANGED SINCE APPROVAL — approved{who}{when}", by, at, note)
+    return ApprovalStamp("approved", f"APPROVED{who}{when}", by, at, note)
+
+
+def takeoff_approval(t: Takeoff) -> Any:
+    """``t.approval`` when the takeoff carries one (read defensively)."""
+    return getattr(t, "approval", None)
+
+
+def is_priced(t: Takeoff) -> bool:
+    """True when any line or the summary carries a cost."""
+    return t.summary.total_cost is not None or any(
+        line.unit_cost is not None or line.extended_cost is not None for line in t.lines
+    )
+
+
+def without_pricing(t: Takeoff) -> Takeoff:
+    """Copy of ``t`` with every cost field set to ``None`` (fields kept, values blanked)."""
+    if not is_priced(t):
+        return t
+    lines = [line.model_copy(update={"unit_cost": None, "extended_cost": None}) for line in t.lines]
+    return t.model_copy(update={"lines": lines, "summary": t.summary.model_copy(update={"total_cost": None})})

@@ -46,8 +46,10 @@ from openpyxl.worksheet.worksheet import Worksheet
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
 from app.systems import SYSTEMS
 from app.takeoff.compute import fitting_name, natural_sort_key, sheet_label, sheet_labels, system_name
+from app.takeoff.export_items import ItemRow, write_items_sheet
+from app.takeoff.report import ApprovalStamp, approval_stamp
 
-__all__ = ["CSV_COLUMNS", "MarkedPage", "to_csv", "to_marked_pdf", "to_xlsx"]
+__all__ = ["CSV_COLUMNS", "MarkedPage", "add_items_tab", "csv_columns", "to_csv", "to_marked_pdf", "to_xlsx"]
 
 log = logging.getLogger(__name__)
 
@@ -85,13 +87,14 @@ def _date_text(dt: datetime) -> str:
 
 # =============================================================================== CSV
 
-#: CSV header, in column order.
+#: CSV header, in column order (with pricing; see :func:`csv_columns`).
 CSV_COLUMNS: tuple[str, ...] = (
     "Category",
     "System",
     "System Name",
     "Description",
     "Item Type",
+    "Tag",
     "Size",
     "Size 2",
     "Material",
@@ -105,6 +108,12 @@ CSV_COLUMNS: tuple[str, ...] = (
     "Existing",
     "Sheets",
 )
+_COST_COLUMNS = frozenset({"Unit Cost", "Extended Cost"})
+
+
+def csv_columns(pricing: bool = True) -> tuple[str, ...]:
+    """CSV header; without pricing the cost columns are left out entirely."""
+    return CSV_COLUMNS if pricing else tuple(c for c in CSV_COLUMNS if c not in _COST_COLUMNS)
 
 
 def _csv_text(value: str | None) -> str:
@@ -121,33 +130,40 @@ def _money_text(value: float | None) -> str:
     return "" if value is None else f"{value:.2f}"
 
 
-def to_csv(t: Takeoff) -> bytes:
-    """Takeoff lines as CSV (header + one row per line), UTF-8 with BOM, CRLF line ends."""
+def to_csv(t: Takeoff, *, pricing: bool = True, comment_lines: Sequence[str] = ()) -> bytes:
+    """Takeoff lines as CSV (header + one row per line), UTF-8 with BOM, CRLF line ends.
+
+    ``comment_lines`` are written first as ``# ...`` lines (project, approval status);
+    ``pricing=False`` leaves the cost columns out.
+    """
     buf = io.StringIO()
+    for text in comment_lines:
+        buf.write(f"# {' '.join(ILLEGAL_CHARACTERS_RE.sub('', text).split())}\r\n")
     writer = csv.writer(buf, lineterminator="\r\n")
-    writer.writerow(CSV_COLUMNS)
+    columns = csv_columns(pricing)
+    writer.writerow(columns)
     for line in t.lines:
-        writer.writerow(
-            [
-                line.category,
-                _csv_text(line.system),
-                _csv_text(line.system_name),
-                _csv_text(line.description),
-                _csv_text(line.item_type),
-                _csv_text(line.size_label),
-                _csv_text(line.size2_label),
-                _csv_text(line.material),
-                _qty_text(line.quantity, line.unit),
-                line.unit,
-                f"{line.waste_pct:g}",
-                _qty_text(line.quantity_with_waste, line.unit),
-                "" if line.sticks is None else str(line.sticks),
-                _money_text(line.unit_cost),
-                _money_text(line.extended_cost),
-                "Yes" if line.existing else "No",
-                _csv_text(", ".join(line.sheets)),
-            ]
-        )
+        row = {
+            "Category": line.category,
+            "System": _csv_text(line.system),
+            "System Name": _csv_text(line.system_name),
+            "Description": _csv_text(line.description),
+            "Item Type": _csv_text(line.item_type),
+            "Tag": _csv_text(line.tag),
+            "Size": _csv_text(line.size_label),
+            "Size 2": _csv_text(line.size2_label),
+            "Material": _csv_text(line.material),
+            "Quantity": _qty_text(line.quantity, line.unit),
+            "Unit": line.unit,
+            "Waste %": f"{line.waste_pct:g}",
+            "Quantity w/ Waste": _qty_text(line.quantity_with_waste, line.unit),
+            "Sticks": "" if line.sticks is None else str(line.sticks),
+            "Unit Cost": _money_text(line.unit_cost),
+            "Extended Cost": _money_text(line.extended_cost),
+            "Existing": "Yes" if line.existing else "No",
+            "Sheets": _csv_text(", ".join(line.sheets)),
+        }
+        writer.writerow([row[c] for c in columns])
     return buf.getvalue().encode("utf-8-sig")
 
 
@@ -273,8 +289,11 @@ def _yes(flag: bool) -> Optional[str]:
     return "Yes" if flag else None
 
 
+# Every tab carries the same technical classification where the line has it: system name and
+# code, size(s), material, item type code and the existing flag.
 _PIPE_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
+    _Col("System Code", lambda ln: ln.system, width=11),
     _Col("Size", lambda ln: ln.size_label, width=9),
     _Col("Material", lambda ln: ln.material),
     _Col("Description", lambda ln: ln.description),
@@ -290,10 +309,13 @@ _PIPE_COLS: tuple[_Col, ...] = (
 
 _FITTING_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
+    _Col("System Code", lambda ln: ln.system, width=11),
     _Col("Fitting", lambda ln: _fitting_type_name(ln)),
+    _Col("Type Code", lambda ln: ln.item_type, width=12),
     _Col("Size", lambda ln: ln.size_label, width=9),
     _Col("Branch / Reduced", lambda ln: ln.size2_label, width=12),
     _Col("Description", lambda ln: ln.description),
+    _Col("Existing", lambda ln: _yes(ln.existing), width=10),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
@@ -303,6 +325,7 @@ _FITTING_COLS: tuple[_Col, ...] = (
 _FIXTURE_COLS: tuple[_Col, ...] = (
     _Col("Fixture", lambda ln: ln.description),
     _Col("Type Code", lambda ln: ln.item_type),
+    _Col("Tag", lambda ln: ln.tag, width=9),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
@@ -311,12 +334,18 @@ _FIXTURE_COLS: tuple[_Col, ...] = (
 
 _HANGER_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
+    _Col("System Code", lambda ln: ln.system, width=11),
     _Col("Size", lambda ln: ln.size_label, width=9),
     _Col("Description", lambda ln: ln.description),
     _Col("Existing", lambda ln: _yes(ln.existing), width=10),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Sheets", _sheets_text),
 )
+
+
+def _priced_cols(cols: Sequence[_Col], pricing: bool) -> tuple[_Col, ...]:
+    """Without pricing the cost columns are left out (not just blank)."""
+    return tuple(cols) if pricing else tuple(c for c in cols if c.fmt != _FMT_MONEY)
 
 
 def _fitting_type_name(line: TakeoffLine) -> str:
@@ -330,12 +359,22 @@ def _labels(sheets: Sequence[SheetOut], filenames: Optional[Mapping[str, str]]) 
 
 
 def to_xlsx(
-    t: Takeoff, project_name: str, sheets: list[SheetOut], filenames: Optional[Mapping[str, str]] = None
+    t: Takeoff,
+    project_name: str,
+    sheets: list[SheetOut],
+    filenames: Optional[Mapping[str, str]] = None,
+    *,
+    pricing: bool = True,
+    item_rows: Optional[Sequence[ItemRow]] = None,
+    approval: Any = None,
 ) -> bytes:
     """Formatted Excel workbook of the takeoff (see module docstring for the tabs).
 
     ``filenames`` (document id -> file name) labels sheets that share a number the same
-    way the takeoff does.
+    way the takeoff does. ``pricing=False`` leaves every cost column and total out.
+    ``item_rows`` (:func:`app.takeoff.export_items.item_rows`) adds the "Items" tab: every
+    counted drawing item with its sheet and location. ``approval`` (default:
+    ``t.approval``) is stamped on the Summary tab.
     """
     labels = _labels(sheets, filenames)
     wb = Workbook()
@@ -345,13 +384,16 @@ def to_xlsx(
     for line in t.lines:
         by_category[line.category].append(line)
 
-    _write_summary(summary, t, project_name, by_category)
-    _write_table(wb.create_sheet("Pipe"), _PIPE_COLS, by_category["pipe"])
-    _write_table(wb.create_sheet("Fittings"), _FITTING_COLS, by_category["fitting"])
-    _write_table(wb.create_sheet("Fixtures"), _FIXTURE_COLS, by_category["fixture"])
+    stamp = approval_stamp(approval if approval is not None else getattr(t, "approval", None))
+    _write_summary(summary, t, project_name, by_category, pricing=pricing, stamp=stamp)
+    _write_table(wb.create_sheet("Pipe"), _priced_cols(_PIPE_COLS, pricing), by_category["pipe"])
+    _write_table(wb.create_sheet("Fittings"), _priced_cols(_FITTING_COLS, pricing), by_category["fitting"])
+    _write_table(wb.create_sheet("Fixtures"), _priced_cols(_FIXTURE_COLS, pricing), by_category["fixture"])
     _write_table(wb.create_sheet("Hangers"), _HANGER_COLS, by_category["hanger"])
     _write_by_sheet(wb.create_sheet("By Sheet"), t, sheets, labels)
     _write_sheet_index(wb.create_sheet("Sheets"), t, sheets, labels)
+    if item_rows is not None:
+        add_items_tab(wb, item_rows)
 
     wb.properties.title = ILLEGAL_CHARACTERS_RE.sub("", f"{project_name} — Piping takeoff")
     buf = io.BytesIO()
@@ -359,8 +401,24 @@ def to_xlsx(
     return buf.getvalue()
 
 
+def add_items_tab(wb: Workbook, rows: Sequence[ItemRow], title: str = "Items") -> Worksheet:
+    """Append the "Items" tab (source references: one row per counted drawing item)."""
+    ws = wb.create_sheet(title)
+    write_items_sheet(ws, rows, set_cell=_set, header_font=_HEADER_FONT, header_fill=_HEADER_FILL,
+                      border=_CELL_BORDER, note_font=_LABEL_FONT)
+    return ws
+
+
+_STAMP_STYLES = {  # state -> (font color, fill)
+    "approved": ("166534", "DCFCE7"),
+    "changed": ("92400E", "FEF3C7"),
+    "draft": ("374151", "F3F4F6"),
+}
+
+
 def _write_summary(
-    ws: Worksheet, t: Takeoff, project_name: str, by_category: dict[str, list[TakeoffLine]]
+    ws: Worksheet, t: Takeoff, project_name: str, by_category: dict[str, list[TakeoffLine]], *,
+    pricing: bool = True, stamp: Optional[ApprovalStamp] = None,
 ) -> None:
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 30
@@ -372,6 +430,13 @@ def _write_summary(
     _set(ws["A1"], "Piping Quantity Takeoff").font = _TITLE_FONT
     _set(ws["A2"], project_name).font = _SUBTITLE_FONT
     ws.row_dimensions[1].height = 24
+    stamp = stamp or approval_stamp(None)
+    color, fill = _STAMP_STYLES.get(stamp.state, _STAMP_STYLES["draft"])
+    banner = _set(ws["A3"], stamp.text)
+    banner.font = Font(bold=True, color=color)
+    for col in "ABCDE":
+        ws[f"{col}3"].fill = PatternFill("solid", fgColor=fill)
+    ws.row_dimensions[3].height = 18
 
     pipe_lines = by_category.get("pipe", [])
     waste = pipe_lines[0].waste_pct if pipe_lines else None
@@ -381,6 +446,11 @@ def _write_summary(
     info: list[tuple[str, Any, Optional[str]]] = [
         ("Project", project_name, None),
         ("Generated", _date_text(t.generated_at), None),
+        ("Status", stamp.text, None),
+    ]
+    if stamp.note:
+        info.append(("Approval note", stamp.note, None))
+    info += [
         ("Sheets included", f"{len(t.sheets_included)}: {', '.join(t.sheets_included)}" if t.sheets_included else "0", None),
     ]
     if waste is not None:
@@ -396,10 +466,10 @@ def _write_summary(
         ("Fixtures (EA)", t.summary.fixtures, _FMT_EA),
         ("Hangers / supports (EA)", hangers, _FMT_EA),
     ]
-    if t.summary.total_cost is not None:
+    if pricing and t.summary.total_cost is not None:
         info.append(("Total priced cost", t.summary.total_cost, _FMT_MONEY))
 
-    row = 4
+    row = 5
     for label, value, fmt in info:
         _set(ws.cell(row=row, column=1), label).font = _LABEL_FONT
         cell = _set(ws.cell(row=row, column=2), value, fmt)
@@ -844,6 +914,11 @@ class _SummaryWriter:
         sheets = ", ".join(self.t.sheets_included) if n else "none"
         meta = f"Generated {_date_text(self.t.generated_at)}   ·   {n} {'sheet' if n == 1 else 'sheets'} included: {sheets}"
         self._text(self.M, self.y + 49, self.f.fit(meta, 8, self.W - 2 * self.M), 8, color=_MUTED)
+        # Approval stamp, top right: APPROVED by … / DRAFT — not approved / CHANGED SINCE APPROVAL.
+        stamp = approval_stamp(getattr(self.t, "approval", None))
+        tone = {"approved": (0.09, 0.40, 0.20), "changed": (0.57, 0.25, 0.05)}.get(stamp.state, _MUTED)
+        text = self.f.fit(stamp.text, 9, (self.W - 2 * self.M) / 2, True)
+        self._text(self.W - self.M, self.y + 16, text, 9, bold=True, color=tone, right=True)
         self.y += 62
 
     def _kpis(self) -> None:

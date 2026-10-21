@@ -12,6 +12,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas_audit import ApprovalInfo, ItemRef
+from app.schemas_exports import ExportTemplate
 
 Point = tuple[float, float]
 BBox = tuple[float, float, float, float]
@@ -47,6 +48,10 @@ class ProjectSettings(BaseModel):
     fixture_unit_cost: dict[str, float] = Field(default_factory=dict)  # fixture type -> $/ea (optional)
     materials: list[MaterialRule] = Field(default_factory=list)  # empty -> app.takeoff.catalog defaults
     style_overrides: dict[str, Optional[str]] = Field(default_factory=dict)  # project-wide style -> system|None
+    # Pricing is outside the takeoff scope: off = no cost fields in the takeoff API (nulled) or exports.
+    show_pricing: bool = False
+    # Client Excel template mapping (managed by /projects/{pid}/export-template; PUT /settings keeps it).
+    export_template: Optional[ExportTemplate] = None
 
 
 # ------------------------------------------------------------------ projects

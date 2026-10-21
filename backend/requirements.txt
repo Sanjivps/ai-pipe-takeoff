@@ -13,5 +13,6 @@ scipy==1.18.1
 opencv-python-headless==5.0.0.93
 shapely==2.2.0
 openpyxl==3.1.5
+pillow==13.0.0  # lets openpyxl keep pictures (logos) in client Excel templates
 # Password hashing for user accounts (Argon2id).
 argon2-cffi==25.1.0
