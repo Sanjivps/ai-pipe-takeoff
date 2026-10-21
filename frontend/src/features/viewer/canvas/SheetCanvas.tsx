@@ -16,6 +16,7 @@ import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
 import { DraftLayer } from './DraftLayer';
 import { HighlightLayer } from './HighlightLayer';
+import { NoteMarkerLayer } from '../notes/NoteMarkerLayer';
 import { HoverTooltip } from './HoverTooltip';
 import {
   FittingLayer,
@@ -191,6 +192,7 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
           <FittingLayer fittings={fittings} colorOf={colorOf} hiddenSystems={hiddenSystems} />
         )}
         <ReviewLayer entries={flagged} />
+        <NoteMarkerLayer sheetId={sheet.id} />
         <DraftLayer sheet={sheet} />
       </svg>
 

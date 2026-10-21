@@ -37,6 +37,7 @@ import {
   newMaterialRule,
   validateSettings,
 } from './settingsModel';
+import { SpecMaterialsSection } from './SpecMaterials';
 import { UnitPrices } from './UnitPrices';
 
 export function SettingsTab() {
@@ -259,6 +260,8 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
           </div>
         )}
       </Section>
+
+      <SpecMaterialsSection projectId={projectId} readOnly={readOnly} />
 
       <Section
         title="Excel template"

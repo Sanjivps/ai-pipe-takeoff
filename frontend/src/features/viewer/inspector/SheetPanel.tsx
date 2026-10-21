@@ -22,6 +22,7 @@ import { useViewer } from '../state/store';
 import { useJobProgress } from '../state/useJobProgress';
 import { InspectorSection } from './InspectorSection';
 import { ScaleCard } from './ScaleCard';
+import { NotesSection } from '../notes/NotesSection';
 
 const NOT_PIPE = '__not_pipe';
 /** Non-pipe line styles listed before "Show all". */
@@ -381,6 +382,8 @@ export function SheetPanel() {
       <InspectorSection title="Show">
         <CategoryToggles detail={detail} />
       </InspectorSection>
+
+      <NotesSection sheetId={sheet.id} />
 
       <LayersSection sheetId={sheet.id} styleStats={detail.style_stats} />
 

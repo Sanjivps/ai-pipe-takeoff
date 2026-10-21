@@ -129,6 +129,16 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
                 <dt className="text-ink-subtle">Material</dt>
                 <dd className="text-right text-ink">{pipe.material}</dd>
               </>
+            ) : pipe.material_label ? (
+              <>
+                <dt className="text-ink-subtle">Material</dt>
+                <dd
+                  className="text-right text-ink"
+                  title="Named in the pipe's label; the takeoff uses it"
+                >
+                  From label {pipe.material_label}
+                </dd>
+              </>
             ) : null}
           </dl>
         </div>

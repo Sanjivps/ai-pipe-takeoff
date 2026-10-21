@@ -124,6 +124,14 @@ export interface ProjectSettings {
    * `/projects/{pid}/export-template`; `PUT /settings` keeps the stored value.
    */
   export_template: ExportTemplate | null;
+  /**
+   * Estimator edits of the material rules read from the specifications, by rule key. Managed
+   * by `/projects/{pid}/material-rules`; `PUT /settings` keeps the stored value.
+   */
+  spec_rule_edits?: Record<
+    string,
+    { material?: string | null; stick_length_ft?: number | null; enabled?: boolean | null }
+  > | null;
 }
 
 /** Where the takeoff goes in the client's Excel template (`backend/app/schemas_exports.py`). */
@@ -355,6 +363,15 @@ export interface PipeOut {
   source: ItemSource;
   status: ItemStatus;
   notes: string | null;
+  /**
+   * Basis of the material: "Estimator", 'Label "4"S PVC"', "Spec 22 13 16 2.2 (P3.0)",
+   * "Default catalog". Filled on takeoff pipes; "Estimator" or null in a sheet's detail.
+   */
+  material_source?: string | null;
+  /** The pipe's own label when it names a material, e.g. '4"S PVC' (`app.pipeline.materials`). */
+  material_label?: string | null;
+  /** Takeoff pipes: above or below grade (drawing level + system). */
+  location?: 'above_grade' | 'below_grade' | null;
 }
 
 export interface PipeCreate {
