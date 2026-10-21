@@ -88,13 +88,13 @@
 }
 
 .sv-halo-pipe {
-  stroke-width: 9px;
-  stroke-opacity: 0.28;
+  stroke-width: 14px;
+  stroke-opacity: 0.34;
 }
 
 .sv-hover-pipe {
-  stroke-width: 9px;
-  stroke-opacity: 0.14;
+  stroke-width: 12px;
+  stroke-opacity: 0.16;
 }
 
 .sv-halo-ring {

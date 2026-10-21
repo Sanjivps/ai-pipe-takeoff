@@ -16,6 +16,7 @@ import { ErrorPanel } from '@/components/layout';
 import { buttonClasses, EmptyState, Skeleton, Spinner } from '@/components/ui';
 
 import { CalibrateDialog, ExampleDialog } from './components/ToolDialogs';
+import { FirstRunHints } from './components/FirstRunHints';
 import { SheetBanners } from './components/Banners';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Toolbar } from './components/Toolbar';
@@ -281,6 +282,7 @@ function WorkspaceLayout({ nav }: { nav: SheetNav }) {
           <div className="relative min-h-0 flex-1">
             <SheetCanvas sheet={sheet} />
             <ToolHint />
+            <FirstRunHints />
           </div>
           <ItemsTable />
         </main>

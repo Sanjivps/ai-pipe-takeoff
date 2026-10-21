@@ -145,7 +145,11 @@ function ReviewButton() {
     <Tooltip content="Go to the next item that needs review" shortcut={<Kbd>N</Kbd>}>
       <button
         type="button"
-        onClick={() => actions.stepReview(1)}
+        onClick={(e) => {
+          actions.stepReview(1);
+          // After a mouse click, Enter should verify the item (not step again): drop focus.
+          if (e.detail > 0) e.currentTarget.blur();
+        }}
         className="focus-ring flex h-8 items-center gap-2 rounded border border-warning/40 bg-warning-subtle px-3 text-sm font-medium text-warning-fg transition-colors duration-100 hover:border-warning/70"
       >
         <span aria-hidden="true" className="size-2 rounded-full bg-[#D97706]" />

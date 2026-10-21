@@ -7,7 +7,7 @@ import { X } from 'lucide-react';
 import { ColorDot, IconButton, Popover, PopoverContent, PopoverTrigger } from '@/components/ui';
 import { useVocabulary } from '@/lib/systems';
 
-import { useViewerServices } from '../state/context';
+import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
 import { TOOL_BY_ID } from '../tools';
 import { fittingName, fixtureName } from '../vocabulary';
@@ -52,7 +52,12 @@ export function ToolHint() {
   const tool = useViewer((s) => s.tool);
   const fixtureType = useViewer((s) => s.fixtureType);
   const fittingType = useViewer((s) => s.fittingType);
+  const { detail } = useViewerModel();
   if (tool === 'select' || tool === 'pan') return null;
+  const counted =
+    tool === 'fixture' && fixtureType
+      ? detail.fixtures.filter((f) => f.type === fixtureType).length
+      : null;
   const info = TOOL_BY_ID[tool];
 
   return (
@@ -70,6 +75,11 @@ export function ToolHint() {
           >
             {fixtureName(vocab, fixtureType)}
           </button>
+        ) : null}
+        {counted != null ? (
+          <span className="num shrink-0 text-xs text-ink-subtle" aria-live="polite">
+            {counted} on this sheet
+          </span>
         ) : null}
         {tool === 'fitting' && fittingType ? (
           <button

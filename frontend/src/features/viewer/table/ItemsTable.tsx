@@ -289,8 +289,22 @@ export function ItemsTable() {
       !s || s.key !== key ? { key, dir: 'asc' } : s.dir === 'asc' ? { key, dir: 'desc' } : null,
     );
 
-  const onRowClick = (key: ItemKey, additive: boolean) => {
-    if (additive) {
+  // Shift-click selects a range from the last plainly clicked row; Cmd/Ctrl-click toggles.
+  const anchorRef = useRef<ItemKey | null>(null);
+  const onRowClick = (key: ItemKey, mode: 'single' | 'range' | 'toggle') => {
+    const anchorIndex = anchorRef.current
+      ? rows.findIndex((e) => itemKey(e.kind, e.item.id) === anchorRef.current)
+      : -1;
+    if (mode === 'range' && anchorIndex >= 0) {
+      const index = rows.findIndex((e) => itemKey(e.kind, e.item.id) === key);
+      const [from, to] = index < anchorIndex ? [index, anchorIndex] : [anchorIndex, index];
+      store.set({
+        selection: new Set(rows.slice(from, to + 1).map((e) => itemKey(e.kind, e.item.id))),
+      });
+      return;
+    }
+    if (mode !== 'single') {
+      anchorRef.current = key;
       store.set((s) => {
         const next = new Set(s.selection);
         if (next.has(key)) next.delete(key);
@@ -299,6 +313,7 @@ export function ItemsTable() {
       });
       return;
     }
+    anchorRef.current = key;
     actions.focusItem(key);
   };
 
@@ -369,7 +384,7 @@ export function ItemsTable() {
                       : 'No fixtures on this sheet. Count them with C, or by example with E.'}
             </p>
           ) : (
-            <Table dense className="table-fixed">
+            <Table dense className="table-fixed select-none">
               <THead>
                 <tr>
                   <TH width={28} aria-label="Review" />
@@ -399,11 +414,16 @@ export function ItemsTable() {
                       style={{ height: ROW_H }}
                       tabIndex={0}
                       className="outline-offset-[-2px]"
-                      onClick={(e) => onRowClick(key, e.shiftKey || e.metaKey || e.ctrlKey)}
+                      onClick={(e) =>
+                        onRowClick(
+                          key,
+                          e.shiftKey ? 'range' : e.metaKey || e.ctrlKey ? 'toggle' : 'single',
+                        )
+                      }
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          onRowClick(key, e.shiftKey);
+                          onRowClick(key, e.shiftKey ? 'toggle' : 'single');
                         }
                       }}
                     >

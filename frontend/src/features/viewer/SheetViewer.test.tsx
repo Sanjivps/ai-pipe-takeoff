@@ -207,6 +207,18 @@ describe('SheetViewer', () => {
     );
   });
 
+  it('shows first-time hints once', async () => {
+    window.localStorage.removeItem('estimator.viewer.hints.v1');
+    const { user } = setup();
+    const hints = await screen.findByRole('complementary', { name: 'How to review this sheet' });
+    expect(hints).toHaveTextContent('Reviewing a sheet');
+    await user.click(within(hints).getByRole('button', { name: 'Got it' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'How to review this sheet' }),
+    ).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('estimator.viewer.hints.v1')).toBe('dismissed');
+  });
+
   it('opens the shortcuts dialog with ?', async () => {
     const { user } = setup();
     await screen.findByRole('heading', { name: 'P1.0A' });

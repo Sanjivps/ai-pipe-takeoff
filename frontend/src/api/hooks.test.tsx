@@ -22,6 +22,7 @@ import {
   useCreateProject,
   useDeletePipe,
   useFindSimilar,
+  useJob,
   useMeta,
   useProjects,
   useSheets,
@@ -134,6 +135,26 @@ describe('queries', () => {
         sheetCallsBefore,
       ),
     );
+  });
+});
+
+describe('useJob', () => {
+  it('removes a finished job from the cached active jobs so sheets stop polling', async () => {
+    let status: 'running' | 'done' = 'running';
+    mockApi({
+      'GET /api/jobs/:jid': () => makeJob({ id: 'j1', project_id: 'p1', status }),
+    });
+    const { wrapper, queryClient } = setup();
+    // Cached by the sheet list earlier; nothing observes it in the viewer.
+    queryClient.setQueryData(queryKeys.activeJobs('p1'), [
+      makeJob({ id: 'j1', project_id: 'p1', status: 'running' }),
+    ]);
+    const hook = renderHook(() => useJob('j1'), { wrapper });
+    await waitFor(() => expect(hook.result.current.data?.status).toBe('running'));
+    status = 'done';
+    await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.job('j1') }));
+    await waitFor(() => expect(hook.result.current.data?.status).toBe('done'));
+    expect(queryClient.getQueryData(queryKeys.activeJobs('p1'))).toEqual([]);
   });
 });
 

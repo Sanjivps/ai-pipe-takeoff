@@ -5,6 +5,7 @@
  *  - a pipe without a size, or
  *  - a pipe or fitting with an unclassified (UNKNOWN) system, or
  *  - any detection with confidence below `LOW_CONFIDENCE`, or
+ *  - a detected pipe whose size was inferred rather than read from a label, or
  *  - a fixture of type "other".
  * Verified items never need review. Edited items still do if the problem remains (e.g. the
  * system was fixed but the size is still missing).
@@ -16,16 +17,29 @@ import { anyItemAnchor, itemKey, type AnyItem, type ItemKey } from './items';
 
 export const LOW_CONFIDENCE = 0.6;
 
-export type ReviewReason = 'no-size' | 'unknown-system' | 'low-confidence' | 'unknown-type';
+export type ReviewReason =
+  | 'no-size'
+  | 'inferred-size'
+  | 'unknown-system'
+  | 'low-confidence'
+  | 'unknown-type';
 
 export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
   'no-size': 'No size',
+  'inferred-size': 'Size inferred, not labeled',
   'unknown-system': 'System not identified',
   'low-confidence': 'Low confidence',
   'unknown-type': 'Type not identified',
 };
 
 const isUnknownSystem = (s: string | null | undefined) => !s || s.toUpperCase() === UNKNOWN_SYSTEM;
+
+/** Detection notes such as "size from an identical labeled branch". */
+const INFERRED_SIZE = /\bsize from\b/i;
+
+/** The size of a detected pipe was inferred (from a sibling branch, a schedule, ...). */
+export const hasInferredSize = (pipe: Pick<PipeOut, 'source' | 'size_in' | 'notes'>): boolean =>
+  pipe.source === 'auto' && pipe.size_in != null && INFERRED_SIZE.test(pipe.notes ?? '');
 
 export function reviewReasons(entry: AnyItem): ReviewReason[] {
   const { item } = entry;
@@ -35,6 +49,7 @@ export function reviewReasons(entry: AnyItem): ReviewReason[] {
     case 'pipe':
       if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
       if (entry.item.size_in == null) reasons.push('no-size');
+      else if (item.status === 'auto' && hasInferredSize(entry.item)) reasons.push('inferred-size');
       break;
     case 'fitting':
       if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');

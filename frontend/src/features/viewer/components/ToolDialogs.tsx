@@ -22,7 +22,13 @@ import { distance } from '@/lib/geometry';
 import { formatNumber, parseLength } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
 
-import { calibrationPtsPerFt, describeScale, viewAt } from '../lib/measure';
+import {
+  calibrationPtsPerFt,
+  describeScale,
+  formatLengthFtIn,
+  lengthFtAt,
+  viewAt,
+} from '../lib/measure';
 import { useViewerServices } from '../state/context';
 import { EMPTY_DRAFT, useViewer } from '../state/store';
 import { describeFindSimilar } from '../state/useEditor';
@@ -59,6 +65,8 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
   const valid = feet != null && feet > 0;
   const ptsPerFt = points && valid ? calibrationPtsPerFt(points[0], points[1], feet) : null;
   const paperInches = points ? distance(points[0], points[1]) / 72 : 0;
+  // What the line measures with the scale in use now, to compare with the dimension.
+  const currentFt = points ? lengthFtAt(sheet, points) : null;
 
   const close = (done: boolean) => {
     store.set({
@@ -124,7 +132,9 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
             hint={
               ptsPerFt
                 ? `Scale: ${describeScale(ptsPerFt)}`
-                : `Line drawn: ${formatNumber(paperInches, { digits: 2 })} in on paper`
+                : `Line drawn: ${formatNumber(paperInches, { digits: 2 })} in on paper${
+                    currentFt != null ? `, ${formatLengthFtIn(currentFt)} at the current scale` : ''
+                  }`
             }
           >
             <Input

@@ -8,6 +8,10 @@ describe('reviewReasons', () => {
   it('flags pipes without size, unknown system, or low confidence', () => {
     expect(reviewReasons({ kind: 'pipe', item: makePipe() })).toEqual([]);
     expect(reviewReasons({ kind: 'pipe', item: makePipe({ size_in: null }) })).toEqual(['no-size']);
+    const inferred = makePipe({ size_in: 2, notes: 'size from an identical labeled branch' });
+    expect(reviewReasons({ kind: 'pipe', item: inferred })).toEqual(['inferred-size']);
+    // Once the estimator touched it, the inferred size is theirs.
+    expect(reviewReasons({ kind: 'pipe', item: { ...inferred, status: 'edited' } })).toEqual([]);
     expect(reviewReasons({ kind: 'pipe', item: makePipe({ system: 'UNKNOWN' }) })).toEqual([
       'unknown-system',
     ]);

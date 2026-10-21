@@ -58,6 +58,14 @@ function Provenance({ entry }: { entry: AnyItem }) {
           <dd className="num text-right text-ink">{formatPercent(item.confidence * 100, 0)}</dd>
         </>
       ) : null}
+      {entry.kind === 'pipe' && entry.item.notes ? (
+        <>
+          <dt className="col-span-2 mt-1 text-ink-subtle">How it was read</dt>
+          <dd className="col-span-2 text-xs text-ink-muted">
+            {entry.item.notes.charAt(0).toUpperCase() + entry.item.notes.slice(1)}.
+          </dd>
+        </>
+      ) : null}
     </dl>
   );
 }

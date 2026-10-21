@@ -14,6 +14,7 @@ import { formatInteger, pluralize } from '@/lib/format';
 import { sheetKindText, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 
+import { describeLineStyle, orderLineStyles } from '../lib/lineStyles';
 import { formatLengthFtIn } from '../lib/measure';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
@@ -22,6 +23,8 @@ import { InspectorSection } from './InspectorSection';
 import { ScaleCard } from './ScaleCard';
 
 const NOT_PIPE = '__not_pipe';
+/** Non-pipe line styles listed before "Show all". */
+const COLLAPSED_OTHER_STYLES = 4;
 
 interface SystemRow {
   code: string;
@@ -194,15 +197,13 @@ const LayersSection = memo(function LayersSection({
   const job = useJobProgress();
   const busy = Boolean(job.active) || reanalyze.isPending;
 
-  const styles = useMemo(
-    () =>
-      [...styleStats]
-        .filter((s) => !s.style.startsWith('fill|'))
-        .sort((a, b) => b.n_segments - a.n_segments)
-        .slice(0, 40),
-    [styleStats],
-  );
-  if (styles.length === 0) return null;
+  const [showAll, setShowAll] = useState(false);
+  const ordered = useMemo(() => orderLineStyles(styleStats).slice(0, 40), [styleStats]);
+  // Pipe pens plus the busiest few others; the long tail of text and symbol pens on request.
+  const pipeCount = ordered.filter((s) => s.classification != null).length;
+  const collapsedCount = Math.min(ordered.length, pipeCount + COLLAPSED_OTHER_STYLES);
+  const styles = showAll ? ordered : ordered.slice(0, collapsedCount);
+  if (ordered.length === 0) return null;
 
   const options = [
     {
@@ -256,17 +257,19 @@ const LayersSection = memo(function LayersSection({
           <li key={style.style} className="flex flex-col gap-1">
             <div className="flex items-center gap-2 text-xs">
               <StyleSwatch style={style} />
-              <span className="min-w-0 flex-1 truncate text-ink-muted" title={style.style}>
-                {style.layer ||
-                  `${style.width.toFixed(2)} pt ${style.dashes.trim() ? 'dashed' : 'solid'}`}
+              <span
+                className="min-w-0 flex-1 truncate text-ink-muted"
+                title={`${style.layer ? `Layer ${style.layer}, ` : ''}${style.width.toFixed(2)} pt`}
+              >
+                {describeLineStyle(style)}
               </span>
               <span className="num shrink-0 text-ink-subtle">
-                {pluralize(style.n_segments, 'segment')}
+                {pluralize(style.n_segments, 'line')}
               </span>
             </div>
             <Select
               size="sm"
-              aria-label={`Classification of ${style.layer || style.style}`}
+              aria-label={`What the ${describeLineStyle(style).toLowerCase()} is`}
               disabled={busy}
               value={style.classification ?? NOT_PIPE}
               options={options}
@@ -275,6 +278,17 @@ const LayersSection = memo(function LayersSection({
           </li>
         ))}
       </ul>
+      {ordered.length > collapsedCount ? (
+        <button
+          type="button"
+          className="focus-ring mt-2 rounded text-xs font-medium text-accent hover:underline"
+          onClick={() => setShowAll((v) => !v)}
+        >
+          {showAll
+            ? 'Show fewer line styles'
+            : `Show all ${formatInteger(ordered.length)} line styles`}
+        </button>
+      ) : null}
     </InspectorSection>
   );
 });

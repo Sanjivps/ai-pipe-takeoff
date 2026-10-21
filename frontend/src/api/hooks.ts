@@ -206,6 +206,13 @@ export function useDocuments(projectId: string | undefined) {
  */
 function onJobsFinished(qc: QueryClient, projectId: string, finished: readonly JobOut[]): void {
   if (finished.length === 0) return;
+  // Drop them from the cached active list right away: when nothing observes that query (the
+  // viewer follows its own job), invalidating alone would leave them "active" and keep the
+  // sheet list polling.
+  const done = new Set(finished.map((j) => j.id));
+  qc.setQueryData<JobOut[]>(queryKeys.activeJobs(projectId), (old) =>
+    old?.filter((j) => !done.has(j.id)),
+  );
   void qc.invalidateQueries({ queryKey: queryKeys.project(projectId) });
   void qc.invalidateQueries({ queryKey: queryKeys.projects(), exact: true });
   for (const job of finished) {
