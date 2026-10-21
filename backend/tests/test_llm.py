@@ -59,7 +59,7 @@ def llm_env(request, monkeypatch, tmp_path):
     monkeypatch.setenv("ANTHROPIC_API_KEY", TEST_KEY)
     monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path / "llm_cache"))
     monkeypatch.setenv("LLM_DOTENV_PATH", str(tmp_path / "missing.env"))
-    for name in ("LLM_MODEL", "LLM_DISABLED", "LLM_MAX_CALLS_PER_DOC", "LLM_EFFORT", "LLM_CACHE", "LLM_FALLBACKS",
+    for name in ("LLM_MODEL", "LLM_DISABLED", "LLM_MAX_CALLS_PER_DOC", "LLM_MAX_CALLS_PER_DAY", "LLM_EFFORT", "LLM_CACHE", "LLM_FALLBACKS",
                  "LLM_TILE_MAX_PX", "LLM_MAX_TILES", "LLM_SYMBOL_BATCH", "LLM_MAX_RETRIES", "RENDER_DPI", "DATA_DIR",
                  "LLM_ESCALATE_BELOW", *(f"LLM_{kind}_{suffix}" for kind in ("MODEL", "EFFORT")
                                          for suffix in llm.TASKS.values())):
@@ -428,6 +428,20 @@ def test_auth_failure_disables_assists_and_never_logs_key(fake, sheet, caplog):
     assert TEST_KEY not in caplog.text
 
 
+def test_unavailable_reason_never_calls_the_api(fake, sheet, monkeypatch):
+    client = fake(lambda p: api_error(anthropic.AuthenticationError, 401, "invalid x-api-key"))
+    assert llm.unavailable_reason() is None
+    llm.classify_sheet(sheet)  # the API answers 401: remembered for this key
+    assert llm.unavailable_reason() == "key_rejected"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "another-key")
+    assert llm.unavailable_reason() is None  # a new key gets a fresh chance
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    assert llm.unavailable_reason() == "no_key"
+    monkeypatch.setenv("LLM_DISABLED", "1")
+    assert llm.unavailable_reason() == "disabled_by_server"
+    assert len(client.calls) == 1
+
+
 def test_success_logs_structured_usage_without_key(fake, sheet, caplog):
     caplog.set_level(logging.INFO, logger="app.pipeline.llm")
     fake(lambda p: response(SHEET_PAYLOAD))
@@ -512,6 +526,58 @@ def test_document_budget_scope(fake, tmp_path):
     with llm.document_budget("doc-c", max_calls=0):
         assert llm.classify_sheet(pages[0]) is not None  # cached -> allowed
     assert len(client.calls) == 3
+
+
+def test_daily_cap_counts_api_calls_on_disk_across_documents(fake, tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger="app.pipeline.llm")
+    monkeypatch.setenv("LLM_MAX_CALLS_PER_DAY", "2")
+    client = fake(lambda p: response(SHEET_PAYLOAD))
+    pages = [make_sheet(tmp_path / f"doc{i}" / "pages" / "page_000.png", seed=40 + i) for i in range(4)]
+    assert llm.classify_sheet(pages[0]) is not None
+    assert llm.classify_sheet(pages[1]) is not None  # another document, same day
+    assert llm.classify_sheet(pages[2]) is None  # cap reached: empty result, no request
+    assert llm.read_schedule(pages[3]) == {}
+    assert llm.classify_sheet(pages[0]) is not None  # cache hits stay free
+    assert len(client.calls) == 2
+    assert llm.daily_calls_used() == 2
+    assert caplog.text.count("daily AI call cap reached") == 1  # logged once
+    usage = list((tmp_path / "llm_cache" / "usage").glob("calls_*.txt"))
+    assert len(usage) == 1 and usage[0].read_text().strip() == "2"
+
+    llm.reset_state()  # a restart keeps the count: it lives on disk
+    assert llm.classify_sheet(pages[2]) is None and len(client.calls) == 2
+
+    monkeypatch.setattr(llm, "_utc_day", lambda: "2099-01-01")  # a new UTC day starts from 0
+    assert llm.classify_sheet(pages[2]) is not None and len(client.calls) == 3
+
+
+def test_daily_cap_does_not_spend_the_document_budget(fake, tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_MAX_CALLS_PER_DAY", "0")
+    client = fake(lambda p: response(SHEET_PAYLOAD))
+    page = make_sheet(tmp_path / "docD" / "pages" / "page_000.png", seed=50)
+    with llm.document_budget("doc-d", max_calls=3) as budget:
+        assert llm.classify_sheet(page) is None
+        assert budget.used == 0
+    monkeypatch.setenv("LLM_MAX_CALLS_PER_DAY", "-1")  # no daily limit
+    assert llm.classify_sheet(page) is not None and len(client.calls) == 1
+
+
+def test_daily_cap_is_thread_safe(fake, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("LLM_MAX_CALLS_PER_DAY", "5")
+    monkeypatch.setenv("LLM_MAX_CALLS_PER_DOC", "-1")
+    fake(lambda p: response(SHEET_PAYLOAD))
+    cfg = llm.get_config()
+    with ThreadPoolExecutor(8) as pool:
+        allowed = list(pool.map(lambda _i: llm._daily_try_consume(cfg), range(20)))
+    assert sum(allowed) == 5 and llm.daily_calls_used() == 5
+
+
+def test_daily_cap_default(monkeypatch):
+    assert llm.get_config().max_calls_per_day == 300
+    monkeypatch.setenv("LLM_MAX_CALLS_PER_DAY", "25")
+    assert llm.get_config().max_calls_per_day == 25
 
 
 def test_retries_do_not_consume_budget(fake, sheet, monkeypatch):

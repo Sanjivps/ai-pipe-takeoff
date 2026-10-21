@@ -13,6 +13,7 @@ here ever raises into the pipeline.
 Public API (contract: docs/ARCHITECTURE.md)
 -------------------------------------------
 ``is_available()``                         key configured and ``LLM_DISABLED != "1"``
+``unavailable_reason()``                   ``None`` or why not: ``no_key`` / ``disabled_by_server`` / ``key_rejected``
 ``classify_sheet(image_path)``             -> ``SheetMeta | None`` (title-block reading)
 ``read_legend(image_path)``                -> ``Legend | None`` (abbreviations, line types, symbols)
 ``read_schedule(image_path)``              -> ``dict[str, FixtureTagInfo]`` (tag -> row)
@@ -42,6 +43,8 @@ python-dotenv, never written into ``os.environ``) -> ``app.config`` settings -> 
 ``LLM_ESCALATE_BELOW``     ``0.6`` confidence below which an answer is escalated
 ``LLM_DISABLED``           ``1`` turns every assist off
 ``LLM_MAX_CALLS_PER_DOC``  ``40`` API calls per document (cache hits are free; ``<0`` = no limit)
+``LLM_MAX_CALLS_PER_DAY``  ``300`` API calls per UTC day for the whole install, counted on disk
+                           in ``{LLM_CACHE_DIR}/usage/`` (``<0`` = no limit, ``0`` = cache only)
 ``LLM_CACHE_DIR``          ``$DATA_DIR/llm_cache`` or ``backend/data/llm_cache``
 ``LLM_CACHE``              ``1``; ``0`` disables the on-disk response cache
 ``LLM_TIMEOUT_S``          ``240`` seconds per HTTP request
@@ -87,6 +90,10 @@ Design notes
 * Budget: each API request (not cache hits, not retries) consumes one unit of the
   current document's budget. The document is the ``document_budget()`` scope if one is
   active, else it is derived from the image path (``.../{document}/pages/page_000.png``).
+  Each request also counts against the install-wide daily cap (``LLM_MAX_CALLS_PER_DAY``),
+  a one-number text file per UTC day (``{cache_dir}/usage/calls_YYYY-MM-DD.txt``) updated under a thread lock
+  and an advisory file lock, so restarts and several worker processes share it. Over either
+  limit the assist returns its empty result (logged once per document / per day).
 """
 from __future__ import annotations
 
@@ -140,7 +147,9 @@ __all__ = [
     "TitleBlockRegions",
     "get_config",
     "is_available",
+    "unavailable_reason",
     "document_budget",
+    "daily_calls_used",
     "reset_state",
     "classify_sheet",
     "read_legend",
@@ -271,6 +280,7 @@ class LLMConfig:
     cache_dir: Path = BACKEND_DIR / "data" / "llm_cache"
     cache_enabled: bool = True
     max_calls_per_doc: int = 40
+    max_calls_per_day: int = 300
     timeout_s: float = 240.0
     max_retries: int = 4
     backoff_base_s: float = 2.0
@@ -465,6 +475,7 @@ def get_config() -> LLMConfig:
         cache_dir=cache_dir,
         cache_enabled=_bool_setting("LLM_CACHE", True),
         max_calls_per_doc=_int_setting("LLM_MAX_CALLS_PER_DOC", 40),
+        max_calls_per_day=_int_setting("LLM_MAX_CALLS_PER_DAY", 300),
         timeout_s=_float_setting("LLM_TIMEOUT_S", 240.0),
         max_retries=max(0, _int_setting("LLM_MAX_RETRIES", 4)),
         backoff_base_s=_float_setting("LLM_BACKOFF_BASE_S", 2.0),
@@ -512,6 +523,30 @@ def is_available() -> bool:
     except Exception:  # pragma: no cover - configuration must never break /health
         logger.exception("llm: configuration error")
         return False
+
+
+def unavailable_reason() -> str | None:
+    """Why the assists are off, for the UI (``GET /api/meta``); ``None`` when available.
+
+    ``no_key`` (no ``ANTHROPIC_API_KEY``), ``disabled_by_server`` (``LLM_DISABLED=1`` or
+    the SDK is missing) or ``key_rejected`` (the API answered 401/403 earlier in this
+    process). Pure bookkeeping: never calls the API.
+    """
+    try:
+        cfg = get_config()
+    except Exception:  # pragma: no cover - configuration must never break /meta
+        logger.exception("llm: configuration error")
+        return "disabled_by_server"
+    if cfg.disabled:
+        return "disabled_by_server"
+    if not cfg.api_key:
+        return "no_key"
+    if not _sdk_importable():
+        return "disabled_by_server"
+    with _STATE_LOCK:
+        if cfg.key_fingerprint in _AUTH_FAILED:
+            return "key_rejected"
+    return None
 
 
 def reset_state() -> None:
@@ -577,6 +612,11 @@ class CallBudget:
             self._used += 1
             return True
 
+    def refund(self) -> None:
+        """Give back one unit (the request it was taken for was not sent)."""
+        with self._lock:
+            self._used = max(0, self._used - 1)
+
     def __repr__(self) -> str:
         return f"CallBudget(key={self.key!r}, used={self._used}, limit={self.limit})"
 
@@ -629,6 +669,93 @@ def _current_budget(image_path: PathLike | None = None) -> CallBudget:
     if scoped is not None:
         return scoped
     return _budget_for_key(_document_key(image_path) if image_path is not None else "_unscoped")
+
+
+# =============================================================================
+# Install-wide daily call cap (on disk, per UTC day)
+# =============================================================================
+
+_DAILY_LOCK = threading.Lock()
+
+
+def _utc_day() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def _daily_path(cfg: LLMConfig, day: str) -> Path:
+    return cfg.cache_dir / "usage" / f"calls_{day}.txt"
+
+
+@contextlib.contextmanager
+def _file_lock(path: Path) -> Iterator[None]:
+    """Advisory lock on ``path`` (shared by processes on POSIX; a no-op elsewhere)."""
+    try:
+        import fcntl  # noqa: PLC0415 - POSIX only
+    except ImportError:  # pragma: no cover - Windows
+        yield
+        return
+    with path.open("a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _read_daily(path: Path) -> int:
+    try:
+        return max(0, int(path.read_text(encoding="utf-8").strip() or 0))
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError, TypeError):
+        logger.warning("llm: unreadable daily usage file %s; counting from 0", path.name)
+        return 0
+
+
+def daily_calls_used(cfg: LLMConfig | None = None) -> int:
+    """API requests made today (UTC) by this install, as counted on disk."""
+    cfg = cfg or get_config()
+    with _DAILY_LOCK:
+        return _read_daily(_daily_path(cfg, _utc_day()))
+
+
+def _daily_try_consume(cfg: LLMConfig) -> bool:
+    """Count one API request against ``LLM_MAX_CALLS_PER_DAY``; False when the cap is reached.
+
+    A counter that cannot be written does not block the call (the per-document budget still
+    applies); the failure is logged once.
+    """
+    limit = cfg.max_calls_per_day
+    if limit < 0:
+        return True
+    day = _utc_day()
+    path = _daily_path(cfg, day)
+    with _DAILY_LOCK:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with _file_lock(path.parent / ".lock"):
+                used = _read_daily(path)
+                if used >= limit:
+                    allowed = False
+                else:
+                    allowed = True
+                    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".txt", dir=path.parent)
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                            fh.write(f"{used + 1}\n")
+                        os.replace(tmp, path)
+                    except BaseException:
+                        with contextlib.suppress(OSError):
+                            os.unlink(tmp)
+                        raise
+        except OSError:
+            _warn_once(f"daily-io:{day}", "llm: could not update the daily call counter under %s", path.parent)
+            return True
+    if not allowed:
+        _warn_once(f"daily:{day}", "llm: daily AI call cap reached (%d calls on %s UTC); assists are off until "
+                   "tomorrow (LLM_MAX_CALLS_PER_DAY)", limit, day)
+        _log_event("daily_cap", logging.WARNING, day=day, limit=limit)
+    return allowed
 
 
 # =============================================================================
@@ -1681,6 +1808,9 @@ def _attempt(cfg: LLMConfig, req: _Request, model: str, effort: str | None, budg
         if not budget.try_consume():
             _warn_once(f"budget:{budget.key}", "llm: call budget exhausted for %s (%d calls); skipping further assists",
                        budget.key, budget.limit)
+            return None, "budget"
+        if not _daily_try_consume(cfg):
+            budget.refund()  # nothing was sent for this document
             return None, "budget"
         payload, meta = _execute(cfg, req, model, effort)
         if payload is None:
