@@ -42,6 +42,7 @@ export function makeProject(overrides: Partial<ProjectOut> = {}): ProjectOut {
       fittings: 230,
       fixtures: 64,
       total_pipe_ft: 2875.5,
+      existing_pipe_ft: 0,
     },
     ...overrides,
   };
@@ -173,6 +174,7 @@ export function makeFitting(overrides: Partial<FittingOut> = {}): FittingOut {
     size_in: 4,
     size2_in: null,
     size_label: '4"',
+    existing: false,
     view_id: null,
     confidence: 0.8,
     source: 'auto',
@@ -225,6 +227,7 @@ export function makeMeta(overrides: Partial<Meta> = {}): Meta {
       { value: 4, label: '4"' },
     ],
     llm_available: false,
+    max_upload_mb: 200,
     ...overrides,
   };
 }
@@ -257,6 +260,8 @@ export function makeTakeoff(overrides: Partial<Takeoff> = {}): Takeoff {
         extended_cost: null,
         existing: false,
         sheets: ['P1.0A'],
+        by_sheet: { 'P1.0A': 120.5 },
+        tag: null,
       },
     ],
     summary: {

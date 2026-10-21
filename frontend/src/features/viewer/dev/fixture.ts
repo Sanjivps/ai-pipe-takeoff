@@ -277,6 +277,7 @@ class PlanBuilder {
       size_in: size,
       size2_in: null,
       size_label: size == null ? null : formatSize(size),
+      existing: false,
       view_id: 1,
       confidence: confidence ?? 0.78 + this.rand() * 0.2,
       source: 'auto',
@@ -1141,6 +1142,7 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
       }),
     ),
     llm_available: false,
+    max_upload_mb: 200,
   };
 
   const project: ProjectOut = {
@@ -1158,7 +1160,8 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
       pipes: plan.pipes.length,
       fittings: plan.fittings.length,
       fixtures: plan.fixtures.length,
-      total_pipe_ft: plan.pipes.reduce((s, p) => s + (p.length_ft ?? 0), 0),
+      total_pipe_ft: plan.pipes.reduce((s, p) => s + (p.existing ? 0 : (p.length_ft ?? 0)), 0),
+      existing_pipe_ft: plan.pipes.reduce((s, p) => s + (p.existing ? (p.length_ft ?? 0) : 0), 0),
     },
   };
 

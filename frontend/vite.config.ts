@@ -4,8 +4,14 @@ import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-/** Backend origin for the dev/preview proxy. Override with ESTIMATOR_API_ORIGIN. */
-const apiOrigin = process.env.ESTIMATOR_API_ORIGIN ?? 'http://localhost:8000';
+/**
+ * Backend origin for the dev/preview proxy. Override with VITE_API_PROXY
+ * (or the older ESTIMATOR_API_ORIGIN), e.g. `VITE_API_PROXY=http://localhost:8100 npm run dev`.
+ */
+const apiOrigin =
+  process.env.VITE_API_PROXY ?? process.env.ESTIMATOR_API_ORIGIN ?? 'http://localhost:8000';
+/** Dev server port. Override with VITE_PORT. */
+const devPort = Number(process.env.VITE_PORT ?? 5173);
 
 const proxy = {
   '/api': { target: apiOrigin, changeOrigin: true },
@@ -16,7 +22,7 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
-  server: { port: 5173, proxy },
+  server: { port: devPort, strictPort: !!process.env.VITE_PORT, proxy },
   preview: { port: 4173, proxy },
   build: {
     target: 'es2022',

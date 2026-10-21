@@ -70,6 +70,7 @@ describe('ProjectsPage', () => {
               fittings: 200,
               fixtures: 60,
               total_pipe_ft: 2875.5,
+              existing_pipe_ft: 0,
             },
           }),
           makeProject({
@@ -85,6 +86,7 @@ describe('ProjectsPage', () => {
               fittings: 0,
               fixtures: 0,
               total_pipe_ft: 0,
+              existing_pipe_ft: 0,
             },
           }),
         ],

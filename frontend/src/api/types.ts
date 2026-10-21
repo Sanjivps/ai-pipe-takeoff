@@ -31,7 +31,8 @@ export type DocStatus = 'queued' | 'processing' | 'ready' | 'error';
 export type SheetStatus = 'pending' | 'analyzing' | 'ready' | 'skipped' | 'error';
 export type DocumentKind = 'vector' | 'raster' | 'mixed';
 export type JobKind = 'analyze_document' | 'reanalyze_sheet';
-export type ScaleSource = 'text' | 'calibrated' | 'llm' | 'default' | 'none';
+/** `measured` = derived from dimension strings on the drawing. */
+export type ScaleSource = 'text' | 'measured' | 'calibrated' | 'llm' | 'default' | 'none';
 export type ViewKind = 'plan' | 'riser' | 'detail' | 'other';
 
 /** Disciplines produced by the sheet classifier (`pipeline/types.py::Discipline`). */
@@ -137,7 +138,10 @@ export interface ProjectStats {
   pipes: number;
   fittings: number;
   fixtures: number;
+  /** New pipe only (excludes existing). */
   total_pipe_ft: number;
+  /** Existing ("(E)") pipe. */
+  existing_pipe_ft: number;
 }
 
 export interface ProjectOut {
@@ -241,6 +245,7 @@ export interface SheetOut {
   counts: SheetCounts;
 }
 
+/** `''` clears `sheet_number` / `title`. */
 export interface SheetUpdate {
   sheet_number?: string | null;
   title?: string | null;
@@ -317,6 +322,8 @@ export interface FittingOut {
   size_in: number | null;
   size2_in: number | null;
   size_label: string | null;
+  /** Existing ("(E)") fitting, excluded from purchase totals by default. */
+  existing: boolean;
   view_id: number | null;
   confidence: number;
   source: ItemSource;
@@ -330,6 +337,7 @@ export interface FittingCreate {
   system?: string;
   size_in?: number | null;
   size2_in?: number | null;
+  existing?: boolean;
 }
 
 export interface FittingUpdate {
@@ -339,6 +347,7 @@ export interface FittingUpdate {
   system?: string | null;
   size_in?: number | null;
   size2_in?: number | null;
+  existing?: boolean | null;
   status?: ItemStatus | null;
 }
 
@@ -457,6 +466,10 @@ export interface TakeoffLine {
   existing: boolean;
   /** Sheet numbers contributing to this line. */
   sheets: string[];
+  /** Sheet number -> quantity contributed by that sheet. */
+  by_sheet: Record<string, number>;
+  /** Fixture tag (e.g. `WC-1`) when the line is a tagged fixture. */
+  tag: string | null;
 }
 
 export interface TakeoffSummary {
@@ -528,6 +541,8 @@ export interface Meta {
   fitting_types: FittingTypeMeta[];
   nominal_sizes: NominalSizeMeta[];
   llm_available: boolean;
+  /** Upload size limit in MB. */
+  max_upload_mb: number;
 }
 
 /** `GET /api/health` */

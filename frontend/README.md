@@ -14,7 +14,8 @@ npm run test        # Vitest + Testing Library (jsdom)
 npm run format      # Prettier
 ```
 
-Set `ESTIMATOR_API_ORIGIN` to proxy to a backend on a different origin. Set `VITE_API_BASE`
+Set `VITE_API_PROXY` (or `ESTIMATOR_API_ORIGIN`) to proxy to a backend on a different origin and
+`VITE_PORT` to change the dev port, e.g. `VITE_API_PROXY=http://localhost:8100 VITE_PORT=5180 npm run dev`. Set `VITE_API_BASE`
 at build time if the API is not served at `/api`.
 
 ## Folder structure

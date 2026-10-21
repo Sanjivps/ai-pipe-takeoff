@@ -28,6 +28,8 @@ function line(overrides: Partial<TakeoffLine>): TakeoffLine {
     extended_cost: null,
     existing: false,
     sheets: ['P1.0A'],
+    by_sheet: {},
+    tag: null,
     ...overrides,
   };
 }

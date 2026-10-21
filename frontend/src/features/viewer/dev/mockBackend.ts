@@ -257,6 +257,7 @@ function createFitting(detail: SheetDetail, body: FittingCreate): FittingOut {
     size_in: body.size_in ?? null,
     size2_in: body.size2_in ?? null,
     size_label: body.size_in == null ? null : formatSize(body.size_in),
+    existing: body.existing ?? false,
     view_id: null,
     confidence: 1,
     source: 'manual',

@@ -15,6 +15,7 @@ import { useViewerServices } from '../state/context';
 
 const SOURCE_LABEL: Record<ScaleSource, string> = {
   text: 'Read from the drawing',
+  measured: 'Measured from dimensions on the drawing',
   calibrated: 'Calibrated on the drawing',
   llm: 'Read by AI from the title block',
   default: 'Project default',
