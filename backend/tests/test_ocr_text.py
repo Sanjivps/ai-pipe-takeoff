@@ -121,13 +121,21 @@ def test_recovered_text_replaces_the_glyph_outlines(pages):
     _check_geometry(page)
 
 
-def test_extraction_hook_caches_the_recovered_text(pages, tmp_path):
+def test_extraction_hook_caches_the_recovered_text(pages, tmp_path, data_dir):
     _, _, path = pages
     messages: list[str] = []
-    hook = orchestrator._text_recovery_hook(path, tmp_path, lambda f, m=None: messages.append(m or ""))
-    (stub,) = pe.extract_document(str(path), str(tmp_path / "o"), render_dpi=36, keep_geometry=False,
-                                  page_hook=hook)
+    from app.config import reset_settings
+
+    reset_settings()  # DATA_DIR from the data_dir fixture
+    reader = orchestrator._page_reader(path, tmp_path, lambda f, m=None: messages.append(m or ""))
+    try:
+        (stub,) = pe.extract_document(str(path), str(tmp_path / "o"), render_dpi=36, keep_geometry=False,
+                                      page_hook=reader.hook)
+        reader.finish([stub])
+    finally:
+        reader.close()
     assert "Reading the text on page 1 of 1" in messages
+    assert list((data_dir / "ocr_cache").rglob("*.json.gz")), "the reading is remembered for the next upload"
     assert ocr_text.WARN_OCR_USED in stub.warnings
     cached = pe.load_page(str(tmp_path / "o"), 0)
     assert {'2"V', "WC"} <= {t.text for t in cached.texts}
@@ -188,6 +196,8 @@ def test_self_check():
     ('13/16"', '13/16"'),
     ("11/2/2018", "11/2/2018"),
     ("SCALE：1/4\"＝1'-0\"", "SCALE:1/4\"=1'-0\""),
+    ("SCALE: 1/4° = 1'-0°", "SCALE: 1/4\" = 1'-0\""),
+    ("45°", "45°"),
     ("南", ""),
     ("--", ""),
     ("mmm", "mmm"),

@@ -158,7 +158,8 @@ def needs_ocr(page: PageData) -> bool:
 
 
 def recover_drawn_text(
-    pdf_path: str, page: PageData, *, enabled: bool = True, dpi: int = 300, workdir: Optional[str] = None
+    pdf_path: str, page: PageData, *, enabled: bool = True, dpi: int = 300, workdir: Optional[str] = None,
+    cache_dir: Optional[str] = None,
 ) -> Optional[int]:
     """Extraction hook: read the text of ``page`` in place if :func:`needs_ocr`.
 
@@ -172,7 +173,7 @@ def recover_drawn_text(
             page.warnings.append(WARN_OCR_OFF)
         return None
     try:
-        return recover_page_text(pdf_path, page, dpi, workdir)
+        return recover_page_text(pdf_path, page, dpi, workdir, cache_dir)
     except Exception:  # noqa: BLE001 - a failed OCR must not fail the page
         log.warning("page %d: reading the drawn text failed", page.index, exc_info=True)
         if WARN_OCR_FAILED not in page.warnings:
@@ -180,15 +181,17 @@ def recover_drawn_text(
         return None
 
 
-def recover_page_text(pdf_path: str, page: PageData, dpi: int = 300, workdir: Optional[str] = None) -> int:
+def recover_page_text(pdf_path: str, page: PageData, dpi: int = 300, workdir: Optional[str] = None,
+                      cache_dir: Optional[str] = None) -> int:
     """Read the drawn text of ``page`` (page ``page.index`` of ``pdf_path``) and add it.
 
     New spans are appended to ``page.texts`` (ids continue after the existing ones; reads
     overlapping real text are dropped), the glyph outlines they replace leave the
     geometry (:func:`strip_text_outlines`) and :data:`WARN_OCR_USED` is added to
     ``page.warnings``. The render goes to a temporary folder in ``workdir`` (default: the
-    system's) and is deleted. Returns the number of spans added. Raises if rendering or
-    the OCR engine fails (the caller decides how to degrade).
+    system's) and is deleted. With ``cache_dir`` the reading is remembered there
+    (:func:`read_page_image_cached`). Returns the number of spans added. Raises if
+    rendering or the OCR engine fails (the caller decides how to degrade).
     """
     from . import pdf_extract  # the renderer; imported here so this module stays light
 
@@ -200,7 +203,7 @@ def recover_page_text(pdf_path: str, page: PageData, dpi: int = 300, workdir: Op
         raise ValueError(f"page {page.index}: the OCR render could not be read")
     glyphs = np.asarray([(*page.paths[i].bbox, len(page.paths[i].seg_ids)) for i in glyph_outlines(page)],
                         dtype=float).reshape(-1, 5)
-    spans = read_page_image(gray, used_dpi / 72.0, glyphs)
+    spans = read_page_image_cached(gray, used_dpi / 72.0, glyphs, cache_dir)
     added = merge_spans(page, spans)
     strip_text_outlines(page)
     if WARN_OCR_USED not in page.warnings:
@@ -712,6 +715,8 @@ _CASELESS = set("cosvwxz")
 #: Doubled inch / foot marks after a number (``2"''V``) are one inch mark.
 _QUOTE_RUN_RE = re.compile(r"(?<=\d)[\"']{2,}")
 _DEGREE_INCH_RE = re.compile(r"(?<=\d)°(?=\s?[A-Z(])")
+#: ... and in scale notes: ``1/4° = 1'-0°`` -> ``1/4" = 1'-0"`` (before '=', after feet-inches).
+_DEGREE_SCALE_RE = re.compile(r"(?<=\d)°(?=\s?=)|(?<=\d'-\d)°|(?<=\d' -\d)°|(?<=\d'-\d\d)°")
 #: An improper fraction before an inch mark is a mixed number with its space lost:
 #: 11/2" -> 1 1/2", 21/2" -> 2 1/2", 15/8" -> 1 5/8".
 _MIXED_RE = re.compile(r"(?<![\d/.])(\d)(\d)/(\d{1,2})(?=\")")
@@ -732,6 +737,7 @@ def clean_text(raw: str) -> str:
         s = s.upper()  # c o s v w x z look the same in both cases: 'wC' is 'WC'
     s = _QUOTE_RUN_RE.sub('"', s)
     s = _DEGREE_INCH_RE.sub('"', s)
+    s = _DEGREE_SCALE_RE.sub('"', s)
     s = _MIXED_RE.sub(_split_mixed, s)
     s = _SLASH_ONE_RE.sub(r"\1/\2", s)
     if not any(ch.isalnum() for ch in s):
@@ -750,6 +756,9 @@ def _split_mixed(m: re.Match[str]) -> str:
 
 _ENGINE: Any = None
 _ENGINE_LOCK = threading.Lock()
+#: onnxruntime threads per engine (None: onnxruntime's default, every core). Page worker
+#: processes set it so the pool does not oversubscribe the CPU.
+_ENGINE_THREADS: Optional[int] = None
 
 
 def _engine() -> Any:
@@ -758,11 +767,15 @@ def _engine() -> Any:
     if _ENGINE is None:
         from rapidocr import RapidOCR
 
-        _ENGINE = RapidOCR(params={
+        params: dict[str, Any] = {
             "Global.log_level": "error",
             "Global.max_side_len": 2 * MAX_STRIP_LEN_PX,  # never downscale a strip
             "Det.max_candidates": 4000,
-        })
+        }
+        if _ENGINE_THREADS:
+            params["EngineConfig.onnxruntime.intra_op_num_threads"] = int(_ENGINE_THREADS)
+            params["EngineConfig.onnxruntime.inter_op_num_threads"] = 1
+        _ENGINE = RapidOCR(params=params)
     return _ENGINE
 
 
@@ -802,6 +815,399 @@ def _recognize(engine: Any, crops: list[np.ndarray]) -> list[tuple[str, float, b
             if float(score) > reads[k][1]:
                 reads[k] = [str(txt), float(score), False]
     return [(t, sc, f) for t, sc, f in reads]
+
+
+# ------------------------------------------------------------------- result cache
+
+#: Bump when anything that changes the spans read from an image changes (cache key).
+OCR_CACHE_VERSION = "1"
+
+
+def _cache_key(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray], kind: str = "page") -> str:
+    import hashlib
+
+    try:
+        from importlib.metadata import version
+
+        engine_version = version("rapidocr")
+    except Exception:  # noqa: BLE001
+        engine_version = "?"
+    h = hashlib.sha256()
+    h.update(f"{OCR_CACHE_VERSION}|{kind}|{engine_version}|{gray.shape}|{px_per_pt:.6f}|".encode())
+    h.update(np.ascontiguousarray(gray).data)
+    if glyphs is not None and len(glyphs):
+        h.update(np.ascontiguousarray(glyphs, dtype=np.float64).data)
+    return h.hexdigest()
+
+
+def _cached_spans(kind: str, gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray],
+                  cache_dir: Optional[str], compute: Any) -> list[TextSpan]:
+    """``compute()`` remembered on disk under ``cache_dir`` (see :func:`read_page_image_cached`)."""
+    if not cache_dir:
+        return list(compute())
+    import gzip
+    import json
+    import os
+
+    key = _cache_key(gray, px_per_pt, glyphs, kind)
+    path = Path(cache_dir) / key[:2] / f"{key}.json.gz"
+    try:
+        if path.is_file():
+            rows = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+            return [TextSpan(id=i, text=r[0], bbox=tuple(r[1]), size=r[2], angle=r[3], font=r[4])
+                    for i, r in enumerate(rows)]
+    except Exception:  # noqa: BLE001 - a broken entry is read again
+        log.debug("OCR cache entry %s unreadable", path, exc_info=True)
+    spans = list(compute())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        rows = [[s.text, list(s.bbox), s.size, s.angle, s.font] for s in spans]
+        tmp.write_bytes(gzip.compress(json.dumps(rows).encode("utf-8"), 3))
+        os.replace(tmp, path)
+    except OSError:
+        log.debug("OCR cache entry %s not written", path, exc_info=True)
+    return spans
+
+
+def read_page_image_cached(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray] = None,
+                           cache_dir: Optional[str] = None) -> list[TextSpan]:
+    """:func:`read_page_image`, remembered on disk under ``cache_dir`` (when given).
+
+    The key is the image itself (plus the glyph boxes, the scale and the OCR version), so
+    the same sheet uploaded again, or re-read after its page cache was lost, costs a
+    render instead of an OCR run. A broken cache entry is ignored (read again).
+    """
+    return _cached_spans("page", gray, px_per_pt, glyphs, cache_dir,
+                         lambda: read_page_image(gray, px_per_pt, glyphs))
+
+
+def read_glyph_lines(gray: np.ndarray, px_per_pt: float, boxes: np.ndarray, cap: float = 0.0,
+                     cache_dir: Optional[str] = None) -> list[TextSpan]:
+    """Recognize lines of glyph-sized ink blobs directly (no detection), like the glyph pass
+    of :func:`read_page_image`: ``boxes`` (n x 4, pt) are the blobs, grouped into text lines
+    by :func:`glyph_lines`. For scans, where dashes running into a label hide it from the
+    detector. Lone blobs are not read. Remembered under ``cache_dir`` when given.
+    """
+    boxes = np.asarray(boxes, dtype=float).reshape(-1, 4)
+    glyphs = np.hstack([boxes, np.zeros((len(boxes), 1))])
+
+    def compute() -> list[TextSpan]:
+        if not len(glyphs):
+            return []
+        with _ENGINE_LOCK:
+            reads = _read_glyph_lines(_engine(), gray, px_per_pt, glyphs, cap)
+        reads = _suppress_duplicates([r for r in reads if not r.lone])
+        reads.sort(key=lambda r: (round(r.bbox[1], 1), r.bbox[0]))
+        return [TextSpan(id=i, text=r.text, bbox=r.bbox, size=r.size, angle=r.angle, font=FONT)
+                for i, r in enumerate(reads)]
+
+    return _cached_spans("glyphs", gray, px_per_pt, glyphs, cache_dir, compute)
+
+
+# ------------------------------------------------------------- parallel page reading
+
+#: Kinds of page work done by :class:`PageReader`.
+WORK_OCR = "ocr"  # vector page whose text is drawn as shapes (this module)
+WORK_SCAN = "scan"  # scanned page traced into linework + text (``raster_extract``)
+
+
+def default_workers() -> int:
+    """Worker processes for page reading: ``OCR_WORKERS`` or min(4, cores - 2), at least 1."""
+    import os
+
+    raw = os.environ.get("OCR_WORKERS", "").strip()
+    if raw:
+        try:
+            n = int(raw)
+        except ValueError:
+            n = 0
+        if n > 0:
+            return n
+    return max(1, min(4, (os.cpu_count() or 2) - 2))
+
+
+@dataclass
+class ReadOptions:
+    """How :class:`PageReader` completes pages (picklable: sent to worker processes)."""
+
+    ocr_enabled: bool = True
+    ocr_dpi: int = 300
+    scan_enabled: bool = True
+    cache_dir: Optional[str] = None
+    workdir: Optional[str] = None
+
+
+def page_work(page: PageData, options: ReadOptions) -> Optional[str]:
+    """What ``page`` needs: :data:`WORK_OCR`, :data:`WORK_SCAN` or ``None``."""
+    if page.is_raster:
+        return WORK_SCAN if options.scan_enabled else None
+    if needs_ocr(page):
+        return WORK_OCR  # also with OCR off: recover_drawn_text adds the warning
+    return None
+
+
+def complete_page(pdf_path: str, page: PageData, options: ReadOptions) -> PageData:
+    """Do the page's work in place (see :func:`page_work`) and return it. Never raises."""
+    work = page_work(page, options)
+    if work == WORK_OCR:
+        recover_drawn_text(pdf_path, page, enabled=options.ocr_enabled, dpi=options.ocr_dpi,
+                           workdir=options.workdir, cache_dir=options.cache_dir)
+    elif work == WORK_SCAN:
+        from . import raster_extract
+
+        def ocr(img: np.ndarray, px_per_pt: float) -> list[TextSpan]:
+            return read_page_image_cached(img, px_per_pt, None, options.cache_dir) if options.ocr_enabled else []
+
+        def glyph_ocr(img: np.ndarray, px_per_pt: float, boxes: np.ndarray, cap: float) -> list[TextSpan]:
+            return read_glyph_lines(img, px_per_pt, boxes, cap, options.cache_dir) if options.ocr_enabled else []
+
+        raster_extract.trace_raster_page(pdf_path, page, ocr=ocr, glyph_ocr=glyph_ocr)
+    return page
+
+
+def _worker_init(threads: int) -> None:
+    global _ENGINE_THREADS
+    _ENGINE_THREADS = max(1, int(threads))
+    logging.basicConfig(level=logging.WARNING)
+
+
+def _worker_run(pdf_path: str, page: PageData, options: ReadOptions) -> PageData:
+    return complete_page(pdf_path, page, options)
+
+
+class PageReader:
+    """``pdf_extract.extract_document`` page hook that reads pages on worker processes.
+
+    Pages that need OCR (:func:`needs_ocr`) or tracing (scans) are sent to a pool of
+    :func:`default_workers` processes (spawned, each with its own OCR engine reused for
+    every page it reads and ``cores / workers`` onnxruntime threads) while extraction
+    goes on; at most ``workers`` pages are in flight, so memory stays bounded. A finished
+    page is written back to the page cache (``cache/page_NNN.json.gz``) inside a later
+    hook call or in :meth:`finish`, i.e. always after extraction wrote that page's first
+    version. With one worker, a one-page document or no process support the work is done
+    in place before the page is cached (the serial behaviour).
+
+    Use ``reader = PageReader(...)``, pass ``reader.hook`` as ``page_hook``, then call
+    ``reader.finish(stubs)`` (updates the stubs' flags and warnings) and, always,
+    ``reader.close()``.
+    """
+
+    def __init__(self, pdf_path: str, out_dir: str, options: ReadOptions, *, workers: Optional[int] = None,
+                 on_start: Optional[Any] = None, on_done: Optional[Any] = None) -> None:
+        self.pdf_path, self.out_dir, self.options = str(pdf_path), str(out_dir), options
+        self.workers = max(1, int(workers or default_workers()))
+        self.on_start, self.on_done = on_start, on_done  # (page index, page count, work) callbacks
+        self.done: dict[int, PageData] = {}  # completed pages (geometry dropped once saved)
+        self.seconds: dict[int, float] = {}
+        self._pool: Any = None
+        self._inflight: dict[int, Any] = {}
+        self._started: dict[int, float] = {}
+        self._n_pages = 0
+
+    # ------------------------------------------------------------ hook
+    def hook(self, page: PageData, n_pages: int) -> None:
+        import time
+
+        self._n_pages = n_pages
+        self._collect(block=False)
+        work = page_work(page, self.options)
+        if work is None:
+            return
+        if self.on_start is not None:
+            self.on_start(page.index, n_pages, work)
+        if self.workers <= 1 or n_pages <= 1 or not self._ensure_pool():
+            t0 = time.perf_counter()
+            complete_page(self.pdf_path, page, self.options)
+            self.seconds[page.index] = round(time.perf_counter() - t0, 2)
+            self.done[page.index] = _flags(page)
+            if self.on_done is not None:
+                self.on_done(page.index, n_pages, work)
+            return
+        while len(self._inflight) >= self.workers:
+            self._collect(block=True)
+        try:
+            self._started[page.index] = time.perf_counter()
+            with _main_module_hidden():  # workers start here (spawn)
+                future = self._pool.submit(_worker_run, self.pdf_path, page, self.options)
+            self._inflight[page.index] = (future, page, work)
+        except Exception:  # noqa: BLE001 - a broken pool: read this page (and the rest) here
+            log.warning("page %d: the reading pool is unavailable; reading in process", page.index, exc_info=True)
+            self._inflight.pop(page.index, None)
+            _SHARED_POOL.broken(self._pool)
+            self.workers = 1
+            complete_page(self.pdf_path, page, self.options)
+            self.done[page.index] = _flags(page)
+            if self.on_done is not None:
+                self.on_done(page.index, n_pages, work)
+
+    def _ensure_pool(self) -> bool:
+        if self._pool is not None:
+            return True
+        try:
+            self._pool = _SHARED_POOL.acquire(self.workers)
+            return True
+        except Exception:  # noqa: BLE001
+            log.warning("could not start the page reading pool; reading pages one at a time", exc_info=True)
+            self.workers = 1
+            return False
+
+    def _collect(self, block: bool) -> None:
+        """Save finished pages (one at least when ``block``)."""
+        import time
+        from concurrent.futures import FIRST_COMPLETED, wait
+
+        if not self._inflight:
+            return
+        futures = {f: i for i, (f, _p, _w) in self._inflight.items()}
+        if block:
+            wait(list(futures), return_when=FIRST_COMPLETED)
+        for f, index in futures.items():
+            if not f.done():
+                continue
+            _f, original, work = self._inflight.pop(index)
+            try:
+                page = f.result()
+            except Exception as exc:  # noqa: BLE001 - worker died: read it here instead
+                log.warning("page %d: reading on a worker failed; reading in process", index, exc_info=True)
+                from concurrent.futures.process import BrokenProcessPool
+
+                if isinstance(exc, BrokenProcessPool):
+                    _SHARED_POOL.broken(self._pool)
+                    self.workers = 1
+                page = complete_page(self.pdf_path, original, self.options)
+            self.seconds[index] = round(time.perf_counter() - self._started.pop(index, time.perf_counter()), 2)
+            save_page_cache(self.out_dir, page)
+            self.done[index] = _flags(page)
+            if self.on_done is not None:
+                self.on_done(index, self._n_pages, work)
+
+    # ------------------------------------------------------------ end
+    def finish(self, stubs: Sequence[PageData] = ()) -> None:
+        """Wait for every page, save them and copy flags / warnings onto ``stubs``."""
+        while self._inflight:
+            self._collect(block=True)
+        self._shutdown()
+        by_index = {s.index: s for s in stubs}
+        for index, flags in self.done.items():
+            stub = by_index.get(index)
+            if stub is not None:
+                stub.has_vector, stub.is_raster = flags.has_vector, flags.is_raster
+                stub.warnings = list(flags.warnings)
+
+    def close(self) -> None:
+        """Stop the workers (pending pages are dropped). Safe to call twice."""
+        for f, _p, _w in self._inflight.values():
+            f.cancel()
+        self._inflight.clear()
+        self._shutdown()
+
+    def _shutdown(self) -> None:
+        if self._pool is not None:
+            pool, self._pool = self._pool, None
+            _SHARED_POOL.release(pool)
+
+
+class _SharedPool:
+    """One pool of page-reading processes per server process, shared by concurrent jobs.
+
+    Two documents analyzed at once (``WORKERS`` > 1) share the same ``workers`` processes
+    instead of starting a pool each, so the CPU and memory used for reading stay bounded.
+    The pool starts with its first user and stops when the last one is done.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pool: Any = None
+        self._users = 0
+
+    def acquire(self, workers: int) -> Any:
+        """The pool (started with ``workers`` processes when none runs); pair with :meth:`release`."""
+        import multiprocessing as mp
+        import os
+        from concurrent.futures import ProcessPoolExecutor
+
+        with self._lock:
+            if self._pool is None:
+                threads = max(1, (os.cpu_count() or workers) // workers)
+                self._pool = ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn"),
+                                                 initializer=_worker_init, initargs=(threads,))
+            self._users += 1
+            return self._pool
+
+    def release(self, pool: Any) -> None:
+        with self._lock:
+            if pool is not self._pool:
+                return  # a pool dropped as broken: nothing to count
+            self._users = max(0, self._users - 1)
+            if self._users:
+                return
+            self._pool = None
+        pool.shutdown(wait=True, cancel_futures=True)
+
+    def broken(self, pool: Any) -> None:
+        """Drop a pool whose worker died (the next user starts a fresh one)."""
+        with self._lock:
+            if pool is not self._pool:
+                return
+            self._pool, self._users = None, 0
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+_SHARED_POOL = _SharedPool()
+
+
+_MAIN_LOCK = threading.Lock()
+
+
+class _main_module_hidden:
+    """While worker processes are spawned, hide the parent's ``__main__`` from them.
+
+    A spawned child normally re-imports the parent's main script (as ``__mp_main__``);
+    a script without the ``if __name__ == "__main__"`` guard would then run again in
+    every worker. The workers only need this package, so they are started as if the
+    parent had no main script.
+    """
+
+    def __enter__(self) -> None:
+        import sys
+
+        _MAIN_LOCK.acquire()
+        self.main = sys.modules.get("__main__")
+        self.saved: dict[str, Any] = {}
+        if self.main is not None:
+            for attr in ("__spec__", "__file__"):
+                if attr in vars(self.main):
+                    self.saved[attr] = vars(self.main)[attr]
+            if "__spec__" in self.saved:
+                self.main.__spec__ = None
+            if "__file__" in self.saved:
+                del self.main.__file__
+
+    def __exit__(self, *exc: Any) -> None:
+        try:
+            for attr, value in self.saved.items():
+                setattr(self.main, attr, value)
+        finally:
+            _MAIN_LOCK.release()
+
+
+def _flags(page: PageData) -> PageData:
+    """``page`` without its geometry (what :meth:`PageReader.finish` copies onto stubs)."""
+    import dataclasses
+
+    return dataclasses.replace(page, styles={}, paths=[], segments=[], texts=[], layers=[])
+
+
+def save_page_cache(out_dir: str, page: PageData) -> None:
+    """Write ``page`` to the page cache exactly like ``pdf_extract.extract_document``."""
+    import gzip
+
+    from . import pdf_extract
+
+    out = Path(out_dir)
+    data = gzip.compress(pdf_extract._page_to_json(page).encode("utf-8"), pdf_extract._CACHE_GZ_LEVEL)
+    pdf_extract._write_atomic(pdf_extract._cache_path(out, page.index), data)
 
 
 def self_check() -> str:

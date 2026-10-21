@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     OCR_ENABLED: bool = True
     #: Resolution the OCR reads such pages at (300 suits 3/32" text printed half size).
     OCR_DPI: int = 300
+    #: Worker processes that read (OCR) / trace pages in parallel; 0 = min(4, cores - 2).
+    OCR_WORKERS: int = 0
+    #: Trace scanned (image-only) sheets into pipes, labels and tags; see app/pipeline/raster_extract.py.
+    SCAN_DETECTION: bool = True
     MAX_UPLOAD_MB: int = 200
     #: Pages per uploaded PDF (checked at upload, before any analysis starts).
     MAX_PAGES: int = 500

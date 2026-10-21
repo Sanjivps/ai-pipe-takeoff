@@ -5,10 +5,10 @@ Upload a PDF set → sheets are classified → pipes are traced, sized and class
 system → fittings and fixtures are counted → the estimator reviews/corrects on the
 drawing → takeoff is computed → export CSV / Excel / marked-up PDF.
 
-Scope of the MVP: **vector PDFs** (CAD exports). Raster (scanned / flattened) pages are
-detected and flagged; manual takeoff tools (calibrate, draw pipe, count) still work on
-them. A raster front-end can later produce the same `PageData` (segments + text) and
-reuse everything downstream.
+Scope: **vector PDFs** (CAD exports) first. Raster (scanned / flattened) pages are traced
+by a raster front-end (`raster_extract.py`) into the same `PageData` (segments, closed
+shapes, OCR text), so everything downstream runs unchanged; their detections are flagged
+for review. Manual takeoff tools (calibrate, draw pipe, count) work on every sheet.
 
 ## Stack
 
@@ -45,9 +45,12 @@ upload PDF ─► documents row + job ─► worker: orchestrator.analyze_docume
                                            sheet rows created at once. Every later step loads
                                            ONE page's geometry from the cache (load_page), so
                                            memory does not grow with the size of the set
-     ocr_text.recover_drawn_text()       (the page hook, before a page is cached) a vector page
-                                           whose text is drawn as glyph outlines ("Print to
-                                           PDF") gets its text back as TextSpans via local OCR;
+     ocr_text.PageReader.hook            (the page hook) a vector page whose text is drawn as
+                                           glyph outlines ("Print to PDF") gets its text back
+                                           via local OCR (recover_drawn_text); a scanned page is
+                                           traced (raster_extract.trace_raster_page). Pages are
+                                           read on OCR_WORKERS worker processes while extraction
+                                           goes on and written back to the page cache;
                                            the outlines it replaces leave the geometry
   2. sheet_meta.analyze_sheet_meta()     → sheet number / title / discipline / type
      (+ llm.classify_sheet only for scans / unreadable title blocks)
@@ -76,10 +79,15 @@ key not rejected) and the project's `use_llm` setting is on, inside
 see `docs/LLM.md` for models, cost and spend limits. `llm.unavailable_reason()` feeds
 `Meta.llm_reason` without calling the API.
 
-Scanned (raster) pages are flagged ("This is an image-only (scanned) sheet …"), get their
-sheet number / title from the LLM when enabled, stay **included** in the takeoff for manual
-work (unless known to be a cover / legend / schedule / specs or non-piping discipline), and
-are never auto-detected. A scanned page of a half-size format (11x17, 12x18, 15x21) starts
+Scanned (raster) pages are traced from the image (`raster_extract`; `SCAN_DETECTION`):
+a traced page keeps `is_raster` and gets `has_vector`, is analyzed through
+`raster_extract.as_vector()`, every detection's confidence is capped below the review bar
+(`adjust_analysis`) and the sheet says "Detected from a scanned image — check sizes and
+runs". When a trained `symbol_detector` module is installed, its fixtures / inline
+components are added (`add_detected_symbols`). A scan that cannot be traced is flagged
+("This is an image-only (scanned) sheet …"), gets its sheet number / title from the LLM
+when enabled, and stays **included** in the takeoff for manual work (unless known to be a
+cover / legend / schedule / specs or non-piping discipline). A scanned page of a half-size format (11x17, 12x18, 15x21) starts
 with a `scale.warning` asking for a calibration (`persistence.new_sheet_from_page`).
 
 Every sheet warning and job message is a plain sentence for the estimator that says what to
@@ -110,7 +118,8 @@ if you need a change in someone else's module, note it in your final report.
 | `pdf_extract.py` | Fills `PageData.warnings` with readable extraction problems. `extract_document(pdf_path: str, out_dir: str, render_dpi: int = 150, thumb_width: int = 480, progress: Callable[[float, str], None] \| None = None, *, keep_geometry: bool = True, page_hook: Callable[[PageData, int], None] \| None = None) -> list[PageData]` — renders `pages/page_{i:03d}.png`, `pages/thumb_{i:03d}.png`, caches `cache/page_{i:03d}.json.gz` (gzip, column-by-column JSON, `format` 2; paths in PageData are relative to `out_dir`); `keep_geometry=False` returns light stubs (no styles / paths / segments / texts / layers) for callers that process one page at a time; `page_hook(page, page_count)` may complete each page in place before it is cached (the orchestrator's OCR text recovery). `open_pdf(pdf_path: str) -> pdf_engine.PdfFile` (UI-friendly `ValueError`s; pages via `.load_page(i)`); `extract_page(page: pdf_engine.Page, index: int) -> PageData` (geometry only, no rendering). `load_page(out_dir: str, index: int) -> PageData` (reads the `.json.gz` cache, or a legacy `page_NNN.json`). `render_page(pdf_path, index, out_path, dpi)`. Per-page caps: `MAX_DRAWINGS_PER_PAGE`, `MAX_SEGMENTS_PER_PAGE`, `MAX_TEXTS_PER_PAGE`. |
 | `pdf_engine.py` | The only module that talks to the PDF libraries: `PdfFile(source)` / `Page` (boxes, rotation matrices, `render(dpi, gray=, clip=)`), `line_art(page)`, `text_lines(page)`, `image_boxes(page)`, `annotations(file, index)`, `PDF_LOCK`. Reproduces the line-art / structured-text rules the pipeline was tuned on (see its docstring and [Licensing](#licensing)). |
 | `dxf_extract.py` | CAD intake (ezdxf + matplotlib rendering). `extract_document(cad_path, out_dir, render_dpi=150, thumb_width=480, progress=None, *, keep_geometry=True) -> list[PageData]` — same artifacts and contract as `pdf_extract`, plus `out_dir/source.pdf` (one page per sheet in the same display space, used by the marked-up export and the file download); a `.dwg` is converted first (`dwg_converter()`: `DWG_CONVERTER`, `ODAFileConverter` or `dwg2dxf`). One sheet per paper-space layout with viewports (model space through each VIEWPORT's transform, clip and frozen layers, plus the layout's own entities); otherwise model space fitted on a sheet. INSERTs exploded recursively (BYBLOCK / layer-0 inheritance, MINSERT, ATTRIBs); linetypes → `Style.dashes`, layers → `Style.layer`; TEXT / MTEXT / ATTRIB / dimension text → `TextSpan`. Exact view scales in `PageData.cad_views`; `with_cad_views(cad_views, detected_views)` merges them with the text-detected views (titles, NTS risers) in `orchestrator.analyze_page`. `sniff_format(head, filename)` |
-| `ocr_text.py` | Text recovery for vector pages whose text is drawn as shapes. `needs_ocr(page) -> bool` (many glyph-sized fill-only paths, little real text); `recover_drawn_text(pdf_path, page, *, enabled=True, dpi=300, workdir=None) -> int \| None` (in place: appends `TextSpan`s with `font="OCR"`, strips the glyph outlines they replace, adds a sheet warning; never raises); `read_page_image(gray, px_per_pt, glyphs=None) -> list[TextSpan]`; `clean_text(raw) -> str`. Local RapidOCR (PP-OCR models bundled in the wheel, onnxruntime): two passes (0° and 90°) over full-width strips, plus direct recognition of glyph lines the detector missed; `python -m app.pipeline.ocr_text` is a self-check |
+| `ocr_text.py` | Text recovery for vector pages whose text is drawn as shapes, and the parallel page reader. `needs_ocr(page) -> bool` (many glyph-sized fill-only paths, little real text); `recover_drawn_text(pdf_path, page, *, enabled=True, dpi=300, workdir=None, cache_dir=None) -> int \| None` (in place: appends `TextSpan`s with `font="OCR"`, strips the glyph outlines they replace, adds a sheet warning; never raises); `read_page_image(gray, px_per_pt, glyphs=None) -> list[TextSpan]`; `read_page_image_cached(gray, px_per_pt, glyphs=None, cache_dir=None)` (keyed by the image itself, `$DATA_DIR/ocr_cache`); `read_glyph_lines(gray, px_per_pt, boxes, cap=0, cache_dir=None)`; `clean_text(raw) -> str`. `PageReader(pdf_path, out_dir, ReadOptions, workers=None, on_start=None, on_done=None)`: `.hook` for `extract_document`, `.finish(stubs)`, `.close()` — pages needing OCR or tracing (`page_work`) go to one shared pool of `default_workers()` spawned processes (`OCR_WORKERS`, default min(4, cores - 2); each keeps its engine with cores/workers onnxruntime threads; at most `workers` pages in flight) and are written back to the page cache; one worker or a one-page document reads in place. `complete_page(pdf_path, page, options)` does one page's work. Local RapidOCR (PP-OCR models bundled in the wheel, onnxruntime): two passes (0° and 90°) over full-width strips, plus direct recognition of glyph lines the detector missed; `python -m app.pipeline.ocr_text` is a self-check |
+| `raster_extract.py` | Scanned pages -> the `PageData` contract. `trace_raster_page(pdf_path, page, *, enabled=True, ocr=None, glyph_ocr=None) -> TraceStats \| None` (in place; never raises; pages without a placed image are left alone); `trace_image(gray, width_pt, height_pt, *, dpi=None, ocr=None, glyph_ocr=None, spans=None) -> TraceResult`; `scan_info(pdf_path, index) -> (has_image, dpi)`; `load_page_image(pdf_path, page, *, dpi=None)`; `is_traced(page)`, `as_vector(page)`; `adjust_analysis(analysis)` (confidence cap `CONFIDENCE_CAP`, `WARN_RASTER_TRACED`); `add_detected_symbols(analysis, image_path, page) -> int` (optional `symbol_detector.detect_symbols(image_path, page) -> [{bbox_pt, type, score}]`); `repair_label_text`, `repair_scale_text`. Native-resolution render, adaptive darkness / binarization, OCR at 2x below 250 dpi, text erased, closed shapes (tag circles / ovals / hexagons), deskew, oriented morphology for 0/90° and the 30/45/60° families, staircase removal, collinear merge, dash classes, per-page pen classes from the ink-width histogram (`PenClasses`), reading of labels in dashed-line breaks |
 | `sheet_meta.py` | `analyze_sheet_meta(page: PageData) -> SheetMeta` (title-block parsing: sheet number like `P1.0A`, `P-101`, `M2.01`; title; discipline from prefix+title; sheet type) |
 | `scale_views.py` | `parse_scale_text(text: str) -> ScaleInfo \| None` (`1/4" = 1'-0"`, `1/8"=1'-0"`, `3/16" = 1'-0"`, `1" = 10'`, `1:50`, `NTS`, `SCALE: NONE`); `detect_views(page: PageData) -> list[View]`; `primary_scale(views, page) -> ScaleInfo`; `calibrate(p1, p2, distance_ft) -> float`; `half_size_format(w, h)`, `scanned_half_size_warning(w, h)`. View kinds from titles: RISER / ISOMETRIC / DIAGRAM → `riser`; a title with PLAN is a `plan` (`PLUMBING PLAN - SECTION A`, `FLOOR PLAN SECTION`) unless it ends in DETAIL; otherwise SECTION / DETAIL / ELEVATION → `detail` |
 | `labels.py` | `parse_pipe_label(text: str, aliases: dict[str,str] \| None = None) -> PipeLabel \| None`; `find_pipe_labels(page: PageData, legend: Legend \| None = None) -> list[PipeLabel]` (merges adjacent spans, e.g. `2"` + `V`) |

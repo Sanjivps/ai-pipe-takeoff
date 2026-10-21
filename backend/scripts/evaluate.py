@@ -45,7 +45,7 @@ DESCRIPTIONS = {
     "plan_halfsize": "half-size print: note says 1/4\" but drawn at 1/8\"",
     "plan_shx": "all text except pipe labels is stroked SHX linework (no text layer)",
     "plan_outlined": "half-size print with every glyph drawn as a filled outline, no text layer (read with OCR)",
-    "set_raster": "the 7-sheet set as scanned images (raster only)",
+    "set_raster": "the 7-sheet set as ~170 dpi scanned images (raster only), traced from the image",
     "set_extended": "two-level 7-sheet set: risers, valves / in-line components, materials, keyed notes, "
                     "enlarged-plan callouts (reference-only piping on the level plans)",
 }
@@ -58,7 +58,7 @@ def _pct(v: float) -> str:
 def _row(name: str, t: dict, seconds: float | None) -> dict[str, str]:
     if "truth_lf" not in t:
         return {"name": name}
-    if t["recall"] == 0 and t["det_lf"] == 0:  # scanned: nothing is detected automatically (by design)
+    if t["recall"] == 0 and t["det_lf"] == 0 and t.get("manual"):  # scan left for manual takeoff
         return {"name": name, "truth_lf": f"{t['truth_lf']:.1f}", "lf_err": "manual", "recall": "–", "system": "–",
                 "size": "–", "fp": "–", "scale": "–", "fittings": "–", "fixtures": "manual",
                 "time": "" if seconds is None else f"{seconds:.1f}s"}
@@ -115,11 +115,13 @@ def evaluate(names: list[str], verbose: bool) -> tuple[list[dict[str, str]], lis
                 run = run_document(client, GENERATED / f"{name}.pdf", name)
                 score = score_document(run)
                 t = score.totals
+                # scans that could not be traced are left for manual takeoff (nothing scored)
+                t["manual"] = all(s["is_raster"] and not s.get("has_vector") for s in run.sheets)
                 row = _row(name, t, run.seconds)
                 if "truth_lf" not in row:
                     row.update({"truth_lf": "–", "time": f"{run.seconds:.1f}s"})
                 rows.append(row)
-                if verbose and not all(s["is_raster"] for s in run.sheets):
+                if verbose and not t["manual"]:
                     for m in score.sheets:
                         if m.get("counted"):
                             sm = {**m, "scale_ok": all(r["ok"] for r in m["scale"]),
@@ -166,9 +168,10 @@ The same scoring backs `backend/tests/test_e2e.py`, which fails the build below:
 within 3 %, ≥ 95 % of LF on the right system, ≥ 90 % on the right size, fitting counts within
 10 % per type, fixtures ≥ 95 % precision and recall.
 
-Synthetic sets are clean by construction; real CAD exports are messier. The client's own
-set (`samples/scan_set.pdf`) is raster-only (scanned), which the current release flags for
-manual takeoff — see *Limitations* in the README.
+Synthetic sets are clean by construction; real CAD exports are messier. The client's scanned
+set (`samples/scan_set.pdf`, ~170 dpi) is traced the same way as `set_raster`; its results are
+reported against the vector copy of the same sheets in `docs/SCANNED.md` — see *Limitations*
+in the README.
 """
 
 
@@ -199,8 +202,10 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
   classified (recall / system / size above), the sheet asks the estimator to calibrate, and
   after calibration the lengths are exact (asserted in `test_e2e.py`). With the vision LLM
   enabled the sheet number and title are read from the image.
-* **set_raster**: scanned sheets are flagged (“This is an image-only (scanned) sheet …”), kept in
-  the takeoff for manual work (calibrate, draw, count-by-example), and nothing is invented.
+* **set_raster**: scanned sheets are traced from the image (``raster_extract``: lines, dashes and
+  line weights, tag circles, local OCR of labels, tags and title blocks at 2x the scan resolution)
+  and analyzed like vector sheets; every item is flagged for review (“Detected from a scanned
+  image — check sizes and runs”). Sheets that cannot be traced stay flagged for manual takeoff.
 
 {METHODOLOGY}"""
     path.write_text(text, encoding="utf-8")

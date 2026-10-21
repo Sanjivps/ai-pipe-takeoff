@@ -440,31 +440,50 @@ def test_count_by_example_does_not_recount_fixtures_detected_at_their_tag(client
 
 # ======================================================================= raster
 
-def test_raster_set_is_handled_gracefully(client, runs):
+def test_raster_set_is_traced_and_flagged_for_review(client, runs):
+    """The scanned set (170 dpi, half-size) is traced from the images: plans are analyzed,
+    every detection is flagged for review, and the manual tools still work on the scans."""
+    from app.pipeline.raster_extract import CONFIDENCE_CAP, WARN_RASTER_TRACED
+
+    if "set_raster" not in _RUNS:  # OCR of 7 scanned sheets: allow for a busy machine
+        _RUNS["set_raster"] = run_document(client, GENERATED / "set_raster.pdf", "set_raster", timeout=1800)
     run = runs("set_raster")
     _check_job(run)
-    assert "7 scanned sheets need manual takeoff" in run.job["message"]
+    assert "4 scanned sheets were traced from the image — check sizes and runs" in run.job["message"]
     docs = client.get(f"/api/projects/{run.project_id}/documents").json()
     assert docs[0]["kind"] == "raster" and docs[0]["status"] == "ready"
-    assert len(run.sheets) == 7
+    assert len(run.sheets) == 7 and all(s["is_raster"] for s in run.sheets)
+    numbers = {s["sheet_number"] for s in run.sheets}
+    assert {"P1.0A", "P1.0B", "P1.1", "M1.0"} <= numbers  # title blocks read by OCR
     for s in run.sheets:
-        assert s["is_raster"] and s["status"] == "skipped" and RASTER_WARNING in s["warnings"]
         thumb = client.get(s["thumb_url"])
         assert thumb.status_code == 200 and thumb.content.startswith(b"\x89PNG")
-    # manual takeoff works on a scan: calibrate + draw a pipe
-    s = run.sheets[2]
+        if s["sheet_number"] in ("P1.0A", "P1.0B", "P1.1", "M1.0"):
+            assert s["status"] == "ready" and s["has_vector"] and WARN_RASTER_TRACED in s["warnings"]
+            assert RASTER_WARNING not in s["warnings"]
+            detail = run.details[s["id"]]
+            items = detail["pipes"] + detail["fixtures"]
+            assert items and all(i["confidence"] <= CONFIDENCE_CAP for i in items)
+    t = score_document(run).totals
+    # measured on the synthetic scan; see docs/ACCURACY.md (scale: half-size notes are flagged)
+    assert t["recall"] >= 0.85 and t["sys_acc"] >= 0.8 and t["size_acc"] >= 0.6, t
+    assert t["fixture_precision"] >= 0.8 and t["fixture_recall"] >= 0.7, t
+
+    # manual takeoff still works on a scan: calibrate + draw a pipe
+    s = next(x for x in run.sheets if x["sheet_number"] == "P1.0A")
     assert client.post(f"/api/sheets/{s['id']}/scale", json={"preset": '1/8" = 1\'-0"'}).status_code == 200
     pipe = client.post(f"/api/sheets/{s['id']}/pipes",
                        json={"points": [[100, 100], [190, 100]], "system": "SAN", "size_in": 4}).json()
     assert pipe["length_ft"] == pytest.approx(10.0)
-    tk = client.get(f"/api/projects/{run.project_id}/takeoff").json()
-    assert tk["summary"]["total_pipe_ft"] == pytest.approx(10.0)
 
     # count-by-example on the scan (raster template matching)
     truth = load_truth("set_raster")["pages"][2]
     wcs = [f for f in truth["fixtures"] if f["type"] == "water_closet"]
+    before = sum(f["type"] == "water_closet" for f in client.get(f"/api/sheets/{s['id']}").json()["fixtures"])
     r = client.post(f"/api/sheets/{s['id']}/fixtures/find-similar", json={"bbox": wcs[0]["bbox"], "type": "water_closet"})
-    assert r.status_code == 200 and len(r.json()["created"]) >= len(wcs) - 1
+    assert r.status_code == 200
+    after = sum(f["type"] == "water_closet" for f in client.get(f"/api/sheets/{s['id']}").json()["fixtures"])
+    assert after >= len(wcs) - 1 and after >= before
 
 
 @pytest.mark.skipif(not os.environ.get("E2E_CLIENT_SET"), reason="set E2E_CLIENT_SET=1 to run on samples/scan_set.pdf")
@@ -474,12 +493,13 @@ def test_client_raster_set_smoke(client):
     sample = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
     if not sample.is_file():
         pytest.skip("samples/scan_set.pdf not available")
-    run = run_document(client, sample, "scan_set", timeout=600)
+    run = run_document(client, sample, "scan_set", timeout=3600)
     try:
         _check_job(run)
         assert len(run.sheets) == 18 and all(s["is_raster"] for s in run.sheets)
-        assert all(s["status"] == "skipped" and RASTER_WARNING in s["warnings"] for s in run.sheets)
-        assert run.seconds < 120
+        traced = [s for s in run.sheets if s["has_vector"]]
+        assert len(traced) >= 9  # the drawing sheets are traced from the scan (numbers only)
+        assert all(s["status"] in ("ready", "skipped") for s in run.sheets)
     finally:  # client data: never leave renders behind in the test temp dir
         client.delete(f"/api/projects/{run.project_id}")
 

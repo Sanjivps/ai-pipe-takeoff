@@ -116,6 +116,8 @@ never committed). `docker compose` reads the same file if it exists.
 | `RENDER_DPI` | `150` | Resolution of the sheet images shown in the viewer. |
 | `OCR_ENABLED` | `1` | Read the text back (local OCR, nothing is sent anywhere) on vector sheets whose text is drawn as shapes, e.g. sets printed with "Microsoft Print to PDF". Adds about 15 s per such sheet. |
 | `OCR_DPI` | `300` | Resolution those sheets are read at. |
+| `OCR_WORKERS` | `0` | Worker processes that read (OCR) and trace pages in parallel; `0` = min(4, CPU cores - 2). Each uses about 0.5-1 GB while it reads a sheet. |
+| `SCAN_DETECTION` | `1` | Trace scanned (image-only) sheets into pipes, labels and tags. Every item found on a scan is flagged for review. `0` = scans are left for manual takeoff. |
 | `MAX_UPLOAD_MB` | `200` | Upload size limit. |
 | `MAX_PAGES` | `500` | Page limit per uploaded PDF (checked before any analysis starts). |
 | `WORKERS` | `2` | Documents analyzed in parallel. |
@@ -209,10 +211,14 @@ prints. A 7-sheet set analyzes in about 2 seconds. Full table and method:
 
 ## Current limitations and roadmap
 
-- **Vector PDFs only for automatic detection.** Scanned / flattened sheets are recognized and
-  flagged; the AI can already read their title blocks (sheet number and title), and all manual
-  tools work on them (calibrate, draw pipe, count, count-by-example). Automatic detection on
-  scans is the next milestone.
+- **Scanned sheets are an AI draft.** Scanned / flattened sheets are traced from the image
+  (lines, dashes and line weights, tag circles, local OCR of labels, tags, scale notes and
+  title blocks) and analyzed like vector sheets, but every item is flagged for review and the
+  sheet says "Detected from a scanned image — check sizes and runs". At ~170 dpi labels are
+  about 5 px tall: most runs get a size, but pens that differ only by color merge, and the
+  scale note of a half-size print must be checked by calibrating. Measured results are in
+  [docs/SCANNED.md](docs/SCANNED.md); the CAD-exported PDF always gives better results. All
+  manual tools work on scans (calibrate, draw pipe, count, count-by-example).
 - Sheet text drawn as filled glyph outlines (sets printed with "Microsoft Print to PDF" and
   similar) is read back with local OCR, about 15 s per sheet; each such sheet says so, so the
   estimator checks sizes and tags. Text drawn as stroked lines (SHX fonts exported without

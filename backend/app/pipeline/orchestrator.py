@@ -45,6 +45,7 @@ from app.pipeline import (
     ocr_text,
     pdf_extract,
     pipe_network,
+    raster_extract,
     scale_views,
     sheet_meta,
 )
@@ -249,8 +250,8 @@ def _detect_meta(page: PageData, image_path: Path, use_llm: bool, warnings: list
                 title=llm_meta.title or meta.title,
             )
     if page.is_raster:
-        # A scan is never auto-detected, but it stays in the takeoff (for manual takeoff)
-        # unless it is known to be a non-piping sheet.
+        # A scan stays in the takeoff (traced automatically when its linework could be
+        # recovered, else for manual takeoff) unless it is known to be a non-piping sheet.
         meta = replace(meta, analyze=_raster_takeoff_default(meta))
     return meta
 
@@ -440,23 +441,36 @@ def _extract_progress(progress: Progress) -> Callable[[float, str], None]:
     return report
 
 
-def _text_recovery_hook(pdf_path: Path, doc_dir: Path, progress: Progress) -> Callable[[PageData, int], None]:
-    """pdf_extract page hook: OCR the pages whose text is drawn as shapes (see ocr_text)."""
+def _read_options(doc_dir: Optional[Path] = None) -> "ocr_text.ReadOptions":
     settings = get_settings()
+    return ocr_text.ReadOptions(
+        ocr_enabled=bool(settings.OCR_ENABLED), ocr_dpi=int(settings.OCR_DPI),
+        scan_enabled=bool(getattr(settings, "SCAN_DETECTION", True)),
+        cache_dir=str(storage.data_dir() / "ocr_cache"), workdir=str(doc_dir) if doc_dir else None,
+    )
+
+
+def _page_reader(pdf_path: Path, doc_dir: Path, progress: Progress) -> "ocr_text.PageReader":
+    """pdf_extract page hook: OCR the pages whose text is drawn as shapes and trace scanned
+    pages (ocr_text / raster_extract), several pages at a time on worker processes."""
     sub = _span(progress, *_P_EXTRACT)
-
     flush = getattr(progress, "flush", None)  # the job writer throttles; OCR takes a while
+    state = {"done": 0, "started": 0}
 
-    def hook(page: PageData, n_pages: int) -> None:
-        if settings.OCR_ENABLED and ocr_text.needs_ocr(page):
-            sub(page.index / max(1, n_pages), f"Reading the text on page {page.index + 1} of {n_pages}")
-            if callable(flush):
-                flush()
-        ocr_text.recover_drawn_text(
-            str(pdf_path), page, enabled=settings.OCR_ENABLED, dpi=settings.OCR_DPI, workdir=str(doc_dir)
-        )
+    def started(index: int, n_pages: int, work: str) -> None:
+        state["started"] += 1
+        what = "Tracing the scanned page" if work == ocr_text.WORK_SCAN else "Reading the text on page"
+        sub(index / max(1, n_pages), f"{what} {index + 1} of {n_pages}")
+        if callable(flush):
+            flush()
 
-    return hook
+    def done(index: int, n_pages: int, work: str) -> None:
+        state["done"] += 1
+        sub(index / max(1, n_pages), f"Read {state['done']} of {state['started']} pages that needed reading")
+
+    workers = int(getattr(get_settings(), "OCR_WORKERS", 0) or 0) or None
+    return ocr_text.PageReader(str(pdf_path), str(doc_dir), _read_options(doc_dir), workers=workers,
+                               on_start=started, on_done=done)
 
 
 def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> None:
@@ -473,11 +487,13 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     doc_dir = storage.ensure_document_dir(project_id, document_id)
     pdf_path = storage.source_pdf_path(project_id, document_id)
     extract = pdf_extract.extract_document
-    # PDF pages whose text is drawn as shapes get it back by OCR before they are cached.
-    hook: dict[str, Any] = {"page_hook": _text_recovery_hook(pdf_path, doc_dir, progress)}
+    # PDF pages whose text is drawn as shapes get it back by OCR, scanned pages are traced
+    # (on worker processes, while extraction goes on); see ocr_text.PageReader.
+    reader: Optional[ocr_text.PageReader] = _page_reader(pdf_path, doc_dir, progress)
+    hook: dict[str, Any] = {"page_hook": reader.hook}
     if source_format in ("dxf", "dwg"):  # CAD upload: same PageData + artifacts (incl. source.pdf), real text
         extract, pdf_path = dxf_extract.extract_document, dxf_extract.cad_source_path(doc_dir, source_format)
-        hook = {}
+        hook, reader = {}, None
 
     # 1. Extraction + rendering --------------------------------------------------------
     # Pages come back as geometry-free stubs; each step below loads one page's geometry
@@ -495,11 +511,15 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
             )
             or []
         )
+        if reader is not None:
+            reader.finish(stubs)
         if not stubs:
             raise RuntimeError(NO_PAGES_MESSAGE)
         stubs.sort(key=lambda p: p.index)
         _analyze_pages(project_id, document_id, doc_dir, stubs, settings, use_llm, progress)
     finally:
+        if reader is not None:
+            reader.close()
         _release_memory()
 
 
@@ -622,6 +642,9 @@ def _summary_message(n: int, totals: dict[str, int]) -> str:
             f": {_plural(totals['pipes'], 'pipe run')}, {_plural(totals['fittings'], 'fitting')}, "
             f"{_plural(totals['fixtures'], 'fixture')}"
         )
+    if totals.get("traced"):
+        traced = "sheet was" if totals["traced"] == 1 else "sheets were"
+        parts.append(f" ({totals['traced']} scanned {traced} traced from the image — check sizes and runs)")
     if totals["raster"]:
         scans = "scanned sheet needs" if totals["raster"] == 1 else "scanned sheets need"
         parts.append(f" ({totals['raster']} {scans} manual takeoff)")
@@ -639,7 +662,7 @@ def skipped_warning(meta: SheetMeta) -> str:
 
 
 def _skip_reason(page: PageData, meta: SheetMeta) -> Optional[str]:
-    if page.is_raster:
+    if page.is_raster and not raster_extract.is_traced(page):
         return RASTER_WARNING
     if not meta.analyze:
         return skipped_warning(meta)
@@ -669,13 +692,14 @@ def _analyze_one(
         if reason is not None:
             sheet.status = "skipped"
             sheet.warnings = persistence.dedupe([*(sheet.warnings or []), reason])
-            totals["raster"] += int(page.is_raster)
+            totals["raster"] += int(page.is_raster and reason == RASTER_WARNING)
             return
         sheet.status = "analyzing"
         sheet_overrides = dict(sheet.style_overrides or {})
+        image = storage.document_dir(sheet.project_id, sheet.document_id) / page.image if page.image else None
 
     settings = replace(base, style_overrides={**base.style_overrides, **sheet_overrides})
-    analysis = analyze_page(page, meta, legend, settings, symbol_library=library, progress=progress)
+    analysis = _analyze_any_page(page, meta, legend, settings, library, progress, image_path=image)
 
     with db.session_scope() as s:
         sheet = s.get(Sheet, sheet_id)
@@ -686,9 +710,23 @@ def _analyze_one(
         sheet.warnings = persistence.dedupe([*previous, *(sheet.warnings or [])])
         sheet.status = "ready"
     totals["ready"] += 1
+    totals["traced"] = totals.get("traced", 0) + int(raster_extract.is_traced(page))
     totals["pipes"] += result.pipes
     totals["fittings"] += result.fittings
     totals["fixtures"] += result.fixtures
+
+
+def _analyze_any_page(page: PageData, meta: SheetMeta, legend: Optional[Legend], settings: PipelineSettings,
+                      library: Sequence[Any], progress: Progress, image_path: Optional[Path] = None) -> SheetAnalysis:
+    """``analyze_page`` for vector pages and traced scans (see raster_extract)."""
+    if not raster_extract.is_traced(page):
+        return analyze_page(page, meta, legend, settings, symbol_library=library, progress=progress)
+    analysis = analyze_page(raster_extract.as_vector(page), meta, legend, settings, symbol_library=library,
+                            progress=progress)
+    if image_path is not None:  # a trained symbol detector, when one is installed
+        _guard(analysis.warnings, "looking for symbols",
+               lambda: raster_extract.add_detected_symbols(analysis, str(image_path), page), None)
+    return raster_extract.adjust_analysis(analysis)
 
 
 def _mark_sheet_error(sheet_id: str, message: str) -> None:
@@ -718,9 +756,7 @@ def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageD
             page = pdf_extract.extract_page(pdf_page, page_index)
         finally:
             pdf_page.close()
-    settings = get_settings()
-    ocr_text.recover_drawn_text(pdf_path, page, enabled=settings.OCR_ENABLED, dpi=settings.OCR_DPI)
-    return page
+    return ocr_text.complete_page(pdf_path, page, _read_options())
 
 
 def _legend_pages(project_id: str, document_id: str, legend: Optional[Legend]) -> list[PageData]:
@@ -757,7 +793,7 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         sheet.style_overrides = merged
         sheet.status = "analyzing"
         project_id, document_id, page_index = sheet.project_id, sheet.document_id, sheet.page_index
-        is_raster = sheet.is_raster
+        is_raster, has_vector = sheet.is_raster, sheet.has_vector
         # An explicit re-analysis always runs detection, whatever the classifier said.
         meta = persistence.stored_meta(sheet)
         if sheet.sheet_number:
@@ -765,7 +801,7 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
 
     label = sheet_label(meta, page_index)
     progress(0.05, f"Loading {label}")
-    if is_raster:
+    if is_raster and not has_vector:
         with db.session_scope() as s:
             sheet = s.get(Sheet, sheet_id)
             if sheet is not None:
@@ -780,9 +816,8 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         library = _symbol_library(legend, _legend_pages(project_id, document_id, legend))
         use_llm = llm_enabled(settings.use_llm)
         pipeline_settings = PipelineSettings(style_overrides={**settings.style_overrides, **merged}, use_llm=use_llm)
-        analysis = analyze_page(
-            page, meta, legend, pipeline_settings, symbol_library=library, progress=_span(progress, 0.1, 0.9)
-        )
+        analysis = _analyze_any_page(page, meta, legend, pipeline_settings, library, _span(progress, 0.1, 0.9),
+                                     image_path=storage.document_dir(project_id, document_id) / page.image)
         del page, library
     finally:
         _release_memory()
