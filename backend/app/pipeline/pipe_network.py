@@ -330,6 +330,7 @@ class _Detector:
                 inside |= (mid[:, 0] >= x0 - pad) & (mid[:, 0] <= x1 + pad) & (mid[:, 1] >= y0 - pad) & (
                     mid[:, 1] <= y1 + pad)
             t.inside = inside
+        self._drop_legend_samples()
         small = np.zeros(len(self.page.paths) + 1, dtype=bool)
         lim = 4.5 * self.tol.text
         for p in self.page.paths:
@@ -354,6 +355,24 @@ class _Detector:
                 if 0 <= i < len(segs):
                     verts.append((segs[i].x1, segs[i].y1))
         self.arrow_kd = cKDTree(np.array(verts)) if verts else None
+
+    def _drop_legend_samples(self) -> None:
+        """Strokes lying entirely inside a legend line sample on this page are not pipe
+        (a plan sheet carrying its own legend). Both ends must be in the sample box, so a
+        real pipe passing nearby is kept; LLM-read entries (page None) are ignored."""
+        t = self.table
+        lg = self.legend
+        boxes = [lt.bbox for lt in (lg.line_types if lg else []) if lt.page is not None and lt.page == self.page.index]
+        if not boxes:
+            return
+        pad = max(2.0, 0.5 * self.tol.text)
+        a, b = t.xy[:, :2], t.xy[:, 2:]
+        drop = np.zeros(len(t), dtype=bool)
+        for x0, y0, x1, y1 in boxes:
+            ina = (a[:, 0] >= x0 - pad) & (a[:, 0] <= x1 + pad) & (a[:, 1] >= y0 - pad) & (a[:, 1] <= y1 + pad)
+            inb = (b[:, 0] >= x0 - pad) & (b[:, 0] <= x1 + pad) & (b[:, 1] >= y0 - pad) & (b[:, 1] <= y1 + pad)
+            drop |= ina & inb
+        t.inside &= ~drop
 
     # ------------------------------------------------------------------ label evidence
     def _parallel_best(self, lb: _Label, a: np.ndarray, b: np.ndarray, cand: np.ndarray,
@@ -409,9 +428,97 @@ class _Detector:
                 out.append((far.copy(), int(s), arrow))
         return out
 
+    def _landing_leader(self, lb: _Label, usable: np.ndarray
+                        ) -> Optional[tuple[np.ndarray, int, bool, list[int]]]:
+        """Multileader with a landing (AutoCAD default; Revit shoulder): a short solid stroke
+        collinear with the text's middle line, ending just off the text box, joined at one
+        vertex to a leg (one or two strokes of the same pen) whose free end has an arrowhead /
+        dot or lies on another stroke at least as heavy. Returns (tip, target segment,
+        has terminator, leader rows) or None."""
+        t = self.table
+        h = lb.size
+        n = np.array([-lb.u[1], lb.u[0]])
+        x0, y0, x1, y1 = lb.lab.bbox
+        tol = max(0.05 * h, 0.15)
+        found = None
+        for s in self.seg_tree.query(shapely.box(x0 - 1.5 * h, y0 - 1.5 * h, x1 + 1.5 * h, y1 + 1.5 * h)):
+            s = int(s)
+            if t.curve[s] or t.small_closed[s]:
+                continue
+            st = self.page.styles.get(t.keys[t.style[s]])
+            if st is None or st.dashes:
+                continue  # leaders are solid
+            L = float(self.seg_len[s])
+            if not (0.5 * h <= L <= 5.0 * h):
+                continue
+            p1, p2 = t.xy[s, :2], t.xy[s, 2:]
+            if abs((p2[0] - p1[0]) * lb.u[1] - (p2[1] - p1[1]) * lb.u[0]) > PARALLEL_SIN * L:
+                continue  # a landing runs along the text
+            a1, a2 = float((p1 - lb.c) @ lb.u), float((p2 - lb.c) @ lb.u)
+            if a1 * a2 <= 0 or abs(float((0.5 * (p1 + p2) - lb.c) @ n)) > 0.6 * h:
+                continue  # beside / through the text, or not on its middle line
+            near, far, an = (p1, p2, a1) if abs(a1) < abs(a2) else (p2, p1, a2)
+            if not (lb.half - 0.3 * h <= abs(an) <= lb.half + 1.3 * h):
+                continue
+            side = 1.0 if an > 0 else -1.0
+            opp = lb.c - side * (lb.half + 0.8 * h) * lb.u
+            if any(int(c) != s and t.style[c] == t.style[s] and not t.small_closed[c]
+                   for c in self.seg_tree.query(shapely.Point(*opp), predicate="dwithin", distance=0.8 * h)):
+                continue  # same pen on both sides of the text: an inline (broken) label
+            rows, verts = [s], [near, far]
+            for _ in range(2):
+                nxt = []
+                for c in self.seg_tree.query(shapely.Point(*verts[-1]), predicate="dwithin", distance=tol):
+                    c = int(c)
+                    if c in rows or t.curve[c] or t.small_closed[c] or t.style[c] != t.style[s]:
+                        continue
+                    q1, q2 = t.xy[c, :2], t.xy[c, 2:]
+                    other = q2 if np.hypot(*(q1 - verts[-1])) <= tol else q1 if np.hypot(*(q2 - verts[-1])) <= tol else None
+                    if other is None:
+                        nxt = None  # the pen passes through the vertex: not a leader end
+                        break
+                    if any(np.hypot(*(other - v)) <= tol for v in verts):
+                        continue  # duplicate (forward + reversed) path item
+                    nxt.append((c, other))
+                if nxt is None or len(nxt) > 1:
+                    rows = []
+                    break
+                if not nxt:
+                    break
+                rows.append(nxt[0][0])
+                verts.append(nxt[0][1])
+            if len(rows) < 2:
+                continue
+            d0, d1 = verts[1] - verts[0], verts[2] - verts[1]
+            turn = abs(math.degrees(math.atan2(d0[0] * d1[1] - d0[1] * d1[0], float(d0 @ d1))))
+            if turn < 5.0 or sum(float(self.seg_len[r]) for r in rows) > 30.0 * h:
+                continue
+            tip = verts[-1]
+            if any(int(c) not in rows and t.style[c] == t.style[s] and not t.small_closed[c]
+                   for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.3 * h)):
+                continue  # the pen goes on: a polyline, not a leader
+            arrow = self.arrow_kd is not None and bool(self.arrow_kd.query_ball_point(tip, 0.3 * h))
+            w = st.width
+            best = None
+            for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * h):
+                c = int(c)
+                if c in rows or not usable[c] or t.style[c] == t.style[s]:
+                    continue
+                cst = self.page.styles.get(t.keys[t.style[c]])
+                d = _point_seg_dist(tip, t.xy[c, :2], t.xy[c, 2:])
+                if not arrow and (d > 0.3 * h or cst is None or cst.width + 0.01 < w):
+                    continue
+                if best is None or d < best[0]:
+                    best = (d, c)
+            if best is not None and (found is None or best[0] < found[0]):
+                found = (best[0], tip.copy(), best[1], arrow, rows)
+        return None if found is None else found[1:]
+
     def _vote_labels(self) -> list[tuple[int, Optional[str], Sequence[str]]]:
         """For every label, the style of the stroke it annotates."""
         t = self.table
+        self.leader_rows = np.zeros(len(t), dtype=bool)
+        self.landing_tips: dict[int, tuple[np.ndarray, bool]] = {}
         if not self.labels or not len(t):
             return []
         a, b = t.xy[:, :2], t.xy[:, 2:]
@@ -422,6 +529,12 @@ class _Detector:
             x0, y0, x1, y1 = lb.lab.bbox
             cand = self.seg_tree.query(shapely.box(x0 - 2.2 * h, y0 - 2.2 * h, x1 + 2.2 * h, y1 + 2.2 * h))
             cand = cand[usable[cand]]
+            ml = self._landing_leader(lb, usable)
+            if ml is not None:  # the leader's own strokes never vote and are never pipe
+                self.leader_rows[ml[3]] = True
+                self.landing_tips[lb.idx] = (ml[0], ml[2])
+                votes.append((int(t.style[ml[1]]), lb.lab.system, lb.systems))
+                continue
             best = self._parallel_best(lb, a, b, cand)
             leader = self._tip_target_raw(lb, usable)
             chosen: Optional[int] = None
@@ -456,7 +569,7 @@ class _Detector:
         tol = self.tol
         # straight pipe strokes, plus open arcs of a pipe pen (filleted bends) as one chord
         # per arc; closed curves are riser circles / symbols and never pipe
-        straight = pipe_style[t.style] & t.inside & ~t.small_closed & ~t.curve
+        straight = pipe_style[t.style] & t.inside & ~t.small_closed & ~t.curve & ~self.leader_rows
         chords, chord_style, used_rows = self._arc_chords(pipe_style)
         self.pipe_seg = straight.copy()
         self.pipe_seg[used_rows] = True
@@ -556,7 +669,15 @@ class _Detector:
                 pen = np.array([(1.0 * h if (s and s not in lb.systems) else 0.0) for s in es])
             best = self._parallel_best(lb, a, b, cand, pen)
             leader = None
-            for tip, _s, arrow in self._leader_tips(lb, exclude_style=pipe_style):
+            if lb.idx in self.landing_tips:
+                tip, arrow = self.landing_tips[lb.idx]
+                for e in self.edge_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * h):
+                    d = _point_seg_dist(tip, a[e], b[e])
+                    p_sys = edge_sys[e]
+                    d += 1.0 * h if (lb.systems and p_sys and p_sys not in lb.systems) else 0.0
+                    if leader is None or d < leader[0]:
+                        leader = (d, int(e), tip, True)
+            for tip, _s, arrow in ([] if leader is not None else self._leader_tips(lb, exclude_style=pipe_style)):
                 for e in self.edge_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * h):
                     d = _point_seg_dist(tip, a[e], b[e]) - (0.2 * h if arrow else 0.0)
                     p_sys = edge_sys[e]

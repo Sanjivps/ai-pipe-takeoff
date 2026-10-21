@@ -225,6 +225,12 @@ def classify_styles(
         for s in syss:
             sys_votes[si][s] += 1.0 / len(syss)
 
+    # Label evidence must be proportionate to the pen's extent: a background pen (ceiling
+    # grid, floor tile, casework) collects a few stray votes over a huge length. Compare
+    # each pen's hits per pt with the best-labelled pen's (floor: tiny pens can't set the bar).
+    dens = hits / np.maximum(tot, 100.0 * text)
+    ref_dens = float(dens[hits >= 2].max()) if (hits >= 2).any() else 0.0
+
     legend_map: dict[str, set[str]] = {}
     if legend is not None:
         for lt in legend.line_types or []:
@@ -243,8 +249,8 @@ def classify_styles(
         prior -= 0.25 * max(0.0, 0.85 - f_axial[i]) / 0.85
         if _is_gray(color) and color_lightness(color) > 0.35:
             prior -= 0.3
-        if _dash_numbers(dashes) >= 4:
-            prior -= 0.35  # dash-dot: centre / grid / property lines
+        dash_dot = 0.35 if _dash_numbers(dashes) >= 4 else 0.0
+        prior -= dash_dot  # dash-dot: centre / grid / property lines
         prior -= 0.3 * max(0.0, f_paired[i] - 0.35) / 0.65
         h = int(hits[i])
         score = prior + (min(0.4, 0.15 + 0.1 * h) if h else -0.15)
@@ -258,7 +264,9 @@ def classify_styles(
             source = "override"
             is_pipe = val is not None
             system = val if val in SYSTEMS and val != "UNKNOWN" else None
-        elif key in legend_map and prior >= 0.3:
+        elif key in legend_map and prior + dash_dot >= 0.3:
+            # An explicit legend linetype outranks the dash-dot 'centre line' prior (legend
+            # line types exist only for rows naming a pipe system); the geometry guards stay.
             source, is_pipe = "legend", True
             sy = legend_map[key]
             system = next(iter(sy)) if len(sy) == 1 else label_sys
@@ -268,7 +276,9 @@ def classify_styles(
                 source, is_pipe, system = "layer", lp, lsys if lp else None
                 if lp and system is None:
                     system = label_sys
-            elif h >= 1 and score >= 0.5:
+            elif h >= 1 and score >= 0.5 and not (prior < 0.45 and dens[i] < 0.1 * ref_dens):
+                # (a weak-shape pen - gray, dash-dot, curvy - whose few votes are spread over
+                # a huge length is background linework: tile / ceiling grid, casework)
                 source, is_pipe, system = "labels", True, label_sys
         if is_pipe and source != "override":
             score = max(score, 0.55)

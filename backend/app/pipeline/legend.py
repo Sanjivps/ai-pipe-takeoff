@@ -1374,9 +1374,10 @@ def merge_legends(a: Legend, b: Legend) -> Legend:
         out.abbreviations.setdefault(k, v)
     for k, v in _sanitize_aliases(b.system_aliases).items():
         out.system_aliases.setdefault(k, v)
-    seen_lt = {(x.system, x.style, x.label, x.abbreviation) for x in out.line_types}
+    # per page: every sheet keeps its own sample boxes (pipe detection skips them)
+    seen_lt = {(x.system, x.style, x.label, x.abbreviation, x.page) for x in out.line_types}
     for x in b.line_types:
-        key = (x.system, x.style, x.label, x.abbreviation)
+        key = (x.system, x.style, x.label, x.abbreviation, x.page)
         if key not in seen_lt:
             seen_lt.add(key)
             out.line_types.append(replace(x))

@@ -554,6 +554,17 @@ def test_merge_legends_precedence_and_immutability():
     assert merge_legends(Legend(), Legend()) == Legend()
 
 
+def test_merge_legends_keeps_each_pages_line_type_samples():
+    """Two plan sheets carrying the same legend: both keep their sample boxes, so pipe
+    detection can skip the samples on each sheet; same-page duplicates still collapse."""
+    def sheet(page: int) -> Legend:
+        return Legend(line_types=[LegendLineType("CW", "COLD WATER", (1960, 160, 2020, 172), "w0.50|#000000||", None, page),
+                                  LegendLineType("SAN", "SANITARY", (1960, 180, 2020, 192), "w1.00|#000000||", None, page)])
+
+    m = merge_legends(merge_legends(sheet(0), sheet(1)), sheet(1))
+    assert sorted((lt.page, lt.system) for lt in m.line_types) == [(0, "CW"), (0, "SAN"), (1, "CW"), (1, "SAN")]
+
+
 def test_dense_page_performance():
     rng = random.Random(3)
     styles = {k: Style(k, 0.5, "#000000", d, "") for k, d in (("w0.50|#000000||", ""), ("w0.50|#000000|6 3|", "6 3"))}

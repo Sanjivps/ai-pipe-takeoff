@@ -15,6 +15,7 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
+import pymupdf
 import pytest
 
 from app.pipeline.pipe_network import detect_pipes
@@ -658,3 +659,211 @@ def test_style_stats_on_the_plan(variant_metrics):
     assert cls["w0.30|#7a7a7a|18 4 3 4|"] is None  # grid
     pipes_first = [s.classification is not None for s in r.result.style_stats]
     assert pipes_first == sorted(pipes_first, reverse=True)
+
+
+# =========================================================================== regressions
+
+LEADER = style_key(0.3)  # multileader pen: thinner than any pipe pen
+
+
+def _multileader(pb: PageBuilder, text: str, tip, elbow, terminator: str = "arrow", landing: float = 8.0):
+    """AutoCAD / Revit multileader: tip on the pipe -> elbow -> horizontal landing -> text.
+
+    The landing runs from ``elbow`` away from the tip side; the text starts one landing
+    gap (~1 text height) past its end. ``terminator``: arrow | dot | none."""
+    side = 1.0 if elbow[0] >= tip[0] else -1.0
+    end = (elbow[0] + side * landing, elbow[1])
+    pb.add_polyline([tip, elbow, end], LEADER)
+    if terminator == "arrow":
+        ux, uy = elbow[0] - tip[0], elbow[1] - tip[1]
+        L = math.hypot(ux, uy)
+        ux, uy = ux / L, uy / L
+        bx, by = tip[0] + ux * 4.0, tip[1] + uy * 4.0
+        pb.add_polyline([tip, (bx - uy * 1.4, by + ux * 1.4), (bx + uy * 1.4, by - ux * 1.4)], LEADER, closed=True)
+    elif terminator == "dot":
+        pts = [(tip[0] + 1.0 * math.cos(k * math.pi / 4), tip[1] + 1.0 * math.sin(k * math.pi / 4)) for k in range(8)]
+        pb.add_polyline(pts, LEADER, closed=True, curve=True)
+    w = pymupdf.get_text_length(text, "helv", 7.0)
+    cx = end[0] + side * (7.0 + w / 2)
+    return label(pb, text, (cx, elbow[1]))
+
+
+def _landing_sheet(pipe_pen: str, terminators=("arrow", "dot", "arrow", "none")) -> tuple[PageBuilder, list]:
+    """CW main 1-1/2" -> 1-1/4" (drawn joint at x=500) with three 1" branches; every
+    label sits on a multileader with a landing."""
+    pb = PageBuilder()
+    pb.add_line((100, 300), (500, 300), pipe_pen)
+    pb.add_line((500, 300), (900, 300), pipe_pen)
+    for x in (600, 700, 800):
+        pb.add_line((x, 300), (x, 420), pipe_pen)
+    t = list(terminators)
+    labels = [
+        _multileader(pb, '1-1/2" CW', (250, 300), (270, 260), t[0]),
+        _multileader(pb, '1-1/4" CW', (850, 300), (870, 250), t[1]),
+        _multileader(pb, '1" CW', (600, 380), (630, 350), t[2]),
+        _multileader(pb, '1" CW', (700, 380), (730, 350), t[3]),
+    ]
+    return pb, labels
+
+
+@pytest.mark.parametrize("pipe_pen", [CW, PEN], ids=["dedicated-pen", "shared-pen"])
+@pytest.mark.parametrize("terminators", [("arrow", "dot", "arrow", "none"), ("arrow",) * 4, ("dot",) * 4])
+def test_multileader_with_landing_votes_for_the_pipe_and_is_never_pipe(pipe_pen, terminators):
+    """Labels on multileaders with a landing (the CAD default): the leader pen must not
+    collect the votes, become a 'pipe' or make leader-elbow fittings."""
+    pb, labels = _landing_sheet(pipe_pen, terminators)
+    res = _run(pb, labels)
+    by = {s.style: s for s in res.style_stats}
+    assert by[LEADER].classification is None, by[LEADER]
+    assert by[pipe_pen].classification in ("CW", "UNKNOWN") and by[pipe_pen].label_hits == 4
+    assert all(p.style != LEADER for p in res.pipes)
+    assert "elbow_other" not in _types(res)
+    assert _types(res) == Counter({"tee": 3, "reducer": 1})
+    assert (_pipe_near(res, (200, 300)).system, _pipe_near(res, (200, 300)).size_in) == ("CW", 1.5)
+    assert _pipe_near(res, (650, 300)).size_in == 1.25
+    for x in (600, 700, 800):  # labeled, or sized from its labeled look-alike siblings
+        assert (_pipe_near(res, (x, 400)).system, _pipe_near(res, (x, 400)).size_in) == ("CW", 1.0)
+    assert sum(_length(p.points) for p in res.pipes) == pytest.approx(800 + 3 * 120, abs=0.5)
+    assert not any("could not be matched" in w for w in res.warnings)
+
+
+def test_landing_detection_matches_the_single_segment_leader_case():
+    """Same sheet with plain single-segment leaders (no landing): identical takeoff."""
+    pb, labels = _landing_sheet(CW)
+    pb2 = PageBuilder()
+    pb2.add_line((100, 300), (500, 300), CW)
+    pb2.add_line((500, 300), (900, 300), CW)
+    for x in (600, 700, 800):
+        pb2.add_line((x, 300), (x, 420), CW)
+    labels2 = []
+    for lab, tip in zip(labels, [(250, 300), (850, 300), (600, 380), (700, 380)]):
+        lb = label(pb2, lab.raw, ((lab.bbox[0] + lab.bbox[2]) / 2, (lab.bbox[1] + lab.bbox[3]) / 2))
+        pb2.add_arrow((lab.bbox[0] - 2.0, (lab.bbox[1] + lab.bbox[3]) / 2), tip, LEADER)
+        labels2.append(lb)
+
+    def summary(res):
+        return sorted((p.system, p.size_in, round(_length(p.points), 1)) for p in res.pipes), _types(res)
+
+    assert summary(_run(pb, labels)) == summary(_run(pb2, labels2))
+
+
+def test_pipe_polyline_ending_near_a_label_is_not_a_landing_leader():
+    """A short pipe polyline that ends beside its own label is still pipe."""
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), CW)
+    pb.add_polyline([(400, 300), (400, 260), (430, 260)], CW)  # branch with an elbow, ends at the text
+    lab = label(pb, '1" CW', (430 + 7.0 + pymupdf.get_text_length('1" CW', "helv", 7.0) / 2, 260))
+    res = _run(pb, [label(pb, '2" CW', (200, 294.4)), lab])
+    assert _length(_pipe_near(res, (400, 280)).points) == pytest.approx(70, abs=0.5)
+    assert _types(res) == Counter({"tee": 1, "elbow_90": 1})
+
+
+def test_legend_samples_on_a_plan_sheet_are_not_pipes():
+    pb = PageBuilder()
+    pb.add_line((100, 300), (600, 300), CW)
+    pb.add_line((100, 400), (600, 400), SAN)
+    pb.add_line((900, 100), (960, 100), CW)  # the sheet's own legend: one sample per system
+    pb.add_line((900, 120), (960, 120), SAN)
+    pb.add_text("DOMESTIC COLD WATER", (1030, 100))
+    pb.add_text("SANITARY WASTE", (1030, 120))
+    labels = [label(pb, '1"CW', (300, 294.4)), label(pb, '4"S', (300, 394.4))]
+    legend = Legend(line_types=[
+        LegendLineType("CW", "DOMESTIC COLD WATER", (900, 98, 960, 102), style=CW, page=0),
+        LegendLineType("SAN", "SANITARY WASTE", (900, 118, 960, 122), style=SAN, page=0),
+    ])
+    res = _run(pb, labels, legend=legend)
+    assert sorted((p.system, round(_length(p.points))) for p in res.pipes) == [("CW", 500), ("SAN", 500)]
+    assert not any("without size" in w for w in res.warnings)
+    # a sample box on ANOTHER page, or an LLM-read entry (no page), excludes nothing here
+    for page in (3, None):
+        other = Legend(line_types=[replace(lt, page=page) for lt in legend.line_types])
+        assert len(_run(pb, labels, legend=other).pipes) == 4
+    # a real pipe merely passing through a sample box is kept
+    pb.add_line((880, 110), (1100, 110), CW)
+    res = _run(pb, labels + [label(pb, '1"CW', (1050, 104.4))], legend=legend)
+    assert _length(_pipe_near(res, (1000, 110)).points) == pytest.approx(220, abs=0.5)
+
+
+def test_dash_dot_pen_defined_by_the_legend_is_a_pipe_with_a_single_label():
+    hwr = style_key(0.5, "#000000", "8 3 0 3 0 3")  # dash-dot-dot
+    vent = style_key(0.6, "#000000", "10 3 1.5 3")  # dash-dot
+    pb = PageBuilder()
+    pb.add_line((100, 300), (700, 300), hwr)
+    pb.add_line((400, 300), (400, 150), hwr)
+    pb.add_line((100, 500), (700, 500), vent)
+    pb.add_line((100, 500), (100, 650), vent)
+    # one label for the HWR pen; the vent pen carries none (split size/system notes elsewhere)
+    labels = [label(pb, '1/2" HWR', (250, 294.4))]
+    legend = Legend(line_types=[
+        LegendLineType("HWR", "DOMESTIC HOT WATER RETURN", (0, 0, 50, 5), style=hwr),
+        LegendLineType("VENT", "VENT", (0, 10, 50, 15), style=vent),
+    ])
+    res = _run(pb, labels, legend=legend)
+    by = {s.style: s for s in res.style_stats}
+    assert by[hwr].classification == "HWR" and by[vent].classification == "VENT"
+    assert sorted(p.system for p in res.pipes) == ["HWR", "HWR", "VENT"]
+    assert sum(_length(p.points) for p in res.pipes if p.system == "VENT") == pytest.approx(750, abs=0.5)
+    # without the legend, a dash-dot pen with no labels is still a centre / grid line
+    pb2 = PageBuilder()
+    pb2.add_line((100, 300), (700, 300), hwr)
+    pb2.add_line((100, 400), (700, 400), CW)
+    res2 = _run(pb2, [label(pb2, '1"CW', (300, 394.4))])
+    assert [p.system for p in res2.pipes] == ["CW"]
+    assert next(s for s in res2.style_stats if s.style == hwr).classification is None
+
+
+def _add_gray_grid(src: Path, dst: Path, specs: dict) -> None:
+    """Copy ``src`` with a 0.25 pt #999999 ceiling / tile grid drawn into some views:
+    ``specs`` = {page: (bbox, dx, dy, broken at intersections)}."""
+    doc = pymupdf.open(str(src))
+    try:
+        for pno, ((x0, y0, x1, y1), dx, dy, broken) in specs.items():
+            sh = doc[pno].new_shape()
+            xs = [x0 + k * dx for k in range(int((x1 - x0) / dx) + 1)]
+            ys = [y0 + k * dy for k in range(int((y1 - y0) / dy) + 1)]
+            if broken:
+                for y in ys:
+                    for a, b in zip(xs[:-1], xs[1:]):
+                        sh.draw_line((a, y), (b, y))
+                for x in xs:
+                    for a, b in zip(ys[:-1], ys[1:]):
+                        sh.draw_line((x, a), (x, b))
+            else:
+                for y in ys:
+                    sh.draw_line((x0, y), (x1, y))
+                for x in xs:
+                    sh.draw_line((x, y0), (x, y1))
+            sh.finish(color=(0.6, 0.6, 0.6), width=0.25)
+            sh.commit()
+        doc.save(str(dst))
+    finally:
+        doc.close()
+
+
+def test_dense_gray_background_grid_is_not_pipe(tmp_path):
+    """A ceiling / tile grid collects a few stray label votes over a huge length: it must
+    not become pipe (on real-size sets it inflated LF ~35x and added 10k+ fittings)."""
+    if not (GENERATED / "set_basic.pdf").exists():
+        pytest.skip("generated fixtures missing")
+    import json
+    import shutil
+
+    truth = json.loads((GENERATED / "set_basic.truth.json").read_text())
+    specs = {}
+    for i, tp in enumerate(truth["pages"]):
+        if tp["sheet_number"] in ("P1.0A", "P1.1"):
+            v = max((v for v in tp["views"] if v["kind"] == "plan"),
+                    key=lambda v: (v["bbox"][2] - v["bbox"][0]) * (v["bbox"][3] - v["bbox"][1]))
+            p11 = tp["sheet_number"] == "P1.1"
+            specs[i] = (tuple(v["bbox"]), 72.0 if p11 else 36.0, 72.0, p11)
+    assert len(specs) == 2
+    _add_gray_grid(GENERATED / "set_basic.pdf", tmp_path / "set_grid.pdf", specs)
+    shutil.copy(GENERATED / "set_basic.truth.json", tmp_path / "set_grid.truth.json")
+    clean, grid = analyze_variant("set_basic"), analyze_variant("set_grid", tmp_path)
+    gray = style_key(0.25, "#999999")
+    for i in specs:
+        c, g = clean[i].result, grid[i].result
+        stat = next(s for s in g.style_stats if s.style == gray)
+        assert stat.classification is None, stat
+        assert sum(_length(p.points) for p in g.pipes) == pytest.approx(sum(_length(p.points) for p in c.pipes), rel=0.005)
+        assert _types(g) == _types(c)
