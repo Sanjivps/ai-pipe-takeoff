@@ -301,9 +301,10 @@ export function SheetPanel() {
   const sheet = detail.sheet;
   const [editing, setEditing] = useState(false);
   const kind = sheetKindText(sheet.discipline, sheet.sheet_type);
-  const warnings = sheet.is_raster
-    ? sheet.warnings.filter((w) => !isRasterNotice(w))
-    : sheet.warnings;
+  // The scale warning is shown in the Scale section; scanned-sheet notices in the banner.
+  const warnings = sheet.warnings.filter(
+    (w) => w !== sheet.scale.warning && !(sheet.is_raster && isRasterNotice(w)),
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="border-b border-line px-4 py-3">
