@@ -21,7 +21,7 @@ from .geom import (Pt, Vec, add, angle_between, bbox_of, cumulative, dist, mul, 
 from .layout import HARD, Obstacles, rect_polygon
 from .model import DEFAULT_TOKENS, SYSTEM_RANK, Label, Run, View
 
-LABEL_SIZE = 7.0  # pt, pipe labels (≈ 5 pt cap height, 3/32" CAD text at half size... full size 1/16")
+LABEL_SIZE = 7.0  # pt Helvetica (~5 pt cap height): the client's label height at full sheet size
 GAP_PAD = 2.5  # pt of clear space between a label and the broken pipe ends
 RISER_R = 3.4  # pt, radius of the riser circle
 ANGLE_TOL = 12.0  # deg, tolerance for 90/45 classification
