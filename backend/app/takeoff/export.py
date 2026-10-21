@@ -35,7 +35,7 @@ from typing import Any, Mapping, Optional
 
 import cv2
 import numpy as np
-import pymupdf
+import pikepdf
 from openpyxl import Workbook
 from openpyxl.cell import Cell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -43,6 +43,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
+from app import pdfdraw
+from app.pipeline import pdf_engine
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
 from app.systems import SYSTEMS
 from app.takeoff.compute import fitting_name, natural_sort_key, sheet_label, sheet_labels, system_name
@@ -612,18 +614,10 @@ _REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 
 
 class _Fonts:
-    """Embedded Helvetica (regular + bold) with full Unicode coverage (—, °, ½ …)."""
-
-    def __init__(self) -> None:
-        self.regular = pymupdf.Font("helv")
-        self.bold = pymupdf.Font("hebo")
-
-    def install(self, page: pymupdf.Page) -> None:
-        page.insert_font(fontname=_FONT_REGULAR, fontbuffer=self.regular.buffer)
-        page.insert_font(fontname=_FONT_BOLD, fontbuffer=self.bold.buffer)
+    """Standard Helvetica (regular + bold), WinAnsi encoded (—, °, ½, … included)."""
 
     def width(self, text: str, size: float, bold: bool = False) -> float:
-        return (self.bold if bold else self.regular).text_length(text, fontsize=size)
+        return pdfdraw.text_width(text, size, "Helvetica-Bold" if bold else "Helvetica")
 
     def fit(self, text: str, size: float, max_width: float, bold: bool = False) -> str:
         """Truncate ``text`` with an ellipsis so it fits ``max_width``."""
@@ -654,14 +648,32 @@ class _Fonts:
         return [self.fit(line, size, max_width, bold) for line in lines] or [""]
 
 
+def _text(shape: pdfdraw.Shape, point: tuple[float, float], text: str, size: float, *, bold: bool = False,
+          color: tuple[float, float, float] = _INK, rotate: int = 0) -> None:
+    shape.insert_text(point, text, fontsize=size, fontname=_FONT_BOLD if bold else _FONT_REGULAR,
+                      basefont="Helvetica-Bold" if bold else "Helvetica", color=color, rotate=rotate)
+
+
+class _Source:
+    """One uploaded drawing file: pikepdf for copying pages, PDFium for rendering them."""
+
+    def __init__(self, pike: pikepdf.Pdf, engine: pdf_engine.PdfFile) -> None:
+        self.pike = pike
+        self.engine = engine
+
+    @property
+    def page_count(self) -> int:
+        return len(self.pike.pages)
+
+
 class _SourceCache:
-    """Open source PDFs once; ``insert_pdf`` then reuses its graft map per document."""
+    """Open source PDFs once; pages copied from one source share its fonts and images."""
 
     def __init__(self) -> None:
-        self._docs: dict[str, pymupdf.Document] = {}
+        self._docs: dict[str, _Source] = {}
         self._errors: dict[str, str] = {}
 
-    def get(self, path: str) -> pymupdf.Document:
+    def get(self, path: str) -> _Source:
         if path in self._errors:
             raise RuntimeError(self._errors[path])
         doc = self._docs.get(path)
@@ -671,24 +683,52 @@ class _SourceCache:
                 self._errors[path] = "the uploaded drawing file is missing"
                 raise RuntimeError(self._errors[path])
             try:
-                doc = pymupdf.open(path)
+                pike = pikepdf.open(path)
+            except pikepdf.PasswordError as exc:
+                self._errors[path] = "the uploaded drawing file is password-protected or not a PDF"
+                raise RuntimeError(self._errors[path]) from exc
             except Exception as exc:  # corrupt / unsupported
                 self._errors[path] = "the uploaded drawing file could not be opened"
                 raise RuntimeError(self._errors[path]) from exc
-            if not doc.is_pdf or (doc.needs_pass and not doc.authenticate("")):
-                doc.close()
+            try:
+                engine = pdf_engine.PdfFile(path)
+            except pdf_engine.PdfPasswordError as exc:
+                pike.close()
                 self._errors[path] = "the uploaded drawing file is password-protected or not a PDF"
-                raise RuntimeError(self._errors[path])
-            self._docs[path] = doc
+                raise RuntimeError(self._errors[path]) from exc
+            except Exception as exc:
+                pike.close()
+                self._errors[path] = "the uploaded drawing file could not be opened"
+                raise RuntimeError(self._errors[path]) from exc
+            doc = self._docs[path] = _Source(pike, engine)
         return doc
 
     def close(self) -> None:
         for doc in self._docs.values():
-            try:
-                doc.close()
-            except Exception:  # pragma: no cover - best effort
-                pass
+            for closable in (doc.engine, doc.pike):
+                try:
+                    closable.close()
+                except Exception:  # pragma: no cover - best effort
+                    pass
         self._docs.clear()
+
+
+def _pdf_date(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("D:%Y%m%d%H%M%SZ")
+
+
+def _drop_interactive_annots(page: pikepdf.Page) -> None:
+    """Links and form fields of a copied page point back into the source document."""
+    annots = page.obj.get("/Annots")
+    if not isinstance(annots, pikepdf.Array):
+        return
+    keep = [a for a in annots if not (isinstance(a, pikepdf.Dictionary)
+                                      and a.get("/Subtype") in (pikepdf.Name.Link, pikepdf.Name.Widget))]
+    if len(keep) != len(annots):
+        if keep:
+            page.obj.Annots = pikepdf.Array(keep)
+        else:
+            del page.obj["/Annots"]
 
 
 def to_marked_pdf(
@@ -698,53 +738,61 @@ def to_marked_pdf(
 
     ``include_existing`` must be the setting the takeoff was built with (when omitted it is
     inferred from the takeoff lines). Pages whose source cannot be read are listed on the
-    summary instead of aborting the export.
+    summary instead of aborting the export. Uses the PDF engine: call under
+    ``pdf_extract.PDF_LOCK`` when other threads may be analyzing.
     """
     fonts = _Fonts()
-    out = pymupdf.open()
+    out = pikepdf.new()
     sources = _SourceCache()
     problems: list[str] = []
     bookmarks: list[tuple[str, int]] = []  # (title, 0-based page in `out`)
     if include_existing is None:
         include_existing = any(line.existing for line in takeoff.lines)
     try:
-        for mp in pages:
-            label = mp.title_label
-            try:
-                src = sources.get(mp.pdf_path)
-                if not 0 <= mp.page_index < src.page_count:
-                    raise RuntimeError(f"page {mp.page_index + 1} is not in the uploaded drawing file")
-                # final=False keeps the graft map, so fonts/images shared by pages of one source are copied once.
-                out.insert_pdf(src, from_page=mp.page_index, to_page=mp.page_index, links=False, widgets=False,
-                               final=False)
-            except Exception as exc:
-                log.warning("marked pdf: skipping %s: %s", label, exc)
-                problems.append(f"{label} is not in this PDF: {exc}.")
-                continue
-            page = out[out.page_count - 1]
-            try:
-                _PageMarker(page, mp, fonts, project_name, takeoff, include_existing).draw()
-            except Exception:  # keep the clean page rather than failing the export
-                log.exception("marked pdf: overlay failed on %s", label)
-                problems.append(f"{label}: the markup could not be drawn on this page, so it is shown clean.")
-            title = f"{label} — {mp.sheet.title}" if mp.sheet.title else label
-            bookmarks.append((title, out.page_count - 1))
+        with pdf_engine.PDF_LOCK:
+            for mp in pages:
+                label = mp.title_label
+                try:
+                    src = sources.get(mp.pdf_path)
+                    if not 0 <= mp.page_index < src.page_count:
+                        raise RuntimeError(f"page {mp.page_index + 1} is not in the uploaded drawing file")
+                    # pikepdf copies the page's resources once per source document
+                    out.pages.append(src.pike.pages[mp.page_index])
+                except Exception as exc:
+                    log.warning("marked pdf: skipping %s: %s", label, exc)
+                    problems.append(f"{label} is not in this PDF: {exc}.")
+                    continue
+                page = out.pages[len(out.pages) - 1]
+                _drop_interactive_annots(page)
+                try:
+                    view = src.engine.load_page(mp.page_index)
+                    try:
+                        _PageMarker(out, page, view, mp, fonts, project_name, takeoff, include_existing).draw()
+                    finally:
+                        view.close()
+                except Exception:  # keep the clean page rather than failing the export
+                    log.exception("marked pdf: overlay failed on %s", label)
+                    problems.append(f"{label}: the markup could not be drawn on this page, so it is shown clean.")
+                title = f"{label} — {mp.sheet.title}" if mp.sheet.title else label
+                bookmarks.append((title, len(out.pages) - 1))
 
-        # Written into `out` itself (in front of the drawings) so the embedded fonts are shared.
+        # Written into `out` itself, in front of the drawings.
         n_summary = _SummaryWriter(out, fonts, takeoff, project_name, problems).build()
 
-        toc: list[list[Any]] = [[1, "Takeoff summary", 1]]
-        toc += [[1, title, index + n_summary + 1] for title, index in bookmarks]
-        out.set_toc(toc)
-        out.set_metadata(
-            {
-                "title": f"{project_name} — Piping takeoff markup",
-                "subject": "Quantity takeoff with marked-up drawings",
-                "creationDate": pymupdf.get_pdf_now(),
-                "modDate": pymupdf.get_pdf_now(),
-            }
-        )
-        return out.tobytes(garbage=1, deflate=True)
+        with out.open_outline() as outline:
+            outline.root.append(pikepdf.OutlineItem("Takeoff summary", 0))
+            for title, index in bookmarks:
+                outline.root.append(pikepdf.OutlineItem(title, index + n_summary))
+        now = _pdf_date(datetime.now(timezone.utc))
+        out.docinfo = out.make_indirect(pikepdf.Dictionary(
+            Title=pikepdf.String(f"{project_name} — Piping takeoff markup"),
+            Subject=pikepdf.String("Quantity takeoff with marked-up drawings"),
+            CreationDate=pikepdf.String(now),
+            ModDate=pikepdf.String(now),
+        ))
+        buf = io.BytesIO()
+        out.save(buf, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
+        return buf.getvalue()
     finally:
         sources.close()
         out.close()
@@ -755,7 +803,7 @@ def to_marked_pdf(
 class _SummaryWriter:
     """Lays out the takeoff summary on US-Letter landscape pages at the front of ``doc``.
 
-    Each page is drawn through one :class:`pymupdf.Shape` (a single content stream);
+    Each page is drawn through one :class:`~app.pdfdraw.Shape` (a single content stream);
     shape text is emitted after shape graphics, so bands and swatches always sit
     underneath the text.
     """
@@ -765,7 +813,7 @@ class _SummaryWriter:
     FS = 7.6
     BOTTOM = H - M - 10.0  # lowest y for content (the page footer goes below)
 
-    def __init__(self, doc: pymupdf.Document, fonts: _Fonts, takeoff: Takeoff, project_name: str,
+    def __init__(self, doc: pikepdf.Pdf, fonts: _Fonts, takeoff: Takeoff, project_name: str,
                  problems: Sequence[str]) -> None:
         self.doc = doc
         self.f = fonts
@@ -773,7 +821,8 @@ class _SummaryWriter:
         self.project = project_name
         self.problems = list(problems)
         self.count = 0  # summary pages written so far; they occupy doc pages 0..count-1
-        self.shape: Optional[pymupdf.Shape] = None
+        self.shape: Optional[pdfdraw.Shape] = None
+        self.page: Optional[pikepdf.Page] = None
         self.y = 0.0
         self.priced = any(line.extended_cost is not None for line in takeoff.lines)
         self.columns = self._columns()
@@ -781,15 +830,14 @@ class _SummaryWriter:
     # -- primitives
     def _new_page(self) -> None:
         self._flush()
-        page = self.doc.new_page(pno=self.count, width=self.W, height=self.H)
+        self.page = pdfdraw.new_page(self.doc, self.W, self.H, index=self.count)
         self.count += 1
-        self.f.install(page)
-        self.shape = page.new_shape()
+        self.shape = pdfdraw.Shape(self.H)
         self.y = self.M
 
     def _flush(self) -> None:
-        if self.shape is not None:
-            self.shape.commit()
+        if self.shape is not None and self.page is not None:
+            self.shape.commit(self.doc, self.page)
             self.shape = None
 
     def _text(self, x: float, y: float, text: str, size: float, *, bold: bool = False,
@@ -797,13 +845,12 @@ class _SummaryWriter:
         assert self.shape is not None
         if right:
             x -= self.f.width(text, size, bold)
-        self.shape.insert_text((x, y), text, fontsize=size, fontname=_FONT_BOLD if bold else _FONT_REGULAR,
-                               color=color)
+        _text(self.shape, (x, y), text, size, bold=bold, color=color)
 
     def _box(self, x0: float, y0: float, x1: float, y1: float, fill: tuple[float, float, float],
              stroke: Optional[tuple[float, float, float]] = None, width: float = 0.6) -> None:
         assert self.shape is not None
-        self.shape.draw_rect(pymupdf.Rect(x0, y0, x1, y1))
+        self.shape.draw_rect((x0, y0, x1, y1))
         self.shape.finish(color=stroke, fill=fill, width=width)
 
     def _ensure(self, height: float, *, table_header: bool = False) -> None:
@@ -947,7 +994,7 @@ class _SummaryWriter:
                            color=_MUTED if muted else _INK)
             x += width + 8
         self.shape.draw_line((self.M, self.y + self.ROW_H), (self.W - self.M, self.y + self.ROW_H))
-        self.shape.finish(color=_RULE, width=0.4, closePath=False)
+        self.shape.finish(color=_RULE, width=0.4, close_path=False)
         self.y += self.ROW_H
 
     def _notes(self) -> None:
@@ -971,7 +1018,8 @@ class _SummaryWriter:
         n = self.count
         left = self.f.fit(f"{self.project}  ·  Piping takeoff summary", 7, self.W / 2)
         for i in range(n):
-            self.shape = self.doc[i].new_shape()
+            self.page = self.doc.pages[i]
+            self.shape = pdfdraw.Shape(self.H)
             self._text(self.M, self.H - self.M / 2, left, 7, color=_MUTED)
             self._text(self.W - self.M, self.H - self.M / 2, f"Page {i + 1} of {n}", 7, color=_MUTED, right=True)
             self._flush()
@@ -1005,26 +1053,28 @@ class _PageMarker:
     """Draws the takeoff overlay, legend and footer onto one copied drawing page.
 
     Item geometry is in display space (top-left origin after /Rotate); PDF drawing
-    happens in unrotated page space, so every point goes through
-    ``page.derotation_matrix`` and text is rotated by ``page.rotation`` to read
-    upright on screen. The page is drawn with its rotation temporarily cleared
-    (see :meth:`draw`) and the legend goes where it hides the least (see
-    :meth:`_legend_rect`).
+    happens in unrotated page space (top-left of the visible page box, y down), so
+    every point goes through the derotation matrix and text is rotated by the page's
+    /Rotate to read upright on screen. ``view`` is the same page opened in the PDF
+    engine (geometry, and a render for legend placement); the legend goes where it
+    hides the least (see :meth:`_legend_rect`).
     """
 
-    def __init__(self, page: pymupdf.Page, mp: MarkedPage, fonts: _Fonts, project: str, takeoff: Takeoff,
-                 include_existing: bool) -> None:
+    def __init__(self, doc: pikepdf.Pdf, page: pikepdf.Page, view: pdf_engine.Page, mp: MarkedPage, fonts: _Fonts,
+                 project: str, takeoff: Takeoff, include_existing: bool) -> None:
+        self.doc = doc
         self.page = page
+        self.view = view
         self.mp = mp
         self.f = fonts
         self.project = project
         self.takeoff = takeoff
         self.include_existing = include_existing
-        self.W = float(page.rect.width)
-        self.H = float(page.rect.height)
+        self.W = float(view.width)
+        self.H = float(view.height)
         self.k = min(3.0, max(0.75, max(self.W, self.H) / 1224.0))  # stroke/text scale vs an 11x17 sheet
-        self.m = page.derotation_matrix  # display -> unrotated (CropBox-relative) page space
-        self.rot = int(page.rotation) % 360
+        self.m = pdf_engine.invert(view.rotation_matrix)  # display -> unrotated page space
+        self.rot = int(view.rotation) % 360
         self.ink = np.zeros((1, 1), dtype=np.float32)
         # Item geometry is relative to the stored sheet size, which normally equals the page's
         # display size. If it differs (e.g. the PDF's page box was edited since analysis), scale
@@ -1044,49 +1094,41 @@ class _PageMarker:
         self.overlay_boxes: list[tuple[float, float, float, float]] = []
 
     # -- coordinate helpers
-    def _pt(self, x: float, y: float) -> Optional[pymupdf.Point]:
+    def _xf(self, x: float, y: float) -> tuple[float, float]:
+        """Display -> unrotated page space."""
+        a, b, c, d, e, f = self.m
+        return (x * a + y * c + e, x * b + y * d + f)
+
+    def _pt(self, x: float, y: float) -> Optional[tuple[float, float]]:
         if not (math.isfinite(x) and math.isfinite(y)):
             return None
-        return pymupdf.Point(x * self.sx, y * self.sy) * self.m
+        return self._xf(x * self.sx, y * self.sy)
 
-    def _rect(self, x0: float, y0: float, x1: float, y1: float) -> pymupdf.Rect:
-        return pymupdf.Rect(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)) * self.m
+    def _rect(self, x0: float, y0: float, x1: float, y1: float) -> tuple[float, float, float, float]:
+        return pdf_engine.transform_rect((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)), self.m)
 
-    def _text(self, shape: pymupdf.Shape, x: float, y: float, text: str, size: float, *, bold: bool = False,
+    def _text(self, shape: pdfdraw.Shape, x: float, y: float, text: str, size: float, *, bold: bool = False,
               color: tuple[float, float, float] = _INK) -> None:
         """Text with its baseline-left at display (x, y), upright on screen."""
-        shape.insert_text(pymupdf.Point(x, y) * self.m, text, fontsize=size,
-                          fontname=_FONT_BOLD if bold else _FONT_REGULAR, color=color, rotate=self.rot)
+        _text(shape, self._xf(x, y), text, size, bold=bold, color=color, rotate=self.rot)
 
     def _counted(self, view_id: Optional[int], source: str) -> bool:
         return source == "manual" or view_id is None or view_id not in self.repeat_views
 
     # -- main
     def draw(self) -> None:
-        if not self.page.is_wrapped:
-            self.page.wrap_contents()
         self.ink = self._ink_mask()  # display-space render of the clean page, before anything changes
-        # PyMuPDF's drawing transform ignores a CropBox origin on rotated pages (it assumes the box
-        # starts at 0,0), which would shift every mark. With /Rotate 0 the transform is exact and
-        # its space is the unrotated space ``derotation_matrix`` maps to, so draw that way and
-        # restore the rotation afterwards.
-        if self.rot:
-            self.page.set_rotation(0)
-        try:
-            self.f.install(self.page)
-            shape = self.page.new_shape()
-            self._draw_pipes(shape)
-            self._draw_fittings(shape)
-            self._draw_fixtures(shape)
-            rows = self._legend_rows()
-            self._draw_legend(shape, self._legend_rect(*self._legend_size(rows)), rows)
-            self._draw_footer(shape)
-            shape.commit(overlay=True)
-        finally:
-            if self.rot:
-                self.page.set_rotation(self.rot)
+        x0, _, _, y1 = self.view.box  # unrotated page space -> PDF: origin at the box's top-left
+        shape = pdfdraw.Shape(y1, x0)
+        self._draw_pipes(shape)
+        self._draw_fittings(shape)
+        self._draw_fixtures(shape)
+        rows = self._legend_rows()
+        self._draw_legend(shape, self._legend_rect(*self._legend_size(rows)), rows)
+        self._draw_footer(shape)
+        shape.commit(self.doc, self.page)
 
-    def _draw_pipes(self, shape: pymupdf.Shape) -> None:
+    def _draw_pipes(self, shape: pdfdraw.Shape) -> None:
         k = self.k
         for p in self.mp.pipes:
             try:
@@ -1102,8 +1144,8 @@ class _PageMarker:
                 counted = measured and not in_view and (self.include_existing or not p.existing)
                 opacity = 0.62 if counted else 0.32
                 shape.draw_polyline(pts)
-                shape.finish(color=_hex_to_rgb(_system_color(system)), width=width, closePath=False, lineCap=1,
-                             lineJoin=1, dashes=_dashes(width) if p.existing else None, stroke_opacity=opacity)
+                shape.finish(color=_hex_to_rgb(_system_color(system)), width=width, close_path=False, line_cap=1,
+                             line_join=1, dashes=_dashes(width) if p.existing else None, stroke_opacity=opacity)
                 self.overlay_lines.append(
                     [(x * self.sx, y * self.sy) for x, y in p.points if math.isfinite(x) and math.isfinite(y)]
                 )
@@ -1128,23 +1170,20 @@ class _PageMarker:
             st.runs += 1
             st.by_system[system] += length_ft
 
-    def _marker(self, shape: pymupdf.Shape, kind: str, x: float, y: float, r: float) -> None:
+    def _marker(self, shape: pdfdraw.Shape, kind: str, x: float, y: float, r: float) -> None:
         """Marker centered at display (x, y); shapes are symmetric so rotation does not matter."""
         if kind == "circle":
-            center = pymupdf.Point(x, y) * self.m
-            shape.draw_circle(center, r)
+            shape.draw_circle(self._xf(x, y), r)
         elif kind == "diamond":
-            shape.draw_polyline([pymupdf.Point(x, y - r * 1.25) * self.m, pymupdf.Point(x + r * 1.25, y) * self.m,
-                                 pymupdf.Point(x, y + r * 1.25) * self.m, pymupdf.Point(x - r * 1.25, y) * self.m,
-                                 pymupdf.Point(x, y - r * 1.25) * self.m])
+            shape.draw_polyline([self._xf(x, y - r * 1.25), self._xf(x + r * 1.25, y), self._xf(x, y + r * 1.25),
+                                 self._xf(x - r * 1.25, y), self._xf(x, y - r * 1.25)])
         elif kind == "triangle":
-            shape.draw_polyline([pymupdf.Point(x, y - r * 1.2) * self.m, pymupdf.Point(x + r * 1.15, y + r * 0.8) * self.m,
-                                 pymupdf.Point(x - r * 1.15, y + r * 0.8) * self.m,
-                                 pymupdf.Point(x, y - r * 1.2) * self.m])
+            shape.draw_polyline([self._xf(x, y - r * 1.2), self._xf(x + r * 1.15, y + r * 0.8),
+                                 self._xf(x - r * 1.15, y + r * 0.8), self._xf(x, y - r * 1.2)])
         else:
-            shape.draw_rect(pymupdf.Rect(x - r, y - r, x + r, y + r) * self.m)
+            shape.draw_rect(self._rect(x - r, y - r, x + r, y + r))
 
-    def _draw_fittings(self, shape: pymupdf.Shape) -> None:
+    def _draw_fittings(self, shape: pdfdraw.Shape) -> None:
         r = 3.2 * self.k
         for ft in self.mp.fittings:
             try:
@@ -1159,7 +1198,7 @@ class _PageMarker:
                 self._marker(shape, kind, x, y, r)
                 shape.finish(color=_WHITE, fill=_hex_to_rgb(_system_color((ft.system or "").upper())),
                              width=0.6 * self.k, fill_opacity=0.92 if counted else 0.35,
-                             stroke_opacity=0.9 if counted else 0.35, closePath=True)
+                             stroke_opacity=0.9 if counted else 0.35, close_path=True)
                 self.overlay_boxes.append((x - r, y - r, x + r, y + r))
                 if counted:
                     self.stats.fittings[kind] = self.stats.fittings.get(kind, 0) + 1
@@ -1170,7 +1209,7 @@ class _PageMarker:
             except Exception:
                 log.debug("marked pdf: bad fitting %s", getattr(ft, "id", "?"), exc_info=True)
 
-    def _draw_fixtures(self, shape: pymupdf.Shape) -> None:
+    def _draw_fixtures(self, shape: pdfdraw.Shape) -> None:
         k = self.k
         pad = 2.0 * k
         size = 6.0 * k
@@ -1236,7 +1275,7 @@ class _PageMarker:
         text_w = max([self.f.width(text, fs) for _, _, text in rows] + [self.f.width("TAKEOFF MARKUP", fs, True)])
         return text_w + 36 * k, (16 + 11 * len(rows) + 5) * k
 
-    def _legend_rect(self, w: float, h: float) -> pymupdf.Rect:
+    def _legend_rect(self, w: float, h: float) -> tuple[float, float, float, float]:
         """Least-cluttered spot along the sheet edges for a ``w`` x ``h`` legend (display space).
 
         Candidates slide along the four edges inside the sheet margin. Each is scored
@@ -1267,7 +1306,7 @@ class _PageMarker:
             score += 0.001 * ((x - x_lo) / self.W + (y - y_lo) / self.H)  # deterministic tie-break
             if score < best_score:
                 best, best_score = (x, y), score
-        return pymupdf.Rect(best[0], best[1], best[0] + w, best[1] + h)
+        return (best[0], best[1], best[0] + w, best[1] + h)
 
     def _grid(self) -> tuple[float, int, int]:
         """(zoom, width, height) of the coarse display-space raster used for legend placement."""
@@ -1279,10 +1318,8 @@ class _PageMarker:
         zoom, gw, gh = self._grid()
         mask = np.zeros((gh, gw), dtype=np.float32)
         try:
-            pix = self.page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False,
-                                       annots=False)
-            img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
-            hh, ww = min(gh, pix.height), min(gw, pix.width)
+            img = self.view.render(zoom * 72.0, gray=True, annots=False)
+            hh, ww = min(gh, img.shape[0]), min(gw, img.shape[1])
             mask[:hh, :ww] = img[:hh, :ww] < 225  # thin anti-aliased linework renders light grey here
         except Exception:
             log.debug("marked pdf: page render for legend placement failed", exc_info=True)
@@ -1310,39 +1347,41 @@ class _PageMarker:
             out.append(float(total / area) if area > 0 else 1.0)
         return out
 
-    def _draw_legend(self, shape: pymupdf.Shape, rect: pymupdf.Rect, rows: Sequence[tuple[str, Any, str]]) -> None:
+    def _draw_legend(self, shape: pdfdraw.Shape, rect: tuple[float, float, float, float],
+                     rows: Sequence[tuple[str, Any, str]]) -> None:
         k = self.k * _LEGEND_SCALE
         fs = 7.0 * k
-        shape.draw_rect(self._rect(rect.x0, rect.y0, rect.x1, rect.y1))
+        rx0, ry0, rx1, ry1 = rect
+        shape.draw_rect(self._rect(rx0, ry0, rx1, ry1))
         shape.finish(color=_INK, fill=_WHITE, width=0.8 * k, fill_opacity=0.93)
-        self._text(shape, rect.x0 + 7 * k, rect.y0 + 12 * k, "TAKEOFF MARKUP", fs, bold=True)
-        y = rect.y0 + 16 * k
-        sx0, sx1 = rect.x0 + 7 * k, rect.x0 + 25 * k
+        self._text(shape, rx0 + 7 * k, ry0 + 12 * k, "TAKEOFF MARKUP", fs, bold=True)
+        y = ry0 + 16 * k
+        sx0, sx1 = rx0 + 7 * k, rx0 + 25 * k
         for kind, payload, text in rows:
             cy = y + 6.5 * k
-            if y + 11 * k > rect.y1 + 0.5:
+            if y + 11 * k > ry1 + 0.5:
                 break
             if kind in ("system", "existing", "unmeasured"):
                 color = _hex_to_rgb(_system_color(payload)) if kind == "system" else _MUTED
-                shape.draw_line(pymupdf.Point(sx0, cy) * self.m, pymupdf.Point(sx1, cy) * self.m)
-                shape.finish(color=color, width=2.6 * k, lineCap=1, closePath=False,
+                shape.draw_line(self._xf(sx0, cy), self._xf(sx1, cy))
+                shape.finish(color=color, width=2.6 * k, line_cap=1, close_path=False,
                              dashes=_dashes(2.6 * k) if kind == "existing" else None,
                              stroke_opacity=0.32 if kind == "unmeasured" else 0.8)
             elif kind == "marker":
                 self._marker(shape, payload, (sx0 + sx1) / 2, cy, 3.0 * k)
-                shape.finish(color=_WHITE, fill=_MUTED, width=0.5 * k, closePath=True)
+                shape.finish(color=_WHITE, fill=_MUTED, width=0.5 * k, close_path=True)
             elif kind in ("fixture", "faded"):
                 shape.draw_rect(self._rect(sx0 + 3 * k, cy - 3.5 * k, sx1 - 3 * k, cy + 3.5 * k), radius=0.25)
                 shape.finish(color=_FIXTURE_STROKE, fill=_FIXTURE_FILL, width=0.9 * k,
                              fill_opacity=0.35 if kind == "fixture" else 0.08,
                              stroke_opacity=1.0 if kind == "fixture" else 0.35,
                              dashes=None if kind == "fixture" else "[2 2] 0")
-            text = self.f.fit(text, fs, rect.x1 - (sx1 + 5 * k) - 5 * k)
+            text = self.f.fit(text, fs, rx1 - (sx1 + 5 * k) - 5 * k)
             self._text(shape, sx1 + 5 * k, cy + 2.4 * k, text, fs)
             y += 11 * k
 
     # -- footer
-    def _draw_footer(self, shape: pymupdf.Shape) -> None:
+    def _draw_footer(self, shape: pdfdraw.Shape) -> None:
         k = self.k
         fs = 7.0 * k
         sheet = self.mp.sheet
