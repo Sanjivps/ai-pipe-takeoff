@@ -49,7 +49,9 @@ The code is handed over closed-source, so only permissively licensed components 
 | Metadata | `symbol_detector.json` next to the model (also embedded in the ONNX file): version, classes, working resolution, tile size, default threshold, data sources and example counts, measured mAP, training history |
 
 Classes are the fixture types of `app.systems.FIXTURE_TYPES` (`other` excluded) and the
-component types in `symbol_detector.COMPONENT_TYPES`. A model only knows the classes it saw
+in-line component types of `app.systems.COMPONENT_TYPES` (the generic `valve` excluded), so
+detections use the same codes as `app.pipeline.components`. Butterfly valves have no symbol in
+the synthetic library: they are learned from reviewed projects only. A model only knows the classes it saw
 examples of; its own list is in its metadata.
 
 ### Using it
@@ -95,9 +97,9 @@ tile dataset:
   rewards nor punishes anything there), and only tiles that hold a label are exported.
 * Sheets with nothing reviewed are skipped. Items of type `other` or an unknown type become
   ignore regions.
-* Fixtures carry their box. Inline components stored as fittings (a valve at a point on a pipe)
-  get a 10 pt box around the point (`--component-box-pt`); count-by-example valves are fixtures
-  and carry their real box.
+* Fixtures carry their box. Inline components are fittings at a point on a pipe: they use the
+  symbol box `app.pipeline.components` records in `meta.bbox`, and components an estimator
+  added by hand get a 10 pt box around the point (`--component-box-pt`).
 * The sheet image (`pages/page_NNN.png`, the 150 dpi render or scan) is cut into the same
   640 px tiles with 160 px overlap that inference uses. A box cut by a tile edge stays a label
   when ≥ 60 % of it is inside, otherwise it becomes an ignore region. Trusted sheets also give

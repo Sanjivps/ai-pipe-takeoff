@@ -64,9 +64,13 @@ MODEL_FILENAME = "symbol_detector.onnx"
 
 #: Inline pipe components the detector may know besides the fixture types. They are
 #: placed ON a pipe and take the pipe's system and size (the valves/components step).
-COMPONENT_TYPES: tuple[str, ...] = (
-    "gate_valve", "ball_valve", "check_valve", "balancing_valve", "union", "pt_port", "strainer",
-)
+try:  # the app's own vocabulary (app.pipeline.components); "valve" = unknown kind, not a class
+    from app.systems import COMPONENT_TYPES as _APP_COMPONENTS
+
+    COMPONENT_TYPES: tuple[str, ...] = tuple(t for t in _APP_COMPONENTS if t != "valve")
+except ImportError:  # pragma: no cover - older checkouts
+    COMPONENT_TYPES = ("gate_valve", "ball_valve", "check_valve", "balancing_valve", "butterfly_valve", "union",
+                       "strainer", "pt_port")
 
 DEFAULT_THRESHOLD = 0.35
 NMS_IOU = 0.5

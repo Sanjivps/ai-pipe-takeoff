@@ -15,8 +15,9 @@ For every sheet of the selected projects (all projects by default):
 * Sheets with nothing reviewed are skipped.
 
 Fixtures come with their box. Inline components stored as fittings (a valve, union,
-strainer ... at a point on a pipe) get a ``component_box_pt`` square around the point
-(their exact extent is not recorded). Types are mapped with
+strainer ... at a point on a pipe) use the symbol box ``meta["bbox"]`` that
+``app.pipeline.components`` records, else a ``component_box_pt`` square around the point
+(components an estimator added by hand). Types are mapped with
 :func:`detector.classes.normalize`; anything else (``other``, unknown types) becomes an
 ignore region.
 
@@ -73,7 +74,11 @@ def _sheet_items(sheet: Any, trusted: bool, component_box_pt: float
     for ft in sheet.fittings:
         if normalize(ft.type) is None and ft.type != "valve":
             continue  # elbows, tees ... are not symbols the detector learns
-        box = [float(ft.x) - h, float(ft.y) - h, float(ft.x) + h, float(ft.y) + h]
+        mb = (getattr(ft, "meta", None) or {}).get("bbox")  # symbol extent recorded by the detector
+        if isinstance(mb, (list, tuple)) and len(mb) == 4 and mb[2] > mb[0] and mb[3] > mb[1]:
+            box = [float(v) for v in mb]
+        else:
+            box = [float(ft.x) - h, float(ft.y) - h, float(ft.x) + h, float(ft.y) + h]
         take(box, ft.type, ft.status in LABEL_STATUSES or ft.source == "manual")
     return labels, ignore
 

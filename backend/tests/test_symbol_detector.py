@@ -327,6 +327,8 @@ def test_export_reviewed_projects(data_dir, tmp_path, monkeypatch):
         fixture(b, 200, 100, "cleanout", source="manual")
         s.add(models.Fitting(id=_hex(), sheet_id=b.id, x=306.0, y=206.0, type="ball_valve", status="edited"))
         s.add(models.Fitting(id=_hex(), sheet_id=b.id, x=100.0, y=250.0, type="elbow_90", status="verified"))
+        s.add(models.Fitting(id=_hex(), sheet_id=b.id, x=210.0, y=150.0, type="check_valve", status="verified",
+                             meta={"detector": "geometry", "bbox": [203.0, 146.0, 217.0, 155.0]}))
         c = sheet(p1, d1, 2)  # nothing reviewed -> skipped
         fixture(c, 50, 50, "floor_drain")
         p2, d2 = project("approved")
@@ -344,7 +346,8 @@ def test_export_reviewed_projects(data_dir, tmp_path, monkeypatch):
     assert summary["projects"] == 2
     assert (summary["sheets"], summary["sheets_trusted"], summary["sheets_partial"]) == (3, 2, 1)
     assert summary["sheets_skipped"] == 1
-    assert summary["symbols"] == {"floor_drain": 1, "lavatory": 1, "cleanout": 1, "ball_valve": 1, "water_closet": 1}
+    assert summary["symbols"] == {"floor_drain": 1, "lavatory": 1, "cleanout": 1, "ball_valve": 1, "check_valve": 1,
+                                  "water_closet": 1}
     ds = CocoDataset(tmp_path / "ds")
     found: dict[str, set] = {}
     for i in range(len(ds)):
@@ -355,7 +358,7 @@ def test_export_reviewed_projects(data_dir, tmp_path, monkeypatch):
             ox, oy = im.meta["tile"]
             found.setdefault(sid, set()).add((lab, round((bx[0] + ox) / (150 / 72)), round((bx[1] + oy) / (150 / 72))))
     assert found[a.id] == {("floor_drain", 50, 50), ("lavatory", 200, 100)}
-    assert found[b.id] == {("cleanout", 200, 100), ("ball_valve", 301, 201)}
+    assert found[b.id] == {("cleanout", 200, 100), ("ball_valve", 301, 201), ("check_valve", 203, 146)}
     assert found[e.id] == {("water_closet", 50, 50)}
     assert c.id not in found
     assert summary["labels"]["floor_drain"] >= 1 and "urinal" not in summary["labels"]
