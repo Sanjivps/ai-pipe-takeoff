@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { queryKeys } from '@/api/queryKeys';
-import { makeDocument, makeJob, makeSheet } from '@/test/fixtures';
+import { makeDocument, makeJob, makeProject, makeSheet } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 import { mockProjectServer, PROJECT_ID } from './testServer';
@@ -19,10 +19,32 @@ describe('ProjectPage header', () => {
     renderRoute(URL);
     expect(await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' })).toBeVisible();
     expect(screen.getByText('Hartwell')).toBeInTheDocument();
-    const figures = screen.getByText('New pipe').closest('dl')!;
+    const figures = screen.getByText('Plan pipe').closest('dl')!;
     expect(figures).toHaveTextContent('Sheets18');
     expect(figures).toHaveTextContent('Reviewed3 of 18');
     expect(figures).toHaveTextContent('2,876 LF');
+  });
+
+  it('names the figure Plan pipe and shows reference-only pipe apart', async () => {
+    mockProjectServer({
+      project: makeProject({
+        id: PROJECT_ID,
+        name: 'Riverside MOB',
+        stats: {
+          ...makeProject().stats,
+          total_pipe_ft: 529.06,
+          existing_pipe_ft: 0,
+          reference_pipe_ft: 154.05,
+        },
+      }),
+    });
+    renderRoute(URL);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    const stat = screen.getByText('Plan pipe').parentElement!;
+    expect(stat).toHaveTextContent('529 LF');
+    expect(stat).toHaveTextContent('+154 LF reference');
+    expect(stat).not.toHaveTextContent('existing');
+    expect(stat.getAttribute('title')).toMatch(/vertical riser pipe/);
   });
 
   it('renames the project in place', async () => {

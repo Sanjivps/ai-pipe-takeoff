@@ -40,6 +40,8 @@ import {
   DEFAULT_PROJECT_SORT,
   filterProjects,
   nextSort,
+  PLAN_PIPE_TITLE,
+  planPipeNote,
   reviewProgress,
   sortProjects,
   type ProjectSort,
@@ -227,7 +229,7 @@ function ProjectsTable({
               </TH>
               <TH width={220}>Review</TH>
               <TH numeric width={128} {...sortProps('pipe')}>
-                New pipe
+                <span title={PLAN_PIPE_TITLE}>Plan pipe</span>
               </TH>
               <TH width={136} {...sortProps('updated')}>
                 Updated
@@ -314,11 +316,9 @@ function ProjectRow({
       </TD>
       <TD numeric muted={stats.total_pipe_ft <= 0}>
         {stats.total_pipe_ft > 0 ? `${formatInteger(stats.total_pipe_ft)} LF` : EMPTY}
-        {/* Existing (E) pipe, apart from the new pipe the takeoff counts by default. */}
-        {(stats.existing_pipe_ft || 0) > 0 ? (
-          <p className="text-xs text-ink-subtle">
-            +{formatInteger(stats.existing_pipe_ft)} LF existing
-          </p>
+        {/* Existing (E) and reference-only pipe, apart from the plan pipe the takeoff counts. */}
+        {planPipeNote(stats) ? (
+          <p className="text-xs text-ink-subtle">{planPipeNote(stats)}</p>
         ) : null}
       </TD>
       <TD muted>

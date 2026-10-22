@@ -1,6 +1,6 @@
 /** Pure helpers for the projects list: search, sorting and review progress. */
 import type { ProjectOut, ProjectStats } from '@/api/types';
-import { parseApiDate } from '@/lib/format';
+import { formatInteger, parseApiDate } from '@/lib/format';
 
 export type ProjectSortKey = 'name' | 'sheets' | 'pipe' | 'updated';
 export type SortDir = 'asc' | 'desc';
@@ -98,4 +98,26 @@ export function reviewProgress(stats: ProjectStats): ReviewProgress {
     fraction: base > 0 ? reviewed / base : 0,
     complete: base > 0 && reviewed === base,
   };
+}
+
+// ------------------------------------------------------------------ plan pipe
+
+/** What the "Plan pipe" figure is, and why the takeoff's measured total can differ. */
+export const PLAN_PIPE_TITLE =
+  'New pipe measured on the plans of the included sheets, as the takeoff counts it. ' +
+  'Pipe shown for reference (an enlarged area counted on another sheet, riser diagrams) is ' +
+  'left out. The takeoff also adds the vertical riser pipe it works out from riser marks, ' +
+  'so its measured total can be higher.';
+
+/** "+120 LF existing · +154 LF reference" next to the plan pipe figure. */
+export function planPipeNote(stats: {
+  existing_pipe_ft?: number;
+  reference_pipe_ft?: number;
+}): string | undefined {
+  const parts: string[] = [];
+  if ((stats.existing_pipe_ft || 0) >= 0.5)
+    parts.push(`+${formatInteger(stats.existing_pipe_ft || 0)} LF existing`);
+  if ((stats.reference_pipe_ft || 0) >= 0.5)
+    parts.push(`+${formatInteger(stats.reference_pipe_ft || 0)} LF reference`);
+  return parts.length > 0 ? parts.join(' · ') : undefined;
 }

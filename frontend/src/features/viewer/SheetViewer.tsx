@@ -10,11 +10,12 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Link } from 'react-router-dom';
 
 import { isApiError } from '@/api/client';
-import { useSheetDetail } from '@/api/hooks';
+import { useSheetDetail, useSheets } from '@/api/hooks';
 import type { ItemKind, SheetDetail } from '@/api/types';
 import { ErrorPanel } from '@/components/layout';
 import { buttonClasses, EmptyState, Skeleton, Spinner } from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
+import { referenceRule } from '@/lib/referenceViews';
 
 import { CalibrateDialog, ExampleDialog } from './components/ToolDialogs';
 import { FirstRunHints } from './components/FirstRunHints';
@@ -277,9 +278,22 @@ function ViewerWorkspace({
       ),
     [detail, visible],
   );
+  // The takeoff's reference-only rule needs the sheet numbers in the takeoff (a string key,
+  // so a sheet list refetch with the same numbers keeps the model).
+  const { data: projectSheets } = useSheets(projectId);
+  const includedKey = projectSheets
+    ? projectSheets
+        .filter((s) => s.included)
+        .map((s) => s.sheet_number ?? '')
+        .join('\n')
+    : null;
+  const reference = useMemo(
+    () => (includedKey == null ? undefined : referenceRule(detail.sheet, includedKey.split('\n'))),
+    [detail.sheet, includedKey],
+  );
   const model = useMemo<ViewerModel>(
-    () => ({ detail, ...indexes, reviewQueue, visible }),
-    [detail, indexes, reviewQueue, visible],
+    () => ({ detail, ...indexes, reviewQueue, visible, reference }),
+    [detail, indexes, reviewQueue, visible, reference],
   );
 
   const readOnly = !useCanEdit();

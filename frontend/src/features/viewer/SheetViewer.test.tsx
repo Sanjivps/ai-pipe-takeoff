@@ -131,6 +131,56 @@ describe('SheetViewer', () => {
     expect(vent).not.toHaveTextContent(/0'-0"\s*\+/);
   });
 
+  it('dims reference-only pipe and says where it is counted', async () => {
+    const sheet = makeSheet({
+      id: SHEET_ID,
+      sheet_number: 'P1.0',
+      views: [
+        {
+          id: 2,
+          bbox: [0, 0, 400, 400],
+          title: 'Enlarged plan area (see P1.1)',
+          number: null,
+          kind: 'plan',
+          scale: makeSheet().scale,
+          reference: {
+            kind: 'enlarged',
+            sheet: 'P1.1',
+            view: null,
+            items: 'all',
+            note: 'This area is drawn enlarged on sheet P1.1.',
+          },
+        },
+      ],
+    });
+    const { user } = setup(
+      detail({
+        sheet,
+        pipes: [
+          makePipe({ id: 'p-ref', system: 'SAN', size_in: 4, length_ft: 28, view_id: 2 }),
+          makePipe({ id: 'p-own', system: 'CW', size_in: 1, length_ft: 12, view_id: null }),
+        ],
+        fittings: [],
+        fixtures: [],
+      }),
+      {
+        'GET /api/projects/proj/sheets': () => [
+          sheet,
+          makeSheet({ id: 'p11', sheet_number: 'P1.1', included: true }),
+        ],
+      },
+    );
+    const table = await screen.findByRole('region', { name: 'Items' });
+    await waitFor(() => expect(table.querySelectorAll('tr[data-reference="true"]').length).toBe(1));
+    const row = table.querySelector<HTMLElement>('tr[data-reference="true"]')!;
+    expect(row).toHaveAttribute('title', 'Shown for reference, counted on P1.1');
+    await user.click(row);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).getByRole('note')).toHaveTextContent(
+      /Shown for reference, counted on P1\.1.*Not counted on this sheet/,
+    );
+  });
+
   it('shows symbol-detector suggestions in the review loop and accepts them', async () => {
     const suggestion = makeFixture({
       id: 'x-sugg',

@@ -7,6 +7,7 @@
 import { createContext, useContext } from 'react';
 
 import type { SheetDetail } from '@/api/types';
+import type { ReferenceRule } from '@/lib/referenceViews';
 
 import type { HitIndex, ItemFilter } from '../lib/hitTest';
 import type { ItemKey, ItemLookup } from '../lib/items';
@@ -39,6 +40,11 @@ export interface ViewerModel {
   reviewQueue: readonly ItemKey[];
   /** Whether an item of `kind`/`system` is currently shown. */
   visible: ItemFilter;
+  /**
+   * Reference-only views of this sheet whose rule applies (their auto items are counted on
+   * another sheet or plan; `lib/referenceViews.ts`). Absent until the project's sheets load.
+   */
+  reference?: ReferenceRule;
 }
 
 export const ViewerServicesContext = createContext<ViewerServices | null>(null);

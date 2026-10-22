@@ -38,6 +38,7 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatInteger } from '@/lib/format';
+import { referencePipeReasons } from '@/lib/referenceViews';
 import { sheetTypeLabel } from '@/lib/systems';
 
 import {
@@ -129,6 +130,10 @@ function CountsLine({ sheet }: { sheet: SheetOut }) {
   const { pipes, fixtures, pipe_ft } = sheet.counts;
   // `|| 0`: a server without the split sends no existing_pipe_ft.
   const existing = sheet.counts.existing_pipe_ft || 0;
+  // Pipe drawn for reference (an enlarged-plan area counted on another sheet, riser diagrams):
+  // shown on the drawing, left out of this sheet's LF as in the takeoff.
+  const reference = sheet.counts.reference_pipe_ft || 0;
+  const referenceWhy = referencePipeReasons(sheet);
   return (
     <span className="flex items-baseline gap-4 whitespace-nowrap text-xs text-ink-muted">
       <span>
@@ -144,6 +149,17 @@ function CountsLine({ sheet }: { sheet: SheetOut }) {
         {existing > 0 ? (
           <Tooltip content="Existing pipe, left out of the takeoff by default">
             <span className="num ml-1 text-ink-subtle">+{formatInteger(existing)} (E)</span>
+          </Tooltip>
+        ) : null}
+        {reference >= 0.5 ? (
+          <Tooltip
+            content={
+              referenceWhy.length > 0
+                ? referenceWhy.join('. ')
+                : 'Shown for reference, counted elsewhere'
+            }
+          >
+            <span className="num ml-1 text-ink-subtle">+{formatInteger(reference)} ref</span>
           </Tooltip>
         ) : null}
       </span>

@@ -24,6 +24,7 @@ import {
 import { formatInteger, formatPercent } from '@/lib/format';
 import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
+import { itemReference, referenceLabel } from '@/lib/referenceViews';
 
 import { itemKey, type AnyItem, type ItemKey } from '../lib/items';
 import { formatLengthFtIn } from '../lib/measure';
@@ -407,6 +408,9 @@ export function ItemsTable() {
                 {visibleRows.map((entry) => {
                   const key = itemKey(entry.kind, entry.item.id);
                   const flagged = needsReview(entry);
+                  // Shown for reference (counted on another sheet or plan): dimmed, with why.
+                  const ref = itemReference(model.reference, entry.kind, entry.item);
+                  const refText = ref ? referenceLabel(ref) : undefined;
                   return (
                     <TR
                       key={key}
@@ -414,7 +418,9 @@ export function ItemsTable() {
                       selected={selection.has(key)}
                       style={{ height: ROW_H }}
                       tabIndex={0}
-                      className="outline-offset-[-2px]"
+                      title={refText}
+                      data-reference={ref ? 'true' : undefined}
+                      className={cn('outline-offset-[-2px]', ref && 'text-ink-subtle opacity-60')}
                       onClick={(e) =>
                         onRowClick(
                           key,
@@ -434,6 +440,12 @@ export function ItemsTable() {
                             role="img"
                             aria-label="Needs review"
                             className="block size-2 rounded-full bg-[#D97706]"
+                          />
+                        ) : refText ? (
+                          <span
+                            role="img"
+                            aria-label={refText}
+                            className="block size-2 rounded-full border border-ink-subtle"
                           />
                         ) : null}
                       </TD>

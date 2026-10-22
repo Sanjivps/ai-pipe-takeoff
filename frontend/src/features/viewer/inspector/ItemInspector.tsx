@@ -2,12 +2,13 @@
  * Inspector for one selected item: reclassify (system), size, existing, type, tag; review
  * state with the reasons it was flagged; Mark verified and Delete.
  */
-import { AlertTriangle, CheckCircle2, Crosshair, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Crosshair, Info, Trash2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 import type { FittingOut, FixtureOut, PipeOut } from '@/api/types';
 import { Badge, Button, ColorDot, Field, IconButton, Input, Kbd, Switch } from '@/components/ui';
 import { formatPercent } from '@/lib/format';
+import { itemReference, referenceLabel } from '@/lib/referenceViews';
 import { HistoryList } from '@/features/history/HistoryList';
 import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
 
@@ -35,6 +36,27 @@ function ReviewNotice({ entry }: { entry: AnyItem }) {
       <div>
         <p className="font-medium">Needs review</p>
         <p className="text-xs">{reasons.map((r) => REVIEW_REASON_LABEL[r]).join('. ')}.</p>
+      </div>
+    </div>
+  );
+}
+
+/** The item is drawn in a reference-only view: shown here, counted elsewhere. */
+function ReferenceNotice({ entry }: { entry: AnyItem }) {
+  const { reference } = useViewerModel();
+  const ref = itemReference(reference, entry.kind, entry.item);
+  if (!ref) return null;
+  return (
+    <div
+      role="note"
+      className="mb-2 flex items-start gap-2 rounded-md border border-line bg-muted px-3 py-2 text-sm text-ink-muted"
+    >
+      <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <div>
+        <p className="font-medium text-ink">{referenceLabel(ref)}</p>
+        <p className="text-xs">
+          Not counted on this sheet&rsquo;s takeoff.{ref.note ? ` ${ref.note}` : ''}
+        </p>
       </div>
     </div>
   );
@@ -317,6 +339,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="px-4 pt-3">
+          <ReferenceNotice entry={entry} />
           <ReviewNotice entry={entry} />
         </div>
         {entry.kind === 'pipe' ? <PipeFields pipe={entry.item} /> : null}

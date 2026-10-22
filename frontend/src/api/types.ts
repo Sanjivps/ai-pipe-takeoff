@@ -201,10 +201,16 @@ export interface ProjectStats {
   pipes: number;
   fittings: number;
   fixtures: number;
-  /** New pipe only (excludes existing). */
+  /**
+   * Plan pipe: new pipe on included sheets that the takeoff counts. Excludes existing pipe,
+   * reference-only pipe (`reference_pipe_ft`) and the vertical riser pipe the takeoff
+   * computes, so the takeoff's measured total is higher by that riser LF.
+   */
   total_pipe_ft: number;
-  /** Existing ("(E)") pipe. */
+  /** Counted existing ("(E)") pipe. */
   existing_pipe_ft: number;
+  /** New auto pipe shown in reference-only views, riser diagrams or details: not counted. */
+  reference_pipe_ft?: number;
 }
 
 export interface ProjectOut {
@@ -305,10 +311,15 @@ export interface SheetCounts {
   pipes: number;
   fittings: number;
   fixtures: number;
-  /** New pipe only (what the takeoff counts by default). */
+  /** New pipe the takeoff counts on this sheet (without computed risers). */
   pipe_ft: number;
   /** Existing ("(E)") pipe, left out of the takeoff by default. */
   existing_pipe_ft: number;
+  /**
+   * New auto pipe shown for reference (an enlarged-plan area counted on another sheet, a
+   * repeated plan, riser diagrams and details): not counted on this sheet.
+   */
+  reference_pipe_ft?: number;
 }
 
 export interface SheetOut {

@@ -25,7 +25,7 @@ import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 import { jobTitle, UploadsContext, useJobNotifications, useUploadQueue } from './api';
 import { InlineEdit } from './InlineEdit';
-import { reviewProgress } from './projectsModel';
+import { PLAN_PIPE_TITLE, planPipeNote, reviewProgress } from './projectsModel';
 
 export function ProjectPage() {
   const { projectId = '' } = useParams();
@@ -150,13 +150,10 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
             title={progress.base > 0 ? formatFraction(progress.fraction) : undefined}
           />
           <HeaderStat
-            label="New pipe"
+            label="Plan pipe"
             value={`${formatInteger(project.stats.total_pipe_ft)} LF`}
-            note={
-              project.stats.existing_pipe_ft > 0
-                ? `+${formatInteger(project.stats.existing_pipe_ft)} LF existing`
-                : undefined
-            }
+            title={PLAN_PIPE_TITLE}
+            note={planPipeNote(project.stats)}
           />
         </dl>
       ) : null}
