@@ -37,7 +37,6 @@ import { refsBySheet } from '@/features/takeoff/traceModel';
 import { highlightHref } from '@/features/viewer/lib/highlight';
 
 import {
-  differenceTone,
   formatAmount,
   formatDifference,
   formatPct,
@@ -175,21 +174,18 @@ export function ComparisonTable({
 
 function GroupHeader({ group }: { group: RowGroup }) {
   const vocab = useVocabulary();
+  // One line: every cell centred on the same 32px row, the subtotals in the system name's size.
   return (
-    <tr className="border-b border-line">
-      <th scope="rowgroup" className="h-8 px-4 pt-1 text-left text-sm font-medium text-ink">
+    <tr className="h-8 border-b border-line text-sm [&>*]:align-middle">
+      <th scope="rowgroup" className="px-4 text-left font-medium text-ink">
         <span className="inline-flex items-center gap-2">
           {group.system ? <ColorDot color={vocab.systemColor(group.system)} size="md" /> : null}
           {group.title}
         </span>
       </th>
-      <td className="num px-2 text-right text-xs text-ink-subtle">
-        {formatAmount(group.ours, group.unit)} {group.unit}
-      </td>
-      <td className="num px-2 text-right text-xs text-ink-subtle">
-        {formatAmount(group.theirs, group.unit)} {group.unit}
-      </td>
-      <td className="num px-2 text-right text-xs text-ink-subtle">
+      <td className="num px-2 text-right text-ink-muted">{cell(group.ours, group.unit)}</td>
+      <td className="num px-2 text-right text-ink-muted">{cell(group.theirs, group.unit)}</td>
+      <td className="num px-2 text-right text-ink-muted">
         {formatDifference(group.ours - group.theirs, group.unit)}
       </td>
       <td colSpan={COLUMNS - 4} />
@@ -206,7 +202,8 @@ function Row({
   projectId: string;
   benchmarkId: string | null;
 }) {
-  const tone = differenceTone(row.status, true);
+  // The status badge carries the colour; out-of-tolerance figures are only set in medium.
+  const tone = row.status === 'match' ? 'text-ink-subtle' : 'font-medium text-ink';
   return (
     <TR className="[&:hover>td]:bg-subtle">
       <TD className="group-data-[dense]/table:pl-9">

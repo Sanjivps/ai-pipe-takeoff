@@ -8,8 +8,8 @@ import {
   formatPct,
   groupRows,
   mappingProblem,
-  linesCompared,
   notComparedSummary,
+  rowsCompared,
   reasonsSummary,
   rolesByColumn,
   setColumnRole,
@@ -213,12 +213,12 @@ describe('tolerances', () => {
   });
 
   it('counts compared and skipped lines in words', () => {
-    expect(linesCompared(1)).toBe('1 line compared');
-    expect(linesCompared(1204)).toBe('1,204 lines compared');
-    expect(notComparedSummary(4, { subtotal: 4 })).toBe('4 subtotal rows not compared');
+    expect(rowsCompared(1)).toBe('1 row compared');
+    expect(rowsCompared(1204)).toBe('1,204 rows compared');
+    expect(notComparedSummary(4, { subtotal: 4 })).toBe('4 subtotal rows left out');
     expect(notComparedSummary(6, { subtotal: 4, labor_pricing: 2 })).toBe(
-      '6 not compared: 4 subtotal rows, 2 labor and pricing',
+      '6 left out: 4 subtotal rows, 2 labor and pricing',
     );
-    expect(notComparedSummary(3, {})).toBe('3 not compared');
+    expect(notComparedSummary(3, {})).toBe('3 left out');
   });
 });

@@ -27,7 +27,7 @@ describe('CompareTab (view-only account)', () => {
     expect(screen.getByRole('button', { name: 'Open comparison report' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
     for (const name of [
-      'Upload another',
+      'Add manual takeoff',
       'Check columns',
       /^Tolerances/,
       'More actions for this manual takeoff',
@@ -42,6 +42,6 @@ describe('CompareTab (view-only account)', () => {
     mockProjectServer({}, { 'GET /api/projects/:pid/benchmarks': [] });
     renderRoute(`/projects/${PROJECT_ID}/compare`);
     expect(await screen.findByText('No manual takeoff yet')).toBeInTheDocument();
-    expect(screen.queryByText(/Drop the estimator’s takeoff here/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Drop the manual takeoff here/)).not.toBeInTheDocument();
   });
 });

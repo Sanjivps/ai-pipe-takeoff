@@ -1,5 +1,5 @@
 /**
- * Supporting panels of the Compare tab: the manual-takeoff lines that were not compared (with
+ * Supporting panels of the Compare tab: the manual-takeoff rows that were not compared (with
  * the reason), the proposed acceptance checklist measured on this project, and the
  * estimator's correction effort.
  */
@@ -61,7 +61,7 @@ export function NotComparedPanel({ lines }: { lines: ManualLine[] }) {
   const attention = lines.filter((l) => ATTENTION_REASONS.has(l.reason_code ?? '')).length;
   return (
     <Disclosure
-      title={`Lines not compared (${formatInteger(lines.length)})`}
+      title={`Rows not compared (${formatInteger(lines.length)})`}
       summary={
         attention > 0 ? (
           <Badge tone="warning">{formatInteger(attention)} to check</Badge>

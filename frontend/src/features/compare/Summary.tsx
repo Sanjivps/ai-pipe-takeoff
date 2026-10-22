@@ -70,6 +70,7 @@ function TotalTile({ total }: { total: ComparisonTotal }) {
       </dt>
       <dd className="flex flex-col gap-2">
         <span className="num flex items-baseline gap-1 text-2xl font-semibold text-ink">
+          {/* The headline is a whole number (KPI); the figures by the bars keep the unit's precision. */}
           {formatAmount(total.ours, 'EA')}
           <span className="text-sm font-medium text-ink-subtle">{total.unit}</span>
           <span
@@ -84,10 +85,14 @@ function TotalTile({ total }: { total: ComparisonTotal }) {
         <span className="grid grid-cols-[56px_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
           <span className="text-ink-subtle">Takeoff</span>
           <Bar fraction={total.ours / max} className="bg-ink-muted" />
-          <span className="num text-right text-ink-muted">{formatAmount(total.ours, 'EA')}</span>
+          <span className="num text-right text-ink-muted">
+            {formatAmount(total.ours, total.unit)}
+          </span>
           <span className="text-ink-subtle">Manual</span>
           <Bar fraction={total.theirs / max} className="bg-ink-faint" />
-          <span className="num text-right text-ink-muted">{formatAmount(total.theirs, 'EA')}</span>
+          <span className="num text-right text-ink-muted">
+            {formatAmount(total.theirs, total.unit)}
+          </span>
         </span>
         <span className="num text-xs text-ink-subtle">
           {formatInteger(total.rows_matched)} of {formatInteger(total.rows)}{' '}
@@ -116,7 +121,7 @@ function Bar({ fraction, className }: { fraction: number; className: string }) {
 export function SystemStrip({ totals }: { totals: ComparisonTotal[] }) {
   const vocab = useVocabulary();
   const header = (
-    <div className="grid grid-cols-[minmax(0,1fr)_72px_72px_72px] gap-3 border-b border-line px-2 pb-1.5 text-xs font-medium text-ink-muted">
+    <div className="grid grid-cols-[minmax(0,1fr)_80px_80px_72px] gap-3 border-b border-line px-2 pb-1.5 text-xs font-medium text-ink-muted">
       <span>System</span>
       <span className="text-right">Takeoff</span>
       <span className="text-right">Manual</span>
@@ -138,7 +143,7 @@ export function SystemStrip({ totals }: { totals: ComparisonTotal[] }) {
         {totals.map((t) => (
           <div
             key={t.key}
-            className="grid grid-cols-[minmax(0,1fr)_72px_72px_72px] items-center gap-3 rounded px-2 py-1.5 text-sm hover:bg-subtle"
+            className="grid grid-cols-[minmax(0,1fr)_80px_80px_72px] items-center gap-3 rounded px-2 py-1.5 text-sm hover:bg-subtle"
           >
             <span className="flex min-w-0 items-center gap-2">
               <span
@@ -148,8 +153,8 @@ export function SystemStrip({ totals }: { totals: ComparisonTotal[] }) {
               />
               <span className="text-ink">{t.label}</span>
             </span>
-            <span className="num text-right text-ink">{formatAmount(t.ours, 'EA')}</span>
-            <span className="num text-right text-ink-muted">{formatAmount(t.theirs, 'EA')}</span>
+            <span className="num text-right text-ink">{formatAmount(t.ours, t.unit)}</span>
+            <span className="num text-right text-ink-muted">{formatAmount(t.theirs, t.unit)}</span>
             <span className={cn('num text-right font-medium', differenceTone(t.status))}>
               {formatPct(t.difference_pct)}
             </span>

@@ -48,7 +48,7 @@ export function ReportDialog({
               disabled={download.pending !== null}
               onClick={() => void download.run('md')}
             >
-              Download Markdown
+              Download as text
             </Button>
             <Button
               variant="primary"
@@ -57,7 +57,7 @@ export function ReportDialog({
               disabled={download.pending !== null}
               onClick={() => void download.run('html')}
             >
-              Download HTML
+              Download as web page
             </Button>
           </div>
         }

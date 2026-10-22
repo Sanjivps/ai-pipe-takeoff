@@ -64,7 +64,7 @@ describe('CompareTab', () => {
     });
     const { user, container } = renderRoute(URL);
 
-    expect(await screen.findByText(/Drop the estimator’s takeoff here/)).toBeInTheDocument();
+    expect(await screen.findByText(/Drop the manual takeoff here/)).toBeInTheDocument();
     expect(screen.getByText('What gets compared')).toBeInTheDocument();
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     await user.upload(input, new File(['a,b'], 'manual.csv', { type: 'text/csv' }));
@@ -76,6 +76,44 @@ describe('CompareTab', () => {
       ),
     ).toBe(true);
     expect(await screen.findByRole('heading', { name: 'Pipe by system' })).toBeInTheDocument();
+    expect(screen.getByText('Manual takeoff added')).toBeInTheDocument();
+    expect(screen.getByText('8 rows compared, 2 left out.')).toBeInTheDocument();
+  });
+
+  it('warns, without a success toast, when nothing in the file could be compared', async () => {
+    const unread = makeBenchmark({
+      id: 'b9',
+      name: 'notes',
+      filename: 'notes.txt',
+      warnings: ['No worksheet with a quantity column was found.'],
+      stats: {
+        ...makeBenchmark().stats,
+        compared: 0,
+        not_compared: 0,
+        by_category: {},
+        not_compared_by_reason: {},
+      },
+    });
+    const { state } = server({
+      benchmarks: [],
+      extra: {
+        'POST /api/projects/:pid/benchmarks': () => {
+          state.benchmarks = [unread];
+          return { status: 201, body: unread };
+        },
+      },
+    });
+    const { user, container } = renderRoute(URL);
+    await screen.findByText(/Drop the manual takeoff here/);
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await user.upload(input, new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+
+    expect(
+      await screen.findByText('Nothing compared yet. Choose the quantity column in Check columns.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Manual takeoff added')).toBeInTheDocument();
+    expect(screen.queryByText(/0 rows compared\./)).not.toBeInTheDocument();
+    expect(await screen.findByText('Check how the spreadsheet was read')).toBeInTheDocument();
   });
 
   it('shows totals, statuses and traceability', async () => {
@@ -84,7 +122,7 @@ describe('CompareTab', () => {
 
     expect(await screen.findByText('Estimator A')).toBeInTheDocument();
     expect(
-      screen.getByText(/8 lines compared · 2 not compared: 1 subtotal row, 1 insulation/),
+      screen.getByText(/8 rows compared · 2 left out: 1 subtotal row, 1 insulation/),
     ).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Comparison rows' });
     expect(within(table).getByText('Under')).toBeInTheDocument();
@@ -144,11 +182,11 @@ describe('CompareTab', () => {
     expect(screen.getByText('Floor Drain')).toBeInTheDocument();
   });
 
-  it('lists lines not compared, the acceptance checklist and the correction effort', async () => {
+  it('lists rows not compared, the acceptance checklist and the correction effort', async () => {
     server();
     const { user } = renderRoute(URL);
     // Opens by itself when a line needs a look.
-    const notCompared = await screen.findByRole('button', { name: /Lines not compared \(2\)/ });
+    const notCompared = await screen.findByRole('button', { name: /Rows not compared \(2\)/ });
     expect(notCompared).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('MISC PARTS')).toBeInTheDocument();
 
@@ -260,6 +298,27 @@ describe('CompareTab', () => {
     expect(frame.getAttribute('sandbox')).toBe('');
   });
 
+  it('shows pipe by system in linear feet to one decimal, as in the rows table', async () => {
+    const base = makeComparison();
+    const gas = {
+      ...base.systems[0]!,
+      key: 'GAS',
+      label: 'Natural Gas',
+      ours: 5.55,
+      theirs: 6,
+      difference: -0.45,
+      difference_pct: -7.5,
+      status: 'under' as const,
+    };
+    server({ comparison: { ...base, systems: [gas] } });
+    renderRoute(URL);
+    const strip = await screen.findByRole('region', { name: 'Pipe by system' });
+    const row = within(strip).getByText('Natural Gas').closest<HTMLElement>('div.grid')!;
+    expect(within(row).getByText('5.6')).toBeInTheDocument();
+    expect(within(row).getByText('6.0')).toBeInTheDocument();
+    expect(within(row).getByText('−7.5%')).toBeInTheDocument();
+  });
+
   it('deletes a manual takeoff', async () => {
     const { api } = server();
     const { user } = renderRoute(URL);
@@ -269,7 +328,7 @@ describe('CompareTab', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Delete manual takeoff…' }));
     await user.click(await screen.findByRole('button', { name: 'Delete manual takeoff' }));
     await waitFor(() => expect(api.calls.some((c) => c.method === 'DELETE')).toBe(true));
-    expect(await screen.findByText(/Drop the estimator’s takeoff here/)).toBeInTheDocument();
+    expect(await screen.findByText(/Drop the manual takeoff here/)).toBeInTheDocument();
   });
 
   it('says when the comparison fails', async () => {

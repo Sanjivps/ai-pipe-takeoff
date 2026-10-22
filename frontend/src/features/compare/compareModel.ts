@@ -379,20 +379,20 @@ export function reasonsSummary(byReason: Record<string, number>): string {
     .join(', ');
 }
 
-/** "1 line compared", "75 lines compared". */
-export function linesCompared(n: number): string {
-  return `${formatNumber(n, { digits: 0 })} ${n === 1 ? 'line' : 'lines'} compared`;
+/** "1 row compared", "75 rows compared" (the manual takeoff is a spreadsheet: rows). */
+export function rowsCompared(n: number): string {
+  return `${formatNumber(n, { digits: 0 })} ${n === 1 ? 'row' : 'rows'} compared`;
 }
 
 /**
- * The manual-takeoff lines left out, in one phrase: "4 subtotal rows not compared" when they
- * share one reason, else "6 not compared: 4 subtotal rows, 2 labor and pricing".
+ * The manual-takeoff rows left out, in one phrase: "4 subtotal rows left out" when they
+ * share one reason, else "6 left out: 4 subtotal rows, 2 labor and pricing".
  */
 export function notComparedSummary(total: number, byReason: Record<string, number>): string {
   const reasons = reasonsSummary(byReason);
   const kinds = Object.values(byReason).filter((n) => n > 0);
-  if (kinds.length === 1 && kinds[0] === total) return `${reasons} not compared`;
+  if (kinds.length === 1 && kinds[0] === total) return `${reasons} left out`;
   return reasons
-    ? `${formatNumber(total, { digits: 0 })} not compared: ${reasons}`
-    : `${formatNumber(total, { digits: 0 })} not compared`;
+    ? `${formatNumber(total, { digits: 0 })} left out: ${reasons}`
+    : `${formatNumber(total, { digits: 0 })} left out`;
 }

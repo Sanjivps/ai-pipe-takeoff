@@ -2,7 +2,7 @@
  * Route `/projects/:projectId/compare`: validate the automatic takeoff against an
  * estimator-completed manual takeoff (scope section 4, Phase 1).
  *
- * Upload the estimator's spreadsheet (.xlsx / .csv) → check how its columns were read →
+ * Add the estimator's spreadsheet (.xlsx / .csv / tab-delimited text) → check how its columns were read →
  * see the takeoff vs manual by system and size, fittings, valves and fixtures, with statuses,
  * filters and traceability → export the comparison workbook or the comparison report.
  * The comparison is recomputed from the current takeoff, so corrections made on the
@@ -69,8 +69,8 @@ import {
   CATEGORY_LABELS,
   filterRows,
   groupRows,
-  linesCompared,
   notComparedSummary,
+  rowsCompared,
   STATUS_FILTERS,
   statusCount,
   type CategoryFilter,
@@ -111,10 +111,18 @@ export function CompareTab() {
       const detail = await upload.mutateAsync(file);
       select(detail.id);
       const { compared, not_compared } = detail.stats;
-      toast.success(
-        'Manual takeoff uploaded',
-        `${linesCompared(compared)}${not_compared ? `, ${formatInteger(not_compared)} not compared` : ''}.`,
-      );
+      if (compared === 0) {
+        // Nothing read yet (no quantity column found): the warning on the card says why.
+        toast.warning(
+          'Manual takeoff added',
+          'Nothing compared yet. Choose the quantity column in Check columns.',
+        );
+      } else {
+        toast.success(
+          'Manual takeoff added',
+          `${rowsCompared(compared)}${not_compared ? `, ${formatInteger(not_compared)} left out` : ''}.`,
+        );
+      }
     } catch {
       /* reported by the mutation's error toast */
     }
@@ -166,7 +174,7 @@ export function CompareTab() {
             variant="section"
             icon={<FileSpreadsheet />}
             title="No manual takeoff yet"
-            description="An estimator uploads one here to compare it with the automatic takeoff."
+            description="An estimator adds one here to compare it with the automatic takeoff."
           />
         )
       ) : selectedId ? (
@@ -197,7 +205,7 @@ function UploadButton({ onFile, busy }: { onFile: (file: File) => void; busy: bo
         onChange={onChange}
       />
       <Button leftIcon={<Upload />} loading={busy} onClick={() => input.current?.click()}>
-        Upload another
+        Add manual takeoff
       </Button>
     </>
   );
@@ -214,7 +222,7 @@ function UploadFirst({ onFile, busy }: { onFile: (file: File) => void; busy: boo
         onReject={(rejections) =>
           toast.error(
             'Couldn’t use that file',
-            rejections[0]?.reason ?? 'Choose an .xlsx or .csv file.',
+            rejections[0]?.reason ?? 'Choose an Excel (.xlsx) or CSV file.',
           )
         }
         title={
@@ -223,13 +231,13 @@ function UploadFirst({ onFile, busy }: { onFile: (file: File) => void; busy: boo
               <Spinner size="xs" /> Reading the spreadsheet…
             </span>
           ) : (
-            'Drop the estimator’s takeoff here, or click to choose it'
+            'Drop the manual takeoff here, or choose a file'
           )
         }
         hint={
           busy
             ? 'Finding the header row and the columns'
-            : 'Excel (.xlsx) or CSV, up to 20 MB. Any layout works.'
+            : 'Excel (.xlsx), CSV or tab-delimited text, up to 20 MB. Any layout works.'
         }
         className="h-full min-h-60 justify-center"
       />
@@ -336,7 +344,7 @@ function BenchmarkCard({
             </p>
             <p className="num flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
               <span>
-                {linesCompared(stats.compared)}
+                {rowsCompared(stats.compared)}
                 {stats.not_compared > 0
                   ? ` · ${notComparedSummary(stats.not_compared, stats.not_compared_by_reason)}`
                   : ''}
@@ -372,17 +380,17 @@ function BenchmarkCard({
                 icon={<FileSpreadsheet />}
                 onSelect={() => void download.run('xlsx')}
               >
-                Comparison (Excel)
+                Export comparison to Excel
               </DropdownMenuItem>
               <DropdownMenuItem icon={<FileText />} onSelect={() => void download.run('html')}>
-                Comparison report (HTML)
+                Export report as a web page
               </DropdownMenuItem>
               <DropdownMenuItem icon={<FileText />} onSelect={() => void download.run('md')}>
-                Comparison report (Markdown)
+                Export report as text
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem icon={<Download />} onSelect={() => void download.run('source')}>
-                Uploaded spreadsheet
+                Download original spreadsheet
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
