@@ -5,15 +5,16 @@ from start to finish: upload the drawings, work through the review queue, correc
 analysis got wrong, check the scale, count symbols by example, approve the takeoff and export
 it. Each step lists what to click and what to check.
 
-The screenshots show the synthetic demo set that ships with the app (`set_basic.pdf`, a
-made-up medical office building). Your drawings will look different; the screens are the same.
+The screenshots show the synthetic demo set that ships with the app (`set_basic.pdf`, the
+plumbing and mechanical set of a made-up music store, *Meridian Music, Store 214*). Your
+drawings will look different; the screens are the same.
 
 **What Estimator does and doesn't do.** It measures pipe by system and size, counts fittings
 and fixtures, and gives you a takeoff to check, not a finished one. You stay responsible for
 the quantities: every sheet still needs a look. Sprinklers, electrical, HVAC ductwork
 quantities and pricing are not part of the takeoff.
 
-Contents: [Signing in](#signing-in) · [1. Create a project and upload the drawings](#1-create-a-project-and-upload-the-drawings) ·
+Contents: [Signing in](#signing-in) · [Getting around](#getting-around) · [1. Create a project and upload the drawings](#1-create-a-project-and-upload-the-drawings) ·
 [2. Check the sheet list](#2-check-the-sheet-list) · [3. Work through the review queue](#3-work-through-the-review-queue) ·
 [4. Correct what's wrong](#4-correct-whats-wrong) · [5. Check the scale](#5-check-the-scale) ·
 [6. Count symbols by example](#6-count-symbols-by-example) · [7. Review and approve the takeoff](#7-review-and-approve-the-takeoff) ·
@@ -37,7 +38,8 @@ Open the address your administrator gave you and sign in with your email and pas
 
 - **Forgot your password, or locked out?** After 5 wrong passwords the account locks for 15
   minutes. Ask an administrator to reset your password; you get a new temporary one.
-- **Change your password** any time from your name in the top-right corner > **Change password**.
+- **Change your password** any time from your name in the top-right corner > **Change
+  password…**.
 - **Sign out** from the same menu. Sessions end on their own after 14 days without use.
 
 **Roles.** What you can do depends on your role, shown on the Users page:
@@ -46,10 +48,19 @@ Open the address your administrator gave you and sign in with your email and pas
 |---|---|
 | Admin | Everything, plus managing users. |
 | Estimator | Upload drawings, review and edit takeoffs, approve, export. |
-| Viewer | Read and export only. Editing controls are hidden and the sheet viewer shows a **View only** badge. |
+| View only | Read and export only. Editing controls are hidden and the sheet viewer shows a **View only** badge. |
 
 A local install without accounts (one estimator on their own computer) skips sign-in; the
 history then records changes as "Unknown user".
+
+## Getting around
+
+- **Search or jump to…** in the top bar (**Ctrl+K**, **Cmd+K** on a Mac) finds any project or
+  sheet and runs the common actions from the keyboard: open the review queue, upload drawings,
+  export, go to a tab, start a new project.
+- **?** shows the keyboard shortcuts for the page you are on (also in the menu under your name).
+- The breadcrumb at the top (*Projects › Meridian Music, Store 214*) takes you back up.
+- The sparkle icon next to your name says whether the AI assist is on for this install.
 
 ## 1. Create a project and upload the drawings
 
@@ -58,8 +69,8 @@ history then records changes as "Unknown user".
 
    ![New project](screenshots/guide/new-project.png)
 
-2. The project opens on its **Sheets** tab. Drop the drawing set on the page, or click the box
-   to choose the files.
+2. The project opens on its **Sheets** tab. Drop the drawing set on the dashed box, or click
+   it to choose the files.
 
    ![Upload the drawings](screenshots/guide/upload.png)
 
@@ -74,13 +85,14 @@ What you can upload:
   DXF or PDF from AutoCAD or Revit.
 - Up to 200 MB and 500 pages per file by default (your administrator can change the limits).
 
-While the analysis runs, a progress bar at the top of the project shows the sheet it is on.
-Sheets appear as they are ready; a 7-sheet vector set takes a few seconds. You can keep
+While the analysis runs, a progress bar under the project's tabs names the file and the step it
+is on. Sheets appear as they are ready; a 7-sheet vector set takes a few seconds. You can keep
 working in other tabs and projects.
 
-**Uploaded the same file twice?** The app notices and asks before uploading it again (it would
-count every sheet twice). **Analysis failed or was interrupted?** The file shows *Failed* with
-the reason and a **Retry analysis** button.
+**Uploaded the same file twice?** The app notices and holds it back with **Upload anyway**
+(uploading it again would count every sheet twice). **Analysis failed or was interrupted?** The
+file in **Drawing sets** shows *Analysis failed* with the reason and a **Retry analysis**
+button.
 
 ## 2. Check the sheet list
 
@@ -90,18 +102,25 @@ Sheets are sorted from their title blocks into **Plumbing**, **Mechanical** and 
 sheets** (covers, legends, schedules, specifications, other trades). Plumbing and mechanical
 plans are analyzed; the others are kept for reference.
 
+The figures under the project name (sheets, sheets reviewed, measured pipe, fittings,
+fixtures) follow every change. **Review next sheet** opens the next sheet that is not yet
+reviewed.
+
 On each sheet card:
 
-- **Include in takeoff**: turn it off for sheets that must not count (an older revision, a
-  duplicate, a demolition plan you don't price). The takeoff updates at once.
-- The **check mark** button marks the sheet reviewed. Do this when you finish a sheet in the
-  viewer.
-- **More actions** (`…`): **Edit sheet details** (sheet number, title, discipline, type) when
-  the title block was misread; **List under Plumbing / Mechanical** for a plan that landed in
-  *Other sheets*; **Re-analyze sheet**.
-- Warnings on the card (the triangle) say what to check, e.g. sizes taken from similar branches.
+- **In takeoff**: turn it off for sheets that must not count (an older revision, a duplicate, a
+  demolition plan you don't price). The takeoff updates at once.
+- **Mark reviewed** marks the sheet reviewed (it turns into a green **Reviewed**; click it again
+  to undo). Do this when you finish a sheet in the viewer.
+- **More actions** (`…`): **Open in new tab**; **Edit sheet details…** (sheet number, title,
+  discipline, type) when the title block was misread; **List under Plumbing** / **List under
+  Mechanical** for a plan that landed in *Other sheets*; **Re-analyze sheet**.
+- **2 to check** (amber, on the card) lists what to check on that sheet, e.g. branch sizes that
+  differ from the fixture schedule; click it to read them and open the sheet.
+- *Counted twice* means another included sheet has the same number (the set was uploaded twice,
+  or a revision sits next to the original): turn **In takeoff** off on the copy you don't need.
 
-Use **Not reviewed** at the top to show only the sheets not yet marked reviewed.
+Use **Not reviewed** above the cards to show only the sheets not yet marked reviewed.
 
 ## 3. Work through the review queue
 
@@ -111,13 +130,16 @@ the sheet in its system's color.
 ![Sheet viewer](screenshots/viewer.png)
 
 - **Left**: the tools (Select, Pan, Draw pipe, Count fixture, Add fitting, Count by example,
-  Calibrate scale, Measure; Undo and Redo below).
-- **Middle**: the drawing, and below it the **items table** (Pipes, Fittings, Fixtures; filter
-  *Needs review* or *Unverified*; click a row to go to the item). Press **T** to show or hide it.
-- **Right**: the **inspector**. With nothing selected it shows the sheet: scale, systems
-  (click one to hide or show it), item types, line styles and the sheet's history.
-- **Top**: previous and next sheet, **Needs review**, the scale, **Mark sheet reviewed** and
-  **Re-analyze**.
+  Calibrate scale, Measure; hover one for its name and key; Undo and Redo below).
+- **Middle**: the drawing (zoom and fit controls at its bottom right), and below it the **items
+  table** (Pipes, Fittings, Fixtures; filter *Needs review* or *Unverified*; click a row to go
+  to the item). Press **T** to show or hide it.
+- **Right**: the **inspector**. With nothing selected it shows the sheet: what to check on it,
+  **Scale**, **Systems** (click one to hide or show it), **On the drawing** (item types),
+  **Notes**, **Line styles** and the sheet's **History**.
+- **Top**: back to **Sheets**, previous and next sheet (click the sheet name for the list),
+  **Needs review** with the number left, the scale, **Mark sheet reviewed** and **More
+  actions** (`…`: re-analyze, keyboard shortcuts).
 
 The fastest way through a sheet is the review queue:
 
@@ -190,8 +212,9 @@ selected, open **Line styles** in the inspector. Each kind of line on the drawin
 with what it was read as. Change a line style to the right system, or to *Not a pipe*; the
 sheet is re-checked and your own edits are kept.
 
-**Re-analyze** at the top runs the detection again: *Re-analyze, keep my edits* keeps verified,
-edited and drawn items; *Start over from detection* replaces everything on the sheet.
+**More actions** (`…`) at the top of the viewer runs the detection again: *Re-analyze, keep my
+edits* keeps verified, edited and drawn items; *Start over from detection…* replaces everything
+on the sheet, including your edits (it asks first).
 
 ### Valves and in-line components
 
@@ -210,10 +233,11 @@ from: read from the drawing, measured from dimension strings, set by you, or not
 
 - **Check it** against a dimension on the drawing with **Measure (M)**: click both ends of a
   dimensioned line and compare the length shown.
-- **Pick a standard scale** from the presets in the inspector, or
-- **Calibrate (K)**: click both ends of a known dimension, type its real length (`30'`,
-  `12'-6"`) and click **Set scale**. On a sheet with several views you can apply it to the
-  whole sheet or to one view only.
+- **Pick a standard scale** from the presets under **Set the sheet scale** in the inspector
+  (click the scale chip to go there), or
+- **Calibrate (K)**, or **Calibrate from a dimension…** in the Scale section: click both
+  ends of a known dimension, type its real length (`30'`, `12'-6"`) and click **Set scale**. On
+  a sheet with several views you can apply it to the whole sheet or to one view only.
 
 ![Calibrating the scale](screenshots/guide/calibrate.png)
 
@@ -249,29 +273,35 @@ Open the **Takeoff** tab.
 
 ![Takeoff](screenshots/takeoff.png)
 
-- The cards show pipe with waste, fittings, fixtures and how many sheets are reviewed.
-- **Things to check before exporting** lists what is still open: flagged items, sheets not
-  marked reviewed, not-to-scale views, existing work left out. Each sheet name links to it.
-- **Include existing work** adds the existing (E) lines; the sheet filter limits the takeoff
-  to some sheets (for an addendum or a phase).
+- The figures show measured pipe, pipe with waste, fittings, couplings, fixtures and how many
+  sheets are reviewed. **Measured pipe by system** compares the systems; click one to filter
+  the table.
+- **Before you export** lists what is still open: items that need review, sheets not marked
+  reviewed, pipe without a length (not-to-scale views), and what is not counted in this
+  takeoff. Each line opens to the details and has a link to act on it (**Start review**,
+  **Show sheets**, **Open P1.1**).
+- **Include existing work** adds the existing (E) lines; the sheet filter (*All included
+  sheets*) limits the takeoff to some sheets (for an addendum or a phase).
 - The table lists pipe by system, size and material (with waste and full sticks), fittings,
-  fixtures and hangers. The eye button on a line shows its items on the drawing; the highlight
-  bar in the viewer has a link back to the takeoff.
+  couplings, fixtures and hangers. **Show on drawing** (the eye) on a line shows its items on
+  the drawing; **Back to takeoff** in the viewer's highlight bar brings you back.
 
 When the quantities are checked, click **Approve takeoff**, add a note (which set or addendum
 this covers) and confirm. You can approve with review work still open; the approval notes it.
 
 ![Approving the takeoff](screenshots/guide/approve.png)
 
-The approval records your name, the time and the quantities. If any quantity changes
-afterwards the panel turns to *Changed since approval* with a link to what changed, and every
-export says so; click **Re-approve takeoff** when you have checked the change. **Withdraw
-approval** takes it back. Admins and estimators can approve; viewers see the status only.
+The approval records your name, the time and the quantities; the project shows *Approved* next
+to its name and on the Takeoff tab. If any quantity changes afterwards the panel turns to
+*Changed since approval* with a link to what changed, and every export says so; click
+**Re-approve takeoff** when you have checked the change. **Withdraw approval** takes it back.
+Admins and estimators can approve; view-only accounts see the status only.
 
 ## 8. Export
 
-The export buttons are at the top of the Takeoff tab and use the same filters (sheets,
-existing work).
+**Export to Excel** is at the top right of the Takeoff tab; the arrow next to it (**More export
+options**) has the other formats. Every export uses the takeoff's filters (sheets, existing
+work).
 
 ![Exports](screenshots/guide/takeoff-approved.png)
 
@@ -282,7 +312,7 @@ existing work).
 | **Export every counted item (CSV)** | One row per pipe, fitting and fixture with its sheet and location. |
 | **Export marked-up PDF** | The original sheets with the takeoff drawn on them in system colors. |
 | **Export to your Excel template** | Your company's own Excel template, filled in (shown once a template is set up in Settings). |
-| Print | The takeoff page, formatted for paper. |
+| **Print…** | The takeoff page, formatted for paper. |
 
 Every export carries the approval status (*Approved by … on …*, *Changed since approval* or
 *Not approved*). The Excel template gets it in its *Status:* field when the template has one,
@@ -293,16 +323,18 @@ Settings.
 
 ## 9. Project settings
 
-The **Settings** tab holds the project's takeoff rules. Changes apply to the whole project;
-click **Save changes** in the bar at the bottom.
+The **Settings** tab holds the project's takeoff rules; the list on the left jumps to a section.
+Changes apply to the whole project: click **Save changes** in the bar that appears at the
+bottom (or press **Ctrl+S**, **Cmd+S** on a Mac). *Materials from specifications* and *Excel
+template* save each change at once and say so.
 
 ![Settings](screenshots/guide/settings.png)
 
-- **Waste factor** (%) added to measured pipe, and **hanger spacing** (one hanger per so many
-  feet; 0 leaves hangers out).
-- **Include existing work in totals**.
-- **AI assist**: lets the app use Claude to read title blocks, legends and schedules it can't
-  parse from the drawing. If it is off on the server, the section says why.
+- **Takeoff defaults**: **Waste factor** (%) added to measured pipe, **Hanger spacing** (one
+  hanger per so many feet; 0 leaves hangers out) and **Include existing work in totals**.
+- **AI assist** (*Use AI assist when analyzing drawings*): lets the app use Claude to read
+  title blocks, legends and schedules it can't parse from the drawing. If it is off on the
+  server, the section says why.
 - **Materials**: the material, stick length (and price, if pricing is on) by system and size
   range. Rules are checked top to bottom, so put specific rules above general ones. **Reset to
   defaults** brings back the standard list.
@@ -326,8 +358,8 @@ click **Save changes** in the bar at the bottom.
   it was counted. Turn them off, or change a rule's words, stick length or fitting-end setting.
 - **Excel template**: upload your company's takeoff form once. Its columns are matched to the
   takeoff automatically; check them, change any that are wrong, and see the first rows as they
-  will be written. Choose which lines to write and whether to add the Items tab. Changes here
-  save at once.
+  will be written. Choose which lines to write and whether to add the Items tab; **Download
+  filled copy** gives you the filled-in form straight away. Changes here save at once.
 
   ![Excel template](screenshots/guide/settings-template.png)
 
@@ -339,15 +371,19 @@ Use the **Compare** tab to check the automatic takeoff against a takeoff an esti
 hand, for example while validating the app on a new kind of drawing set.
 
 1. Upload the manual takeoff (Excel or CSV, any layout). The header row and the columns are
-   found automatically; **Check columns** shows how the file was read and lets you correct it.
-2. The comparison lists pipe by system and size, fittings, valves and fixtures, each with
-   *Match*, *Over*, *Under*, *Only in manual* or *Only in takeoff*. Filter by status or item, or
-   search.
-3. The eye button on a row shows the items on the drawing; **Back to comparison** in the viewer
-   brings you back to the same manual takeoff.
+   found automatically; **Check columns…** (in the `…` menu next to the file) shows how the file
+   was read and lets you correct it.
+2. The summary shows how many rows agree and, for pipe, fittings, valves and fixtures, the
+   takeoff and manual totals side by side. The rows list pipe by system and size, fittings,
+   valves and fixtures, each with *Match*, *Over*, *Under*, *Only in manual* or *Only in
+   takeoff*. Filter with **All**, **Differences**, **Only in manual** or **Only in takeoff**, by
+   item, or search.
+3. **Show on drawing** (the eye) on a row shows the items on the drawing; **Back to comparison**
+   in the viewer brings you back to the same manual takeoff.
 4. **Tolerances** sets how close counts as a match. **Export** downloads the comparison
-   workbook, the feasibility report or the uploaded file; **Open feasibility report** previews the
-   report with the acceptance checklist.
+   workbook, the feasibility report or the uploaded spreadsheet; **Open feasibility report**
+   previews the report with the acceptance checklist. **Upload another** adds a second manual
+   takeoff.
 
 ![Compare with a manual takeoff](screenshots/guide/compare.png)
 
@@ -356,10 +392,11 @@ update.
 
 ## 11. See who changed what
 
-The **Activity** tab lists every change to the project, newest first: who, what, when, and the
-values before and after. Filter by kind of change, sheet or person. Entries about items have a
-link that shows them on the drawing. Each item and each sheet also has its own **History** in
-the viewer's inspector.
+The **Activity** tab lists every change to the project, newest first and grouped by day: who,
+what, when. Short changes show *before → after* on the line; **Details** opens longer ones.
+Filter by kind of change (*All changes*), sheet (*All sheets*) or person (*Everyone*). Entries
+about items have a **Show on drawing** link. Each item and each sheet also has its own
+**History** in the viewer's inspector.
 
 ![Activity](screenshots/guide/activity.png)
 
@@ -368,7 +405,10 @@ are recorded too.
 
 ## Keyboard shortcuts
 
-Press **?** in the viewer for the full list.
+Press **?** on any page for the shortcuts that work there (in the viewer, also **More
+actions** > **Keyboard shortcuts**). Everywhere: **Ctrl+K** / **Cmd+K** opens **Search or jump
+to…**, **Esc** closes a dialog or menu. On the Projects list **/** jumps to the search; in
+Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 
 | Key | Does |
 |---|---|
@@ -376,26 +416,27 @@ Press **?** in the viewer for the full list.
 | **Enter** | Mark the selection verified (and go to the next flagged item) |
 | **Delete** | Delete the selection |
 | **Ctrl+Z** / **Ctrl+Shift+Z** (Cmd on a Mac) | Undo / redo |
-| **Ctrl+A** | Select all visible items |
+| **Ctrl+A** (Cmd on a Mac) | Select all visible items |
 | **Esc** | Cancel, clear the selection, back to Select |
 | **V H P C F E K M** | Select, Pan, Draw pipe, Count fixture, Add fitting, Count by example, Calibrate, Measure |
 | **Space** (hold) | Pan with any tool |
 | **0** / **Z** / **+** / **-** | Fit sheet / zoom to selection / zoom in / zoom out |
 | **[** / **]** | Previous / next sheet |
 | **T** | Show or hide the items table |
+| **Backspace** | Remove the last point while drawing |
 
 ## When something looks wrong
 
 | You see | Do this |
 |---|---|
 | Lengths look about twice too long or too short | The scale is off, often a half-size print. Measure a dimension, then calibrate (section 5). |
-| A sheet is under *Other sheets* but is a plan | **More actions** > **List under Plumbing** (or Mechanical); it is analyzed then. |
+| A sheet is under *Other sheets* but is a plan | On its card, **More actions** > **List under Plumbing** (or Mechanical); it is analyzed then. |
 | A whole system is missed, or walls/ductwork show as pipe | Fix the **Line styles** in the inspector (section 4). |
 | Pipe in a riser diagram has no length | Riser and detail views are not to scale on purpose. Count vertical pipe from the plan or the riser notes. |
-| The same sheet appears twice | The set was uploaded twice, or a revision sits next to the original. Turn **Include in takeoff** off on one. |
+| The same sheet appears twice, or a card says *Counted twice* | The set was uploaded twice, or a revision sits next to the original. Turn **In takeoff** off on one. |
 | *Scanned* or *Image-only* on a sheet | Check every traced item; set the scale by calibrating; draw and count what is missing. |
 | *Changed since approval* | Check what changed on the Activity tab, then **Re-approve takeoff**. |
-| A button you expect is missing | Your account may be view-only. Ask an administrator. |
+| A button you expect is missing | Your account may be view only (your role is under your name in the top-right menu). Ask an administrator. |
 | *The server restarted before the analysis finished* | Click **Retry analysis** on the file. |
 
 ## About the screenshots

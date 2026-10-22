@@ -20,7 +20,7 @@ delivered with the handover, or record it on a training install with `demo/recor
    the demo set doesn't need it and nothing is billed.
 2. **Accounts.** One estimator account per trainee, created from **Manage users**. Write each
    temporary password on a card; trainees choose their own at first sign-in (that is part of
-   exercise 1). Create one viewer account for the role demonstration.
+   exercise 1). Create one *View only* account for the role demonstration.
 3. **Files** for each trainee (copy them to a shared folder):
 
    | File in the repository | Give it to trainees as |
@@ -64,10 +64,11 @@ Points to make:
 
 ### Tour (10 min)
 
-Show, on a project the facilitator prepared: the projects list, the Sheets tab (groups,
-*Include in takeoff*, reviewed), the viewer (colors per system, the items table, the
-inspector, **Needs review**), the Takeoff tab (checklist, approval, exports), Settings,
-Activity. Mention the shortcuts card (**?** in the viewer).
+Show, on a project the facilitator prepared: the projects list (status, review progress), the
+Sheets tab (groups, *In takeoff*, **Mark reviewed**, **Review next sheet**), the viewer (colors
+per system, the items table, the inspector, **Needs review**), the Takeoff tab (**Before you
+export**, approval, exports), Compare, Activity, Settings. Mention **Search or jump to…**
+(**Ctrl+K** / **Cmd+K**) and the shortcuts sheet (**?** on any page).
 
 ## Exercises
 
@@ -138,41 +139,43 @@ counted twice. (Try it once more: *All 7 matches were already counted*.)
 
 ### Exercise 5: approve and export (10 min)
 
-1. Mark **P1.0A** and **P1.0B** reviewed (**Mark sheet reviewed** in the viewer, or the check
-   mark on the sheet card).
-2. Open **Takeoff**. Read **things to check before exporting**: which sheets still need review?
-   Turn **Include existing work** on and off and watch the existing (E) lines appear and go.
-3. On a pipe line, click the eye button to see its items on the drawing, then **Back to
-   takeoff**.
+1. Mark **P1.0A** and **P1.0B** reviewed (**Mark sheet reviewed** in the viewer, or **Mark
+   reviewed** on the sheet card).
+2. Open **Takeoff**. Read **Before you export**: which sheets still need review? Turn
+   **Include existing work** on and off and watch the existing (E) lines appear and go.
+3. On a pipe line, click **Show on drawing** (the eye) to see its items on the drawing, then
+   **Back to takeoff**.
 4. **Approve takeoff** with the note `Training – bid set`.
 5. Go back to P1.0A, change one pipe's size, and return to Takeoff. The approval now says
    *Changed since approval*. **Re-approve takeoff**.
 6. **Export to Excel**. Open the workbook: find the approval stamp on the Summary tab and your
    changed pipe on the Items tab.
 7. In **Settings** > **Excel template**, upload `Company takeoff form.xlsx`. Check the matched
-   columns, then on Takeoff use **Export to client template**.
+   columns, then on Takeoff open the arrow next to **Export to Excel** and choose **Export to
+   your Excel template**.
 
 **You should see:** an Excel file in the company's own layout (logo, header block and totals
 kept), with one row per takeoff line in the columns you checked.
 
 ### Exercise 6 (optional): compare with a manual takeoff (10 min)
 
-1. On **Compare**, upload `Estimator A - manual takeoff.xlsx`. Open **Check columns** to see how
-   it was read.
+1. On **Compare**, upload `Estimator A - manual takeoff.xlsx`. Open **Check columns…** (the
+   `…` menu next to the file) to see how it was read.
 2. Filter **Differences**. Find:
-   - the floor drains: ours 7, manual 6 (the estimator missed one);
-   - the 3/4" cold water valves: manual 4, ours 0 (*Missing in ours*: they are not on these
+   - the floor drains: takeoff 7, manual 6 (the estimator missed one);
+   - the 3/4" cold water valves: manual 4, takeoff 0 (*Only in manual*: they are not on these
      drawings);
    - the vent: manual has 2" where the drawing has 3" (a typing slip in the manual takeoff).
-3. Open a floor-drain row on the drawing with the eye button, then **Back to comparison**.
-4. Open **Feasibility report** and look at the acceptance checklist.
+3. Open a floor-drain row on the drawing with **Show on drawing** (the eye), then **Back to
+   comparison**.
+4. Click **Open feasibility report** and look at the acceptance checklist.
 
 Takeaway: the comparison is how the team validates the app on a new kind of drawing set, row
 by row, with each difference traceable to the drawing.
 
 ### Roles, history and questions (10–15 min)
 
-- Sign in as the viewer account (or watch the facilitator do it): the same projects, no
+- Sign in as the view-only account (or watch the facilitator do it): the same projects, no
   editing tools, a **View only** badge. Use it for project managers and reviewers.
 - Show the **Activity** tab filtered by person, and an item's history in the inspector.
 - Questions, then the competency checklist.
@@ -181,9 +184,10 @@ by row, with each difference traceable to the drawing.
 
 For the people who will manage the install ([Administrator guide](ADMIN_GUIDE.md)):
 
-1. **Manage users** > **Add user** (role *Viewer*). Note the temporary password is shown once.
-2. Change the new account's role to *Estimator*; **Reset password**; **Deactivate**, then
-   **Reactivate**. Read the **Account changes** list at the bottom of the page.
+1. **Manage users** > **Add user** (role *View only*). Note the temporary password is shown
+   once.
+2. Change the new account's role to *Estimator*; in its `…` menu, **Reset password…**;
+   **Deactivate**, then **Reactivate**. Read the **Account changes** list at the bottom of the page.
 3. Show the backups: `deploy/ctl.sh status` and `deploy/ctl.sh backups` on the production
    install (nightly, verified, copied off-site), where the off-site copies go, and when the
    last test restore was done.
@@ -202,7 +206,7 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
 - [ ] Signs in, chooses their own password, changes it from the account menu.
 - [ ] Creates a project and uploads a drawing set; knows which formats work (PDF, DXF; DWG only
       with a converter) and what happens to a duplicate upload.
-- [ ] Explains the sheet groups and uses *Include in takeoff*.
+- [ ] Explains the sheet groups and uses *In takeoff*.
 - [ ] Works through **Needs review** with **N** and **Enter**, checking each item against the
       drawing.
 - [ ] Corrects a system and a size, marks an item existing, deletes an item, undoes a change.
@@ -211,12 +215,12 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
       print.
 - [ ] Counts a symbol by example and confirms nothing was counted twice.
 - [ ] Knows that riser and detail views are not to scale and are not measured.
-- [ ] Marks sheets reviewed; reads the takeoff's checklist and acts on it.
+- [ ] Marks sheets reviewed; reads the takeoff's **Before you export** list and acts on it.
 - [ ] Approves the takeoff with a note; recognizes *Changed since approval* and re-approves.
 - [ ] Exports Excel, CSV (lines and items) and the marked-up PDF; finds a quantity's items on
       the drawing.
 - [ ] Finds who changed an item and when (Activity tab, item history).
-- [ ] (Optional) Uploads a manual takeoff on Compare and explains a *Missing in ours* row.
+- [ ] (Optional) Uploads a manual takeoff on Compare and explains an *Only in manual* row.
 
 **Administrator** (admins only)
 

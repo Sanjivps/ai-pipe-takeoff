@@ -34,9 +34,11 @@ Open your name in the top-right corner > **Manage users**.
 |---|---|
 | **Admin** | Everything, plus managing users. Keep at least two admins so one can always reset the other. |
 | **Estimator** | Upload drawings, review and edit takeoffs, approve, export, compare with manual takeoffs. |
-| **Viewer** | Read and export only (project managers, owners, auditors). Every editing control is hidden, the viewer shows a **View only** badge, and the server refuses any change from a viewer whatever tool is used. |
+| **View only** | Read and export only (project managers, owners, auditors). Every editing control is hidden, the sheet viewer shows a **View only** badge, and the server refuses any change from a view-only account whatever tool is used. |
 
-![What a viewer sees: no editing tools, a View only badge](screenshots/guide/view-only.png)
+The role list on the Users page and the **i** next to *Role* say the same.
+
+![What a view-only account sees: no editing tools, a View only badge](screenshots/guide/view-only.png)
 
 ### Add someone
 
@@ -52,12 +54,14 @@ Open your name in the top-right corner > **Manage users**.
 
 ### Change a role
 
-Pick the new role in the user's **Role** list. It applies at once, also to a session that is
-already open. You cannot change your own role; another admin can.
+Pick the new role in the user's **Role** list (a toast confirms, e.g. *Sam Summer is now an
+estimator.*). It applies at once, also to a session that is already open. You cannot change
+your own role; another admin can.
 
 ### Forgotten password or locked account
 
-`…` > **Reset password** (or **Unlock and reset password** for a locked account). The person
+`…` at the end of the user's row > **Reset password…** (or **Unlock and reset password…** for a
+locked account; the status says *Locked*). The person
 is signed out everywhere and gets a new temporary password, shown to you once. An account
 locks for 15 minutes after 5 wrong passwords (`LOGIN_MAX_FAILURES`,
 `LOGIN_LOCKOUT_MINUTES`); a reset unlocks it.
@@ -94,7 +98,8 @@ the history. Only admins see it; project changes are on each project's **Activit
 
 **Production install:** sign-in is always on. `deploy/bootstrap.sh --admin you@… --admin-name
 "…"` creates the first admin and prints its password once; sign in, change it from the account
-menu, then add the team from **Manage users**.
+menu (your name in the top-right corner > **Change password…**), then add the team from
+**Manage users**.
 
 **Other installs:** a laptop install for one estimator needs no accounts. For a team:
 
@@ -105,8 +110,8 @@ menu, then add the team from **Manage users**.
    created at start-up, then remove the two variables and change the password in the app.
 3. Add the team from **Manage users**.
 
-Without `AUTH_REQUIRED`, an admin can also be created later from **Set up sign-in** in the top
-bar. Once the first account exists, everyone must sign in; the old shared `APP_PASSWORD` is
+Without `AUTH_REQUIRED`, an admin can also be created later from **Set up sign-in…** in the
+account menu at the top right. Once the first account exists, everyone must sign in; the old shared `APP_PASSWORD` is
 then ignored.
 
 ## Backups and restore
@@ -188,9 +193,9 @@ the analysis makes no AI calls at all.
 
 - Each project can also turn the AI off in its **Settings** tab (*Use AI assist when analyzing
   drawings*).
-- When the AI is off, the top bar says *AI assist off* and the project settings say why: no
-  key, turned off on the server, or the key was rejected (check the key and the Anthropic
-  account).
+- When the AI is off, the sparkle icon in the top bar says *AI assist off* (hover or click it)
+  and the project settings say why: no key, turned off on the server, or the key was rejected
+  (check the key and the Anthropic account).
 - Reaching a cap is never an error: the analysis carries on as if the AI were off, and the
   server logs it once (`llm: daily AI call cap reached`).
 - Answers are cached, so re-analyzing the same file costs nothing extra. Measured cost: about
@@ -254,12 +259,12 @@ backups all live there.
 | Someone can't sign in: *Email or password is incorrect* | Wrong password, or the account is deactivated | Reset the password, or reactivate the account. |
 | *Too many failed sign-ins. Try again in 15 minutes.* | Account locked after 5 failures | Wait, or reset the password (unlocks at once). |
 | A user signs in and can only choose a password | They are on a temporary password | Expected: they choose their own and continue. |
-| *View-only accounts can't make changes.* | The account is a viewer | Change its role if they should edit. |
+| *View-only accounts can't make changes.* | The account's role is *View only* | Change its role if they should edit. |
 | Browser shows *400 Invalid host header* | The name used isn't in `ALLOWED_HOSTS` | Add it (comma-separated) and restart. |
 | *Request blocked: it didn't come from this site.* | The page was opened from another address than the one the proxy forwards | Use the app's own address; check the proxy forwards the `Host` header. |
 | Upload refused as too large | Over `MAX_UPLOAD_MB` / `MAX_PAGES`, or the proxy's body limit | Raise the limit (and the proxy's), or split the set. |
 | *DWG files need conversion …* | No DWG converter installed | See [DWG files](#dwg-files). |
-| *AI assist off* in the top bar | No key, `LLM_DISABLED=1`, or the key was rejected | Project Settings says which; fix the key or the setting and restart. |
+| *AI assist off* (the sparkle icon in the top bar) | No key, `LLM_DISABLED=1`, or the key was rejected | Project Settings says which; fix the key or the setting and restart. |
 | *The server restarted before the analysis finished.* | The app stopped during an analysis | **Retry analysis** on the file. |
 | Analysis of "Print to PDF" sets is slow | OCR, about 15 s per sheet | Expected; keep `WORKERS` low on small servers. |
 | Account changes missing from the Users page | Database created by an older version | Upgrade the database (see [Account history](#account-history)). |
@@ -268,7 +273,7 @@ backups all live there.
 
 ## Admin checklist
 
-- [ ] At least two admin accounts; everyone else estimator or viewer as needed.
+- [ ] At least two admin accounts; everyone else estimator or view only as needed.
 - [ ] Installed with the deploy kit (or: `AUTH_REQUIRED=true`, `ALLOWED_HOSTS` set, HTTPS proxy in
       front, `API_DOCS=0`).
 - [ ] Nightly backups copied off the machine (`deploy/ctl.sh status` says *copied off-site*); a
