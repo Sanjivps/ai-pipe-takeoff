@@ -36,11 +36,11 @@ export const RiserLabelLayer = memo(function RiserLabelLayer({
             data-unmeasured={ok ? undefined : true}
             style={{ '--x': `${f.x}px`, '--y': `${f.y}px` } as CSSProperties}
           >
-            <rect x={8} y={-7} width={w} height={14} rx={3} fill={ok ? '#1E3A8A' : '#B45309'} />
+            <rect x={8} y={-7} width={w} height={14} rx={3} className="sv-riser-label" />
             <text
               x={12}
               y={3}
-              fill="#FFFFFF"
+              className="sv-riser-label-text"
               fontSize={10}
               fontWeight={600}
               fontFamily="Inter, system-ui, sans-serif"

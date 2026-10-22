@@ -72,20 +72,33 @@
   display: none;
 }
 
-/* Needs review: the amber review mark (never a system hue). */
-/* Needs review: amber diamond, warning-fg edge (#92400E), white halo underneath. */
+/* Needs review: the amber review mark (never a system hue): an amber diamond with a dark
+   amber edge over a white halo, from the shared review tokens in index.css. */
 .sv-review-halo {
-  fill: #ffffff;
-  stroke: #ffffff;
+  fill: rgb(var(--review-halo, 255 255 255));
+  stroke: rgb(var(--review-halo, 255 255 255));
   stroke-width: 4px;
   stroke-linejoin: round;
 }
 
 .sv-review {
   fill: rgb(var(--review));
-  stroke: #92400e;
+  stroke: rgb(var(--review-edge, 146 64 14));
   stroke-width: 1.25px;
   stroke-linejoin: round;
+}
+
+/* Riser labels: dark blue when measured, amber while the vertical pipe is unknown. */
+.sv-riser-label {
+  fill: rgb(var(--accent-active));
+}
+
+[data-unmeasured] > .sv-riser-label {
+  fill: rgb(var(--warning));
+}
+
+.sv-riser-label-text {
+  fill: rgb(var(--ink-inverse));
 }
 
 /* ------------------------------------------------------------------ selection / hover */
