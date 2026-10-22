@@ -14,7 +14,7 @@ Full-stack results of the automatic takeoff on the synthetic test sets, generate
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 | plan_layers | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.5s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_exploded | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.6s |
+| plan_exploded | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.5s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 | plan_samestyle | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.5s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
@@ -22,17 +22,25 @@ Full-stack results of the automatic takeoff on the synthetic test sets, generate
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 | plan_shx | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | 0.4s |
 |   P1.0A | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | – |
-| plan_outlined | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 10.7s |
+| plan_outlined | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 10.0s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| set_raster | 1655.5 | +0.2% | 93.8% | 91.3% | 77.1% | 6.8% | 4/4 | 187/135 | 92.7% / 80.9% | 52.6s |
+| set_raster | 1655.5 | +0.2% | 93.8% | 91.3% | 77.1% | 6.8% | 4/4 | 187/135 | 92.7% / 80.9% | 52.8s |
 |   P1.0A | 601.2 | -4.0% | 90.2% | 86.5% | 77.1% | 6.9% | 1/1 | 78/68 | 87.5% / 73.7% | – |
 |   P1.0B | 758.3 | -0.4% | 97.2% | 95.9% | 79.4% | 2.5% | 1/1 | 25/20 | 100.0% / 85.7% | – |
 |   P1.1 | 169.1 | +12.7% | 87.6% | 80.8% | 57.6% | 25.9% | 1/1 | 69/38 | 92.3% / 85.7% | – |
 |   M1.0 | 126.9 | +6.4% | 99.8% | 99.8% | 89.8% | 6.8% | 1/1 | 15/9 | 100.0% / 100.0% | – |
-| set_extended | 530.4 | +0.0% | 100.0% | 100.0% | 90.6% | 0.0% | 3/3 | 78/78 | 100.0% / 100.0% | 2.6s |
+| set_extended | 530.4 | +0.0% | 100.0% | 100.0% | 90.6% | 0.0% | 3/3 | 78/78 | 100.0% / 100.0% | 1.8s |
 |   P1.0 | 242.3 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 19/19 | 100.0% / 100.0% | – |
 |   P1.1 | 239.1 | +0.0% | 100.0% | 100.0% | 79.2% | 0.0% | 1/1 | 55/55 | 100.0% / 100.0% | – |
 |   P1.2 | 49.0 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 4/4 | 100.0% / 100.0% | – |
+| set_extended_outlined | 530.4 | +0.0% | 100.0% | 100.0% | 85.9% | 0.0% | 3/3 | 77/78 | 66.7% / 90.9% | 40.9s |
+|   P1.0 | 242.3 | +0.0% | 100.0% | 100.0% | 99.5% | 0.0% | 1/1 | 19/19 | 44.4% / 66.7% | – |
+|   P1.1 | 239.1 | +0.0% | 100.0% | 100.0% | 69.2% | 0.0% | 1/1 | 54/55 | 84.2% / 100.0% | – |
+|   P1.2 | 49.0 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 4/4 | 0.0% / 100.0% | – |
+| set_extended_raster | 530.4 | +110.0% | 77.4% | 65.3% | 61.0% | 133.7% | 3/3 | 130/78 | 51.5% / 77.3% | 78.3s |
+|   P1.0 | 242.3 | +197.3% | 89.2% | 81.4% | 79.6% | 209.0% | 1/1 | 39/19 | 25.0% / 50.0% | – |
+|   P1.1 | 239.1 | +1.6% | 66.2% | 47.2% | 39.5% | 36.7% | 1/1 | 79/55 | 93.3% / 87.5% | – |
+|   P1.2 | 49.0 | +207.7% | 73.7% | 73.7% | 73.7% | 234.4% | 1/1 | 12/4 | 0.0% / 100.0% | – |
 
 LF err = measured length vs. truth with the detected scale · Recall / System / Size = share
 of truth pipe length found / on the right system / of the right size · FP = detected length
@@ -52,6 +60,10 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
 * **set_raster** — the 7-sheet set as ~170 dpi scanned images (raster only), traced from the image. Sheet info: 7/7 numbers, 6/7 titles, 7/7 types; takeoff new pipe 1469.1 LF vs truth 1445.0 LF; job: “Done — 4 of 7 sheets analyzed: 340 pipe runs, 248 fittings, 41 fixtures (4 scanned sheets were traced from the image — check sizes and runs)”
 * **set_extended** — two-level 7-sheet set: risers, valves / in-line components, materials, keyed notes, enlarged-plan callouts (reference-only piping on the level plans). Sheet info: 7/7 numbers, 7/7 titles, 7/7 types; takeoff new pipe 529.1 LF vs truth 529.1 LF; job: “Done — 3 of 7 sheets analyzed: 70 pipe runs, 129 fittings, 37 fixtures”. Pipe drawn across a callout boundary is split on it (the part outside counts); items inside the callouts are reference-only and are not scored as detections.
 * **set_extended** risers, valves, couplings — valves / in-line components 17/17 found (17 right type, 17 right system, 17 right size, 0 false); riser marks 16/16; vertical pipe 112.0 LF vs truth 112.0 LF (exact by system and size); couplings 95 vs truth 96 (14/20 material / system / size rows equal)
+* **set_extended_outlined** — set_extended printed half size on 11x17, every glyph a filled outline, no text layer (read with OCR). Sheet info: 7/7 numbers, 5/7 titles, 7/7 types; takeoff new pipe 530.4 LF vs truth 529.1 LF; job: “Done — 3 of 7 sheets analyzed: 68 pipe runs, 128 fittings, 46 fixtures”
+* **set_extended_outlined** risers, valves, couplings — valves / in-line components 17/17 found (17 right type, 17 right system, 17 right size, 0 false); riser marks 16/16; vertical pipe 112.0 LF vs truth 112.0 LF (exact by system and size); couplings 93 vs truth 96 (8/20 material / system / size rows equal)
+* **set_extended_raster** — set_extended printed half size on 11x17 and flattened to ~200 dpi grayscale scans (raster only), traced from the image. Sheet info: 7/7 numbers, 5/7 titles, 7/7 types; takeoff new pipe 1118.2 LF vs truth 529.1 LF; job: “Done — 4 of 7 sheets analyzed: 214 pipe runs, 141 fittings, 33 fixtures (4 scanned sheets were traced from the image — check sizes and runs)”
+* **set_extended_raster** risers, valves, couplings — valves / in-line components 5/17 found (2 right type, 5 right system, 2 right size, 4 false); riser marks 1/16; vertical pipe 28.0 LF vs truth 112.0 LF (differs); couplings 124 vs truth 96 (5/20 material / system / size rows equal)
 
 * **plan_shx**: the title block, scale notes, dimensions and fixture tags are stroked
   linework with no text layer, so geometry alone cannot read them: pipes are still traced and
@@ -65,6 +77,9 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
   Building and sheet linework (walls, grid lines, ductwork, fixture / equipment outlines, title
   bars) is set aside as background before the pipe pens are classified; without that step the
   same set measured +93.8 % LF, 95.9 % recall, 98.5 % FP and 386/135 fittings (docs/SCANNED.md).
+* **set_extended_raster**: the extended set printed half size and scanned is much harder than
+  ``set_raster`` (half-size linework at ~200 dpi: thinner pens, smaller labels and tags); the
+  traced sheets over-count pipe (see the FP column) and every item is flagged for review.
 
 ## Methodology
 

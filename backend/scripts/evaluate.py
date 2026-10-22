@@ -59,6 +59,11 @@ DESCRIPTIONS = {
                            "(raster only), traced from the image",
 }
 
+NOTE_EXTRA = {
+    "set_extended": ". Pipe drawn across a callout boundary is split on it (the part outside counts); items inside "
+                    "the callouts are reference-only and are not scored as detections.",
+}
+
 
 def _pct(v: float) -> str:
     return f"{100 * v:.1f}%"
@@ -144,7 +149,7 @@ def evaluate(names: list[str], verbose: bool) -> tuple[list[dict[str, str]], lis
                 notes.append(
                     f"**{name}** — {DESCRIPTIONS.get(name, '')}. Sheet info: {meta_ok}; "
                     f"takeoff new pipe {tk['takeoff_new_lf']:.1f} LF vs truth {tk['truth_new_lf']:.1f} LF; "
-                    f"job: “{run.job['message']}”"
+                    f"job: “{run.job['message']}”" + NOTE_EXTRA.get(name, "")
                 )
                 if (extra := _extended_note(name, run)) is not None:
                     notes.append(extra)
