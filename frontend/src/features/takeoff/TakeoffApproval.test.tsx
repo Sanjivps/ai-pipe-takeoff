@@ -95,9 +95,16 @@ describe('Takeoff approval', () => {
     await waitFor(() =>
       expect(api.calls.find((c) => c.method === 'POST')?.body).toEqual({ note: 'Bid set rev B' }),
     );
-    const approved = await screen.findByRole('region', { name: 'Approved' });
-    expect(approved).toHaveTextContent('Approved by Dana Estimator on');
+    // Approved with review still open: an amber badge, and the sentence says what is open.
+    const approved = await screen.findByRole('region', { name: 'Approved, review open' });
+    expect(approved).toHaveTextContent(
+      /Approved by Dana Estimator on .*, with 3 items that need review and 1 sheet not reviewed still open\./,
+    );
     expect(approved).toHaveTextContent('“Bid set rev B”');
+    expect(within(approved).getByText('Approved, review open')).toHaveAttribute(
+      'data-status',
+      'needs_review',
+    );
     expect(await screen.findByText('Takeoff approved with open review work')).toBeInTheDocument();
     // The button that opened the dialog is gone; focus lands on the approval heading, not <body>.
     await waitFor(() =>
@@ -135,7 +142,7 @@ describe('Takeoff approval', () => {
 
   it('withdraws an approval after confirmation', async () => {
     const { api, state } = mockProjectServer(
-      { sheets, takeoff: takeoff({ approval: approval() }) },
+      { sheets, takeoff: takeoff({ approval: approval(), warnings: [] }) },
       {
         'DELETE /api/projects/:pid/approve': () => {
           state.takeoff = { ...state.takeoff, approval: null };
@@ -144,7 +151,12 @@ describe('Takeoff approval', () => {
       },
     );
     const { user } = renderRoute(URL);
+    // Nothing left to review: the plain green approval.
     const panel = await screen.findByRole('region', { name: 'Approved' });
+    expect(panel).toHaveTextContent(
+      /Approved by Dana Estimator on [^,]+, [^,]+, [^,]+\.“Bid set rev B”/,
+    );
+    expect(within(panel).getByText('Approved')).toHaveAttribute('data-status', 'approved');
     expect(within(panel).queryByRole('button', { name: /approve takeoff/i })).toBeNull();
     await user.click(within(panel).getByRole('button', { name: 'Withdraw approval' }));
     const dialog = await screen.findByRole('dialog', { name: 'Withdraw the approval?' });

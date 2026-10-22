@@ -8,10 +8,17 @@ export function openReviewWarnings(warnings: readonly string[]): string[] {
   return warnings.filter((w) => isFlaggedItemsWarning(w) || isUnreviewedSheetsWarning(w));
 }
 
-export function approvalHeadline(approval: ApprovalInfo | null): string {
+/**
+ * The approval badge's words. `openWork` is the review work still open on the current takeoff
+ * (`openReviewSummary`): an approval given with items or sheets still to review says so.
+ */
+export function approvalHeadline(
+  approval: ApprovalInfo | null,
+  openWork: string | null = null,
+): string {
   if (!approval?.approved) return 'Not approved yet';
   if (approval.stale) return 'Changed since approval';
-  return 'Approved';
+  return openWork ? 'Approved, review open' : 'Approved';
 }
 
 export interface SheetRefs {

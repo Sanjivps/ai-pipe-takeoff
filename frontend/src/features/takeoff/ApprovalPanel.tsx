@@ -59,7 +59,9 @@ export function ApprovalPanel({
   const openWork = openReviewSummary(warnings);
   const approved = Boolean(approval?.approved);
   const stale = approved && Boolean(approval?.stale);
-  const headline = approvalHeadline(approval);
+  const headline = approvalHeadline(approval, openWork);
+  // Approved while items or sheets still need review: amber, and the sentence says what's open.
+  const reviewOpen = approved && !stale && Boolean(openWork);
   // Approving or withdrawing swaps the button that opened the dialog for another one, so focus
   // goes to the approval heading (its badge reads the new state) instead of falling to <body>.
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -96,7 +98,12 @@ export function ApprovalPanel({
         tabIndex={-1}
         className="focus-ring shrink-0 rounded-sm outline-none"
       >
-        <StatusBadge size="md" status={!approved ? 'not_started' : stale ? 'changed' : 'approved'}>
+        <StatusBadge
+          size="md"
+          status={
+            !approved ? 'not_started' : stale ? 'changed' : reviewOpen ? 'needs_review' : 'approved'
+          }
+        >
           {headline}
         </StatusBadge>
       </h3>
@@ -116,7 +123,10 @@ export function ApprovalPanel({
               </Link>
             </>
           ) : (
-            <>Approved by {approvedByText(approval!)}.</>
+            <>
+              Approved by {approvedByText(approval!)}
+              {reviewOpen ? `, with ${openWork} still open` : ''}.
+            </>
           )}
           {approved && approval?.note ? (
             <span className="ml-1 text-ink">“{approval.note}”</span>
