@@ -605,12 +605,12 @@ def _pipe_lines(
     if unknown_runs:
         warnings.add(
             f"{_plural(unknown_runs, 'pipe run')} ({unknown_ft:,.1f} LF) {_verb(unknown_runs, 'has', 'have')} "
-            "no system. Set the system before pricing."
+            "no system. Set the system before you export."
         )
     if unsized_runs:
         warnings.add(
             f"{_plural(unsized_runs, 'pipe run')} ({unsized_ft:,.1f} LF) {_verb(unsized_runs, 'has', 'have')} "
-            "no size. Set the size before pricing."
+            "no size. Set the size before you export."
         )
     if bad:
         warnings.add(
@@ -1038,8 +1038,8 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
         if t.repeat_pipes:
             warnings.add(
                 f"{label}: {_plural(t.repeat_pipes, 'pipe run')} ({t.repeat_ft:,.1f} LF) in riser or detail views "
-                f"{_verb(t.repeat_pipes, 'is', 'are')} not counted because those views repeat the plans. Draw "
-                "vertical runs by hand to include them."
+                f"{_verb(t.repeat_pipes, 'is', 'are')} not counted because those views repeat the plans. "
+                "Vertical pipe is counted from the riser marks on the plans."
             )
         for where, note in _scale_doubts(sheet, has_scale):
             text = f"{label}{where}: {note}"

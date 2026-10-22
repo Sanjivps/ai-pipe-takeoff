@@ -158,8 +158,8 @@ class TestPipeLines:
         unknown = _one(t, "pipe", system="UNKNOWN")
         assert unknown.description == "Unspecified (unsized) — Unclassified Pipe"
         assert unknown.size_in is None and unknown.size_label is None
-        assert "1 pipe run (7.0 LF) has no system. Set the system before pricing." in t.warnings
-        assert "2 pipe runs (10.0 LF) have no size. Set the size before pricing." in t.warnings
+        assert "1 pipe run (7.0 LF) has no system. Set the system before you export." in t.warnings
+        assert "2 pipe runs (10.0 LF) have no size. Set the size before you export." in t.warnings
 
 
 class TestExistingPipe:
@@ -900,7 +900,7 @@ class TestRiserAndDetailPipe:
         t = build_takeoff("p", [s], pipes, [], [], settings())
         assert t.summary.total_pipe_ft == pytest.approx(38.0)
         assert ("P1.1: 3 pipe runs (24.5 LF) in riser or detail views are not counted because those views repeat "
-                "the plans. Draw vertical runs by hand to include them.") in t.warnings
+                "the plans. Vertical pipe is counted from the riser marks on the plans.") in t.warnings
         assert not any(w.startswith("Existing (E) pipe") for w in t.warnings)
 
 
