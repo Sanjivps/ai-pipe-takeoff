@@ -739,3 +739,101 @@ def test_curves_and_shallow_slants_do_not_become_straight_strokes():
     pieces = rx._trace_strokes(mask.astype(bool), S, 0.0)
     long_axis = [p for p in pieces if p.angle in (0.0, 90.0) and math.hypot(p.x2 - p.x1, p.y2 - p.y1) >= 8 * S]
     assert len(long_axis) == 1 and abs(long_axis[0].y1 / S - 40) < 1.0
+
+
+@pytest.mark.parametrize("dpi", [150.0, 200.0, 300.0])
+def test_a_long_pipe_on_a_bowed_scan_stays_whole(dpi):
+    """Paper waves bend a long straight line by a fraction of a millimetre over its length; the
+    drift tolerances are sheet distances, so the same bow is judged alike at every resolution."""
+    s = dpi / 72.0
+    for sag_mm in (0.4, 0.6):
+        d = sag_mm / 25.4 * dpi  # px
+        mask = np.zeros((int(100 * s), int(800 * s)), np.uint8)
+        xs = np.arange(int(20 * s), int(780 * s))
+        u = (xs - xs[0]) / (xs[-1] - xs[0]) * 2 - 1
+        pts = np.stack([xs, np.round(50 * s + d * (1 - u ** 2))], 1).astype(np.int32)
+        cv2.polylines(mask, [pts], False, 1, max(1, int(round(0.35 * s))))
+        pieces = rx._trace_strokes(mask.astype(bool), s, 0.0)
+        level = sum(math.hypot(p.x2 - p.x1, p.y2 - p.y1) for p in pieces if p.angle == 0.0) / s
+        assert level >= 0.97 * 760, (dpi, sag_mm, level)
+        merged = rx._merge_pieces(pieces, s, 2.5)
+        assert sum(math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1) for ln in merged if ln.angle == 0.0) / s >= 0.97 * 760
+
+
+def test_a_slanted_stroke_from_a_pipe_label_is_its_leader():
+    """A leader is drawn at whatever angle suits the drafter; one a few degrees off the traced
+    directions is kept when it starts at a pipe label (the label needs it to find its pipe),
+    and dropped as a slanted line anywhere else."""
+    w, h = int(300 * S), int(200 * S)
+    mask = np.zeros((h, w), np.uint8)
+    cv2.line(mask, (int(40 * S), int(60 * S)), (int(60 * S), int(62 * S)), 1, 1)  # 6 degrees, from the label
+    cv2.line(mask, (int(40 * S), int(140 * S)), (int(60 * S), int(142 * S)), 1, 1)  # the same, no label
+    label = np.array([[20 * S, 54 * S, 41 * S, 62 * S]])  # the label's box (px), grown by the leader reach
+
+    def slanted(anchors):
+        pieces = rx._trace_strokes(mask.astype(bool), S, 0.0, anchors)
+        return sorted(round((p.y1 + p.y2) / 2 / S) for p in pieces if p.angle == 0.0)
+
+    assert slanted(None) == []
+    assert slanted(label) == [61]
+
+
+def _oval(img, cx, cy, rx_, ry):
+    cv2.ellipse(img, (int(cx * S), int(cy * S)), (int(rx_ * S), int(ry * S)), 0, 0, 360, 1, max(1, int(round(0.35 * S))))
+
+
+def test_a_tag_among_other_linework_is_still_a_symbol():
+    """On a real sheet a fixture tag sits among fixture outlines, walls and its leader, so many
+    strokes leave its ring; text written in it the way a tag's is (centred, filling it) says it
+    is a tag, while a cell of linework with stray text in a corner is not one."""
+    w, h = int(240 * S), int(100 * S)
+    img = np.zeros((h, w), np.uint8)
+    for cx in (60, 160):
+        _oval(img, cx, 50, 6, 3)
+        for x0, x1 in ((cx - 30, cx - 5), (cx + 5, cx + 30)):  # strokes running into the ring
+            cv2.line(img, (int(x0 * S), int(50 * S)), (int(x1 * S), int(50 * S)), 1, 1)
+        for dx in (-3, 3):
+            cv2.line(img, (int((cx + dx) * S), int(52 * S)), (int((cx + dx) * S), int(80 * S)), 1, 1)
+            cv2.line(img, (int((cx + dx) * S), int(20 * S)), (int((cx + dx) * S), int(48 * S)), 1, 1)
+    texts = [TextSpan(id=0, text="WH", bbox=(57.5, 48.2, 62.5, 51.8), size=3.6, angle=0.0),  # centred, fills it
+             TextSpan(id=1, text="12", bbox=(161.5, 51.4, 163.5, 52.4), size=1.0, angle=0.0)]  # small, off centre
+    mask = img.astype(bool)
+    shapes = rx._closed_shapes(mask.copy(), mask.astype(np.float32), S, 2.0, texts)
+    centres = sorted(round(float(sh.pts[:, 0].mean()) / S) for sh in shapes)
+    assert len(centres) == 1 and abs(centres[0] - 60) <= 2
+    assert rx._closed_shapes(mask.copy(), mask.astype(np.float32), S, 2.0) == []  # no text: cells
+
+
+def test_a_dashed_vent_along_a_wall_is_no_cloud_and_its_label_keeps_it():
+    """A dashed line drawn 1-2 pt off a wall face has ink beside its breaks like a revision
+    cloud, but beside its dashes too: it is not scalloped. A dashed line crowded by other
+    linework is set aside only when no pipe label names it."""
+    for dpi in (200.0, 300.0):
+        s = dpi / 72.0
+        for gap in (1.0, 1.5, 1.9):
+            ink = np.zeros((int(100 * s), int(300 * s)), np.uint8)
+            for x in np.arange(20, 280, 6.0):  # a dashed pen: 4 on, 2 off
+                cv2.line(ink, (int(x * s), int(50 * s)), (int((x + 4) * s), int(50 * s)), 1, 1)
+            cv2.line(ink, (int(10 * s), int((50 + gap) * s)), (int(290 * s), int((50 + gap) * s)), 1, 1)  # wall face
+            vent = rx._Line(20 * s, 50 * s, 280 * s, 50 * s, 0.0, 1.0, "4 2")
+            assert not rx._scalloped([vent], ink.astype(bool), s)[0], (dpi, gap)
+    lines = [_pen(100, 100, 400, 100, dash="3 1.5"), _pen(100, 300, 400, 300, dash="3 1.5")]
+    label = TextSpan(id=0, text='2"V', bbox=(200, 94, 210, 98), size=4.0, angle=0.0)
+    rx.tag_background(lines, [], [label], S, 2.0, int(800 * S), int(600 * S), crowded=np.array([True, True]))
+    assert [ln.layer for ln in lines] == ["", rx.LAYER_CLOUD]
+
+
+def test_text_inside_a_wall_names_neither_face():
+    """A note written in a wall's poche is bracketed by the two faces, clear of both; it is no
+    pipe label beside a pipe, so the faces stay a wall. A label in the gap of one of two
+    close parallel pipes still names its pipe."""
+    wall = [_pen(100, 100, 400, 100), _pen(100, 106, 400, 106)]
+    note = TextSpan(id=0, text='(E)1"G', bbox=(200, 100.9, 212, 105.1), size=4.2, angle=0.0)
+    assert _tags(wall, texts=[note]) == [rx.LAYER_WALL] * 2
+    pair = [_pen(100, 200, 190, 200), _pen(210, 200, 400, 200), _pen(100, 203.6, 400, 203.6)]
+    inline = TextSpan(id=1, text='3/4"HW', bbox=(191, 197.6, 209, 202.4), size=4.8, angle=0.0)
+    assert _tags(pair, texts=[inline])[:2] == ["", ""]
+    # a label set close beside one pipe of a tight bundle is off the middle of the band
+    bundle = [_pen(100, 300, 400, 300), _pen(100, 307.5, 400, 307.5)]  # a wall's spacing, one pen
+    beside = TextSpan(id=2, text='3/4"HW', bbox=(200, 300.3, 212, 305.1), size=4.8, angle=0.0)
+    assert _tags(bundle, texts=[beside])[0] == ""
