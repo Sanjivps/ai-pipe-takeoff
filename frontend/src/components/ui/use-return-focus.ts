@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 /**
  * When one dialog hands over to another (palette → Keyboard shortcuts), the second one opened
@@ -6,6 +6,36 @@ import { useRef } from 'react';
  * for the second to return to.
  */
 let handoff: HTMLElement | null = null;
+
+/**
+ * The last element focused outside any dialog. Radix skips `onOpenAutoFocus` when a field
+ * inside the dialog takes focus itself (`autoFocus`, the palette's search box), so `capture`
+ * never runs for those; this is what they return to instead.
+ */
+let lastOutside: HTMLElement | null = null;
+let tracking = false;
+
+/** A dropdown menu item is about to unmount: its menu's trigger button stands in for it. */
+function opener(el: HTMLElement): HTMLElement {
+  const menu = el.closest<HTMLElement>('[role=menu][aria-labelledby]');
+  const triggerId = menu?.getAttribute('aria-labelledby');
+  return (triggerId && document.getElementById(triggerId)) || el;
+}
+
+function trackFocus() {
+  if (tracking || typeof document === 'undefined') return;
+  tracking = true;
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target === document.body) return;
+      if (target.closest('[role=dialog], [role=alertdialog]')) return;
+      lastOutside = opener(target);
+    },
+    true,
+  );
+}
 
 /**
  * Return keyboard focus to whatever opened a controlled dialog (DESIGN_SYSTEM.md, Dialogs).
@@ -17,20 +47,21 @@ let handoff: HTMLElement | null = null;
  */
 export function useReturnFocus() {
   const ref = useRef<HTMLElement | null>(null);
+  const captured = useRef(false);
+
+  useEffect(trackFocus, []);
 
   const capture = () => {
-    let el = document.activeElement as HTMLElement | null;
-    // Opened from a dropdown menu item: the item is about to unmount, so return to the menu's
-    // trigger button instead.
-    const menu = el?.closest<HTMLElement>('[role=menu][aria-labelledby]');
-    const triggerId = menu?.getAttribute('aria-labelledby');
-    if (triggerId) el = document.getElementById(triggerId) ?? el;
-    ref.current = el && el !== document.body ? el : null;
+    trackFocus();
+    const el = document.activeElement as HTMLElement | null;
+    captured.current = true;
+    ref.current = el && el !== document.body ? opener(el) : null;
   };
 
   const restore = (event: Event) => {
-    let el = ref.current;
+    let el = captured.current ? ref.current : lastOutside;
     ref.current = null;
+    captured.current = false;
     if (!el?.isConnected) el = handoff?.isConnected ? handoff : null;
     // Another dialog took over (palette → New project): leave focus with it, and let it
     // return to this dialog's opener when it closes.

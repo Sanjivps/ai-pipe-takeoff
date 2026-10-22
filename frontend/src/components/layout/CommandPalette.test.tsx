@@ -6,6 +6,7 @@ import { makeSheet } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 import { resetCommandStore, useRegisterCommands } from './command-store';
+import { setShortcutsDialogOpen } from './shortcuts-store';
 
 // cmdk measures its list; other suites' `unstubAllGlobals` can drop the jsdom shim.
 class ResizeObserverStub {
@@ -19,7 +20,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  act(() => resetCommandStore());
+  act(() => {
+    resetCommandStore();
+    setShortcutsDialogOpen(false);
+  });
   window.localStorage.clear();
 });
 
@@ -82,7 +86,46 @@ describe('command palette', () => {
     server();
     const { user } = renderRoute('/');
     await screen.findByRole('heading', { level: 1, name: 'Projects' });
+    const opener = screen.getByRole('button', { name: /Search or jump to/ });
+    opener.focus();
     await user.keyboard('?');
-    expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    // Everywhere plus this page's keys; the viewer's keys wait behind a disclosure.
+    expect(within(dialog).getByText('Search or jump to anything')).toBeInTheDocument();
+    expect(within(dialog).getByText('Search projects')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Fit sheet')).not.toBeInTheDocument();
+    const more = within(dialog).getByRole('button', { name: 'Sheet viewer shortcuts' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    await user.click(more);
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    expect(within(dialog).getByText('Fit sheet')).toBeVisible();
+    expect(within(dialog).getByRole('heading', { name: 'Tools' })).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('lists the save key on project settings', async () => {
+    server();
+    const { user } = renderRoute(`/projects/${PROJECT_ID}/settings`);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    await user.keyboard('?');
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    expect(within(dialog).getByText('Save settings')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Search projects')).not.toBeInTheDocument();
+  });
+
+  it('returns focus to the control that opened the palette', async () => {
+    server();
+    const { user } = renderRoute(`/projects/${PROJECT_ID}/sheets`);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    const tab = screen.getByRole('link', { name: /Takeoff/ });
+    tab.focus();
+    await user.keyboard('{Control>}k{/Control}');
+    await screen.findByRole('dialog', { name: 'Command palette' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(tab).toHaveFocus());
   });
 });

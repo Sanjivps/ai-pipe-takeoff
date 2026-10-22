@@ -254,6 +254,32 @@ describe('Dialog focus return', () => {
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
+  it('returns focus even when a field in the dialog focuses itself', async () => {
+    function AutoFocusHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <Button onClick={() => setOpen(true)}>Add user</Button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent title="Add user">
+              <Field label="Email">
+                <Input autoFocus />
+              </Field>
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    const { user } = renderWithProviders(<AutoFocusHarness />);
+    const opener = screen.getByRole('button', { name: 'Add user' });
+    opener.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByLabelText('Email')).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   function ConfirmHarness() {
     const [open, setOpen] = useState(false);
     return (
