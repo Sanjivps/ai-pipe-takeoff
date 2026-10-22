@@ -9,7 +9,8 @@ item, marking a sheet reviewed, renaming the project) keep the approval valid.
 
 The fingerprint covers the project's default takeoff (every sheet, the project's
 "include existing work" setting) and never the item ids, so a re-analysis that finds the
-same quantities keeps the approval. Approvals are never deleted: withdrawing one marks it
+same quantities keeps the approval. The approved rows are kept too, so LF that moves only by
+rounding noise (under :data:`LF_TOLERANCE`, e.g. a re-measure of kept pipes) is not a change. Approvals are never deleted: withdrawing one marks it
 withdrawn, and both are in the history.
 """
 from __future__ import annotations
@@ -38,8 +39,13 @@ APPROVER_ROLES = frozenset({"admin", "estimator"})
 MAX_NOTE = 2000
 
 
-def takeoff_hash(t: Takeoff) -> str:
-    """Deterministic fingerprint of a takeoff's lines and quantities (order-independent)."""
+#: Line quantities in LF closer than this to the approved ones are rounding noise (the UI
+#: shows 0.1 LF): a re-measure that moves a total from 88.25 to 88.26 LF keeps the approval.
+LF_TOLERANCE = 0.05
+
+
+def takeoff_rows(t: Takeoff) -> list[list[Any]]:
+    """The approval fingerprint's rows: one per line, quantities rounded, sorted."""
     rows = []
     for line in t.lines:
         rows.append([
@@ -58,8 +64,52 @@ def takeoff_hash(t: Takeoff) -> str:
             sorted((k, round(float(v), 2)) for k, v in line.by_sheet.items()),
         ])
     rows.sort(key=lambda r: json.dumps(r, sort_keys=True, default=str))
-    payload = json.dumps(rows, sort_keys=True, separators=(",", ":"), default=str)
+    return rows
+
+
+def takeoff_hash(t: Takeoff) -> str:
+    """Deterministic fingerprint of a takeoff's lines and quantities (order-independent)."""
+    payload = json.dumps(takeoff_rows(t), sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _same_quantities(approved: Any, rows: list[list[Any]]) -> bool:
+    """Same lines with LF quantities within :data:`LF_TOLERANCE` (counts exact; a stick count
+    may move by one with its LF)."""
+    if not isinstance(approved, list) or len(approved) != len(rows):
+        return False
+    try:
+        old = sorted(approved, key=lambda r: json.dumps(r[:9], sort_keys=True, default=str))
+        new = sorted(json.loads(json.dumps(rows, default=str)), key=lambda r: json.dumps(r[:9], sort_keys=True))
+        for a, b in zip(old, new):
+            if a[:9] != b[:9]:
+                return False
+            if a[8] != "LF":
+                if a[9:] != b[9:]:
+                    return False
+                continue
+            if abs(a[9] - b[9]) > LF_TOLERANCE or abs(a[10] - b[10]) > LF_TOLERANCE:
+                return False
+            if (a[11] is None) != (b[11] is None) or (a[11] is not None and abs(a[11] - b[11]) > 1):
+                return False
+            sa, sb = dict(a[12]), dict(b[12])
+            if sa.keys() != sb.keys() or any(abs(sa[k] - sb[k]) > LF_TOLERANCE for k in sa):
+                return False
+        return True
+    except (TypeError, ValueError, KeyError, IndexError):
+        return False
+
+
+def effective_hash(session: Session, project: Project, t: Takeoff) -> str:
+    """The fingerprint to compare with the approval in force: the approved one when ``t``
+    has the approved quantities up to rounding noise (a re-analysis that re-measures kept
+    pipes 0.01 LF differently is not a change), else ``t``'s own."""
+    digest = takeoff_hash(t)
+    row = current(session, project.id)
+    if row is not None and digest != row.takeoff_hash and isinstance(row.totals, dict) \
+            and _same_quantities(row.totals.get("rows"), takeoff_rows(t)):
+        return row.takeoff_hash
+    return digest
 
 
 def current(session: Session, project_id: str) -> Optional[TakeoffApproval]:
@@ -167,7 +217,7 @@ def cache_stats() -> dict[str, Any]:
 def _current_hash(session: Session, project: Project, key: Optional[tuple]) -> str:
     if key is not None and (digest := _cached_hash(project.id, key)) is not None:
         return digest
-    digest = takeoff_hash(default_takeoff(session, project)[0])
+    digest = effective_hash(session, project, default_takeoff(session, project)[0])
     if key is not None:
         _store_hash(project.id, key, digest)
     return digest
@@ -251,7 +301,7 @@ def approve(session: Session, project: Project, note: Optional[str]) -> ApproveR
         approved_at=now,
         note=clean_note,
         takeoff_hash=digest,
-        totals=totals,
+        totals={**totals, "rows": takeoff_rows(takeoff)},  # rows: see effective_hash
     )
     session.add(row)
     warnings = open_issues(items)

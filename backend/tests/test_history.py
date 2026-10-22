@@ -585,6 +585,40 @@ def test_approval_survives_identical_reanalysis(client, analyzed):
     assert client.get(f"/api/projects/{pid}").json()["approval"]["stale"] is False
 
 
+def test_approval_survives_lf_rounding_noise(client, analyzed):
+    """A re-measure that moves a pipe total by 0.01 LF (kept pipes re-measured on a re-analysis)
+    keeps the approval; a real length change does not."""
+    from app.models import Pipe
+
+    pid, sid = analyzed["pid"], analyzed["plan"]["id"]
+    client.post(f"/api/projects/{pid}/approve", json={})
+    vent = pipe_of(detail(client, sid), "VENT")
+
+    def nudge(ft: float) -> None:
+        with db.session_scope() as s:
+            row = s.get(Pipe, vent["id"])
+            row.length_ft = float(row.length_ft) + ft
+        approval.clear_cache()
+
+    nudge(0.012)
+    assert client.get(f"/api/projects/{pid}").json()["approval"]["stale"] is False
+    assert client.get(f"/api/projects/{pid}/takeoff").json()["approval"]["stale"] is False
+    nudge(0.5)
+    assert client.get(f"/api/projects/{pid}").json()["approval"]["stale"] is True
+    assert client.get(f"/api/projects/{pid}/takeoff").json()["approval"]["stale"] is True
+
+
+def test_same_quantities_rules():
+    line = ["pipe", "SAN", None, '4"', None, "PVC", False, None, "LF", 88.25, 92.66, 5, [["P1", 88.25]]]
+    ea = ["fitting", "SAN", "tee", '4"', None, None, False, None, "EA", 2.0, 2.0, None, [["P1", 2.0]]]
+    near = [line[:9] + [88.26, 92.67, 5, [["P1", 88.26]]], ea]
+    assert approval._same_quantities([line, ea], near)
+    assert not approval._same_quantities([line, ea], [line[:9] + [88.4, 92.8, 5, [["P1", 88.4]]], ea])
+    assert not approval._same_quantities([line, ea], [line, ea[:9] + [3.0, 3.0, None, [["P1", 3.0]]]])
+    assert not approval._same_quantities([line, ea], [line])
+    assert not approval._same_quantities(None, [line])
+
+
 def test_takeoff_hash_is_deterministic():
     from app.schemas import TakeoffLine, TakeoffSummary
     from datetime import datetime, timezone

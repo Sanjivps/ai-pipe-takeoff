@@ -75,7 +75,7 @@ def attach_approval(session: Session, project: Project, t: Takeoff, include_exis
     try:
         same = approval_service.is_default_request(include_existing, sheet_ids, project)
         info = approval_service.info(session, project,
-                                     current_hash=approval_service.takeoff_hash(t) if same else None)
+                                     current_hash=approval_service.effective_hash(session, project, t) if same else None)
     except Exception:  # never fail an export over the stamp
         log.exception("export: could not read the approval of project %s", project.id)
         return t

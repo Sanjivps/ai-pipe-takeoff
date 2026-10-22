@@ -261,7 +261,9 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   sheet, the project's include-existing setting): lines, quantities with waste, sticks and
   per-sheet quantities, never item ids or prices. `stale` is true when the current takeoff's
   fingerprint differs ("changed since approval"); changes that keep every quantity (verifying,
-  marking a sheet reviewed, a re-analysis that finds the same quantities) keep it valid.
+  marking a sheet reviewed, a re-analysis that finds the same quantities) keep it valid, and
+  so does LF that moves only by rounding noise (every line and sheet within 0.05 LF of the
+  approved quantities, e.g. kept pipes re-measured on a re-analysis).
 * **Project stats** (`ProjectStats`): `total_pipe_ft` = measured NEW plan pipe on included
   sheets that the takeoff counts ("Plan pipe": auto pipe in reference-only views, riser
   diagrams and details is left out, as in the takeoff, and summed in `reference_pipe_ft`; the
