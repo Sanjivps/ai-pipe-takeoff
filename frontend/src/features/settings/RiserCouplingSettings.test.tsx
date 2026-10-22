@@ -38,7 +38,8 @@ describe('Vertical pipe and coupling settings', () => {
     const { api } = setup();
     const { user } = renderRoute(URL);
     const section = await screen.findByRole('region', { name: 'Vertical pipe' });
-    expect(await within(section).findByText('LEVEL 2')).toBeInTheDocument();
+    // Display-cased, with the drawing's text in the tooltip.
+    expect(await within(section).findByText('Level 2')).toHaveAttribute('title', 'LEVEL 2');
     expect(within(section).getByText('14\'-0"')).toBeInTheDocument();
 
     await user.click(within(section).getByRole('button', { name: 'Add level' }));
@@ -59,10 +60,16 @@ describe('Vertical pipe and coupling settings', () => {
     expect(within(rules).getByText('No-hub cast iron')).toBeInTheDocument();
     expect(within(rules).getByText('Plastic (PVC / CPVC / ABS)')).toBeInTheDocument();
     // Plain words only: material codes (CU_, CI_NOHUB) stay in the rule, out of sight.
-    expect(within(rules).getByText('COPPER')).toBeInTheDocument();
+    // Stored in capitals, shown in sentence case (matching ignores case).
+    const words = within(rules)
+      .getAllByRole('button', { name: /^Remove / })
+      .map((b) => b.getAttribute('aria-label'));
+    expect(words).toEqual(
+      expect.arrayContaining(['Remove No-hub', 'Remove Cast iron', 'Remove Type L', 'Remove PVC']),
+    );
     expect(within(rules).queryByText('CU_')).not.toBeInTheDocument();
     expect(within(rules).queryByText('CI_NOHUB')).not.toBeInTheDocument();
-    await user.click(within(rules).getByRole('button', { name: 'Remove COPPER' }));
+    await user.click(within(rules).getByRole('button', { name: 'Remove Copper' }));
     await user.click(within(section).getByRole('switch', { name: /Count couplings/ }));
     await user.click(screen.getByRole('button', { name: /Save/ }));
     await waitFor(() => {

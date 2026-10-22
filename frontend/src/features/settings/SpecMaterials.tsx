@@ -36,6 +36,7 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { pluralize } from '@/lib/format';
+import { displayTitle } from '@/lib/sheetLabel';
 import { useVocabulary } from '@/lib/systems';
 
 import { CONTROL_INSET, SUFFIX_INSET_END } from './settingsModel';
@@ -243,15 +244,22 @@ function RuleRow({
             <PopoverTrigger asChild>
               <button
                 type="button"
+                aria-label={sourceLabel(name, rule)}
                 className="focus-ring num rounded-sm text-left text-xs font-medium text-accent-fg underline-offset-2 hover:underline"
               >
                 {sourceText(rule)}
               </button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-96" aria-label="Where this rule comes from">
+            <PopoverContent
+              align="start"
+              className="w-96"
+              aria-label={`Where the ${name} rule comes from`}
+            >
               <div className="flex flex-col gap-2 text-sm">
-                <p className="font-medium text-ink">
-                  {rule.source.section_title ?? `Section ${rule.source.section}`}
+                <p className="font-medium text-ink" title={rule.source.section_title ?? undefined}>
+                  {rule.source.section_title
+                    ? displayTitle(rule.source.section_title)
+                    : `Section ${rule.source.section}`}
                 </p>
                 <p className="num text-xs text-ink-subtle">{sourceText(rule)}</p>
                 {rule.source.text ? (
@@ -279,7 +287,7 @@ function RuleRow({
             className="block truncate text-xs text-ink-subtle"
             title={rule.source.section_title}
           >
-            {rule.source.section_title}
+            {displayTitle(rule.source.section_title)}
           </span>
         ) : null}
       </TD>
@@ -307,4 +315,18 @@ function RuleRow({
       </TD>
     </TR>
   );
+}
+
+/**
+ * The source button's accessible name: what the rule is and where it is written, in words
+ * ("¶" and "·" read aloud as "pilcrow" and "dot"; several rules share a paragraph).
+ */
+function sourceLabel(name: string, rule: SpecMaterialRuleOut): string {
+  const s = rule.source;
+  const where = [
+    s.sheet_number ? `sheet ${s.sheet_number}` : null,
+    `section ${s.section}`,
+    s.paragraph ? `paragraph ${s.paragraph}` : null,
+  ].filter(Boolean);
+  return `Source for the ${name} rule: ${where.join(', ')}`;
 }

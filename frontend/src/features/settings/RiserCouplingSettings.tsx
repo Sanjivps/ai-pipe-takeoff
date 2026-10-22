@@ -17,6 +17,7 @@ import { Button, Callout, Field, IconButton, Input, NumberInput, Switch } from '
 import { useRiserReport } from '@/features/risers/api';
 import { cn } from '@/lib/cn';
 import { formatNumber, pluralize } from '@/lib/format';
+import { displayTitle } from '@/lib/sheetLabel';
 
 function formatElevation(ft: number): string {
   const sign = ft < 0 ? '-' : '';
@@ -58,7 +59,9 @@ export function VerticalPipeSettings({
           >
             {printed.map((l) => (
               <li key={l.name} className="grid grid-cols-[8rem_5rem_1fr] gap-2">
-                <span className="font-medium text-ink">{l.name}</span>
+                <span className="font-medium text-ink" title={l.name}>
+                  {displayTitle(l.name)}
+                </span>
                 <span className="text-right">{formatElevation(l.elevation_ft)}</span>
                 {l.sheet ? <span className="text-ink-subtle">on {l.sheet}</span> : <span />}
               </li>
@@ -296,6 +299,35 @@ export function CouplingSettings({
  */
 const isMaterialCode = (word: string) => /^[A-Z]+_[A-Z0-9_]*$/.test(word);
 
+/** Material abbreviations kept in capitals when a keyword is shown. */
+const KEEP_UPPER = new Set([
+  'PVC',
+  'CPVC',
+  'ABS',
+  'PEX',
+  'DWV',
+  'HDPE',
+  'CI',
+  'CU',
+  'PP',
+  'SS',
+  'CISPI',
+  'ACR',
+  'STL',
+]);
+
+/**
+ * A stored keyword in sentence case ("NO-HUB" -> "No-hub", "TYPE L" -> "Type L", "PVC" stays):
+ * matching ignores case, so the capitals are only how the rule is stored.
+ */
+function keywordText(word: string): string {
+  const text = word
+    .split(/(\s+|-|\/)/)
+    .map((part) => (KEEP_UPPER.has(part) || /^[A-Z]$|\d/.test(part) ? part : part.toLowerCase()))
+    .join('');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /**
  * Words to look for in a material, as removable chips. Enter, comma or Tab adds the word
  * being typed; Backspace in an empty field removes the last one. Stored upper-case. Material
@@ -354,12 +386,12 @@ function KeywordsInput({
           key={w}
           className="inline-flex h-5 items-center rounded-sm bg-muted pl-1.5 text-xs font-medium text-ink-muted"
         >
-          {w}
+          {keywordText(w)}
           {disabled ? null : (
             // A 24px target (WCAG 2.5.8) that overhangs the 20px chip; the hover fill stays 16px.
             <button
               type="button"
-              aria-label={`Remove ${w}`}
+              aria-label={`Remove ${keywordText(w)}`}
               onClick={() => change(shown.filter((x) => x !== w))}
               className="focus-ring group/remove -mr-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-ink-subtle hover:text-ink"
             >
@@ -379,7 +411,7 @@ function KeywordsInput({
           onKeyDown={onKeyDown}
           onBlur={commit}
           placeholder={shown.length === 0 ? 'Add a word' : ''}
-          className="-my-0.5 h-6 w-6 min-w-6 flex-1 bg-transparent focus:min-w-16 px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-subtle"
+          className="-my-0.5 h-6 w-6 min-w-6 flex-1 bg-transparent focus:min-w-16 px-1 text-xs text-ink outline-none placeholder:text-ink-subtle"
         />
       )}
     </div>

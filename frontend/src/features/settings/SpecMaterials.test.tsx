@@ -81,7 +81,16 @@ describe('Materials from specifications', () => {
     const { api } = setup();
     const { user } = renderRoute(URL);
     const section = await screen.findByRole('region', { name: 'Materials from specifications' });
-    expect(await within(section).findByText('P3.0 · 22 13 16 ¶2.1')).toBeInTheDocument();
+    // The source reads as words, named after its rule ("¶" and "·" are not read aloud).
+    const source = await within(section).findByRole('button', {
+      name: 'Source for the Sanitary / Waste, above grade rule: sheet P3.0, section 22 13 16, paragraph 2.1',
+    });
+    expect(source).toHaveTextContent('P3.0 · 22 13 16 ¶2.1');
+    // The section title is display-cased; the spec's own capitals stay in the tooltip.
+    expect(within(section).getByText('Sanitary Waste and Vent Piping')).toHaveAttribute(
+      'title',
+      'SANITARY WASTE AND VENT PIPING',
+    );
     expect(within(section).getByText('Above grade')).toBeInTheDocument();
     const input = within(section).getByRole('textbox', {
       name: 'Sanitary / Waste, above grade material',
