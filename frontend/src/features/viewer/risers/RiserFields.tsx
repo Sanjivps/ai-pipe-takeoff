@@ -123,7 +123,7 @@ export function RiserFields({ fitting }: { fitting: FittingOut }) {
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
           <dt className="text-ink-subtle">Vertical pipe</dt>
           <dd
-            className={`num text-right font-medium ${run?.vertical_ft != null ? 'text-ink' : 'text-warning-fg'}`}
+            className={`text-right font-medium ${run?.vertical_ft != null ? 'text-ink' : 'text-warning-fg'}`}
           >
             {report.isLoading ? '…' : verticalText(run)}
           </dd>

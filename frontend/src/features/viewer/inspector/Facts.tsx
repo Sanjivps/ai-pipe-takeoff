@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from 'react';
 
+import { Measure } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
 export interface Fact {
@@ -39,7 +40,7 @@ export function Facts({
             )}
             title={f.title}
           >
-            {f.value}
+            {f.numeric ? <Measure>{f.value}</Measure> : f.value}
           </dd>
         </div>
       ))}

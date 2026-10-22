@@ -33,6 +33,7 @@
     --line: 226 232 240; /* #E2E8F0 default 1px borders and dividers */
     --line-strong: 203 213 225; /* #CBD5E1 inputs, emphasized dividers */
     --line-hover: 148 163 184; /* #94A3B8 input / secondary-button border on hover */
+    --control-border: 124 138 158; /* #7C8A9E unchecked checkbox border and off switch track, 3.5:1 white, 3.35:1 subtle (WCAG 1.4.11) */
 
     /* ---- Accent: deep drafting blue. Interactive and selected only. */
     --accent: 31 75 181; /* #1F4BB5, 7.7:1 on white */
@@ -168,12 +169,24 @@
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring;
   }
 
-  /** Quantities: tabular figures so columns of numbers align. */
+  /** Quantities: tabular figures so columns of numbers align. Keeps the body's round quotes. */
   .num {
     font-variant-numeric: tabular-nums;
     font-feature-settings:
       'tnum' 1,
-      'cv11' 1;
+      'cv11' 1,
+      'ss03' 1;
+  }
+
+  /**
+   * Proportional glyph inside `.num`: Inter's `tnum` widens the hyphen to a figure, so
+   * `1'-0"` reads as `1 ' - 0"`. `Measure` (and `TD numeric`) wrap measurement hyphens in this.
+   */
+  .tnum-off {
+    font-variant-numeric: normal;
+    font-feature-settings:
+      'cv11' 1,
+      'ss03' 1;
   }
 
   /** Skeleton shimmer: a slow, low-contrast sweep. Static under reduced motion. */

@@ -32,7 +32,7 @@ function PipeDefaults() {
           <ColorDot color={vocab.systemColor(defaults.system)} />
           {unknown ? 'Set system' : vocab.systemName(defaults.system)}
           {defaults.size_in != null ? (
-            <span className="num text-ink-muted">{vocab.sizeLabel(defaults.size_in)}</span>
+            <span className="text-ink-muted">{vocab.sizeLabel(defaults.size_in)}</span>
           ) : null}
           <ChevronDown className="size-3.5 text-ink-subtle" aria-hidden="true" />
         </button>

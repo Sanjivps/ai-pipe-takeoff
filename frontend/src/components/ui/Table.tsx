@@ -3,13 +3,15 @@ import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } fr
 
 import { cn } from '@/lib/cn';
 
+import { Measure } from './Measure';
 import { Skeleton } from './Skeleton';
 
 /**
  * Table primitives for dense data (DESIGN_SYSTEM.md, Tables).
  * - Wrap in `TableContainer` for scrolling; `THead` is sticky inside it.
  * - Rows are 40px (`dense`: 32px) with hairline dividers; no zebra striping by default.
- * - `numeric` cells are right-aligned with tabular figures. Units go in the header.
+ * - `numeric` cells are right-aligned with tabular figures (hyphens in `12'-8"` and `1-1/2"`
+ *   stay proportional, see `Measure`). Units go in the header.
  * - `TR interactive` for clickable rows (hover tint), `selected` for selection (tint plus a
  *   2px accent edge), `RowActions` for the trailing actions shown on hover or focus.
  */
@@ -207,6 +209,7 @@ export function TD({
   numeric = false,
   muted = false,
   truncate = false,
+  children,
   ...rest
 }: TDProps) {
   return (
@@ -221,7 +224,10 @@ export function TD({
         className,
       )}
       {...rest}
-    />
+    >
+      {/* Feet-inches and fractional sizes keep proportional hyphens (`Measure`). */}
+      {numeric ? <Measure>{children}</Measure> : children}
+    </td>
   );
 }
 

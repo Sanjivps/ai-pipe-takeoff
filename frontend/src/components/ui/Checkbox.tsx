@@ -66,11 +66,11 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
         className={cn(
           'pointer-events-none flex size-4 items-center justify-center rounded-sm border shadow-xs',
           'transition-[background-color,border-color,box-shadow] duration-fast ease-standard',
-          'peer-hover:border-line-hover peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2',
+          'peer-hover:border-ink-subtle peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2',
           'peer-disabled:opacity-50',
           on
             ? 'border-accent bg-accent text-ink-inverse peer-hover:border-accent-hover peer-hover:bg-accent-hover'
-            : 'border-line-strong bg-surface',
+            : 'border-line-control bg-surface',
         )}
       >
         {indeterminate ? (

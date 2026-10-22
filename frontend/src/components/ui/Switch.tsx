@@ -47,7 +47,7 @@ export function Switch({
       className={cn(
         'focus-ring peer relative inline-flex shrink-0 cursor-pointer items-center rounded-full',
         'shadow-[inset_0_1px_2px_rgb(15_23_42/0.12)] transition-colors duration-fast ease-standard',
-        'bg-line-strong hover:bg-line-hover data-[state=checked]:bg-accent data-[state=checked]:hover:bg-accent-hover',
+        'bg-line-control hover:bg-ink-subtle data-[state=checked]:bg-accent data-[state=checked]:hover:bg-accent-hover',
         'disabled:cursor-not-allowed disabled:opacity-50',
         size === 'sm' ? 'h-4 w-7' : 'h-5 w-9',
       )}

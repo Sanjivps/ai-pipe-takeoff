@@ -76,7 +76,7 @@ function ViewScaleRow({
         {name}
       </span>
       <p className="text-xs text-ink-subtle">
-        <span className={cn('num font-medium', view.scale.nts ? 'text-ink-muted' : 'text-ink')}>
+        <span className={cn('font-medium', view.scale.nts ? 'text-ink-muted' : 'text-ink')}>
           {value}
         </span>
         {' · '}
@@ -271,7 +271,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
         </p>
         {printed ? (
           <p className="mt-1 text-xs text-ink-muted">
-            Printed on the sheet: <span className="num text-ink">{printed}</span>
+            Printed on the sheet: <span className="text-ink">{printed}</span>
           </p>
         ) : null}
       </div>

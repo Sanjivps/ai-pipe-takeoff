@@ -30,6 +30,7 @@ export default {
           DEFAULT: token('line'),
           strong: token('line-strong'),
           hover: token('line-hover'),
+          control: token('control-border'),
         },
         accent: {
           DEFAULT: token('accent'),

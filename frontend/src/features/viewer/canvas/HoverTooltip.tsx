@@ -5,7 +5,7 @@
  */
 import { forwardRef } from 'react';
 
-import { ColorDot } from '@/components/ui';
+import { ColorDot, Measure } from '@/components/ui';
 import { formatPercent } from '@/lib/format';
 import { ITEM_STATUS, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
@@ -85,7 +85,9 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
             {rows.map(([k, v]) => (
               <div key={k} className="contents">
                 <dt className="text-ink-inverse/60">{k}</dt>
-                <dd className="num text-right">{v}</dd>
+                <dd className="num text-right">
+                  <Measure>{v}</Measure>
+                </dd>
               </div>
             ))}
           </dl>
