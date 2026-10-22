@@ -1,6 +1,6 @@
 /**
  * Contents of the ⌘K / Ctrl+K command palette (loaded on first open) (DESIGN_SYSTEM.md, Command palette): jump to a project, a sheet
- * ("P1.1") or a project tab, and run common actions (new project, upload drawings, export,
+ * ("P1.1") or a project tab, and run common actions (new project, add drawings, export,
  * open the review queue, keyboard shortcuts). Recent projects and sheets come first.
  *
  * Pages add or override actions with `useRegisterCommands` (command-store.ts). The palette's
@@ -36,8 +36,9 @@ import type { SheetOut } from '@/api/types';
 import { Kbd } from '@/components/ui/Kbd';
 import { toast } from '@/components/ui/toast-store';
 import { useAuth } from '@/features/auth/auth-context';
-import { needsReview, sheetLabel } from '@/features/projects/sheetModel';
+import { needsReview } from '@/features/projects/sheetModel';
 import { cn } from '@/lib/cn';
+import { sheetLabel } from '@/lib/sheetLabel';
 
 import { setCommandPaletteOpen, useRegisteredCommands, type PaletteCommand } from './command-store';
 import { useRecentItems } from './recent-items';
@@ -65,7 +66,7 @@ async function runExport(projectId: string, format: ExportFormat) {
   toast({ id, title: 'Preparing export…', duration: Infinity });
   try {
     const filename = await downloadExport(projectId, format);
-    toast.success('Export ready', filename, { id });
+    toast.success('Takeoff exported', filename, { id });
   } catch (error) {
     toast.error('Couldn’t export the takeoff', isApiError(error) ? error.detail : undefined, {
       id,
@@ -138,10 +139,10 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
       if (canEdit) {
         builtin({
           id: 'upload-drawings',
-          label: 'Upload drawings',
+          label: 'Add drawings',
           group: 'Actions',
           icon: <Upload />,
-          keywords: ['add', 'pdf', 'dwg', 'dxf', 'drawing set'],
+          keywords: ['upload', 'pdf', 'dwg', 'dxf', 'drawing set'],
           run: () => {
             go(`/projects/${projectId}/sheets`);
             clickUploadInput();

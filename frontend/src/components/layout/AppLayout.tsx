@@ -49,7 +49,7 @@ export function AppLayout() {
       <TopBar />
       <OfflineBanner />
       <main id="main" className="flex min-h-0 flex-1 flex-col">
-        <ErrorBoundary resetKey={location.pathname}>
+        <ErrorBoundary resetKey={location.pathname} headingLevel={1}>
           <RouteTransition transitionKey={pageKey(location.pathname)}>
             <Outlet />
           </RouteTransition>

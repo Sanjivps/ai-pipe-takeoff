@@ -6,6 +6,8 @@ export interface ErrorBoundaryProps {
   children: ReactNode;
   /** When this value changes, a caught error is cleared (e.g. the route path). */
   resetKey?: unknown;
+  /** Heading level of the default fallback's title: 1 when the boundary wraps a whole page. */
+  headingLevel?: 1 | 2 | 3;
   /** Custom fallback; receives the error and a reset callback. */
   fallback?: (error: Error, reset: () => void) => ReactNode;
 }
@@ -36,6 +38,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, State> {
     const { error } = this.state;
     if (!error) return this.props.children;
     if (this.props.fallback) return this.props.fallback(error, this.reset);
-    return <ErrorPanel error={error} onRetry={this.reset} />;
+    return <ErrorPanel error={error} onRetry={this.reset} headingLevel={this.props.headingLevel} />;
   }
 }

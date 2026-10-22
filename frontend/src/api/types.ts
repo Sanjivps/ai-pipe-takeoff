@@ -222,6 +222,19 @@ export interface ProjectStats {
   existing_pipe_ft: number;
   /** New auto pipe shown in reference-only views, riser diagrams or details: not counted. */
   reference_pipe_ft?: number;
+  /**
+   * Counted vertical pipe on included sheets: exactly the vertical part of the takeoff
+   * summary. Absent on older servers.
+   */
+  vertical_pipe_ft?: number;
+  /**
+   * Measured pipe (plan + vertical) for the project's default takeoff filters: the takeoff
+   * summary's `total_pipe_ft`, so it matches the project header and the Takeoff tab. Absent
+   * on older servers; fall back to `total_pipe_ft` (use `measuredPipeFt` in `lib/format`).
+   */
+  measured_pipe_ft?: number;
+  /** True while any analysis job for the project is queued or running. Absent on older servers. */
+  analyzing?: boolean;
 }
 
 export interface ProjectOut {
@@ -273,8 +286,16 @@ export interface JobOut {
   status: JobStatus;
   /** 0..1 */
   progress: number;
+  /**
+   * A short full sentence about the current step ("Reading sheet 3 of 7"); when the job
+   * finishes, its summary ("Analysis finished: 7 sheets, 1,445 LF of pipe"). Show it as is.
+   */
   message: string | null;
   error: string | null;
+  /** 1-based step of a multi-step job ("Step 2 of 3"), when the server reports it. */
+  step?: number | null;
+  /** Number of steps in a multi-step job, when the server reports it. */
+  steps?: number | null;
   created_at: IsoDateTime;
   finished_at: IsoDateTime | null;
 }

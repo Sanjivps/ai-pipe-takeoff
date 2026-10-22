@@ -326,7 +326,7 @@ describe('SheetsTab: failed analysis', () => {
     const queryClient = createQueryClient({ onMutationError: (t, d) => toast.error(t, d) });
     const { user } = renderRoute(SHEETS_URL, { queryClient });
     await user.click(await screen.findByRole('button', { name: 'Retry analysis' }));
-    expect(await screen.findByText('Couldn’t analyze the file again')).toBeInTheDocument();
+    expect(await screen.findByText('Couldn’t analyze the drawing set again')).toBeInTheDocument();
     expect(
       screen.getByText('The uploaded file is missing. Delete it and upload it again.'),
     ).toBeInTheDocument();

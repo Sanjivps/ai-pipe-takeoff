@@ -60,7 +60,11 @@ export default {
           subtle: token('info-subtle'),
           fg: token('info-fg'),
         },
-        review: token('review'),
+        review: {
+          DEFAULT: token('review'),
+          edge: token('review-edge'),
+          halo: token('review-halo'),
+        },
         ring: token('ring'),
       },
       fontFamily: {

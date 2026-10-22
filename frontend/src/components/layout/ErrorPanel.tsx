@@ -1,5 +1,5 @@
 import { Check, Copy, RotateCw, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { isApiError, NETWORK_ERROR_DETAIL, SERVER_ERROR_DETAIL } from '@/api/client';
@@ -14,6 +14,16 @@ export interface ErrorPanelProps {
   onRetry?: () => void;
   /** Show a link back to the projects list. */
   showHomeLink?: boolean;
+  /**
+   * A second way out next to Try again, usually a secondary link-button back to where the
+   * person came from ("Back to sheets"). Shown before "Go to projects" when both are on.
+   */
+  secondaryAction?: ReactNode;
+  /**
+   * Heading level of the title (default 2). Use 1 when the panel replaces the whole page
+   * (route errors, a project or sheet that failed to load), so the page still has an h1.
+   */
+  headingLevel?: 1 | 2 | 3;
 }
 
 function rawMessage(error: unknown): string | null {
@@ -27,14 +37,16 @@ function rawMessage(error: unknown): string | null {
   }
 }
 
-/** A human cause for common failures; otherwise the server's own message. */
+/**
+ * A human cause for common failures (the same wording as toasts: `NETWORK_ERROR_DETAIL`,
+ * `SERVER_ERROR_DETAIL`); otherwise the server's own message.
+ */
 function humanCause(error: unknown): string | null {
   if (isApiError(error)) {
     if (error.isNetworkError) return NETWORK_ERROR_DETAIL;
-    if (error.status >= 500 && error.detail === SERVER_ERROR_DETAIL) {
-      return 'Something went wrong on the server. Try again; if it keeps happening, copy the details for support.';
-    }
+    if (error.status >= 500) return error.detail || SERVER_ERROR_DETAIL;
     if (error.status === 403) return 'Your account doesn’t have access to this.';
+    return error.detail;
   }
   return rawMessage(error);
 }
@@ -48,7 +60,10 @@ export function ErrorPanel({
   error,
   onRetry,
   showHomeLink = true,
+  secondaryAction,
+  headingLevel = 2,
 }: ErrorPanelProps) {
+  const Heading = `h${headingLevel}` as const;
   const cause = humanCause(error);
   const raw = rawMessage(error);
   const [copied, setCopied] = useState(false);
@@ -81,7 +96,7 @@ export function ErrorPanel({
         <TriangleAlert className="size-5" aria-hidden="true" />
       </span>
       <div className="flex flex-col gap-1">
-        <h2 className="text-lg font-semibold text-ink">{title}</h2>
+        <Heading className="text-lg font-semibold text-ink">{title}</Heading>
         {cause ? <p className="max-w-full break-words text-sm text-ink-muted">{cause}</p> : null}
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
@@ -92,6 +107,7 @@ export function ErrorPanel({
         >
           {onRetry ? 'Try again' : 'Reload page'}
         </Button>
+        {secondaryAction}
         {showHomeLink ? (
           <Link to="/" className={buttonClasses({ variant: 'secondary' })}>
             Go to projects

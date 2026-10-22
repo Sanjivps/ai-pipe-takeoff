@@ -69,7 +69,7 @@ describe('app routes', () => {
   it('shows 404 for unknown paths and missing projects', async () => {
     mockServer();
     renderRoute('/nope/nothing');
-    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
   });
 
   it('shows 404 for a project the server does not know', async () => {

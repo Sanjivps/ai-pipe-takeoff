@@ -26,6 +26,7 @@ export function NotFoundPage({
     <PageContainer>
       <EmptyState
         className="pt-20"
+        headingLevel={1}
         icon={<FileQuestion />}
         title={title}
         description={description}

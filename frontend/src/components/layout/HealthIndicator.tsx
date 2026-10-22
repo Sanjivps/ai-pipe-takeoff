@@ -3,6 +3,7 @@ import { RefreshCw, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Popover';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { useAuth } from '@/features/auth/auth-context';
 import { cn } from '@/lib/cn';
 
 import { HEALTH_LABELS, useHealthState } from './health';
@@ -13,6 +14,7 @@ import { HEALTH_LABELS, useHealthState } from './health';
  */
 export function HealthIndicator({ className }: { className?: string }) {
   const { state, health } = useHealthState();
+  const isAdmin = useAuth()?.isAdmin ?? false;
   // Hold the 32px slot while the first check runs, so the search button doesn't shift.
   if (state === 'checking') {
     return <span aria-hidden="true" className={cn('inline-block size-8', className)} />;
@@ -71,8 +73,13 @@ export function HealthIndicator({ className }: { className?: string }) {
             </p>
             <p className="text-sm text-ink-muted">
               {state === 'ai-on'
-                ? 'Legends, fixture schedules and unclear labels are also read with AI.'
-                : 'Drawings are analyzed from their linework and text as usual. Reading legends and schedules with AI is turned off on this server; an administrator can turn it on.'}
+                ? 'Drawings are analyzed from their linework and text. Legends, fixture schedules and unclear labels are also read with AI assist.'
+                : // Same wording as the AI assist section in project settings.
+                  `Drawings are analyzed from their linework and text as usual. Reading legends and schedules with AI assist is off on this server. ${
+                    isAdmin
+                      ? 'It needs to be turned on where the server runs; project settings show what to change.'
+                      : 'Whoever runs the server can turn it on.'
+                  }`}
             </p>
             <p className="num text-xs text-ink-subtle">
               Server version {health.data?.version ?? '—'}

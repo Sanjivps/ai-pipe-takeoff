@@ -83,12 +83,14 @@ export async function runFindSimilar(
     onProgress?.({ progress: state.job.progress, message: state.job.message });
     if (state.job.status === 'done') {
       if (state.result) return state.result;
-      throw new ApiError(500, 'The search finished but its result could not be read.');
+      throw new ApiError(500, 'Couldn’t read the search result. Try the search again.');
     }
     if (state.job.status === 'error') {
       throw new ApiError(
         500,
-        state.job.error ?? state.job.message ?? 'The search stopped with an error.',
+        state.job.error ??
+          state.job.message ??
+          'The search stopped before it finished. Try it again.',
       );
     }
   }

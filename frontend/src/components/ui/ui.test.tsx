@@ -609,4 +609,42 @@ describe('foundation additions', () => {
     expect(screen.getByText('Measured pipe')).toBeInTheDocument();
     expect(screen.getByText('1,456')).toBeInTheDocument();
   });
+
+  it('StatTile puts a real space before the unit', () => {
+    renderWithProviders(
+      <dl>
+        <StatTile label="Reviewed" value={1} format={String} unit="of 2" />
+        <StatTile label="Measured pipe" value="1,456" unit="LF" />
+      </dl>,
+    );
+    const values = screen.getAllByRole('definition');
+    expect(values[0]?.textContent).toBe('1 of 2');
+    expect(values[1]?.textContent).toBe('1,456 LF');
+  });
+
+  it('StatTile flashes a changed number or string, and never a JSX value', () => {
+    let renders = 0;
+    function Counted() {
+      renders += 1;
+      return <span>node</span>;
+    }
+    const { rerender } = renderWithProviders(
+      <dl>
+        <StatTile label="Sheets" value={3} format={String} />
+        <StatTile label="Node" value={<Counted />} />
+      </dl>,
+    );
+    const before = renders;
+    rerender(
+      <dl>
+        <StatTile label="Sheets" value={4} format={String} />
+        <StatTile label="Node" value={<Counted />} />
+      </dl>,
+    );
+    const [sheets, node] = screen.getAllByRole('definition');
+    expect(sheets?.querySelector('.flash-change')).not.toBeNull();
+    expect(node?.querySelector('.flash-change')).toBeNull();
+    // One render per rerender: a new JSX value does not remount or loop.
+    expect(renders - before).toBe(1);
+  });
 });

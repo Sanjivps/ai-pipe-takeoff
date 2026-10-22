@@ -33,7 +33,6 @@ function LazyShortcutsDialog() {
   );
 }
 
-
 /**
  * App-wide keys: ⌘K / Ctrl+K toggles the command palette (even while typing), "?" opens the
  * shortcut sheet (the viewer has its own), "/" focuses the page's search field: an input

@@ -41,7 +41,7 @@ export function RouteErrorPage() {
           </Button>
         </div>
       ) : (
-        <ErrorPanel title="Something went wrong" error={error} />
+        <ErrorPanel title="Something went wrong" error={error} headingLevel={1} />
       )}
     </main>
   );

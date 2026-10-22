@@ -39,7 +39,7 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
 export function errorMessage(error: unknown): string {
   if (isApiError(error)) return error.detail;
   if (error instanceof Error && error.message) return error.message;
-  return 'Something went wrong.';
+  return 'Something went wrong. Try again.';
 }
 
 export interface CreateQueryClientOptions {

@@ -425,7 +425,7 @@ export function useUploadDocument(projectId: string) {
   return useMutation({
     mutationFn: ({ file, onProgress, signal, allowDuplicate }: UploadVariables) =>
       api.uploadDocument(projectId, file, { onProgress, signal, allowDuplicate }),
-    meta: { errorMessage: 'Upload failed', silent: true },
+    meta: { errorMessage: 'Couldn’t add the drawing set', silent: true },
     onSuccess: ({ document, job }) => {
       qc.setQueryData<DocumentOut[]>(queryKeys.documents(projectId), (old) =>
         old ? [...old.filter((d) => d.id !== document.id), document] : old,
@@ -448,7 +448,7 @@ export function useDeleteDocument(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (documentId: string) => api.deleteDocument(documentId),
-    meta: { errorMessage: 'Couldn’t delete the document' },
+    meta: { errorMessage: 'Couldn’t delete the drawing set' },
     onSuccess: (_void, documentId) => {
       const sheets = qc.getQueryData<SheetOut[]>(queryKeys.sheets(projectId)) ?? [];
       for (const sheet of sheets) {
@@ -480,7 +480,7 @@ export function useReanalyzeDocument(projectId: string) {
   };
   return useMutation({
     mutationFn: (documentId: string) => api.reanalyzeDocument(documentId),
-    meta: { errorMessage: 'Couldn’t analyze the file again' },
+    meta: { errorMessage: 'Couldn’t analyze the drawing set again' },
     onSuccess: (job, documentId) => {
       qc.setQueryData(queryKeys.job(job.id), job);
       qc.setQueryData<JobOut[]>(queryKeys.activeJobs(projectId), (old) =>
@@ -582,7 +582,7 @@ export function useReanalyzeSheet(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ sheetId, request }: ReanalyzeVariables) => api.reanalyzeSheet(sheetId, request),
-    meta: { errorMessage: 'Couldn’t start re-analysis' },
+    meta: { errorMessage: 'Couldn’t re-analyze the sheet' },
     onSuccess: (job, { sheetId }) => {
       qc.setQueryData(queryKeys.job(job.id), job);
       qc.setQueryData<JobOut[]>(queryKeys.activeJobs(projectId), (old) =>

@@ -26,7 +26,10 @@ export function AnimatedNumber({ value, format, className }: AnimatedNumberProps
 
 export interface StatTileProps {
   label: ReactNode;
-  /** Formatted value ("1,456"), or a number with `format` to count up on change. */
+  /**
+   * Formatted value ("1,456"), or a number with `format` to count up on change. Only number
+   * and string values flash or count up when they change; any other node renders as is.
+   */
   value: ReactNode | number;
   format?: (value: number) => string;
   /** Unit after the value, smaller and muted: "LF", "EA". */
@@ -61,7 +64,9 @@ export function StatTile({
   size = 'md',
   className,
 }: StatTileProps) {
-  const changeKey = useChangeKey(value);
+  // Flash and count-up key on primitives only: a JSX value is a new object every render.
+  const primitive = typeof value === 'number' || typeof value === 'string' ? value : undefined;
+  const changeKey = useChangeKey(primitive);
   const valueNode =
     typeof value === 'number' && format ? <AnimatedNumber value={value} format={format} /> : value;
 
@@ -74,7 +79,7 @@ export function StatTile({
             <button
               type="button"
               aria-label="How this is counted"
-              className="focus-ring -m-0.5 rounded-full p-0.5 text-ink-faint hover:text-ink-muted"
+              className="focus-ring -m-0.5 rounded-full p-0.5 text-ink-subtle transition-colors duration-fast hover:text-ink"
             >
               <Info className="size-3.5" aria-hidden="true" />
             </button>
@@ -91,10 +96,12 @@ export function StatTile({
             className={cn(
               'num -mx-1 inline-flex items-baseline gap-1 self-start rounded px-1 font-semibold text-ink',
               size === 'sm' ? 'text-lg' : 'text-2xl',
-              flashOnChange && changeKey > 0 && 'flash-change',
+              flashOnChange && primitive !== undefined && changeKey > 0 && 'flash-change',
             )}
           >
             {valueNode}
+            {/* A real space, so the text reads "1 of 2" / "1,456 LF" when copied or announced. */}
+            {unit ? ' ' : null}
             {unit ? (
               <span
                 className={cn('font-medium text-ink-subtle', size === 'sm' ? 'text-xs' : 'text-sm')}

@@ -213,17 +213,31 @@ export function useCountUp(value: number, ms: number = duration.max): number {
   return shown;
 }
 
+/** Values `useChangeKey` can compare. Anything else (JSX, objects, arrays) never changes the key. */
+export type ChangeKeyValue = string | number | boolean | bigint | null | undefined;
+
+function isChangeKeyValue(value: unknown): value is ChangeKeyValue {
+  return value === null || (typeof value !== 'object' && typeof value !== 'function');
+}
+
 /**
  * A key that changes whenever `value` changes after the first render. Put it on an element's
  * `key` together with the `flash-change` class to briefly highlight a figure that changed.
+ *
+ * Key on primitives only (a number or a formatted string). A JSX element, object or array is
+ * a new reference on every render, so comparing it would bump the key on every render: the
+ * keyed element would remount each time and, because the bump itself re-renders, loop. Such
+ * values are ignored here (the key stays put), and the type only accepts primitives; pass the
+ * underlying number or string instead.
  */
-export function useChangeKey(value: unknown): number {
+export function useChangeKey(value: ChangeKeyValue): number {
   const [key, setKey] = useState(0);
-  const prev = useRef(value);
+  const comparable = isChangeKeyValue(value) ? value : undefined;
+  const prev = useRef<ChangeKeyValue>(comparable);
   useEffect(() => {
-    if (Object.is(prev.current, value)) return;
-    prev.current = value;
+    if (Object.is(prev.current, comparable)) return;
+    prev.current = comparable;
     setKey((k) => k + 1);
-  }, [value]);
+  }, [comparable]);
   return key;
 }

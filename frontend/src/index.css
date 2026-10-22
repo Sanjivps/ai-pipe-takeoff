@@ -56,8 +56,15 @@
     --info: 31 75 181; /* same hue as the accent: informational and in-progress */
     --info-subtle: 238 243 252;
     --info-fg: 26 63 152;
-    /* Review ring on the drawing (needs review). Brighter amber that reads over linework. */
-    --review: 245 158 11; /* #F59E0B */
+    /*
+     * Needs-review mark on the drawing (viewer only): a brighter amber fill that reads over
+     * linework, a dark amber edge so it holds on white paper (3:1+), and a halo underneath
+     * that separates it from the lines it sits on. Use `rgb(var(--review-edge))` in SVG CSS
+     * or `stroke-review-edge` / `fill-review-halo` in markup; never hard-code the hex.
+     */
+    --review: 245 158 11; /* #F59E0B fill */
+    --review-edge: 146 64 14; /* #92400E edge (same as warning-fg), 7.1:1 on white */
+    --review-halo: 255 255 255; /* #FFFFFF halo under the mark */
 
     /* ---- Focus ring */
     --ring: 31 75 181;

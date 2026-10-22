@@ -68,7 +68,7 @@ describe('command palette', () => {
     server();
     const upload = vi.fn();
     function Registers() {
-      useRegisterCommands([{ id: 'upload-drawings', label: 'Upload drawings', run: upload }], []);
+      useRegisterCommands([{ id: 'upload-drawings', label: 'Add drawings', run: upload }], []);
       return null;
     }
     const { user } = renderRoute(`/projects/${PROJECT_ID}/sheets`);
@@ -77,7 +77,7 @@ describe('command palette', () => {
 
     await user.keyboard('{Control>}k{/Control}');
     const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
-    await user.click(await within(dialog).findByRole('option', { name: /Upload drawings/ }));
+    await user.click(await within(dialog).findByRole('option', { name: /Add drawings/ }));
     expect(upload).toHaveBeenCalledOnce();
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument();
   });

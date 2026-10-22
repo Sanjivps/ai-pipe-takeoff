@@ -21,6 +21,12 @@ export interface EmptyStateProps {
    * `inline`: inside a table body or a small panel.
    */
   variant?: 'page' | 'section' | 'inline';
+  /**
+   * Heading level of the title (default 3). Use 1 when the empty state *is* the page (a
+   * not-found page, a project that no longer exists), so the page still has an h1; 2 for a
+   * tab's own empty state under the project header. The look doesn't change.
+   */
+  headingLevel?: 1 | 2 | 3 | 4;
   className?: string;
 }
 
@@ -36,9 +42,11 @@ export function EmptyState({
   secondaryAction,
   compact = false,
   variant = compact ? 'inline' : 'page',
+  headingLevel = 3,
   className,
 }: EmptyStateProps) {
   const small = variant !== 'page';
+  const Heading = `h${headingLevel}` as const;
   return (
     <div
       className={cn(
@@ -62,7 +70,9 @@ export function EmptyState({
         </div>
       ) : null}
       <div className="flex max-w-sm flex-col gap-1">
-        <h3 className={cn('font-semibold text-ink', small ? 'text-base' : 'text-lg')}>{title}</h3>
+        <Heading className={cn('font-semibold text-ink', small ? 'text-base' : 'text-lg')}>
+          {title}
+        </Heading>
         {description ? <p className="text-sm text-ink-muted">{description}</p> : null}
       </div>
       {action || secondaryAction ? (
