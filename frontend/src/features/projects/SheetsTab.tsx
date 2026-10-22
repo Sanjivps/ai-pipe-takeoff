@@ -235,7 +235,7 @@ function FirstUpload({
         onReject={(rejections) => reportRejections(rewordRejections(rejections))}
         title={
           <span className="text-lg font-semibold text-ink">
-            Drop the drawing set here, or click to browse
+            Drop the drawing set here, or choose a file
           </span>
         }
         hint={
@@ -404,6 +404,13 @@ function SheetsOverview({
     [sheets, discipline, needsReviewOnly],
   );
   const reviewQueue = useMemo(() => sheets.filter(needsReview).length, [sheets]);
+  // Sheet numbers the takeoff counts more than once (two included copies).
+  const countedTwice = useMemo(
+    () => [
+      ...new Set(sheets.filter((s) => shared.get(s.id)?.countedTwice).map((s) => sheetLabel(s))),
+    ],
+    [sheets, shared],
+  );
   const takeoffSheets = useMemo(
     () => [...groups.plumbing, ...groups.mechanical].filter((s) => s.included),
     [groups],
@@ -425,7 +432,7 @@ function SheetsOverview({
           onSuccess: () =>
             toast.info(
               `Re-analyzing ${sheetLabel(sheet)}`,
-              'Reviewed and hand-drawn items are kept.',
+              'Verified, edited and hand-drawn items are kept.',
             ),
         },
       ),
@@ -552,6 +559,24 @@ function SheetsOverview({
         </Callout>
       ) : null}
 
+      {countedTwice.length > 0 ? (
+        <Callout
+          tone="warning"
+          title={
+            countedTwice.length === 1
+              ? `${countedTwice[0]} is counted twice`
+              : `${countedTwice.length} sheets are counted twice`
+          }
+        >
+          {countedTwice.length === 1
+            ? 'Two files in the takeoff have this sheet number. '
+            : `Two files in the takeoff have each of these sheet numbers (${countedTwice.join(', ')}). `}
+          {readOnly
+            ? 'An estimator can turn off In takeoff on the copy that isn’t needed.'
+            : `Turn off In takeoff on the ${countedTwice.length === 1 ? 'copy' : 'copies'} you don’t need.`}
+        </Callout>
+      ) : null}
+
       <DocumentsPanel
         projectId={projectId}
         documents={documents}
@@ -580,12 +605,7 @@ function SheetsOverview({
       />
 
       {preparing.map((doc) => (
-        <section
-          key={doc.id}
-          aria-label={`Reading ${doc.filename}`}
-          className="flex flex-col gap-3"
-        >
-          <p className="text-sm text-ink-muted">Reading the sheets in {doc.filename}…</p>
+        <section key={doc.id} aria-label={`Reading ${doc.filename}`} aria-busy="true">
           <div className={GRID}>
             {Array.from({ length: Math.min(Math.max(doc.page_count, 4), 8) }, (_, i) => (
               <SheetCardSkeleton key={i} />
@@ -624,7 +644,7 @@ function SheetsOverview({
             count={reviewQueue}
             disabled={reviewQueue === 0 && !filters.needsReviewOnly}
           >
-            Needs review
+            Not reviewed
           </FilterChip>
           {filtered ? (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
@@ -701,7 +721,10 @@ function FilterLabel({ text, count }: { text: string; count: number }) {
   );
 }
 
-/** A toggle filter that reads like the segmented control next to it: "Needs review 2". */
+/**
+ * A toggle filter that reads like the segmented control next to it: "Not reviewed 2" (sheets
+ * not yet marked reviewed; "Needs review" is kept for flagged items).
+ */
 function FilterChip({
   pressed,
   onPressedChange,
@@ -730,7 +753,7 @@ function FilterChip({
       )}
     >
       {children}
-      <CountBadge count={count} tone={count > 0 ? 'warning' : 'neutral'} />
+      <CountBadge count={count} />
     </button>
   );
 }

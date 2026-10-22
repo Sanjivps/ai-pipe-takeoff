@@ -63,6 +63,12 @@ describe('SheetCard pipe LF', () => {
     expect(
       (await screen.findAllByText('Shown for reference, counted on P1.1')).length,
     ).toBeGreaterThan(0);
+    // The hint is a hover extra, not a tab stop: keyboard users hear it on the card's link.
+    expect(ref).not.toHaveAttribute('tabindex');
+    expect(screen.getByRole('link', { name: /^Open / })).toHaveAccessibleDescription(
+      expect.stringContaining('+98 LF reference: Shown for reference, counted on P1.1.'),
+    );
+    expect(screen.getByRole('article').querySelectorAll('[tabindex="0"]')).toHaveLength(0);
   });
 
   it('shows no reference figure when every pipe counts', () => {
@@ -95,9 +101,10 @@ describe('SheetCard warnings', () => {
       }),
     );
     expect(screen.getByText('1/8" = 1\'-0" (estimated)')).toBeInTheDocument();
-    expect(
-      screen.getByLabelText(/^Scale 1\/8" = 1'-0" \(estimated\), check it\./),
-    ).toHaveAccessibleName(expect.stringContaining(half));
+    // The scale's hint is part of the card link's description (no extra tab stop for it).
+    expect(screen.getByRole('link', { name: 'Open P1.0' })).toHaveAccessibleDescription(
+      expect.stringContaining(`Scale 1/8" = 1'-0" (estimated), check it. ${half}`),
+    );
     await user.click(screen.getByRole('button', { name: '1 thing to check on P1.0' }));
     const list = await screen.findByRole('dialog', { name: 'Things to check on P1.0' });
     expect(list).toHaveTextContent('20 pipe runs have no size');
@@ -128,8 +135,9 @@ describe('SheetCard warnings', () => {
         ],
       }),
     );
-    const chip = screen.getByLabelText(/^Scale .*, check it\./);
-    expect(chip).toHaveAccessibleName(expect.stringContaining(`Enlarged plan: ${half}`));
+    const open = screen.getByRole('link', { name: /^Open / });
+    expect(open).toHaveAccessibleDescription(expect.stringMatching(/Scale .*, check it\./));
+    expect(open).toHaveAccessibleDescription(expect.stringContaining(`Enlarged plan: ${half}`));
     // Said once, on the chip.
     expect(screen.queryByRole('button', { name: /to check on/ })).not.toBeInTheDocument();
   });

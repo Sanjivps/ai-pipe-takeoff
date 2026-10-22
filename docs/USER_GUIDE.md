@@ -101,7 +101,7 @@ On each sheet card:
   *Other sheets*; **Re-analyze sheet**.
 - Warnings on the card (the triangle) say what to check, e.g. sizes taken from similar branches.
 
-Use **Needs review** at the top to show only the sheets that still need work.
+Use **Not reviewed** at the top to show only the sheets not yet marked reviewed.
 
 ## 3. Work through the review queue
 

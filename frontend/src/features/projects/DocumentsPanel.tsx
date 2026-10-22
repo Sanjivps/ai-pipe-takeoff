@@ -177,7 +177,8 @@ function UploadRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }
           </span>
         </div>
         {failed ? (
-          <p className="text-xs text-danger-fg">Upload failed: {item.error}</p>
+          // The server's reason, as is: the row already names the file and shows it failed.
+          <p className="text-xs text-danger-fg">{item.error}</p>
         ) : (
           <div className="flex items-center gap-3">
             <ProgressBar
@@ -197,7 +198,7 @@ function UploadRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }
         {failed ? (
           <>
             <Button size="sm" leftIcon={<RotateCw />} onClick={() => uploads.retry(item.id)}>
-              Retry
+              Upload again
             </Button>
             <IconButton
               size="sm"
@@ -306,9 +307,7 @@ function DocumentRow({
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {busy ? (
-          <Badge tone="info" dot>
-            {doc.status === 'queued' ? 'Waiting to start' : 'Analyzing…'}
-          </Badge>
+          <StatusBadge status={doc.status === 'queued' ? 'queued' : 'analyzing'} />
         ) : failed ? (
           <>
             <StatusBadge status="failed">Analysis failed</StatusBadge>

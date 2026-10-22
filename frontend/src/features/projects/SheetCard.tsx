@@ -18,7 +18,7 @@ import {
   SquareArrowOutUpRight,
   TriangleAlert,
 } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { resolveApiUrl } from '@/api/client';
@@ -145,7 +145,6 @@ function Figures({ sheet }: { sheet: SheetOut }) {
   // Pipe drawn for reference (an enlarged-plan area counted on another sheet, riser diagrams):
   // shown on the drawing, left out of this sheet's LF as in the takeoff.
   const reference = sheet.counts.reference_pipe_ft || 0;
-  const referenceWhy = referencePipeReasons(sheet);
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <p className="flex flex-wrap items-baseline gap-x-1.5 whitespace-nowrap text-sm text-ink-muted">
@@ -170,24 +169,14 @@ function Figures({ sheet }: { sheet: SheetOut }) {
       {existing >= 0.5 || reference >= 0.5 ? (
         <p className="num flex flex-wrap gap-x-1.5 text-xs text-ink-subtle">
           {existing >= 0.5 ? (
-            <Tooltip content="Existing pipe is left out of the takeoff unless you include it.">
-              <span tabIndex={0} className="focus-ring rounded-sm">
-                +{formatInteger(existing)} LF existing
-              </span>
+            <Tooltip content={EXISTING_HINT}>
+              <span>+{formatInteger(existing)} LF existing</span>
             </Tooltip>
           ) : null}
           {existing >= 0.5 && reference >= 0.5 ? <span aria-hidden="true">·</span> : null}
           {reference >= 0.5 ? (
-            <Tooltip
-              content={
-                referenceWhy.length > 0
-                  ? referenceWhy.join('. ')
-                  : 'Shown for reference and counted on another sheet.'
-              }
-            >
-              <span tabIndex={0} className="focus-ring rounded-sm">
-                +{formatInteger(reference)} LF reference
-              </span>
+            <Tooltip content={referenceHint(sheet)}>
+              <span>+{formatInteger(reference)} LF reference</span>
             </Tooltip>
           ) : null}
         </p>
@@ -206,10 +195,8 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
   return (
     <Tooltip content={chip.hint}>
       <span
-        tabIndex={0}
-        aria-label={`Scale ${chip.label}${warn ? ', check it' : ''}. ${chip.hint}`}
         className={cn(
-          'focus-ring inline-flex min-w-0 items-center gap-1 rounded-sm [&_svg]:size-3.5 [&_svg]:shrink-0',
+          'inline-flex min-w-0 items-center gap-1 [&_svg]:size-3.5 [&_svg]:shrink-0',
           warn ? 'font-medium text-warning-fg' : 'text-ink-muted',
         )}
       >
@@ -278,24 +265,75 @@ function SourceLine({
   source: string;
   countedTwice: boolean;
 }) {
-  const hint = countedTwice
-    ? `Another sheet ${label} is included too, so the takeoff counts this sheet twice. Exclude the copy you don’t need.`
-    : `Another sheet in this project is also numbered ${label}.`;
   return (
-    <Tooltip content={hint}>
-      <span
-        tabIndex={0}
-        className={cn(
-          'focus-ring flex min-w-0 items-center gap-1 rounded-sm text-xs [&_svg]:size-3 [&_svg]:shrink-0',
-          countedTwice ? 'font-medium text-warning-fg' : 'text-ink-subtle',
+    <Tooltip content={sourceHint(label, countedTwice)}>
+      <span className="flex min-w-0 items-center gap-1 text-xs [&_svg]:size-3 [&_svg]:shrink-0">
+        {countedTwice ? (
+          <>
+            <TriangleAlert aria-hidden="true" className="text-warning" />
+            <span className="shrink-0 font-medium text-warning-fg">Counted twice</span>
+            <span aria-hidden="true" className="text-ink-faint">
+              ·
+            </span>
+            <span className="truncate text-ink-muted">{source}</span>
+          </>
+        ) : (
+          <>
+            <Files aria-hidden="true" className="text-ink-subtle" />
+            <span className="truncate text-ink-subtle">{source}</span>
+          </>
         )}
-      >
-        {countedTwice ? <TriangleAlert aria-hidden="true" /> : <Files aria-hidden="true" />}
-        <span className="truncate">{source}</span>
-        <span className="sr-only">. {hint}</span>
       </span>
     </Tooltip>
   );
+}
+
+const EXISTING_HINT = 'Existing pipe is left out of the takeoff unless you include it.';
+
+function referenceHint(sheet: SheetOut): string {
+  const why = referencePipeReasons(sheet);
+  return why.length > 0 ? why.join('. ') : 'Shown for reference and counted on another sheet.';
+}
+
+function sourceHint(label: string, countedTwice: boolean): string {
+  return countedTwice
+    ? `Another sheet ${label} is included too, so the takeoff counts this sheet twice. Turn off In takeoff on the copy you don’t need.`
+    : `Another sheet in this project is also numbered ${label}.`;
+}
+
+/**
+ * What the card's hover hints say, as one description of the card's link: the hints sit on
+ * plain text (no tab stop each), so keyboard and screen reader users hear them on "Open …".
+ */
+function cardDescription(
+  sheet: SheetOut,
+  {
+    number,
+    source,
+    countedTwice,
+    showScale,
+  }: { number: string; source?: string; countedTwice: boolean; showScale: boolean },
+): string {
+  const parts: string[] = [];
+  if (source)
+    parts.push(
+      `${countedTwice ? 'Counted twice' : 'From'} ${source}. ${sourceHint(number, countedTwice)}`,
+    );
+  if (showScale) {
+    const chip = scaleChip(sheet);
+    parts.push(`Scale ${chip.label}${chip.tone === 'warning' ? ', check it' : ''}. ${chip.hint}`);
+  }
+  if (!isSheetBusy(sheet) && hasCounts(sheet)) {
+    if ((sheet.counts.existing_pipe_ft || 0) >= 0.5)
+      parts.push(
+        `+${formatInteger(sheet.counts.existing_pipe_ft || 0)} LF existing: ${EXISTING_HINT}`,
+      );
+    if ((sheet.counts.reference_pipe_ft || 0) >= 0.5)
+      parts.push(
+        `+${formatInteger(sheet.counts.reference_pipe_ft || 0)} LF reference: ${referenceHint(sheet).replace(/\.$/, '')}.`,
+      );
+  }
+  return parts.join(' ');
 }
 
 function SheetCardImpl({
@@ -312,6 +350,7 @@ function SheetCardImpl({
 }: SheetCardProps) {
   const status = sheetStatus(sheet);
   const number = sheetLabel(sheet);
+  const descriptionId = useId();
   // Names for links and buttons: the file tells apart sheets that share a number.
   const label = source ? `${number} (${source})` : number;
   const busy = isSheetBusy(sheet);
@@ -360,6 +399,7 @@ function SheetCardImpl({
         <Link
           to={href}
           aria-label={`Open ${label}`}
+          aria-describedby={descriptionId}
           className="focus-ring group/link -mx-1 flex min-w-0 flex-1 flex-col gap-0.5 rounded px-1"
         >
           <span className="num truncate text-base font-semibold text-ink group-hover/link:text-accent group-has-[.thumb-link:hover]/card:text-accent">
@@ -383,6 +423,10 @@ function SheetCardImpl({
         </div>
       </div>
 
+      {/* Hidden: read only as the link's description, not a second time when browsing. */}
+      <span id={descriptionId} hidden>
+        {cardDescription(sheet, { number, source, countedTwice, showScale })}
+      </span>
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1.5">
         {source ? <SourceLine label={number} source={source} countedTwice={countedTwice} /> : null}
         <div className="flex min-h-5 min-w-0 items-center justify-between gap-2 text-xs">

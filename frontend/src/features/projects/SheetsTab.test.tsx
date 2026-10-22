@@ -59,7 +59,7 @@ describe('SheetsTab: upload', () => {
     const { container } = renderRoute(SHEETS_URL);
 
     expect(
-      await screen.findByText('Drop the drawing set here, or click to browse'),
+      await screen.findByText('Drop the drawing set here, or choose a file'),
     ).toBeInTheDocument();
     expect(screen.getByText(/Drawings exported from CAD give the best results/)).toBeVisible();
     expect(screen.getByText(/Scanned sets work too: pipe is traced from the images/)).toBeVisible();
@@ -106,7 +106,10 @@ describe('SheetsTab: upload', () => {
     expect(await screen.findByText('Analyzing Client_Plans.pdf')).toBeInTheDocument();
     expect(screen.getByText('Reading sheet 3 of 18')).toBeInTheDocument();
     expect(screen.queryByText(/Uploading/)).not.toBeInTheDocument();
-    expect(screen.getByText('Reading the sheets in Client_Plans.pdf…')).toBeInTheDocument();
+    // Progress in one place: the strip. The set's row shows the analyzing status, and
+    // placeholder cards stand in for its sheets with no extra "Reading…" line.
+    expect(screen.getByRole('region', { name: 'Reading Client_Plans.pdf' })).toBeInTheDocument();
+    expect(screen.queryByText(/Reading the sheets in/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete Client_Plans.pdf' })).toBeInTheDocument();
   });
 
@@ -170,7 +173,7 @@ describe('SheetsTab: upload', () => {
     expect(xhr).toHaveLength(0);
   });
 
-  it('keeps a failed upload with a retry', async () => {
+  it('keeps a failed upload with the reason and Upload again', async () => {
     const xhr = installFakeXhr();
     mockProjectServer({ documents: [makeDocument({ id: 'd0', filename: 'Old.pdf' })] });
     const { container, user } = renderRoute(SHEETS_URL);
@@ -180,12 +183,15 @@ describe('SheetsTab: upload', () => {
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     fireEvent.change(input, { target: { files: [file] } });
     await waitFor(() => expect(xhr).toHaveLength(1));
-    act(() => xhr[0]?.respond(413, { detail: 'File exceeds the 200 MB upload limit' }));
+    const detail =
+      'This file is larger than the 200 MB limit. Split the drawing set into smaller files and upload them separately.';
+    act(() => xhr[0]?.respond(413, { detail }));
 
-    expect(
-      await screen.findByText('Upload failed: File exceeds the 200 MB upload limit'),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    // The reason on the row, with no "Upload failed:" prefix.
+    const files = screen.getByRole('region', { name: /Drawing sets/ });
+    expect(await within(files).findByText(detail)).toBeInTheDocument();
+    expect(screen.queryByText(/Upload failed/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Upload again' }));
     await waitFor(() => expect(xhr).toHaveLength(2));
   });
 
@@ -208,7 +214,7 @@ describe('SheetsTab: upload', () => {
     expect(screen.getAllByText(detail)).toHaveLength(1);
     expect(screen.queryByRole('status', { name: /Already in this project/ })).toBeNull();
     expect(screen.queryByText(/Upload failed/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Upload again' })).not.toBeInTheDocument();
 
     const files = screen.getByRole('region', { name: /Drawing sets/ });
     await user.click(within(files).getByRole('button', { name: 'Upload anyway' }));
@@ -345,7 +351,17 @@ describe('SheetsTab: the same sheet number in two files', () => {
     const second = screen.getByRole('article', { name: 'Sheet P1.0A (Set rev B.pdf)' });
     expect(first).toHaveTextContent('Set rev A.pdf');
     expect(second).toHaveTextContent('Set rev B.pdf');
+    // The reason is visible on the card, not only in a tooltip; the file name follows it.
+    expect(first).toHaveTextContent('Counted twice·Set rev A.pdf');
+    expect(second).toHaveTextContent('Counted twice·Set rev B.pdf');
     expect(first).toHaveTextContent(/the takeoff counts this sheet twice/);
+    expect(
+      within(first).getByRole('link', { name: 'Open P1.0A (Set rev A.pdf)' }),
+    ).toHaveAccessibleDescription(
+      expect.stringContaining('Turn off In takeoff on the copy you don’t need.'),
+    );
+    // One callout over the grid says it for the whole set.
+    expect(screen.getByText('P1.0A is counted twice')).toBeInTheDocument();
     // A sheet number used once needs no file name.
     expect(screen.getByRole('article', { name: 'Sheet P1.0B' })).not.toHaveTextContent('.pdf');
   });
@@ -365,6 +381,8 @@ describe('SheetsTab: the same sheet number in two files', () => {
     const kept = await screen.findByRole('article', { name: 'Sheet P1.0A (Set rev B.pdf)' });
     expect(kept).toHaveTextContent('Another sheet in this project is also numbered P1.0A');
     expect(kept).not.toHaveTextContent(/counts this sheet twice/);
+    expect(kept).not.toHaveTextContent('Counted twice');
+    expect(screen.queryByText(/is counted twice/)).not.toBeInTheDocument();
   });
 });
 
@@ -452,7 +470,7 @@ describe('SheetsTab: sheets', () => {
     expect(router.state.location.search).toBe('?discipline=mechanical');
 
     await user.click(screen.getByRole('radio', { name: /All/ }));
-    const needsReview = screen.getByRole('button', { name: /Needs review/ });
+    const needsReview = screen.getByRole('button', { name: /Not reviewed/ });
     expect(needsReview).toHaveAttribute('aria-pressed', 'false');
     await user.click(needsReview);
     expect(needsReview).toHaveAttribute('aria-pressed', 'true');
