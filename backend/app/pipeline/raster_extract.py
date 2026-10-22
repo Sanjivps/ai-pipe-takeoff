@@ -154,8 +154,11 @@ PEN_VALLEY = 0.5
 #: Closed shapes (symbol size): sides between these (pt) ...
 SHAPE_MIN_PT = 2.0
 SHAPE_MAX_PT = 40.0
-#: ... and at least this convex (area / hull area).
+#: ... and at least this convex (area / hull area) ...
 SHAPE_MIN_SOLIDITY = 0.88
+#: ... with at most this many strokes leaving the ring (measured this far, pt, outside it).
+SHAPE_MAX_EXITS = 2
+SHAPE_EXIT_PT = 0.8
 #: OCR span boxes are grown by this many font sizes when erasing their letters.
 TEXT_ERASE_EM = 0.25
 #: Detections on traced pages: confidence = min(cap, confidence x factor) (below the
@@ -816,6 +819,13 @@ def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float) -> list[_Shape]
         thick = float(near.sum()) / perim
         if thick <= 0.3:
             continue
+        # a cell of linework (the space between pipes of a dense run, a rectangle formed by
+        # crossing lines) is a hole too, but its sides go on past its corners: a symbol is a
+        # ring on its own, or with a leader / pipe or two attached
+        out_lo = thick + 2.5
+        annulus = (d > out_lo) & (d <= out_lo + max(2.0, SHAPE_EXIT_PT * s)) & (m8[y0:y1, x0:x1] > 0)
+        if annulus.any() and cv2.connectedComponents(annulus.astype(np.uint8), connectivity=8)[0] - 1 > SHAPE_MAX_EXITS:
+            continue
         r = max(0.5, 0.5 + thick / 2.0)  # the eroded hole lies 1 px inside the ring
         grown = (d <= r).astype(np.uint8)
         cs, _ = cv2.findContours(grown, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -1321,6 +1331,7 @@ LAYER_SYMBOL, LAYER_ANNO = "SCAN-SYMB", "SCAN-ANNO"
 #: radius; every stroke of that family within GRID_AXIS_PT of the axis is grid, when they
 #: add up to GRID_MIN_SPAN of the page side.
 GRID_BUBBLE_PT = (3.0, 14.0)
+GRID_BUBBLE_MIN_VERTICES = 10
 GRID_AXIS_PT = 0.7
 GRID_MIN_SPAN = 0.25
 #: Double lines (walls, duct sides): parallel strokes DOUBLE_GAP_PT apart, each covered by
@@ -1340,6 +1351,8 @@ OUTLINE_JOIN_PX = 2.0
 #: A stroke parallel to a pipe label within this many cap heights of it (or ending at the
 #: label's gap) is kept whatever the tests above say: the label says it is pipe.
 LABEL_REACH_CAPS = 2.5
+#: ... the nearest such stroke, and any within this many cap heights of it.
+LABEL_SAME_LINE_CAPS = 0.5
 
 
 @dataclass
@@ -1400,9 +1413,13 @@ def tag_background(lines: list[_Line], shapes: Sequence[_Shape], texts: Sequence
         tag[i] = tag[i] or LAYER_DUCT
     for i in np.flatnonzero(_underlines(lines, geo, texts, s) & ~keep):
         tag[i] = tag[i] or LAYER_ANNO
-    # a pipe beside a grid line or a duct side is no wall
+    # a pipe beside a grid line or a duct side is no wall; but a solid stroke on a grid axis
+    # is a wall face the grid line runs along (exterior walls are often gridded on a face),
+    # so it partners the wall's other face
     free = np.array([t not in (LAYER_DUCT, LAYER_GRID) and ln.angle in WALL_ANGLES for t, ln in zip(tag, lines)])
-    for i in np.flatnonzero(_double_lines(lines, geo, s, free) & ~branch):
+    faces = np.array([t == LAYER_GRID and not ln.dash and ln.angle in WALL_ANGLES for t, ln in zip(tag, lines)])
+    # a labelled stroke is pipe, so it is nobody's other face either
+    for i in np.flatnonzero(_double_lines(lines, geo, s, free & ~keep, faces & ~keep) & ~branch):
         tag[i] = tag[i] or LAYER_WALL
     links = _end_links(lines, s)
     # closed chains: first on their own, then closed against the background found so far
@@ -1442,8 +1459,14 @@ def _touching(lines: Sequence[_Line], geo: _Geo, targets: np.ndarray, cand: np.n
 
 def _label_protected(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan], s: float,
                      cap: float) -> np.ndarray:
+    """Strokes a pipe label names: the nearest parallel stroke beside the label (or ending at
+    its inline gap), or, for a label on a leader, the strokes at the leader's far end."""
     keep = np.zeros(len(lines), dtype=bool)
+    if not len(lines):
+        return keep
     reach = LABEL_REACH_CAPS * max(cap, 0.5) * s
+    segs = shapely.linestrings([[(ln.x1, ln.y1), (ln.x2, ln.y2)] for ln in lines])
+    tree = shapely.STRtree(segs)
     for t in texts:
         if not t.text or len(t.text) > 40 or not _is_pipe_label(t.text):
             continue
@@ -1451,14 +1474,64 @@ def _label_protected(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan
         c = np.array([(x0 + x1) / 2.0, (y0 + y1) / 2.0])
         a = math.radians(float(t.angle or 0.0))
         tu = np.array([math.cos(a), -math.sin(a)])
+        tips = _leader_tips(lines, geo, segs, tree, (x0, y0, x1, y1), tu, s, cap)
+        if tips:
+            # the label is written away from its pipe; the leader lands on it
+            for tip in tips:
+                hit = tree.query(shapely.Point(*tip), predicate="dwithin", distance=LEADER_LAND_CAPS * cap * s)
+                keep[hit] = True
+            continue
         half = 0.5 * (abs(tu[0]) * (x1 - x0) + abs(tu[1]) * (y1 - y0))
         par = np.abs(geo.u @ tu) >= math.cos(math.radians(10.0))
         nrm = np.stack([-geo.u[:, 1], geo.u[:, 0]], 1)
         across = np.abs(nrm @ c - geo.off)
         along = geo.u @ c
         near = (along >= geo.lo - half - reach) & (along <= geo.hi + half + reach)
-        keep |= par & (across <= reach) & near
+        cand = par & (across <= reach) & near
+        if cand.any():
+            # the label names the stroke it is written on or beside: the nearest one(s), not
+            # a wall face a little further across (a label between a wall and its pipe)
+            keep |= cand & (across <= across[cand].min() + LABEL_SAME_LINE_CAPS * max(cap, 0.5) * s)
     return keep
+
+
+#: Leaders (:func:`_leader_tips`): a stroke across the label's direction starting within
+#: LEADER_START_CAPS of the label box, free at that end, LEADER_LEN_CAPS long; the strokes
+#: within LEADER_LAND_CAPS of its far end are the labelled pipe.
+LEADER_START_CAPS = 0.8
+LEADER_LEN_CAPS = (1.5, 12.0)
+LEADER_LAND_CAPS = 0.8
+
+
+def _leader_tips(lines: Sequence[_Line], geo: _Geo, segs: np.ndarray, tree: Any, box: tuple[float, float, float, float],
+                 tu: np.ndarray, s: float, cap: float) -> list[np.ndarray]:
+    """Far ends (px) of leader lines drawn from a label to its pipe.
+
+    A leader starts at the label (one end within :data:`LEADER_START_CAPS` cap heights of its
+    box, touching no other stroke there: a branch pipe ending on its main next to an inline
+    label is joined to the main) and runs away from it across the label's direction."""
+    c = cap * s
+    x0, y0, x1, y1 = box
+    m = LEADER_START_CAPS * c
+    near_box = shapely.box(x0 - m, y0 - m, x1 + m, y1 + m)
+    tips: list[np.ndarray] = []
+    for i in tree.query(near_box, predicate="intersects").tolist():
+        ln = lines[i]
+        if not LEADER_LEN_CAPS[0] * c <= geo.length[i] <= LEADER_LEN_CAPS[1] * c or ln.dash:
+            continue
+        if abs(float(geo.u[i] @ tu)) > math.cos(math.radians(30.0)):
+            continue  # along the label: the pipe itself, not a leader
+        ends = [np.array([ln.x1, ln.y1]), np.array([ln.x2, ln.y2])]
+        d = [shapely.distance(near_box, shapely.Point(*e)) for e in ends]
+        if min(d) > 0.0 or max(d) <= 0.0:
+            continue  # one end at the label, the other away from it
+        start, tip = (ends[0], ends[1]) if d[0] <= d[1] else (ends[1], ends[0])
+        others = [j for j in tree.query(shapely.Point(*start), predicate="dwithin", distance=max(1.0, ln.thick) + 1.0)
+                  .tolist() if j != i]
+        if others:
+            continue
+        tips.append(tip)
+    return tips
 
 
 _WORD_RE = re.compile(r"[A-Za-z]{4,}")
@@ -1467,7 +1540,7 @@ _WORD_RE = re.compile(r"[A-Za-z]{4,}")
 def _underlines(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan], s: float) -> np.ndarray:
     """Horizontal strokes right under a line of words (view title bars, underlined notes)."""
     out = np.zeros(len(lines), dtype=bool)
-    horiz = np.array([ln.angle == 0.0 for ln in lines])
+    horiz = np.array([ln.angle == 0.0 and not ln.dash for ln in lines])  # a title bar is a solid stroke
     if not horiz.any():
         return out
     y = np.array([(ln.y1 + ln.y2) / 2.0 for ln in lines])
@@ -1520,9 +1593,11 @@ def _grid_axes(lines: Sequence[_Line], geo: _Geo, shapes: Sequence[_Shape], s: f
     p2 = np.array([[ln.x2, ln.y2] for ln in lines])
     done: set[tuple[float, int]] = set()
     for sh in shapes:
-        if not sh.curved or len(sh.pts) < 6:
+        # a small circle at scan resolution may not pass the curve test; its outline still has
+        # many vertices (a hexagon tag has six to eight), and it is round (checked below)
+        if len(sh.pts) < 6 or (not sh.curved and len(sh.pts) < GRID_BUBBLE_MIN_VERTICES):
             continue
-        c = sh.pts.mean(axis=0)
+        c = (sh.pts.min(axis=0) + sh.pts.max(axis=0)) / 2.0  # vertices bunch where the outline bends
         rad = np.hypot(*(sh.pts - c).T)
         r = float(rad.mean())
         if not (GRID_BUBBLE_PT[0] * s <= r <= GRID_BUBBLE_PT[1] * s) or rad.max() > 1.35 * max(rad.min(), 1e-6):
@@ -1546,9 +1621,61 @@ def _grid_axes(lines: Sequence[_Line], geo: _Geo, shapes: Sequence[_Shape], s: f
     return out
 
 
-def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray) -> np.ndarray:
-    covered, _pairs = _parallel_pairs(lines, geo, DOUBLE_GAP_PT[0] * s, DOUBLE_GAP_PT[1] * s, among)
-    return covered
+def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray,
+                  partners: Optional[np.ndarray] = None) -> np.ndarray:
+    """Strokes of ``among`` that are one face of a wall: a parallel stroke drawn with the same
+    pen (:func:`_pen_distance`) a wall thickness away runs alongside for most of their length.
+
+    The two faces of a wall are each other's closest pen among the strokes beside them, so a
+    pair counts only when neither stroke has a clearly closer pen beside it along most of the
+    pair: a pipe running along a wall (or inside it) pairs with a face, but along that stretch
+    the face's best partner is the wall's other face.
+    ``partners`` are strokes that may be the other face without being tagged themselves.
+    """
+    n = len(lines)
+    pool = among | partners if partners is not None else among
+    _covered, pairs = _parallel_pairs(lines, geo, DOUBLE_GAP_PT[0] * s, DOUBLE_GAP_PT[1] * s, pool)
+    out = np.zeros(n, dtype=bool)
+    if not pairs:
+        return out
+    dist = [_pen_distance(lines[i], lines[j]) for i, j, _lo, _hi in pairs]
+    by_line: dict[int, list[int]] = {}
+    for k, (i, j, _lo, _hi) in enumerate(pairs):
+        by_line.setdefault(i, []).append(k)
+        by_line.setdefault(j, []).append(k)
+
+    def outmatched(k: int, end: int) -> bool:
+        """Stroke ``end`` of pair ``k`` has a clearly closer pen beside it along most of the pair."""
+        lo, hi = pairs[k][2], pairs[k][3]
+        better = [(max(lo, pairs[q][2]), min(hi, pairs[q][3])) for q in by_line[end]
+                  if q != k and dist[q] < dist[k] - PEN_MARGIN]
+        better = [(a, b) for a, b in better if b > a]
+        return bool(better) and _union_length(better) >= 0.5 * (hi - lo)
+
+    cover: list[list[tuple[float, float]]] = [[] for _ in range(n)]
+    for k, (i, j, lo, hi) in enumerate(pairs):
+        if math.isfinite(dist[k]) and not outmatched(k, i) and not outmatched(k, j):
+            cover[i].append((lo, hi))
+            cover[j].append((lo, hi))
+    for i in np.flatnonzero(among):
+        if cover[i] and _union_length(cover[i]) >= DOUBLE_COVER * geo.length[i]:
+            out[i] = True
+    return out
+
+
+#: Pen distance (:func:`_pen_distance`): a tone difference of 1 (black against paper) weighs
+#: this much against the log of the ink-width ratio; a pair within PEN_MARGIN of a stroke's
+#: best partner is as good as the best.
+PEN_TONE_WEIGHT = 2.0
+PEN_MARGIN = 0.15
+
+
+def _pen_distance(a: _Line, b: _Line) -> float:
+    """How unlike the pens of two strokes are: ink-width ratio (log) and darkness; strokes of
+    different line types (solid / dashed) are never the same pen."""
+    if bool(a.dash) != bool(b.dash):
+        return math.inf
+    return abs(math.log(max(a.ink, 1e-3) / max(b.ink, 1e-3))) + PEN_TONE_WEIGHT * abs(a.tone - b.tone)
 
 
 def _parallel_pairs(lines: Sequence[_Line], geo: _Geo, gmin: float, gmax: float,
