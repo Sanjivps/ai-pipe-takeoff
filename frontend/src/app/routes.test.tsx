@@ -34,7 +34,10 @@ describe('app routes', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Client Elementary' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Sheets' })).toHaveAttribute('aria-current', 'page');
+    // The tab's active state can land a render after the heading when the suite runs in parallel.
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'Sheets' })).toHaveAttribute('aria-current', 'page'),
+    );
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
     await waitFor(() => expect(crumbs).toHaveTextContent('Client Elementary'));
     expect(crumbs).toHaveTextContent('Projects');
