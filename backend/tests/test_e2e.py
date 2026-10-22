@@ -466,7 +466,7 @@ def test_raster_set_is_traced_and_flagged_for_review(client, runs):
         _RUNS["set_raster"] = run_document(client, GENERATED / "set_raster.pdf", "set_raster", timeout=1800)
     run = runs("set_raster")
     _check_job(run)
-    assert "4 scanned sheets were traced from the image — check sizes and runs" in run.job["message"]
+    assert "4 scanned sheets were traced from the image. Check the pipe sizes and lengths." in run.job["message"]
     docs = client.get(f"/api/projects/{run.project_id}/documents").json()
     assert docs[0]["kind"] == "raster" and docs[0]["status"] == "ready"
     assert len(run.sheets) == 7 and all(s["is_raster"] for s in run.sheets)
