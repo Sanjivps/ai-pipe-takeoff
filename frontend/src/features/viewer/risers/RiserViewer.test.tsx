@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import type { FittingOut, RiserReport, SheetDetail } from '@/api/types';
 import { runForMark } from '@/features/risers/api';
 
+import { placeRiserLabels } from './placeLabels';
 import { riserLabel, verticalText } from './riserText';
 import { makeFitting, makeMeta, makeSheet, makeSheetDetail } from '@/test/fixtures';
 import { mockApi } from '@/test/mockApi';
@@ -68,17 +69,17 @@ const REPORT: RiserReport = {
   total_vertical_ft: 14,
 };
 
-function detail(): SheetDetail {
+function detail(fittings: FittingOut[] = [RISER, VALVE]): SheetDetail {
   return makeSheetDetail({
     sheet: makeSheet({ id: SHEET_ID, sheet_number: 'P1.0', title: 'PLUMBING PLAN - LEVEL 1' }),
     pipes: [],
-    fittings: [RISER, VALVE],
+    fittings,
     fixtures: [],
   });
 }
 
-function setup() {
-  const state = { detail: detail() };
+function setup(fittings?: FittingOut[]) {
+  const state = { detail: detail(fittings) };
   const api = mockApi({
     'GET /api/meta': makeMeta(),
     [`GET /api/sheets/${SHEET_ID}`]: () => state.detail,
@@ -115,7 +116,72 @@ describe('riser helpers', () => {
   });
 });
 
+/** A riser label's box in sheet units (mk = 1 in tests): marker position + rect offset. */
+function labelBox(container: HTMLElement, id: string) {
+  const g = container.querySelector<SVGGElement>(`[data-riser-label="${id}"]`)!;
+  const rect = g.querySelector('rect')!;
+  const x = parseFloat(g.style.getPropertyValue('--x')) + Number(rect.getAttribute('x'));
+  const y = parseFloat(g.style.getPropertyValue('--y')) + Number(rect.getAttribute('y'));
+  return {
+    x0: x,
+    y0: y,
+    x1: x + Number(rect.getAttribute('width')),
+    y1: y + Number(rect.getAttribute('height')),
+  };
+}
+
+describe('riser label placement', () => {
+  const at = (id: string, x: number, y: number, text: string) => ({
+    id,
+    x,
+    y,
+    text,
+    short: text.split(' ').slice(0, 2).join(' '),
+    ok: true,
+  });
+
+  it('keeps the default spot right of the marker when nothing is in the way', () => {
+    const [a] = placeRiserLabels([at('a', 100, 100, `WS-1 ↑ 14'-0"`)], 1);
+    expect(a).toMatchObject({ dx: 8, dy: -7, hidden: false, text: `WS-1 ↑ 14'-0"` });
+  });
+
+  it('shortens, then hides, a label with no free spot', () => {
+    // A ring of risers boxing the middle one in on every side.
+    const ring = [-40, -20, 0, 20, 40].flatMap((dx) =>
+      [-30, -16, 0, 16, 30].map((dy) => at(`r${dx},${dy}`, 200 + dx, 200 + dy, 'X')),
+    );
+    const placed = placeRiserLabels(
+      [...ring.filter((r) => r.id !== 'r0,0'), at('mid', 200, 200, `WR-1 ↑ 14'-0"`)],
+      1,
+    );
+    const mid = placed.find((p) => p.id === 'mid')!;
+    expect(mid.hidden || mid.text === 'WR-1 ↑').toBe(true);
+  });
+});
+
 describe('Risers and valves in the viewer', () => {
+  it('places labels of risers next to each other so they do not cover each other', async () => {
+    const WR2 = { ...RISER, id: 'r2', tag: 'WS-2', x: 220, y: 200 };
+    const { container } = setup([RISER, WR2]);
+    await waitFor(() =>
+      expect(container.querySelector('[data-riser-label="r1"]')?.textContent).toBe(`WS-1 ↑ 14'-0"`),
+    );
+    const a = labelBox(container, 'r1');
+    const b = labelBox(container, 'r2');
+    expect([a.x0, a.y1, b.x0, b.y1].every(Number.isFinite)).toBe(true);
+    expect(a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1).toBe(false);
+    // One of the two moved off the default spot (flipped left or stepped down/up).
+    const moved = ['r1', 'r2'].some(
+      (id) =>
+        container.querySelector(`[data-riser-label="${id}"] rect`)?.getAttribute('x') !== '8' ||
+        container.querySelector(`[data-riser-label="${id}"] rect`)?.getAttribute('y') !== '-7',
+    );
+    expect(moved).toBe(true);
+    // WS-2 is not in the riser report: still the amber, unmeasured label.
+    expect(container.querySelector('[data-riser-label="r2"]')).toHaveAttribute('data-unmeasured');
+    expect(container.querySelector('[data-riser-label="r2"]')?.textContent).toBe('WS-2 ↑ —');
+  });
+
   it('shows the riser label on the drawing and edits the riser from the inspector', async () => {
     const { user, api, container } = setup();
     await waitFor(() =>

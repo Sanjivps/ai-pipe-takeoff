@@ -86,6 +86,14 @@ export class ViewportController {
     return this.sheet;
   }
 
+  /**
+   * The committed --mk marker scale (screen px → sheet units for constant-size markers), 1
+   * before the first commit. Changes only when its bucket does; read it on commit.
+   */
+  get committedMarkerScale(): number {
+    return this.mk ? Number(this.mk) : 1;
+  }
+
   /** True once the container has a real size and the first fit happened. */
   get ready(): boolean {
     return this.fitted;

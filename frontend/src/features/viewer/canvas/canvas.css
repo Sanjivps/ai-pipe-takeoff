@@ -36,7 +36,7 @@
 }
 
 .sv-fitting {
-  fill: #ffffff;
+  fill: rgb(var(--surface));
   stroke-width: 1.5px;
   stroke-linejoin: round;
 }
@@ -49,17 +49,20 @@
 
 .sv-fixture {
   fill: rgb(var(--ink-muted) / 0.06);
-  stroke: rgb(51 65 85);
+  stroke: rgb(var(--ink-muted));
   stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
 }
 
-.sv-fixture-tag rect {
-  fill: #334155;
+/* Annotation chips (fixture tags, riser labels): one neutral dark chip with white text.
+   Accent stays reserved for selection, amber for what needs attention. */
+.sv-fixture-tag rect,
+.sv-riser-label {
+  fill: rgb(var(--ink-muted));
 }
 
 .sv-fixture-tag text {
-  fill: #ffffff;
+  fill: rgb(var(--ink-inverse));
   font:
     600 10px/1 'Inter Variable',
     Inter,
@@ -88,11 +91,7 @@
   stroke-linejoin: round;
 }
 
-/* Riser labels: dark blue when measured, amber while the vertical pipe is unknown. */
-.sv-riser-label {
-  fill: rgb(var(--accent-active));
-}
-
+/* Riser labels: the annotation chip above; amber while the vertical pipe is unknown. */
 [data-unmeasured] > .sv-riser-label {
   fill: rgb(var(--warning));
 }
@@ -130,7 +129,7 @@
 }
 
 .sv-vertex {
-  fill: #ffffff;
+  fill: rgb(var(--surface));
   stroke: rgb(var(--accent));
   stroke-width: 1.5px;
 }
@@ -165,14 +164,14 @@
 }
 
 .sv-snap {
-  fill: #ffffff;
+  fill: rgb(var(--surface));
   stroke: rgb(var(--accent));
   stroke-width: 1.5px;
 }
 
 /* Live length readout: a white chip with a hairline, like the rest of the floating UI. */
 .sv-label rect {
-  fill: #ffffff;
+  fill: rgb(var(--surface));
   stroke: rgb(var(--line-strong));
   stroke-width: 1px;
   filter: drop-shadow(0 1px 2px rgb(15 23 42 / 0.12));

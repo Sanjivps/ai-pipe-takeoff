@@ -129,7 +129,7 @@ export const FittingMarker = memo(function FittingMarker({
 /** Small standalone SVG of a fitting marker, for menus and legends. */
 export function FittingGlyph({
   type,
-  color = '#334155',
+  color = 'rgb(var(--ink-muted))',
   size = 16,
 }: {
   type: string;
@@ -145,7 +145,12 @@ export function FittingGlyph({
       className="shrink-0"
       style={{ overflow: 'visible' }}
     >
-      <g fill="#ffffff" stroke={color} strokeWidth={1.5} strokeLinejoin="round">
+      <g
+        className="fill-surface"
+        style={{ stroke: color }}
+        strokeWidth={1.5}
+        strokeLinejoin="round"
+      >
         {SHAPES[type] ?? FALLBACK}
       </g>
     </svg>

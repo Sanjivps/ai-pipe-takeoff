@@ -165,10 +165,8 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
           y={0}
           width={sheet.width}
           height={sheet.height}
-          fill="#FFFFFF"
-          stroke="#CBD5E1"
           strokeWidth={1}
-          className="sv-ns"
+          className="sv-ns fill-surface stroke-line-strong"
         />
         <image
           key={src}
