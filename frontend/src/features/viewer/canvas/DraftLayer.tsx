@@ -13,19 +13,37 @@ import { svgPoints } from '../lib/items';
 import { formatLengthFtIn, scaleAt } from '../lib/measure';
 import { useViewer } from '../state/store';
 
-const CHAR_W = 6.3;
+const CHAR_W = 6.4;
+const PAD_X = 8;
+const GAP = 8;
 
-function Label({ at, text, offset = [12, -12] }: { at: Point; text: string; offset?: Point }) {
-  const w = text.length * CHAR_W + 12;
+/** Length readout next to the cursor: the main figure, then an optional muted note. */
+function Label({
+  at,
+  text,
+  note,
+  offset = [14, -14],
+}: {
+  at: Point;
+  text: string;
+  note?: string;
+  offset?: Point;
+}) {
+  const w = (text.length + (note ? note.length : 0)) * CHAR_W + PAD_X * 2 + (note ? GAP : 0);
   return (
     <g
       className="sv-marker sv-label"
       style={{ '--x': `${at[0]}px`, '--y': `${at[1]}px` } as CSSProperties}
       pointerEvents="none"
     >
-      <rect x={offset[0]} y={offset[1] - 18} width={w} height={20} rx={4} />
-      <text x={offset[0] + 6} y={offset[1] - 4.5}>
+      <rect x={offset[0]} y={offset[1] - 22} width={w} height={24} rx={6} />
+      <text x={offset[0] + PAD_X} y={offset[1] - 6.5}>
         {text}
+        {note ? (
+          <tspan className="sv-label-muted" dx={GAP}>
+            {note}
+          </tspan>
+        ) : null}
       </text>
     </g>
   );
@@ -54,14 +72,15 @@ export const DraftLayer = memo(function DraftLayer({
   const all = cursor && pts.length > 0 ? [...pts, cursor] : pts;
 
   let label: string | null = null;
+  let note: string | undefined;
   if (drawing && all.length >= 2) {
     const total = lengthText(sheet, all);
     const segment = cursor && last ? distance(last, cursor) : 0;
     // While drawing a multi-segment pipe, show the current segment and the running total.
-    label =
-      tool === 'pipe' && pts.length >= 2 && cursor && last && segment > 0
-        ? `${lengthText(sheet, [last, cursor])}   total ${total}`
-        : total;
+    if (tool === 'pipe' && pts.length >= 2 && cursor && last && segment > 0) {
+      label = lengthText(sheet, [last, cursor]);
+      note = `total ${total}`;
+    } else label = total;
   }
   const labelAt = cursor ?? last ?? null;
 
@@ -127,7 +146,7 @@ export const DraftLayer = memo(function DraftLayer({
         </g>
       ) : null}
 
-      {label && labelAt ? <Label at={labelAt} text={label} /> : null}
+      {label && labelAt ? <Label at={labelAt} text={label} note={note} /> : null}
     </g>
   );
 });

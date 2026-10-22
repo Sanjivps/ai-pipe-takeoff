@@ -18,14 +18,14 @@ export const TOOLS: readonly ToolInfo[] = [
     id: 'select',
     name: 'Select',
     key: 'v',
-    hint: 'Click an item to inspect it. Shift-click adds to the selection; drag to select an area.',
+    hint: 'Click an item to see it on the right. Shift-click adds to the selection; drag to select an area.',
   },
   { id: 'pan', name: 'Pan', key: 'h', hint: 'Drag to move around the sheet.' },
   {
     id: 'pipe',
     name: 'Draw pipe',
     key: 'p',
-    hint: 'Click to add points. Double-click or Enter to finish, Backspace removes a point, Shift keeps 45° angles.',
+    hint: 'Click to add points. Double-click or press Enter to finish. Backspace removes the last point; hold Shift for 45° angles.',
   },
   {
     id: 'fixture',
@@ -37,13 +37,13 @@ export const TOOLS: readonly ToolInfo[] = [
     id: 'fitting',
     name: 'Add fitting',
     key: 'f',
-    hint: 'Click on a pipe to add a fitting; it takes the pipe’s system and size.',
+    hint: 'Click on a pipe to add a fitting. It takes the pipe’s system and size.',
   },
   {
     id: 'example',
     name: 'Count by example',
     key: 'e',
-    hint: 'Drag a box around one symbol. Matching symbols are found and counted.',
+    hint: 'Drag a box around one symbol. Every matching symbol is found and counted.',
   },
   {
     id: 'calibrate',
@@ -55,7 +55,7 @@ export const TOOLS: readonly ToolInfo[] = [
     id: 'measure',
     name: 'Measure',
     key: 'm',
-    hint: 'Click points to measure a run. Double-click or Enter to finish. Measurements are not saved.',
+    hint: 'Click points along a run. Double-click or press Enter to finish. Measurements aren’t saved.',
   },
 ];
 
@@ -78,17 +78,17 @@ export const SHORTCUT_GROUPS: readonly { title: string; items: readonly Shortcut
     items: [
       { combo: 'n', label: 'Next item to review' },
       { combo: 'shift+n', label: 'Previous item to review' },
-      { combo: 'enter', label: 'Mark selection verified (and go to the next)' },
-      { combo: 'delete', label: 'Delete selection' },
+      { combo: 'enter', label: 'Verify the selection and go to the next' },
+      { combo: 'delete', label: 'Delete the selection' },
       { combo: 'mod+a', label: 'Select all visible items' },
-      { combo: 'escape', label: 'Cancel / clear selection' },
+      { combo: 'escape', label: 'Cancel, or clear the selection' },
     ],
   },
   {
     title: 'View',
     items: [
       { combo: '0', label: 'Fit sheet' },
-      { combo: 'z', label: 'Zoom to selection' },
+      { combo: 'z', label: 'Zoom to the selection' },
       { combo: '+', label: 'Zoom in' },
       { combo: '-', label: 'Zoom out' },
       { combo: 'space', label: 'Hold to pan' },

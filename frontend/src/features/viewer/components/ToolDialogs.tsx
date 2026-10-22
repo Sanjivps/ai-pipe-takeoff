@@ -29,6 +29,7 @@ import {
   lengthFtAt,
   viewAt,
 } from '../lib/measure';
+import { displayTitle } from '../lib/text';
 import { useViewerServices } from '../state/context';
 import { EMPTY_DRAFT, useViewer } from '../state/store';
 import { describeFindSimilar } from '../state/useEditor';
@@ -40,26 +41,29 @@ import { FixtureTypeSelect } from './fields';
 export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
   const { store } = useViewerServices();
   const points = useViewer((s) => s.calibration);
+  const targetViewId = useViewer((s) => s.calibrateViewId);
   const setScale = useSetSheetScale(sheet.project_id);
   const inputId = useId();
   const [text, setText] = useState('');
   const [touched, setTouched] = useState(false);
   const [scope, setScope] = useState<'sheet' | 'view'>('sheet');
 
+  const view = useMemo(() => {
+    if (!points) return null;
+    const a = viewAt(sheet.views, points[0]);
+    const b = viewAt(sheet.views, points[1]);
+    if (!a || !b || a.id !== b.id) return null;
+    // On a single-view sheet the view is the sheet, unless it was asked for by name.
+    return sheet.views.length >= 2 || a.id === targetViewId ? a : null;
+  }, [points, sheet.views, targetViewId]);
+
   useEffect(() => {
     if (points) {
       setText('');
       setTouched(false);
-      setScope('sheet');
+      setScope(view && view.id === targetViewId ? 'view' : 'sheet');
     }
-  }, [points]);
-
-  const view = useMemo(() => {
-    if (!points || sheet.views.length < 2) return null;
-    const a = viewAt(sheet.views, points[0]);
-    const b = viewAt(sheet.views, points[1]);
-    return a && b && a.id === b.id ? a : null;
-  }, [points, sheet.views]);
+  }, [points, view, targetViewId]);
 
   const feet = parseLength(text);
   const valid = feet != null && feet > 0;
@@ -94,7 +98,7 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
         onSuccess: () => {
           toast.success(
             'Scale calibrated',
-            `${describeScale(ptsPerFt) ?? `${formatNumber(ptsPerFt, { digits: 2 })} pt/ft`}. Pipe lengths were recalculated.`,
+            `${scope === 'view' && view ? `${displayTitle(view.title) || 'This view'}: ` : ''}${describeScale(ptsPerFt) ?? 'custom scale'}. Pipe lengths were recalculated.`,
           );
           close(true);
         },
@@ -132,15 +136,16 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
             hint={
               ptsPerFt
                 ? `Scale: ${describeScale(ptsPerFt)}`
-                : `Line drawn: ${formatNumber(paperInches, { digits: 2 })} in on paper${
+                : `Your line is ${formatNumber(paperInches, { digits: 2 })}″ on paper${
                     currentFt != null ? `, ${formatLengthFtIn(currentFt)} at the current scale` : ''
-                  }`
+                  }.`
             }
           >
             <Input
               id={inputId}
               autoFocus
               placeholder={'e.g. 12\'-6"'}
+              data-autofocus
               value={text}
               onChange={(e) => setText(e.target.value)}
               invalid={touched && !valid}
@@ -157,9 +162,14 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
                 fullWidth
                 options={[
                   { value: 'sheet', label: 'Whole sheet' },
-                  { value: 'view', label: view.title ? `“${view.title}” only` : 'This view only' },
+                  { value: 'view', label: 'This view only' },
                 ]}
               />
+              <p className="line-clamp-2 text-xs text-ink-subtle" title={view.title ?? undefined}>
+                {scope === 'view'
+                  ? `Only ${view.title ? displayTitle(view.title) : 'this view'} uses the new scale.`
+                  : `Every view on the sheet uses the new scale, including ${view.title ? displayTitle(view.title) : 'this one'}.`}
+              </p>
             </div>
           ) : null}
         </form>
@@ -181,7 +191,7 @@ function Preview({ sheet, box }: { sheet: SheetOut; box: BBox }) {
   return (
     <svg
       viewBox={vb.join(' ')}
-      className="size-24 shrink-0 rounded-md border border-line bg-white"
+      className="size-28 shrink-0 rounded-md border border-line bg-surface"
       aria-label="The symbol you selected"
       role="img"
     >
@@ -199,7 +209,7 @@ function Preview({ sheet, box }: { sheet: SheetOut; box: BBox }) {
         width={box[2] - box[0]}
         height={box[3] - box[1]}
         fill="none"
-        stroke="#1F4BB5"
+        stroke="rgb(var(--accent))"
         strokeWidth={1.5}
         vectorEffect="non-scaling-stroke"
         strokeDasharray="4 3"
@@ -275,7 +285,7 @@ function ExampleForm({
     <DialogContent
       size="md"
       title="Count by example"
-      description="Every symbol on the drawing that matches this one is counted as the type you choose."
+      description="Every symbol that matches this one is counted as the fixture type you choose."
       preventOutsideClose={pending}
       footer={
         <>
@@ -296,7 +306,10 @@ function ExampleForm({
       }
     >
       <form id="sv-example" onSubmit={(e) => void submit(e)} className="flex gap-4">
-        <Preview sheet={sheet} box={box} />
+        <div className="flex shrink-0 flex-col items-center gap-1.5">
+          <Preview sheet={sheet} box={box} />
+          <span className="text-xs text-ink-subtle">Your example</span>
+        </div>
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <Field label="Fixture type" id={typeId}>
             <FixtureTypeSelect
@@ -309,7 +322,7 @@ function ExampleForm({
               }}
             />
           </Field>
-          <Field label="Tag" id={tagId} hint="Optional, as written on the plan.">
+          <Field label="Tag" id={tagId} hint="Optional. As written on the plan, e.g. WC-1.">
             <Input
               id={tagId}
               size="sm"

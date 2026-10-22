@@ -103,7 +103,7 @@ describe('NotesSection', () => {
   it('lists general and keyed notes and collapses long general blocks', async () => {
     const { user } = setup();
     const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
-    expect(await within(panel).findByText('PLUMBING GENERAL NOTES')).toBeInTheDocument();
+    expect(await within(panel).findByText('Plumbing General Notes')).toBeInTheDocument();
     expect(within(panel).getByText('GENERAL NOTE 4.')).toBeInTheDocument();
     expect(within(panel).queryByText('GENERAL NOTE 5.')).not.toBeInTheDocument();
     await user.click(within(panel).getByRole('button', { name: 'Show all 6 notes' }));
@@ -137,7 +137,7 @@ describe('NotesSection', () => {
   it('shows nothing when the server has no notes for the sheet', async () => {
     setup({ status: 404 });
     await screen.findByRole('complementary', { name: 'Sheet details' });
-    await waitFor(() => expect(screen.queryByText('PLUMBING GENERAL NOTES')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Plumbing General Notes')).toBeNull());
     expect(screen.queryByRole('heading', { name: 'Notes' })).toBeNull();
   });
 });

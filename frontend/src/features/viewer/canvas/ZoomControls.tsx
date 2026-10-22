@@ -2,7 +2,7 @@
  * Floating zoom cluster (bottom-right of the canvas): zoom out / level / zoom in, fit, and
  * the "Dim drawing" control that fades the sheet image so overlays stand out.
  */
-import { Maximize, Minus, Plus, SunDim } from 'lucide-react';
+import { Contrast, Maximize, Minus, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { IconButton, Kbd, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@/components/ui';
@@ -30,7 +30,8 @@ export function ZoomControls() {
   return (
     <div
       data-canvas-ui
-      className="absolute bottom-4 right-4 z-10 flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5 shadow-popover"
+      // No backdrop blur: it would re-render behind the bar on every pan frame.
+      className="absolute bottom-4 right-4 z-10 flex items-center gap-0.5 rounded-md border border-line bg-surface/95 p-1 shadow-popover"
     >
       <IconButton
         label="Zoom out"
@@ -43,7 +44,7 @@ export function ZoomControls() {
         <button
           type="button"
           onClick={() => controller.fit()}
-          className="focus-ring num h-7 min-w-[52px] rounded px-1.5 text-center text-xs font-medium text-ink-muted hover:bg-muted hover:text-ink"
+          className="focus-ring num h-7 min-w-[52px] rounded px-1.5 text-center text-xs font-medium text-ink-muted transition-colors duration-fast hover:bg-muted hover:text-ink"
           aria-label={`Zoom ${percent}%. Fit sheet`}
         >
           {percent}%
@@ -66,7 +67,14 @@ export function ZoomControls() {
       />
       <Popover>
         <PopoverTrigger asChild>
-          <IconButton label="Dim drawing" icon={<SunDim />} size="sm" pressed={opacity < 1} />
+          <IconButton
+            label={
+              opacity < 1 ? `Drawing dimmed ${Math.round((1 - opacity) * 100)}%` : 'Dim drawing'
+            }
+            icon={<Contrast />}
+            size="sm"
+            pressed={opacity < 1}
+          />
         </PopoverTrigger>
         <PopoverContent side="top" align="end" className="w-60" aria-label="Dim drawing">
           <label className="flex flex-col gap-2 text-sm">
@@ -83,10 +91,11 @@ export function ZoomControls() {
               step={5}
               value={Math.round((1 - opacity) * 100)}
               onChange={(e) => store.set({ imageOpacity: 1 - Number(e.target.value) / 100 })}
+              aria-label="Dim drawing"
               className="w-full accent-[rgb(var(--accent))]"
             />
             <span className="text-xs text-ink-subtle">
-              Fades the sheet so the takeoff overlay is easier to check.
+              Fades the drawing so the takeoff on top of it is easier to check.
             </span>
           </label>
         </PopoverContent>

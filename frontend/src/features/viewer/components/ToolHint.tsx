@@ -2,10 +2,10 @@
  * Contextual instruction bar at the top of the canvas for the active tool, with the type in
  * use (Count fixture / Add fitting) and the system/size new pipes get (Draw pipe).
  */
-import { X } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 
-import { ColorDot, IconButton, Popover, PopoverContent, PopoverTrigger } from '@/components/ui';
-import { useVocabulary } from '@/lib/systems';
+import { Button, ColorDot, Kbd, Popover, PopoverContent, PopoverTrigger } from '@/components/ui';
+import { UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
@@ -13,24 +13,35 @@ import { TOOL_BY_ID } from '../tools';
 import { fittingName, fixtureName } from '../vocabulary';
 import { SizeSelect, SystemChips } from './fields';
 
+const CHIP =
+  'focus-ring flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line-strong bg-surface px-2 text-xs font-medium text-ink shadow-xs transition-colors duration-fast hover:border-line-hover hover:bg-subtle data-[state=open]:bg-muted';
+
 function PipeDefaults() {
   const { store } = useViewerServices();
   const vocab = useVocabulary();
   const defaults = useViewer((s) => s.pipeDefaults);
+  const unknown = defaults.system.toUpperCase() === UNKNOWN_SYSTEM;
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="focus-ring flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line px-2 py-0.5 text-xs font-medium text-ink hover:bg-muted"
+          aria-label={`New pipe: ${unknown ? 'no system' : vocab.systemName(defaults.system)}${defaults.size_in != null ? `, ${vocab.sizeLabel(defaults.size_in)}` : ''}. Change`}
+          className={CHIP}
         >
           <ColorDot color={vocab.systemColor(defaults.system)} />
-          {vocab.systemName(defaults.system)}
-          {defaults.size_in != null ? `, ${vocab.sizeLabel(defaults.size_in)}` : ''}
+          {unknown ? 'Set system' : vocab.systemName(defaults.system)}
+          {defaults.size_in != null ? (
+            <span className="num text-ink-muted">{vocab.sizeLabel(defaults.size_in)}</span>
+          ) : null}
+          <ChevronDown className="size-3.5 text-ink-subtle" aria-hidden="true" />
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-80" aria-label="New pipe settings">
-        <p className="mb-2 text-sm font-medium text-ink">New pipes</p>
+        <p className="mb-1 text-sm font-medium text-ink">New pipe</p>
+        <p className="mb-3 text-xs text-ink-subtle">
+          Pipe you draw gets this system and size. You can change each one afterwards.
+        </p>
         <div className="flex flex-col gap-3">
           <SystemChips
             value={defaults.system}
@@ -64,41 +75,46 @@ export function ToolHint() {
     <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-16">
       <div
         role="status"
-        className="pointer-events-auto flex max-w-2xl items-center gap-3 rounded-md border border-line bg-surface py-1.5 pl-3 pr-1.5 text-sm shadow-popover"
+        key={tool}
+        className="pointer-events-auto flex border border-line bg-surface/95 shadow-popover max-w-3xl items-center gap-3 rounded-md py-1.5 pl-3 pr-1.5 text-sm duration-fast animate-in fade-in-0 slide-in-from-top-1"
       >
         <span className="shrink-0 font-semibold text-ink">{info.name}</span>
         {tool === 'fixture' && fixtureType ? (
           <button
             type="button"
-            className="focus-ring shrink-0 rounded border border-line px-2 py-0.5 text-xs font-medium text-ink hover:bg-muted"
+            className={CHIP}
             onClick={() => store.set({ toolPicker: 'fixture' })}
           >
             {fixtureName(vocab, fixtureType)}
+            <ChevronDown className="size-3.5 text-ink-subtle" aria-hidden="true" />
           </button>
         ) : null}
         {counted != null ? (
           <span className="num shrink-0 text-xs text-ink-subtle" aria-live="polite">
-            {counted} on this sheet
+            {counted} counted on this sheet
           </span>
         ) : null}
         {tool === 'fitting' && fittingType ? (
           <button
             type="button"
-            className="focus-ring shrink-0 rounded border border-line px-2 py-0.5 text-xs font-medium text-ink hover:bg-muted"
+            className={CHIP}
             onClick={() => store.set({ toolPicker: 'fitting' })}
           >
             {fittingName(vocab, fittingType)}
+            <ChevronDown className="size-3.5 text-ink-subtle" aria-hidden="true" />
           </button>
         ) : null}
         {tool === 'pipe' ? <PipeDefaults /> : null}
-        <span className="min-w-0 text-ink-muted max-md:hidden">{info.hint}</span>
-        <IconButton
-          label="Done"
-          tooltip="Back to Select (Esc)"
-          icon={<X />}
+        <span className="min-w-0 text-ink-muted max-lg:hidden">{info.hint}</span>
+        <Button
           size="sm"
+          variant="ghost"
+          title="Back to Select"
           onClick={() => actions.setTool('select')}
-        />
+        >
+          Done
+          <Kbd className="ml-0.5">Esc</Kbd>
+        </Button>
       </div>
     </div>
   );

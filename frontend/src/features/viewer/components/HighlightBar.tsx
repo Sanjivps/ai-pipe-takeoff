@@ -48,12 +48,17 @@ export function HighlightBar({ onDismiss }: { onDismiss?: () => void }) {
   return (
     <div
       role="status"
-      className="flex shrink-0 items-center gap-3 border-b border-warning/30 bg-warning-subtle px-4 py-1.5 text-sm text-ink"
+      className="flex min-h-9 shrink-0 items-center gap-3 border-b border-info/20 bg-info-subtle py-1 pl-4 pr-2 text-sm text-ink duration-base animate-in fade-in-0 slide-in-from-top-1"
     >
-      <ScanEye className="size-4 shrink-0 text-warning" aria-hidden="true" />
+      <ScanEye className="size-4 shrink-0 text-info" aria-hidden="true" />
       <p className="min-w-0 flex-1 truncate">
         <span className="font-medium">{highlightMessage(found, info.requested, info.source)}</span>
-        {info.label ? <span className="text-ink-muted"> · {info.label}</span> : null}
+        {info.label ? (
+          <span className="text-ink-muted" title={info.label}>
+            {' '}
+            · {info.label}
+          </span>
+        ) : null}
       </p>
       {found > 0 ? (
         <Button variant="ghost" size="sm" leftIcon={<Locate />} onClick={zoom}>

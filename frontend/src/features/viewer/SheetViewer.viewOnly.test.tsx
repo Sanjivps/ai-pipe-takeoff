@@ -108,7 +108,14 @@ describe('SheetViewer (view-only account)', () => {
     expect(
       within(panel).queryByRole('button', { name: 'Edit sheet number and title' }),
     ).not.toBeInTheDocument();
-    expect(within(panel).getByRole('combobox', { name: /What the/ })).toBeDisabled();
+    // Line styles: what each line was read as, as text (no disabled selects).
+    expect(within(panel).queryByRole('combobox', { name: /What the/ })).not.toBeInTheDocument();
+    expect(within(panel).getByRole('heading', { name: 'Line styles' })).toBeInTheDocument();
+    expect(
+      within(within(panel).getByRole('list', { name: 'Line styles on this sheet' })).getByText(
+        'Sanitary / Waste',
+      ),
+    ).toBeInTheDocument();
     expect(changes(api)).toEqual([]);
   });
 
@@ -120,9 +127,13 @@ describe('SheetViewer (view-only account)', () => {
     await user.keyboard('n');
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
     expect(within(inspector).getByText('Needs review')).toBeInTheDocument();
-    expect(within(inspector).getByRole('radio', { name: 'Vent' })).toBeDisabled();
-    expect(within(inspector).getByRole('combobox', { name: 'Size' })).toBeDisabled();
-    expect(within(inspector).getByRole('switch', { name: /Existing/ })).toBeDisabled();
+    // Values are shown as text, not as disabled controls.
+    expect(within(inspector).getByText('System').nextElementSibling).toHaveTextContent('No system');
+    expect(within(inspector).getByText('Size').nextElementSibling).toHaveTextContent('4"');
+    expect(within(inspector).getByText('Existing').nextElementSibling).toHaveTextContent('No');
+    expect(within(inspector).queryByRole('radio', { name: 'Vent' })).not.toBeInTheDocument();
+    expect(within(inspector).queryByRole('combobox', { name: 'Size' })).not.toBeInTheDocument();
+    expect(within(inspector).queryByRole('switch', { name: /Existing/ })).not.toBeInTheDocument();
     expect(
       within(inspector).queryByRole('button', { name: /Mark verified/ }),
     ).not.toBeInTheDocument();

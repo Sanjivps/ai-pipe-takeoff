@@ -1,9 +1,9 @@
 /**
- * Viewer header: back to the project, sheet identity and navigation, the review counter that
- * drives the review loop, the scale chip, "Mark sheet reviewed" and re-analysis.
+ * Viewer header: back to the sheet list, sheet identity and navigation, the review counter
+ * that drives the review loop, the scale chip, "Mark sheet reviewed" (the primary action
+ * once nothing is left to review) and a "More" menu with re-analysis and shortcuts.
  */
 import {
-  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronDown,
@@ -11,8 +11,11 @@ import {
   ChevronRight,
   CircleCheck,
   Eye,
+  Keyboard,
+  MoreHorizontal,
   RefreshCw,
   RotateCcw,
+  TriangleAlert,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -24,11 +27,13 @@ import {
   Button,
   buttonClasses,
   ConfirmDialog,
+  CountBadge,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
   Kbd,
@@ -36,13 +41,15 @@ import {
   PopoverContent,
   PopoverTrigger,
   ProgressBar,
+  StatusBadge,
   Tooltip,
 } from '@/components/ui';
 import { formatInteger } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
-import { scaleNeedsAttention, scaleShortText } from '../lib/measure';
+import { isNotToScaleSheet, scaleNeedsAttention, scaleShortText } from '../lib/measure';
 import { adjacentSheets } from '../lib/sheetNav';
+import { displayTitle } from '../lib/text';
 import { groupSheets, SHEET_GROUPS } from '@/features/projects/sheetModel';
 import { ScaleCard } from '../inspector/ScaleCard';
 import { useViewerModel, useViewerServices } from '../state/context';
@@ -65,7 +72,7 @@ function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
   const groups = groupSheets(sheets);
 
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div className="flex min-w-0 items-center gap-0.5">
       <IconButton
         label={prev ? `Previous sheet: ${sheetLabel(prev)}` : 'Previous sheet'}
         shortcut={<Kbd>[</Kbd>}
@@ -78,20 +85,20 @@ function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            className="focus-ring flex min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-muted"
+            aria-label={`Sheet ${sheetLabel(sheet)}${sheet.title ? `, ${displayTitle(sheet.title)}` : ''}. Switch sheet`}
+            title={sheet.title ?? undefined}
+            className="focus-ring flex h-8 min-w-0 items-center gap-2 rounded px-2 text-left transition-colors duration-fast hover:bg-muted data-[state=open]:bg-muted"
           >
-            <span className="num shrink-0 text-base font-semibold text-ink">
-              {sheetLabel(sheet)}
-            </span>
+            <span className="num shrink-0 text-sm font-semibold text-ink">{sheetLabel(sheet)}</span>
             {sheet.title ? (
-              <span className="hidden min-w-0 truncate text-sm text-ink-muted md:inline">
-                {sheet.title}
+              <span className="hidden min-w-0 truncate text-sm font-medium text-ink-muted md:inline">
+                {displayTitle(sheet.title)}
               </span>
             ) : null}
             <ChevronDown className="size-4 shrink-0 text-ink-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-[min(480px,70vh)] w-80 overflow-y-auto">
+        <DropdownMenuContent align="start" className="max-h-[min(480px,70vh)] w-96 overflow-y-auto">
           {SHEET_GROUPS.map((group) => {
             const list = groups[group.key];
             if (list.length === 0) return null;
@@ -106,19 +113,25 @@ function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
                       s.id === sheet.id ? (
                         <Check className="text-accent" />
                       ) : s.reviewed ? (
-                        <CircleCheck className="text-success" />
+                        <CircleCheck className="text-success" aria-label="Reviewed" />
                       ) : (
                         <span className="size-4" />
                       )
                     }
                     shortcut={
                       s.counts.pipes > 0 ? (
-                        <span className="num text-xs">{formatInteger(s.counts.pipes)} pipes</span>
+                        <span className="num text-xs">
+                          {formatInteger(s.counts.pipes)} {s.counts.pipes === 1 ? 'pipe' : 'pipes'}
+                        </span>
                       ) : undefined
                     }
                   >
-                    <span className="num font-medium">{sheetLabel(s)}</span>
-                    {s.title ? <span className="ml-2 text-ink-muted">{s.title}</span> : null}
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className="num shrink-0 font-medium">{sheetLabel(s)}</span>
+                      {s.title ? (
+                        <span className="truncate text-ink-muted">{displayTitle(s.title)}</span>
+                      ) : null}
+                    </span>
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuGroup>
@@ -149,9 +162,9 @@ function ReviewButton() {
   if (n === 0 && empty) return null;
   if (n === 0) {
     return (
-      <span className="flex h-8 items-center gap-1.5 rounded px-2.5 text-sm font-medium text-success-fg">
-        <CircleCheck className="size-4" aria-hidden="true" />
-        Nothing to review
+      <span className="flex h-8 items-center gap-1.5 px-1 text-sm font-medium text-success-fg">
+        <CircleCheck className="size-4 text-success" aria-hidden="true" />
+        <span className="max-md:hidden">Nothing to review</span>
       </span>
     );
   }
@@ -164,14 +177,16 @@ function ReviewButton() {
           // After a mouse click, Enter should verify the item (not step again): drop focus.
           if (e.detail > 0) e.currentTarget.blur();
         }}
-        className="focus-ring flex h-8 items-center gap-2 rounded border border-warning/40 bg-warning-subtle px-3 text-sm font-medium text-warning-fg transition-colors duration-100 hover:border-warning/70"
+        className="focus-ring flex h-8 items-center gap-2 rounded border border-warning/30 bg-warning-subtle pl-2.5 pr-1.5 text-sm font-medium text-warning-fg shadow-xs transition-colors duration-fast hover:border-warning/60 active:bg-warning-subtle/60"
       >
-        <span aria-hidden="true" className="size-2 rounded-full bg-[#D97706]" />
+        <span aria-hidden="true" className="size-2 rounded-full bg-review" />
         Needs review
-        <span className="num rounded bg-surface/80 px-1.5 text-xs font-semibold">
-          {formatInteger(n)}
-        </span>
-        <ChevronRight className="-mr-1 size-4" aria-hidden="true" />
+        <CountBadge
+          count={n}
+          tone="warning"
+          className="bg-surface ring-1 ring-inset ring-warning/20"
+        />
+        <ChevronRight className="size-4 text-warning" aria-hidden="true" />
       </button>
     </Tooltip>
   );
@@ -179,8 +194,16 @@ function ReviewButton() {
 
 function ScaleChip({ sheet }: { sheet: SheetOut }) {
   const [open, setOpen] = useState(false);
-  const text = scaleShortText(sheet);
+  const notToScale = isNotToScaleSheet(sheet);
+  const text = scaleShortText(sheet) ?? (notToScale ? 'Not to scale' : null);
   const warn = scaleNeedsAttention(sheet);
+  const viewWarn = warn && !sheet.scale.warning && Boolean(text);
+  const source =
+    text && !notToScale && (sheet.scale.source === 'measured' || sheet.scale.source === 'inferred')
+      ? sheet.scale.source === 'inferred'
+        ? 'Estimated'
+        : 'Measured'
+      : null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -189,32 +212,37 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
           className={cn(
             buttonClasses({ variant: 'secondary', size: 'sm' }),
             'num',
-            warn && 'border-warning/50 text-warning-fg',
+            warn &&
+              'border-warning/40 bg-warning-subtle/50 text-warning-fg hover:bg-warning-subtle',
           )}
-          aria-label={`Scale: ${text ?? 'not set'}${warn ? ', needs attention' : ''}`}
+          aria-label={`Scale: ${text ?? 'not set'}${
+            viewWarn ? ', a view’s scale needs attention' : warn ? ', needs attention' : ''
+          }`}
         >
-          {warn ? <AlertTriangle className="text-warning" aria-hidden="true" /> : null}
+          {warn ? <TriangleAlert className="text-warning" aria-hidden="true" /> : null}
           {text ?? 'Set scale'}
-          {text && (sheet.scale.source === 'measured' || sheet.scale.source === 'inferred') ? (
-            <span className="font-normal text-ink-subtle">
-              {sheet.scale.source === 'inferred' ? 'Estimated' : 'Measured'}
-            </span>
-          ) : null}
+          {source ? <span className="font-normal text-ink-subtle">{source}</span> : null}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80" aria-label="Sheet scale">
+      <PopoverContent
+        align="end"
+        className="max-h-[min(640px,80vh)] w-80 overflow-y-auto"
+        aria-label="Sheet scale"
+      >
         <ScaleCard sheet={sheet} onDone={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
   );
 }
 
-function ReanalyzeMenu({ sheet }: { sheet: SheetOut }) {
+/** "⋯": re-analysis (rare, and starting over is destructive) and the shortcuts sheet. */
+function MoreMenu({ sheet, readOnly }: { sheet: SheetOut; readOnly: boolean }) {
   const { store } = useViewerServices();
   const reanalyze = useReanalyzeSheet(sheet.project_id);
   const job = useJobProgress();
   const [confirmFresh, setConfirmFresh] = useState(false);
   const busy = job.active || reanalyze.isPending || sheet.status === 'analyzing';
+  const canReanalyze = !readOnly && !(sheet.is_raster && !sheet.has_vector);
 
   const run = (keepReviewed: boolean) =>
     reanalyze.mutateAsync(
@@ -226,38 +254,56 @@ function ReanalyzeMenu({ sheet }: { sheet: SheetOut }) {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button
-            size="sm"
-            variant="ghost"
-            loading={busy}
-            rightIcon={<ChevronDown />}
-            disabled={sheet.is_raster && !sheet.has_vector}
-          >
-            {busy ? 'Analyzing' : 'Re-analyze'}
-          </Button>
+          <IconButton label="More actions" icon={<MoreHorizontal />} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72">
-          <DropdownMenuItem
-            icon={<RefreshCw />}
-            onSelect={() => void run(true).catch(() => undefined)}
-          >
-            <span className="flex flex-col">
-              <span>Re-analyze, keep my edits</span>
-              <span className="text-xs text-ink-subtle">
-                Verified, edited and drawn items stay.
-              </span>
-            </span>
-          </DropdownMenuItem>
-          <DropdownMenuItem icon={<RotateCcw />} danger onSelect={() => setConfirmFresh(true)}>
-            Start over from detection…
-          </DropdownMenuItem>
+          {canReanalyze ? (
+            <>
+              <DropdownMenuItem
+                icon={<RefreshCw />}
+                disabled={busy}
+                onSelect={() => void run(true).catch(() => undefined)}
+              >
+                <span className="flex flex-col">
+                  <span>{busy ? 'Re-analyzing…' : 'Re-analyze, keep my edits'}</span>
+                  <span className="text-xs text-ink-subtle">
+                    Verified, edited and drawn items stay.
+                  </span>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                icon={<Keyboard />}
+                shortcut={<Kbd>?</Kbd>}
+                onSelect={() => store.set({ helpOpen: true })}
+              >
+                Keyboard shortcuts
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                icon={<RotateCcw />}
+                danger
+                disabled={busy}
+                onSelect={() => setConfirmFresh(true)}
+              >
+                Start over from detection…
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <DropdownMenuItem
+              icon={<Keyboard />}
+              shortcut={<Kbd>?</Kbd>}
+              onSelect={() => store.set({ helpOpen: true })}
+            >
+              Keyboard shortcuts
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <ConfirmDialog
         open={confirmFresh}
         onOpenChange={setConfirmFresh}
         title="Start over from detection?"
-        description="Everything on this sheet is replaced by a fresh automatic detection, including items you verified, edited or drew by hand."
+        description="Everything on this sheet is replaced by a fresh automatic detection, including items you verified, edited or drew by hand. This can’t be undone."
         confirmLabel="Start over"
         tone="danger"
         onConfirm={() => run(false)}
@@ -267,14 +313,16 @@ function ReanalyzeMenu({ sheet }: { sheet: SheetOut }) {
 }
 
 export function ViewerHeader({ nav }: { nav: SheetNav }) {
-  const { detail } = useViewerModel();
+  const { detail, reviewQueue } = useViewerModel();
   const { readOnly = false } = useViewerServices();
   const sheet = detail.sheet;
   const updateSheet = useUpdateSheet(sheet.project_id);
   const job = useJobProgress();
+  // Once nothing is left to review, marking the sheet reviewed is the next step.
+  const ready = reviewQueue.length === 0 && !sheet.reviewed;
 
   return (
-    <header className="relative flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
+    <header className="relative flex h-[52px] shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
       <Link
         to={nav.backHref}
         aria-label="Back to sheets"
@@ -283,17 +331,23 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
         <ArrowLeft aria-hidden="true" />
         <span className="max-sm:hidden">Sheets</span>
       </Link>
-      <span aria-hidden="true" className="h-5 w-px shrink-0 bg-line" />
+      <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
       <SheetSwitcher sheet={sheet} nav={nav} />
 
       <div className="ml-auto flex shrink-0 items-center gap-2">
+        {job.active ? (
+          <StatusBadge status="analyzing" role="status">
+            Re-analyzing
+          </StatusBadge>
+        ) : null}
         <ReviewButton />
         <ScaleChip sheet={sheet} />
+        <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
         {readOnly ? (
           <>
             {sheet.reviewed ? (
               <span className="flex h-8 items-center gap-1.5 px-1 text-sm text-success-fg">
-                <CircleCheck className="size-4" aria-hidden="true" />
+                <CircleCheck className="size-4 text-success" aria-hidden="true" />
                 <span className="max-md:hidden">Sheet reviewed</span>
               </span>
             ) : null}
@@ -302,24 +356,26 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
             </Badge>
           </>
         ) : (
-          <>
-            <Button
-              size="sm"
-              variant={sheet.reviewed ? 'secondary' : 'ghost'}
-              aria-pressed={sheet.reviewed}
-              leftIcon={sheet.reviewed ? <CircleCheck className="text-success" /> : <Check />}
-              onClick={() =>
-                updateSheet.mutate({ sheetId: sheet.id, patch: { reviewed: !sheet.reviewed } })
-              }
-              className={cn(sheet.reviewed && 'border-success/40 text-success-fg')}
-            >
-              <span className="max-md:hidden">
-                {sheet.reviewed ? 'Sheet reviewed' : 'Mark sheet reviewed'}
-              </span>
-            </Button>
-            <ReanalyzeMenu sheet={sheet} />
-          </>
+          <Button
+            size="sm"
+            variant={ready ? 'primary' : 'secondary'}
+            aria-pressed={sheet.reviewed}
+            leftIcon={sheet.reviewed ? <CircleCheck className="text-success" /> : <Check />}
+            onClick={() =>
+              updateSheet.mutate({ sheetId: sheet.id, patch: { reviewed: !sheet.reviewed } })
+            }
+            className={cn(
+              sheet.reviewed &&
+                'border-success/30 bg-success-subtle text-success-fg hover:bg-success-subtle',
+            )}
+            title={sheet.reviewed ? 'Click to mark the sheet not reviewed' : undefined}
+          >
+            <span className="max-md:hidden">
+              {sheet.reviewed ? 'Sheet reviewed' : 'Mark sheet reviewed'}
+            </span>
+          </Button>
         )}
+        <MoreMenu sheet={sheet} readOnly={readOnly} />
       </div>
 
       {job.active ? (

@@ -7,7 +7,7 @@ import { forwardRef } from 'react';
 
 import { ColorDot } from '@/components/ui';
 import { formatPercent } from '@/lib/format';
-import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
+import { ITEM_STATUS, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 
 import { formatLengthFtIn } from '../lib/measure';
@@ -29,7 +29,10 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
       case 'pipe': {
         const p = entry.item;
         system = p.system;
-        title = vocab.systemName(p.system);
+        title =
+          p.system.toUpperCase() === UNKNOWN_SYSTEM
+            ? 'Pipe, no system'
+            : vocab.systemName(p.system);
         rows.push(['Size', p.size_in != null ? vocab.sizeLabel(p.size_in) : 'Not set']);
         rows.push(['Length', p.length_ft != null ? formatLengthFtIn(p.length_ft) : 'No scale']);
         if (p.existing) rows.push(['Existing', 'Yes']);
@@ -54,7 +57,8 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
         break;
       }
     }
-    if (entry.item.source !== 'manual')
+    // Confidence only when it is low enough to matter.
+    if (entry.item.source !== 'manual' && entry.item.confidence < 0.8)
       rows.push(['Confidence', formatPercent(entry.item.confidence * 100, 0)]);
     rows.push(['Status', ITEM_STATUS[entry.item.status].label]);
   }
@@ -67,7 +71,7 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
       aria-hidden={!entry}
       style={{ visibility: 'hidden' }}
       className={cn(
-        'pointer-events-none absolute left-0 top-0 z-10 w-max min-w-[180px] max-w-[260px] rounded-md bg-ink px-3 py-2 text-xs text-ink-inverse shadow-popover',
+        'pointer-events-none absolute left-0 top-0 z-10 w-max min-w-[180px] max-w-[280px] rounded-md bg-ink/95 px-3 py-2.5 text-xs text-ink-inverse shadow-popover',
         !entry && 'hidden',
       )}
     >
@@ -80,15 +84,15 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
           <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
             {rows.map(([k, v]) => (
               <div key={k} className="contents">
-                <dt className="text-ink-faint">{k}</dt>
+                <dt className="text-ink-inverse/60">{k}</dt>
                 <dd className="num text-right">{v}</dd>
               </div>
             ))}
           </dl>
           {reasons.length > 0 ? (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[#FCD34D]">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-[#F59E0B]" />
-              {reasons.join(', ')}
+            <p className="mt-2 flex items-start gap-1.5 border-t border-ink-inverse/10 pt-2 text-review">
+              <span aria-hidden="true" className="mt-1 size-1.5 shrink-0 rounded-full bg-review" />
+              Needs review: {reasons.join(', ').toLowerCase()}
             </p>
           ) : null}
         </>

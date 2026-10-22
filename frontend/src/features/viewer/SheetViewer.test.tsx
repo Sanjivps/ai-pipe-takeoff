@@ -127,7 +127,7 @@ describe('SheetViewer', () => {
     expect(within(table).getAllByRole('row').length).toBeGreaterThanOrEqual(4);
   });
 
-  it('splits new and existing (E) pipe in the Systems panel', async () => {
+  it('splits new and existing pipe in the Systems panel', async () => {
     setup(
       detail({
         pipes: [
@@ -141,11 +141,12 @@ describe('SheetViewer', () => {
     );
     const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
     const gas = within(panel).getByRole('button', { name: /Natural Gas/ });
-    expect(gas).toHaveTextContent(/5'-6"\s*\+55'-6" \(E\)/);
-    // Only existing pipe in a system: the (E) length alone, not 0'-0".
+    expect(gas).toHaveTextContent(/\+55'-6" existing/);
+    expect(gas).toHaveTextContent(/5'-6"$/);
+    // Only existing pipe in a system: nothing counted, the existing length beside it.
     const vent = within(panel).getByRole('button', { name: /^Vent/ });
-    expect(vent).toHaveTextContent(/10'-0" \(E\)/);
-    expect(vent).not.toHaveTextContent(/0'-0"\s*\+/);
+    expect(vent).toHaveTextContent(/\+10'-0" existing\s*—/);
+    expect(vent.textContent).not.toMatch(/(?<!1)0'-0"/);
   });
 
   it('calls a scale estimated from the lettering "Estimated", not measured', async () => {
@@ -170,7 +171,7 @@ describe('SheetViewer', () => {
     expect(chip).not.toHaveTextContent('Measured');
     await user.click(chip);
     const card = await screen.findByRole('dialog', { name: 'Sheet scale' });
-    expect(within(card).getByText(/Estimated from lettering size/)).toBeInTheDocument();
+    expect(within(card).getByText(/Estimated from the lettering size/)).toBeInTheDocument();
     expect(within(card).queryByText(/Measured from dimensions/)).toBeNull();
   });
 
@@ -217,10 +218,18 @@ describe('SheetViewer', () => {
     await waitFor(() => expect(table.querySelectorAll('tr[data-reference="true"]').length).toBe(1));
     const row = table.querySelector<HTMLElement>('tr[data-reference="true"]')!;
     expect(row).toHaveAttribute('title', 'Shown for reference, counted on P1.1');
+    // The Systems panel counts only the pipe this sheet's takeoff counts.
+    const panel = screen.getByRole('complementary', { name: 'Sheet details' });
+    const san = within(panel).getByRole('button', { name: /^Sanitary/ });
+    expect(san).toHaveTextContent(/\+28'-0" reference/);
+    expect(san).not.toHaveTextContent(/28'-0"$/);
+    expect(within(panel).getByRole('button', { name: /^Domestic Cold Water/ })).toHaveTextContent(
+      /12'-0"$/,
+    );
     await user.click(row);
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
     expect(within(inspector).getByRole('note')).toHaveTextContent(
-      /Shown for reference, counted on P1\.1.*Not counted on this sheet/,
+      /Reference only, counted on P1\.1.*Not in this sheet’s takeoff/,
     );
   });
 
@@ -254,7 +263,7 @@ describe('SheetViewer', () => {
         /Suggested by the symbol detector, not counted until you accept it/,
       ),
     ).toBeInTheDocument();
-    expect(within(inspector).getByText('Symbol detector')).toBeInTheDocument();
+    expect(within(inspector).getByText(/Symbol detector · 44% confidence/)).toBeInTheDocument();
     expect(
       within(inspector).getByRole('button', { name: /Dismiss suggestion/ }),
     ).toBeInTheDocument();
@@ -622,19 +631,35 @@ describe('SheetViewer', () => {
       'GET /api/projects/proj/jobs': [],
     });
     renderRoute(PATH);
-    expect(await screen.findByText('This sheet doesn’t exist anymore')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open the sheet list' })).toHaveAttribute(
-      'href',
-      '/projects/proj/sheets',
-    );
+    expect(await screen.findByText('This sheet no longer exists')).toBeInTheDocument();
+    // The header's back link and the empty state's action both lead to the sheet list.
+    const links = screen.getAllByRole('link', { name: 'Back to sheets' });
+    expect(links).toHaveLength(2);
+    for (const link of links) expect(link).toHaveAttribute('href', '/projects/proj/sheets');
   });
 
   it('shows first-time hints once', async () => {
     window.localStorage.removeItem('estimator.viewer.hints.v1');
     const { user } = setup();
     const hints = await screen.findByRole('complementary', { name: 'How to review this sheet' });
-    expect(hints).toHaveTextContent('Reviewing a sheet');
+    expect(hints).toHaveTextContent('Reviewing a sheet · 1 of 4');
+    for (let step = 2; step <= 4; step++) {
+      await user.click(within(hints).getByRole('button', { name: 'Next' }));
+      expect(hints).toHaveTextContent(`${step} of 4`);
+    }
     await user.click(within(hints).getByRole('button', { name: 'Got it' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'How to review this sheet' }),
+    ).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('estimator.viewer.hints.v1')).toBe('dismissed');
+  });
+
+  it('closes the first-time hints from any step', async () => {
+    window.localStorage.removeItem('estimator.viewer.hints.v1');
+    const { user } = setup();
+    const hints = await screen.findByRole('complementary', { name: 'How to review this sheet' });
+    await user.click(within(hints).getByRole('button', { name: 'Next' }));
+    await user.click(within(hints).getByRole('button', { name: 'Close tips' }));
     expect(
       screen.queryByRole('complementary', { name: 'How to review this sheet' }),
     ).not.toBeInTheDocument();

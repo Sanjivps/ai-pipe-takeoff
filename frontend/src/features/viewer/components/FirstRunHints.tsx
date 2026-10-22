@@ -1,11 +1,12 @@
 /**
- * A short "how to review a sheet" card shown the first time someone opens the viewer (and
- * again from the help button). Dismissal is remembered in this browser.
+ * A short "how to review a sheet" walkthrough shown the first time someone opens the viewer,
+ * one step at a time next to the tool rail. Dismissal is remembered in this browser.
  */
 import { X } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { Button, IconButton, Kbd } from '@/components/ui';
+import { cn } from '@/lib/cn';
 
 import { useViewerModel, useViewerServices } from '../state/context';
 
@@ -27,78 +28,113 @@ function writeDismissed(): void {
   }
 }
 
-/** Steps for a sheet with automatic detection. */
-function DetectedSteps() {
-  return (
-    <ol className="flex list-decimal flex-col gap-1.5 pl-4 marker:text-ink-subtle">
-      <li>
-        Pipe, fittings and fixtures found on the drawing are drawn over it in each system’s color.
-      </li>
-      <li>
-        Click <span className="font-medium text-ink">Needs review</span> (or press <Kbd>N</Kbd>) to
-        go to each item that needs a look. Fix the system or size on the right, then press{' '}
-        <Kbd>↵</Kbd> to verify it.
-      </li>
-      <li>
-        Missed something? Use <span className="font-medium text-ink">Draw pipe</span> (<Kbd>P</Kbd>)
-        or <span className="font-medium text-ink">Count fixture</span> (<Kbd>C</Kbd>) in the toolbar
-        on the left.
-      </li>
-      <li>
-        When the sheet looks right, click{' '}
-        <span className="font-medium text-ink">Mark sheet reviewed</span>.
-      </li>
-    </ol>
-  );
+const B = ({ children }: { children: ReactNode }) => (
+  <span className="font-medium text-ink">{children}</span>
+);
+
+interface Step {
+  title: string;
+  body: ReactNode;
 }
+
+/** A sheet with automatic detection. */
+const DETECTED: readonly Step[] = [
+  {
+    title: 'Check what was found',
+    body: (
+      <>
+        Pipe, fittings and fixtures found on the drawing are drawn over it in each system’s color.
+        Click any item to see it on the right.
+      </>
+    ),
+  },
+  {
+    title: 'Step through the review queue',
+    body: (
+      <>
+        Click <B>Needs review</B> at the top, or press <Kbd>N</Kbd>, to go to each item that needs a
+        look. Fix its system or size on the right, then press <Kbd>↵</Kbd> to verify it.
+      </>
+    ),
+  },
+  {
+    title: 'Add what was missed',
+    body: (
+      <>
+        Use <B>Draw pipe</B> (<Kbd>P</Kbd>) or <B>Count fixture</B> (<Kbd>C</Kbd>) in the tool rail
+        on the left.
+      </>
+    ),
+  },
+  {
+    title: 'Mark the sheet reviewed',
+    body: (
+      <>
+        When the sheet looks right, click <B>Mark sheet reviewed</B> at the top right.
+      </>
+    ),
+  },
+];
 
 /** A view-only account: look, measure, follow the history. */
-function ViewOnlySteps() {
-  return (
-    <ol className="flex list-decimal flex-col gap-1.5 pl-4 marker:text-ink-subtle">
-      <li>
-        Pipe, fittings and fixtures found on the drawing are drawn over it in each system’s color.
-      </li>
-      <li>
-        Click an item to see its system, size, review state and history on the right. Click{' '}
-        <span className="font-medium text-ink">Needs review</span> (or press <Kbd>N</Kbd>) to step
-        through the items still to be checked.
-      </li>
-      <li>
-        Use <span className="font-medium text-ink">Measure</span> (<Kbd>M</Kbd>) to check a length.
-        Your account is view-only, so nothing you do here changes the takeoff.
-      </li>
-    </ol>
-  );
-}
+const VIEW_ONLY: readonly Step[] = [
+  DETECTED[0]!,
+  {
+    title: 'Follow the review',
+    body: (
+      <>
+        Click <B>Needs review</B> (or press <Kbd>N</Kbd>) to step through the items still to be
+        checked. Each item shows its history on the right.
+      </>
+    ),
+  },
+  {
+    title: 'Measure a length',
+    body: (
+      <>
+        Use <B>Measure</B> (<Kbd>M</Kbd>) to check a run. Your account is view-only, so nothing you
+        do here changes the takeoff.
+      </>
+    ),
+  },
+];
 
-/** Steps for an image-only sheet, taken off by hand. */
-function ManualSteps() {
-  return (
-    <ol className="flex list-decimal flex-col gap-1.5 pl-4 marker:text-ink-subtle">
-      <li>
-        Set the scale: calibrate from a known dimension (<Kbd>K</Kbd>). Scanned 11×17 sets are often
-        half-size, so the printed scale may be 2× off.
-      </li>
-      <li>
-        Choose <span className="font-medium text-ink">Draw pipe</span> (<Kbd>P</Kbd>), pick the
-        system and size, and click along each run. Double-click to finish.
-      </li>
-      <li>
-        Choose <span className="font-medium text-ink">Count fixture</span> (<Kbd>C</Kbd>) and click
-        each fixture.
-      </li>
-      <li>
-        When you’re done, click <span className="font-medium text-ink">Mark sheet reviewed</span>.
-      </li>
-    </ol>
-  );
-}
+/** An image-only sheet, taken off by hand. */
+const MANUAL: readonly Step[] = [
+  {
+    title: 'Set the scale',
+    body: (
+      <>
+        Calibrate from a known dimension (<Kbd>K</Kbd>). Scanned 11×17 sets are often half-size, so
+        the printed scale may be 2× off.
+      </>
+    ),
+  },
+  {
+    title: 'Draw the pipe',
+    body: (
+      <>
+        Choose <B>Draw pipe</B> (<Kbd>P</Kbd>), pick the system and size, and click along each run.
+        Double-click to finish.
+      </>
+    ),
+  },
+  {
+    title: 'Count the fixtures',
+    body: (
+      <>
+        Choose <B>Count fixture</B> (<Kbd>C</Kbd>) and click each fixture.
+      </>
+    ),
+  },
+  DETECTED[3]!,
+];
 
 export function FirstRunHints() {
   const { detail } = useViewerModel();
   const { readOnly = false } = useViewerServices();
   const [open, setOpen] = useState(() => !readDismissed());
+  const [index, setIndex] = useState(0);
   if (!open) return null;
 
   const dismiss = () => {
@@ -106,30 +142,65 @@ export function FirstRunHints() {
     setOpen(false);
   };
   const manual = detail.sheet.is_raster && !detail.sheet.has_vector;
+  const steps = readOnly ? VIEW_ONLY : manual ? MANUAL : DETECTED;
+  const step = steps[Math.min(index, steps.length - 1)]!;
+  const last = index >= steps.length - 1;
 
   return (
     <aside
       aria-label="How to review this sheet"
-      className="absolute bottom-4 left-4 z-10 w-[340px] max-w-[calc(100%-2rem)] rounded-md border border-line bg-surface p-4 text-xs text-ink-muted shadow-popover"
+      className="absolute bottom-3 left-3 z-10 w-[320px] max-w-[calc(100%-1.5rem)] rounded-md border border-line bg-surface shadow-popover duration-base animate-in fade-in-0 slide-in-from-bottom-1"
     >
-      <div className="mb-2 flex items-start justify-between gap-2">
-        <h2 className="text-sm font-semibold text-ink">
+      <div className="flex items-center justify-between gap-2 border-b border-line py-2 pl-4 pr-2">
+        <h2 className="text-xs font-medium text-ink-subtle">
           {readOnly
             ? 'Viewing a sheet'
             : manual
               ? 'Taking off a scanned sheet'
               : 'Reviewing a sheet'}
+          <span className="num">
+            {' '}
+            · {index + 1} of {steps.length}
+          </span>
         </h2>
-        <IconButton label="Close" icon={<X />} size="sm" tooltip={false} onClick={dismiss} />
+        <IconButton label="Close tips" icon={<X />} size="sm" tooltip={false} onClick={dismiss} />
       </div>
-      {readOnly ? <ViewOnlySteps /> : manual ? <ManualSteps /> : <DetectedSteps />}
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="text-ink-subtle">
-          Press <Kbd>?</Kbd> for all shortcuts.
-        </span>
-        <Button size="sm" variant="primary" onClick={dismiss}>
-          Got it
-        </Button>
+      <div key={index} className="px-4 pb-3 pt-3 duration-fast animate-in fade-in-0">
+        <h3 className="text-sm font-semibold text-ink">{step.title}</h3>
+        <p className="mt-1 text-sm leading-6 text-ink-muted">{step.body}</p>
+      </div>
+      <div className="flex items-center justify-between gap-2 px-4 pb-3">
+        <div className="flex items-center gap-1.5" aria-hidden="true">
+          {steps.map((_, i) => (
+            <span
+              key={i}
+              className={cn(
+                'size-1.5 rounded-full transition-colors duration-fast',
+                i === index ? 'bg-accent' : 'bg-line-strong',
+              )}
+            />
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          {index > 0 ? (
+            <Button size="sm" variant="ghost" onClick={() => setIndex((i) => i - 1)}>
+              Back
+            </Button>
+          ) : (
+            <span className="text-xs text-ink-subtle">
+              <Kbd>?</Kbd> all shortcuts
+            </span>
+          )}
+          {last ? (
+            <Button size="sm" variant="primary" onClick={dismiss}>
+              Got it
+            </Button>
+          ) : (
+            <Button size="sm" variant="primary" onClick={() => setIndex((i) => i + 1)}>
+              Next
+            </Button>
+          )}
+        </div>
       </div>
     </aside>
   );

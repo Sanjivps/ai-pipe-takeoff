@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ViewOut } from '@/api/types';
+import type { ScaleOut, ViewOut } from '@/api/types';
 import { makeSheet } from '@/test/fixtures';
 
 import {
@@ -10,6 +10,7 @@ import {
   halfSizeFormat,
   lengthFtAt,
   presetFor,
+  scaleNeedsAttention,
   SCALE_PRESETS,
   scaleAt,
   viewAt,
@@ -129,5 +130,44 @@ describe('halfSizeFormat', () => {
     expect(halfSizeFormat(3024, 2160)).toBeNull(); // 30x42
     expect(halfSizeFormat(0, 792)).toBeNull();
     expect(halfSizeFormat(Number.NaN, 792)).toBeNull();
+  });
+});
+
+describe('scaleNeedsAttention', () => {
+  const scale = (over: Partial<ScaleOut> = {}): ScaleOut => ({
+    pts_per_ft: 18,
+    text: '1/4" = 1\'-0"',
+    source: 'text',
+    nts: false,
+    confidence: 0.9,
+    warning: null,
+    ...over,
+  });
+  const view = (s: ScaleOut): ViewOut => ({
+    id: 1,
+    bbox: [0, 0, 10, 10],
+    title: 'A',
+    number: null,
+    kind: 'plan',
+    scale: s,
+  });
+
+  it('flags a view whose scale has a warning that was not calibrated', () => {
+    expect(
+      scaleNeedsAttention({ scale: scale(), views: [view(scale({ warning: 'Half size?' }))] }),
+    ).toBe(true);
+    expect(
+      scaleNeedsAttention({
+        scale: scale(),
+        views: [view(scale({ warning: 'Half size?', source: 'calibrated' }))],
+      }),
+    ).toBe(false);
+    expect(scaleNeedsAttention({ scale: scale(), views: [view(scale())] })).toBe(false);
+  });
+
+  it('does not flag a riser sheet without a scale', () => {
+    const none = scale({ pts_per_ft: null, text: null, source: 'none' });
+    expect(scaleNeedsAttention({ scale: none, sheet_type: 'plan' })).toBe(true);
+    expect(scaleNeedsAttention({ scale: none, sheet_type: 'riser' })).toBe(false);
   });
 });

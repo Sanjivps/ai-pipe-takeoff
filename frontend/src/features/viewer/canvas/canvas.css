@@ -48,8 +48,8 @@
 }
 
 .sv-fixture {
-  fill: rgb(51 65 85 / 0.06);
-  stroke: #334155;
+  fill: rgb(var(--ink-muted) / 0.06);
+  stroke: rgb(51 65 85);
   stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
 }
@@ -61,7 +61,8 @@
 .sv-fixture-tag text {
   fill: #ffffff;
   font:
-    600 10px/1 Inter,
+    600 10px/1 'Inter Variable',
+    Inter,
     system-ui,
     sans-serif;
   letter-spacing: 0.01em;
@@ -71,17 +72,19 @@
   display: none;
 }
 
+/* Needs review: the amber review mark (never a system hue). */
 .sv-review {
-  fill: #d97706;
+  fill: rgb(var(--review));
   stroke: #ffffff;
   stroke-width: 1.5px;
 }
 
 /* ------------------------------------------------------------------ selection / hover */
 
+/* Selection: an accent halo with white handles, never a recolor of the pipe. */
 .sv-halo {
   fill: none;
-  stroke: #1f4bb5;
+  stroke: rgb(var(--accent));
   vector-effect: non-scaling-stroke;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -99,14 +102,14 @@
 
 .sv-halo-ring {
   fill: none;
-  stroke: #1f4bb5;
+  stroke: rgb(var(--accent));
   stroke-width: 2px;
   vector-effect: non-scaling-stroke;
 }
 
 .sv-vertex {
   fill: #ffffff;
-  stroke: #1f4bb5;
+  stroke: rgb(var(--accent));
   stroke-width: 1.5px;
 }
 
@@ -114,7 +117,7 @@
 
 .sv-draft {
   fill: none;
-  stroke: #1f4bb5;
+  stroke: rgb(var(--accent));
   stroke-width: 2px;
   vector-effect: non-scaling-stroke;
   stroke-linecap: round;
@@ -125,13 +128,15 @@
   stroke-dasharray: 5 4;
 }
 
+/* Measure: accent, dashed apart from drawn pipe so it never reads as takeoff. */
 .sv-measure {
-  stroke: #0f172a;
+  stroke: rgb(var(--accent));
+  stroke-dasharray: 8 3;
 }
 
 .sv-box {
-  fill: rgb(31 75 181 / 0.06);
-  stroke: #1f4bb5;
+  fill: rgb(var(--accent) / 0.06);
+  stroke: rgb(var(--accent));
   stroke-width: 1px;
   stroke-dasharray: 4 3;
   vector-effect: non-scaling-stroke;
@@ -139,29 +144,38 @@
 
 .sv-snap {
   fill: #ffffff;
-  stroke: #1f4bb5;
+  stroke: rgb(var(--accent));
   stroke-width: 1.5px;
 }
 
+/* Live length readout: a white chip with a hairline, like the rest of the floating UI. */
 .sv-label rect {
-  fill: #0f172a;
-  opacity: 0.88;
+  fill: #ffffff;
+  stroke: rgb(var(--line-strong));
+  stroke-width: 1px;
+  filter: drop-shadow(0 1px 2px rgb(15 23 42 / 0.12));
 }
 
 .sv-label text {
-  fill: #ffffff;
+  fill: rgb(var(--ink));
   font:
-    500 11px/1 Inter,
+    500 11px/1 'Inter Variable',
+    Inter,
     system-ui,
     sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
+.sv-label .sv-label-muted {
+  fill: rgb(var(--ink-subtle));
+}
+
 /* ------------------------------------------------------------------ "show on drawing" trace */
 
+/* "Show on drawing": a soft info glow (amber is reserved for needs review). */
 .sv-trace {
   fill: none;
-  stroke: #f59e0b;
+  stroke: rgb(var(--info));
   vector-effect: non-scaling-stroke;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -169,16 +183,16 @@
 
 .sv-trace-pipe {
   stroke-width: 18px;
-  stroke-opacity: 0.45;
+  stroke-opacity: 0.22;
 }
 
 .sv-trace-box {
-  fill: rgb(245 158 11 / 0.12);
-  stroke-width: 3px;
+  fill: rgb(var(--info) / 0.08);
+  stroke-width: 2px;
 }
 
 .sv-trace-dot {
-  fill: rgb(245 158 11 / 0.35);
-  stroke: #f59e0b;
+  fill: rgb(var(--info) / 0.18);
+  stroke: rgb(var(--info));
   stroke-width: 2px;
 }

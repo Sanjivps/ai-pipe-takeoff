@@ -1,54 +1,128 @@
 /**
- * The sheet's scale: what it is, where it came from, any warning (missing, half-size print),
- * one-click presets, and the way into two-point calibration. Used in the sheet panel and in
- * the header's scale popover.
+ * The sheet's scale: what it is and where it came from, any warning (missing, half-size
+ * print), the scale of every drawing view with its own source and warning, one-click
+ * presets, and the way into two-point calibration (for the sheet or one view). Used in the
+ * sheet panel and in the header's scale popover.
  */
-import { AlertTriangle, RulerDimensionLine } from 'lucide-react';
+import { RulerDimensionLine, TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
 
 import { useSetSheetScale } from '@/api/hooks';
-import type { ScaleSource, SheetOut } from '@/api/types';
+import type { SheetOut, ViewOut } from '@/api/types';
 import { Button, Kbd, toast } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
 import {
   describeScale,
   halfSizeFormat,
+  isNotToScaleSheet,
   presetFor,
   SCALE_PRESETS,
+  SCALE_SOURCE_LABEL,
   scaleShortText,
+  viewScaleNeedsAttention,
 } from '../lib/measure';
+import { displayTitle } from '../lib/text';
 import { useViewerServices } from '../state/context';
 
-const SOURCE_LABEL: Record<ScaleSource, string> = {
-  text: 'Read from the drawing',
-  measured: 'Measured from dimensions on the drawing',
-  inferred: 'Estimated from lettering size (looks like a half-size print). Calibrate to confirm',
-  calibrated: 'Set by you',
-  llm: 'Read by AI from the title block',
-  default: 'Project default',
-  none: 'Not set',
-};
+/** The scale's source in plain words; an estimate on a scan says what to do about it. */
+function sourceText(sheet: SheetOut): string {
+  const s = sheet.scale;
+  if (s.source === 'inferred') return 'Estimated from the lettering size. Calibrate to confirm';
+  return SCALE_SOURCE_LABEL[s.source];
+}
+
+/** Views worth listing: any with its own scale, a "not to scale" mark or a warning. */
+function listedViews(sheet: SheetOut): ViewOut[] {
+  const views = sheet.views.filter((v) => v.scale.nts || v.scale.pts_per_ft || v.scale.warning);
+  if (views.length > 1) return views;
+  // A single view only when it says something the sheet's scale doesn't.
+  return views.filter(
+    (v) =>
+      (v.scale.warning && v.scale.warning !== sheet.scale.warning) ||
+      v.scale.nts !== sheet.scale.nts ||
+      (v.scale.pts_per_ft != null &&
+        sheet.scale.pts_per_ft != null &&
+        Math.abs(v.scale.pts_per_ft - sheet.scale.pts_per_ft) / sheet.scale.pts_per_ft > 0.01),
+  );
+}
+
+function ViewScaleRow({
+  view,
+  onCalibrate,
+}: {
+  view: ViewOut;
+  onCalibrate?: (view: ViewOut) => void;
+}) {
+  const name = view.title ? displayTitle(view.title) : `View ${view.number ?? view.id}`;
+  const value = view.scale.nts ? 'Not to scale' : (describeScale(view.scale.pts_per_ft) ?? '—');
+  const warn = viewScaleNeedsAttention(view);
+  return (
+    <li className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
+      <div className="flex items-start justify-between gap-3">
+        <span className="line-clamp-2 min-w-0 text-sm text-ink" title={view.title ?? undefined}>
+          {name}
+        </span>
+        <span
+          className={cn('num shrink-0 text-sm', view.scale.nts ? 'text-ink-muted' : 'text-ink')}
+        >
+          {value}
+        </span>
+      </div>
+      <p className="text-xs text-ink-subtle">
+        {view.scale.nts
+          ? 'Marked not to scale on the drawing'
+          : SCALE_SOURCE_LABEL[view.scale.source]}
+      </p>
+      {view.scale.warning ? (
+        <p
+          className={cn(
+            'flex items-start gap-1.5 text-xs',
+            warn ? 'text-warning-fg' : 'text-ink-subtle',
+          )}
+        >
+          {warn ? (
+            <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          ) : null}
+          <span>{view.scale.warning}</span>
+        </p>
+      ) : null}
+      {warn && onCalibrate ? (
+        <button
+          type="button"
+          onClick={() => onCalibrate(view)}
+          className="focus-ring self-start rounded-sm text-xs font-medium text-accent hover:underline"
+        >
+          Calibrate this view
+        </button>
+      ) : null}
+    </li>
+  );
+}
 
 export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => void }) {
-  const { actions, readOnly = false } = useViewerServices();
+  const { actions, controller, store, readOnly = false } = useViewerServices();
   const setScale = useSetSheetScale(sheet.project_id);
   const s = sheet.scale;
   const text = scaleShortText(sheet);
   const current = presetFor(s.pts_per_ft);
-  const viewsWithScale = sheet.views.filter((v) => v.scale.nts || v.scale.pts_per_ft);
+  const views = listedViews(sheet);
+  const notToScale = isNotToScaleSheet(sheet);
+  const [showPresets, setShowPresets] = useState(false);
   // A scan can't be checked against dimension strings, and scanned 11x17 sets are usually
   // half-size prints, where the scale printed on the sheet is 2x too large. Lead with
   // calibration and never let a preset look verified.
   const scanned = sheet.is_raster;
   const halfSize = halfSizeFormat(sheet.width, sheet.height);
-  const missing = !s.nts && !s.pts_per_ft;
+  const missing = !s.nts && !s.pts_per_ft && !notToScale;
   const warning =
     s.warning ??
     (missing
       ? scanned && halfSize
-        ? `Page is ${halfSize}: scanned ${halfSize} sets are usually half-size prints, so the scale printed on the sheet is likely 2× too large (a 1/4″ note measures as 1/8″). Calibrate from a known dimension.`
-        : 'Pipe lengths can’t be measured until the scale is set. Calibrate from a known dimension, or pick the sheet’s scale (on half-size prints, half the printed one).'
+        ? `This page is ${halfSize}. Scanned ${halfSize} sets are usually half-size prints, so the scale printed on the sheet is likely 2× too large (a 1/4″ note measures as 1/8″). Calibrate from a known dimension.`
+        : 'Pipe lengths can’t be measured until the scale is set. Calibrate from a known dimension, or pick the scale printed on the sheet.'
       : null);
+  const printed = s.text && text !== s.text && !s.nts ? s.text : null;
 
   const applyPreset = (label: string) => {
     setScale.mutate(
@@ -66,90 +140,139 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
     onDone?.();
   };
 
+  const startCalibration = (view?: ViewOut) => {
+    actions.setTool('calibrate');
+    if (view) {
+      store.set({ calibrateViewId: view.id });
+      controller.fitRect(view.bbox);
+    }
+    onDone?.();
+  };
+
   const calibrate = (
     <Button
       size="sm"
       variant={scanned ? 'primary' : 'secondary'}
+      fullWidth
       leftIcon={<RulerDimensionLine />}
-      onClick={() => {
-        actions.setTool('calibrate');
-        onDone?.();
-      }}
+      onClick={() => startCalibration()}
     >
       Calibrate from a dimension…
-      <Kbd className="ml-auto">K</Kbd>
+      <Kbd
+        className={cn(
+          'ml-auto',
+          scanned &&
+            '[&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none',
+        )}
+      >
+        K
+      </Kbd>
     </Button>
   );
 
+  const presets = (
+    <div>
+      <p className="mb-1.5 text-xs font-medium text-ink-muted">
+        {scanned ? 'Or pick a scale' : 'Set the sheet scale'}
+      </p>
+      <div className="grid grid-cols-3 gap-1" role="group" aria-label="Scale presets">
+        {SCALE_PRESETS.map((p) => (
+          <button
+            key={p.label}
+            type="button"
+            disabled={setScale.isPending}
+            onClick={() => applyPreset(p.label)}
+            aria-pressed={current?.label === p.label}
+            className={cn(
+              'focus-ring num h-7 whitespace-nowrap rounded border px-1 text-xs transition-colors duration-fast disabled:opacity-50',
+              current?.label === p.label
+                ? 'border-accent bg-accent-subtle font-medium text-accent-fg'
+                : 'border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink',
+            )}
+          >
+            {p.label.replace(' = 1\'-0"', '')}
+          </button>
+        ))}
+      </div>
+      <p className="mt-1.5 text-xs text-ink-subtle">
+        {scanned
+          ? 'Half-size print? Use half the printed scale (1/4″ printed → 1/8″).'
+          : 'Each is the paper length of 1′-0″.'}
+      </p>
+    </div>
+  );
+
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       <div>
-        <p className={cn('num text-lg font-semibold', text ? 'text-ink' : 'text-ink-subtle')}>
-          {text ?? 'No scale'}
+        <p
+          className={cn(
+            'num text-lg font-semibold',
+            text || notToScale ? 'text-ink' : 'text-ink-subtle',
+          )}
+        >
+          {notToScale && !text ? 'Not to scale' : (text ?? 'No scale')}
         </p>
-        <p className="text-xs text-ink-subtle">
-          {SOURCE_LABEL[s.source]}
-          {s.text && text !== s.text ? `, noted as “${s.text}”` : ''}
+        <p className="mt-0.5 text-xs text-ink-subtle">
+          {notToScale
+            ? sheet.sheet_type === 'riser'
+              ? 'Riser diagram'
+              : sheet.sheet_type === 'detail'
+                ? 'Details sheet'
+                : 'Marked not to scale on the drawing'
+            : sourceText(sheet)}
         </p>
+        {printed ? (
+          <p className="mt-1 text-xs text-ink-muted">
+            Printed on the sheet: <span className="num text-ink">{printed}</span>
+          </p>
+        ) : null}
       </div>
 
+      {notToScale ? (
+        <p className="text-xs text-ink-muted">
+          Vertical pipe is counted from the plans’ riser notes and floor elevations, so this sheet
+          doesn’t need a scale.
+        </p>
+      ) : null}
+
       {warning ? (
-        <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-subtle px-3 py-2 text-xs text-warning-fg">
-          <AlertTriangle className="mt-px size-4 shrink-0" aria-hidden="true" />
+        <div className="flex items-start gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-xs text-warning-fg">
+          <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
           <span>{warning}</span>
         </div>
       ) : null}
 
-      {viewsWithScale.length > 1 ? (
-        <ul className="flex flex-col gap-1 text-xs">
-          {viewsWithScale.map((v) => (
-            <li key={v.id} className="flex justify-between gap-2">
-              <span className="truncate text-ink-muted">
-                {v.title ?? `View ${v.number ?? v.id}`}
-              </span>
-              <span className="num shrink-0 text-ink">
-                {v.scale.nts ? 'NTS' : (describeScale(v.scale.pts_per_ft) ?? '—')}
-              </span>
-            </li>
-          ))}
-        </ul>
+      {views.length > 0 ? (
+        <div>
+          <p className="mb-1.5 text-xs font-medium text-ink-muted">Drawing views</p>
+          <ul className="flex flex-col divide-y divide-line" aria-label="Scale of each view">
+            {views.map((v) => (
+              <ViewScaleRow
+                key={v.id}
+                view={v}
+                onCalibrate={readOnly ? undefined : startCalibration}
+              />
+            ))}
+          </ul>
+        </div>
       ) : null}
 
-      {scanned && !readOnly ? calibrate : null}
-
-      {readOnly ? null : (
-        <div>
-          <p className="mb-1.5 text-xs font-medium text-ink-muted">
-            {scanned ? 'Or pick a scale' : 'Set the sheet scale'}
-          </p>
-          <div className="grid grid-cols-3 gap-1">
-            {SCALE_PRESETS.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                disabled={setScale.isPending}
-                onClick={() => applyPreset(p.label)}
-                aria-pressed={current?.label === p.label}
-                className={cn(
-                  'focus-ring num h-7 whitespace-nowrap rounded border px-1 text-xs transition-colors duration-100 disabled:opacity-50',
-                  current?.label === p.label
-                    ? 'border-accent bg-accent-subtle font-medium text-accent-fg'
-                    : 'border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink',
-                )}
-              >
-                {p.label.replace(' = 1\'-0"', '')}
-              </button>
-            ))}
-          </div>
-          <p className="mt-1 text-2xs text-ink-subtle">
-            {scanned
-              ? 'Half-size print? Use half the printed scale (1/4″ printed → 1/8″).'
-              : 'Each is the paper length of 1′-0″.'}
-          </p>
-        </div>
+      {readOnly ? null : notToScale && !showPresets ? (
+        <button
+          type="button"
+          onClick={() => setShowPresets(true)}
+          className="focus-ring self-start rounded-sm text-xs font-medium text-accent hover:underline"
+        >
+          Set a scale anyway
+        </button>
+      ) : (
+        <>
+          {scanned ? calibrate : null}
+          {presets}
+          {scanned ? null : calibrate}
+        </>
       )}
-
-      {scanned || readOnly ? null : calibrate}
     </div>
   );
 }

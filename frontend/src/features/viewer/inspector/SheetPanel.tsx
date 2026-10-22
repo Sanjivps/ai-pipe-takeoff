@@ -1,14 +1,14 @@
 /**
- * Inspector content when nothing is selected: the sheet itself. Sheet facts, scale, a
- * per-system legend (visibility, counts, footage), category toggles, and the line-style
- * "Layers" list where the estimator corrects how detection classified each pen.
+ * Inspector content when nothing is selected: the sheet itself. Sheet identity and the
+ * things to check on it, scale, a per-system legend (visibility and counted footage), layer
+ * toggles, notes, and the line styles where the estimator corrects how each pen was read.
  */
-import { AlertTriangle, Eye, EyeOff, PencilLine } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, PencilLine, TriangleAlert } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 
 import { useReanalyzeSheet } from '@/api/hooks';
 import type { ItemKind, SheetDetail, StyleStatOut } from '@/api/types';
-import { IconButton, ProgressBar, Select, Switch } from '@/components/ui';
+import { ColorDot, IconButton, ProgressBar, Select, Switch } from '@/components/ui';
 import { HistoryList } from '@/features/history/HistoryList';
 import { EditSheetDialog } from '@/features/projects/EditSheetDialog';
 import { formatInteger, pluralize } from '@/lib/format';
@@ -17,6 +17,8 @@ import { cn } from '@/lib/cn';
 
 import { describeLineStyle, orderLineStyles } from '../lib/lineStyles';
 import { formatLengthFtIn } from '../lib/measure';
+import { sheetChecks, systemRows, type SystemRow } from '../lib/sheetSummary';
+import { displayTitle } from '../lib/text';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
 import { useJobProgress } from '../state/useJobProgress';
@@ -28,49 +30,26 @@ const NOT_PIPE = '__not_pipe';
 /** Non-pipe line styles listed before "Show all". */
 const COLLAPSED_OTHER_STYLES = 4;
 
-interface SystemRow {
-  code: string;
-  pipes: number;
-  fittings: number;
-  /** New pipe. */
-  feet: number;
-  /** Existing ("(E)") pipe, shown separately: the takeoff leaves it out by default. */
-  existingFeet: number;
-}
-
-function systemRows(detail: SheetDetail): SystemRow[] {
-  const rows = new Map<string, SystemRow>();
-  const row = (code: string) => {
-    const key = (code || UNKNOWN_SYSTEM).toUpperCase();
-    let r = rows.get(key);
-    if (!r) {
-      r = { code: key, pipes: 0, fittings: 0, feet: 0, existingFeet: 0 };
-      rows.set(key, r);
-    }
-    return r;
-  };
-  for (const p of detail.pipes) {
-    const r = row(p.system);
-    r.pipes += 1;
-    const len = p.length_ft ?? 0;
-    if (p.existing) r.existingFeet += len;
-    else r.feet += len;
-  }
-  for (const f of detail.fittings) row(f.system).fittings += 1;
-  return [...rows.values()];
+/** "+1'-4" existing · +94'-5" reference" (only the parts that apply). */
+function extrasText(r: SystemRow): string | null {
+  const parts: string[] = [];
+  if (r.existingFeet > 0) parts.push(`+${formatLengthFtIn(r.existingFeet)} existing`);
+  if (r.referenceFeet > 0) parts.push(`+${formatLengthFtIn(r.referenceFeet)} reference`);
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 function SystemLegend({ detail }: { detail: SheetDetail }) {
   const { store } = useViewerServices();
+  const { reference } = useViewerModel();
   const vocab = useVocabulary();
   const hidden = useViewer((s) => s.hiddenSystems);
   const rows = useMemo(() => {
-    const byCode = new Map(systemRows(detail).map((r) => [r.code, r]));
+    const byCode = new Map(systemRows(detail, reference).map((r) => [r.code, r]));
     // Vocabulary order, then unknown codes.
     const ordered = vocab.systems.map((s) => byCode.get(s.code)).filter((r): r is SystemRow => !!r);
     for (const r of byCode.values()) if (!ordered.includes(r)) ordered.push(r);
     return ordered;
-  }, [detail, vocab.systems]);
+  }, [detail, reference, vocab.systems]);
 
   const toggle = (code: string) =>
     store.set((s) => {
@@ -81,73 +60,68 @@ function SystemLegend({ detail }: { detail: SheetDetail }) {
     });
 
   if (rows.length === 0) {
-    return <p className="text-sm text-ink-subtle">No pipes on this sheet yet.</p>;
+    return <p className="text-sm text-ink-subtle">No pipe on this sheet yet.</p>;
   }
-  const anyHidden = hidden.size > 0;
   return (
-    <div className="flex flex-col">
-      <ul className="-mx-2 flex flex-col">
-        {rows.map((r) => {
-          const off = hidden.has(r.code);
-          return (
-            <li key={r.code}>
-              <button
-                type="button"
-                onClick={() => toggle(r.code)}
-                aria-pressed={!off}
+    <ul className="-mx-2 flex flex-col" aria-label="Systems on this sheet">
+      {rows.map((r) => {
+        const off = hidden.has(r.code);
+        const extras = extrasText(r);
+        const hasLength = r.feet + r.existingFeet + r.referenceFeet > 0;
+        return (
+          <li key={r.code}>
+            <button
+              type="button"
+              onClick={() => toggle(r.code)}
+              aria-pressed={!off}
+              aria-label={`${vocab.systemName(r.code)}${off ? ' (hidden)' : ''}`}
+              title={off ? 'Show on the drawing' : 'Hide on the drawing'}
+              className={cn(
+                'focus-ring-inset group flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors duration-fast hover:bg-subtle',
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className="mt-2 h-0.5 w-4 shrink-0 rounded-full transition-opacity duration-fast"
+                style={{ backgroundColor: vocab.systemColor(r.code), opacity: off ? 0.3 : 1 }}
+              />
+              <span className="min-w-0 flex-1">
+                <span className={cn('block truncate', off ? 'text-ink-subtle' : 'text-ink')}>
+                  {r.code === UNKNOWN_SYSTEM ? 'No system' : vocab.systemName(r.code)}
+                </span>
+                {extras ? (
+                  <span className="num block text-xs text-ink-subtle">{extras}</span>
+                ) : null}
+              </span>
+              <span
                 className={cn(
-                  'focus-ring group flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-muted',
-                  off && 'text-ink-faint',
+                  'num shrink-0 text-right',
+                  hasLength && !off ? 'text-ink' : 'text-ink-subtle',
+                  !hasLength && 'text-xs leading-5',
                 )}
               >
-                <span
-                  aria-hidden="true"
-                  className="h-0.5 w-4 shrink-0 rounded-full"
-                  style={{ backgroundColor: vocab.systemColor(r.code), opacity: off ? 0.35 : 1 }}
-                />
-                <span className={cn('min-w-0 flex-1 truncate', !off && 'text-ink')}>
-                  {vocab.systemName(r.code)}
-                </span>
-                <span className="num shrink-0 text-xs text-ink-subtle">
-                  {r.feet + r.existingFeet > 0 ? (
-                    <>
-                      {r.feet > 0 || r.existingFeet === 0 ? formatLengthFtIn(r.feet) : null}
-                      {r.existingFeet > 0 ? (
-                        <span
-                          className="text-ink-faint"
-                          title="Existing pipe, left out of the takeoff by default"
-                        >
-                          {r.feet > 0 ? ' +' : ''}
-                          {formatLengthFtIn(r.existingFeet)} (E)
-                        </span>
-                      ) : null}
-                    </>
-                  ) : (
-                    pluralize(r.pipes + r.fittings, 'item')
-                  )}
-                </span>
-                <span className="flex w-4 shrink-0 justify-end text-ink-subtle opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-aria-[pressed=false]:opacity-100">
-                  {off ? (
-                    <EyeOff className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <Eye className="size-3.5" aria-hidden="true" />
-                  )}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {anyHidden ? (
-        <button
-          type="button"
-          className="focus-ring mt-1 self-start rounded text-xs font-medium text-accent hover:underline"
-          onClick={() => store.set({ hiddenSystems: new Set() })}
-        >
-          Show all systems
-        </button>
-      ) : null}
-    </div>
+                {!hasLength ? (
+                  pluralize(r.pipes + r.fittings, 'item')
+                ) : r.feet > 0 ? (
+                  formatLengthFtIn(r.feet)
+                ) : (
+                  <span className="text-ink-subtle" title="Nothing counted in the takeoff">
+                    —
+                  </span>
+                )}
+              </span>
+              <span className="flex h-5 w-4 shrink-0 items-center justify-end text-ink-subtle opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-visible:opacity-100 group-aria-[pressed=false]:opacity-100">
+                {off ? (
+                  <EyeOff className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <Eye className="size-3.5" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -186,8 +160,8 @@ function CategoryToggles({ detail }: { detail: SheetDetail }) {
 /** A short line drawn with the style's own width, dash pattern and color. */
 function StyleSwatch({ style }: { style: StyleStatOut }) {
   const dash = style.dashes.trim();
-  const color = /^#[0-9a-f]{6}$/i.test(style.color) ? style.color : '#334155';
-  // Widths are in points; exaggerate thin pens a little so they're visible.
+  const color = /^#[0-9a-f]{6}$/i.test(style.color) ? style.color : 'rgb(var(--ink-muted))';
+  // Pen widths are drawing units; exaggerate thin pens a little so they're visible.
   const width = Math.min(Math.max(style.width * 1.4, 0.75), 5);
   return (
     <svg width={40} height={12} aria-hidden="true" className="shrink-0">
@@ -239,7 +213,7 @@ const LayersSection = memo(function LayersSection({
       options: [
         {
           value: UNKNOWN_SYSTEM,
-          label: 'Pipe, system unknown',
+          label: 'Pipe, no system',
           color: vocab.systemColor(UNKNOWN_SYSTEM),
         },
         { value: NOT_PIPE, label: 'Not a pipe' },
@@ -258,10 +232,10 @@ const LayersSection = memo(function LayersSection({
 
   return (
     <InspectorSection title="Line styles">
-      <p className="mb-3 text-xs text-ink-subtle">
+      <p className="mb-3 text-xs text-ink-muted">
         {readOnly
           ? 'Each kind of line on the drawing and what it was read as.'
-          : 'Each kind of line on the drawing and what it was read as. If pipe was missed, or walls were picked up as pipe, change the line here. The sheet is re-checked and your edits are kept.'}
+          : 'Each kind of line on the drawing and what it was read as. If pipe was missed, or walls were read as pipe, change the line here. The sheet is checked again and your edits are kept.'}
       </p>
       {busy ? (
         <div className="mb-3 flex flex-col gap-1.5">
@@ -270,19 +244,19 @@ const LayersSection = memo(function LayersSection({
             value={job.active ? job.progress : null}
             label="Re-analyzing sheet"
           />
-          <p className="text-xs text-ink-subtle">
+          <p className="text-xs text-ink-subtle" aria-live="polite">
             {job.message ?? 'Re-analyzing with your changes…'}
           </p>
         </div>
       ) : null}
-      <ul className="flex flex-col gap-2">
+      <ul className="flex flex-col gap-3" aria-label="Line styles on this sheet">
         {styles.map((style) => (
-          <li key={style.style} className="flex flex-col gap-1">
+          <li key={style.style} className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2 text-xs">
               <StyleSwatch style={style} />
               <span
                 className="min-w-0 flex-1 truncate text-ink-muted"
-                title={`${style.layer ? `Layer ${style.layer}, ` : ''}${style.width.toFixed(2)} pt`}
+                title={style.layer ? `CAD layer ${style.layer}` : undefined}
               >
                 {describeLineStyle(style)}
               </span>
@@ -290,21 +264,34 @@ const LayersSection = memo(function LayersSection({
                 {pluralize(style.n_segments, 'line')}
               </span>
             </div>
-            <Select
-              size="sm"
-              aria-label={`What the ${describeLineStyle(style).toLowerCase()} is`}
-              disabled={busy || readOnly}
-              value={style.classification ?? NOT_PIPE}
-              options={options}
-              onValueChange={(v) => classify(style, v)}
-            />
+            {readOnly ? (
+              <p className="flex items-center gap-1.5 pl-12 text-xs text-ink">
+                {style.classification ? (
+                  <ColorDot color={vocab.systemColor(style.classification)} />
+                ) : null}
+                {style.classification == null
+                  ? 'Not a pipe'
+                  : style.classification === UNKNOWN_SYSTEM
+                    ? 'Pipe, no system'
+                    : vocab.systemName(style.classification)}
+              </p>
+            ) : (
+              <Select
+                size="sm"
+                aria-label={`What the ${describeLineStyle(style).toLowerCase()} is`}
+                disabled={busy}
+                value={style.classification ?? NOT_PIPE}
+                options={options}
+                onValueChange={(v) => classify(style, v)}
+              />
+            )}
           </li>
         ))}
       </ul>
       {ordered.length > collapsedCount ? (
         <button
           type="button"
-          className="focus-ring mt-2 rounded text-xs font-medium text-accent hover:underline"
+          className="focus-ring mt-3 rounded-sm text-xs font-medium text-accent hover:underline"
           onClick={() => setShowAll((v) => !v)}
         >
           {showAll
@@ -316,9 +303,44 @@ const LayersSection = memo(function LayersSection({
   );
 });
 
-/** Image-only sheets already explain themselves in the banner above the drawing. */
-const isRasterNotice = (warning: string) =>
-  /vector pdf|image-only|detected from a scanned image/i.test(warning);
+/** "3 things to check": the first one shown, the rest on request. */
+function SheetChecks({ checks }: { checks: readonly string[] }) {
+  const [open, setOpen] = useState(false);
+  if (checks.length === 0) return null;
+  const shown = open ? checks : checks.slice(0, 1);
+  const rest = checks.length - 1;
+  return (
+    <div className="mt-3 rounded-md border border-warning/25 bg-warning-subtle/60 px-3 py-2.5">
+      <p className="flex items-center gap-1.5 text-xs font-medium text-warning-fg">
+        <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+        {checks.length === 1
+          ? '1 thing to check'
+          : `${formatInteger(checks.length)} things to check`}
+      </p>
+      <ul className="mt-1.5 flex flex-col gap-1.5 pl-5" aria-label="Things to check on this sheet">
+        {shown.map((w) => (
+          <li key={w} className="text-xs text-ink-muted">
+            {w}
+          </li>
+        ))}
+      </ul>
+      {rest > 0 ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="focus-ring ml-5 mt-1.5 flex items-center gap-1 rounded-sm text-xs font-medium text-accent hover:underline"
+        >
+          {open ? 'Show fewer' : `Show ${formatInteger(rest)} more`}
+          <ChevronDown
+            className={cn('size-3.5 transition-transform duration-fast', open && 'rotate-180')}
+            aria-hidden="true"
+          />
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 export function SheetPanel() {
   const { detail } = useViewerModel();
@@ -326,21 +348,21 @@ export function SheetPanel() {
   const sheet = detail.sheet;
   const [editing, setEditing] = useState(false);
   const kind = sheetKindText(sheet.discipline, sheet.sheet_type);
-  // The scale warning is shown in the Scale section; scanned-sheet notices in the banner.
-  const warnings = sheet.warnings.filter(
-    (w) => w !== sheet.scale.warning && !(sheet.is_raster && isRasterNotice(w)),
-  );
+  const checks = useMemo(() => sheetChecks(sheet), [sheet]);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="border-b border-line px-4 py-3">
+      <div className="border-b border-line px-4 py-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             {kind ? <p className="text-xs text-ink-subtle">{kind}</p> : null}
-            <h2 className="text-base font-semibold text-ink">
+            <h2 className="num text-base font-semibold text-ink">
               {sheet.sheet_number ?? `Page ${sheet.page_index + 1}`}
             </h2>
-            <p className={cn('text-sm', sheet.title ? 'text-ink-muted' : 'text-ink-subtle')}>
-              {sheet.title ?? 'Untitled sheet'}
+            <p
+              className={cn('text-sm', sheet.title ? 'text-ink-muted' : 'text-ink-subtle')}
+              title={sheet.title ?? undefined}
+            >
+              {sheet.title ? displayTitle(sheet.title) : 'Untitled sheet'}
             </p>
           </div>
           {readOnly ? null : (
@@ -359,27 +381,18 @@ export function SheetPanel() {
             onClose={() => setEditing(false)}
           />
         )}
-        {warnings.length > 0 ? (
-          <ul className="mt-2 flex flex-col gap-1">
-            {warnings.map((w) => (
-              <li key={w} className="flex items-start gap-1.5 text-xs text-warning-fg">
-                <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-                {w}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        <SheetChecks checks={checks} />
       </div>
 
       <InspectorSection title="Scale">
         <ScaleCard sheet={sheet} />
       </InspectorSection>
 
-      <InspectorSection title="Systems" aside="Click to show or hide">
+      <InspectorSection title="Systems" aside={<SystemsAside />}>
         <SystemLegend detail={detail} />
       </InspectorSection>
 
-      <InspectorSection title="Show">
+      <InspectorSection title="On the drawing">
         <CategoryToggles detail={detail} />
       </InspectorSection>
 
@@ -391,5 +404,21 @@ export function SheetPanel() {
         <HistoryList sheetId={sheet.id} emptyText="No changes on this sheet yet." />
       </InspectorSection>
     </div>
+  );
+}
+
+/** "Show all" while systems are hidden; otherwise what the list is for. */
+function SystemsAside() {
+  const { store } = useViewerServices();
+  const anyHidden = useViewer((s) => s.hiddenSystems.size > 0);
+  if (!anyHidden) return <span>Counted length</span>;
+  return (
+    <button
+      type="button"
+      className="focus-ring rounded-sm text-xs font-medium text-accent hover:underline"
+      onClick={() => store.set({ hiddenSystems: new Set() })}
+    >
+      Show all systems
+    </button>
   );
 }

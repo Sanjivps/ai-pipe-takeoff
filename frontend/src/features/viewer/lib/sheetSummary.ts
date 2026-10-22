@@ -1,0 +1,93 @@
+/**
+ * Sheet-level figures and notices for the sheet panel: the counted footage per system (the
+ * takeoff's rule: reference-only and riser/detail pipe is shown, not counted) and the
+ * sheet's warnings in plain words.
+ */
+import type { PipeOut, SheetDetail, ViewOut } from '@/api/types';
+import type { ReferenceRule } from '@/lib/referenceViews';
+import { UNKNOWN_SYSTEM } from '@/lib/systems';
+
+import { plainWarning } from './text';
+
+/** View kinds whose auto-detected pipe repeats the plans (backend `REPEAT_VIEW_KINDS`). */
+const REPEAT_VIEW_KINDS: ReadonlySet<ViewOut['kind']> = new Set(['riser', 'detail']);
+
+export interface SystemRow {
+  code: string;
+  pipes: number;
+  fittings: number;
+  /** New pipe the takeoff counts on this sheet. */
+  feet: number;
+  /** Existing pipe: the takeoff leaves it out unless it is included. */
+  existingFeet: number;
+  /** Pipe shown for reference (counted on another sheet) or on a riser diagram or detail. */
+  referenceFeet: number;
+}
+
+/**
+ * Is this pipe left out of this sheet's takeoff because it repeats elsewhere? The same rule
+ * as the takeoff (backend `uncounted_pipe_view_ids`): auto pipe in a reference-only view
+ * that repeats everything, or in a riser diagram or detail view. Pipe drawn by hand counts.
+ */
+export function pipeIsUncounted(
+  pipe: Pick<PipeOut, 'source' | 'view_id'>,
+  views: readonly ViewOut[],
+  rule: ReferenceRule | undefined,
+): boolean {
+  if (pipe.source === 'manual' || pipe.view_id == null) return false;
+  if (rule?.all.has(pipe.view_id)) return true;
+  const view = views.find((v) => v.id === pipe.view_id);
+  return view ? REPEAT_VIEW_KINDS.has(view.kind) : false;
+}
+
+export function systemRows(detail: SheetDetail, rule?: ReferenceRule): SystemRow[] {
+  const rows = new Map<string, SystemRow>();
+  const row = (code: string) => {
+    const key = (code || UNKNOWN_SYSTEM).toUpperCase();
+    let r = rows.get(key);
+    if (!r) {
+      r = { code: key, pipes: 0, fittings: 0, feet: 0, existingFeet: 0, referenceFeet: 0 };
+      rows.set(key, r);
+    }
+    return r;
+  };
+  const views = detail.sheet.views;
+  for (const p of detail.pipes) {
+    const r = row(p.system);
+    r.pipes += 1;
+    const len = p.length_ft ?? 0;
+    if (pipeIsUncounted(p, views, rule)) r.referenceFeet += len;
+    else if (p.existing) r.existingFeet += len;
+    else r.feet += len;
+  }
+  for (const f of detail.fittings) row(f.system).fittings += 1;
+  return [...rows.values()];
+}
+
+/** Image-only sheets already explain themselves in the banner above the drawing. */
+const isRasterNotice = (warning: string) =>
+  /vector pdf|image-only|detected from a scanned image/i.test(warning);
+
+/** The analysis's "too little linework" note, expected on riser diagrams and details. */
+const isLineworkNotice = (warning: string) => /too little drawn linework/i.test(warning);
+
+/** The sheet's warnings in plain words, with the notices shown elsewhere left out. */
+export function sheetChecks(sheet: SheetDetail['sheet']): string[] {
+  const notToScaleSheet = sheet.sheet_type === 'riser' || sheet.sheet_type === 'detail';
+  const out: string[] = [];
+  for (const w of sheet.warnings) {
+    // The scale warning is in the Scale section; scanned-sheet notices in the banner.
+    if (w === sheet.scale.warning || (sheet.is_raster && isRasterNotice(w))) continue;
+    if (notToScaleSheet && isLineworkNotice(w)) {
+      out.push(
+        sheet.sheet_type === 'riser'
+          ? 'Riser diagram: vertical pipe is counted from the plans’ riser notes and floor elevations (Settings › Vertical pipe).'
+          : 'Details sheet: details repeat the plans, so their pipe isn’t counted.',
+      );
+      continue;
+    }
+    const text = plainWarning(w);
+    if (!out.includes(text)) out.push(text);
+  }
+  return out;
+}

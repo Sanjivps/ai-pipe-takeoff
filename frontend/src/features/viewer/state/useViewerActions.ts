@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 
 import { bboxesUnion, distance } from '@/lib/geometry';
+import { UNKNOWN_SYSTEM } from '@/lib/systems';
 
 import { anyItemBBox, itemKey, type AnyItem, type ItemKey } from '../lib/items';
 import { stepReviewQueue } from '../lib/review';
@@ -73,6 +74,11 @@ export function useViewerActions(
           dragBox: null,
           hovered: null,
           toolPicker: needsType ? tool : null,
+          calibrateViewId: null,
+          // New pipe starts in the sheet's main system, never "no system" by default.
+          ...(tool === 'pipe' && isUnknownSystem(s.pipeDefaults.system)
+            ? { pipeDefaults: { ...s.pipeDefaults, ...commonPipe(modelRef.current) } }
+            : {}),
         });
       },
 
@@ -198,6 +204,30 @@ export function useViewerActions(
     };
     return actions;
   }, [store, controller, editor, readOnly]);
+}
+
+const isUnknownSystem = (code: string | null | undefined) =>
+  !code || code.toUpperCase() === UNKNOWN_SYSTEM;
+
+/** The most used system on the sheet, and its most used size (for new pipe). */
+export function commonPipe(
+  model: Pick<ViewerModel, 'detail'> | null,
+): { system: string; size_in: number | null } | Record<string, never> {
+  const pipes = model?.detail.pipes ?? [];
+  const bySystem = new Map<string, number>();
+  for (const p of pipes) {
+    if (isUnknownSystem(p.system)) continue;
+    const code = p.system.toUpperCase();
+    bySystem.set(code, (bySystem.get(code) ?? 0) + 1);
+  }
+  const system = [...bySystem.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!system) return {};
+  const bySize = new Map<number, number>();
+  for (const p of pipes)
+    if (p.system.toUpperCase() === system && p.size_in != null)
+      bySize.set(p.size_in, (bySize.get(p.size_in) ?? 0) + 1);
+  const size = [...bySize.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  return { system, size_in: size };
 }
 
 /** Two clicks this close (screen px) count as a double click on the same spot. */

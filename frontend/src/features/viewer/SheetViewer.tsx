@@ -13,7 +13,7 @@ import { isApiError } from '@/api/client';
 import { useSheetDetail, useSheets } from '@/api/hooks';
 import type { ItemKind, SheetDetail } from '@/api/types';
 import { ErrorPanel } from '@/components/layout';
-import { buttonClasses, EmptyState, Skeleton, Spinner } from '@/components/ui';
+import { buttonClasses, EmptyState, Skeleton, useToastPlacement } from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
 import { referenceRule } from '@/lib/referenceViews';
 
@@ -115,25 +115,34 @@ export function SheetViewer({
     return (
       <div className="flex h-dvh flex-col bg-canvas">
         <BareHeader nav={nav} />
-        <div className="flex flex-1 items-center justify-center p-6">
+        <div className="flex flex-1 justify-center overflow-y-auto px-6 pt-[8vh]">
           {notFound ? (
             <EmptyState
               icon={<FileQuestion />}
-              title="This sheet doesn’t exist anymore"
-              description="It may have been removed with its document. Go back to the sheet list to pick another one."
+              title="This sheet no longer exists"
+              description="It may have been removed with its drawing set."
               action={
                 <Link to={nav.backHref} className={buttonClasses({ variant: 'primary' })}>
-                  Open the sheet list
+                  Back to sheets
                 </Link>
               }
             />
           ) : (
-            <ErrorPanel
-              title="The sheet couldn’t be loaded"
-              error={query.error}
-              onRetry={() => void query.refetch()}
-              showHomeLink={false}
-            />
+            <div className="flex flex-col items-center">
+              <ErrorPanel
+                title="This sheet couldn’t be opened"
+                error={query.error}
+                onRetry={() => void query.refetch()}
+                showHomeLink={false}
+              />
+              <Link
+                to={nav.backHref}
+                className={buttonClasses({ variant: 'ghost', size: 'sm', className: '-mt-12' })}
+              >
+                <ArrowLeft aria-hidden="true" />
+                Back to sheets
+              </Link>
+            </div>
           )}
         </div>
       </div>
@@ -155,7 +164,7 @@ export function SheetViewer({
 
 function BareHeader({ nav }: { nav: SheetNav }) {
   return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
+    <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
       <Link
         to={nav.backHref}
         aria-label="Back to sheets"
@@ -168,10 +177,11 @@ function BareHeader({ nav }: { nav: SheetNav }) {
   );
 }
 
+/** The workspace's shape while the sheet loads: header, tool rail, sheet, inspector, table. */
 function ViewerSkeleton({ nav }: { nav: SheetNav }) {
   return (
-    <div className="flex h-dvh flex-col bg-canvas" aria-busy="true">
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
+    <div className="flex h-dvh flex-col bg-canvas" aria-busy="true" aria-label="Loading sheet">
+      <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
         <Link
           to={nav.backHref}
           aria-label="Back to sheets"
@@ -180,22 +190,42 @@ function ViewerSkeleton({ nav }: { nav: SheetNav }) {
           <ArrowLeft aria-hidden="true" />
           Sheets
         </Link>
-        <Skeleton className="h-5 w-48" />
-        <div className="ml-auto flex gap-2">
+        <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
+        <Skeleton className="h-4 w-10" />
+        <Skeleton className="h-4 w-48" />
+        <div className="ml-auto flex items-center gap-2">
           <Skeleton className="h-8 w-36" />
-          <Skeleton className="h-8 w-28" />
+          <Skeleton className="h-7 w-28" />
+          <Skeleton className="h-7 w-40" />
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <div className="w-12 shrink-0 border-r border-line bg-surface" />
-        <div className="flex flex-1 items-center justify-center bg-line">
-          <Spinner size="md" label="Loading sheet" />
+        <div className="flex w-[52px] shrink-0 flex-col items-center gap-2 border-r border-line bg-surface py-2">
+          {Array.from({ length: 8 }, (_, i) => (
+            <Skeleton key={i} className="size-8" />
+          ))}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 items-center justify-center p-10">
+            <Skeleton className="aspect-[17/11] max-h-full w-full max-w-4xl rounded-sm bg-surface shadow-sm" />
+          </div>
+          <div className="flex h-10 shrink-0 items-center gap-4 border-t border-line bg-surface px-3">
+            <Skeleton className="h-4 w-16" />
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-4 w-20" />
+          </div>
         </div>
         <div className="flex w-[320px] shrink-0 flex-col gap-3 border-l border-line bg-surface p-4 max-lg:w-[280px]">
-          <Skeleton className="h-5 w-24" />
+          <Skeleton className="h-3 w-24" />
+          <Skeleton className="h-5 w-16" />
           <Skeleton className="h-4 w-48" />
-          <Skeleton className="mt-4 h-24 w-full" />
-          <Skeleton className="h-40 w-full" />
+          <Skeleton className="mt-6 h-4 w-14" />
+          <Skeleton className="h-6 w-32" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="mt-6 h-4 w-20" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-3/4" />
         </div>
       </div>
     </div>
@@ -361,6 +391,8 @@ function WorkspaceLayout({
   useApplyHighlight(highlight, services, model);
   const tool = useViewer((s) => s.tool);
   const sheet = detail.sheet;
+  // Toasts sit above the items table, clear of the inspector's footer.
+  useToastPlacement('bottom-center');
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-canvas" data-tool={tool}>

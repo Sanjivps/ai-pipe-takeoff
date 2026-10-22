@@ -16,8 +16,8 @@ export function InspectorSection({
   className?: string;
 }) {
   return (
-    <section className={cn('border-b border-line px-4 py-3 last:border-b-0', className)}>
-      <div className="mb-2 flex min-h-6 items-center justify-between gap-2">
+    <section className={cn('border-b border-line px-4 py-4 last:border-b-0', className)}>
+      <div className="mb-3 flex min-h-5 items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">{title}</h3>
         {aside ? (
           <div className="flex items-center gap-1 text-xs text-ink-subtle">{aside}</div>

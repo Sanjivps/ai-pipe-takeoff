@@ -3,7 +3,6 @@
  * Add fitting tools open a type picker the first time (and from the hint bar afterwards).
  */
 import {
-  CircleDot,
   CircleHelp,
   Hand,
   MousePointer2,
@@ -12,10 +11,10 @@ import {
   RulerDimensionLine,
   ScanSearch,
   Spline,
-  SquarePlus,
+  Toilet,
   Undo2,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ReactNode, SVGProps } from 'react';
 
 import { IconButton, Kbd, Popover, PopoverAnchor, PopoverContent } from '@/components/ui';
 import { useVocabulary } from '@/lib/systems';
@@ -28,16 +27,39 @@ import { TOOLS, VIEW_ONLY_TOOLS } from '../tools';
 import { fittingTypesOf, fixtureTypesOf } from '../vocabulary';
 import { TypePicker } from './TypePicker';
 
+/** A pipe elbow (lucide style): Add fitting. */
+function ElbowIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M5 21v-8a8 8 0 0 1 8-8h8" />
+      <path d="M10 21v-8a3 3 0 0 1 3-3h8" />
+      <path d="M3 21h9M21 3v9" />
+    </svg>
+  );
+}
+
 const ICONS: Record<Tool, ReactNode> = {
   select: <MousePointer2 />,
   pan: <Hand />,
   pipe: <Spline />,
-  fixture: <SquarePlus />,
-  fitting: <CircleDot />,
+  fixture: <Toilet />,
+  fitting: <ElbowIcon />,
   example: <ScanSearch />,
-  calibrate: <RulerDimensionLine />,
-  measure: <Ruler />,
+  calibrate: <Ruler />,
+  measure: <RulerDimensionLine />,
 };
+
+/** Rail buttons: 36px targets with 20px icons at a 1.5 stroke. */
+const RAIL_BUTTON = 'size-9 [&_svg]:size-5 [&_svg]:stroke-[1.5]';
 
 /** Tool groups, separated by a divider: navigation, takeoff, scale. */
 const GROUPS: readonly Tool[][] = [
@@ -102,6 +124,7 @@ export function Toolbar() {
         label={info.name}
         icon={ICONS[id]}
         pressed={tool === id}
+        className={RAIL_BUTTON}
         tooltipSide="right"
         shortcut={<Kbd>{info.key.toUpperCase()}</Kbd>}
         onClick={() => {
@@ -132,7 +155,7 @@ export function Toolbar() {
         aria-label={id === 'fixture' ? 'Choose a fixture type' : 'Choose a fitting type'}
       >
         <p className="mb-2 text-sm font-medium text-ink">
-          {id === 'fixture' ? 'What are you counting?' : 'Which fitting?'}
+          {id === 'fixture' ? 'Which fixture are you counting?' : 'Which fitting are you adding?'}
         </p>
         {id === 'fixture' ? <FixtureTypePicker /> : <FittingTypePicker />}
       </PopoverContent>
@@ -142,13 +165,13 @@ export function Toolbar() {
   return (
     <nav
       aria-label="Tools"
-      className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-2"
+      className="flex w-[52px] shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-2"
     >
       {GROUPS.map((all) => (readOnly ? all.filter((t) => VIEW_ONLY_TOOLS.has(t)) : all))
         .filter((group) => group.length > 0)
         .map((group, gi) => (
           <div key={gi} className="flex flex-col items-center gap-1">
-            {gi > 0 ? <span aria-hidden="true" className="my-1 h-px w-6 bg-line" /> : null}
+            {gi > 0 ? <span aria-hidden="true" className="my-1.5 h-px w-7 bg-line" /> : null}
             {group.map((id) =>
               id === 'fixture' || id === 'fitting' ? withPicker(id) : button(id),
             )}
@@ -160,6 +183,7 @@ export function Toolbar() {
             <IconButton
               label={undo.undoLabel ? `Undo: ${undo.undoLabel}` : 'Undo'}
               icon={<Undo2 />}
+              className={RAIL_BUTTON}
               tooltipSide="right"
               shortcut={<Kbd combo="mod+z" />}
               disabled={!undo.canUndo}
@@ -168,17 +192,19 @@ export function Toolbar() {
             <IconButton
               label={undo.redoLabel ? `Redo: ${undo.redoLabel}` : 'Redo'}
               icon={<Redo2 />}
+              className={RAIL_BUTTON}
               tooltipSide="right"
               shortcut={<Kbd combo="shift+mod+z" />}
               disabled={!undo.canRedo}
               onClick={() => void editor.redo()}
             />
-            <span aria-hidden="true" className="my-1 h-px w-6 bg-line" />
+            <span aria-hidden="true" className="my-1.5 h-px w-7 bg-line" />
           </>
         )}
         <IconButton
           label="Keyboard shortcuts"
           icon={<CircleHelp />}
+          className={RAIL_BUTTON}
           tooltipSide="right"
           shortcut={<Kbd>?</Kbd>}
           onClick={() => store.set({ helpOpen: true })}

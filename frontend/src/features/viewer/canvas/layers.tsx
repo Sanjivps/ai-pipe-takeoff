@@ -260,7 +260,7 @@ function Highlight({ entry, variant }: { entry: AnyItem; variant: 'selected' | '
           <circle
             r={variant === 'selected' ? 9 : 8}
             fill="none"
-            stroke="#1F4BB5"
+            stroke="rgb(var(--accent))"
             strokeWidth={2}
             strokeOpacity={variant === 'selected' ? 1 : 0.35}
           />

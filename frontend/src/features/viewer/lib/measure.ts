@@ -125,18 +125,55 @@ export function padBBox(b: BBox, minSize: number): BBox {
   return [b[0] - padX, b[1] - padY, b[2] + padX, b[3] + padY];
 }
 
-/** Short scale text for chips: `1/4" = 1'-0"`, `NTS`, or null when unknown. */
+/** Short scale text for chips: `1/4" = 1'-0"`, `Not to scale`, or null when unknown. */
 export function scaleShortText(sheet: Pick<SheetOut, 'scale'>): string | null {
   const s = sheet.scale;
-  if (s.nts) return 'NTS';
+  if (s.nts) return 'Not to scale';
   return describeScale(s.pts_per_ft) ?? s.text ?? null;
 }
 
-/** True when the scale needs the estimator's attention. */
-export function scaleNeedsAttention(sheet: Pick<SheetOut, 'scale'>): boolean {
-  const s = sheet.scale;
-  return Boolean(s.warning) || (!s.nts && !s.pts_per_ft);
+/**
+ * Riser diagrams and detail sheets are drawn not to scale: their vertical pipe is counted
+ * from the plans' riser notes and floor elevations, so a missing scale is expected there.
+ */
+export function isNotToScaleSheet(sheet: Pick<SheetOut, 'sheet_type' | 'scale'>): boolean {
+  return (
+    !sheet.scale.pts_per_ft &&
+    (sheet.scale.nts || sheet.sheet_type === 'riser' || sheet.sheet_type === 'detail')
+  );
 }
+
+/** A view's scale has a warning the estimator hasn't settled by calibrating it. */
+export function viewScaleNeedsAttention(view: Pick<ViewOut, 'scale'>): boolean {
+  return Boolean(view.scale.warning) && view.scale.source !== 'calibrated' && !view.scale.nts;
+}
+
+/**
+ * True when the scale needs the estimator's attention: the sheet scale has a warning or is
+ * missing (except on riser and detail sheets, which are not to scale), or any view's scale
+ * has a warning that hasn't been calibrated away.
+ */
+export function scaleNeedsAttention(
+  sheet: Pick<SheetOut, 'scale'> & Partial<Pick<SheetOut, 'views' | 'sheet_type'>>,
+): boolean {
+  const s = sheet.scale;
+  const missing = !s.nts && !s.pts_per_ft;
+  const expectedMissing =
+    missing && (sheet.sheet_type === 'riser' || sheet.sheet_type === 'detail');
+  const sheetWarn = Boolean(s.warning) || (missing && !expectedMissing);
+  return sheetWarn || (sheet.views ?? []).some(viewScaleNeedsAttention);
+}
+
+/** Plain-language source of a scale ("Read from the drawing", "Set by you"…). */
+export const SCALE_SOURCE_LABEL: Record<ScaleOut['source'], string> = {
+  text: 'Read from the drawing',
+  measured: 'Measured from dimensions on the drawing',
+  inferred: 'Estimated from the lettering size',
+  calibrated: 'Set by you',
+  llm: 'Read from the title block with AI assist',
+  default: 'Project default',
+  none: 'Not set',
+};
 
 /** (short side, long side) in inches of prints that are usually half-size reductions. */
 const HALF_SIZE_SHEETS: readonly (readonly [number, number])[] = [

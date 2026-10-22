@@ -81,6 +81,12 @@ export interface ViewerState {
   /** Items opened from a takeoff line or the activity log ("Show on drawing"). */
   highlight: ReadonlySet<ItemKey>;
   highlightInfo: HighlightInfo | null;
+  /** "Calibrate this view" from the scale card: the calibration applies to this view. */
+  calibrateViewId: number | null;
+  /** Items table height in px (null: the default for the window size). */
+  tableHeight: number | null;
+  /** Items table: leave out items shown for reference (counted on another sheet). */
+  hideReference: boolean;
 }
 
 export interface HighlightInfo {
@@ -122,6 +128,9 @@ export function initialViewerState(overrides: Partial<ViewerState> = {}): Viewer
     reviewKey: null,
     highlight: EMPTY_SET,
     highlightInfo: null,
+    calibrateViewId: null,
+    tableHeight: null,
+    hideReference: false,
     ...overrides,
   };
 }
@@ -183,9 +192,9 @@ export function useViewer<T>(selector: (state: ViewerState) => T): T {
 
 const PREFS_KEY = 'estimator.viewer.prefs.v1';
 
-type Prefs = Pick<ViewerState, 'pipeDefaults' | 'imageOpacity' | 'tableOpen'>;
+type Prefs = Pick<ViewerState, 'pipeDefaults' | 'imageOpacity' | 'tableOpen' | 'tableHeight'>;
 
-/** Per-browser conveniences (last pipe system/size, dim level, table open). Never throws. */
+/** Per-browser conveniences (last pipe system/size, dim level, table open and height). Never throws. */
 export function loadPrefs(): Partial<Prefs> {
   try {
     const raw = window.localStorage.getItem(PREFS_KEY);
@@ -203,6 +212,8 @@ export function loadPrefs(): Partial<Prefs> {
     if (typeof parsed.imageOpacity === 'number' && parsed.imageOpacity >= 0.1)
       out.imageOpacity = Math.min(1, parsed.imageOpacity);
     if (typeof parsed.tableOpen === 'boolean') out.tableOpen = parsed.tableOpen;
+    if (typeof parsed.tableHeight === 'number' && parsed.tableHeight >= 120)
+      out.tableHeight = Math.min(900, parsed.tableHeight);
     return out;
   } catch {
     return {};
@@ -215,6 +226,7 @@ export function savePrefs(state: ViewerState): void {
       pipeDefaults: state.pipeDefaults,
       imageOpacity: state.imageOpacity,
       tableOpen: state.tableOpen,
+      tableHeight: state.tableHeight,
     };
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
   } catch {

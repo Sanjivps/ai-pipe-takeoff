@@ -2,17 +2,18 @@
  * Inspector for a multi-selection: bulk reclassify, resize, existing, type, verify, delete.
  * Fields show the shared value, or "Mixed" when the selection disagrees.
  */
-import { CheckCircle2, Crosshair, Trash2 } from 'lucide-react';
+import { CircleCheck, Crosshair, Trash2 } from 'lucide-react';
 import { useId } from 'react';
 
 import { Button, Checkbox, Field, IconButton, Kbd } from '@/components/ui';
 import { formatInteger } from '@/lib/format';
+import { itemReference } from '@/lib/referenceViews';
 
 import { describeEntries } from '../lib/commands';
 import type { AnyItem, ItemKey } from '../lib/items';
 import { formatLengthFtIn } from '../lib/measure';
 import { needsReview } from '../lib/review';
-import { useViewerServices } from '../state/context';
+import { useViewerModel, useViewerServices } from '../state/context';
 import {
   FittingTypeSelect,
   FixtureTypeSelect,
@@ -36,6 +37,7 @@ export function MultiInspector({
   keys: readonly ItemKey[];
 }) {
   const { actions, editor, readOnly = false } = useViewerServices();
+  const { reference } = useViewerModel();
   const sizeId = useId();
   const typeId = useId();
 
@@ -55,18 +57,22 @@ export function MultiInspector({
   const flagged = entries.filter(needsReview).length;
   const unverified = entries.filter((e) => e.item.status !== 'verified').length;
   const totalFt = pipes.reduce((sum, p) => sum + (p.length_ft ?? 0), 0);
+  const referenceCount = entries.filter((e) => itemReference(reference, e.kind, e.item)).length;
+  const summary = [
+    pipes.length > 0 ? `${formatLengthFtIn(totalFt)} of pipe` : null,
+    flagged > 0 ? `${formatInteger(flagged)} need review` : null,
+    referenceCount > 0 ? `${formatInteger(referenceCount)} reference only` : null,
+  ].filter(Boolean);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-start gap-2 border-b border-line px-4 py-3">
+    <div className="flex min-h-0 flex-1 flex-col duration-fast animate-in fade-in-0">
+      <div className="flex items-start gap-2 border-b border-line px-4 py-4">
         <div className="min-w-0 flex-1">
-          <p className="text-xs text-ink-subtle">{formatInteger(entries.length)} selected</p>
+          <p className="num text-xs text-ink-subtle">{formatInteger(entries.length)} selected</p>
           <h2 className="text-base font-semibold text-ink">{describeEntries(entries)}</h2>
-          <p className="num mt-0.5 text-xs text-ink-subtle">
-            {pipes.length > 0 ? `${formatLengthFtIn(totalFt)} of pipe` : null}
-            {pipes.length > 0 && flagged > 0 ? ', ' : null}
-            {flagged > 0 ? `${formatInteger(flagged)} need review` : null}
-          </p>
+          {summary.length > 0 ? (
+            <p className="num mt-1 text-xs text-ink-muted">{summary.join(' · ')}</p>
+          ) : null}
         </div>
         <IconButton
           label="Zoom to selection"
@@ -78,7 +84,12 @@ export function MultiInspector({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {withSystem.length > 0 ? (
+        {readOnly ? (
+          <p className="px-4 py-4 text-sm text-ink-subtle">
+            Select one item to see its system, size and history.
+          </p>
+        ) : null}
+        {!readOnly && withSystem.length > 0 ? (
           <InspectorSection
             title="System"
             aside={fixtures.length > 0 ? 'Fixtures keep their own' : undefined}
@@ -86,17 +97,16 @@ export function MultiInspector({
             <SystemChips
               value={system ?? null}
               mixed={system === undefined}
-              disabled={readOnly}
               onChange={(code) => void editor.updateMany(keys, { system: code }, 'Change system')}
             />
           </InspectorSection>
         ) : null}
 
-        {withSize.length > 0 || onlyFittings || onlyFixtures ? (
+        {!readOnly && (withSize.length > 0 || onlyFittings || onlyFixtures) ? (
           <InspectorSection title="Properties">
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-4">
               {withSize.length > 0 ? (
-                <Field label="Size" id={sizeId} disabled={readOnly}>
+                <Field label="Size" id={sizeId}>
                   <SizeSelect
                     id={sizeId}
                     value={size ?? null}
@@ -109,7 +119,7 @@ export function MultiInspector({
                 </Field>
               ) : null}
               {onlyFittings ? (
-                <Field label="Fitting type" id={typeId} disabled={readOnly}>
+                <Field label="Fitting type" id={typeId}>
                   <FittingTypeSelect
                     id={typeId}
                     value={fittingType ?? null}
@@ -121,7 +131,7 @@ export function MultiInspector({
                 </Field>
               ) : null}
               {onlyFixtures ? (
-                <Field label="Fixture type" id={typeId} disabled={readOnly}>
+                <Field label="Fixture type" id={typeId}>
                   <FixtureTypeSelect
                     id={typeId}
                     value={fixtureType ?? null}
@@ -136,7 +146,6 @@ export function MultiInspector({
                 <Checkbox
                   checked={existing === true}
                   indeterminate={existing === undefined}
-                  disabled={readOnly}
                   onCheckedChange={(checked) =>
                     void editor.updateMany(
                       keys,
@@ -144,8 +153,8 @@ export function MultiInspector({
                       checked ? 'Mark existing' : 'Mark new',
                     )
                   }
-                  label="Existing (E)"
-                  description="Existing items are left out of purchase totals by default."
+                  label="Existing"
+                  description="Existing work is left out of the takeoff unless you include it."
                 />
               ) : null}
             </div>
@@ -154,22 +163,29 @@ export function MultiInspector({
       </div>
 
       {readOnly ? null : (
-        <div className="flex items-center gap-2 border-t border-line px-4 py-3">
-          <Button
-            variant={unverified > 0 ? 'primary' : 'secondary'}
-            className="flex-1"
-            disabled={unverified === 0}
-            leftIcon={<CheckCircle2 />}
-            onClick={() => actions.verifySelection()}
-          >
-            {unverified > 0 ? `Verify ${formatInteger(unverified)}` : 'All verified'}
-          </Button>
+        <div className="flex items-center gap-2 border-t border-line bg-surface px-4 py-3">
+          {unverified > 0 ? (
+            <Button
+              variant="primary"
+              className="flex-1"
+              leftIcon={<CircleCheck />}
+              onClick={() => actions.verifySelection()}
+            >
+              Verify {formatInteger(unverified)}
+            </Button>
+          ) : (
+            <p className="flex h-8 flex-1 items-center gap-2 text-sm font-medium text-success-fg">
+              <CircleCheck className="size-4 text-success" aria-hidden="true" />
+              All verified
+            </p>
+          )}
           <Button
             variant="secondary"
             leftIcon={<Trash2 />}
+            className="hover:border-danger/40 hover:text-danger"
             onClick={() => void editor.remove(keys)}
           >
-            Delete
+            Delete {formatInteger(entries.length)}
           </Button>
         </div>
       )}

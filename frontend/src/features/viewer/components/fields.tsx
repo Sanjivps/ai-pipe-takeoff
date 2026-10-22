@@ -12,7 +12,7 @@ import { fittingTypesOf, fixtureTypesOf } from '../vocabulary';
 const NONE = '__none';
 
 /** Short chip label for a system code. */
-const chipLabel = (code: string) => (code === UNKNOWN_SYSTEM ? 'Unclassified' : code);
+const chipLabel = (code: string) => (code === UNKNOWN_SYSTEM ? 'No system' : code);
 
 export function SystemChips({
   value,
@@ -33,22 +33,21 @@ export function SystemChips({
   const current = value ? vocab.system(value) : null;
   return (
     <div role="radiogroup" aria-label={label} className="flex flex-col gap-2">
-      <div className="grid grid-cols-4 gap-1">
+      <div className="grid grid-cols-3 gap-1">
         {vocab.systems.map((s) => {
           const selected = !mixed && value?.toUpperCase() === s.code;
           const unknown = s.code === UNKNOWN_SYSTEM;
           return (
-            <Tooltip key={s.code} content={s.name} delayDuration={600}>
+            <Tooltip key={s.code} content={unknown ? 'No system' : s.name} delayDuration={600}>
               <button
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                aria-label={s.name}
+                aria-label={unknown ? 'No system' : s.name}
                 disabled={disabled}
                 onClick={() => onChange(s.code)}
                 className={cn(
-                  'focus-ring flex h-7 min-w-0 items-center gap-1.5 rounded border px-1.5 text-xs font-medium transition-colors duration-100 disabled:cursor-not-allowed',
-                  unknown && 'col-span-2',
+                  'focus-ring flex h-7 min-w-0 items-center gap-1.5 rounded border px-2 text-xs font-medium transition-colors duration-fast disabled:cursor-not-allowed',
                   selected
                     ? 'border-accent bg-accent-subtle text-accent-fg'
                     : 'border-line bg-surface text-ink-muted enabled:hover:border-line-strong enabled:hover:text-ink disabled:opacity-60',
@@ -59,14 +58,18 @@ export function SystemChips({
                   className="size-2 shrink-0 rounded-full ring-1 ring-inset ring-black/10"
                   style={{ backgroundColor: s.color }}
                 />
-                <span className="truncate">{chipLabel(s.code)}</span>
+                <span className="whitespace-nowrap">{chipLabel(s.code)}</span>
               </button>
             </Tooltip>
           );
         })}
       </div>
-      <p className="text-xs text-ink-subtle">
-        {mixed ? 'Several systems selected' : current ? current.name : 'No system'}
+      <p className="text-xs text-ink-subtle" aria-live="polite">
+        {mixed
+          ? 'Several systems selected'
+          : current && current.code !== UNKNOWN_SYSTEM
+            ? current.name
+            : 'No system yet. Pick one above.'}
       </p>
     </div>
   );

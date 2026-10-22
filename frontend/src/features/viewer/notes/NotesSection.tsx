@@ -17,6 +17,7 @@ import { useVocabulary } from '@/lib/systems';
 import { InspectorSection } from '../inspector/InspectorSection';
 import { itemKey } from '../lib/items';
 import { useViewerServices } from '../state/context';
+import { displayTitle } from '../lib/text';
 import { framingBox, setNoteFocus, useNoteFocus } from './noteFocus';
 
 /** General-note blocks show this many items before "Show all". */
@@ -52,7 +53,7 @@ export function NotesSection({ sheetId }: { sheetId: string }) {
     >
       {!data.read ? (
         <p className="text-xs text-ink-subtle">
-          This sheet was analyzed before notes were read. Re-analyze it to read its notes.
+          This sheet was analyzed before notes were read. Re-analyze it (More menu) to read them.
         </p>
       ) : null}
       <div className="flex flex-col gap-3">
@@ -80,8 +81,8 @@ function NoteBlock({
   const items = keyed || showAll ? block.items : block.items.slice(0, COLLAPSED_ITEMS);
   return (
     <div>
-      <p className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-subtle">
-        {block.heading.replace(/:\s*$/, '')}
+      <p className="mb-1.5 text-xs font-medium text-ink-subtle" title={block.heading}>
+        {displayTitle(block.heading.replace(/:\s*$/, ''))}
         {keyed ? <span className="sr-only"> (keyed notes)</span> : null}
       </p>
       <ol className="flex flex-col gap-1">
@@ -101,7 +102,7 @@ function NoteBlock({
       {!keyed && block.items.length > COLLAPSED_ITEMS ? (
         <button
           type="button"
-          className="focus-ring mt-1 rounded text-xs font-medium text-accent hover:underline"
+          className="focus-ring mt-1.5 rounded-sm text-xs font-medium text-accent hover:underline"
           onClick={() => setShowAll((v) => !v)}
         >
           {showAll ? 'Show fewer' : `Show all ${block.items.length} notes`}
@@ -129,7 +130,7 @@ function KeyedItem({
     <span
       aria-hidden="true"
       className={cn(
-        'num flex h-5 min-w-5 shrink-0 items-center justify-center rounded border px-1 text-[11px]',
+        'num flex h-5 min-w-5 shrink-0 items-center justify-center rounded border px-1 text-2xs',
         active
           ? 'border-warning-fg bg-warning-subtle text-warning-fg'
           : 'border-line text-ink-muted',
@@ -172,7 +173,7 @@ function KeyedItem({
         {number}
         <span className="min-w-0 flex-1">{item.text}</span>
         <span className="flex shrink-0 items-start gap-0.5 pt-0.5 text-ink-subtle">
-          {boxes.length > 1 ? <span className="num text-[11px]">{boxes.length}</span> : null}
+          {boxes.length > 1 ? <span className="num text-2xs">{boxes.length}</span> : null}
           <Crosshair className="size-3.5 opacity-60 group-hover:opacity-100" aria-hidden="true" />
         </span>
       </button>
@@ -185,7 +186,7 @@ function ScheduleFlags({ data }: { data: SheetNotesOut }) {
   const vocab = useVocabulary();
   return (
     <div>
-      <p className="mb-1 flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-ink-subtle">
+      <p className="mb-1.5 flex items-center gap-1 text-xs font-medium text-ink-subtle">
         <ListChecks className="size-3.5" aria-hidden="true" />
         Fixture schedule check
       </p>
@@ -227,9 +228,7 @@ function ScheduleFlags({ data }: { data: SheetNotesOut }) {
 function Specifications({ data }: { data: SheetNotesOut }) {
   return (
     <div>
-      <p className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-subtle">
-        Specification sections
-      </p>
+      <p className="mb-1.5 text-xs font-medium text-ink-subtle">Specification sections</p>
       <ul className="flex flex-col gap-1">
         {data.specifications.map((s) => (
           <li key={`${s.number}-${s.title}`}>

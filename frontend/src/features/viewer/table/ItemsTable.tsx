@@ -1,15 +1,25 @@
 /**
  * Bottom items table: Pipes / Fittings / Fixtures with sortable columns and review filters.
  * Clicking a row selects the item and brings it into view. Rows are windowed so sheets with
- * thousands of pipes scroll smoothly.
+ * thousands of pipes scroll smoothly. The table's height can be dragged and is remembered.
  */
-import { ChevronDown, ChevronUp } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 
 import type { FittingOut, FixtureOut, ItemKind, PipeOut } from '@/api/types';
 import {
-  Badge,
+  Button,
+  Checkbox,
   ColorDot,
+  CountBadge,
   IconButton,
   Kbd,
   SegmentedControl,
@@ -22,7 +32,7 @@ import {
   type SortDirection,
 } from '@/components/ui';
 import { formatInteger, formatPercent } from '@/lib/format';
-import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
+import { UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 import { itemReference, referenceLabel } from '@/lib/referenceViews';
 
@@ -36,6 +46,11 @@ import { fittingName, fixtureName } from '../vocabulary';
 const ROW_H = 32;
 const OVERSCAN = 8;
 export const TABLE_HEIGHT = 248;
+/** Drag limits for the table's height (px). */
+const MIN_HEIGHT = 120;
+const maxHeight = () => Math.max(MIN_HEIGHT, Math.round(window.innerHeight * 0.6));
+/** Confidence is shown only where it matters: below this. */
+const SHOW_CONFIDENCE_BELOW = 0.8;
 
 type SortKey = 'system' | 'size' | 'length' | 'confidence' | 'status' | 'type' | 'tag';
 
@@ -61,7 +76,9 @@ function useColumns(kind: ItemKind): Column[] {
         return (
           <span className="flex min-w-0 items-center gap-2">
             <ColorDot color={vocab.systemColor(code)} />
-            <span className="truncate">{vocab.systemName(code)}</span>
+            <span className={cn('truncate', isUnknown(code) && 'text-warning-fg')}>
+              {isUnknown(code) ? 'No system' : vocab.systemName(code)}
+            </span>
           </span>
         );
       },
@@ -83,11 +100,14 @@ function useColumns(kind: ItemKind): Column[] {
       label: 'Confidence',
       numeric: true,
       width: 104,
+      // Only low confidence is worth reading; the rest would be noise on every row.
       render: (e) =>
         e.item.source === 'manual' ? (
-          <span className="text-ink-subtle">Manual</span>
+          <span className="text-ink-subtle">By hand</span>
+        ) : e.item.confidence < SHOW_CONFIDENCE_BELOW ? (
+          <span className="text-warning-fg">{formatPercent(e.item.confidence * 100, 0)}</span>
         ) : (
-          formatPercent(e.item.confidence * 100, 0)
+          <span className="sr-only">{formatPercent(e.item.confidence * 100, 0)}</span>
         ),
       value: (e) => (e.item.source === 'manual' ? 2 : e.item.confidence),
     };
@@ -95,11 +115,7 @@ function useColumns(kind: ItemKind): Column[] {
       key: 'status',
       label: 'Status',
       width: 104,
-      render: (e) => (
-        <Badge tone={ITEM_STATUS[e.item.status].tone} dot>
-          {ITEM_STATUS[e.item.status].label}
-        </Badge>
-      ),
+      render: (e) => <StatusText status={e.item.status} />,
       value: (e) => STATUS_ORDER[e.item.status],
     };
     switch (kind) {
@@ -116,7 +132,7 @@ function useColumns(kind: ItemKind): Column[] {
               const p = e.item as PipeOut;
               return (
                 <>
-                  {p.existing ? <span className="mr-1.5 text-xs text-ink-subtle">(E)</span> : null}
+                  {p.existing ? <ExistingMark /> : null}
                   {formatLengthFtIn(p.length_ft)}
                 </>
               );
@@ -135,8 +151,8 @@ function useColumns(kind: ItemKind): Column[] {
               const f = e.item as FittingOut;
               return (
                 <>
-                  {f.existing ? <span className="mr-1.5 text-xs text-ink-subtle">(E)</span> : null}
                   {fittingName(vocab, f.type)}
+                  {f.existing ? <ExistingMark after /> : null}
                 </>
               );
             },
@@ -167,6 +183,33 @@ function useColumns(kind: ItemKind): Column[] {
         ];
     }
   }, [kind, vocab]);
+}
+
+const isUnknown = (code: string | null | undefined) =>
+  !code || code.toUpperCase() === UNKNOWN_SYSTEM;
+
+/** "Existing" beside a figure: left out of the takeoff unless included. */
+function ExistingMark({ after = false }: { after?: boolean }) {
+  return (
+    <span
+      className={cn('text-xs text-ink-subtle', after ? 'ml-1.5' : 'mr-1.5')}
+      title="Existing work, left out of the takeoff unless you include it"
+    >
+      Existing
+    </span>
+  );
+}
+
+/** Quiet status text: verified stands out, the rest stays out of the way. */
+function StatusText({ status }: { status: AnyItem['item']['status'] }) {
+  if (status === 'verified')
+    return (
+      <span className="inline-flex items-center gap-1 text-success-fg">
+        <Check className="size-3.5" aria-hidden="true" strokeWidth={2.25} />
+        Verified
+      </span>
+    );
+  return <span className="text-ink-subtle">{status === 'edited' ? 'Edited' : 'Detected'}</span>;
 }
 
 function compare(a: string | number | null, b: string | number | null): number {
@@ -208,6 +251,8 @@ export function ItemsTable() {
   const tab = useViewer((s) => s.tableTab);
   const filter = useViewer((s) => s.tableFilter);
   const selection = useViewer((s) => s.selection);
+  const hideReference = useViewer((s) => s.hideReference);
+  const tableHeight = useViewer((s) => s.tableHeight);
   const columns = useColumns(tab);
   const [sort, setSort] = useState<{ key: SortKey; dir: Exclude<SortDirection, false> } | null>(
     null,
@@ -225,8 +270,17 @@ export function ItemsTable() {
     [model.detail],
   );
 
+  // Items on this tab shown only for reference (counted on another sheet or plan).
+  const referenceCount = useMemo(
+    () =>
+      entriesOf(tab, model).filter((e) => itemReference(model.reference, e.kind, e.item)).length,
+    [tab, model],
+  );
+  const total = useMemo(() => entriesOf(tab, model).length, [tab, model]);
+
   const rows = useMemo(() => {
     let list = entriesOf(tab, model);
+    if (hideReference) list = list.filter((e) => !itemReference(model.reference, e.kind, e.item));
     if (filter === 'review') list = list.filter(needsReview);
     if (filter === 'unverified') list = list.filter((e) => e.item.status !== 'verified');
     if (sort) {
@@ -244,7 +298,8 @@ export function ItemsTable() {
       }
     }
     return list;
-  }, [tab, model, filter, sort, columns]);
+  }, [tab, model, filter, sort, columns, hideReference]);
+  const filtered = filter !== 'all' || (hideReference && referenceCount > 0);
 
   // Keep the selected row in view when the selection changes elsewhere (canvas, review).
   const selectedIndex = useMemo(() => {
@@ -318,15 +373,68 @@ export function ItemsTable() {
     actions.focusItem(key);
   };
 
+  // Drag the top edge to resize; double-click resets. Arrow keys work on the handle too.
+  const sectionRef = useRef<HTMLElement>(null);
+  const setHeight = (h: number | null) =>
+    store.set({
+      tableHeight: h == null ? null : Math.round(Math.min(maxHeight(), Math.max(MIN_HEIGHT, h))),
+    });
+  const onResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !sectionRef.current) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = sectionRef.current.getBoundingClientRect().height;
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setHeight(startH - (ev.clientY - startY));
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  };
+  const onResizeKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const h = sectionRef.current?.getBoundingClientRect().height ?? TABLE_HEIGHT;
+    setHeight(h + (e.key === 'ArrowUp' ? 32 : -32));
+  };
+
   return (
     <section
+      ref={sectionRef}
       aria-label="Items"
-      className="flex shrink-0 flex-col border-t border-line bg-surface"
+      className="relative flex shrink-0 flex-col border-t border-line bg-surface"
       // Leaves the drawing most of the height on a laptop screen, more rows on a large one.
-      style={{ height: open ? `clamp(176px, 27vh, ${TABLE_HEIGHT + 56}px)` : undefined }}
+      style={{
+        height: open
+          ? tableHeight != null
+            ? `${tableHeight}px`
+            : `clamp(176px, 27vh, ${TABLE_HEIGHT + 56}px)`
+          : undefined,
+      }}
     >
-      <div className="flex h-10 shrink-0 items-center gap-4 border-b border-line px-3">
-        <div role="tablist" aria-label="Item type" className="flex items-center gap-1">
+      {open ? (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize the items table"
+          aria-valuemin={MIN_HEIGHT}
+          tabIndex={0}
+          title="Drag to resize. Double-click to reset."
+          onPointerDown={onResizeStart}
+          onDoubleClick={() => setHeight(null)}
+          onKeyDown={onResizeKey}
+          className="focus-ring-inset group absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize touch-none"
+        >
+          <span className="pointer-events-none absolute inset-x-0 top-[3px] h-0.5 bg-accent opacity-0 transition-opacity duration-fast group-hover:opacity-60 group-active:opacity-100" />
+        </div>
+      ) : null}
+      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3">
+        <div role="tablist" aria-label="Item type" className="flex items-center gap-0.5">
           {(['pipe', 'fitting', 'fixture'] as const).map((k) => (
             <button
               key={k}
@@ -335,28 +443,47 @@ export function ItemsTable() {
               aria-selected={tab === k}
               onClick={() => store.set({ tableTab: k, tableOpen: true })}
               className={cn(
-                'focus-ring flex h-7 items-center gap-1.5 rounded px-2 text-sm font-medium',
-                tab === k && open ? 'bg-muted text-ink' : 'text-ink-muted hover:text-ink',
+                'focus-ring flex h-7 items-center gap-1.5 rounded px-2 text-sm font-medium transition-colors duration-fast',
+                tab === k && open
+                  ? 'bg-muted text-ink'
+                  : 'text-ink-muted hover:bg-subtle hover:text-ink',
               )}
             >
               {k === 'pipe' ? 'Pipes' : k === 'fitting' ? 'Fittings' : 'Fixtures'}
-              <span className="num text-xs font-normal text-ink-subtle">
-                {formatInteger(counts[k])}
-              </span>
+              <CountBadge
+                count={counts[k]}
+                tone={tab === k && open ? 'accent' : 'neutral'}
+                className={tab === k && open ? '' : 'bg-transparent'}
+              />
             </button>
           ))}
         </div>
         {open ? (
-          <SegmentedControl
-            size="sm"
-            aria-label="Filter"
-            value={filter}
-            onValueChange={(v) => store.set({ tableFilter: v })}
-            options={FILTERS}
-          />
+          <>
+            <span aria-hidden="true" className="h-5 w-px bg-line" />
+            <SegmentedControl
+              size="sm"
+              aria-label="Filter"
+              value={filter}
+              onValueChange={(v) => store.set({ tableFilter: v })}
+              options={FILTERS}
+            />
+            {referenceCount > 0 ? (
+              <Checkbox
+                checked={hideReference}
+                onCheckedChange={(v) => store.set({ hideReference: v })}
+                label={`Hide reference only (${formatInteger(referenceCount)})`}
+                className="text-xs max-lg:hidden"
+              />
+            ) : null}
+          </>
         ) : null}
-        <span className="num ml-auto text-xs text-ink-subtle">
-          {open ? `${formatInteger(rows.length)} shown` : null}
+        <span className="num ml-auto whitespace-nowrap text-xs text-ink-subtle" aria-live="polite">
+          {open
+            ? filtered
+              ? `${formatInteger(rows.length)} of ${formatInteger(total)}`
+              : `${formatInteger(rows.length)} ${rows.length === 1 ? 'item' : 'items'}`
+            : null}
         </span>
         <IconButton
           label={open ? 'Hide table' : 'Show table'}
@@ -374,17 +501,46 @@ export function ItemsTable() {
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         >
           {rows.length === 0 ? (
-            <p className="px-4 py-6 text-center text-sm text-ink-subtle">
-              {filter === 'review'
-                ? 'Nothing here needs review.'
-                : filter === 'unverified'
-                  ? 'Everything here is verified.'
+            <div className="flex flex-col items-center gap-2 px-4 py-8 text-center duration-fast animate-in fade-in-0">
+              <p className="text-sm font-medium text-ink">
+                {filtered && total > 0
+                  ? filter === 'review'
+                    ? 'Nothing here needs review.'
+                    : filter === 'unverified'
+                      ? 'Everything here is verified.'
+                      : 'No items match these filters.'
                   : tab === 'pipe'
-                    ? 'No pipes on this sheet. Draw one with the pipe tool (P).'
+                    ? 'No pipe on this sheet yet.'
                     : tab === 'fitting'
-                      ? 'No fittings on this sheet. Add one with the fitting tool (F).'
-                      : 'No fixtures on this sheet. Count them with C, or by example with E.'}
-            </p>
+                      ? 'No fittings on this sheet yet.'
+                      : 'No fixtures on this sheet yet.'}
+              </p>
+              {filtered && total > 0 ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => store.set({ tableFilter: 'all', hideReference: false })}
+                >
+                  Show all {tab === 'pipe' ? 'pipe' : tab === 'fitting' ? 'fittings' : 'fixtures'}
+                </Button>
+              ) : (
+                <p className="text-xs text-ink-subtle">
+                  {tab === 'pipe' ? (
+                    <>
+                      Draw it with Draw pipe (<Kbd>P</Kbd>).
+                    </>
+                  ) : tab === 'fitting' ? (
+                    <>
+                      Add one with Add fitting (<Kbd>F</Kbd>).
+                    </>
+                  ) : (
+                    <>
+                      Count them with Count fixture (<Kbd>C</Kbd>) or by example (<Kbd>E</Kbd>).
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
           ) : (
             <Table dense className="table-fixed select-none">
               <THead>
@@ -420,7 +576,10 @@ export function ItemsTable() {
                       tabIndex={0}
                       title={refText}
                       data-reference={ref ? 'true' : undefined}
-                      className={cn('outline-offset-[-2px]', ref && 'text-ink-subtle opacity-60')}
+                      className={cn(
+                        'outline-offset-[-2px]',
+                        ref && 'text-ink-subtle [&_td]:opacity-70',
+                      )}
                       onClick={(e) =>
                         onRowClick(
                           key,
@@ -439,12 +598,13 @@ export function ItemsTable() {
                           <span
                             role="img"
                             aria-label="Needs review"
-                            className="block size-2 rounded-full bg-[#D97706]"
+                            className="block size-2 rounded-full bg-review ring-1 ring-surface"
                           />
                         ) : refText ? (
                           <span
                             role="img"
                             aria-label={refText}
+                            title={refText}
                             className="block size-2 rounded-full border border-ink-subtle"
                           />
                         ) : null}

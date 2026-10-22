@@ -1,59 +1,145 @@
-/** Notices shown above the canvas: flattened (raster) sheets, analysis in progress/failed. */
-import { ImageIcon, Loader2, TriangleAlert } from 'lucide-react';
+/**
+ * One-line notices above the canvas: a scanned (image-only) sheet, analysis in progress, and
+ * analysis failed. Each says what it means for the estimator and offers the next step; the
+ * scanned notice keeps its longer explanation behind "Details" and can be dismissed per
+ * sheet (remembered in this browser).
+ */
+import { CircleAlert, ImageIcon, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 
 import type { SheetOut } from '@/api/types';
+import { Popover, PopoverContent, PopoverTrigger, Spinner } from '@/components/ui';
+import { cn } from '@/lib/cn';
+
+const DISMISS_KEY = 'estimator.viewer.scanBanner.';
+
+function readDismissed(sheetId: string): boolean {
+  try {
+    return window.localStorage.getItem(DISMISS_KEY + sheetId) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeDismissed(sheetId: string): void {
+  try {
+    window.localStorage.setItem(DISMISS_KEY + sheetId, '1');
+  } catch {
+    // Storage unavailable: the notice shows again next time.
+  }
+}
+
+const TONES = {
+  warning: 'border-warning/25 bg-warning-subtle text-warning-fg [&_[data-icon]]:text-warning',
+  info: 'border-info/20 bg-info-subtle text-info-fg [&_[data-icon]]:text-info',
+  danger: 'border-danger/25 bg-danger-subtle text-danger-fg [&_[data-icon]]:text-danger',
+} as const;
+
+function Bar({
+  tone,
+  icon,
+  role = 'note',
+  children,
+  actions,
+}: {
+  tone: keyof typeof TONES;
+  icon: ReactNode;
+  role?: 'note' | 'status' | 'alert';
+  children: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div
+      role={role}
+      className={cn(
+        'flex min-h-9 shrink-0 items-center gap-2.5 border-b px-4 py-1.5 text-sm duration-base animate-in fade-in-0 slide-in-from-top-1',
+        TONES[tone],
+      )}
+    >
+      <span data-icon aria-hidden="true" className="flex shrink-0 [&_svg]:size-4">
+        {icon}
+      </span>
+      <p className="min-w-0 flex-1 truncate">{children}</p>
+      {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
+    </div>
+  );
+}
+
+const LINK =
+  'focus-ring rounded-sm px-1 text-sm font-medium underline-offset-2 hover:underline data-[state=open]:underline';
+
+function ScannedBanner({ sheet }: { sheet: SheetOut }) {
+  const [dismissed, setDismissed] = useState(() => readDismissed(sheet.id));
+  if (dismissed) return null;
+  const traced = sheet.has_vector;
+  return (
+    <Bar
+      tone="warning"
+      icon={<ImageIcon />}
+      actions={
+        <>
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" className={LINK}>
+                Details
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 text-sm" aria-label="About scanned sheets">
+              <p className="font-medium text-ink">
+                {traced ? 'Traced from a scanned image' : 'A scanned image'}
+              </p>
+              <p className="mt-1 text-ink-muted">
+                {traced
+                  ? 'Pipes, labels and tags were traced from the picture, so every item is marked for review. Calibrate the scale from a known dimension first, then fix or add what was missed with Draw pipe and Count fixture.'
+                  : 'Pipes and fixtures can’t be found automatically on a picture. Calibrate the scale from a known dimension, then take the sheet off by hand with Draw pipe and Count fixture.'}
+              </p>
+            </PopoverContent>
+          </Popover>
+          <button
+            type="button"
+            aria-label="Dismiss for this sheet"
+            title="Dismiss for this sheet"
+            onClick={() => {
+              writeDismissed(sheet.id);
+              setDismissed(true);
+            }}
+            className="focus-ring flex size-6 items-center justify-center rounded text-current opacity-70 transition-opacity duration-fast hover:bg-ink/5 hover:opacity-100"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </>
+      }
+    >
+      {traced ? (
+        <>
+          <span className="font-medium">Scanned sheet.</span> Items were traced from the image, so
+          check sizes and runs.
+        </>
+      ) : (
+        <>
+          <span className="font-medium">This sheet is a scanned image</span>, so take it off by
+          hand.
+        </>
+      )}
+    </Bar>
+  );
+}
 
 export function SheetBanners({ sheet }: { sheet: SheetOut }) {
   return (
     <>
-      {sheet.is_raster && sheet.has_vector ? (
-        <div
-          role="note"
-          className="flex shrink-0 items-start gap-3 border-b border-warning/30 bg-warning-subtle px-4 py-2 text-sm text-warning-fg"
-        >
-          <ImageIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>
-            <span className="font-medium">
-              Detected from a scanned image — check sizes and runs.
-            </span>{' '}
-            Pipes, labels and tags were traced from the picture, so every item is flagged for
-            review. Calibrate the scale from a known dimension first, then fix or add what was
-            missed with Draw pipe and Count.
-          </p>
-        </div>
-      ) : sheet.is_raster ? (
-        <div
-          role="note"
-          className="flex shrink-0 items-start gap-3 border-b border-warning/30 bg-warning-subtle px-4 py-2 text-sm text-warning-fg"
-        >
-          <ImageIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>
-            <span className="font-medium">This sheet is a scanned image</span>, so pipes and
-            fixtures can’t be found automatically. Calibrate the scale from a known dimension, then
-            take it off by hand with Draw pipe and Count.
-          </p>
-        </div>
-      ) : null}
+      {sheet.is_raster ? <ScannedBanner key={sheet.id} sheet={sheet} /> : null}
       {sheet.status === 'analyzing' || sheet.status === 'pending' ? (
-        <div
-          role="status"
-          className="flex shrink-0 items-center gap-3 border-b border-accent-muted bg-accent-subtle px-4 py-2 text-sm text-accent-fg"
-        >
-          <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-          Analyzing this sheet. Detected items appear when it finishes.
-        </div>
+        <Bar tone="info" role="status" icon={<Spinner size="xs" />}>
+          <span className="font-medium">Analyzing this sheet.</span> Detected items appear here when
+          it finishes.
+        </Bar>
       ) : null}
       {sheet.status === 'error' ? (
-        <div
-          role="alert"
-          className="flex shrink-0 items-start gap-3 border-b border-danger/30 bg-danger-subtle px-4 py-2 text-sm text-danger-fg"
-        >
-          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>
-            <span className="font-medium">Analysis failed for this sheet.</span> You can still take
-            it off by hand, or try Re-analyze.
-          </p>
-        </div>
+        <Bar tone="danger" role="alert" icon={<CircleAlert />}>
+          <span className="font-medium">This sheet couldn’t be analyzed.</span> Take it off by hand,
+          or re-analyze it from the More menu.
+        </Bar>
       ) : null}
     </>
   );

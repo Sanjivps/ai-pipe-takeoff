@@ -12,6 +12,7 @@ import type { FittingOut, RiserInfo } from '@/api/types';
 import { Field, Input, NumberInput, Select } from '@/components/ui';
 import { PROBLEM_TEXT, runForMark, useRiserReport, verticalText } from '@/features/risers/api';
 
+import { Facts } from '../inspector/Facts';
 import { InspectorSection } from '../inspector/InspectorSection';
 import { useViewerServices } from '../state/context';
 
@@ -67,15 +68,16 @@ function TagInput({
 export function ComponentTagField({ fitting }: { fitting: FittingOut }) {
   const { readOnly = false } = useViewerServices();
   const id = useId();
+  if (readOnly) {
+    return (
+      <InspectorSection title="Tag">
+        <Facts facts={[{ label: 'Tag', value: fitting.tag ?? '—' }]} />
+      </InspectorSection>
+    );
+  }
   return (
     <InspectorSection title="Tag">
-      <Field
-        label="Tag"
-        id={id}
-        hint="As written on the plan, e.g. BV-1."
-        disabled={readOnly}
-        hideLabel
-      >
+      <Field label="Tag" id={id} hint="As written on the plan, e.g. BV-1." hideLabel>
         <TagInput fitting={fitting} id={id} placeholder="No tag" />
       </Field>
     </InspectorSection>
@@ -115,8 +117,8 @@ export function RiserFields({ fitting }: { fitting: FittingOut }) {
 
   return (
     <InspectorSection title="Riser">
-      <div className="flex flex-col gap-3">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+      <div className="flex flex-col gap-4">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
           <dt className="text-ink-subtle">Vertical pipe</dt>
           <dd
             className={`num text-right font-medium ${run?.vertical_ft != null ? 'text-ink' : 'text-warning-fg'}`}
@@ -147,77 +149,95 @@ export function RiserFields({ fitting }: { fitting: FittingOut }) {
         ) : run?.problem ? (
           <p className="text-xs text-warning-fg">{PROBLEM_TEXT[run.problem] ?? run.problem}</p>
         ) : null}
-        <Field
-          label="Riser tag"
-          id={ids.tag}
-          hint="Ties the same riser together on every level."
-          disabled={readOnly}
-        >
-          <TagInput fitting={fitting} id={ids.tag} placeholder="e.g. WS-1" />
-        </Field>
-        <Field label="Direction" id={ids.dir} disabled={readOnly}>
-          <Select
-            id={ids.dir}
-            size="sm"
-            value={info.direction ?? NONE}
-            options={DIRECTIONS}
-            onValueChange={(v) =>
-              save(
-                { direction: v === NONE ? null : (v as RiserInfo['direction']) },
-                'Change riser direction',
-              )
-            }
+        {readOnly ? (
+          <Facts
+            facts={[
+              { label: 'Riser tag', value: fitting.tag ?? '—' },
+              {
+                label: 'Direction',
+                value: DIRECTIONS.find((d) => d.value === (info.direction ?? NONE))?.label,
+              },
+              { label: 'Level of this plan', value: info.level ?? 'Not set' },
+              { label: 'From level', value: info.bottom_level ?? 'Automatic' },
+              { label: 'To level', value: info.top_level ?? 'Automatic' },
+              info.length_ft != null
+                ? { label: 'Vertical length', value: `${info.length_ft} ft`, numeric: true }
+                : null,
+            ]}
           />
-        </Field>
-        <Field label="Level of this plan" id={ids.level} disabled={readOnly}>
-          <Select
-            id={ids.level}
-            size="sm"
-            value={info.level ?? NONE}
-            options={levelOptions}
-            onValueChange={(v) => save({ level: v === NONE ? null : v }, 'Change riser level')}
-          />
-        </Field>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="From level" id={ids.bottom} disabled={readOnly}>
-            <Select
-              id={ids.bottom}
-              size="sm"
-              value={info.bottom_level ?? NONE}
-              options={[{ value: NONE, label: 'Automatic' }, ...levelOptions.slice(1)]}
-              onValueChange={(v) =>
-                save({ bottom_level: v === NONE ? null : v }, 'Change riser levels')
-              }
-            />
-          </Field>
-          <Field label="To level" id={ids.top} disabled={readOnly}>
-            <Select
-              id={ids.top}
-              size="sm"
-              value={info.top_level ?? NONE}
-              options={[{ value: NONE, label: 'Automatic' }, ...levelOptions.slice(1)]}
-              onValueChange={(v) =>
-                save({ top_level: v === NONE ? null : v }, 'Change riser levels')
-              }
-            />
-          </Field>
-        </div>
-        <Field
-          label="Vertical length"
-          id={ids.len}
-          hint="Leave empty to measure it floor to floor."
-          disabled={readOnly}
-        >
-          <NumberInput
-            id={ids.len}
-            size="sm"
-            value={info.length_ft ?? null}
-            min={0}
-            max={2000}
-            suffix="ft"
-            onChange={(v) => save({ length_ft: v }, 'Set riser length')}
-          />
-        </Field>
+        ) : (
+          <>
+            <Field
+              label="Riser tag"
+              id={ids.tag}
+              hint="Ties the same riser together on every level."
+            >
+              <TagInput fitting={fitting} id={ids.tag} placeholder="e.g. WS-1" />
+            </Field>
+            <Field label="Direction" id={ids.dir}>
+              <Select
+                id={ids.dir}
+                size="sm"
+                value={info.direction ?? NONE}
+                options={DIRECTIONS}
+                onValueChange={(v) =>
+                  save(
+                    { direction: v === NONE ? null : (v as RiserInfo['direction']) },
+                    'Change riser direction',
+                  )
+                }
+              />
+            </Field>
+            <Field label="Level of this plan" id={ids.level}>
+              <Select
+                id={ids.level}
+                size="sm"
+                value={info.level ?? NONE}
+                options={levelOptions}
+                onValueChange={(v) => save({ level: v === NONE ? null : v }, 'Change riser level')}
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="From level" id={ids.bottom}>
+                <Select
+                  id={ids.bottom}
+                  size="sm"
+                  value={info.bottom_level ?? NONE}
+                  options={[{ value: NONE, label: 'Automatic' }, ...levelOptions.slice(1)]}
+                  onValueChange={(v) =>
+                    save({ bottom_level: v === NONE ? null : v }, 'Change riser levels')
+                  }
+                />
+              </Field>
+              <Field label="To level" id={ids.top}>
+                <Select
+                  id={ids.top}
+                  size="sm"
+                  value={info.top_level ?? NONE}
+                  options={[{ value: NONE, label: 'Automatic' }, ...levelOptions.slice(1)]}
+                  onValueChange={(v) =>
+                    save({ top_level: v === NONE ? null : v }, 'Change riser levels')
+                  }
+                />
+              </Field>
+            </div>
+            <Field
+              label="Vertical length"
+              id={ids.len}
+              hint="Leave empty to measure it floor to floor."
+            >
+              <NumberInput
+                id={ids.len}
+                size="sm"
+                value={info.length_ft ?? null}
+                min={0}
+                max={2000}
+                suffix="ft"
+                onChange={(v) => save({ length_ft: v }, 'Set riser length')}
+              />
+            </Field>
+          </>
+        )}
       </div>
     </InspectorSection>
   );

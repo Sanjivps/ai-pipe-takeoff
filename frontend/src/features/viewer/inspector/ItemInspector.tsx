@@ -1,20 +1,31 @@
 /**
- * Inspector for one selected item: reclassify (system), size, existing, type, tag; review
- * state with the reasons it was flagged; Mark verified and Delete.
+ * Inspector for one selected item: what it is and where it came from, why it needs review,
+ * then its system, size, existing, type and tag; its history; and Mark verified / Delete.
+ * A view-only account sees the same values as text.
  */
-import { AlertTriangle, CheckCircle2, Crosshair, Info, Trash2 } from 'lucide-react';
+import { CircleCheck, Crosshair, Info, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 import type { FittingOut, FixtureOut, PipeOut } from '@/api/types';
-import { Badge, Button, ColorDot, Field, IconButton, Input, Kbd, Switch } from '@/components/ui';
+import {
+  Button,
+  ColorDot,
+  Field,
+  IconButton,
+  Input,
+  Kbd,
+  StatusBadge,
+  Switch,
+} from '@/components/ui';
 import { formatPercent } from '@/lib/format';
-import { itemReference, referenceLabel } from '@/lib/referenceViews';
+import { itemReference } from '@/lib/referenceViews';
 import { HistoryList } from '@/features/history/HistoryList';
-import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
+import { UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
+import { COMPONENT_TYPES, RISER_TYPE } from '@/api/typesRisers';
 
 import { type AnyItem, itemKey } from '../lib/items';
 import { formatLengthFtIn, scaleAt } from '../lib/measure';
-import { isSuggestion, reviewReasonLabels } from '../lib/review';
+import { isSuggestion, LOW_CONFIDENCE, needsReview, reviewReasonLabels } from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { fittingName, fixtureName } from '../vocabulary';
 import {
@@ -23,9 +34,9 @@ import {
   SizeSelect,
   SystemChips,
 } from '../components/fields';
-import { InspectorSection } from './InspectorSection';
-import { COMPONENT_TYPES, RISER_TYPE } from '@/api/typesRisers';
 import { ComponentTagField, RiserFields } from '../risers/RiserFields';
+import { Facts } from './Facts';
+import { InspectorSection } from './InspectorSection';
 
 /** End with a period unless the text already ends with punctuation. */
 function sentence(text: string): string {
@@ -33,17 +44,20 @@ function sentence(text: string): string {
   return /[.!?:;…]$/.test(t) ? t : `${t}.`;
 }
 
+const EXISTING_HELP = 'Existing work is left out of the takeoff unless you include it.';
+
+/** Why the item needs review, as one amber line. */
 function ReviewNotice({ entry }: { entry: AnyItem }) {
   const reasons = reviewReasonLabels(entry);
   if (reasons.length === 0) return null;
   return (
-    <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
-      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <div>
-        <p className="font-medium">Needs review</p>
-        <p className="text-xs">{sentence(reasons.join('. '))}</p>
-      </div>
-    </div>
+    <p className="flex items-start gap-2 text-sm text-warning-fg">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+      <span>
+        <span className="font-medium">Needs review: </span>
+        {sentence(reasons.join('. '))}
+      </span>
+    </p>
   );
 }
 
@@ -52,70 +66,93 @@ function ReferenceNotice({ entry }: { entry: AnyItem }) {
   const { reference } = useViewerModel();
   const ref = itemReference(reference, entry.kind, entry.item);
   if (!ref) return null;
+  const where =
+    ref.kind === 'enlarged' && ref.sheet
+      ? `Reference only, counted on ${ref.sheet}`
+      : 'Reference only, counted on the other plan of these rooms';
   return (
-    <div
-      role="note"
-      className="mb-2 flex items-start gap-2 rounded-md border border-line bg-muted px-3 py-2 text-sm text-ink-muted"
-    >
-      <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <div>
-        <p className="font-medium text-ink">{referenceLabel(ref)}</p>
-        <p className="text-xs">
-          Not counted on this sheet&rsquo;s takeoff.{ref.note ? ` ${ref.note}` : ''}
-        </p>
-      </div>
-    </div>
+    <p role="note" className="flex items-start gap-2 text-sm text-ink-muted">
+      <Info className="mt-0.5 size-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+      <span>
+        <span className="font-medium text-ink">{where}.</span> Not in this sheet’s takeoff.
+      </span>
+    </p>
   );
 }
 
-function Provenance({ entry }: { entry: AnyItem }) {
+/** "Detected automatically · 61% confidence" — where the item came from, on one line. */
+function sourceText(entry: AnyItem): string {
   const { item } = entry;
-  const status = ITEM_STATUS[item.status];
+  if (item.source === 'manual') return 'Added by hand';
+  const from = item.source === 'detector' ? 'Symbol detector' : 'Detected automatically';
+  return `${from} · ${formatPercent(item.confidence * 100, 0)} confidence`;
+}
+
+function ItemStatus({ entry }: { entry: AnyItem }) {
+  const { item } = entry;
+  if (item.status === 'verified') return <StatusBadge status="verified" />;
+  if (needsReview(entry)) return <StatusBadge status="needs_review" />;
+  if (item.status === 'edited') return <StatusBadge status="detected">Edited</StatusBadge>;
+  return <StatusBadge status="detected" />;
+}
+
+function SystemText({ code }: { code: string }) {
+  const vocab = useVocabulary();
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-      <dt className="text-ink-subtle">Status</dt>
-      <dd className="flex justify-end">
-        <Badge tone={status.tone} dot>
-          {status.label}
-        </Badge>
-      </dd>
-      <dt className="text-ink-subtle">Source</dt>
-      <dd className="text-right text-ink">
-        {item.source === 'manual'
-          ? 'Added by hand'
-          : item.source === 'detector'
-            ? 'Symbol detector'
-            : 'Detected automatically'}
-      </dd>
-      {item.source !== 'manual' ? (
-        <>
-          <dt className="text-ink-subtle">Confidence</dt>
-          <dd className="num text-right text-ink">{formatPercent(item.confidence * 100, 0)}</dd>
-        </>
-      ) : null}
-      {entry.kind === 'pipe' && entry.item.notes ? (
-        <>
-          <dt className="col-span-2 mt-1 text-ink-subtle">How it was read</dt>
-          <dd className="col-span-2 text-xs text-ink-muted">
-            {sentence(entry.item.notes.charAt(0).toUpperCase() + entry.item.notes.slice(1))}
-          </dd>
-        </>
-      ) : null}
-    </dl>
+    <span className="inline-flex items-center justify-end gap-1.5">
+      <ColorDot color={vocab.systemColor(code)} />
+      {code.toUpperCase() === UNKNOWN_SYSTEM ? 'No system' : vocab.systemName(code)}
+    </span>
   );
 }
 
 function PipeFields({ pipe }: { pipe: PipeOut }) {
   const { editor, readOnly = false } = useViewerServices();
   const { detail } = useViewerModel();
+  const vocab = useVocabulary();
   const sizeId = useId();
   const scale = scaleAt(detail.sheet, pipe.points[0] ?? [0, 0]);
+  const length =
+    pipe.length_ft != null
+      ? formatLengthFtIn(pipe.length_ft)
+      : scale.nts
+        ? 'Not to scale'
+        : 'No scale set';
+  const material = pipe.material
+    ? { label: 'Material', value: pipe.material }
+    : pipe.material_label
+      ? {
+          label: 'Material',
+          value: pipe.material_label,
+          title: 'Named in the pipe’s label; the takeoff uses it',
+        }
+      : null;
+
+  if (readOnly) {
+    return (
+      <InspectorSection title="Pipe">
+        <Facts
+          facts={[
+            { label: 'System', value: <SystemText code={pipe.system} /> },
+            {
+              label: 'Size',
+              value: pipe.size_in != null ? vocab.sizeLabel(pipe.size_in) : 'Not set',
+              numeric: true,
+            },
+            { label: 'Length', value: length, numeric: true, strong: true },
+            { label: 'Existing', value: pipe.existing ? 'Yes' : 'No' },
+            material,
+          ]}
+        />
+      </InspectorSection>
+    );
+  }
+
   return (
     <>
       <InspectorSection title="System">
         <SystemChips
           value={pipe.system}
-          disabled={readOnly}
           onChange={(system) => {
             if (system !== pipe.system)
               void editor.updateItem('pipe', pipe.id, { system }, 'Change system');
@@ -123,8 +160,8 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
         />
       </InspectorSection>
       <InspectorSection title="Pipe">
-        <div className="flex flex-col gap-3">
-          <Field label="Size" id={sizeId} disabled={readOnly}>
+        <div className="flex flex-col gap-4">
+          <Field label="Size" id={sizeId}>
             <SizeSelect
               id={sizeId}
               value={pipe.size_in}
@@ -137,7 +174,6 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
           <Switch
             size="sm"
             checked={pipe.existing}
-            disabled={readOnly}
             onCheckedChange={(existing) =>
               void editor.updateItem(
                 'pipe',
@@ -146,35 +182,12 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
                 existing ? 'Mark existing' : 'Mark new',
               )
             }
-            label="Existing (E)"
-            description="Existing pipe is left out of purchase totals by default."
+            label="Existing"
+            description={EXISTING_HELP}
           />
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-            <dt className="text-ink-subtle">Length</dt>
-            <dd className="num text-right font-medium text-ink">
-              {pipe.length_ft != null
-                ? formatLengthFtIn(pipe.length_ft)
-                : scale.nts
-                  ? 'Not to scale'
-                  : 'No scale set'}
-            </dd>
-            {pipe.material ? (
-              <>
-                <dt className="text-ink-subtle">Material</dt>
-                <dd className="text-right text-ink">{pipe.material}</dd>
-              </>
-            ) : pipe.material_label ? (
-              <>
-                <dt className="text-ink-subtle">Material</dt>
-                <dd
-                  className="text-right text-ink"
-                  title="Named in the pipe's label; the takeoff uses it"
-                >
-                  From label {pipe.material_label}
-                </dd>
-              </>
-            ) : null}
-          </dl>
+          <Facts
+            facts={[{ label: 'Length', value: length, numeric: true, strong: true }, material]}
+          />
         </div>
       </InspectorSection>
     </>
@@ -183,13 +196,36 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
 
 function FittingFields({ fitting }: { fitting: FittingOut }) {
   const { editor, readOnly = false } = useViewerServices();
+  const vocab = useVocabulary();
   const typeId = useId();
   const sizeId = useId();
+
+  if (readOnly) {
+    return (
+      <InspectorSection title="Fitting">
+        <Facts
+          facts={[
+            { label: 'Type', value: fittingName(vocab, fitting.type) },
+            { label: 'System', value: <SystemText code={fitting.system} /> },
+            {
+              label: 'Size',
+              value:
+                fitting.size_label ??
+                (fitting.size_in != null ? vocab.sizeLabel(fitting.size_in) : 'Not set'),
+              numeric: true,
+            },
+            { label: 'Existing', value: fitting.existing ? 'Yes' : 'No' },
+          ]}
+        />
+      </InspectorSection>
+    );
+  }
+
   return (
     <>
       <InspectorSection title="Fitting">
-        <div className="flex flex-col gap-3">
-          <Field label="Type" id={typeId} disabled={readOnly}>
+        <div className="flex flex-col gap-4">
+          <Field label="Type" id={typeId}>
             <FittingTypeSelect
               id={typeId}
               value={fitting.type}
@@ -199,7 +235,7 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
               }
             />
           </Field>
-          <Field label="Size" id={sizeId} disabled={readOnly}>
+          <Field label="Size" id={sizeId}>
             <SizeSelect
               id={sizeId}
               value={fitting.size_in}
@@ -212,7 +248,6 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
           <Switch
             size="sm"
             checked={fitting.existing}
-            disabled={readOnly}
             onCheckedChange={(existing) =>
               void editor.updateItem(
                 'fitting',
@@ -221,15 +256,14 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
                 existing ? 'Mark existing' : 'Mark new',
               )
             }
-            label="Existing (E)"
-            description="Existing fittings are left out of purchase totals by default."
+            label="Existing"
+            description={EXISTING_HELP}
           />
         </div>
       </InspectorSection>
       <InspectorSection title="System">
         <SystemChips
           value={fitting.system}
-          disabled={readOnly}
           onChange={(system) =>
             system !== fitting.system &&
             void editor.updateItem('fitting', fitting.id, { system }, 'Change system')
@@ -242,6 +276,7 @@ function FittingFields({ fitting }: { fitting: FittingOut }) {
 
 function FixtureFields({ fixture }: { fixture: FixtureOut }) {
   const { editor, readOnly = false } = useViewerServices();
+  const vocab = useVocabulary();
   const typeId = useId();
   const tagId = useId();
   const [tag, setTag] = useState(fixture.tag ?? '');
@@ -251,10 +286,24 @@ function FixtureFields({ fixture }: { fixture: FixtureOut }) {
     if (next !== (fixture.tag ?? null))
       void editor.updateItem('fixture', fixture.id, { tag: next }, 'Change tag');
   };
+
+  if (readOnly) {
+    return (
+      <InspectorSection title="Fixture">
+        <Facts
+          facts={[
+            { label: 'Type', value: fixtureName(vocab, fixture.type) },
+            { label: 'Tag', value: fixture.tag ?? '—' },
+          ]}
+        />
+      </InspectorSection>
+    );
+  }
+
   return (
     <InspectorSection title="Fixture">
-      <div className="flex flex-col gap-3">
-        <Field label="Type" id={typeId} disabled={readOnly}>
+      <div className="flex flex-col gap-4">
+        <Field label="Type" id={typeId}>
           <FixtureTypeSelect
             id={typeId}
             value={fixture.type}
@@ -264,7 +313,7 @@ function FixtureFields({ fixture }: { fixture: FixtureOut }) {
             }
           />
         </Field>
-        <Field label="Tag" id={tagId} hint="As written on the plan, e.g. WC-1." disabled={readOnly}>
+        <Field label="Tag" id={tagId} hint="As written on the plan, e.g. WC-1.">
           <Input
             id={tagId}
             size="sm"
@@ -290,20 +339,36 @@ function FixtureFields({ fixture }: { fixture: FixtureOut }) {
   );
 }
 
+/** Kind label above the title: Pipe, Fixture, Riser, Valve / in-line component, Fitting. */
+function kindLabel(entry: AnyItem): string {
+  if (entry.kind === 'pipe') return 'Pipe';
+  if (entry.kind === 'fixture') return 'Fixture';
+  if (entry.item.type === RISER_TYPE) return 'Riser';
+  if (COMPONENT_TYPES.includes(entry.item.type)) return 'Valve / in-line component';
+  return 'Fitting';
+}
+
 export function ItemInspector({ entry }: { entry: AnyItem }) {
   const { actions, editor, readOnly = false } = useViewerServices();
+  const { reference } = useViewerModel();
   const vocab = useVocabulary();
   const key = itemKey(entry.kind, entry.item.id);
   const verified = entry.item.status === 'verified';
   const suggestion = isSuggestion(entry.item);
+  const lowConfidence = entry.item.source !== 'manual' && entry.item.confidence < LOW_CONFIDENCE;
 
   let title: string;
   let color: string | null = null;
   switch (entry.kind) {
-    case 'pipe':
-      title = `${entry.item.size_in != null ? `${vocab.sizeLabel(entry.item.size_in)} ` : ''}${vocab.systemName(entry.item.system)}`;
+    case 'pipe': {
+      const system =
+        entry.item.system.toUpperCase() === UNKNOWN_SYSTEM
+          ? 'Pipe, no system'
+          : vocab.systemName(entry.item.system);
+      title = `${entry.item.size_in != null ? `${vocab.sizeLabel(entry.item.size_in)} ` : ''}${system}`;
       color = vocab.systemColor(entry.item.system);
       break;
+    }
     case 'fitting':
       title = fittingName(vocab, entry.item.type);
       if (entry.item.tag) title = `${title} (${entry.item.tag})`;
@@ -315,39 +380,41 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-start gap-2 border-b border-line px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-xs text-ink-subtle">
-            {entry.kind === 'pipe'
-              ? 'Pipe'
-              : entry.kind === 'fixture'
-                ? 'Fixture'
-                : entry.item.type === RISER_TYPE
-                  ? 'Riser'
-                  : COMPONENT_TYPES.includes(entry.item.type)
-                    ? 'Valve / in-line component'
-                    : 'Fitting'}
-          </p>
-          <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
-            {color ? <ColorDot color={color} size="md" /> : null}
-            <span className="truncate">{title}</span>
-          </h2>
+    <div className="flex min-h-0 flex-1 flex-col duration-fast animate-in fade-in-0">
+      <div className="border-b border-line px-4 py-4">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-ink-subtle">{kindLabel(entry)}</p>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+              {color ? <ColorDot color={color} size="md" /> : null}
+              <span className="truncate" title={title}>
+                {title}
+              </span>
+            </h2>
+          </div>
+          <IconButton
+            label="Zoom to item"
+            icon={<Crosshair />}
+            size="sm"
+            shortcut={<Kbd>Z</Kbd>}
+            onClick={() => actions.focusItem(key)}
+          />
         </div>
-        <IconButton
-          label="Zoom to item"
-          icon={<Crosshair />}
-          size="sm"
-          shortcut={<Kbd>Z</Kbd>}
-          onClick={() => actions.focusItem(key)}
-        />
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <ItemStatus entry={entry} />
+          <span className={`num text-xs ${lowConfidence ? 'text-warning-fg' : 'text-ink-subtle'}`}>
+            {sourceText(entry)}
+          </span>
+        </div>
+        {needsReview(entry) || itemReference(reference, entry.kind, entry.item) ? (
+          <div className="mt-3 flex flex-col gap-2">
+            <ReviewNotice entry={entry} />
+            <ReferenceNotice entry={entry} />
+          </div>
+        ) : null}
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="px-4 pt-3">
-          <ReferenceNotice entry={entry} />
-          <ReviewNotice entry={entry} />
-        </div>
         {entry.kind === 'pipe' ? <PipeFields pipe={entry.item} /> : null}
         {entry.kind === 'fitting' ? <FittingFields fitting={entry.item} /> : null}
         {entry.kind === 'fitting' && entry.item.type === RISER_TYPE ? (
@@ -357,9 +424,13 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
           <ComponentTagField fitting={entry.item} />
         ) : null}
         {entry.kind === 'fixture' ? <FixtureFields fixture={entry.item} /> : null}
-        <InspectorSection title="Review">
-          <Provenance entry={entry} />
-        </InspectorSection>
+        {entry.kind === 'pipe' && entry.item.notes ? (
+          <InspectorSection title="How it was read">
+            <p className="text-xs text-ink-muted">
+              {sentence(entry.item.notes.charAt(0).toUpperCase() + entry.item.notes.slice(1))}
+            </p>
+          </InspectorSection>
+        ) : null}
         <InspectorSection title="History">
           <HistoryList
             sheetId={entry.item.sheet_id}
@@ -370,26 +441,31 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
       </div>
 
       {readOnly ? null : (
-        <div className="flex items-center gap-2 border-t border-line px-4 py-3">
-          <Button
-            variant={verified ? 'secondary' : 'primary'}
-            className="flex-1"
-            disabled={verified}
-            leftIcon={<CheckCircle2 />}
-            onClick={() => actions.verifySelection()}
-          >
-            {verified ? 'Verified' : suggestion ? 'Accept suggestion' : 'Mark verified'}
-            {verified ? null : (
+        <div className="flex items-center gap-2 border-t border-line bg-surface px-4 py-3">
+          {verified ? (
+            <p className="flex h-8 flex-1 items-center gap-2 text-sm font-medium text-success-fg">
+              <CircleCheck className="size-4 text-success" aria-hidden="true" />
+              Verified
+            </p>
+          ) : (
+            <Button
+              variant="primary"
+              className="flex-1"
+              leftIcon={<CircleCheck />}
+              onClick={() => actions.verifySelection()}
+            >
+              {suggestion ? 'Accept suggestion' : 'Mark verified'}
               <Kbd className="ml-1 [&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none">
                 ↵
               </Kbd>
-            )}
-          </Button>
+            </Button>
+          )}
           <IconButton
             label={suggestion ? 'Dismiss suggestion' : 'Delete'}
             icon={<Trash2 />}
             variant="secondary"
             shortcut={<Kbd>Del</Kbd>}
+            className="hover:border-danger/40 hover:text-danger"
             onClick={() => void editor.remove([key])}
           />
         </div>
