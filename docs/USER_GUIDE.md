@@ -278,14 +278,14 @@ existing work).
 | Export | What you get |
 |---|---|
 | **Export to Excel** | A workbook: Summary (with the approval stamp), Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). |
-| **CSV** > Takeoff lines | One row per takeoff line. |
-| **CSV** > Every counted item | One row per pipe, fitting and fixture with its sheet and location. |
-| **Marked-up PDF** | The original sheets with the takeoff drawn on them in system colors. |
-| **Export to client template** | Your company's own Excel takeoff form, filled in (shown once a template is set up in Settings). |
+| **Export takeoff lines (CSV)** | One row per takeoff line. |
+| **Export every counted item (CSV)** | One row per pipe, fitting and fixture with its sheet and location. |
+| **Export marked-up PDF** | The original sheets with the takeoff drawn on them in system colors. |
+| **Export to your Excel template** | Your company's own Excel template, filled in (shown once a template is set up in Settings). |
 | Print | The takeoff page, formatted for paper. |
 
 Every export carries the approval status (*Approved by … on …*, *Changed since approval* or
-*Not approved*). The client template gets it in its *Status:* field when the form has one,
+*Not approved*). The Excel template gets it in its *Status:* field when the template has one,
 otherwise below the rows of the *Takeoff Items* tab (or on an *Approval* tab), and its
 *Estimator:* field shows who approved. Dates are the site's local day (`DISPLAY_TIMEZONE`,
 Central time unless your administrator changed it). Prices are not part of the takeoff and appear only if pricing is turned on in
@@ -341,12 +341,12 @@ hand, for example while validating the app on a new kind of drawing set.
 1. Upload the manual takeoff (Excel or CSV, any layout). The header row and the columns are
    found automatically; **Check columns** shows how the file was read and lets you correct it.
 2. The comparison lists pipe by system and size, fittings, valves and fixtures, each with
-   *Match*, *Over*, *Under*, *Missing in ours* or *Not in manual*. Filter by status or item, or
+   *Match*, *Over*, *Under*, *Only in manual* or *Only in takeoff*. Filter by status or item, or
    search.
 3. The eye button on a row shows the items on the drawing; **Back to comparison** in the viewer
    brings you back to the same manual takeoff.
 4. **Tolerances** sets how close counts as a match. **Export** downloads the comparison
-   workbook, the feasibility report or the uploaded file; **Feasibility report** previews the
+   workbook, the feasibility report or the uploaded file; **Open feasibility report** previews the
    report with the acceptance checklist.
 
 ![Compare with a manual takeoff](screenshots/guide/compare.png)
