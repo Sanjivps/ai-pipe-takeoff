@@ -471,33 +471,38 @@ export function basisText(basis: string | null | undefined): string | null {
 
 /**
  * The one-line summary under a coupling line, read from its basis (the full derivation goes
- * in a tooltip): '13 for 249.4 LF of pipe (1 per 20 ft)', '3 for 25.0 LF (1 per 10 ft) + 2
- * fitting ends', '6 fitting ends'. Couplings are counted on the pipe before waste, so the
- * summary never says "sticks": the Sticks column (sticks to order, with waste) can differ.
+ * in a tooltip), in one shape: '13 for 249.4 LF of pipe (1 per 20 LF)', '3 for 25.0 LF of
+ * pipe (1 per 10 LF) + 2 for fitting ends', '3 for 28.0 LF of vertical pipe (1 per 10 LF)',
+ * '6 for fitting ends'. Couplings are counted on the pipe before waste, so the summary never
+ * says "sticks": the Sticks column (sticks to order, with waste) can differ.
  * Null when the line is not a coupling or the basis has an unexpected shape.
  */
 export function basisSummary(line: Pick<TakeoffLine, 'item_type' | 'basis'>): string | null {
   if (line.item_type !== 'coupling' || !line.basis?.trim()) return null;
   const basis = line.basis;
   const count = (text: string | undefined) => (text ? Number(text.replace(/,/g, '')) : null);
-  // Current server: '3 for 25.00 LF of pipe at 1 per 10 ft, rounded up + 2 for fitting ends (…)';
-  // an older one wrote 'ceil(25.00 LF / 10 ft) = 3 sticks + 2 fitting ends (…)'.
+  // Current server: '3 for 25.00 LF of pipe at 1 per 10 LF, rounded up + 2 for fitting ends (…)'
+  // (an earlier one wrote '… at 1 per 10 ft …'); an older one 'ceil(25.00 LF / 10 ft) = 3
+  // sticks + 2 fitting ends (…)'.
   const current = /^([\d,]+) for ([\d.,]+) LF\b/.exec(basis);
   const older = /^ceil\(([\d.,]+) LF\b.*\) = ([\d,]+) sticks?\b/.exec(basis);
   const forLength = count(current?.[1] ?? older?.[2]);
   const feet = current?.[2] ?? older?.[1];
-  const stickFt = (/\bat 1 per ([\d.]+) ft\b/.exec(basis) ?? /\/ ([\d.]+) ft\)/.exec(basis))?.[1];
-  const ends = count(/(?:^|\+ )([\d,]+) (?:for )?fitting ends?\b/.exec(basis)?.[1]);
-  const hasEnds = ends !== null && ends > 0;
+  const vertical =
+    /^[\d,]+ for [\d.,]+ LF of vertical pipe\b/.test(basis) ||
+    /^ceil\([\d.,]+ LF \(0\.00 plan \+/.test(basis);
+  const stickFt = (/\bat 1 per ([\d.]+) (?:LF|ft)\b/.exec(basis) ?? /\/ ([\d.]+) ft\)/.exec(basis))?.[1];
+  const ends = count(/(?:^|\+ )([\d,]+) (?:for )?(?:a )?fitting ends?\b/.exec(basis)?.[1]);
   const parts: string[] = [];
   if (forLength !== null && forLength > 0) {
     if (!stickFt || !feet) return null;
+    const pipe = vertical ? 'vertical pipe' : 'pipe';
     parts.push(
-      `${formatNumber(forLength, { digits: 0 })} for ${basisFeet(feet)} LF${hasEnds ? '' : ' of pipe'} (1 per ${stickFt} ft)`,
+      `${formatNumber(forLength, { digits: 0 })} for ${basisFeet(feet)} LF of ${pipe} (1 per ${stickFt} LF)`,
     );
   }
-  if (hasEnds) {
-    parts.push(`${formatNumber(ends, { digits: 0 })} fitting ${ends === 1 ? 'end' : 'ends'}`);
+  if (ends !== null && ends > 0) {
+    parts.push(`${formatNumber(ends, { digits: 0 })} for ${ends === 1 ? 'a fitting end' : 'fitting ends'}`);
   }
   return parts.length > 0 ? parts.join(' + ') : null;
 }
@@ -564,7 +569,11 @@ export function warningKind(text: string): WarningKind {
   if (isFlaggedItemsWarning(text)) return 'flagged';
   if (isUnreviewedSheetsWarning(text)) return 'unreviewed';
   if (/\bis included \d+ times\b|\bare included \d+ times\b/.test(text)) return 'repeated';
-  if (/reference-only|^Existing|not counted because|counted there, not here/i.test(text))
+  if (
+    /reference-only|^Existing|\bexisting .*\bnot included\b|not counted because|counted there, not here/i.test(
+      text,
+    )
+  )
     return 'not_counted';
   if (/\bno scale\b|scanned sheet/i.test(text)) return 'scale';
   return 'fix';
@@ -591,17 +600,24 @@ function groupTitle(kind: WarningKind, warnings: readonly string[]): string {
     case 'scale':
       return warnings.length === 1 ? 'A sheet needs its scale' : 'Sheets need their scale';
     case 'fix':
-      return warnings.length === 1 ? fixTitle(warnings[0]!) : 'Check these on the drawings';
+      return warnings.length === 1 ? fixTitle(warnings[0]!, n) : 'Check these on the drawings';
     case 'not_counted':
       return 'Not counted in this takeoff';
   }
 }
 
-/** What a single "to check" warning is about, as a short title. */
-function fixTitle(text: string): string {
-  if (/has no size|have no size/.test(text)) return 'Pipe without a size';
-  if (/not-to-scale/.test(text)) return 'Pipe without a length';
-  if (/has no system|have no system/.test(text)) return 'Pipe without a system';
+/**
+ * What a single "to check" warning is about, as a short title, with the count when the
+ * sentence leads with one: "1 pipe with no size", "3 pipes with no system".
+ */
+function fixTitle(text: string, n: number | null): string {
+  const pipes = (what: string) =>
+    n !== null && /^\d[\d,]* pipes?\b/.test(text)
+      ? `${plural(n, 'pipe', 'pipes')} with ${what}`
+      : `Pipe with ${what}`;
+  if (/has no size|have no size/.test(text)) return pipes('no size');
+  if (/not-to-scale/.test(text)) return 'Pipe with no length';
+  if (/has no system|have no system/.test(text)) return pipes('no system');
   if (/does not match|do not match/.test(text)) return 'Fittings that don’t match their pipe';
   if (/no longer on any pipe/.test(text)) return 'Fittings off their pipe';
   if (/coupling rule/i.test(text)) return 'Material without a coupling rule';

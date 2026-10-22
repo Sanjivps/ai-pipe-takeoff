@@ -27,7 +27,7 @@ and the counted fittings, with the first matching coupling rule (``ProjectSettin
 ``sticks = ceil(round(LF, 2) / stick)`` (no waste factor); couplings = sticks, plus one per
 fitting end for rules with ``per_fitting_end`` (no-hub cast iron: elbow / reducer 2, tee /
 wye 3, cross 4, each end at its own size). Lines are fittings with ``item_type="coupling"``
-and the derivation in ``basis``, in words: ``3 for 25.00 LF of pipe at 1 per 10 ft, rounded up
+and the derivation in ``basis``, in words: ``3 for 25.00 LF of pipe at 1 per 10 LF, rounded up
 + 2 for fitting ends (No-hub cast iron rule)``. Materials no rule matches get no couplings (and
 a warning).
 """
@@ -455,9 +455,9 @@ def coupling_lines(ctx: Any, pipe_lines: Sequence[TakeoffLine], counted_fittings
             continue
         parts = []
         if rule.per_stick:
-            parts.append(f"{sticks} for {_lf_text(total, a.plan_lf, a.vertical_lf)} at 1 per {a.stick:g} ft, rounded up")
+            parts.append(f"{sticks} for {_lf_text(total, a.plan_lf, a.vertical_lf)} at 1 per {a.stick:g} LF, rounded up")
         if rule.per_fitting_end:
-            parts.append(f"{ends} for fitting ends")
+            parts.append(f"{ends} for {'a fitting end' if ends == 1 else 'fitting ends'}")
         label = size_label(size)
         head = f"{label} Coupling" if label else "Coupling"
         rule_name = short_rule_name(rule.name)

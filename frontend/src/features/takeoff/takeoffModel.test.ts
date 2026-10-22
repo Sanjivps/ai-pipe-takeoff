@@ -596,9 +596,9 @@ describe('basisSummary', () => {
       basisSummary(
         coupling('ceil(128.47 LF / 20 ft) = 7 sticks (Plastic (PVC / CPVC / ABS) rule)'),
       ),
-    ).toBe('7 for 128.5 LF of pipe (1 per 20 ft)');
+    ).toBe('7 for 128.5 LF of pipe (1 per 20 LF)');
     expect(basisSummary(coupling('ceil(6.50 LF / 10 ft) = 1 stick (Copper rule)'))).toBe(
-      '1 for 6.5 LF of pipe (1 per 10 ft)',
+      '1 for 6.5 LF of pipe (1 per 10 LF)',
     );
   });
 
@@ -607,8 +607,10 @@ describe('basisSummary', () => {
       basisSummary(
         coupling('ceil(23.00 LF / 10 ft) = 3 sticks + 14 fitting ends (No-hub cast iron rule)'),
       ),
-    ).toBe('3 for 23.0 LF (1 per 10 ft) + 14 fitting ends');
-    expect(basisSummary(coupling('6 fitting ends (No-hub cast iron rule)'))).toBe('6 fitting ends');
+    ).toBe('3 for 23.0 LF of pipe (1 per 10 LF) + 14 for fitting ends');
+    expect(basisSummary(coupling('6 fitting ends (No-hub cast iron rule)'))).toBe(
+      '6 for fitting ends',
+    );
   });
 
   it('reads a plan + vertical split the same way', () => {
@@ -618,7 +620,7 @@ describe('basisSummary', () => {
           'ceil(23.80 LF (9.80 plan + 14.00 vertical) / 10 ft) = 3 sticks + 1 fitting end (No-hub cast iron rule)',
         ),
       ),
-    ).toBe('3 for 23.8 LF (1 per 10 ft) + 1 fitting end');
+    ).toBe('3 for 23.8 LF of pipe (1 per 10 LF) + 1 for a fitting end');
   });
 
   it('reads the current wording (count for length at 1 per stick, rounded up)', () => {
@@ -628,22 +630,35 @@ describe('basisSummary', () => {
           '3 for 25.00 LF of pipe at 1 per 10 ft, rounded up + 2 for fitting ends (No-hub cast iron rule)',
         ),
       ),
-    ).toBe('3 for 25.0 LF (1 per 10 ft) + 2 fitting ends');
+    ).toBe('3 for 25.0 LF of pipe (1 per 10 LF) + 2 for fitting ends');
     expect(
       basisSummary(
         coupling(
           '2 for 39.00 LF of pipe (25.00 plan + 14.00 vertical) at 1 per 20 ft, rounded up (Plastic (PVC / CPVC / ABS) rule)',
         ),
       ),
-    ).toBe('2 for 39.0 LF of pipe (1 per 20 ft)');
+    ).toBe('2 for 39.0 LF of pipe (1 per 20 LF)');
     expect(
       basisSummary(
         coupling('1 for 14.00 LF of vertical pipe at 1 per 10 ft, rounded up (Copper rule)'),
       ),
-    ).toBe('1 for 14.0 LF of pipe (1 per 10 ft)');
+    ).toBe('1 for 14.0 LF of vertical pipe (1 per 10 LF)');
     expect(basisSummary(coupling('6 for fitting ends (No-hub cast iron rule)'))).toBe(
-      '6 fitting ends',
+      '6 for fitting ends',
     );
+    // one template for every line: LF for both figures, 'vertical pipe' when it is all riser
+    expect(
+      basisSummary(
+        coupling(
+          '3 for 28.00 LF of vertical pipe at 1 per 10 LF, rounded up + 1 for a fitting end (No-hub cast iron rule)',
+        ),
+      ),
+    ).toBe('3 for 28.0 LF of vertical pipe (1 per 10 LF) + 1 for a fitting end');
+    expect(
+      basisSummary(
+        coupling('7 for 62.40 LF of pipe at 1 per 10 LF, rounded up + 21 for fitting ends (No-hub cast iron rule)'),
+      ),
+    ).toBe('7 for 62.4 LF of pipe (1 per 10 LF) + 21 for fitting ends');
   });
 
   it('is null for other lines or a basis it cannot read', () => {
@@ -682,19 +697,19 @@ describe('groupWarnings', () => {
       '30 items are still flagged for review (P1.0: 3, P1.1: 27). Open the sheet and check them before you export.',
       '3 sheets in the takeoff are not marked reviewed yet (P1.0, P1.1, P1.2).',
       'P1.0: 5 pipe runs (94.4 LF) are in reference-only areas (drawn enlarged on P1.1) and are counted there, not here.',
-      'Existing (E) pipe is not included: 1 run, 1.3 LF.',
-      '1 pipe run (12.6 LF) has no size. Set the size before you export.',
+      '1 existing pipe (1.3 LF) is not included.',
+      '1 pipe (12.6 LF) on P1.1 has no size. Set the size before you export.',
       'P1.0B has no scale. Set the sheet scale before measuring pipe.',
     ]);
     expect(groups.map((g) => [g.kind, g.title, g.tone, g.warnings.length])).toEqual([
       ['flagged', '30 items need review', 'warning', 1],
       ['unreviewed', '3 sheets not reviewed', 'warning', 1],
       ['scale', 'A sheet needs its scale', 'warning', 1],
-      ['fix', 'Pipe without a size', 'warning', 1],
+      ['fix', '1 pipe with no size', 'warning', 1],
       ['not_counted', 'Not counted in this takeoff', 'info', 2],
     ]);
     // "(E)" is drawing vocabulary, not UI wording; "flagged" is not the glossary's word.
-    expect(groups[4]!.warnings[1]).toBe('Existing pipe is not included: 1 run, 1.3 LF.');
+    expect(groups[4]!.warnings[1]).toBe('1 existing pipe (1.3 LF) is not included.');
     expect(groups[0]!.warnings[0]).toBe(
       '30 items still need review (P1.0: 3, P1.1: 27). Open the sheet and check them before you export.',
     );

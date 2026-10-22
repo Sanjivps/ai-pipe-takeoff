@@ -118,8 +118,9 @@ def test_couplings_per_stick_and_per_fitting_end():
     t = build_takeoff("p", [a], pipes, fits, [], settings(couplings=True))
     cpl = {line.system: line for line in _lines(t, "coupling")}
     assert cpl["SAN"].quantity == 3 + 2 and cpl["SAN"].basis == (
-        "3 for 25.00 LF of pipe at 1 per 10 ft, rounded up + 2 for fitting ends (No-hub cast iron rule)")
+        "3 for 25.00 LF of pipe at 1 per 10 LF, rounded up + 2 for fitting ends (No-hub cast iron rule)")
     assert "ceil" not in cpl["CW"].basis and "rounded up" in cpl["CW"].basis
+    assert all(" ft" not in line.basis for line in cpl.values())  # LF for the length and the stick
     assert cpl["CW"].quantity == 3 and "No-hub" not in cpl["CW"].basis
     assert t.summary.fittings == 2  # the elbow and the valve; computed couplings are not counted there
     for line in t.lines:
