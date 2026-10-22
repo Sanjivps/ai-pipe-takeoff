@@ -129,7 +129,7 @@ calibrate when the print is reduced.
 
 ### Exercise 4: count by example (5 min)
 
-Open **P1.0B** (*Plumbing Plan – Area B*). It has 7 roof drains.
+Open **P1.0B** (titled *Plumbing Plan – Area B*). It has 7 roof drains.
 
 1. Select one roof drain and delete it, as if the analysis had missed it.
 2. Choose **Count by example** (**E**), drag a box tightly around another roof drain, choose

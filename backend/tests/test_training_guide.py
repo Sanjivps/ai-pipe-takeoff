@@ -17,13 +17,19 @@ def _pages() -> dict[str, dict]:
     return {p["sheet_number"]: p for p in json.loads(TRUTH.read_text(encoding="utf-8"))["pages"]}
 
 
+def _as_shown(title: str) -> str:
+    """The app shows titles display-cased with an en dash ('PLUMBING PLAN - AREA B' reads
+    'Plumbing Plan – Area B'); compare them without the case and dash style."""
+    return title.replace("\u2013", "-").casefold()
+
+
 def test_sheet_titles_quoted_in_exercises_match_the_demo_set():
     text = TRAINING.read_text(encoding="utf-8")
     quoted = re.findall(r"\*\*([A-Z]+\d[\w.]*)\*\* \(titled \*([^*]+)\*\)", text)
     assert quoted, "exercises name their sheets by title"
     pages = _pages()
     for number, title in quoted:
-        assert pages[number]["title"] == title, number
+        assert _as_shown(pages[number]["title"]) == _as_shown(title), number
 
 
 def test_count_by_example_exercise_matches_the_roof_drains_on_its_sheet():
