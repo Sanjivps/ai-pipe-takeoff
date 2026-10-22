@@ -549,7 +549,7 @@ def read_stroked_text(g: StrokeGlyphs, cache_dir: Optional[str] = None) -> tuple
             continue  # one "letter" read off a symbol or a piece of linework
         if r.lone and not single:
             continue
-        out.append(_to_page(s, r, len(out)))
+        out.append(_measured(_to_page(s, r, len(out)), g, r))
         consumes.append(not single)  # a one-letter read is too weak to erase linework with
     # ... and so is a weak read (short, or one character repeated) at a height no other
     # text on the sheet is lettered at (a row of valve symbols read as "88" or "XXXX"):
@@ -628,6 +628,33 @@ def _to_page(s: TextSpan, r: _Region, index: int) -> TextSpan:
     x1, y1 = (cx + hw - ox) / r.scale + r.box[0], (cy + hh - oy) / r.scale + r.box[1]
     return TextSpan(id=index, text=s.text, bbox=(round(x0, 3), round(y0, 3), round(x1, 3), round(y1, 3)),
                     size=round(size / r.scale, 3), angle=s.angle, font=ocr_text.FONT)
+
+
+def _measured(t: TextSpan, g: StrokeGlyphs, r: _Region) -> TextSpan:
+    """``t`` with its size taken from the drawn letters under it (their height is the cap
+    height; the OCR measures the thickened, anti-aliased render) and its box made
+    :data:`ocr_text.BOX_HEIGHT_EM` sizes high across the text around the same center."""
+    if not len(r.glyphs):
+        return t
+    gb = g.glyph_boxes[r.glyphs]
+    cx, cy = (gb[:, 0] + gb[:, 2]) / 2.0, (gb[:, 1] + gb[:, 3]) / 2.0
+    x0, y0, x1, y1 = t.bbox
+    inside = (cx >= x0) & (cx <= x1) & (cy >= y0) & (cy <= y1)
+    if not inside.any():
+        return t
+    sizes = _size(gb[inside])
+    cap = float(np.median(sizes[sizes >= 0.6 * sizes.max()]))
+    size = cap / ocr_text.CAP_HEIGHT_EM
+    half = ocr_text.BOX_HEIGHT_EM * size / 2.0
+    a = math.radians(t.angle)
+    ca, sa = abs(math.cos(a)), abs(math.sin(a))
+    mx, my = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    if ca >= sa:  # reads along x: the box's height is across the text
+        hw, hh = (x1 - x0) / 2.0, half if sa < 1e-6 else max(half, (y1 - y0) / 2.0)
+    else:
+        hw, hh = half if ca < 1e-6 else max(half, (x1 - x0) / 2.0), (y1 - y0) / 2.0
+    return TextSpan(id=t.id, text=t.text, bbox=(round(mx - hw, 3), round(my - hh, 3), round(mx + hw, 3),
+                                                 round(my + hh, 3)), size=round(size, 3), angle=t.angle, font=t.font)
 
 
 def _thickness(r: _Region) -> int:
