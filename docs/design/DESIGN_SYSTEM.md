@@ -481,6 +481,12 @@ The title is an `h3` by default. When the empty state *is* the page (not found, 
 sheet that no longer exists) pass `headingLevel={1}` so the page still has one `h1`; a tab's
 own empty state under the project header can use 2. The look doesn't change.
 
+An empty state that asks for a file is a `FileDropzone` (first drawing set, first manual
+takeoff, the Excel template). Its type is fixed: title 14px semibold ("Drop the … here, or
+choose a file"), help 13px `ink-muted` in a 576px column, the upload tile above. Pass plain
+text; only the height changes with the context (`className`: `py-16` on Sheets, the column
+height on Compare). `compact` (one row, 13px medium over 12px) is for re-uploads inside a panel.
+
 ### 4.12 Errors
 
 `ErrorPanel` (layout) for a failed section or page: "Couldn't load {thing}", the cause in
@@ -731,6 +737,15 @@ short.
   work from the drawing. A project's tab switches are one page: the focused tab link says
   where you are. Pages set their tab title with `useDocumentTitle` (null while loading),
   which never leaves a closed page's title behind.
+  Signing in is a page change too: AuthGate swaps the sign-in, setup or "Choose a new
+  password" screen for the app at the same URL and leaves a one-shot signal
+  (`markAuthTransition`, route-context.ts), so the announcer reads "Projects" (or the deep
+  link's page) and focuses its heading. A page load with a valid session stays the browser's.
+- Forced colors (Windows High Contrast): every button and badge variant has a 1px border
+  (`border-transparent` where none shows), so the system draws a box around it; color swatches
+  (`ColorDot`) and chart bars (pipe by system) set `forced-color-adjust-none`, since their
+  colors are the information; progress bars use an outlined track and a `Highlight` fill.
+  Tailwind's `outline-none` only paints while `:focus-visible` under forced colors (index.css).
 - Non-text contrast (WCAG 1.4.11): a control identified only by its border or track (an
   unchecked checkbox, an off switch) uses `control-border` (3:1 or more on `surface` and
   `subtle`). Text inputs and secondary buttons keep `line-strong`; their label and text carry
