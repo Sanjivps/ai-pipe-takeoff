@@ -20,11 +20,14 @@ const EVERYWHERE: readonly Shortcut[] = [
   { combo: 'escape', label: 'Close a dialog or menu' },
 ];
 
-/** Keys that only work on the page the sheet was opened from (none on most pages). */
-function pageShortcuts(pathname: string): readonly Shortcut[] {
-  if (pathname === '/') return [{ combo: '/', label: 'Search projects' }];
+/**
+ * Keys that only work on the page the sheet was opened from (none on most pages). "/" is listed
+ * only while the page actually shows its search field (Compare has none before an upload).
+ */
+function pageShortcuts(pathname: string, hasPageSearch: boolean): readonly Shortcut[] {
+  if (pathname === '/') return hasPageSearch ? [{ combo: '/', label: 'Search projects' }] : [];
   if (matchPath('/projects/:projectId/compare', pathname)) {
-    return [{ combo: '/', label: 'Search the comparison' }];
+    return hasPageSearch ? [{ combo: '/', label: 'Search the comparison' }] : [];
   }
   if (matchPath('/projects/:projectId/settings', pathname)) {
     return [{ combo: 'mod+s', label: 'Save settings' }];
@@ -104,7 +107,10 @@ export function ShortcutsDialog() {
   const { pathname } = useLocation();
   const [showViewer, setShowViewer] = useState(false);
   const viewerId = useId();
-  const page = pageShortcuts(pathname);
+  const page = pageShortcuts(
+    pathname,
+    open && document.querySelector('[data-page-search]') !== null,
+  );
 
   return (
     <Dialog
