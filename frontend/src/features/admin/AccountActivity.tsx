@@ -18,7 +18,12 @@ import { useId, useMemo, useState } from 'react';
 import { SectionHeader } from '@/components/layout';
 import { Button, Skeleton } from '@/components/ui';
 import { ChangeTable } from '@/features/history/HistoryEntry';
-import { changeRows, entityLabel } from '@/features/history/historyModel';
+import {
+  actorLabel,
+  changeRows,
+  entityLabel,
+  eventSummary,
+} from '@/features/history/historyModel';
 import type { AuditAction, AuditEventOut } from '@/features/history/types';
 import { useNameLookups } from '@/features/history/useNameLookups';
 import { cn } from '@/lib/cn';
@@ -135,10 +140,10 @@ function AccountChange({ event }: { event: AuditEventOut }) {
         </span>
         <p className="min-w-0 flex-1 text-sm text-ink">
           <span className="sr-only">{entityLabel(event.entity_type)}: </span>
-          {event.summary}
+          {eventSummary(event)}
         </p>
         <p className="hidden shrink-0 items-center gap-1.5 text-xs text-ink-muted sm:flex">
-          <span className="font-medium">{event.actor_name}</span>
+          <span className="font-medium">{actorLabel(event)}</span>
           <span aria-hidden="true" className="text-ink-faint">
             ·
           </span>

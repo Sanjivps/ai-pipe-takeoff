@@ -3,6 +3,7 @@
  * rows written for estimators, and which items an entry can show on the drawing.
  */
 import type { ItemKind } from '@/api/types';
+import { ROLE_LABELS, type Role } from '@/features/auth/api';
 import { formatLength, formatNumber, formatSize, humanize, parseApiDate } from '@/lib/format';
 import { disciplineLabel, ITEM_STATUS, sheetTypeLabel } from '@/lib/systems';
 
@@ -109,7 +110,7 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
       kind === 'fixture' ? n.fixtureName(v as string) : n.fittingName(v as string),
   },
   tag: { label: 'Tag', format: text },
-  existing: { label: 'Work', format: yesNo('Existing (E)', 'New') },
+  existing: { label: 'Work', format: yesNo('Existing', 'New') },
   material: { label: 'Material', format: (v) => (v ? str(v) : 'From the material list') },
   notes: { label: 'Note', format: text },
   status: {
@@ -135,7 +136,7 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
     format: (v) => ((num(v) ?? 0) > 0 ? `${formatNumber(num(v))} ft` : 'Off'),
   },
   include_existing: { label: 'Existing work', format: yesNo('Included', 'Left out') },
-  use_llm: { label: 'AI assists', format: yesNo('On', 'Off') },
+  use_llm: { label: 'AI assist', format: yesNo('On', 'Off') },
   show_pricing: { label: 'Pricing', format: yesNo('Shown', 'Hidden') },
   note: { label: 'Note', format: text },
   pipe_ft: { label: 'Pipe', format: (v) => `${formatNumber(num(v))} LF` },
@@ -150,7 +151,10 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
   add_items_sheet: { label: 'Items tab', format: yesNo('Added', 'Left out') },
   lines_compared: { label: 'Lines compared', format: (v) => formatNumber(num(v)) },
   email: { label: 'Email', format: text },
-  role: { label: 'Role', format: (v) => humanize(v as string) },
+  role: {
+    label: 'Role',
+    format: (v) => ROLE_LABELS[v as Role] ?? humanize(v as string),
+  },
   active: { label: 'Access', format: yesNo('Active', 'Deactivated') },
   password_reset: { label: 'Password', format: yesNo('Reset', '—') },
 };
@@ -206,6 +210,75 @@ export function changeRows(
     return rows.filter((r) => r.label !== 'Status' && r.label !== 'Note');
   }
   return rows;
+}
+
+// ------------------------------------------------------------------ wording
+
+/** What the server records for changes made before sign-in was turned on (no account). */
+const UNKNOWN_ACTOR = 'Unknown user';
+
+/**
+ * Who made a change, in plain words. Changes made before sign-in was turned on have no
+ * account behind them: "Someone (before sign-in was on)" instead of "Unknown user".
+ */
+export function actorLabel(event: { actor_id?: string | null; actor_name: string }): string {
+  const name = event.actor_name?.trim();
+  if (!name || (event.actor_id == null && name === UNKNOWN_ACTOR)) {
+    return 'Someone (before sign-in was on)';
+  }
+  return name;
+}
+
+const OPENS_QUOTE = /[\s([{‘“—–-]/;
+const ENDS_QUOTE = /[\s.,;:!?)\]}’”—–-]/;
+
+/**
+ * Typographic quotes for text recorded with straight ones (DESIGN_SYSTEM.md §7.1): “name”,
+ * Dana’s, ‘tag’. A double quote after a digit that doesn't close a quotation is an inch
+ * mark (2" Vent pipe) and stays as it is.
+ */
+export function smartQuotes(text: string): string {
+  let out = '';
+  let openDouble = false;
+  let openSingle = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    const prev = i > 0 ? text[i - 1]! : ' ';
+    const next = i + 1 < text.length ? text[i + 1]! : ' ';
+    const atStart = OPENS_QUOTE.test(prev);
+    const atEnd = ENDS_QUOTE.test(next);
+    if (ch === '"') {
+      if (atStart && !/\s/.test(next)) {
+        out += '“';
+        openDouble = true;
+      } else if (openDouble && atEnd) {
+        out += '”';
+        openDouble = false;
+      } else {
+        out += ch; // inch mark
+      }
+    } else if (ch === "'") {
+      if (/[\p{L}\p{N}]/u.test(prev) && /[\p{L}]/u.test(next)) {
+        out += '’'; // Dana’s, can’t
+      } else if (atStart && !/\s/.test(next)) {
+        out += '‘';
+        openSingle = true;
+      } else if (openSingle && atEnd) {
+        out += '’';
+        openSingle = false;
+      } else {
+        out += /[\p{N}]/u.test(prev) ? ch : '’'; // 12' (feet) stays; users’ etc.
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/** An entry's summary as shown: typographic quotes, nothing else changed. */
+export function eventSummary(event: { summary: string }): string {
+  return smartQuotes(event.summary);
 }
 
 // ------------------------------------------------------------------ drawing links

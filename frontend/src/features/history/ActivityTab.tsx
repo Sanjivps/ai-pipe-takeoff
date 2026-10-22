@@ -9,19 +9,21 @@ import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 
 import { useSheets } from '@/api/hooks';
-import type { SheetOut } from '@/api/types';
 import { ErrorPanel, SectionHeader } from '@/components/layout';
 import { Button, EmptyState, Select, Skeleton, type SelectOption } from '@/components/ui';
 import { highlightHref } from '@/features/viewer/lib/highlight';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatInteger, formatRelativeDate } from '@/lib/format';
+import { sheetLabel } from '@/lib/sheetLabel';
 
 import { ACTION_ICONS, ACTION_TONES } from './actionIcons';
 import { useHistoryAutoRefresh, useHistoryPeople, useProjectHistory } from './api';
 import { ChangeTable } from './HistoryEntry';
 import {
+  actorLabel,
   changeRows,
   entityLabel,
+  eventSummary,
   eventItemIds,
   groupByDay,
   TYPE_FILTERS,
@@ -32,10 +34,6 @@ import type { AuditEventOut } from './types';
 import { useNameLookups } from './useNameLookups';
 
 const ALL = 'all';
-
-function sheetLabel(sheet: SheetOut): string {
-  return sheet.sheet_number ?? `Page ${sheet.page_index + 1}`;
-}
 
 export function ActivityTab() {
   const { projectId = '' } = useParams();
@@ -80,7 +78,7 @@ export function ActivityTab() {
     { value: ALL, label: 'Everyone' },
     ...(people.data ?? []).map((p) => ({
       value: p.actor_id ?? p.actor_name,
-      label: p.actor_name,
+      label: actorLabel(p),
       description: `${p.events} ${p.events === 1 ? 'change' : 'changes'}`,
     })),
   ];
@@ -93,7 +91,7 @@ export function ActivityTab() {
       drawingHref:
         ids.length > 0 && event.sheet_id
           ? highlightHref(projectId, event.sheet_id, ids, {
-              label: event.summary,
+              label: eventSummary(event),
               source: 'activity',
             })
           : null,
@@ -271,7 +269,7 @@ function ActivityRow({
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <p className="min-w-0 break-words text-sm text-ink">
             <span className="sr-only">{entityLabel(event.entity_type)}: </span>
-            {event.summary}
+            {eventSummary(event)}
           </p>
           {event.sheet_label ? (
             sheetHref ? (
@@ -332,7 +330,7 @@ function ActivityRow({
       </div>
       <div className="flex shrink-0 items-baseline gap-3 text-xs">
         <span className="hidden max-w-40 truncate font-medium text-ink-muted sm:inline">
-          {event.actor_name}
+          {actorLabel(event)}
         </span>
         <time
           dateTime={event.created_at}

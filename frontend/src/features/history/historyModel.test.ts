@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  actorLabel,
   changeRows,
   entityLabel,
+  eventSummary,
+  smartQuotes,
   eventItemIds,
   groupByDay,
   typeFilter,
@@ -220,8 +223,41 @@ describe('template, manual takeoff and account entries', () => {
       after: { role: 'estimator', password_reset: true },
     });
     expect(changeRows(account, names)).toEqual([
-      { label: 'Role', before: 'Viewer', after: 'Estimator' },
+      { label: 'Role', before: 'View only', after: 'Estimator' },
       { label: 'Password', before: null, after: 'Reset' },
+    ]);
+  });
+});
+
+describe('wording', () => {
+  it('uses typographic quotes but keeps inch and foot marks', () => {
+    expect(smartQuotes('Created the project "Harbor Point"')).toBe('Created the project “Harbor Point”');
+    expect(smartQuotes("Changed Dana's role")).toBe('Changed Dana’s role');
+    expect(smartQuotes('Changed 2" Vent pipe to 3"')).toBe('Changed 2" Vent pipe to 3"');
+    expect(smartQuotes(`Moved 4" x 2" tee 12'-8" east`)).toBe(`Moved 4" x 2" tee 12'-8" east`);
+    expect(smartQuotes(`Renamed "Riser 2" to "Riser 3"`)).toBe('Renamed “Riser 2” to “Riser 3”');
+    expect(smartQuotes("Tagged 'WC-1'")).toBe('Tagged ‘WC-1’');
+    expect(eventSummary(makeEvent({ summary: 'Renamed "A" to "B"' }))).toBe('Renamed “A” to “B”');
+  });
+
+  it('names changes made before sign-in was on in plain words', () => {
+    expect(actorLabel({ actor_id: null, actor_name: 'Unknown user' })).toBe(
+      'Someone (before sign-in was on)',
+    );
+    expect(actorLabel({ actor_id: null, actor_name: 'System' })).toBe('System');
+    expect(actorLabel({ actor_id: 'u1', actor_name: 'Dana Estimator' })).toBe('Dana Estimator');
+  });
+
+  it('describes existing work and AI assist in the glossary’s words', () => {
+    const item = makeEvent({ before: { existing: false }, after: { existing: true } });
+    expect(changeRows(item, names)).toEqual([{ label: 'Work', before: 'New', after: 'Existing' }]);
+    const settings = makeEvent({
+      entity_type: 'settings',
+      before: { use_llm: false },
+      after: { use_llm: true },
+    });
+    expect(changeRows(settings, names)).toEqual([
+      { label: 'AI assist', before: 'Off', after: 'On' },
     ]);
   });
 });

@@ -10,7 +10,7 @@ import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeDate } from '@/lib/format';
 
 import { ACTION_ICONS as ICONS, ACTION_TONES as TONES } from './actionIcons';
-import { changeRows, entityLabel, type ChangeRow } from './historyModel';
+import { actorLabel, changeRows, entityLabel, eventSummary, type ChangeRow } from './historyModel';
 import type { AuditEventOut } from './types';
 import { useNameLookups } from './useNameLookups';
 
@@ -86,10 +86,10 @@ export function HistoryEntry({
       <div className="min-w-0 flex-1">
         <p className={cn('break-words text-ink', compact ? 'text-sm' : 'text-base')}>
           <span className="sr-only">{entityLabel(event.entity_type)}: </span>
-          {event.summary}
+          {eventSummary(event)}
         </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-subtle">
-          <span className="font-medium text-ink-muted">{event.actor_name}</span>
+          <span className="font-medium text-ink-muted">{actorLabel(event)}</span>
           <span aria-hidden="true">·</span>
           <time dateTime={event.created_at} title={formatDateTime(event.created_at)}>
             {formatRelativeDate(event.created_at, now)}

@@ -217,7 +217,7 @@ describe('UsersPage', () => {
           after: { active: false },
         },
       ),
-      account(29, 'Changed Erin Estimator’s role from estimator to viewer', {
+      account(29, 'Changed Erin Estimator’s role from Estimator to View only', {
         before: { role: 'estimator' },
         after: { role: 'viewer' },
       }),
@@ -245,7 +245,7 @@ describe('UsersPage', () => {
     expect(entries[0]).toHaveTextContent(/^Account: Deactivated Erin Estimator’s account/);
     expect(entries[0]).toHaveTextContent('Avery Admin');
     expect(entries[0]).toHaveTextContent('AccessActive→Deactivated');
-    expect(entries[1]).toHaveTextContent('RoleEstimator→Viewer');
+    expect(entries[1]).toHaveTextContent('RoleEstimator→View only');
 
     await user.click(screen.getByRole('button', { name: 'Show older changes' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(20));

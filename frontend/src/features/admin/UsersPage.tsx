@@ -76,6 +76,7 @@ export function UsersPage() {
         <EmptyState
           icon={<ShieldAlert />}
           title="Only admins can manage users"
+          headingLevel={1}
           description={
             auth?.user
               ? 'Ask an admin to add someone or change a role.'
