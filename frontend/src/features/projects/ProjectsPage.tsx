@@ -463,10 +463,7 @@ function ProjectRow({
         {pipeFt > 0 ? (
           breakdown ? (
             <Tooltip content={breakdown}>
-              <span
-                tabIndex={0}
-                className="focus-ring cursor-help rounded-sm underline decoration-ink-faint/60 decoration-dotted underline-offset-4"
-              >
+              <span className="cursor-help underline decoration-ink-faint/60 decoration-dotted underline-offset-4">
                 {formatInteger(pipeFt)}
                 <span className="sr-only"> LF, {breakdown}</span>
               </span>

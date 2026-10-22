@@ -269,10 +269,13 @@ function UserStatus({ user }: { user: UserOut }) {
       <Tooltip
         content={`Too many failed sign-ins. Locked until ${formatDateTime(user.locked_until)}.`}
       >
-        <span tabIndex={0} className="focus-ring inline-flex rounded">
+        <span className="inline-flex">
           <Badge tone="danger" dot>
             Locked
           </Badge>
+          <span className="sr-only">
+            : too many failed sign-ins. Locked until {formatDateTime(user.locked_until)}.
+          </span>
         </span>
       </Tooltip>
     );
@@ -280,10 +283,13 @@ function UserStatus({ user }: { user: UserOut }) {
   if (user.must_change_password) {
     return (
       <Tooltip content="They choose their own password the next time they sign in.">
-        <span tabIndex={0} className="focus-ring inline-flex rounded">
+        <span className="inline-flex">
           <Badge tone="info" dot>
             Temporary password
           </Badge>
+          <span className="sr-only">
+            : they choose their own password the next time they sign in.
+          </span>
         </span>
       </Tooltip>
     );

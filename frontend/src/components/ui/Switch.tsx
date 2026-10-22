@@ -12,6 +12,8 @@ export interface SwitchProps {
   disabled?: boolean;
   size?: 'sm' | 'md';
   id?: string;
+  /** -1 keeps the switch out of the Tab order when the same setting is reachable elsewhere. */
+  tabIndex?: number;
   'aria-label'?: string;
   className?: string;
 }
@@ -25,6 +27,7 @@ export function Switch({
   disabled,
   size = 'md',
   id,
+  tabIndex,
   className,
   ...aria
 }: SwitchProps) {
@@ -38,6 +41,7 @@ export function Switch({
       checked={checked}
       onCheckedChange={onCheckedChange}
       disabled={disabled}
+      tabIndex={tabIndex}
       aria-label={aria['aria-label']}
       aria-describedby={descriptionId}
       className={cn(

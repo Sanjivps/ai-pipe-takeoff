@@ -142,3 +142,43 @@ describe('SheetCard warnings', () => {
     expect(screen.queryByRole('button', { name: /to check on/ })).not.toBeInTheDocument();
   });
 });
+
+describe('SheetCard keyboard', () => {
+  it('has three tab stops: open, review and more actions, which also holds In takeoff', async () => {
+    const onIncludedChange = vi.fn();
+    const sheet = makeSheet({
+      sheet_number: 'P1.0',
+      warnings: ['Pipe on the left wing has no size.', 'Two fixtures overlap.'],
+    });
+    const { user } = renderWithProviders(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <SheetCard
+          sheet={sheet}
+          href="/x"
+          onIncludedChange={onIncludedChange}
+          onReviewedChange={noop}
+          onEdit={noop}
+          onReanalyze={noop}
+          onMoveToGroup={noop}
+        />
+      </MemoryRouter>,
+    );
+    const card = screen.getByRole('article', { name: 'Sheet P1.0' });
+    const tabbable = Array.from(
+      card.querySelectorAll<HTMLElement>('a[href], button, [tabindex]'),
+    ).filter((el) => el.tabIndex >= 0 && !el.hasAttribute('disabled'));
+    expect(tabbable.map((el) => el.getAttribute('aria-label'))).toEqual([
+      'Open P1.0',
+      'Mark P1.0 as reviewed',
+      'More actions for P1.0',
+    ]);
+    // What the "2 to check" pill shows is read with the card link.
+    expect(screen.getByRole('link', { name: 'Open P1.0' })).toHaveAccessibleDescription(
+      /2 things to check: Pipe on the left wing has no size; Two fixtures overlap\./,
+    );
+    // The switch stays for the pointer; the menu carries the same setting.
+    await user.click(screen.getByRole('button', { name: 'More actions for P1.0' }));
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'In takeoff' }));
+    expect(onIncludedChange).toHaveBeenCalledWith(sheet, false);
+  });
+});

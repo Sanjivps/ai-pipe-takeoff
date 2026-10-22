@@ -29,6 +29,7 @@ import {
   Button,
   buttonClasses,
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -53,6 +54,7 @@ import {
   scaleChip,
   sheetGroupKey,
   sheetLabel,
+  sheetName,
   sheetStatus,
   viewScaleWarning,
   type StatusInfo,
@@ -207,7 +209,11 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
   );
 }
 
-/** "6 to check": opens the list of things to check on this sheet, with a way to open it. */
+/**
+ * "6 to check": opens the list of things to check on this sheet, with a way to open it. A
+ * pointer shortcut only (out of the Tab order): the card link's description reads the same
+ * list, and the viewer shows each one on the drawing.
+ */
 function ChecksButton({
   warnings,
   number,
@@ -223,6 +229,7 @@ function ChecksButton({
       <PopoverTrigger asChild>
         <button
           type="button"
+          tabIndex={-1}
           aria-label={`${n} ${plural(n, 'thing')} to check on ${number}`}
           className="focus-ring inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-warning-subtle px-2 text-2xs font-medium text-warning-fg ring-1 ring-inset ring-warning/20 transition-colors duration-fast hover:bg-warning/15 [&_svg]:size-3"
         >
@@ -312,9 +319,22 @@ function cardDescription(
     source,
     countedTwice,
     showScale,
-  }: { number: string; source?: string; countedTwice: boolean; showScale: boolean },
+    warnings,
+  }: {
+    number: string;
+    source?: string;
+    countedTwice: boolean;
+    showScale: boolean;
+    warnings: string[];
+  },
 ): string {
   const parts: string[] = [];
+  if (warnings.length > 0) {
+    const n = warnings.length;
+    parts.push(
+      `${n} ${plural(n, 'thing')} to check: ${warnings.map((w) => w.replace(/\.$/, '')).join('; ')}.`,
+    );
+  }
   if (source)
     parts.push(
       `${countedTwice ? 'Counted twice' : 'From'} ${source}. ${sourceHint(number, countedTwice)}`,
@@ -365,6 +385,7 @@ function SheetCardImpl({
       Boolean(w) &&
       !(showScale && (w === sheet.scale.warning || w === scaleHint || w === viewWarning)),
   );
+  const showChecks = warnings.length > 0 && sheet.status !== 'skipped';
   // A scan traced from its image (has_vector) re-analyzes like a vector sheet.
   const canReanalyze = !busy && (!sheet.is_raster || sheet.has_vector);
   const typeLabel =
@@ -379,7 +400,11 @@ function SheetCardImpl({
   return (
     <article
       // "Sheet P1.0A"; an unnumbered sheet's label already reads "Sheet 3 (unnumbered)".
-      aria-label={sheet.sheet_number?.trim() ? `Sheet ${label}` : label}
+      aria-label={
+        source
+          ? `${sheetName(sheet, { capital: true })} (${source})`
+          : sheetName(sheet, { capital: true })
+      }
       className={cn(
         'group/card flex flex-col overflow-hidden rounded-md border border-line bg-surface',
         'transition-[border-color,box-shadow] duration-fast ease-out',
@@ -418,15 +443,19 @@ function SheetCardImpl({
         </Link>
         <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
           {statusBadge}
-          {warnings.length > 0 && sheet.status !== 'skipped' ? (
-            <ChecksButton warnings={warnings} number={number} href={href} />
-          ) : null}
+          {showChecks ? <ChecksButton warnings={warnings} number={number} href={href} /> : null}
         </div>
       </div>
 
       {/* Hidden: read only as the link's description, not a second time when browsing. */}
       <span id={descriptionId} hidden>
-        {cardDescription(sheet, { number, source, countedTwice, showScale })}
+        {cardDescription(sheet, {
+          number,
+          source,
+          countedTwice,
+          showScale,
+          warnings: showChecks ? warnings : [],
+        })}
       </span>
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1.5">
         {source ? <SourceLine label={number} source={source} countedTwice={countedTwice} /> : null}
@@ -465,8 +494,11 @@ function SheetCardImpl({
           </>
         ) : (
           <>
+            {/* A pointer shortcut: keyboard users reach the same setting in More actions, so
+                each card has three tab stops (open, review, more). */}
             <Switch
               size="sm"
+              tabIndex={-1}
               checked={sheet.included}
               onCheckedChange={(included) => onIncludedChange(sheet, included)}
               label={<span className="text-xs font-normal text-ink-muted">In takeoff</span>}
@@ -489,6 +521,7 @@ function SheetCardImpl({
                 onEdit={onEdit}
                 onReanalyze={onReanalyze}
                 onMoveToGroup={onMoveToGroup}
+                onIncludedChange={onIncludedChange}
               />
             </div>
           </>
@@ -546,6 +579,7 @@ function SheetMenu({
   onEdit,
   onReanalyze,
   onMoveToGroup,
+  onIncludedChange,
 }: {
   sheet: SheetOut;
   label: string;
@@ -557,6 +591,7 @@ function SheetMenu({
   onEdit?: (sheet: SheetOut) => void;
   onReanalyze?: (sheet: SheetOut) => void;
   onMoveToGroup?: (sheet: SheetOut, group: 'plumbing' | 'mechanical') => void;
+  onIncludedChange?: (sheet: SheetOut, included: boolean) => void;
 }) {
   return (
     <DropdownMenu>
@@ -580,6 +615,17 @@ function SheetMenu({
           <DropdownMenuItem icon={<PencilLine />} onSelect={() => onEdit(sheet)}>
             Edit sheet details…
           </DropdownMenuItem>
+        )}
+        {readOnly || !onIncludedChange ? null : (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={sheet.included}
+              onCheckedChange={(included) => onIncludedChange(sheet, included)}
+            >
+              In takeoff
+            </DropdownMenuCheckboxItem>
+          </>
         )}
         {inOther && !busy && !readOnly && onMoveToGroup ? (
           <>

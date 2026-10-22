@@ -270,18 +270,21 @@ function DocumentRow({
   const busy = isDocumentBusy(doc);
   const failed = doc.status === 'error';
   const kind = doc.kind ? KIND_LABEL[doc.kind] : undefined;
-  const kindBadge = isCadDocument(doc) ? (
-    <Tooltip content={cadHint(doc)}>
-      <span tabIndex={0} className="focus-ring rounded">
-        <Badge outline>CAD</Badge>
-      </span>
-    </Tooltip>
-  ) : kind ? (
-    <Tooltip content={kind.hint}>
-      <span tabIndex={0} className="focus-ring rounded">
-        <Badge outline>{kind.label}</Badge>
-      </span>
-    </Tooltip>
+  // The hint is a hover tooltip and, for screen readers, text after the badge (no tab stop).
+  const badge = isCadDocument(doc)
+    ? { label: 'CAD', hint: cadHint(doc) }
+    : kind
+      ? { label: kind.label, hint: kind.hint }
+      : null;
+  const kindBadge = badge ? (
+    <>
+      <Tooltip content={badge.hint}>
+        <span className="inline-flex">
+          <Badge outline>{badge.label}</Badge>
+        </span>
+      </Tooltip>
+      <span className="sr-only">: {badge.hint}</span>
+    </>
   ) : null;
 
   return (
