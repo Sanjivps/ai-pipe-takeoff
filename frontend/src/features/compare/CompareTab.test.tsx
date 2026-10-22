@@ -80,7 +80,7 @@ describe('CompareTab', () => {
 
   it('shows totals, statuses and traceability', async () => {
     server();
-    const { router } = renderRoute(URL);
+    const { router, user } = renderRoute(URL);
 
     expect(await screen.findByText('Estimator A')).toBeInTheDocument();
     expect(
@@ -98,6 +98,15 @@ describe('CompareTab', () => {
       `/projects/${PROJECT_ID}/sheets/s1?highlight=pipe1&label=3%22+Vent&from=compare&ref=b1`,
     );
     expect(router.state.location.pathname).toBe(URL);
+
+    // "Where" opens the sheets and spreadsheet rows behind a row.
+    await user.click(
+      within(table).getByRole('button', { name: /^Where 3" Vent comes from: P1\.0A$/ }),
+    );
+    const where = await screen.findByRole('dialog', { name: 'Where 3" Vent comes from' });
+    expect(within(where).getByText('Takeoff')).toBeInTheDocument();
+    expect(where).toHaveTextContent(/P1\.0A100(\.0)? LF/);
+    expect(within(where).queryByText('Manual takeoff')).toBeNull();
   });
 
   it('filters the rows', async () => {

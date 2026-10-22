@@ -222,9 +222,9 @@ function Sources({ row }: { row: ComparisonRow }) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={`Where ${row.label} comes from`}
           className="focus-ring -mx-1 block max-w-full truncate rounded-sm px-1 text-left text-xs text-ink-muted transition-colors duration-fast hover:text-ink hover:underline hover:decoration-line-strong hover:underline-offset-2"
         >
+          <span className="sr-only">Where {row.label} comes from: </span>
           {sheets ?? <span className="text-ink-subtle">Not on any sheet</span>}
           {manual ? (
             <span className="text-ink-subtle">
