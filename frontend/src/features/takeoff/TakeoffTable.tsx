@@ -250,7 +250,7 @@ function LineRow({
         ) : null}
       </TD>
       <TD numeric className="whitespace-nowrap">
-        {line.size_label ? lineSize(line) : <Faint />}
+        {line.size_label || line.size2_label ? lineSize(line) : <Faint />}
       </TD>
       <TD muted truncate title={line.material ?? undefined}>
         {line.material ?? <Faint />}
