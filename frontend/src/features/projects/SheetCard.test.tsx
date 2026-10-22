@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -58,7 +58,7 @@ describe('SheetCard pipe LF', () => {
     });
     const { user } = renderCard(sheet);
     expect(screen.getByText('335')).toBeInTheDocument();
-    const ref = screen.getByText('+98 ref');
+    const ref = screen.getByText('+98 LF reference');
     await user.hover(ref);
     expect(
       (await screen.findAllByText('Shown for reference, counted on P1.1')).length,
@@ -71,15 +71,18 @@ describe('SheetCard pipe LF', () => {
         counts: { pipes: 3, fittings: 0, fixtures: 0, pipe_ft: 40, existing_pipe_ft: 0 },
       }),
     );
-    expect(screen.queryByText(/ref$/)).toBeNull();
+    expect(screen.queryByText(/reference$/)).toBeNull();
+    expect(screen.queryByText(/existing$/)).toBeNull();
   });
 });
 
 describe('SheetCard warnings', () => {
-  it('lists the scale warning once, on the scale chip, not again in the warnings badge', () => {
-    const half = 'This 11x17 sheet looks like a half-size print. Confirm the scale by calibrating.';
-    renderCard(
+  const half = 'This 11x17 sheet looks like a half-size print. Confirm the scale by calibrating.';
+
+  it('lists the scale warning once, on the scale chip, not again in things to check', async () => {
+    const { user } = renderCard(
       makeSheet({
+        sheet_number: 'P1.0',
         warnings: [half, '20 pipe runs have no size. Review them and set the size.'],
         scale: {
           pts_per_ft: 9,
@@ -92,7 +95,42 @@ describe('SheetCard warnings', () => {
       }),
     );
     expect(screen.getByText('1/8" = 1\'-0" (estimated)')).toBeInTheDocument();
-    expect(screen.getByText('1', { selector: '.num' })).toBeInTheDocument(); // one warning left
-    expect(screen.getAllByText(new RegExp(half.slice(0, 30)))).toHaveLength(1);
+    expect(
+      screen.getByLabelText(/^Scale 1\/8" = 1'-0" \(estimated\), check it\./),
+    ).toHaveAccessibleName(expect.stringContaining(half));
+    await user.click(screen.getByRole('button', { name: '1 thing to check on P1.0' }));
+    const list = await screen.findByRole('dialog', { name: 'Things to check on P1.0' });
+    expect(list).toHaveTextContent('20 pipe runs have no size');
+    expect(list).not.toHaveTextContent('half-size');
+    expect(within(list).getByRole('link', { name: 'Open P1.0' })).toHaveAttribute('href', '/x');
+  });
+
+  it('flags the scale when a view of the sheet needs checking', () => {
+    renderCard(
+      makeSheet({
+        warnings: [`Enlarged plan: ${half}`],
+        views: [
+          {
+            id: 3,
+            bbox: [0, 0, 10, 10],
+            title: 'Enlarged plan',
+            number: null,
+            kind: 'plan',
+            scale: {
+              pts_per_ft: 36,
+              text: '1/2" = 1\'-0"',
+              source: 'text',
+              nts: false,
+              confidence: 0.8,
+              warning: half,
+            },
+          },
+        ],
+      }),
+    );
+    const chip = screen.getByLabelText(/^Scale .*, check it\./);
+    expect(chip).toHaveAccessibleName(expect.stringContaining(`Enlarged plan: ${half}`));
+    // Said once, on the chip.
+    expect(screen.queryByRole('button', { name: /to check on/ })).not.toBeInTheDocument();
   });
 });

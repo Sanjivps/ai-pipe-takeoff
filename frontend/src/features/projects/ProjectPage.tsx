@@ -1,73 +1,144 @@
 /**
- * Route `/projects/:projectId`: project header (name and client edit in place), the
- * Sheets | Takeoff | Settings tabs, and a strip showing analysis jobs in progress.
- * Renders the active tab through `<Outlet />`.
+ * Route `/projects/:projectId`: the project header (name and client edit in place, the
+ * takeoff's status), the project's figures, the section tabs, and a strip showing analysis
+ * in progress. Renders the active tab through `<Outlet />`.
  *
  * Owns the upload queue (shared with the Sheets tab through `UploadsContext`) so an upload
  * keeps going when the estimator switches tabs, and raises a toast when analysis finishes.
  */
-import { Outlet, useLocation, useParams } from 'react-router-dom';
+import { FolderX } from 'lucide-react';
+import { useMemo } from 'react';
+import { Link, Outlet, useLocation, useParams } from 'react-router-dom';
 
 import { isApiError } from '@/api/client';
-import { useActiveJobs, useDocuments, useProject, useSheets, useUpdateProject } from '@/api/hooks';
-import type { JobOut, ProjectOut } from '@/api/types';
+import {
+  useActiveJobs,
+  useDocuments,
+  useProject,
+  useSheets,
+  useTakeoff,
+  useUpdateProject,
+} from '@/api/hooks';
+import type { JobOut, ProjectOut, SheetOut, Takeoff } from '@/api/types';
 import {
   ErrorPanel,
+  MetaDot,
   NavTabs,
-  NotFoundPage,
   PageContainer,
+  RouteTransition,
   useBreadcrumbs,
 } from '@/components/layout';
-import { ProgressBar, Skeleton, Spinner } from '@/components/ui';
+import {
+  buttonClasses,
+  CountBadge,
+  EmptyState,
+  ProgressBar,
+  Skeleton,
+  StatGroup,
+  StatTile,
+  StatusBadge,
+} from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
 import { formatDateTime, formatFraction, formatInteger, formatRelativeDate } from '@/lib/format';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 import { jobTitle, UploadsContext, useJobNotifications, useUploadQueue } from './api';
 import { InlineEdit } from './InlineEdit';
-import { PLAN_PIPE_TITLE, planPipeNote, reviewProgress } from './projectsModel';
+import {
+  MEASURED_PIPE_INFO,
+  measuredPipeNote,
+  projectStatus,
+  reviewProgress,
+} from './projectsModel';
+import { needsReview } from './sheetModel';
+
+const SECTIONS = ['sheets', 'takeoff', 'compare', 'activity', 'settings'] as const;
+const SECTION_TITLE: Record<(typeof SECTIONS)[number], string> = {
+  sheets: 'Sheets',
+  takeoff: 'Takeoff',
+  compare: 'Compare',
+  activity: 'Activity',
+  settings: 'Settings',
+};
 
 export function ProjectPage() {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
   const activeJobs = useActiveJobs(projectId);
+  const sheets = useSheets(projectId);
   const uploads = useUploadQueue(projectId);
   useJobNotifications(projectId, activeJobs.data);
-  useBreadcrumbs([{ label: 'Projects', to: '/' }, { label: project.data?.name ?? 'Project' }]);
+  const notFound = Boolean(
+    project.error && !project.data && isApiError(project.error) && project.error.isNotFound,
+  );
+  useBreadcrumbs([
+    { label: 'Projects', to: '/' },
+    { label: notFound ? 'Not found' : (project.data?.name ?? 'Project') },
+  ]);
   const { pathname } = useLocation();
-  const section = pathname.endsWith('/takeoff')
-    ? 'Takeoff'
-    : pathname.endsWith('/settings')
-      ? 'Settings'
-      : pathname.endsWith('/activity')
-        ? 'Activity'
-        : pathname.endsWith('/compare')
-          ? 'Compare'
-          : 'Sheets';
-  useDocumentTitle(project.data ? `${section} – ${project.data.name}` : null);
+  const section = SECTIONS.find((s) => pathname.endsWith(`/${s}`)) ?? 'sheets';
+  useDocumentTitle(project.data ? `${SECTION_TITLE[section]} – ${project.data.name}` : null);
 
-  if (project.error && !project.data) {
-    if (isApiError(project.error) && project.error.isNotFound) return <NotFoundPage />;
+  const toReview = useMemo(() => (sheets.data ?? []).filter(needsReview).length, [sheets.data]);
+
+  if (notFound) {
     return (
-      <ErrorPanel
-        title="Couldn’t load the project"
-        error={project.error}
-        onRetry={() => void project.refetch()}
-      />
+      <PageContainer>
+        <EmptyState
+          icon={<FolderX />}
+          title="Project not found"
+          description="It may have been deleted, or the link is out of date."
+          action={
+            <Link to="/" className={buttonClasses({ variant: 'primary' })}>
+              Go to projects
+            </Link>
+          }
+        />
+      </PageContainer>
+    );
+  }
+  if (project.error && !project.data) {
+    return (
+      <PageContainer>
+        <ErrorPanel
+          title="Couldn’t load the project"
+          error={project.error}
+          onRetry={() => void project.refetch()}
+        />
+      </PageContainer>
     );
   }
 
+  const approval = project.data?.approval ?? null;
   return (
     <UploadsContext.Provider value={uploads}>
       <div className="border-b border-line bg-surface">
         <PageContainer className="pb-0">
-          <ProjectHeader project={project.data} />
+          <ProjectHeader project={project.data} analyzing={(activeJobs.data?.length ?? 0) > 0} />
           <NavTabs
-            className="mt-4 border-b-0 print:hidden"
+            className="mt-6 border-b-0 print:hidden"
             aria-label="Project sections"
             items={[
-              { to: 'sheets', label: 'Sheets' },
-              { to: 'takeoff', label: 'Takeoff' },
+              {
+                to: 'sheets',
+                label: 'Sheets',
+                badge:
+                  toReview > 0 ? (
+                    <span title={`${toReview} ${toReview === 1 ? 'sheet' : 'sheets'} to review`}>
+                      <CountBadge count={toReview} tone="warning" />
+                      <span className="sr-only"> to review</span>
+                    </span>
+                  ) : undefined,
+              },
+              {
+                to: 'takeoff',
+                label: 'Takeoff',
+                badge: approval?.approved ? (
+                  <TabDot tone={approval.stale ? 'warning' : 'success'}>
+                    {approval.stale ? 'Changed since approval' : 'Approved'}
+                  </TabDot>
+                ) : undefined,
+              },
               { to: 'compare', label: 'Compare' },
               { to: 'activity', label: 'Activity' },
               { to: 'settings', label: 'Settings' },
@@ -77,47 +148,79 @@ export function ProjectPage() {
       </div>
       <ActiveJobsStrip projectId={projectId} jobs={activeJobs.data} />
       <PageContainer>
-        <Outlet />
+        <RouteTransition>
+          <Outlet />
+        </RouteTransition>
       </PageContainer>
     </UploadsContext.Provider>
   );
 }
 
+/** A status dot after a tab label, named for screen readers. */
+function TabDot({ tone, children }: { tone: 'success' | 'warning'; children: string }) {
+  return (
+    <span
+      title={children}
+      className={
+        tone === 'success' ? 'size-1.5 rounded-full bg-success' : 'size-1.5 rounded-full bg-warning'
+      }
+    >
+      <span className="sr-only">({children})</span>
+    </span>
+  );
+}
+
 // ------------------------------------------------------------------ header
 
-function ProjectHeader({ project }: { project: ProjectOut | undefined }) {
+function ProjectHeader({
+  project,
+  analyzing,
+}: {
+  project: ProjectOut | undefined;
+  analyzing: boolean;
+}) {
   if (!project) {
     return (
-      <div className="flex flex-col gap-2" aria-busy="true">
-        <Skeleton className="h-8 w-72" />
-        <Skeleton className="h-4 w-48" />
+      <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading project">
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-8 w-80 max-w-full" />
+          <Skeleton className="h-4 w-56" />
+        </div>
+        <Skeleton className="h-[74px] w-full" />
       </div>
     );
   }
-  return <LoadedProjectHeader project={project} />;
+  return <LoadedProjectHeader project={project} analyzing={analyzing} />;
 }
 
-function LoadedProjectHeader({ project }: { project: ProjectOut }) {
+function LoadedProjectHeader({ project, analyzing }: { project: ProjectOut; analyzing: boolean }) {
   const update = useUpdateProject(project.id);
   const canEdit = useCanEdit();
-  const progress = reviewProgress(project.stats);
+  const status = projectStatus(project, analyzing);
 
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
-      <div className="min-w-0 flex-1">
-        <InlineEdit
-          value={project.name}
-          label="Project name"
-          editLabel="Rename project"
-          required
-          readOnly={!canEdit}
-          onSave={(name) => update.mutateAsync({ name })}
-          inputClassName="h-9 max-w-xl text-2xl font-semibold"
-          renderValue={(name) => (
-            <h1 className="truncate text-3xl font-semibold text-ink">{name}</h1>
-          )}
-        />
-        <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-muted">
+    <div className="flex flex-col gap-6">
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-3">
+          <InlineEdit
+            value={project.name}
+            label="Project name"
+            editLabel="Rename project"
+            required
+            readOnly={!canEdit}
+            onSave={(name) => update.mutateAsync({ name })}
+            inputClassName="h-9 w-[min(36rem,80vw)] text-2xl font-semibold"
+            renderValue={(name) => (
+              <h1 className="truncate text-3xl font-semibold text-ink">{name}</h1>
+            )}
+          />
+          {status ? (
+            <StatusBadge status={status.status} className="shrink-0">
+              {status.label}
+            </StatusBadge>
+          ) : null}
+        </div>
+        <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-muted">
           <InlineEdit
             value={project.client ?? ''}
             label="Client"
@@ -128,6 +231,7 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
             inputClassName="h-7 w-72 text-sm"
             renderValue={(client) => <span className="truncate text-ink-muted">{client}</span>}
           />
+          {project.client || canEdit ? <MetaDot /> : null}
           <span className="text-ink-subtle">
             Updated{' '}
             <time dateTime={project.updated_at} title={formatDateTime(project.updated_at)}>
@@ -137,50 +241,100 @@ function LoadedProjectHeader({ project }: { project: ProjectOut }) {
         </div>
       </div>
 
-      {project.stats.sheets > 0 ? (
-        <dl className="flex max-w-full shrink-0 items-stretch divide-x divide-line rounded-md border border-line">
-          <HeaderStat label="Sheets" value={formatInteger(project.stats.sheets)} />
-          <HeaderStat
-            label="Reviewed"
-            value={
-              progress.base > 0
-                ? `${formatInteger(progress.reviewed)} of ${formatInteger(progress.base)}`
-                : 'No sheet included'
-            }
-            title={progress.base > 0 ? formatFraction(progress.fraction) : undefined}
-          />
-          <HeaderStat
-            label="Plan pipe"
-            value={`${formatInteger(project.stats.total_pipe_ft)} LF`}
-            title={PLAN_PIPE_TITLE}
-            note={planPipeNote(project.stats)}
-          />
-        </dl>
-      ) : null}
+      {project.stats.sheets > 0 ? <ProjectFigures project={project} /> : null}
     </div>
   );
 }
 
-function HeaderStat({
-  label,
-  value,
-  title,
-  note,
-}: {
-  label: string;
-  value: string;
-  title?: string;
-  /** Small secondary figure next to the value. */
-  note?: string;
-}) {
+/**
+ * The project's figures, defined as the Takeoff tab defines them. Measured pipe and the
+ * counts come from the takeoff itself (new pipe on the included sheets plus vertical pipe,
+ * before waste), so the header and the Takeoff tab always agree.
+ */
+function ProjectFigures({ project }: { project: ProjectOut }) {
+  const takeoff = useTakeoff(project.id);
+  const progress = reviewProgress(project.stats);
+  const summary: Takeoff['summary'] | undefined = takeoff.data?.summary;
+  const loading = takeoff.isPending;
+  // Existing pipe counts in the takeoff when the project includes it: then it isn't extra.
+  const existingCounted = takeoff.data?.lines.some((l) => l.existing) ?? false;
+  const left = progress.base - progress.reviewed;
+
   return (
-    <div className="flex flex-col px-4 py-2" title={title}>
-      <dt className="text-xs text-ink-subtle">{label}</dt>
-      <dd className="num flex flex-wrap items-baseline gap-x-2 text-lg font-semibold text-ink">
-        {value}
-        {note ? <span className="text-xs font-normal text-ink-subtle">{note}</span> : null}
-      </dd>
-    </div>
+    <StatGroup aria-label="Project figures" className="[&>*]:py-2.5">
+      <StatTile
+        size="sm"
+        label="Sheets"
+        value={project.stats.sheets}
+        format={formatInteger}
+        note={
+          progress.base === project.stats.sheets
+            ? 'All in the takeoff'
+            : `${formatInteger(progress.base)} in the takeoff`
+        }
+      />
+      <StatTile
+        size="sm"
+        label="Reviewed"
+        value={progress.base > 0 ? progress.reviewed : '—'}
+        format={formatInteger}
+        unit={progress.base > 0 ? `of ${formatInteger(progress.base)}` : undefined}
+        note={
+          progress.base === 0 ? (
+            'No sheet in the takeoff'
+          ) : progress.complete ? (
+            'Every takeoff sheet'
+          ) : (
+            <span className="flex items-center gap-2">
+              <ProgressBar
+                value={progress.fraction}
+                label="Sheets reviewed"
+                tone="success"
+                className="w-16"
+              />
+              {formatInteger(left)} to go
+            </span>
+          )
+        }
+      />
+      <StatTile
+        size="sm"
+        // A fresh tile once the takeoff arrives: the first figure shows as-is, no count-up.
+        key={loading ? 'Measured pipe-loading' : 'Measured pipe'}
+        label="Measured pipe"
+        info={MEASURED_PIPE_INFO}
+        loading={loading}
+        value={summary ? summary.total_pipe_ft : project.stats.total_pipe_ft}
+        format={formatInteger}
+        unit="LF"
+        note={measuredPipeNote(project.stats, { existingCounted }) ?? 'Before waste'}
+      />
+      <StatTile
+        size="sm"
+        // A fresh tile once the takeoff arrives: the first figure shows as-is, no count-up.
+        key={loading ? 'Fittings-loading' : 'Fittings'}
+        label="Fittings"
+        loading={loading}
+        value={summary ? summary.fittings : project.stats.fittings}
+        format={formatInteger}
+        unit="EA"
+        note={
+          summary && summary.couplings > 0
+            ? `+${formatInteger(summary.couplings)} couplings`
+            : undefined
+        }
+      />
+      <StatTile
+        size="sm"
+        // A fresh tile once the takeoff arrives: the first figure shows as-is, no count-up.
+        key={loading ? 'Fixtures-loading' : 'Fixtures'}
+        label="Fixtures"
+        loading={loading}
+        value={summary ? summary.fixtures : project.stats.fixtures}
+        format={formatInteger}
+        unit="EA"
+      />
+    </StatGroup>
   );
 }
 
@@ -193,32 +347,44 @@ function ActiveJobsStrip({ projectId, jobs }: { projectId: string; jobs: JobOut[
   if (!jobs || jobs.length === 0) return null;
 
   return (
-    <div className="border-b border-accent-muted bg-accent-subtle print:hidden">
+    <div
+      className="border-b border-line bg-surface duration-base animate-in fade-in-0 print:hidden"
+      aria-live="polite"
+    >
       <PageContainer className="flex flex-col gap-3 py-3">
-        {jobs.map((job) => {
-          const title = jobTitle(job, documents.data, sheets.data);
-          const queued = job.status === 'queued';
-          return (
-            <div key={job.id} className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-3 text-sm">
-                <Spinner size="sm" className="shrink-0 text-accent" />
-                <p className="min-w-0 flex-1 truncate">
-                  <span className="font-medium text-ink">{title}</span>
-                  <span className="ml-3 text-ink-muted">
-                    {queued ? 'Waiting to start' : (job.message ?? 'Working')}
-                  </span>
-                </p>
-                {!queued ? (
-                  <span className="num shrink-0 text-xs font-medium text-accent-fg">
-                    {formatFraction(job.progress)}
-                  </span>
-                ) : null}
-              </div>
-              <ProgressBar value={queued ? null : job.progress} label={title} />
-            </div>
-          );
-        })}
+        {jobs.map((job) => (
+          <JobLine key={job.id} job={job} documents={documents.data} sheets={sheets.data} />
+        ))}
       </PageContainer>
+    </div>
+  );
+}
+
+function JobLine({
+  job,
+  documents,
+  sheets,
+}: {
+  job: JobOut;
+  documents: Parameters<typeof jobTitle>[1];
+  sheets: readonly SheetOut[] | undefined;
+}) {
+  const title = jobTitle(job, documents, sheets);
+  const queued = job.status === 'queued';
+  return (
+    <div className="flex items-center gap-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <p className="flex min-w-0 items-baseline gap-2 text-sm">
+          <span className="truncate font-medium text-ink">{title}</span>
+          <span className="truncate text-ink-muted">
+            {queued ? 'Waiting to start' : (job.message ?? 'Working')}
+          </span>
+        </p>
+        <ProgressBar value={queued ? null : job.progress} label={title} />
+      </div>
+      <span className="num w-10 shrink-0 text-right text-sm font-medium text-ink-muted">
+        {queued ? '' : formatFraction(job.progress)}
+      </span>
     </div>
   );
 }

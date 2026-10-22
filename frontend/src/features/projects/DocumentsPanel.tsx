@@ -1,10 +1,10 @@
 /**
- * The project's drawing files: uploads in flight (with progress, cancel and retry; a file
- * that is already in the project waits for "Upload anyway") and uploaded documents (pages,
- * kind, analysis status, retry a failed analysis, delete).
+ * The project's drawing sets: uploads in flight (with progress, cancel and retry; a file
+ * that is already in the project waits for "Upload anyway") and uploaded sets (pages, kind,
+ * analysis status, retry a failed analysis, delete).
  */
 import { CopyX, FileText, RotateCw, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { isDocumentBusy, useDeleteDocument, useReanalyzeDocument } from '@/api/hooks';
 import type { DocumentOut, SheetOut } from '@/api/types';
@@ -12,33 +12,40 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  CountBadge,
   IconButton,
   ProgressBar,
-  Spinner,
+  StatusBadge,
   toast,
   Tooltip,
 } from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
+import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, formatFraction, formatRelativeDate } from '@/lib/format';
 
 import type { UploadItem, UploadQueue } from './api';
 import { cadHint, isCadDocument, pageCountLabel } from './cad';
 
+/** Kinds worth calling out. A PDF exported from CAD is the norm and needs no badge. */
 const KIND_LABEL: Record<string, { label: string; hint: string }> = {
-  vector: { label: 'Vector', hint: 'Exported from CAD: pipes are detected automatically.' },
   raster: {
     label: 'Scanned',
-    hint: 'Image-only pages: traced from the image where possible (check every item), otherwise taken off by hand in the viewer.',
+    hint: 'Pages are images. Pipe is traced from them where it’s clear enough; check every item.',
   },
-  mixed: { label: 'Partly scanned', hint: 'Some pages are images and are taken off by hand.' },
+  mixed: {
+    label: 'Partly scanned',
+    hint: 'Some pages are images. Those are traced where possible or taken off by hand.',
+  },
 };
 
 export interface DocumentsPanelProps {
   projectId: string;
   documents: DocumentOut[];
-  /** The project's sheets: a retry warns when it would replace work on a file's sheets. */
+  /** The project's sheets: a retry warns when it would replace work on a set's sheets. */
   sheets?: readonly SheetOut[];
   uploads: UploadQueue;
+  /** Shown on the right of the panel header (the "Add drawings" button). */
+  actions?: ReactNode;
 }
 
 /** Sheets of `doc` with takeoff items or marked reviewed: a fresh analysis replaces them. */
@@ -55,6 +62,7 @@ export function DocumentsPanel({
   documents,
   sheets = [],
   uploads,
+  actions,
 }: DocumentsPanelProps) {
   const remove = useDeleteDocument(projectId);
   const reanalyze = useReanalyzeDocument(projectId);
@@ -66,7 +74,7 @@ export function DocumentsPanel({
 
   const startRetry = async (doc: DocumentOut) => {
     await reanalyze.mutateAsync(doc.id);
-    toast.info(`Analyzing ${doc.filename} again`, 'Its sheets appear as the analysis goes.');
+    toast.info(`Analyzing ${doc.filename} again`, 'Its sheets update as the analysis runs.');
   };
   const onRetry = (doc: DocumentOut) => {
     if (sheetsWithWork(doc, sheets) > 0) setToRetry(doc);
@@ -75,7 +83,20 @@ export function DocumentsPanel({
   const retryWork = toRetry ? sheetsWithWork(toRetry, sheets) : 0;
 
   return (
-    <section aria-label="Drawing files" className="rounded-md border border-line bg-surface">
+    <section
+      aria-labelledby="drawing-sets-title"
+      className="overflow-hidden rounded-md border border-line bg-surface"
+    >
+      <div className="flex min-h-12 items-center justify-between gap-4 border-b border-line px-4 py-2">
+        <h3
+          id="drawing-sets-title"
+          className="flex items-center gap-2 text-sm font-semibold text-ink"
+        >
+          Drawing sets
+          <CountBadge count={documents.length} />
+        </h3>
+        {actions}
+      </div>
       <ul className="divide-y divide-line">
         {uploads.items.map((item) => (
           <UploadRow key={item.id} item={item} uploads={uploads} />
@@ -93,7 +114,7 @@ export function DocumentsPanel({
       <ConfirmDialog
         open={toRetry !== null}
         onOpenChange={(open) => !open && setToRetry(null)}
-        title={`Analyze ${toRetry?.filename ?? 'this file'} again?`}
+        title={`Analyze ${toRetry?.filename ?? 'this drawing set'} again?`}
         description={`${
           retryWork === 1
             ? '1 of its sheets already has takeoff work on it'
@@ -107,40 +128,49 @@ export function DocumentsPanel({
       <ConfirmDialog
         open={toDelete !== null}
         onOpenChange={(open) => !open && setToDelete(null)}
-        title={`Delete ${toDelete?.filename ?? 'this file'}?`}
+        title={`Delete ${toDelete?.filename ?? 'this drawing set'}?`}
         description={
           toDelete && toDelete.page_count > 0
             ? `Its ${toDelete.page_count} ${toDelete.page_count === 1 ? 'sheet' : 'sheets'} and every pipe, fitting and fixture on them are removed from the takeoff. This can’t be undone.`
             : 'Its sheets and takeoff items are removed. This can’t be undone.'
         }
-        confirmLabel="Delete file"
+        confirmLabel="Delete drawing set"
         tone="danger"
         onConfirm={async () => {
           if (!toDelete) return;
           await remove.mutateAsync(toDelete.id);
-          toast.success('File deleted', toDelete.filename);
+          toast.success('Drawing set deleted', toDelete.filename);
         }}
       />
     </section>
   );
 }
 
-function FileIcon() {
+function FileIcon({ tone = 'neutral' }: { tone?: 'neutral' | 'warning' | 'danger' }) {
   return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded border border-line bg-subtle text-ink-subtle">
-      <FileText className="size-4" aria-hidden="true" />
+    <span
+      className={cn(
+        'flex size-8 shrink-0 items-center justify-center rounded border [&_svg]:size-4',
+        tone === 'neutral' && 'border-line bg-subtle text-ink-subtle',
+        tone === 'warning' && 'border-warning/25 bg-warning-subtle text-warning',
+        tone === 'danger' && 'border-danger/20 bg-danger-subtle text-danger',
+      )}
+    >
+      {tone === 'warning' ? <CopyX aria-hidden="true" /> : <FileText aria-hidden="true" />}
     </span>
   );
 }
+
+const ROW = 'group/row flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5';
 
 function UploadRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }) {
   if (item.status === 'duplicate') return <DuplicateRow item={item} uploads={uploads} />;
   const failed = item.status === 'failed';
   return (
-    <li className="flex items-center gap-3 px-4 py-2.5">
-      <FileIcon />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex items-baseline gap-3">
+    <li className={cn(ROW, 'duration-base animate-in fade-in-0')}>
+      <FileIcon tone={failed ? 'danger' : 'neutral'} />
+      <div className="flex min-w-48 flex-1 flex-col gap-1">
+        <div className="flex items-baseline gap-2">
           <span className="truncate text-sm font-medium text-ink">{item.file.name}</span>
           <span className="num shrink-0 text-xs text-ink-subtle">
             {formatBytes(item.file.size)}
@@ -153,36 +183,40 @@ function UploadRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }
             <ProgressBar
               value={item.progress}
               label={`Uploading ${item.file.name}`}
-              className="max-w-sm"
+              className="max-w-xs"
             />
-            <span className="num text-xs text-ink-muted">
+            <span className="num w-28 shrink-0 text-xs text-ink-muted">
               {item.progress >= 1
-                ? 'Starting analysis'
+                ? 'Starting analysis…'
                 : `Uploading ${formatFraction(item.progress)}`}
             </span>
           </div>
         )}
       </div>
-      {failed ? (
-        <div className="flex items-center gap-1">
-          <Button size="sm" leftIcon={<RotateCw />} onClick={() => uploads.retry(item.id)}>
-            Retry
-          </Button>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {failed ? (
+          <>
+            <Button size="sm" leftIcon={<RotateCw />} onClick={() => uploads.retry(item.id)}>
+              Retry
+            </Button>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={`Dismiss ${item.file.name}`}
+              icon={<X />}
+              onClick={() => uploads.cancel(item.id)}
+            />
+          </>
+        ) : (
           <IconButton
             size="sm"
-            label={`Dismiss ${item.file.name}`}
+            variant="ghost"
+            label={`Cancel upload of ${item.file.name}`}
             icon={<X />}
             onClick={() => uploads.cancel(item.id)}
           />
-        </div>
-      ) : (
-        <IconButton
-          size="sm"
-          label={`Cancel upload of ${item.file.name}`}
-          icon={<X />}
-          onClick={() => uploads.cancel(item.id)}
-        />
-      )}
+        )}
+      </div>
     </li>
   );
 }
@@ -190,17 +224,17 @@ function UploadRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }
 /** A file the server refused because the same file is already in the project. */
 function DuplicateRow({ item, uploads }: { item: UploadItem; uploads: UploadQueue }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-warning-subtle/60 px-4 py-2.5">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded border border-warning/30 bg-surface text-warning-fg">
-        <CopyX className="size-4" aria-hidden="true" />
-      </span>
+    <li className={cn(ROW, 'bg-warning-subtle/50 duration-base animate-in fade-in-0')}>
+      <FileIcon tone="warning" />
       <div className="flex min-w-48 flex-1 flex-col gap-0.5">
-        <div className="flex items-baseline gap-3">
+        <div className="flex items-baseline gap-2">
           <span className="truncate text-sm font-medium text-ink">{item.file.name}</span>
-          <span className="shrink-0 text-xs font-medium text-warning-fg">Not uploaded</span>
+          <span className="shrink-0 text-xs font-medium text-warning-fg">
+            Already in this project
+          </span>
         </div>
         <p className="text-xs text-ink-muted">
-          {item.error ?? 'This file is already in the project.'}
+          {item.error ?? 'This file is already in the project. Uploading it again counts its sheets twice.'}
         </p>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -209,6 +243,7 @@ function DuplicateRow({ item, uploads }: { item: UploadItem; uploads: UploadQueu
         </Button>
         <IconButton
           size="sm"
+          variant="ghost"
           label={`Dismiss ${item.file.name}`}
           icon={<X />}
           onClick={() => uploads.cancel(item.id)}
@@ -233,11 +268,28 @@ function DocumentRow({
   const busy = isDocumentBusy(doc);
   const failed = doc.status === 'error';
   const kind = doc.kind ? KIND_LABEL[doc.kind] : undefined;
+  const kindBadge = isCadDocument(doc) ? (
+    <Tooltip content={cadHint(doc)}>
+      <span tabIndex={0} className="focus-ring rounded">
+        <Badge outline>CAD</Badge>
+      </span>
+    </Tooltip>
+  ) : kind ? (
+    <Tooltip content={kind.hint}>
+      <span tabIndex={0} className="focus-ring rounded">
+        <Badge outline>{kind.label}</Badge>
+      </span>
+    </Tooltip>
+  ) : null;
+
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
-      <FileIcon />
-      <div className="flex min-w-48 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-ink">{doc.filename}</span>
+    <li className={ROW}>
+      <FileIcon tone={failed ? 'danger' : 'neutral'} />
+      <div className="flex min-w-48 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-medium text-ink">{doc.filename}</span>
+          {kindBadge}
+        </div>
         <span className="text-xs text-ink-subtle">
           {doc.page_count > 0 ? `${pageCountLabel(doc)}, ` : ''}
           uploaded{' '}
@@ -246,51 +298,35 @@ function DocumentRow({
           </time>
         </span>
         {failed ? (
-          <p className="mt-0.5 text-xs text-danger-fg">
+          <p className="text-xs text-danger-fg">
             {doc.error?.trim() || 'The analysis stopped before it finished.'}
           </p>
         ) : null}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        {isCadDocument(doc) ? (
-          <Tooltip content={cadHint(doc)}>
-            <span>
-              <Badge outline tone="accent">
-                CAD
-              </Badge>
-            </span>
-          </Tooltip>
-        ) : kind ? (
-          <Tooltip content={kind.hint}>
-            <span>
-              <Badge outline tone={doc.kind === 'vector' ? 'neutral' : 'warning'}>
-                {kind.label}
-              </Badge>
-            </span>
-          </Tooltip>
-        ) : null}
         {busy ? (
-          <Badge tone="accent" icon={<Spinner size="xs" />}>
-            {doc.status === 'queued' ? 'Queued' : 'Analyzing'}
+          <Badge tone="info" dot>
+            {doc.status === 'queued' ? 'Waiting to start' : 'Analyzing…'}
           </Badge>
         ) : failed ? (
           <>
-            <Badge tone="danger">Failed</Badge>
+            <StatusBadge status="failed">Analysis failed</StatusBadge>
             {onRetry ? (
               <Button size="sm" leftIcon={<RotateCw />} loading={retrying} onClick={onRetry}>
                 Retry analysis
               </Button>
             ) : null}
           </>
-        ) : (
-          <Badge tone="success">Ready</Badge>
-        )}
+        ) : null}
         {onDelete ? (
           <IconButton
             size="sm"
+            variant="ghost"
             label={`Delete ${doc.filename}`}
+            tooltip="Delete drawing set…"
             icon={<Trash2 />}
             onClick={onDelete}
+            className="text-ink-subtle opacity-0 transition-opacity duration-fast hover:text-danger focus-visible:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100"
           />
         ) : null}
       </div>

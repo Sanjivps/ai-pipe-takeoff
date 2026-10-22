@@ -21,7 +21,7 @@ export const SHEET_GROUPS: ReadonlyArray<{
     key: 'other',
     title: 'Other sheets',
     description:
-      'Not analyzed automatically: specifications, schedules, legends, cover sheets, other trades and unclassified pages.',
+      'Not analyzed automatically: specifications, schedules, legends, cover sheets, riser diagrams and other trades.',
   },
 ];
 
@@ -222,14 +222,33 @@ export function architecturalScale(ptsPerFt: number): string | null {
   return `${inches}" = 1'-0"`;
 }
 
+/**
+ * The first drawing view whose scale needs checking: it has a numeric scale but carries a
+ * warning (a half-size suspicion, measured differing from the printed scale) and nobody has
+ * calibrated it. Views marked not to scale are fine. Returns the warning, prefixed with the
+ * view's name when it has one, or null.
+ */
+export function viewScaleWarning(sheet: Pick<SheetOut, 'views'>): string | null {
+  for (const view of sheet.views ?? []) {
+    const s = view.scale;
+    if (!s || s.nts || !s.warning || s.source === 'calibrated') continue;
+    if (s.pts_per_ft == null || !(s.pts_per_ft > 0)) continue;
+    const name = view.title?.trim() || view.number?.trim();
+    return name ? `${name}: ${s.warning}` : s.warning;
+  }
+  return null;
+}
+
 /** Scale chip for a sheet card: what the scale is and whether it can be trusted. */
-export function scaleChip(sheet: Pick<SheetOut, 'scale'>): ScaleChip {
+export function scaleChip(
+  sheet: Pick<SheetOut, 'scale'> & Partial<Pick<SheetOut, 'views'>>,
+): ScaleChip {
   const { scale } = sheet;
   if (scale.nts) {
     return {
       label: 'NTS',
       tone: 'muted',
-      hint: 'Not to scale: pipe lengths are not measured on this sheet.',
+      hint: 'Not to scale: pipe lengths aren’t measured on this sheet.',
     };
   }
   if (scale.pts_per_ft == null || !(scale.pts_per_ft > 0)) {
@@ -251,11 +270,14 @@ export function scaleChip(sheet: Pick<SheetOut, 'scale'>): ScaleChip {
       : scale.source === 'inferred'
         ? `${base} (estimated)`
         : base;
-  const risky = Boolean(scale.warning) || scale.source === 'default';
+  // A view of the sheet can need checking even when the sheet's own scale looks fine
+  // (a half-size enlarged plan next to a full-size main plan).
+  const viewWarning = viewScaleWarning({ views: sheet.views ?? [] });
+  const risky = Boolean(scale.warning) || scale.source === 'default' || viewWarning !== null;
   return {
     label,
     tone: risky ? 'warning' : 'ok',
-    hint: scale.warning ?? SCALE_SOURCE_HINT[scale.source] ?? 'Scale set.',
+    hint: scale.warning ?? viewWarning ?? SCALE_SOURCE_HINT[scale.source] ?? 'Scale set.',
   };
 }
 
@@ -280,14 +302,14 @@ export interface StatusInfo {
 export function sheetStatus(sheet: Pick<SheetOut, 'status' | 'is_raster'>): StatusInfo {
   switch (sheet.status) {
     case 'pending':
-      return { kind: 'queued', label: 'Queued', tone: 'neutral' };
+      return { kind: 'queued', label: 'Waiting to start', tone: 'neutral' };
     case 'analyzing':
       return { kind: 'analyzing', label: 'Analyzing', tone: 'accent' };
     case 'error':
-      return { kind: 'failed', label: 'Failed', tone: 'danger' };
+      return { kind: 'failed', label: 'Analysis failed', tone: 'danger' };
     case 'skipped':
       return sheet.is_raster
-        ? { kind: 'image-only', label: 'Image-only', tone: 'warning' }
+        ? { kind: 'image-only', label: 'Scanned', tone: 'neutral' }
         : { kind: 'not-analyzed', label: 'Not analyzed', tone: 'neutral' };
     case 'ready':
     default:

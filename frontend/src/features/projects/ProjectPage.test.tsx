@@ -1,8 +1,8 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { queryKeys } from '@/api/queryKeys';
-import { makeDocument, makeJob, makeProject, makeSheet } from '@/test/fixtures';
+import { makeDocument, makeJob, makeProject, makeSheet, makeTakeoff } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 import { mockProjectServer, PROJECT_ID } from './testServer';
@@ -14,18 +14,37 @@ afterEach(() => {
 const URL = `/projects/${PROJECT_ID}/sheets`;
 
 describe('ProjectPage header', () => {
-  it('shows the name, client and project figures', async () => {
-    mockProjectServer();
+  it('shows the name, client, status and the takeoff’s figures', async () => {
+    mockProjectServer({
+      takeoff: makeTakeoff({
+        project_id: PROJECT_ID,
+        summary: {
+          total_pipe_ft: 2950.4,
+          total_pipe_ft_with_waste: 3245.4,
+          fittings: 230,
+          fixtures: 64,
+          couplings: 95,
+          by_system_ft: {},
+          total_cost: null,
+        },
+      }),
+    });
     renderRoute(URL);
     expect(await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' })).toBeVisible();
     expect(screen.getByText('Hartwell')).toBeInTheDocument();
-    const figures = screen.getByText('Plan pipe').closest('dl')!;
+    expect(screen.getByText('In review')).toBeInTheDocument();
+    const figures = screen.getByLabelText('Project figures');
     expect(figures).toHaveTextContent('Sheets18');
-    expect(figures).toHaveTextContent('Reviewed3 of 18');
-    expect(figures).toHaveTextContent('2,876 LF');
+    expect(figures).toHaveTextContent('Reviewed3of 18');
+    expect(figures).toHaveTextContent('15 to go');
+    // Measured pipe is the Takeoff tab's figure (plan pipe plus vertical pipe), not the
+    // plan-only sum of the sheets.
+    await waitFor(() => expect(figures).toHaveTextContent('Measured pipe2,950LF'));
+    expect(figures).toHaveTextContent('Fittings230EA+95 couplings');
+    expect(figures).toHaveTextContent('Fixtures64EA');
   });
 
-  it('names the figure Plan pipe and shows reference-only pipe apart', async () => {
+  it('shows existing and reference-only pipe apart from measured pipe', async () => {
     mockProjectServer({
       project: makeProject({
         id: PROJECT_ID,
@@ -40,11 +59,62 @@ describe('ProjectPage header', () => {
     });
     renderRoute(URL);
     await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
-    const stat = screen.getByText('Plan pipe').parentElement!;
-    expect(stat).toHaveTextContent('529 LF');
-    expect(stat).toHaveTextContent('+154 LF reference');
+    const stat = screen.getByText('Measured pipe').closest('div')!;
+    await waitFor(() => expect(stat).toHaveTextContent('+154 LF reference'));
     expect(stat).not.toHaveTextContent('existing');
-    expect(stat.getAttribute('title')).toMatch(/vertical riser pipe/);
+    expect(screen.getByRole('button', { name: 'How this is counted' })).toBeInTheDocument();
+  });
+
+  it('marks the takeoff tab once it is approved, and says so next to the name', async () => {
+    mockProjectServer({
+      project: makeProject({
+        id: PROJECT_ID,
+        name: 'Riverside MOB',
+        approval: {
+          approved: true,
+          stale: true,
+          approved_by: 'Dana',
+          approved_at: '2026-10-20T10:00:00',
+          note: null,
+          takeoff_hash: 'x',
+        },
+      }),
+    });
+    renderRoute(URL);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    expect(screen.getAllByText('Changed since approval').length).toBeGreaterThan(0);
+    const tabs = screen.getByRole('navigation', { name: 'Project sections' });
+    expect(within(tabs).getByRole('link', { name: /Takeoff/ })).toHaveTextContent(
+      '(Changed since approval)',
+    );
+  });
+
+  it('counts the sheets to review on the Sheets tab', async () => {
+    mockProjectServer({
+      sheets: [
+        makeSheet({ id: 's1', sheet_number: 'P1.0' }),
+        makeSheet({ id: 's2', sheet_number: 'P1.1', reviewed: true }),
+      ],
+    });
+    renderRoute(URL);
+    const tabs = await screen.findByRole('navigation', { name: 'Project sections' });
+    await waitFor(() =>
+      expect(within(tabs).getByRole('link', { name: /Sheets/ })).toHaveTextContent(
+        'Sheets1 to review',
+      ),
+    );
+  });
+
+  it('shows a project that no longer exists as not found', async () => {
+    mockProjectServer(
+      {},
+      {
+        'GET /api/projects/:pid': () => ({ status: 404, body: { detail: 'Project not found' } }),
+      },
+    );
+    renderRoute(URL);
+    expect(await screen.findByText('Project not found')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to projects' })).toHaveAttribute('href', '/');
   });
 
   it('renames the project in place', async () => {

@@ -97,7 +97,7 @@ export function InlineEdit({
 
   if (editing) {
     return (
-      <div className={cn('flex min-w-0 items-center', className)}>
+      <div className={cn('flex min-w-0 items-center gap-3', className)}>
         <Input
           ref={inputRef}
           aria-label={label}
@@ -109,6 +109,12 @@ export function InlineEdit({
           className={inputClassName}
           autoComplete="off"
         />
+        <p
+          aria-hidden="true"
+          className="hidden shrink-0 whitespace-nowrap text-xs font-normal text-ink-subtle duration-fast animate-in fade-in-0 sm:block"
+        >
+          Enter to save · Esc to cancel
+        </p>
       </div>
     );
   }
@@ -135,7 +141,7 @@ export function InlineEdit({
   }
 
   return (
-    <div className={cn('group/inline flex min-w-0 items-center gap-1', className)}>
+    <div className={cn('group/inline flex min-w-0 items-center gap-0.5', className)}>
       {renderValue(shown)}
       {pending !== null ? <Spinner size="xs" label="Saving" className="text-ink-subtle" /> : null}
       <IconButton
@@ -144,7 +150,8 @@ export function InlineEdit({
         icon={<Pencil />}
         size="sm"
         onClick={begin}
-        className="text-ink-faint opacity-60 hover:opacity-100 focus-visible:opacity-100 group-hover/inline:opacity-100 print:hidden"
+        tooltip={editLabel}
+        className="size-6 text-ink-subtle opacity-0 transition-opacity duration-fast hover:text-ink focus-visible:opacity-100 group-hover/inline:opacity-100 [@media(hover:none)]:opacity-100 print:hidden"
       />
     </div>
   );

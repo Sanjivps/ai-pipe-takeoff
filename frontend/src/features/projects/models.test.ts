@@ -25,6 +25,7 @@ import {
   sheetLabel,
   sheetStatus,
   showImageOnlyBadge,
+  viewScaleWarning,
 } from './sheetModel';
 
 const scale = (overrides: Partial<ScaleOut> = {}): Pick<SheetOut, 'scale'> => ({
@@ -180,12 +181,47 @@ describe('labels and chips', () => {
     );
   });
 
+  it('flags a view whose numeric scale carries a warning and is not calibrated', () => {
+    const view = (over: Partial<ScaleOut>, title: string | null = 'Enlarged plan') => ({
+      id: 1,
+      bbox: [0, 0, 10, 10] as [number, number, number, number],
+      title,
+      number: null,
+      kind: 'plan' as const,
+      scale: { ...scale().scale, ...over },
+    });
+    const warned = view({ pts_per_ft: 9, warning: 'Looks like a half-size print' });
+    // The sheet's own scale is fine; one of its views needs checking.
+    const chip = scaleChip({ ...scale(), views: [view({}), warned] as SheetOut['views'] });
+    expect(chip).toMatchObject({
+      label: '1/4" = 1\'-0"',
+      tone: 'warning',
+      hint: 'Enlarged plan: Looks like a half-size print',
+    });
+    expect(viewScaleWarning({ views: [warned] as SheetOut['views'] })).toBe(
+      'Enlarged plan: Looks like a half-size print',
+    );
+    // Calibrated, not to scale, or without a numeric scale: nothing to flag.
+    for (const over of [
+      { warning: 'x', source: 'calibrated' as const },
+      { warning: 'x', nts: true },
+      { warning: 'x', pts_per_ft: null },
+    ]) {
+      const views = [view(over)] as SheetOut['views'];
+      expect(viewScaleWarning({ views })).toBeNull();
+      expect(scaleChip({ ...scale(), views }).tone).toBe('ok');
+    }
+  });
+
   it('labels sheet status, with image-only pages called out', () => {
-    expect(sheetStatus({ status: 'pending', is_raster: false }).label).toBe('Queued');
+    expect(sheetStatus({ status: 'pending', is_raster: false }).label).toBe('Waiting to start');
     expect(sheetStatus({ status: 'analyzing', is_raster: false }).kind).toBe('analyzing');
     expect(sheetStatus({ status: 'ready', is_raster: false }).label).toBe('Ready');
-    expect(sheetStatus({ status: 'error', is_raster: false }).tone).toBe('danger');
-    expect(sheetStatus({ status: 'skipped', is_raster: true }).label).toBe('Image-only');
+    expect(sheetStatus({ status: 'error', is_raster: false })).toMatchObject({
+      tone: 'danger',
+      label: 'Analysis failed',
+    });
+    expect(sheetStatus({ status: 'skipped', is_raster: true }).label).toBe('Scanned');
     expect(sheetStatus({ status: 'skipped', is_raster: false }).label).toBe('Not analyzed');
     expect(showImageOnlyBadge({ status: 'skipped', is_raster: true })).toBe(false);
     expect(showImageOnlyBadge({ status: 'ready', is_raster: true })).toBe(true);

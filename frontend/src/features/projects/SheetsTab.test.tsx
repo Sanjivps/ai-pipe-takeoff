@@ -59,12 +59,15 @@ describe('SheetsTab: upload', () => {
     const { container } = renderRoute(SHEETS_URL);
 
     expect(
-      await screen.findByText('Drop your drawings here (PDF, DXF or DWG), or click to browse'),
+      await screen.findByText('Drop the drawing set here, or click to browse'),
     ).toBeInTheDocument();
-    expect(screen.getByText(/vector PDFs exported from CAD give the best results/)).toBeVisible();
-    expect(
-      screen.getByText(/scanned sets work too: pipes are traced from the images/),
-    ).toBeVisible();
+    expect(screen.getByText(/Drawings exported from CAD give the best results/)).toBeVisible();
+    expect(screen.getByText(/Scanned sets work too: pipe is traced from the images/)).toBeVisible();
+    // The three steps of a takeoff, so the path is obvious before anything is uploaded.
+    const steps = screen.getByRole('list', { name: 'How a takeoff works' });
+    expect(steps).toHaveTextContent('Add the drawing set');
+    expect(steps).toHaveTextContent('Review each sheet');
+    expect(steps).toHaveTextContent('Approve and export');
 
     const file = new File(['%PDF-1.7'], 'Client_Plans.pdf', { type: 'application/pdf' });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -103,7 +106,7 @@ describe('SheetsTab: upload', () => {
     expect(await screen.findByText('Analyzing Client_Plans.pdf')).toBeInTheDocument();
     expect(screen.getByText('Reading sheet 3 of 18')).toBeInTheDocument();
     expect(screen.queryByText(/Uploading/)).not.toBeInTheDocument();
-    expect(screen.getByText('Reading pages of Client_Plans.pdf…')).toBeInTheDocument();
+    expect(screen.getByText('Reading the sheets in Client_Plans.pdf…')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete Client_Plans.pdf' })).toBeInTheDocument();
   });
 
@@ -111,11 +114,13 @@ describe('SheetsTab: upload', () => {
     const xhr = installFakeXhr();
     mockProjectServer();
     renderRoute(SHEETS_URL);
-    const zone = await screen.findByRole('button', { name: /Drop your drawings here/ });
+    const zone = await screen.findByRole('button', { name: /Drop the drawing set here/ });
     const notes = new File(['hello'], 'notes.txt', { type: 'text/plain' });
     fireEvent.drop(zone, { dataTransfer: { files: [notes], types: ['Files'] } });
     expect(await screen.findByText('File not added')).toBeInTheDocument();
-    expect(screen.getByText(/notes\.txt isn’t a supported file type/)).toBeInTheDocument();
+    expect(
+      screen.getByText('notes.txt isn’t a drawing. Upload a PDF, DXF or DWG.'),
+    ).toBeInTheDocument();
     expect(xhr).toHaveLength(0);
   });
 
@@ -156,7 +161,7 @@ describe('SheetsTab: upload', () => {
     expect(
       await screen.findByText(/PDF, DXF or DWG up to 1(\.0)? MB and 500 pages\./),
     ).toBeInTheDocument();
-    const zone = screen.getByRole('button', { name: /Drop your drawings here/ });
+    const zone = screen.getByRole('button', { name: /Drop the drawing set here/ });
     const big = new File([new Uint8Array(2 * 1024 * 1024)], 'big.pdf', {
       type: 'application/pdf',
     });
@@ -198,18 +203,17 @@ describe('SheetsTab: upload', () => {
       'This file is already in the project as Set.pdf (uploaded Oct 20, 2026). Uploading it again would count every sheet twice.';
     act(() => xhr[0]?.respond(409, { detail }));
 
-    // A plain explanation on the file's row and in a toast; no "Upload failed".
+    // A plain explanation once, on the file's row (no toast repeating it); no "Upload failed".
     expect(await screen.findByText('Already in this project')).toBeInTheDocument();
-    expect(screen.getAllByText(detail)).toHaveLength(2);
-    expect(screen.getByText('Not uploaded')).toBeInTheDocument();
+    expect(screen.getAllByText(detail)).toHaveLength(1);
+    expect(screen.queryByRole('status', { name: /Already in this project/ })).toBeNull();
     expect(screen.queryByText(/Upload failed/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 
-    const files = screen.getByRole('region', { name: 'Drawing files' });
+    const files = screen.getByRole('region', { name: /Drawing sets/ });
     await user.click(within(files).getByRole('button', { name: 'Upload anyway' }));
     await waitFor(() => expect(xhr).toHaveLength(2));
     expect(xhr[1]?.url).toBe(`/api/projects/${PROJECT_ID}/documents?allow_duplicate=true`);
-    expect(screen.queryByText('Not uploaded')).not.toBeInTheDocument();
     expect(screen.queryByText('Already in this project')).not.toBeInTheDocument();
   });
 
@@ -225,7 +229,6 @@ describe('SheetsTab: upload', () => {
     await waitFor(() => expect(xhr).toHaveLength(1));
     act(() => xhr[0]?.respond(409, { detail: 'This file is already in the project as Set.pdf.' }));
     await user.click(await screen.findByRole('button', { name: 'Dismiss Set.pdf' }));
-    expect(screen.queryByText('Not uploaded')).not.toBeInTheDocument();
     expect(screen.queryByText('Already in this project')).not.toBeInTheDocument();
     expect(xhr).toHaveLength(1);
   });
@@ -409,7 +412,7 @@ describe('SheetsTab: sheets', () => {
     );
   });
 
-  it('shows new and existing (E) pipe separately, as the takeoff counts them', async () => {
+  it('shows new and existing pipe separately, as the takeoff counts them', async () => {
     const sheets = setOfSheets();
     sheets[0] = {
       ...sheets[0]!,
@@ -424,14 +427,14 @@ describe('SheetsTab: sheets', () => {
     const plumbing = await screen.findByRole('region', { name: /Plumbing/ });
     const p10a = within(plumbing).getByRole('article', { name: 'Sheet P1.0A' });
     expect(p10a).toHaveTextContent('46 LF');
-    expect(p10a).toHaveTextContent('+555 (E)');
+    expect(p10a).toHaveTextContent('+555 LF existing');
     expect(p10a).not.toHaveTextContent('601');
-    // P1.0B has no existing pipe: no (E) sub-value.
+    // P1.0B has no existing pipe: no existing sub-value.
     const p10b = within(plumbing).getByRole('article', { name: 'Sheet P1.0B' });
-    expect(p10b).not.toHaveTextContent('(E)');
+    expect(p10b).not.toHaveTextContent('existing');
     // Group: 45.5 + 318.25 new, 555.4 existing.
-    expect(within(plumbing).getByText(/364 LF new/)).toHaveTextContent(
-      '364 LF new +555 LF existing',
+    expect(within(plumbing).getByText('364 LF').parentElement).toHaveTextContent(
+      '364 LF+555 LF existing',
     );
   });
 
@@ -449,7 +452,10 @@ describe('SheetsTab: sheets', () => {
     expect(router.state.location.search).toBe('?discipline=mechanical');
 
     await user.click(screen.getByRole('radio', { name: /All/ }));
-    await user.click(screen.getByRole('switch', { name: /Needs review/ }));
+    const needsReview = screen.getByRole('button', { name: /Needs review/ });
+    expect(needsReview).toHaveAttribute('aria-pressed', 'false');
+    await user.click(needsReview);
+    expect(needsReview).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual([
       'Sheet P1.0A',
       'Sheet M1.0',
@@ -507,17 +513,22 @@ describe('SheetsTab: sheets', () => {
     });
     renderRoute(SHEETS_URL);
     expect(
-      await screen.findByText('Scanned drawings: detected from the images — check sizes and runs'),
+      await screen.findByText(
+        'Scanned drawings: check every item and calibrate each sheet’s scale',
+      ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText('Scanned drawings: pipes can’t be detected automatically'),
+      screen.queryByText('Scanned drawings: take these sheets off by hand'),
     ).not.toBeInTheDocument();
+    // Said once, in the callout and on the drawing set's row, not on every card.
     const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
-    expect(card).toHaveTextContent('Traced from scan');
-    // The next step agrees with the banner: check what was traced, not "trace by hand".
-    const next = screen.getByText(/check every pipe, fitting and fixture traced from the scan/);
-    expect(next).toBeInTheDocument();
-    expect(screen.queryByText(/count fittings and fixtures by hand/)).not.toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/scan/i);
+    expect(screen.getByRole('region', { name: /Drawing sets/ })).toHaveTextContent('Scanned');
+    // The next step agrees with the callout: check what was found, not "trace by hand".
+    expect(
+      screen.getByText(/check what was found against the drawing, then mark it reviewed/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/trace pipe and count fittings/)).not.toBeInTheDocument();
   });
 
   it('edits sheet details, which can move a sheet into a takeoff group', async () => {
@@ -541,10 +552,10 @@ describe('SheetsTab: sheets', () => {
 
     // A scanned set: explained, and "Other sheets" opens by default since it's all there is.
     expect(
-      await screen.findByText('Scanned drawings: pipes can’t be detected automatically'),
+      await screen.findByText('Scanned drawings: take these sheets off by hand'),
     ).toBeInTheDocument();
     const card = await screen.findByRole('article', { name: 'Sheet Page 1' });
-    expect(card).toHaveTextContent('Image-only');
+    expect(card).toHaveTextContent('Scanned');
     expect(card).toHaveTextContent('Take off by hand');
 
     await user.click(within(card).getByRole('button', { name: 'More actions for Page 1' }));
@@ -648,13 +659,13 @@ describe('SheetsTab: sheets', () => {
     await user.click(await screen.findByRole('button', { name: 'Delete Set.pdf' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Set.pdf?' });
     expect(dialog).toHaveTextContent('Its 7 sheets and every pipe, fitting and fixture');
-    await user.click(within(dialog).getByRole('button', { name: 'Delete file' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete drawing set' }));
     await waitFor(() =>
       expect(api.calls.some((c) => c.method === 'DELETE' && c.path === '/api/documents/d1')).toBe(
         true,
       ),
     );
-    expect(await screen.findByText('File deleted')).toBeInTheDocument();
+    expect(await screen.findByText('Drawing set deleted')).toBeInTheDocument();
   });
 
   it('points to the takeoff once every sheet is reviewed', async () => {
@@ -663,10 +674,26 @@ describe('SheetsTab: sheets', () => {
       sheets: setOfSheets().map((s) => ({ ...s, reviewed: true })),
     });
     renderRoute(SHEETS_URL);
-    expect(await screen.findByText('Every takeoff sheet is reviewed')).toBeInTheDocument();
+    expect(await screen.findByText(/^Every takeoff sheet is reviewed\./)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View takeoff' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/takeoff`,
     );
+    expect(screen.queryByRole('link', { name: /Review next sheet/ })).not.toBeInTheDocument();
+  });
+
+  it('makes reviewing the next sheet the main action while sheets need review', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets(),
+    });
+    renderRoute(SHEETS_URL);
+    // P1.0A is the first included plumbing sheet not yet reviewed: the viewer opens it in
+    // review mode, which steps through the rest.
+    expect(await screen.findByRole('link', { name: /Review next sheet/ })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/p10a?review=1`,
+    );
+    expect(screen.queryByRole('link', { name: 'View takeoff' })).not.toBeInTheDocument();
   });
 });

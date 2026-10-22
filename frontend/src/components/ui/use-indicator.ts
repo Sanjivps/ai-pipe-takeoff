@@ -21,6 +21,10 @@ export function useIndicator(
 ): IndicatorState {
   const [state, setState] = useState<IndicatorState>({ style: null, ready: false });
   const placed = useRef(false);
+  // The last measurement handed to React. Measuring runs after every render; asking React to
+  // store the same position again can keep a list re-rendering in a loop while other layout
+  // effects on the page settle, so only a real change is sent.
+  const last = useRef('');
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -29,6 +33,7 @@ export function useIndicator(
     const measure = () => {
       const active = list.querySelector<HTMLElement>(activeSelector);
       if (!active || active.offsetWidth === 0) {
+        last.current = '';
         setState((prev) => (prev.style ? { style: null, ready: false } : prev));
         return;
       }
@@ -43,6 +48,9 @@ export function useIndicator(
         transitionProperty: animate ? 'transform, width, height' : 'none',
       };
       placed.current = true;
+      const key = `${String(style.width)}|${String(style.transform)}|${String(style.height)}`;
+      if (key === last.current) return;
+      last.current = key;
       setState((prev) =>
         prev.ready &&
         prev.style?.width === style.width &&

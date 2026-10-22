@@ -1,13 +1,13 @@
 /**
- * One sheet in the Sheets grid, laid out like a drawing sheet: thumbnail on top, a title
- * block strip (title left, sheet number right), then counts, scale and the estimator's
- * controls (include in takeoff, reviewed, more actions).
+ * One sheet in the Sheets grid: a clean thumbnail of the drawing, then the sheet number and
+ * title, its type and scale, what was measured on it, and the estimator's controls (count it
+ * in the takeoff, mark it reviewed, more actions).
+ *
+ * The thumbnail carries no badges so the drawing stays readable; everything that needs
+ * attention (scale to check, things to check, a failed analysis) sits in the rows below.
  */
 import {
-  AlertTriangle,
   Check,
-  Clock,
-  FileImage,
   Files,
   FolderInput,
   ImageOff,
@@ -16,6 +16,7 @@ import {
   RotateCw,
   Ruler,
   SquareArrowOutUpRight,
+  TriangleAlert,
 } from 'lucide-react';
 import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -25,14 +26,20 @@ import { isSheetBusy } from '@/api/hooks';
 import type { SheetOut } from '@/api/types';
 import {
   Badge,
+  Button,
+  buttonClasses,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Skeleton,
   Spinner,
+  StatusBadge,
   Switch,
   Tooltip,
 } from '@/components/ui';
@@ -47,7 +54,7 @@ import {
   sheetGroupKey,
   sheetLabel,
   sheetStatus,
-  showImageOnlyBadge,
+  viewScaleWarning,
   type StatusInfo,
 } from './sheetModel';
 
@@ -72,33 +79,18 @@ export interface SheetCardProps {
   onMoveToGroup: (sheet: SheetOut, group: 'plumbing' | 'mechanical') => void;
 }
 
-function StatusBadge({ status }: { status: StatusInfo }) {
-  const icon =
-    status.kind === 'analyzing' ? (
-      <Spinner size="xs" />
-    ) : status.kind === 'queued' ? (
-      <Clock />
-    ) : status.kind === 'image-only' ? (
-      <FileImage />
-    ) : status.kind === 'failed' ? (
-      <AlertTriangle />
-    ) : null;
-  return (
-    <Badge tone={status.tone} icon={icon}>
-      {status.label}
-    </Badge>
-  );
-}
+const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 
-function Thumbnail({ sheet }: { sheet: SheetOut }) {
+function Thumbnail({ sheet, status }: { sheet: SheetOut; status: StatusInfo }) {
   const [failed, setFailed] = useState(false);
+  const busy = isSheetBusy(sheet);
   // One frame for every card, so rows line up whatever the sheet size (24x36, 22x34,
   // 11x17, portrait details); the drawing is fitted inside it.
   return (
     <div className="relative aspect-[3/2] overflow-hidden bg-white">
       {failed ? (
         <div className="flex size-full items-center justify-center text-ink-faint">
-          <ImageOff className="size-6" aria-hidden="true" />
+          <ImageOff className="size-5" aria-hidden="true" />
         </div>
       ) : (
         <img
@@ -108,24 +100,44 @@ function Thumbnail({ sheet }: { sheet: SheetOut }) {
           decoding="async"
           draggable={false}
           onError={() => setFailed(true)}
-          className="size-full object-contain"
+          className={cn(
+            'size-full object-contain transition-opacity duration-fast',
+            !sheet.included && !busy && 'opacity-60',
+          )}
         />
       )}
-      {isSheetBusy(sheet) ? <div className="absolute inset-0 bg-surface/60" /> : null}
+      {busy ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-surface/70">
+          <span className="glass inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium text-ink-muted">
+            {status.kind === 'analyzing' ? <Spinner size="xs" className="text-info" /> : null}
+            {status.label}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function CountsLine({ sheet }: { sheet: SheetOut }) {
-  if (isSheetBusy(sheet)) return <Skeleton className="h-4 w-36" />;
+/** "241 LF · 20 pipes · 15 fixtures", then existing and reference pipe on a muted line. */
+function Figures({ sheet }: { sheet: SheetOut }) {
+  if (isSheetBusy(sheet)) {
+    return (
+      <div className="flex flex-col gap-1.5 py-0.5">
+        <Skeleton className="h-3.5 w-40" />
+        <Skeleton className="h-3 w-24" />
+      </div>
+    );
+  }
   if (!hasCounts(sheet)) {
     const text =
       sheet.status === 'error'
-        ? 'Analysis failed'
+        ? 'Open the sheet to take it off by hand, or re-analyze it.'
         : sheet.is_raster
-          ? 'Take off by hand'
-          : 'No automatic detection';
-    return <span className="text-xs text-ink-subtle">{text}</span>;
+          ? 'Take off by hand in the viewer.'
+          : sheet.sheet_type === 'riser'
+            ? 'Vertical pipe is counted from the plans.'
+            : 'Not analyzed automatically.';
+    return <p className="text-xs text-ink-subtle">{text}</p>;
   }
   const { pipes, fixtures, pipe_ft } = sheet.counts;
   // `|| 0`: a server without the split sends no existing_pipe_ft.
@@ -135,84 +147,124 @@ function CountsLine({ sheet }: { sheet: SheetOut }) {
   const reference = sheet.counts.reference_pipe_ft || 0;
   const referenceWhy = referencePipeReasons(sheet);
   return (
-    <span className="flex items-baseline gap-4 whitespace-nowrap text-xs text-ink-muted">
-      <span>
-        <span className="num font-semibold text-ink">{formatInteger(pipes)}</span>{' '}
-        {pipes === 1 ? 'pipe' : 'pipes'}
-      </span>
-      <span>
-        <span className="num font-semibold text-ink">{formatInteger(fixtures)}</span>{' '}
-        {fixtures === 1 ? 'fixture' : 'fixtures'}
-      </span>
-      <span>
-        <span className="num font-semibold text-ink">{formatInteger(pipe_ft)}</span> LF
-        {existing > 0 ? (
-          <Tooltip content="Existing pipe, left out of the takeoff by default">
-            <span className="num ml-1 text-ink-subtle">+{formatInteger(existing)} (E)</span>
-          </Tooltip>
-        ) : null}
-        {reference >= 0.5 ? (
-          <Tooltip
-            content={
-              referenceWhy.length > 0
-                ? referenceWhy.join('. ')
-                : 'Shown for reference, counted elsewhere'
-            }
-          >
-            <span className="num ml-1 text-ink-subtle">+{formatInteger(reference)} ref</span>
-          </Tooltip>
-        ) : null}
-      </span>
-    </span>
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <p className="flex flex-wrap items-baseline gap-x-1.5 whitespace-nowrap text-sm text-ink-muted">
+        <span>
+          <span className="num font-semibold text-ink">{formatInteger(pipe_ft)}</span> LF
+        </span>
+        <span aria-hidden="true" className="text-ink-faint">
+          ·
+        </span>
+        <span>
+          <span className="num font-medium text-ink">{formatInteger(pipes)}</span>{' '}
+          {plural(pipes, 'pipe')}
+        </span>
+        <span aria-hidden="true" className="text-ink-faint">
+          ·
+        </span>
+        <span>
+          <span className="num font-medium text-ink">{formatInteger(fixtures)}</span>{' '}
+          {plural(fixtures, 'fixture')}
+        </span>
+      </p>
+      {existing >= 0.5 || reference >= 0.5 ? (
+        <p className="num flex flex-wrap gap-x-1.5 text-xs text-ink-subtle">
+          {existing >= 0.5 ? (
+            <Tooltip content="Existing pipe is left out of the takeoff unless you include it.">
+              <span tabIndex={0} className="focus-ring rounded-sm">
+                +{formatInteger(existing)} LF existing
+              </span>
+            </Tooltip>
+          ) : null}
+          {existing >= 0.5 && reference >= 0.5 ? <span aria-hidden="true">·</span> : null}
+          {reference >= 0.5 ? (
+            <Tooltip
+              content={
+                referenceWhy.length > 0
+                  ? referenceWhy.join('. ')
+                  : 'Shown for reference and counted on another sheet.'
+              }
+            >
+              <span tabIndex={0} className="focus-ring rounded-sm">
+                +{formatInteger(reference)} LF reference
+              </span>
+            </Tooltip>
+          ) : null}
+        </p>
+      ) : (
+        <p className="text-xs text-ink-subtle" aria-hidden="true">
+          &nbsp;
+        </p>
+      )}
+    </div>
   );
 }
 
 function ScaleChip({ sheet }: { sheet: SheetOut }) {
   const chip = scaleChip(sheet);
+  const warn = chip.tone === 'warning';
   return (
     <Tooltip content={chip.hint}>
       <span
+        tabIndex={0}
+        aria-label={`Scale ${chip.label}${warn ? ', check it' : ''}. ${chip.hint}`}
         className={cn(
-          'inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded border px-1.5 text-xs [&_svg]:size-3',
-          chip.tone === 'warning'
-            ? 'border-warning/30 bg-warning-subtle text-warning-fg'
-            : chip.tone === 'muted'
-              ? 'border-line bg-muted text-ink-muted'
-              : 'border-line bg-surface text-ink-muted',
+          'focus-ring inline-flex min-w-0 items-center gap-1 rounded-sm [&_svg]:size-3.5 [&_svg]:shrink-0',
+          warn ? 'font-medium text-warning-fg' : 'text-ink-muted',
         )}
       >
-        {chip.tone === 'warning' ? (
-          <AlertTriangle aria-hidden="true" />
-        ) : (
-          <Ruler aria-hidden="true" />
-        )}
+        {warn ? <TriangleAlert aria-hidden="true" /> : <Ruler aria-hidden="true" />}
         <span className="num truncate">{chip.label}</span>
-        <span className="sr-only">. {chip.hint}</span>
       </span>
     </Tooltip>
   );
 }
 
-function WarningsBadge({ warnings }: { warnings: string[] }) {
+/** "6 to check": opens the list of things to check on this sheet, with a way to open it. */
+function ChecksButton({
+  warnings,
+  number,
+  href,
+}: {
+  warnings: string[];
+  number: string;
+  href: string;
+}) {
+  const n = warnings.length;
   return (
-    <Tooltip
-      content={
-        <ul className="flex list-disc flex-col gap-1 pl-4">
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`${n} ${plural(n, 'thing')} to check on ${number}`}
+          className="focus-ring inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-warning-subtle px-2 text-2xs font-medium text-warning-fg ring-1 ring-inset ring-warning/20 transition-colors duration-fast hover:bg-warning/15 [&_svg]:size-3"
+        >
+          <TriangleAlert aria-hidden="true" />
+          <span className="num">{n}</span>
+          <span>to check</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-0" aria-label={`Things to check on ${number}`}>
+        <div className="border-b border-line px-4 py-3">
+          <p className="text-sm font-semibold text-ink">
+            {n} {plural(n, 'thing')} to check on {number}
+          </p>
+        </div>
+        <ul className="flex max-h-72 flex-col gap-2.5 overflow-y-auto px-4 py-3 text-sm text-ink-muted">
           {warnings.map((w) => (
-            <li key={w}>{w}</li>
+            <li key={w} className="flex gap-2">
+              <span aria-hidden="true" className="mt-2 size-1 shrink-0 rounded-full bg-warning" />
+              <span className="min-w-0">{w}</span>
+            </li>
           ))}
         </ul>
-      }
-    >
-      <span>
-        <Badge tone="warning" icon={<AlertTriangle />}>
-          <span className="num">{warnings.length}</span>
-          <span className="sr-only">
-            {warnings.length === 1 ? ' warning' : ' warnings'}: {warnings.join(' ')}
-          </span>
-        </Badge>
-      </span>
-    </Tooltip>
+        <div className="flex justify-end border-t border-line bg-subtle px-4 py-2.5">
+          <Link to={href} className={buttonClasses({ size: 'sm' })}>
+            Open {number}
+          </Link>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -232,12 +284,13 @@ function SourceLine({
   return (
     <Tooltip content={hint}>
       <span
+        tabIndex={0}
         className={cn(
-          'flex min-w-0 items-center gap-1 text-2xs leading-4 [&_svg]:size-3 [&_svg]:shrink-0',
+          'focus-ring flex min-w-0 items-center gap-1 rounded-sm text-xs [&_svg]:size-3 [&_svg]:shrink-0',
           countedTwice ? 'font-medium text-warning-fg' : 'text-ink-subtle',
         )}
       >
-        {countedTwice ? <AlertTriangle aria-hidden="true" /> : <Files aria-hidden="true" />}
+        {countedTwice ? <TriangleAlert aria-hidden="true" /> : <Files aria-hidden="true" />}
         <span className="truncate">{source}</span>
         <span className="sr-only">. {hint}</span>
       </span>
@@ -262,160 +315,254 @@ function SheetCardImpl({
   // Names for links and buttons: the file tells apart sheets that share a number.
   const label = source ? `${number} (${source})` : number;
   const busy = isSheetBusy(sheet);
+  const inOther = sheetGroupKey(sheet) === 'other';
   // Scale matters only where something is (or will be) measured.
-  const showScale = sheetGroupKey(sheet) !== 'other' || hasCounts(sheet);
+  const showScale = !inOther || hasCounts(sheet);
   // The scale chip's tooltip already says the scale warning: list it once.
+  const scaleHint = showScale ? scaleChip(sheet).hint : null;
+  const viewWarning = viewScaleWarning(sheet);
   const warnings = sheet.warnings.filter(
-    (w) => Boolean(w) && !(showScale && w === sheet.scale.warning),
+    (w) =>
+      Boolean(w) &&
+      !(showScale && (w === sheet.scale.warning || w === scaleHint || w === viewWarning)),
   );
   // A scan traced from its image (has_vector) re-analyzes like a vector sheet.
   const canReanalyze = !busy && (!sheet.is_raster || sheet.has_vector);
-  const inOther = sheetGroupKey(sheet) === 'other';
+  const typeLabel =
+    sheet.sheet_type && sheet.sheet_type !== 'other' ? sheetTypeLabel(sheet.sheet_type) : null;
+  const statusBadge =
+    status.kind === 'failed' ? (
+      <StatusBadge status="failed">{status.label}</StatusBadge>
+    ) : status.kind === 'image-only' || status.kind === 'not-analyzed' ? (
+      <Badge outline>{status.label}</Badge>
+    ) : null;
 
   return (
     <article
       aria-label={`Sheet ${label}`}
       className={cn(
-        'flex flex-col overflow-hidden rounded-md border bg-surface transition-colors duration-100',
-        'border-line hover:border-line-strong focus-within:border-line-strong',
+        'group/card flex flex-col overflow-hidden rounded-md border border-line bg-surface',
+        'transition-[border-color,box-shadow] duration-fast ease-out',
+        'hover:border-line-strong hover:shadow-sm focus-within:border-line-strong',
         !sheet.included && 'bg-subtle',
       )}
     >
-      <Link to={href} className="focus-ring group/link block rounded-t-md" title={`Open ${label}`}>
-        <div className="relative border-b border-line">
-          <Thumbnail sheet={sheet} />
-          <div className="absolute left-2 top-2 flex flex-wrap gap-1">
-            {sheet.sheet_type && sheet.sheet_type !== 'other' ? (
-              <Badge outline>{sheetTypeLabel(sheet.sheet_type)}</Badge>
-            ) : null}
-            {status.kind !== 'ready' ? <StatusBadge status={status} /> : null}
-            {showImageOnlyBadge(sheet) ? (
-              <Badge tone="warning" icon={<FileImage />}>
-                {sheet.has_vector ? 'Traced from scan' : 'Image-only'}
-              </Badge>
-            ) : null}
-          </div>
-          {sheet.reviewed ? (
-            <Badge tone="success" icon={<Check />} className="absolute right-2 top-2">
-              Reviewed
-            </Badge>
-          ) : null}
-          <div className="absolute inset-x-2 bottom-2 flex items-end justify-between gap-2">
-            {showScale ? <ScaleChip sheet={sheet} /> : <span />}
-            {warnings.length > 0 && sheet.status !== 'skipped' ? (
-              <WarningsBadge warnings={warnings} />
-            ) : null}
-          </div>
-        </div>
-        {/* Title block: title on the left, sheet number in its own box on the right. */}
-        <div className="flex min-h-[52px] items-stretch border-b border-line">
-          <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 px-3 py-2">
-            <p
-              className={cn(
-                source ? 'line-clamp-1' : 'line-clamp-2',
-                'text-xs font-medium leading-4',
-                sheet.title ? 'text-ink' : 'text-ink-subtle',
-                'group-hover/link:text-accent',
-              )}
-            >
-              {sheet.title || 'Untitled sheet'}
-            </p>
-            {source ? (
-              <SourceLine label={number} source={source} countedTwice={countedTwice} />
-            ) : null}
-          </div>
-          <span className="num flex min-w-[76px] max-w-[45%] shrink-0 items-center justify-center truncate border-l border-line px-2 text-base font-semibold text-ink">
+      {/* The thumbnail opens the sheet too; the title link below is the one in the tab order. */}
+      <Link
+        to={href}
+        tabIndex={-1}
+        aria-hidden="true"
+        className="thumb-link block border-b border-line"
+      >
+        <Thumbnail sheet={sheet} status={status} />
+      </Link>
+      <div className="flex items-start gap-2 px-3 pt-2.5">
+        <Link
+          to={href}
+          aria-label={`Open ${label}`}
+          className="focus-ring group/link -mx-1 flex min-w-0 flex-1 flex-col gap-0.5 rounded px-1"
+        >
+          <span className="num truncate text-base font-semibold text-ink group-hover/link:text-accent group-has-[.thumb-link:hover]/card:text-accent">
             {number}
           </span>
+          <span
+            title={sheet.title ?? undefined}
+            className={cn(
+              'line-clamp-1 text-xs font-medium',
+              sheet.title ? 'text-ink-muted' : 'text-ink-subtle',
+            )}
+          >
+            {sheet.title || 'Untitled sheet'}
+          </span>
+        </Link>
+        <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+          {statusBadge}
+          {warnings.length > 0 && sheet.status !== 'skipped' ? (
+            <ChecksButton warnings={warnings} number={number} href={href} />
+          ) : null}
         </div>
-      </Link>
-
-      <div className="flex min-h-9 items-center px-3 py-2">
-        <CountsLine sheet={sheet} />
       </div>
 
-      <div className="mt-auto flex items-center justify-between gap-2 border-t border-line px-3 py-1.5">
-        {readOnly ? (
-          <span className="py-1 text-xs text-ink-muted">
-            {sheet.included ? 'Included in takeoff' : 'Not in takeoff'}
+      <div className="flex flex-col gap-2 px-3 pb-3 pt-1.5">
+        {source ? <SourceLine label={number} source={source} countedTwice={countedTwice} /> : null}
+        <div className="flex min-h-5 min-w-0 items-center justify-between gap-2 text-xs">
+          <span className="flex min-w-0 items-center gap-1.5 text-ink-muted">
+            {typeLabel ? <span className="shrink-0">{typeLabel}</span> : null}
+            {typeLabel && showScale ? (
+              <span aria-hidden="true" className="text-ink-faint">
+                ·
+              </span>
+            ) : null}
+            {showScale ? <ScaleChip sheet={sheet} /> : null}
           </span>
-        ) : (
-          <Switch
-            size="sm"
-            checked={sheet.included}
-            onCheckedChange={(included) => onIncludedChange(sheet, included)}
-            label={<span className="text-xs font-normal text-ink-muted">Include in takeoff</span>}
-            aria-label={`Include ${label} in takeoff`}
-          />
-        )}
-        <div className="flex items-center gap-0.5">
-          {readOnly ? null : (
-            <IconButton
-              size="sm"
-              label={sheet.reviewed ? `Mark ${label} as not reviewed` : `Mark ${label} as reviewed`}
-              tooltip={sheet.reviewed ? 'Reviewed. Click to undo.' : 'Mark as reviewed'}
-              pressed={sheet.reviewed}
-              disabled={busy}
-              icon={<Check />}
-              onClick={() => onReviewedChange(sheet, !sheet.reviewed)}
-              className={
-                sheet.reviewed
-                  ? 'bg-success-subtle text-success-fg hover:bg-success-subtle hover:text-success-fg'
-                  : undefined
-              }
-            />
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton
-                size="sm"
-                label={`More actions for ${label}`}
-                tooltip={false}
-                icon={<MoreHorizontal />}
-              />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem
-                icon={<SquareArrowOutUpRight />}
-                onSelect={() => window.open(href, '_blank', 'noopener')}
-              >
-                Open in new tab
-              </DropdownMenuItem>
-              {readOnly ? null : (
-                <DropdownMenuItem icon={<PencilLine />} onSelect={() => onEdit(sheet)}>
-                  Edit sheet details…
-                </DropdownMenuItem>
-              )}
-              {inOther && !busy && !readOnly ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    icon={<FolderInput />}
-                    onSelect={() => onMoveToGroup(sheet, 'plumbing')}
-                  >
-                    List under Plumbing
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    icon={<FolderInput />}
-                    onSelect={() => onMoveToGroup(sheet, 'mechanical')}
-                  >
-                    List under Mechanical
-                  </DropdownMenuItem>
-                </>
-              ) : null}
-              {canReanalyze && !inOther && !readOnly ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem icon={<RotateCw />} onSelect={() => onReanalyze(sheet)}>
-                    Re-analyze sheet
-                  </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
         </div>
+        <Figures sheet={sheet} />
+      </div>
+
+      <div className="mt-auto flex min-h-11 items-center justify-between gap-2 border-t border-line px-3 py-2">
+        {readOnly ? (
+          <>
+            <span className="text-xs text-ink-muted">
+              {sheet.included ? 'Included in takeoff' : 'Not in takeoff'}
+            </span>
+            <div className="flex items-center gap-1">
+              {sheet.reviewed ? <StatusBadge status="reviewed" /> : null}
+              <SheetMenu
+                sheet={sheet}
+                label={label}
+                href={href}
+                inOther={inOther}
+                busy={busy}
+                canReanalyze={false}
+                readOnly
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <Switch
+              size="sm"
+              checked={sheet.included}
+              onCheckedChange={(included) => onIncludedChange(sheet, included)}
+              label={<span className="text-xs font-normal text-ink-muted">In takeoff</span>}
+              aria-label={`Include ${label} in takeoff`}
+            />
+            <div className="flex items-center gap-1">
+              <ReviewToggle
+                reviewed={sheet.reviewed}
+                label={label}
+                disabled={busy}
+                onChange={(reviewed) => onReviewedChange(sheet, reviewed)}
+              />
+              <SheetMenu
+                sheet={sheet}
+                label={label}
+                href={href}
+                inOther={inOther}
+                busy={busy}
+                canReanalyze={canReanalyze}
+                onEdit={onEdit}
+                onReanalyze={onReanalyze}
+                onMoveToGroup={onMoveToGroup}
+              />
+            </div>
+          </>
+        )}
       </div>
     </article>
+  );
+}
+
+/** Labelled toggle: "Mark reviewed" until it is, then a green "Reviewed" that undoes on click. */
+function ReviewToggle({
+  reviewed,
+  label,
+  disabled,
+  onChange,
+}: {
+  reviewed: boolean;
+  label: string;
+  disabled: boolean;
+  onChange: (reviewed: boolean) => void;
+}) {
+  const button = (
+    <Button
+      size="sm"
+      variant={reviewed ? 'ghost' : 'secondary'}
+      leftIcon={<Check strokeWidth={reviewed ? 2.25 : undefined} />}
+      aria-label={reviewed ? `Mark ${label} as not reviewed` : `Mark ${label} as reviewed`}
+      aria-pressed={reviewed}
+      disabled={disabled}
+      onClick={() => onChange(!reviewed)}
+      className={cn(
+        'px-2',
+        reviewed &&
+          'bg-success-subtle text-success-fg hover:bg-success-subtle hover:text-success-fg [&_svg]:text-success',
+      )}
+    >
+      {reviewed ? 'Reviewed' : 'Mark reviewed'}
+    </Button>
+  );
+  return reviewed && !disabled ? (
+    <Tooltip content="Click to mark it not reviewed">{button}</Tooltip>
+  ) : (
+    button
+  );
+}
+
+function SheetMenu({
+  sheet,
+  label,
+  href,
+  inOther,
+  busy,
+  canReanalyze,
+  readOnly = false,
+  onEdit,
+  onReanalyze,
+  onMoveToGroup,
+}: {
+  sheet: SheetOut;
+  label: string;
+  href: string;
+  inOther: boolean;
+  busy: boolean;
+  canReanalyze: boolean;
+  readOnly?: boolean;
+  onEdit?: (sheet: SheetOut) => void;
+  onReanalyze?: (sheet: SheetOut) => void;
+  onMoveToGroup?: (sheet: SheetOut, group: 'plumbing' | 'mechanical') => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton
+          size="sm"
+          variant="ghost"
+          label={`More actions for ${label}`}
+          tooltip="More actions"
+          icon={<MoreHorizontal />}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem
+          icon={<SquareArrowOutUpRight />}
+          onSelect={() => window.open(href, '_blank', 'noopener')}
+        >
+          Open in new tab
+        </DropdownMenuItem>
+        {readOnly || !onEdit ? null : (
+          <DropdownMenuItem icon={<PencilLine />} onSelect={() => onEdit(sheet)}>
+            Edit sheet details…
+          </DropdownMenuItem>
+        )}
+        {inOther && !busy && !readOnly && onMoveToGroup ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              icon={<FolderInput />}
+              onSelect={() => onMoveToGroup(sheet, 'plumbing')}
+            >
+              List under Plumbing
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              icon={<FolderInput />}
+              onSelect={() => onMoveToGroup(sheet, 'mechanical')}
+            >
+              List under Mechanical
+            </DropdownMenuItem>
+          </>
+        ) : null}
+        {canReanalyze && !inOther && !readOnly && onReanalyze ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem icon={<RotateCw />} onSelect={() => onReanalyze(sheet)}>
+              Re-analyze sheet
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

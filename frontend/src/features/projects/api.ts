@@ -63,24 +63,20 @@ export interface UploadQueue {
 
 let uploadSeq = 0;
 
-const duplicateToastId = (id: string) => `upload-duplicate-${id}`;
-
 export function useUploadQueue(projectId: string): UploadQueue {
   const { mutateAsync } = useUploadDocument(projectId);
   const [items, setItems] = useState<UploadItem[]>([]);
   const controllers = useRef(new Map<string, AbortController>());
-  // `start` reports a refused duplicate with an "Upload anyway" action, defined below.
-  const uploadAnywayRef = useRef<(id: string) => void>(() => {});
 
   const patch = useCallback((id: string, change: Partial<UploadItem>) => {
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...change } : item)));
   }, []);
   const remove = useCallback((id: string) => {
     setItems((prev) => prev.filter((item) => item.id !== id));
-    toast.dismiss(duplicateToastId(id));
   }, []);
 
-  // The upload mutation is silent: failures are reported here, on the row and in a toast.
+  // The upload mutation is silent: failures are reported here, on the row (and a toast for
+  // failed uploads, which may finish while the estimator is on another tab).
   const start = useCallback(
     (file: File, { allowDuplicate = false }: { allowDuplicate?: boolean } = {}) => {
       const id = `upload-${++uploadSeq}`;
@@ -103,12 +99,8 @@ export function useUploadQueue(projectId: string): UploadQueue {
           }
           const detail = errorMessage(error);
           if (isDuplicateUpload(error)) {
+            // Reported once, on the file's row, which stays until the estimator decides.
             patch(id, { status: 'duplicate', error: detail });
-            toast.warning('Already in this project', detail, {
-              id: duplicateToastId(id),
-              duration: 12_000,
-              action: { label: 'Upload anyway', onClick: () => uploadAnywayRef.current(id) },
-            });
             return;
           }
           patch(id, { status: 'failed', error: detail });
@@ -161,9 +153,6 @@ export function useUploadQueue(projectId: string): UploadQueue {
     },
     [remove, start],
   );
-  useEffect(() => {
-    uploadAnywayRef.current = uploadAnyway;
-  });
 
   return { items, add, cancel, retry, uploadAnyway };
 }

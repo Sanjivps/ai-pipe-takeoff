@@ -1,12 +1,23 @@
 /**
  * Route `/projects/:projectId/sheets`.
  *
- * No drawings yet: one large drop zone. Otherwise: the drawing files, filters, and the
- * sheets grouped Plumbing / Mechanical / Other sheets. Sheets appear and update as the
- * analysis progresses (the sheet list polls while anything is busy). Clicking a sheet
- * opens it in the viewer. Drawings (PDF, DXF, DWG) can also be dropped anywhere on the tab.
+ * No drawings yet: one large drop zone with the three steps of a takeoff. Otherwise: the
+ * tab header with the next step (review the next sheet, or view the takeoff), the drawing
+ * sets, filters, and the sheets grouped Plumbing / Mechanical / Other sheets. Sheets appear
+ * and update as the analysis runs (the sheet list polls while anything is busy). Clicking a
+ * sheet opens it in the viewer. Drawings (PDF, DXF, DWG) can also be dropped anywhere on the
+ * tab.
  */
-import { ChevronDown, FileText, FileUp, ListChecks, Upload } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronDown,
+  FileText,
+  FileUp,
+  ListChecks,
+  ScanSearch,
+  Upload,
+  type LucideIcon,
+} from 'lucide-react';
 import {
   useCallback,
   useMemo,
@@ -27,17 +38,19 @@ import {
   useUpdateSheet,
 } from '@/api/hooks';
 import type { DocumentOut, SheetOut } from '@/api/types';
-import { ErrorPanel } from '@/components/layout';
+import { ErrorPanel, SectionHeader } from '@/components/layout';
 import {
   Button,
   buttonClasses,
+  Callout,
+  CountBadge,
   EmptyState,
   FileDropzone,
   fileMatchesAccept,
   SegmentedControl,
   Skeleton,
-  Switch,
   toast,
+  Tooltip,
   type FileRejection,
 } from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
@@ -46,7 +59,6 @@ import { formatBytes, formatInteger } from '@/lib/format';
 
 import { useMaxUploadBytes, useMaxUploadPages, useUploads } from './api';
 import { DRAWING_ACCEPT, DRAWING_FORMATS } from './cad';
-import { Callout } from './Callout';
 import { DocumentsPanel } from './DocumentsPanel';
 import { EditSheetDialog } from './EditSheetDialog';
 import { SheetCard } from './SheetCard';
@@ -65,13 +77,17 @@ import {
   type SheetGroupKey,
 } from './sheetModel';
 
-const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-4';
+const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(272px,1fr))] gap-4';
+
+/** "PDF, DXF or DWG" → "a PDF, DXF or DWG". */
+const A_DRAWING = `a ${DRAWING_FORMATS}`;
 
 function reportRejections(rejections: FileRejection[]) {
   if (rejections.length === 0) return;
+  const wrongType = rejections.some((r) => !fileMatchesAccept(r.file, DRAWING_ACCEPT));
   toast.error(
     rejections.length === 1 ? 'File not added' : `${rejections.length} files not added`,
-    `${rejections.map((r) => r.reason).join(' ')} Upload ${DRAWING_FORMATS} drawings.`,
+    `${rejections.map((r) => r.reason).join(' ')}${wrongType ? ` Upload ${A_DRAWING}.` : ''}`,
   );
 }
 
@@ -84,7 +100,7 @@ function validateFiles(
   const rejected: FileRejection[] = [];
   for (const file of files) {
     if (!fileMatchesAccept(file, DRAWING_ACCEPT)) {
-      rejected.push({ file, reason: `${file.name} isn’t a ${DRAWING_FORMATS} file.` });
+      rejected.push({ file, reason: `${file.name} isn’t a drawing.` });
     } else if (file.size > maxBytes) {
       rejected.push({
         file,
@@ -95,6 +111,15 @@ function validateFiles(
     }
   }
   return { accepted, rejected };
+}
+
+/** The drop zone checks type and size itself; say it in the tab's words. */
+function rewordRejections(rejections: FileRejection[]): FileRejection[] {
+  return rejections.map((r) =>
+    fileMatchesAccept(r.file, DRAWING_ACCEPT)
+      ? r
+      : { ...r, reason: `${r.file.name} isn’t a drawing.` },
+  );
 }
 
 export function SheetsTab() {
@@ -121,26 +146,33 @@ export function SheetsTab() {
     body = <SheetsSkeleton />;
   } else if (!documents.data || !sheets.data) {
     body = (
-      <ErrorPanel
-        title="Couldn’t load the drawings"
-        error={documents.error ?? sheets.error}
-        onRetry={() => {
-          void documents.refetch();
-          void sheets.refetch();
-        }}
-        showHomeLink={false}
-      />
+      <>
+        <SectionHeader title="Sheets" />
+        <ErrorPanel
+          title="Couldn’t load the sheets"
+          error={documents.error ?? sheets.error}
+          onRetry={() => {
+            void documents.refetch();
+            void sheets.refetch();
+          }}
+          showHomeLink={false}
+        />
+      </>
     );
   } else if (documents.data.length === 0 && uploads.items.length === 0) {
     body = canEdit ? (
       <FirstUpload onFiles={addFiles} maxBytes={maxBytes} />
     ) : (
-      <EmptyState
-        icon={<FileText />}
-        title="No drawings yet"
-        description="Sheets appear here once an estimator uploads the drawing set."
-        className="rounded-md border border-dashed border-line-strong bg-surface py-16"
-      />
+      <>
+        <SectionHeader title="Sheets" />
+        <EmptyState
+          variant="section"
+          icon={<FileText />}
+          title="No drawings yet"
+          description="Sheets appear here once an estimator uploads the drawing set."
+          className="py-16"
+        />
+      </>
     );
   } else {
     dropEnabled = canEdit;
@@ -156,13 +188,30 @@ export function SheetsTab() {
 
   return (
     <PageDropTarget enabled={dropEnabled} onFiles={addFiles}>
-      <h2 className="sr-only">Sheets</h2>
-      {body}
+      <div className="flex flex-col gap-6">{body}</div>
     </PageDropTarget>
   );
 }
 
 // ------------------------------------------------------------------ upload
+
+const STEPS: ReadonlyArray<{ icon: LucideIcon; title: string; text: string }> = [
+  {
+    icon: Upload,
+    title: 'Add the drawing set',
+    text: 'Each page or CAD layout becomes a sheet. Plumbing and mechanical plans are analyzed.',
+  },
+  {
+    icon: ScanSearch,
+    title: 'Review each sheet',
+    text: 'Check the pipe, fittings and fixtures found on the drawing, and fix what’s off.',
+  },
+  {
+    icon: ListChecks,
+    title: 'Approve and export',
+    text: 'Approve the takeoff, then export it to Excel, CSV or a marked-up PDF.',
+  },
+];
 
 function FirstUpload({
   onFiles,
@@ -173,33 +222,52 @@ function FirstUpload({
 }) {
   const maxPages = useMaxUploadPages();
   return (
-    <div className="flex flex-col gap-4">
+    <>
+      <SectionHeader
+        title="Sheets"
+        description="Start with the drawing set. Sheets appear here as they’re analyzed."
+      />
       <FileDropzone
         accept={DRAWING_ACCEPT}
         multiple
         maxSizeBytes={maxBytes}
         onFiles={onFiles}
-        onReject={reportRejections}
+        onReject={(rejections) => reportRejections(rewordRejections(rejections))}
         title={
-          <span className="text-lg font-semibold">
-            Drop your drawings here ({DRAWING_FORMATS}), or click to browse
+          <span className="text-lg font-semibold text-ink">
+            Drop the drawing set here, or click to browse
           </span>
         }
         hint={
-          <span className="text-sm">
+          <span className="mx-auto block max-w-xl text-sm">
             {DRAWING_FORMATS} up to {formatBytes(maxBytes)}
-            {maxPages ? ` and ${formatInteger(maxPages)} pages` : ''}. CAD files and vector PDFs
-            exported from CAD give the best results; scanned sets work too: pipes are traced from
-            the images where they are clear enough, and you check every item.
+            {maxPages ? ` and ${formatInteger(maxPages)} pages` : ''}. Drawings exported from CAD
+            give the best results. Scanned sets work too: pipe is traced from the images, and you
+            check every item.
           </span>
         }
-        className="py-20"
+        className="py-16"
       />
-      <p className="text-center text-sm text-ink-subtle">
-        Each page (or CAD layout) becomes a sheet. Plumbing and mechanical plans are analyzed for
-        pipe, fittings and fixtures; specs, schedules and legends are kept for reference.
-      </p>
-    </div>
+      <ol className="grid gap-4 sm:grid-cols-3" aria-label="How a takeoff works">
+        {STEPS.map((step, i) => (
+          <li key={step.title} className="flex gap-3 rounded-md border border-line bg-surface p-4">
+            <span
+              aria-hidden="true"
+              className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-ink-subtle [&_svg]:size-4"
+            >
+              <step.icon />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-ink">
+                <span className="num mr-1.5 text-ink-subtle">{i + 1}.</span>
+                {step.title}
+              </p>
+              <p className="mt-0.5 text-sm text-ink-muted">{step.text}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -207,11 +275,11 @@ function DropOverlay() {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-4 z-overlay flex items-center justify-center rounded-md border-2 border-dashed border-accent bg-accent-subtle/90"
+      className="pointer-events-none fixed inset-4 z-overlay flex items-center justify-center rounded-lg border-2 border-dashed border-accent bg-accent-subtle/90 duration-fast animate-in fade-in-0"
     >
       <div className="flex flex-col items-center gap-2 text-accent-fg">
-        <FileUp className="size-8" />
-        <p className="text-lg font-semibold">Drop drawings to add them to this project</p>
+        <FileUp className="size-6" />
+        <p className="text-lg font-semibold">Drop to add these drawings to the project</p>
       </div>
     </div>
   );
@@ -422,20 +490,116 @@ function SheetsOverview({
   const anyBusy = sheets.some(isSheetBusy) || documents.some(isDocumentBusy);
   const allReviewed =
     !anyBusy && takeoffSheets.length > 0 && takeoffSheets.every((s) => s.reviewed);
-  const noneReviewed =
-    !anyBusy && takeoffSheets.length > 0 && takeoffSheets.every((s) => !s.reviewed);
+  const handOnly = takeoffSheets.length > 0 && takeoffSheets.every((s) => s.is_raster) && !traced;
+  // The review queue in group order (Plumbing, then Mechanical), as the viewer steps it.
+  const nextToReview = [...groups.plumbing, ...groups.mechanical, ...groups.other].find(
+    needsReview,
+  );
   const filtered = filters.discipline !== 'all' || filters.needsReviewOnly;
   const nothingVisible = SHEET_GROUPS.every((g) => visible[g.key].length === 0);
+  const clearFilters = () => filters.update({ discipline: 'all', needsReviewOnly: false });
 
   const onFileInput = (event: ChangeEvent<HTMLInputElement>) => {
     onAddFiles?.(Array.from(event.target.files ?? []));
     event.target.value = '';
   };
 
+  const description = readOnly
+    ? 'Open a sheet to see what was found on it.'
+    : allReviewed
+      ? 'Every takeoff sheet is reviewed. The takeoff is ready to approve.'
+      : anyBusy && sheets.length === 0
+        ? 'Sheets appear here as the analysis reads them.'
+        : handOnly
+          ? 'Open each sheet to set its scale, trace pipe and count fittings and fixtures, then mark it reviewed.'
+          : 'Open each sheet, check what was found against the drawing, then mark it reviewed.';
+
+  const primary = readOnly ? null : allReviewed ? (
+    <Link to={`/projects/${projectId}/takeoff`} className={buttonClasses({ variant: 'primary' })}>
+      View takeoff
+      <ArrowRight aria-hidden="true" />
+    </Link>
+  ) : nextToReview ? (
+    <Tooltip
+      content={`${formatInteger(reviewQueue)} ${reviewQueue === 1 ? 'sheet' : 'sheets'} to review. Opens ${sheetLabel(nextToReview)}.`}
+    >
+      <Link
+        to={`/projects/${projectId}/sheets/${nextToReview.id}?review=1`}
+        className={buttonClasses({ variant: 'primary' })}
+      >
+        Review next sheet
+        <ArrowRight aria-hidden="true" />
+      </Link>
+    </Tooltip>
+  ) : null;
+
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
+    <>
+      <SectionHeader title="Sheets" description={description} actions={primary} />
+
+      {scanned.length > 0 ? (
+        <Callout
+          tone="warning"
+          title={
+            traced
+              ? 'Scanned drawings: check every item and calibrate each sheet’s scale'
+              : 'Scanned drawings: take these sheets off by hand'
+          }
+        >
+          {traced
+            ? 'Pipe, labels and tags were traced from the images, so expect missed or misread items. A PDF exported from CAD gives far better results.'
+            : 'These pages are images, so pipe can’t be found automatically. Open a sheet to set its scale, trace pipe and count fixtures. For an automatic takeoff, ask for the PDF exported from CAD.'}
+        </Callout>
+      ) : null}
+
+      <DocumentsPanel
+        projectId={projectId}
+        documents={documents}
+        sheets={sheets}
+        uploads={uploads}
+        actions={
+          readOnly ? null : (
+            <>
+              <Button size="sm" leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
+                Add drawings
+              </Button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept={DRAWING_ACCEPT}
+                multiple
+                data-upload="drawings"
+                className="sr-only"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={onFileInput}
+              />
+            </>
+          )
+        }
+      />
+
+      {preparing.map((doc) => (
+        <section
+          key={doc.id}
+          aria-label={`Reading ${doc.filename}`}
+          className="flex flex-col gap-3"
+        >
+          <p className="text-sm text-ink-muted">Reading the sheets in {doc.filename}…</p>
+          <div className={GRID}>
+            {Array.from({ length: Math.min(Math.max(doc.page_count, 4), 8) }, (_, i) => (
+              <SheetCardSkeleton key={i} />
+            ))}
+          </div>
+        </section>
+      ))}
+
+      {sheets.length > 0 ? (
+        <div
+          className="flex flex-wrap items-center gap-3"
+          role="toolbar"
+          aria-label="Filter sheets"
+        >
           <SegmentedControl
             aria-label="Discipline"
             value={filters.discipline}
@@ -445,122 +609,46 @@ function SheetsOverview({
               {
                 value: 'plumbing',
                 label: <FilterLabel text="Plumbing" count={groups.plumbing.length} />,
+                disabled: groups.plumbing.length === 0 && filters.discipline !== 'plumbing',
               },
               {
                 value: 'mechanical',
                 label: <FilterLabel text="Mechanical" count={groups.mechanical.length} />,
+                disabled: groups.mechanical.length === 0 && filters.discipline !== 'mechanical',
               },
             ]}
           />
-          <Switch
-            checked={filters.needsReviewOnly}
-            onCheckedChange={(needsReviewOnly) => filters.update({ needsReviewOnly })}
-            label={<FilterLabel text="Needs review" count={reviewQueue} />}
-          />
-        </div>
-        {readOnly ? null : (
-          <>
-            <Button leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
-              Add drawings
+          <FilterChip
+            pressed={filters.needsReviewOnly}
+            onPressedChange={(needsReviewOnly) => filters.update({ needsReviewOnly })}
+            count={reviewQueue}
+            disabled={reviewQueue === 0 && !filters.needsReviewOnly}
+          >
+            Needs review
+          </FilterChip>
+          {filtered ? (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              Clear filters
             </Button>
-            <input
-              ref={fileInput}
-              type="file"
-              accept={DRAWING_ACCEPT}
-              multiple
-              className="sr-only"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={onFileInput}
-            />
-          </>
-        )}
-      </div>
-
-      <DocumentsPanel
-        projectId={projectId}
-        documents={documents}
-        sheets={sheets}
-        uploads={uploads}
-      />
-
-      {scanned.length > 0 && traced ? (
-        <Callout
-          tone="warning"
-          title="Scanned drawings: detected from the images — check sizes and runs"
-        >
-          {scanned.length === 1 ? scanned[0]?.filename : `${scanned.length} files`}{' '}
-          {scanned.length === 1 ? 'contains' : 'contain'} image-only pages. Pipes, labels and tags
-          were traced from the pictures, so expect missed or misread items, especially on
-          low-resolution scans: calibrate each sheet’s scale and check every item before marking it
-          reviewed. The PDF exported from CAD gives far better results.
-        </Callout>
-      ) : scanned.length > 0 ? (
-        <Callout tone="warning" title="Scanned drawings: pipes can’t be detected automatically">
-          {scanned.length === 1 ? scanned[0]?.filename : `${scanned.length} files`}{' '}
-          {scanned.length === 1 ? 'contains' : 'contain'} image-only pages. Open a sheet to set its
-          scale, trace pipe and count fixtures by hand. For automatic takeoff, ask for the PDF
-          exported from CAD.
-        </Callout>
+          ) : null}
+        </div>
       ) : null}
-
-      {allReviewed ? (
-        <Callout
-          tone="success"
-          title="Every takeoff sheet is reviewed"
-          actions={
-            <Link
-              to={`/projects/${projectId}/takeoff`}
-              className={buttonClasses({ variant: 'primary', size: 'sm' })}
-            >
-              View takeoff
-            </Link>
-          }
-        >
-          The takeoff is ready to export.
-        </Callout>
-      ) : noneReviewed && !readOnly ? (
-        <Callout title="Next: review each sheet">
-          {takeoffSheets.every((sheet) => sheet.is_raster) && !traced
-            ? 'Open a sheet to set its scale, then trace pipe and count fittings and fixtures by hand. Mark it reviewed when it’s complete; the takeoff updates as you go.'
-            : takeoffSheets.every((sheet) => sheet.is_raster)
-              ? 'Open a sheet to calibrate its scale, check every pipe, fitting and fixture traced from the scan against the drawing and add what was missed, then mark it reviewed. The takeoff updates as you go.'
-              : 'Open a sheet to check the detected pipe, fittings and fixtures against the drawing, then mark it reviewed. The takeoff updates as you go.'}
-        </Callout>
-      ) : null}
-
-      {preparing.map((doc) => (
-        <section
-          key={doc.id}
-          aria-label={`Preparing ${doc.filename}`}
-          className="flex flex-col gap-3"
-        >
-          <p className="text-sm text-ink-muted">Reading pages of {doc.filename}…</p>
-          <div className={GRID}>
-            {Array.from({ length: Math.min(Math.max(doc.page_count, 4), 8) }, (_, i) => (
-              <SheetCardSkeleton key={i} />
-            ))}
-          </div>
-        </section>
-      ))}
 
       {nothingVisible && sheets.length > 0 ? (
         <EmptyState
+          variant="section"
           icon={<ListChecks />}
-          title={filters.needsReviewOnly ? 'Nothing left to review here' : 'No sheets match'}
+          title={
+            filters.needsReviewOnly
+              ? 'Nothing left to review here'
+              : 'No sheets match these filters'
+          }
           description={
             filters.needsReviewOnly
               ? 'Every included sheet in this view is marked reviewed.'
-              : 'Try another discipline.'
+              : 'Try another discipline, or clear the filters.'
           }
-          action={
-            filtered ? (
-              <Button onClick={() => filters.update({ discipline: 'all', needsReviewOnly: false })}>
-                Show all sheets
-              </Button>
-            ) : undefined
-          }
-          className="rounded-md border border-dashed border-line-strong bg-surface"
+          action={filtered ? <Button onClick={clearFilters}>Clear filters</Button> : undefined}
         />
       ) : null}
 
@@ -600,7 +688,7 @@ function SheetsOverview({
       {readOnly ? null : (
         <EditSheetDialog projectId={projectId} sheet={editing} onClose={() => setEditing(null)} />
       )}
-    </div>
+    </>
   );
 }
 
@@ -610,6 +698,40 @@ function FilterLabel({ text, count }: { text: string; count: number }) {
       {text}
       <span className="num text-xs font-normal text-ink-subtle">{count}</span>
     </span>
+  );
+}
+
+/** A toggle filter that reads like the segmented control next to it: "Needs review 2". */
+function FilterChip({
+  pressed,
+  onPressedChange,
+  count,
+  disabled,
+  children,
+}: {
+  pressed: boolean;
+  onPressedChange: (pressed: boolean) => void;
+  count: number;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      disabled={disabled}
+      onClick={() => onPressedChange(!pressed)}
+      className={cn(
+        'focus-ring inline-flex h-8 items-center gap-1.5 rounded border px-3 text-sm font-medium shadow-xs',
+        'transition-colors duration-fast disabled:cursor-not-allowed disabled:opacity-50',
+        pressed
+          ? 'border-accent-muted bg-accent-subtle text-accent-fg'
+          : 'border-line-strong bg-surface text-ink-muted hover:border-line-hover hover:text-ink',
+      )}
+    >
+      {children}
+      <CountBadge count={count} tone={count > 0 ? 'warning' : 'neutral'} />
+    </button>
   );
 }
 
@@ -637,25 +759,31 @@ function SheetGroup({
   const id = `sheet-group-${title.toLowerCase().replace(/\W+/g, '-')}`;
   const included = all.filter((s) => s.included);
   const reviewed = included.filter((s) => s.reviewed).length;
-  // New pipe as the takeoff counts it; existing (E) pipe separately, like the project header.
+  // Counted new pipe, as the takeoff counts it (reference-only pipe is already left out of
+  // each sheet's pipe_ft); existing and reference pipe follow, muted.
   const feet = included.reduce((sum, s) => sum + (s.counts.pipe_ft || 0), 0);
   const existingFeet = included.reduce((sum, s) => sum + (s.counts.existing_pipe_ft || 0), 0);
+  const referenceFeet = included.reduce((sum, s) => sum + (s.counts.reference_pipe_ft || 0), 0);
+  const extra = [
+    existingFeet >= 0.5 ? `+${formatInteger(existingFeet)} LF existing` : null,
+    referenceFeet >= 0.5 ? `+${formatInteger(referenceFeet)} LF reference` : null,
+  ].filter(Boolean);
 
   return (
     <section aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b border-line pb-2">
-        <h3 id={`${id}-title`} className="text-lg font-semibold text-ink">
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-6 gap-y-1 border-b border-line pb-2">
+        <h3 id={`${id}-title`} className="text-base font-semibold text-ink">
           <button
             type="button"
             aria-expanded={!collapsed}
             aria-controls={id}
             onClick={onToggle}
-            className="focus-ring -ml-1 inline-flex items-center gap-2 rounded px-1"
+            className="focus-ring -ml-1.5 inline-flex h-8 items-center gap-2 rounded px-1.5 transition-colors duration-fast hover:bg-ink/[0.04]"
           >
             <ChevronDown
               aria-hidden="true"
               className={cn(
-                'size-4 text-ink-subtle transition-transform duration-100',
+                'size-4 text-ink-subtle transition-transform duration-base ease-out',
                 collapsed && '-rotate-90',
               )}
             />
@@ -668,14 +796,17 @@ function SheetGroup({
           </button>
         </h3>
         {showStats && included.length > 0 ? (
-          <p className="num flex gap-4 text-sm text-ink-muted">
+          <p className="num flex flex-wrap items-baseline gap-x-2 text-sm text-ink-muted">
             <span>
               {reviewed} of {included.length} reviewed
             </span>
+            <span aria-hidden="true" className="text-ink-faint">
+              ·
+            </span>
             <span>
-              {formatInteger(feet)} LF new
-              {existingFeet > 0 ? (
-                <span className="text-ink-subtle"> +{formatInteger(existingFeet)} LF existing</span>
+              <span className="font-medium text-ink">{formatInteger(feet)} LF</span>
+              {extra.length > 0 ? (
+                <span className="ml-2 text-xs text-ink-subtle">{extra.join(' · ')}</span>
               ) : null}
             </span>
           </p>
@@ -684,7 +815,11 @@ function SheetGroup({
       {description && !collapsed ? (
         <p className="-mt-1 text-sm text-ink-subtle">{description}</p>
       ) : null}
-      <div id={id} hidden={collapsed} className={GRID}>
+      <div
+        id={id}
+        hidden={collapsed}
+        className={cn(GRID, !collapsed && 'duration-base animate-in fade-in-0 slide-in-from-top-1')}
+      >
         {collapsed ? null : children}
       </div>
     </section>
@@ -696,13 +831,16 @@ function SheetGroup({
 function SheetCardSkeleton() {
   return (
     <div className="overflow-hidden rounded-md border border-line bg-surface" aria-hidden="true">
-      <Skeleton className="aspect-[17/11] w-full rounded-none" />
-      <div className="flex items-center gap-3 border-t border-line px-3 py-3">
-        <Skeleton className="h-3.5 flex-1" />
-        <Skeleton className="h-5 w-14" />
+      <Skeleton className="aspect-[3/2] w-full rounded-none" />
+      <div className="flex flex-col gap-2 px-3 pb-3 pt-2.5">
+        <Skeleton className="h-4 w-16" />
+        <Skeleton className="h-3 w-40" />
+        <Skeleton className="mt-1 h-3 w-28" />
+        <Skeleton className="h-3.5 w-44" />
       </div>
-      <div className="border-t border-line px-3 py-2.5">
-        <Skeleton className="h-3.5 w-32" />
+      <div className="flex items-center justify-between border-t border-line px-3 py-3">
+        <Skeleton className="h-4 w-20" />
+        <Skeleton className="h-6 w-24" />
       </div>
     </div>
   );
@@ -711,11 +849,27 @@ function SheetCardSkeleton() {
 function SheetsSkeleton() {
   return (
     <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading sheets">
-      <div className="flex items-center justify-between">
-        <Skeleton className="h-8 w-80" />
-        <Skeleton className="h-8 w-32" />
+      <div className="flex items-end justify-between">
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-6 w-24" />
+          <Skeleton className="h-4 w-96 max-w-full" />
+        </div>
+        <Skeleton className="h-8 w-40" />
       </div>
-      <Skeleton className="h-14 w-full" />
+      <div className="overflow-hidden rounded-md border border-line bg-surface">
+        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-7 w-28" />
+        </div>
+        <div className="flex items-center gap-3 px-4 py-3">
+          <Skeleton className="size-8" />
+          <div className="flex flex-col gap-1.5">
+            <Skeleton className="h-3.5 w-48" />
+            <Skeleton className="h-3 w-32" />
+          </div>
+        </div>
+      </div>
+      <Skeleton className="h-8 w-72" />
       <div className={GRID}>
         {Array.from({ length: 8 }, (_, i) => (
           <SheetCardSkeleton key={i} />
