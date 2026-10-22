@@ -36,12 +36,17 @@ const sheets = [
 describe('view-only account', () => {
   it('lists projects without New project or Delete', async () => {
     mockApi({ 'GET /api/projects': [makeProject({ id: PROJECT_ID, name: 'Riverside MOB' })] });
-    const { user } = renderRoute('/');
+    renderRoute('/');
     expect(await screen.findByRole('link', { name: 'Riverside MOB' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New project' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Actions for Riverside MOB' }));
-    expect(await screen.findByRole('menuitem', { name: 'Open project' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Delete project' })).not.toBeInTheDocument();
+    // Open is the only thing a viewer can do, so there is no row menu: the row itself opens it.
+    expect(
+      screen.queryByRole('button', { name: 'Actions for Riverside MOB' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Riverside MOB' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}`,
+    );
   });
 
   it('explains an empty project list instead of offering to create one', async () => {
