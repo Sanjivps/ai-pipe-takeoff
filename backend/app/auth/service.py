@@ -299,7 +299,7 @@ def update_user(
     demoting = role is not None and role != "admin" and user.role == "admin"
     deactivating = active is False and user.active
     if user.id == actor.id and (demoting or deactivating):
-        raise Forbidden("You can't remove your own admin access. Ask another admin.")
+        raise Forbidden("You can’t remove your own admin access. Ask another admin.")
     if (demoting or deactivating) and user.role == "admin" and user.active and _active_admins(session) <= 1:
         raise Conflict("This is the only active admin. Make someone else an admin first.")
     if role is not None:

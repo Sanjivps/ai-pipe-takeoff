@@ -437,7 +437,7 @@ describe('compact sheet labels', () => {
 
 describe('mergeRepeatedSheetWarnings', () => {
   const repeated = (label: string, files = 'A.pdf, B.pdf') =>
-    `Sheet ${label} is included 2 times (in ${files}), so its quantities are counted 2 times. Exclude the copy you don't need on the Sheets tab.`;
+    `Sheet ${label} is included 2 times (in ${files}), so its quantities are counted 2 times. Turn off In takeoff on the copy you don’t need on the Sheets tab.`;
 
   it('merges sheets repeated across the same files into one line, where the first was', () => {
     expect(
@@ -449,7 +449,7 @@ describe('mergeRepeatedSheetWarnings', () => {
         repeated('P2.0'),
       ]),
     ).toEqual([
-      '3 sheets are included 2 times (P1.0A, P1.0B, P2.0, in A.pdf, B.pdf), so their quantities are counted 2 times. Exclude the copies you don’t need on the Sheets tab.',
+      '3 sheets are included 2 times (P1.0A, P1.0B, P2.0, in A.pdf, B.pdf), so their quantities are counted 2 times. Turn off In takeoff on the copies you don’t need on the Sheets tab.',
       repeated('M1.0', 'A.pdf, C.pdf'),
       '1 item is still flagged for review (P1.1: 1).',
     ]);
@@ -459,9 +459,9 @@ describe('mergeRepeatedSheetWarnings', () => {
     const warnings = [repeated('P1.0A'), 'P1.0B has no scale. Set the sheet scale.'];
     expect(mergeRepeatedSheetWarnings(warnings)).toEqual(warnings);
     const sameFile =
-      'Sheet P3 is included 2 times, so its quantities are counted 2 times. Exclude the copy you don’t need on the Sheets tab.';
+      'Sheet P3 is included 2 times, so its quantities are counted 2 times. Turn off In takeoff on the copy you don’t need on the Sheets tab.';
     expect(mergeRepeatedSheetWarnings([sameFile, sameFile.replace('P3', 'P4')])[0]).toBe(
-      '2 sheets are included 2 times (P3, P4), so their quantities are counted 2 times. Exclude the copies you don’t need on the Sheets tab.',
+      '2 sheets are included 2 times (P3, P4), so their quantities are counted 2 times. Turn off In takeoff on the copies you don’t need on the Sheets tab.',
     );
   });
 });
@@ -681,8 +681,8 @@ describe('groupWarnings', () => {
 
   it('merges sheets included more than once', () => {
     const [group] = groupWarnings([
-      'Sheet P1.0A is included 2 times (in A.pdf, B.pdf), so its quantities are counted 2 times. Exclude the copy you don’t need on the Sheets tab.',
-      'Sheet P1.0B is included 2 times (in A.pdf, B.pdf), so its quantities are counted 2 times. Exclude the copy you don’t need on the Sheets tab.',
+      'Sheet P1.0A is included 2 times (in A.pdf, B.pdf), so its quantities are counted 2 times. Turn off In takeoff on the copy you don’t need on the Sheets tab.',
+      'Sheet P1.0B is included 2 times (in A.pdf, B.pdf), so its quantities are counted 2 times. Turn off In takeoff on the copy you don’t need on the Sheets tab.',
     ]);
     expect(group).toMatchObject({ kind: 'repeated', title: 'Sheets counted more than once' });
     expect(group!.warnings).toHaveLength(1);

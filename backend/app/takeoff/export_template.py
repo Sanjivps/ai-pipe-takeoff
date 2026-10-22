@@ -107,7 +107,7 @@ def package_warnings(data: bytes) -> list[str]:
             raise TemplateError("This workbook is too large to use as a template.")
         types = zf.read("[Content_Types].xml").decode("utf-8", "replace") if "[Content_Types].xml" in names else ""
         if "xl/vbaProject.bin" in names or "macroEnabled" in types:
-            raise TemplateError("Macro-enabled workbooks can't be used. Save a copy as .xlsx (no macros) and upload that.")
+            raise TemplateError("Macro-enabled workbooks can’t be used. Save a copy as .xlsx (no macros) and upload that.")
         notes: list[str] = []
         drawings = [n for n in names if n.startswith("xl/drawings/drawing") and n.endswith(".xml")]
         if any(_SHAPE_RE.search(zf.read(n)) for n in drawings):

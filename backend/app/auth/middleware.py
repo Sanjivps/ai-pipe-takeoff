@@ -47,11 +47,11 @@ SIGN_IN_PATHS = frozenset({"/api/auth/login", "/api/auth/setup"})
 #: All an account on a temporary password may reach until it chooses its own.
 PASSWORD_CHANGE_PATHS = PUBLIC_API_PATHS | {"/api/auth/me", "/api/auth/password"}
 
-VIEWER_DETAIL = "View-only accounts can't make changes."
+VIEWER_DETAIL = "View-only accounts can’t make changes."
 MUST_CHANGE_DETAIL = "Choose your own password before continuing."
 SIGN_IN_DETAIL = "Sign in required"
 SETUP_DETAIL = "Create the first admin account to start."
-CROSS_SITE_DETAIL = "Request blocked: it didn't come from this site. Reload the page and try again."
+CROSS_SITE_DETAIL = "Request blocked: it didn’t come from this site. Reload the page and try again."
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 
 

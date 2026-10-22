@@ -41,7 +41,7 @@ def test_mismatch_is_flagged_not_changed():
     assert set(by) == {("WC", "CW", 1), ("WC", "SAN", 2)}  # the LV branch's size came from the schedule
     bad = by[("WC", "CW", 1)]
     assert bad.mismatch and bad.schedule_size_in == 1.0 and bad.drawn_size_in == 0.75
-    assert bad.reason == 'Schedule P2.0: WC CW 1"; drawn 3/4". Check the branch size.'
+    assert bad.reason == 'Fixture schedule (P2.0): WC Domestic Cold Water 1"; drawn 3/4". Check the branch size.'
     assert not by[("WC", "SAN", 2)].mismatch
     assert sc.flag_pipes(pipes, checks) == 1
     p = pipes[1]

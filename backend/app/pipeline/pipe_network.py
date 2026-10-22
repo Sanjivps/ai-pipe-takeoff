@@ -135,7 +135,7 @@ def _detect_pipes(page: PageData, labels: Sequence[PipeLabel], views: Sequence[V
     settings = settings or PipelineSettings()
     if page.is_raster:
         return PipeDetectionResult(warnings=[
-            "This is an image-only (scanned) sheet, so pipes can't be traced automatically. "
+            "This is an image-only (scanned) sheet, so pipes can’t be traced automatically. "
             "Calibrate the scale and use the manual pipe and count tools."])
     if not page.segments or not page.has_vector:
         return PipeDetectionResult(warnings=[
@@ -1820,7 +1820,8 @@ class _Detector:
                                  f"{'them' if assumed != 1 else 'it'} on the drawing.")
         if self.unmatched_labels:
             n = self.unmatched_labels
-            self.warnings.append(f"{n} pipe label{'s' if n != 1 else ''} could not be matched to a pipe.")
+            self.warnings.append(f"{n} pipe label{'s' if n != 1 else ''} couldn’t be matched to a pipe. "
+                                 f"Check {'them' if n != 1 else 'it'} on the drawing.")
             self._unclassified_pen_hints()
 
     def _unclassified_pen_hints(self) -> None:
@@ -1838,13 +1839,13 @@ class _Detector:
             if st is None:
                 continue
             n = sum(systems.values())
-            named = "/".join(s for s, _n in systems.most_common() if s)
-            color = _color_name(st.color)
-            pen = f"a {_weight_name(st.width)} {color + ' ' if color else ''}{_linetype_name(st.dashes)} line" + (
-                f" on layer {st.layer}" if st.layer else "")
+            names = [SYSTEMS[c].name if c in SYSTEMS else c for c, _n in systems.most_common() if c]
+            named = f" ({', '.join(names)})" if names else ""
+            pen = f"a {describe_pen(st.width, st.dashes, st.color)}" + (
+                f" on the CAD layer “{st.layer}”" if st.layer else "")
             self.warnings.append(
-                f"{n} {named + ' ' if named else ''}label{'s are' if n != 1 else ' is'} on a line that wasn't "
-                f"read as pipe ({pen}). If it's pipe, set that line style in Line styles.")
+                f"{n} label{'s' if n != 1 else ''}{named} {'are' if n != 1 else 'is'} on a line that "
+                f"wasn’t read as pipe ({pen}). If it’s pipe, set that line style in Line styles.")
 
 
 # ============================================================================ gap judge
@@ -2003,18 +2004,22 @@ class _GapJudge:
 # ============================================================================ helpers
 
 def _linetype_name(dashes: str) -> str:
-    n = len([x for x in (dashes or "").split() if x.strip()])
-    return "solid" if n == 0 else "dashed" if n <= 2 else "dash-dot" if n <= 4 else "dash-dot-dot"
+    """"solid" or "dashed", as the Line styles panel says (frontend lineStyles.ts)."""
+    return "dashed" if (dashes or "").strip() else "solid"
 
 
 def _weight_name(width: float) -> str:
-    """Plain words for a pen width in points (warnings avoid "0.50 pt")."""
-    return "thin" if width <= 0.6 else "medium" if width <= 1.2 else "heavy"
+    """Plain words for a pen width in points (warnings avoid "0.50 pt"); the Line styles
+    panel's cut-offs (frontend lineStyles.ts ``weightName``)."""
+    if not math.isfinite(width) or width <= 0:
+        return "thin"
+    return "fine" if width < 0.35 else "thin" if width < 0.65 else "medium" if width < 1.1 else "heavy"
 
 
 def _color_name(color: str) -> str:
-    """Plain color name for a pen color ("#7a7a7a" -> "grey"); "" for black or unknown."""
-    c = (color or "").lstrip("#")
+    """Plain color name for a pen color ("#7a7a7a" -> "gray"); "" for black or unknown. The
+    Line styles panel's words and cut-offs (frontend lineStyles.ts ``colorName``)."""
+    c = (color or "").strip().lstrip("#")
     if len(c) != 6:
         return ""
     try:
@@ -2022,19 +2027,33 @@ def _color_name(color: str) -> str:
     except ValueError:
         return ""
     hi, lo = max(r, g, b), min(r, g, b)
-    if hi - lo < 0.15:
-        return "" if hi < 0.2 else "grey" if hi < 0.85 else "light grey"
+    light, d = (hi + lo) / 2, hi - lo
+    if d < 0.12:
+        return "" if light < 0.2 else "light gray" if light > 0.8 else "gray"
     if hi == r:
-        hue = (60 * (g - b) / (hi - lo)) % 360
+        h = (g - b) / d  # within [-1, 1], so the panel's "% 6" changes nothing
     elif hi == g:
-        hue = 60 * (b - r) / (hi - lo) + 120
+        h = (b - r) / d + 2
     else:
-        hue = 60 * (r - g) / (hi - lo) + 240
-    for limit, name in ((15, "red"), (45, "orange"), (70, "yellow"), (170, "green"), (200, "cyan"),
-                        (260, "blue"), (300, "purple"), (340, "magenta"), (360, "red")):
+        h = (r - g) / d + 4
+    hue = (h * 60 + 360) % 360
+    if hue < 15 or hue >= 340:
+        return "red"
+    if hue < 45:
+        return "brown" if light < 0.35 else "orange"
+    if hue < 70:
+        return "olive" if light < 0.35 else "yellow"
+    for limit, name in ((160, "green"), (200, "teal"), (255, "blue"), (290, "purple")):
         if hue < limit:
             return name
-    return ""
+    return "magenta"
+
+
+def describe_pen(width: float, dashes: str, color: str) -> str:
+    """"thin dashed gray line": the Line styles panel's name for a pen (``describeLineStyle``
+    in frontend lineStyles.ts), lower case to sit in a sentence."""
+    color_word = _color_name(color)
+    return f"{_weight_name(width)} {_linetype_name(dashes)}{' ' + color_word if color_word else ''} line"
 
 
 def _tag_key(text: str) -> str:

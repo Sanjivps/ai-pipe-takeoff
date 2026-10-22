@@ -340,7 +340,7 @@ class TestFittingsAndFixtures:
         )
         tee = _one(t, "fitting", item_type="tee", system="SAN", size2_label='2"')
         assert tee.description == '3" x 2" Tee — Sanitary / Waste' and tee.quantity == 2 and tee.unit == "EA"
-        assert _one(t, "fitting", item_type="elbow_90").description == '2" 90° Elbow — Vent'
+        assert _one(t, "fitting", item_type="elbow_90").description == '2" 90° elbow — Vent'
         assert _one(t, "fitting", item_type="tee", system="CW").description == "Tee — Domestic Cold Water"
         assert _one(t, "fitting", item_type="flange_adapter").description == '1" Flange Adapter — Natural Gas'
         assert t.summary.fittings == 6
@@ -353,10 +353,10 @@ class TestFittingsAndFixtures:
              fixture(s.id, "water_closet", "WC-1"), fixture(s.id, "floor_drain", None)],
             settings(),
         )
-        assert _one(t, "fixture", description="Water Closet (WC)").quantity == 2
-        assert _one(t, "fixture", description="Water Closet (WC-1)").quantity == 1
+        assert _one(t, "fixture", description="Water closet (WC)").quantity == 2
+        assert _one(t, "fixture", description="Water closet (WC-1)").quantity == 1
         drain = _one(t, "fixture", item_type="floor_drain")
-        assert drain.description == "Floor Drain" and drain.system is None
+        assert drain.description == "Floor drain" and drain.system is None
         assert t.summary.fixtures == 4
 
     def test_riser_and_detail_view_items_are_not_counted_unless_manual(self):
@@ -561,8 +561,8 @@ class TestXlsx:
         fit_ws = wb["Fittings"]
         qty_col = [c.value for c in fit_ws[1]].index("Qty (EA)") + 1
         assert fit_ws.cell(row=2, column=qty_col).number_format == "#,##0"
-        assert {fit_ws.cell(row=r, column=3).value for r in (2, 3)} == {"Tee", "90° Elbow"}
-        assert wb["Fixtures"].cell(row=2, column=1).value in {"Water Closet (WC)", "Floor Drain (FD)"}
+        assert {fit_ws.cell(row=r, column=3).value for r in (2, 3)} == {"Tee", "90° elbow"}
+        assert wb["Fixtures"].cell(row=2, column=1).value in {"Water closet (WC)", "Floor drain (FD)"}
         assert wb["Hangers"].max_row == len(_lines(t, "hanger")) + 2
 
         summary = wb["Summary"]
@@ -838,9 +838,9 @@ class TestDuplicateSheets:
         assert len(t.sheets_included) == 4 == len(set(t.sheets_included))
         assert t.warnings[:2] == [
             "Sheet P1.0A is included 2 times (in Set.pdf, Set rev A.pdf), so its quantities are counted 2 times. "
-            "Exclude the copy you don't need on the Sheets tab.",
+            "Turn off In takeoff on the copy you don’t need on the Sheets tab.",
             "Sheet P1.1 is included 2 times (in Set.pdf, Set rev A.pdf), so its quantities are counted 2 times. "
-            "Exclude the copy you don't need on the Sheets tab.",
+            "Turn off In takeoff on the copy you don’t need on the Sheets tab.",
         ]
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Dup", sheets, names)))
         rows = [r for r in wb["By Sheet"].iter_rows(min_row=2, values_only=True) if r[0]]

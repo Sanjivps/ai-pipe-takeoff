@@ -174,11 +174,18 @@ def _views_json(views: Sequence[Any]) -> list[dict[str, Any]]:
 
 
 def dedupe(seq: Iterable[str]) -> list[str]:
-    seen: set[str] = set()
+    """Unique strings in first-seen order. Wordings that differ only in the apostrophe
+    (``'`` stored by older versions, ``’`` now) are one: the later text is kept."""
+    at: dict[str, int] = {}
     out: list[str] = []
     for s in seq:
-        if s and s not in seen:
-            seen.add(s)
+        if not s:
+            continue
+        key = s.replace("\u2019", "'")
+        if key in at:
+            out[at[key]] = s
+        else:
+            at[key] = len(out)
             out.append(s)
     return out
 

@@ -586,7 +586,7 @@ def acceptance(
         id="review_time",
         criterion="Review and correction time",
         threshold=f"At most {settings.accept_review_minutes_per_sheet:g} minutes per plan sheet",
-        method="Active time between the estimator's recorded changes on each sheet (change history).",
+        method="Active time between the estimator’s recorded changes on each sheet (change history).",
         measured=(
             f"{minutes:.0f} min per sheet on average ({sheets_with_time} sheets)" if minutes is not None
             else "Measured during the pilot (no recorded review yet)"

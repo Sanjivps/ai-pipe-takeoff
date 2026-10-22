@@ -351,7 +351,7 @@ def test_csrf_origin_check(client):
     _setup(client)
     evil = {"Origin": "https://evil.example"}
     r = client.post("/api/projects", json={"name": "x"}, headers=evil)
-    assert r.status_code == 403 and "didn't come from this site" in r.json()["detail"]
+    assert r.status_code == 403 and "didn’t come from this site" in r.json()["detail"]
     assert client.post("/api/projects", json={"name": "x"}, headers={"Referer": "https://evil.example/page"}).status_code == 403
     assert client.post("/api/projects", json={"name": "x"}, headers={"Origin": "null"}).status_code == 403
     # Same host, a configured web-app origin, the Vite proxy on loopback, or no browser at all.

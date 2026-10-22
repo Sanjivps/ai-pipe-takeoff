@@ -49,7 +49,7 @@ const DETECTED: readonly Step[] = [
     ),
   },
   {
-    title: 'Step through the review queue',
+    title: 'Go through what needs review',
     body: (
       <>
         Click <B>Needs review</B> at the top, or press <Kbd>N</Kbd>, to go to each item that needs a

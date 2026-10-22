@@ -45,12 +45,12 @@ def password_problem(password: str, *, email: str = "", name: str = "") -> str |
     if len(password) > MAX_LENGTH:
         return f"Use at most {MAX_LENGTH} characters."
     if not password.strip():
-        return "The password can't be only spaces."
+        return "The password can’t be only spaces."
     lowered = password.lower()
     if email and lowered in {email.lower(), email.lower().split("@")[0]}:
-        return "Don't use your email address as the password."
+        return "Don’t use your email address as the password."
     if name and lowered == name.strip().lower():
-        return "Don't use your name as the password."
+        return "Don’t use your name as the password."
     if lowered in {"password", "password1", "12345678", "123456789", "1234567890", "qwertyuiop", "estimator"}:
         return "That password is too easy to guess."
     return None

@@ -197,7 +197,7 @@ def build(inp: ReportInput) -> tuple[str, list[Block]]:
     stamp = inp.generated_at or c.generated_at
     when = f"{stamp:%B} {stamp.day}, {stamp.year}"
     blocks.append(Para(
-        f"Automatic takeoff compared with the estimator's manual takeoff “{inp.benchmark_name}” "
+        f"Automatic takeoff compared with the estimator’s manual takeoff “{inp.benchmark_name}” "
         f"({inp.benchmark_filename}). Prepared {when}. Quantities are compared, not priced.",
         muted=True,
     ))
@@ -527,7 +527,7 @@ def _limitations(inp: ReportInput) -> list[Block]:
             "length until the sheet is calibrated."
         )
     items += [
-        "Pipe material comes from the project's material settings by system and size, not from the specifications.",
+        "Pipe material comes from the project’s material settings by system and size, not from the specifications.",
         "Hangers are calculated from pipe length and spacing, not counted.",
         "Results describe this drawing set only; they are not an accuracy guarantee for other sets.",
         "The estimator reviews and approves every takeoff; the tool flags uncertainty instead of inventing quantities.",

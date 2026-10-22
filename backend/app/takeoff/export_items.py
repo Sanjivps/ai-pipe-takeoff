@@ -51,7 +51,7 @@ class ItemRow:
     sheet_label: str
     sheet_title: Optional[str]
     view_title: Optional[str]
-    x: Optional[float]  # location from the sheet's top-left corner
+    x: Optional[float]  # location from the sheet’s top-left corner
     y: Optional[float]
     location_unit: str  # "ft" (sheet scale) or "pt" (unscaled sheet: PDF points)
     quantity: float  # LF for pipe, 1 EA otherwise
@@ -370,7 +370,7 @@ def write_items_sheet(ws: Worksheet, rows: Sequence[ItemRow], *, set_cell: Any, 
     set_cell(ws.cell(row=note_row, column=1),
              "Each row is one pipe, fitting or fixture on the drawings. The rows of a takeoff line add up to its "
              "quantity (pipe LF before waste). Hangers are calculated from pipe length. X / Y locate the item "
-             "from the sheet's top-left corner.").font = note_font
+             "from the sheet’s top-left corner.").font = note_font
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
     ws.page_setup.orientation = "landscape"

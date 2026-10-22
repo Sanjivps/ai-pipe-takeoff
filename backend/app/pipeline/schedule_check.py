@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from app.pipeline.types import DetectedFixture, DetectedPipe, Legend, View
-from app.systems import size_label
+from app.systems import SYSTEMS, size_label
 
 __all__ = ["Check", "check_connections", "flag_pipes", "FLAG_CONFIDENCE", "warning_for"]
 
@@ -162,8 +162,9 @@ def check_connections(pipes: Sequence[DetectedPipe], fixtures: Sequence[Detected
         mismatch = abs(float(sched_size) - drawn) > 1e-6
         reason = ""
         if mismatch:
-            where = f"Schedule {sheet}" if sheet else "Fixture schedule"
-            reason = (f"{where}: {f.tag} {sys_code} {size_label(float(sched_size))}; drawn {size_label(drawn)}. "
+            where = f"Fixture schedule ({sheet})" if sheet else "Fixture schedule"
+            system = SYSTEMS[sys_code].name if sys_code in SYSTEMS else sys_code
+            reason = (f"{where}: {f.tag} {system} {size_label(float(sched_size))}; drawn {size_label(drawn)}. "
                       "Check the branch size.")
         out.append(Check(str(f.tag), f.type, tuple(f.bbox), f.view_id, sys_code, float(sched_size), drawn, pi,
                          mismatch, reason))
@@ -191,5 +192,5 @@ def warning_for(n: int) -> Optional[str]:
     if n <= 0:
         return None
     what = "branch size differs" if n == 1 else "branch sizes differ"
-    return (f"{n} {what} from the fixture connection schedule. The drawn size is kept; the pipe is in the "
-            "review queue with the reason.")
+    each = "the pipe is" if n == 1 else "each pipe is"
+    return f"{n} {what} from the fixture connection schedule. The drawn size is kept and {each} marked Needs review."

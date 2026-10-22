@@ -323,7 +323,7 @@ def _describe(session: Session, project: Project, tpl: ExportTemplate, data: byt
     if not tpl.columns:
         notes.insert(0, "No column is matched yet. Pick the template column for each takeoff field you want filled.")
     elif "description" not in tpl.columns:
-        notes.insert(0, "No column is matched to Description, so the exported rows won't say what each line is.")
+        notes.insert(0, "No column is matched to Description, so the exported rows won’t say what each line is.")
     if "quantity" not in tpl.columns and "quantity_with_waste" not in tpl.columns:
         notes.insert(0, "No column is matched to a quantity.")
     if not headers:

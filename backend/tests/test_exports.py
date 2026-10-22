@@ -592,7 +592,7 @@ class TestTemplateFill:
 
         wb = load_workbook(io.BytesIO(et.fill_template(data, tpl, t, _ctx(), extra_sheets=extra)))
         ws = wb["Material Takeoff"]
-        assert ws["B8"].value == "Water Closet (WC)" and ws["B9"].value is None  # pipe lines left out
+        assert ws["B8"].value == "Water closet (WC)" and ws["B9"].value is None  # pipe lines left out
         assert ws["G8"].value.startswith("=HYPERLINK") and ws["G8"].data_type == "s"
         assert wb.sheetnames[-1] == "Takeoff Items"
 

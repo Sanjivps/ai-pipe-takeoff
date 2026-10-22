@@ -87,7 +87,7 @@ def read_file(data: bytes, filename: str) -> tuple[list[Grid], list[str]]:
     name = (filename or "").lower()
     warnings: list[str] = []
     if name.endswith(".xls"):
-        raise ParseError("Old Excel .xls files can't be read. Save the file as .xlsx (File > Save As) and upload it again.")
+        raise ParseError("Old Excel .xls files can’t be read. Save the file as .xlsx (File > Save As) and upload it again.")
     if name.endswith((".numbers", ".ods", ".pdf")):
         raise ParseError("Upload the manual takeoff as an Excel (.xlsx) or CSV file.")
     if not data:

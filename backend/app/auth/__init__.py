@@ -29,7 +29,7 @@ def require_user(request: Request) -> AuthUser:
     if user is None:
         if auth_mode() == "accounts":
             raise Unauthorized("Sign in required")
-        raise Forbidden("Sign-in isn't set up on this install yet.")
+        raise Forbidden("Sign-in isn’t set up on this install yet.")
     return user
 
 

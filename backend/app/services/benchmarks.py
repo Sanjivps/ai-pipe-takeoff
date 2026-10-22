@@ -105,7 +105,7 @@ def _stored_name(filename: str, data: bytes) -> str:
 def _check_type(filename: str, data: bytes) -> None:
     lower = filename.lower()
     if lower.endswith(".xls"):
-        raise UnsupportedMedia("Old Excel .xls files can't be read. Save the file as .xlsx (File > Save As) and upload it again.")
+        raise UnsupportedMedia("Old Excel .xls files can’t be read. Save the file as .xlsx (File > Save As) and upload it again.")
     if not lower.endswith(parse.ACCEPTED_SUFFIXES) and data[:4] != b"PK\x03\x04":
         raise UnsupportedMedia("Upload the manual takeoff as an Excel (.xlsx) or CSV file.")
     if data[:5] == b"%PDF-":
@@ -246,14 +246,14 @@ def update(session: Session, bm: Benchmark, body: BenchmarkUpdate) -> Benchmark:
     if body.name is not None:
         name = body.name.strip()
         if not name:
-            raise InvalidInput("The name can't be empty.")
+            raise InvalidInput("The name can’t be empty.")
         bm.name = name[:300]
     if body.settings is not None:
         bm.settings = body.settings.model_dump(mode="json")
     if body.redetect or body.mapping is not None:
         grids, problems = _grids(bm)
         if not grids:
-            raise InvalidInput(problems[0] if problems else "The uploaded file can't be read again.")
+            raise InvalidInput(problems[0] if problems else "The uploaded file can’t be read again.")
         if body.redetect:
             mappings = parse.detect_mappings(grids)
         else:

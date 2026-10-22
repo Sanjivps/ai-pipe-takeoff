@@ -181,7 +181,7 @@ function WarningText({
     <>
       {parts.map((part, i) => {
         if (typeof part === 'string') {
-          // "Exclude the copy you don't need on the Sheets tab": link the tab.
+          // "Turn off In takeoff on the copy you don’t need on the Sheets tab": link the tab.
           const [before, after] = part.split(SHEETS_TAB);
           if (after === undefined) return part;
           return (

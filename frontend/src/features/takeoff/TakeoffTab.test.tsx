@@ -318,7 +318,7 @@ describe('TakeoffTab', () => {
       ],
       takeoff: takeoff({
         warnings: [
-          'Sheet P1.0A is included 2 times (in Set rev A.pdf, Set rev B.pdf), so its quantities are counted 2 times. Exclude the copy you don’t need on the Sheets tab.',
+          'Sheet P1.0A is included 2 times (in Set rev A.pdf, Set rev B.pdf), so its quantities are counted 2 times. Turn off In takeoff on the copy you don’t need on the Sheets tab.',
           'P1.0A (Set rev B.pdf) has no scale. Set the sheet scale before measuring pipe.',
         ],
         sheets_included: ['P1.0A (Set rev A.pdf)', 'P1.0A (Set rev B.pdf)'],

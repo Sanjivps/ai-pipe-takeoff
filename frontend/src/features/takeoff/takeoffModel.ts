@@ -367,7 +367,7 @@ const REPEATED_SHEET =
  *   'Sheet P1.0A is included 2 times (in A.pdf, B.pdf), so its quantities are counted 2 times. …'
  *   'Sheet P1.0B is included 2 times (in A.pdf, B.pdf), so …'
  *     -> '2 sheets are included 2 times (P1.0A, P1.0B, in A.pdf, B.pdf), so their quantities
- *         are counted 2 times. Exclude the copies you don’t need on the Sheets tab.'
+ *         are counted 2 times. Turn off In takeoff on the copies you don’t need on the Sheets tab.'
  */
 export function mergeRepeatedSheetWarnings(warnings: readonly string[]): string[] {
   const parse = (w: string) => {
@@ -393,7 +393,7 @@ export function mergeRepeatedSheetWarnings(warnings: readonly string[]): string[
       const where = r.files ? `, in ${r.files}` : '';
       out.push(
         `${group.length} sheets are included ${r.times} times (${group.join(', ')}${where}), so ` +
-          `their quantities are counted ${r.times} times. Exclude the copies you don’t need on the Sheets tab.`,
+          `their quantities are counted ${r.times} times. Turn off In takeoff on the copies you don’t need on the Sheets tab.`,
       );
     }
   }
