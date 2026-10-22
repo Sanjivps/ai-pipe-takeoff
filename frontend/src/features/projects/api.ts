@@ -241,7 +241,11 @@ export function useJobNotifications(projectId: string, activeJobs: JobOut[] | un
           if (job.status === 'error') {
             toast.error(
               `Couldn’t analyze ${subject}`,
-              job.error ?? job.message ?? 'The analysis stopped with an error.',
+              job.error ??
+                job.message ??
+                (job.kind === 'reanalyze_sheet'
+                  ? 'The analysis stopped before it finished. Re-analyze it from More actions to try again.'
+                  : 'The analysis stopped before it finished. Analyze the drawing set again.'),
               { id: `job-${job.id}` },
             );
           } else if (job.status === 'done') {

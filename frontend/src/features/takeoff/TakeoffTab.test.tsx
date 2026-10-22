@@ -97,7 +97,7 @@ function takeoff(overrides: Partial<Takeoff> = {}): Takeoff {
     // The server's wording (backend/app/takeoff/compute.py), most important first.
     warnings: [
       '3 items are still flagged for review (P1.0A: 2, P1.0B: 1). Open the sheet and check them before you export.',
-      '1 sheet with takeoff items is not marked reviewed yet (P1.0B).',
+      '1 sheet in the takeoff is not marked reviewed yet (P1.0B).',
       'P1.0B: 21 pipe runs are in not-to-scale views (risers, details) and have no length.',
     ],
     sheets_included: ['P1.0A', 'P1.0B'],

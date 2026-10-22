@@ -120,6 +120,7 @@ export function SheetViewer({
         <div className="flex flex-1 items-start justify-center overflow-y-auto px-6 pt-[8vh]">
           {notFound ? (
             <EmptyState
+              headingLevel={1}
               icon={<FileQuestion />}
               title="This sheet no longer exists"
               description="It may have been removed with its drawing set."
@@ -130,21 +131,19 @@ export function SheetViewer({
               }
             />
           ) : (
-            <div className="flex flex-col items-center">
-              <ErrorPanel
-                title="This sheet couldn’t be opened"
-                error={query.error}
-                onRetry={() => void query.refetch()}
-                showHomeLink={false}
-              />
-              <Link
-                to={nav.backHref}
-                className={buttonClasses({ variant: 'ghost', size: 'sm', className: '-mt-12' })}
-              >
-                <ArrowLeft aria-hidden="true" />
-                Back to sheets
-              </Link>
-            </div>
+            <ErrorPanel
+              headingLevel={1}
+              title="This sheet couldn’t be opened"
+              error={query.error}
+              onRetry={() => void query.refetch()}
+              showHomeLink={false}
+              secondaryAction={
+                <Link to={nav.backHref} className={buttonClasses({ variant: 'secondary' })}>
+                  <ArrowLeft aria-hidden="true" />
+                  Back to sheets
+                </Link>
+              }
+            />
           )}
         </div>
       </div>

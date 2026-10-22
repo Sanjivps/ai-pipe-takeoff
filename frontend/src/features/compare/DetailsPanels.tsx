@@ -6,11 +6,9 @@
 import { ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 
-import { Badge, Button, Table, TBody, TD, TH, THead, TR } from '@/components/ui';
+import { Badge, Button, Collapse, Table, TBody, TD, TH, THead, TR } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatInteger, formatNumber } from '@/lib/format';
-
-import { Collapse } from '@/components/ui/Collapse';
 
 import { ATTENTION_REASONS, REASON_LABELS } from './compareModel';
 import type { AcceptanceCheck, CorrectionEffort, ManualLine } from './types';

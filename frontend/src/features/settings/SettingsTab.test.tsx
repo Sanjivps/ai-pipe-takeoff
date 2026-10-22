@@ -77,7 +77,7 @@ describe('SettingsTab', () => {
   it('explains that AI assist is off when the server has no API key', async () => {
     mockProjectServer({ llmAvailable: false });
     renderRoute(URL);
-    expect(await screen.findByText('AI assist is off for this workspace')).toBeInTheDocument();
+    expect(await screen.findByText('AI assist is off on this server')).toBeInTheDocument();
     // Plain words first; the server detail waits behind "Details".
     expect(screen.queryByText(/ANTHROPIC_API_KEY/)).not.toBeInTheDocument();
     await waitFor(() =>
@@ -124,7 +124,7 @@ describe('SettingsTab', () => {
     const ai = await screen.findByRole('switch', { name: 'Use AI assist when analyzing drawings' });
     await waitFor(() => expect(ai).toBeEnabled());
     expect(ai).toBeChecked();
-    expect(screen.queryByText('AI assist is off for this workspace')).not.toBeInTheDocument();
+    expect(screen.queryByText('AI assist is off on this server')).not.toBeInTheDocument();
     await user.click(ai);
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(lastPut(api)?.use_llm).toBe(false));

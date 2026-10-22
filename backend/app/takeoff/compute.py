@@ -973,11 +973,13 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
             f"{_plural(total, 'item')} still {_verb(total, 'needs', 'need')} review ({shown}). "
             "Open the sheet and check them before you export."
         )
-    unreviewed = [ctx.labels[s.id] for s in included if not s.reviewed and tally(s).items > 0]
+    # Every sheet in the takeoff counts, also one with nothing found on it (a scanned sheet to take
+    # off by hand, or one detection missed): the same count as the project's "Sheets reviewed".
+    unreviewed = [ctx.labels[s.id] for s in included if not s.reviewed]
     if unreviewed:
         n = len(unreviewed)
         warnings.add(
-            f"{_plural(n, 'sheet')} with takeoff items {_verb(n, 'is', 'are')} not marked reviewed yet "
+            f"{_plural(n, 'sheet')} in the takeoff {_verb(n, 'is', 'are')} not marked reviewed yet "
             f"({_listed(unreviewed, more='more')})."
         )
     off_pipe = [(ctx.labels[s.id], tally(s).off_pipe_fittings) for s in included if tally(s).off_pipe_fittings]

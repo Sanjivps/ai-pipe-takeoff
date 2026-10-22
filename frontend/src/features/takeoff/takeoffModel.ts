@@ -425,7 +425,7 @@ export function basisText(basis: string | null | undefined): string | null {
     .replace(/ceil\((.+) \/ ([^()]+)\)(?= =)/g, '$1 ÷ $2, rounded up')
     .replace(/\b(\d[\d,]*\.\d+)(?= (?:LF|plan|vertical)\b)/g, (n: string) => basisFeet(n))
     .replace(/ \(0\.0 plan \+ [\d.,]+ vertical\)/g, ' vertical')
-    .replace(/ \+ 0 fitting ends\b/g, '')
+    .replace(/ \+ 0 (?:for )?fitting ends\b/g, '')
     .replace(/\(([^()]*(?:\([^()]*\)[^()]*)*) rule\)$/, (_, name: string) => {
       const short = name.replace(/\s*\([^()]*\)/g, '').trim();
       // "Plastic" -> "plastic"; an acronym or a name like "ACME steel" keeps its case.
@@ -443,9 +443,13 @@ export function basisSummary(line: Pick<TakeoffLine, 'item_type' | 'basis'>): st
   if (line.item_type !== 'coupling' || !line.basis?.trim()) return null;
   const basis = line.basis;
   const count = (text: string | undefined) => (text ? Number(text.replace(/,/g, '')) : null);
-  const sticks = count(/= ([\d,]+) sticks?\b/.exec(basis)?.[1]);
-  const stickFt = /\/ ([\d.]+) ft\)/.exec(basis)?.[1];
-  const ends = count(/(?:^|\+ )([\d,]+) fitting ends?\b/.exec(basis)?.[1]);
+  // Current server: '3 for 25.00 LF of pipe at 1 per 10 ft, rounded up + 2 for fitting ends (…)';
+  // an older one wrote 'ceil(25.00 LF / 10 ft) = 3 sticks + 2 fitting ends (…)'.
+  const sticks = count(
+    (/^([\d,]+) for [\d.,]+ LF\b/.exec(basis) ?? /= ([\d,]+) sticks?\b/.exec(basis))?.[1],
+  );
+  const stickFt = (/\bat 1 per ([\d.]+) ft\b/.exec(basis) ?? /\/ ([\d.]+) ft\)/.exec(basis))?.[1];
+  const ends = count(/(?:^|\+ )([\d,]+) (?:for )?fitting ends?\b/.exec(basis)?.[1]);
   const parts: string[] = [];
   if (sticks !== null && sticks > 0) {
     if (!stickFt) return null;

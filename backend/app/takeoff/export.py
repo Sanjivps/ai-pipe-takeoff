@@ -610,7 +610,7 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
     header = (
         "Sheet", "Title", "Type", "Included", "Reviewed", "Scale",
         "Takeoff Pipe LF", "Takeoff Fittings", "Takeoff Couplings", "Takeoff Fixtures",
-        "Detected Pipe Runs", "Detected New Pipe LF", "Detected Existing Pipe LF", "Detected Fittings (all)",
+        "Detected Pipes", "Detected New Pipe LF", "Detected Existing Pipe LF", "Detected Fittings (all)",
         "Detected Fixtures (all)", "Takeoff Lines", "Notes",
     )
     fmts = (None, None, None, None, None, None, _FMT_FT, _FMT_EA, _FMT_EA, _FMT_EA,

@@ -18,6 +18,7 @@ import { ErrorPanel, SectionHeader } from '@/components/layout';
 import {
   Button,
   Callout,
+  Collapse,
   ConfirmDialog,
   EmptyState,
   Field,
@@ -27,7 +28,6 @@ import {
   Switch,
   toast,
 } from '@/components/ui';
-import { Collapse } from '@/components/ui/Collapse';
 import { useAuth, useCanEdit } from '@/features/auth';
 import { ExcelTemplateCard } from '@/features/exports/ExcelTemplateCard';
 import { cn } from '@/lib/cn';
@@ -509,10 +509,10 @@ function AiAssistOff({ isAdmin, reason }: { isAdmin: boolean; reason: string | n
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
-    <Callout tone="neutral" title="AI assist is off for this workspace">
+    <Callout tone="neutral" title="AI assist is off on this server">
       <p>
         {isAdmin
-          ? 'It needs to be turned on where the server runs. Everything else works without it.'
+          ? 'It needs to be turned on where the server runs; the details below show what to change. Everything else works without it.'
           : 'Whoever runs the server can turn it on. Everything else works without it.'}
       </p>
       {isAdmin ? (

@@ -20,6 +20,7 @@ export {
   type CardProps,
 } from './Card';
 export { Checkbox, type CheckboxProps } from './Checkbox';
+export { Collapse } from './Collapse';
 export { ColorDot, type ColorDotProps } from './ColorDot';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export {

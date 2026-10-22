@@ -492,7 +492,7 @@ def test_approve_then_change_makes_it_stale(client, analyzed):
     assert a["approved_by"] == "Dana Estimator" and a["note"] == "Checked against the bid set"
     assert len(a["takeoff_hash"]) == 64 and a["approved_at"]
     # open review work is reported, approval still given
-    assert any("not marked reviewed (P1.0)" in w for w in body["warnings"])
+    assert any("not marked reviewed (" in w and "P1.0" in w for w in body["warnings"])
     assert any("still need review" in w or "still needs review" in w for w in body["warnings"])
 
     ev = latest(client, pid)

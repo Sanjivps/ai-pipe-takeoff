@@ -15,7 +15,7 @@ const sheets = [
 
 const FLAGGED =
   '3 items are still flagged for review (P1.0A: 3). Open the sheet and check them before you export.';
-const UNREVIEWED = '1 sheet with takeoff items is not marked reviewed yet (P1.0B).';
+const UNREVIEWED = '1 sheet in the takeoff is not marked reviewed yet (P1.0B).';
 
 function approval(overrides: Partial<ApprovalInfo> = {}): ApprovalInfo {
   return {

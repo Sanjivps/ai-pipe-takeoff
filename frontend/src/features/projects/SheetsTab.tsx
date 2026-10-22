@@ -41,6 +41,7 @@ import {
   Button,
   buttonClasses,
   Callout,
+  ConfirmDialog,
   CountBadge,
   EmptyState,
   FileDropzone,
@@ -368,6 +369,10 @@ function SheetsOverview({
   const filters = useSheetFilters();
   const [collapsed, setCollapsed] = useState<Partial<Record<SheetGroupKey, boolean>>>({});
   const [editing, setEditing] = useState<SheetOut | null>(null);
+  // The sheet stays set while the confirm closes, so its title doesn't change mid-animation.
+  const [reanalyzing, setReanalyzing] = useState<{ sheet: SheetOut; open: boolean } | null>(
+    null,
+  );
   const fileInput = useRef<HTMLInputElement>(null);
 
   const { mutate: patchSheet } = useUpdateSheet(projectId);
@@ -405,7 +410,12 @@ function SheetsOverview({
     (sheet: SheetOut, reviewed: boolean) => patchSheet({ sheetId: sheet.id, patch: { reviewed } }),
     [patchSheet],
   );
+  // The card's "Re-analyze sheet…" asks first, with the viewer's wording.
   const onReanalyze = useCallback(
+    (sheet: SheetOut) => setReanalyzing({ sheet, open: true }),
+    [],
+  );
+  const runReanalyze = useCallback(
     (sheet: SheetOut) =>
       reanalyze(
         { sheetId: sheet.id },
@@ -687,7 +697,23 @@ function SheetsOverview({
       })}
 
       {readOnly ? null : (
-        <EditSheetDialog projectId={projectId} sheet={editing} onClose={() => setEditing(null)} />
+        <>
+          <EditSheetDialog projectId={projectId} sheet={editing} onClose={() => setEditing(null)} />
+          <ConfirmDialog
+            open={reanalyzing?.open ?? false}
+            onOpenChange={(open) => {
+              if (!open) setReanalyzing((r) => (r ? { ...r, open: false } : r));
+            }}
+            title={
+              reanalyzing ? `Re-analyze ${sheetLabel(reanalyzing.sheet)}?` : 'Re-analyze the sheet?'
+            }
+            description="Detection runs again on this sheet. Your corrections and items you marked verified are kept."
+            confirmLabel="Re-analyze sheet"
+            onConfirm={() => {
+              if (reanalyzing) runReanalyze(reanalyzing.sheet);
+            }}
+          />
+        </>
       )}
     </>
   );

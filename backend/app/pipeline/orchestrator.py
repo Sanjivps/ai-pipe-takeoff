@@ -89,10 +89,10 @@ NO_SCALE_WARNING = "No drawing scale was found on this sheet. Calibrate it to me
 MEASURED_SCALE_WARNING = ("No scale note was found, so the scale ({scale}) was measured from the dimensions. "
                           "Check it by calibrating a known dimension.")
 SHEET_FAILED_WARNING = ("Automatic analysis failed on this sheet. You can still take it off manually "
-                        "or try Re-analyze.")
+                        "or re-analyze it from More actions.")
 INVALID_SCALE_WARNING = "The drawing scale could not be read. Calibrate the sheet to measure pipe lengths."
 INVALID_PIPES_WARNING = ("Pipes could not be traced automatically on this sheet. Draw them with the manual "
-                         "tools or try Re-analyze.")
+                         "tools or re-analyze it from More actions.")
 NO_PAGES_MESSAGE = "No sheets could be read from this PDF. Check that it opens in a PDF viewer, then upload it again."
 #: Below this title-block confidence we ask the vision LLM (when enabled) to classify the sheet.
 LLM_META_CONFIDENCE = 0.5
@@ -121,7 +121,7 @@ def _span(progress: Progress, start: float, end: float) -> Progress:
 def step_failed_warning(what: str) -> str:
     """The sheet warning for a detector step that failed (``what``: 'reading the pipe labels')."""
     return (f"Automatic analysis could not finish {what} on this sheet, so some items may be missing. "
-            "Check the drawing, or try Re-analyze.")
+            "Check the drawing, or re-analyze it from More actions.")
 
 
 def _guard(warnings: list[str], what: str, fn: Callable[[], T], default: T) -> T:
@@ -719,7 +719,7 @@ def skipped_warning(meta: SheetMeta) -> str:
     what = f"a {kind} sheet" if kind else "a sheet without piping plans"
     if kind[:1] in ("a", "e", "i", "o", "u") or kind.startswith("MEP"):
         what = f"an {kind} sheet"
-    return f"Not analyzed automatically: this looks like {what}. If it has piping to take off, click Re-analyze."
+    return f"Not analyzed automatically: this looks like {what}. If it has piping to take off, list it under Plumbing or Mechanical on the Sheets tab."
 
 
 def _skip_reason(page: PageData, meta: SheetMeta) -> Optional[str]:

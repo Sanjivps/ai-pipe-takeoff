@@ -648,7 +648,7 @@ function SheetMenu({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem icon={<RotateCw />} onSelect={() => onReanalyze(sheet)}>
-              Re-analyze sheet
+              Re-analyze sheet…
             </DropdownMenuItem>
           </>
         ) : null}

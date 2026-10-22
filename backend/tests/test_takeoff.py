@@ -880,11 +880,11 @@ class TestReviewWarnings:
         t = build_takeoff("p", [s], [old], [riser], [], settings())
         assert not any("need review" in w or "needs review" in w for w in t.warnings)
 
-    def test_unreviewed_sheets_with_items(self):
+    def test_unreviewed_sheets_in_the_takeoff(self):
+        # A sheet with nothing found on it still needs a look (the project's "Sheets reviewed" counts it).
         a, b, c = sheet("P1.0", reviewed=False), sheet("P1.1", page_index=1), sheet("P2.0", page_index=2, reviewed=False)
         t = build_takeoff("p", [a, b, c], [pipe(a.id, 10.0), pipe(b.id, 10.0)], [], [], settings())
-        assert "1 sheet with takeoff items is not marked reviewed yet (P1.0)." in t.warnings
-        assert not any("P2.0" in w for w in t.warnings)  # nothing on it to review
+        assert "2 sheets in the takeoff are not marked reviewed yet (P1.0, P2.0)." in t.warnings
 
 
 class TestRiserAndDetailPipe:

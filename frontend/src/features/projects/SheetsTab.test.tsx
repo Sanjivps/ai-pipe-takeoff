@@ -514,6 +514,44 @@ describe('SheetsTab: sheets', () => {
     ).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('re-analyzes a sheet from the card after asking, keeping corrections', async () => {
+    const { api } = mockProjectServer(
+      {
+        documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+        sheets: setOfSheets(),
+      },
+      {
+        'POST /api/sheets/:sid/reanalyze': ({ params }) => ({
+          status: 202,
+          body: makeJob({
+            id: 'j7',
+            project_id: PROJECT_ID,
+            kind: 'reanalyze_sheet',
+            sheet_id: params.sid,
+          }),
+        }),
+      },
+    );
+    const { user } = renderRoute(SHEETS_URL);
+    const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
+
+    await user.click(within(card).getByRole('button', { name: 'More actions for P1.0A' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Re-analyze sheet…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Re-analyze P1.0A?' });
+    expect(dialog).toHaveTextContent(
+      'Detection runs again on this sheet. Your corrections and items you marked verified are kept.',
+    );
+    expect(api.calls.some((c) => c.path.endsWith('/reanalyze'))).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Re-analyze sheet' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ method: 'POST', path: '/api/sheets/p10a/reanalyze' }),
+      ),
+    );
+    expect(await screen.findByText('Re-analyzing P1.0A')).toBeInTheDocument();
+  });
+
   it('sets expectations for scanned sheets traced from the image', async () => {
     mockProjectServer({
       documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID, kind: 'raster' })],
@@ -577,7 +615,7 @@ describe('SheetsTab: sheets', () => {
     expect(card).toHaveTextContent('Take it off by hand with the drawing tools');
 
     await user.click(within(card).getByRole('button', { name: 'More actions for Sheet 1 (unnumbered)' }));
-    expect(screen.queryByRole('menuitem', { name: 'Re-analyze sheet' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Re-analyze sheet…' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: /Edit sheet details/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit Sheet 1 (unnumbered)' });
     await user.type(within(dialog).getByLabelText('Sheet number'), 'P1.0A');

@@ -297,17 +297,16 @@ def open_issues(items: ProjectItems) -> list[str]:
     """What the estimator has not checked yet (approval is allowed, but says so)."""
     included = {s.id: s for s in items.sheets if s.included}
     labels = compute.sheet_labels(list(included.values()), items.filenames)
-    with_items: set[str] = set()
     flagged = 0
     for kind, rows in (("pipe", items.pipes), ("fitting", items.fittings), ("fixture", items.fixtures)):
         for item in rows:
             if item.sheet_id not in included:
                 continue
-            with_items.add(item.sheet_id)
             if compute.needs_review(kind, item):
                 flagged += 1
     out: list[str] = []
-    unreviewed = [labels[s.id] for s in items.sheets if s.id in included and not s.reviewed and s.id in with_items]
+    # Every sheet in the takeoff, as the project's "Sheets reviewed" and the takeoff warning count.
+    unreviewed = [labels[s.id] for s in items.sheets if s.id in included and not s.reviewed]
     if unreviewed:
         n = len(unreviewed)
         shown = ", ".join(unreviewed[:6]) + (f" and {n - 6} more" if n > 6 else "")

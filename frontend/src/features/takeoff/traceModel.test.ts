@@ -42,7 +42,7 @@ describe('approval', () => {
     expect(
       openReviewWarnings([
         '3 items are still flagged for review (P1.0A: 3). Open the sheet and check them before you export.',
-        '1 sheet with takeoff items is not marked reviewed yet (P1.0B).',
+        '1 sheet in the takeoff is not marked reviewed yet (P1.0B).',
         'P1.0B has no scale. Set the sheet scale before measuring pipe.',
       ]),
     ).toHaveLength(2);

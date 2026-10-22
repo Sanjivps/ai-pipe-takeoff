@@ -7,10 +7,9 @@ import { ChevronRight, Info, TriangleAlert } from 'lucide-react';
 import { Fragment, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { Collapse } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatInteger, pluralize } from '@/lib/format';
-
-import { Collapse } from '@/components/ui/Collapse';
 import {
   groupWarnings,
   isFlaggedItemsWarning,

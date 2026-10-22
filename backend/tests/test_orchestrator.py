@@ -134,5 +134,5 @@ def test_skipped_sheet_warning_is_plain_english(discipline, sheet_type, expected
     from app.pipeline.types import SheetMeta
 
     w = orchestrator.skipped_warning(SheetMeta(discipline=discipline, sheet_type=sheet_type))
-    assert w.startswith("Not analyzed automatically: ") and expected in w and w.endswith("click Re-analyze.")
+    assert w.startswith("Not analyzed automatically: ") and expected in w and w.endswith("list it under Plumbing or Mechanical on the Sheets tab.")
     assert "_" not in w and "—" not in w

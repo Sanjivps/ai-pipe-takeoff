@@ -147,7 +147,7 @@ def _detect_pipes(page: PageData, labels: Sequence[PipeLabel], views: Sequence[V
         log.exception("pipe detection failed on page %s", page.index)
         return PipeDetectionResult(warnings=[
             "Pipes could not be traced automatically on this sheet. Draw them with the manual tools "
-            "or try Re-analyze."])
+            "or re-analyze it from More actions."])
 
 
 # ============================================================================ data

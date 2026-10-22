@@ -141,7 +141,7 @@ def _propagate_failure(s: Session, job: Job, error: str) -> None:
         sheet = s.get(Sheet, job.sheet_id)
         if sheet is not None and sheet.status in ("pending", "analyzing"):
             sheet.status = "error"
-            sheet.warnings = [*(sheet.warnings or []), f"The re-analysis did not finish. {error} Re-analyze the sheet to try again."]
+            sheet.warnings = [*(sheet.warnings or []), f"The re-analysis did not finish. {error} Re-analyze it from More actions to try again."]
 
 
 #: Shown when a worker fails in a way that has no message meant for the estimator.

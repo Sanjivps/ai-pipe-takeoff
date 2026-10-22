@@ -28,7 +28,9 @@ import { approvalHeadline } from './traceModel';
 const LINK = 'focus-ring rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline';
 
 function approvedByText(approval: ApprovalInfo): string {
-  const who = approval.approved_by ?? 'an unknown user';
+  // No account behind the approval (before sign-in was on): the History tab's wording.
+  const named = approval.approved_by?.trim();
+  const who = named && named !== 'Unknown user' ? named : 'someone (before sign-in)';
   return approval.approved_at ? `${who} on ${formatDateTime(approval.approved_at)}` : who;
 }
 

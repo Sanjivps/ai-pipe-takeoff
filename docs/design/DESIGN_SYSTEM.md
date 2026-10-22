@@ -690,7 +690,8 @@ short.
 `warning`, `info`, `undo`, `dismiss`), `useToastPlacement`, `Skeleton`, `SkeletonText`,
 `Loaded`, `DelayedSpinner`, `Spinner`, `ProgressBar`, `EmptyState`, `Table`,
 `TableContainer`, `THead`, `TBody`, `TFoot`, `TR`, `TH`, `TD`, `RowActions`,
-`TableSkeletonRows`, `TableEmptyRow`, `SelectionBar`, `FileDropzone`, `Kbd`, `ColorDot`.
+`TableSkeletonRows`, `TableEmptyRow`, `SelectionBar`, `FileDropzone`, `Kbd`, `ColorDot`,
+`Collapse` (height-animated disclosure body, 180 ms ease-out; a fade under reduced motion).
 
 `@/components/layout`: `AppLayout`, `RootLayout`, `TopBar`, `PageContainer`, `PageHeader`,
 `SectionHeader`, `MetaDot`, `NavTabs`, `Breadcrumbs`, `useBreadcrumbs`, `RouteTransition`,
