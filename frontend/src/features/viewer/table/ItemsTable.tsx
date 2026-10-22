@@ -38,7 +38,7 @@ import { itemReference, referenceLabel } from '@/lib/referenceViews';
 
 import { itemKey, type AnyItem, type ItemKey } from '../lib/items';
 import { formatLengthFtIn } from '../lib/measure';
-import { needsReview } from '../lib/review';
+import { LOW_CONFIDENCE, needsReview } from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer, type TableFilter } from '../state/store';
 import { fittingName, fixtureName } from '../vocabulary';
@@ -99,13 +99,18 @@ function useColumns(kind: ItemKind): Column[] {
       key: 'confidence',
       label: 'Confidence',
       numeric: true,
-      width: 104,
+      width: 120,
       // Only low confidence is worth reading; the rest would be noise on every row.
       render: (e) =>
         e.item.source === 'manual' ? (
           <span className="text-ink-subtle">By hand</span>
         ) : e.item.confidence < SHOW_CONFIDENCE_BELOW ? (
-          <span className="text-warning-fg">{formatPercent(e.item.confidence * 100, 0)}</span>
+          // Amber only when it is low enough to put the item in the review queue.
+          <span
+            className={e.item.confidence < LOW_CONFIDENCE ? 'text-warning-fg' : 'text-ink-muted'}
+          >
+            {formatPercent(e.item.confidence * 100, 0)}
+          </span>
         ) : (
           <span className="sr-only">{formatPercent(e.item.confidence * 100, 0)}</span>
         ),
@@ -127,7 +132,7 @@ function useColumns(kind: ItemKind): Column[] {
             key: 'length',
             label: 'Length',
             numeric: true,
-            width: 96,
+            width: 152,
             render: (e) => {
               const p = e.item as PipeOut;
               return (

@@ -78,16 +78,14 @@ export function sheetChecks(sheet: SheetDetail['sheet']): string[] {
   for (const w of sheet.warnings) {
     // The scale warning is in the Scale section; scanned-sheet notices in the banner.
     if (w === sheet.scale.warning || (sheet.is_raster && isRasterNotice(w))) continue;
-    if (notToScaleSheet && isLineworkNotice(w)) {
-      out.push(
-        sheet.sheet_type === 'riser'
-          ? 'Riser diagram: vertical pipe is counted from the plans’ riser notes and floor elevations (Settings › Vertical pipe).'
-          : 'Details sheet: details repeat the plans, so their pipe isn’t counted.',
-      );
-      continue;
-    }
+    // Expected on riser diagrams and details; the Scale section explains how they count.
+    if (notToScaleSheet && isLineworkNotice(w)) continue;
+    // A half-size or scale note repeats the scale warning shown in the Scale section.
+    if (sheet.scale.warning && /half-size|\bscale\b/i.test(w)) continue;
     const text = plainWarning(w);
     if (!out.includes(text)) out.push(text);
   }
-  return out;
+  // Things to act on first; notes about reference-only areas (nothing to fix) last.
+  const info = (t: string) => /for reference|drawn enlarged|counted on/i.test(t);
+  return [...out.filter((t) => !info(t)), ...out.filter(info)];
 }

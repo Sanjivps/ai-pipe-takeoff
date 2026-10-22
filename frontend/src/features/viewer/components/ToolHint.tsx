@@ -105,7 +105,9 @@ export function ToolHint() {
           </button>
         ) : null}
         {tool === 'pipe' ? <PipeDefaults /> : null}
-        <span className="min-w-0 text-ink-muted max-lg:hidden">{info.hint}</span>
+        <span className="min-w-0 truncate text-ink-muted max-lg:hidden" title={info.hint}>
+          {info.hint}
+        </span>
         <Button
           size="sm"
           variant="ghost"

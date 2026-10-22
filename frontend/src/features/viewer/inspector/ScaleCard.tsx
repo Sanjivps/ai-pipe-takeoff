@@ -32,52 +32,59 @@ function sourceText(sheet: SheetOut): string {
   return SCALE_SOURCE_LABEL[s.source];
 }
 
-/** Views worth listing: any with its own scale, a "not to scale" mark or a warning. */
-function listedViews(sheet: SheetOut): ViewOut[] {
+/** Does a view's scale say exactly what the sheet's does? */
+function sameAsSheet(view: ViewOut, sheet: SheetOut): boolean {
+  const v = view.scale;
+  const s = sheet.scale;
+  if ((v.warning && v.warning !== s.warning) || v.nts !== s.nts || v.source !== s.source)
+    return false;
+  if (v.pts_per_ft == null || s.pts_per_ft == null) return v.pts_per_ft === s.pts_per_ft;
+  return Math.abs(v.pts_per_ft - s.pts_per_ft) / s.pts_per_ft <= 0.01;
+}
+
+/**
+ * The drawing views worth listing on their own: every view with a scale, a "not to scale"
+ * mark or a warning, unless they all just repeat the sheet's scale (then `same` counts them).
+ */
+function listedViews(sheet: SheetOut): { views: ViewOut[]; same: number } {
   const views = sheet.views.filter((v) => v.scale.nts || v.scale.pts_per_ft || v.scale.warning);
-  if (views.length > 1) return views;
-  // A single view only when it says something the sheet's scale doesn't.
-  return views.filter(
-    (v) =>
-      (v.scale.warning && v.scale.warning !== sheet.scale.warning) ||
-      v.scale.nts !== sheet.scale.nts ||
-      (v.scale.pts_per_ft != null &&
-        sheet.scale.pts_per_ft != null &&
-        Math.abs(v.scale.pts_per_ft - sheet.scale.pts_per_ft) / sheet.scale.pts_per_ft > 0.01),
-  );
+  if (views.every((v) => sameAsSheet(v, sheet))) return { views: [], same: views.length };
+  return { views, same: 0 };
 }
 
 function ViewScaleRow({
   view,
+  sheetWarning,
   onCalibrate,
 }: {
   view: ViewOut;
+  /** The sheet's own scale warning, already shown above: not repeated per view. */
+  sheetWarning: string | null;
   onCalibrate?: (view: ViewOut) => void;
 }) {
   const name = view.title ? displayTitle(view.title) : `View ${view.number ?? view.id}`;
-  const value = view.scale.nts ? 'Not to scale' : (describeScale(view.scale.pts_per_ft) ?? '—');
+  const value = view.scale.nts
+    ? 'Not to scale'
+    : (describeScale(view.scale.pts_per_ft) ?? 'No scale');
   const warn = viewScaleNeedsAttention(view);
   return (
-    <li className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
-      <div className="flex items-start justify-between gap-3">
-        <span className="line-clamp-2 min-w-0 text-sm text-ink" title={view.title ?? undefined}>
-          {name}
-        </span>
-        <span
-          className={cn('num shrink-0 text-sm', view.scale.nts ? 'text-ink-muted' : 'text-ink')}
-        >
+    <li className="flex flex-col gap-0.5 py-2.5 first:pt-0 last:pb-0">
+      <span className="line-clamp-2 text-sm text-ink" title={view.title ?? undefined}>
+        {name}
+      </span>
+      <p className="text-xs text-ink-subtle">
+        <span className={cn('num font-medium', view.scale.nts ? 'text-ink-muted' : 'text-ink')}>
           {value}
         </span>
-      </div>
-      <p className="text-xs text-ink-subtle">
+        {' · '}
         {view.scale.nts
-          ? 'Marked not to scale on the drawing'
-          : SCALE_SOURCE_LABEL[view.scale.source]}
+          ? 'marked on the drawing'
+          : SCALE_SOURCE_LABEL[view.scale.source].toLowerCase()}
       </p>
-      {view.scale.warning ? (
+      {view.scale.warning && view.scale.warning !== sheetWarning ? (
         <p
           className={cn(
-            'flex items-start gap-1.5 text-xs',
+            'mt-1 flex items-start gap-1.5 text-xs',
             warn ? 'text-warning-fg' : 'text-ink-subtle',
           )}
         >
@@ -91,12 +98,36 @@ function ViewScaleRow({
         <button
           type="button"
           onClick={() => onCalibrate(view)}
-          className="focus-ring self-start rounded-sm text-xs font-medium text-accent hover:underline"
+          className="focus-ring mt-1 self-start rounded-sm text-xs font-medium text-accent hover:underline"
         >
           Calibrate this view
         </button>
       ) : null}
     </li>
+  );
+}
+
+/** A long warning, clamped to three lines with "Show more". */
+function ScaleWarning({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 160;
+  return (
+    <div className="flex items-start gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-xs text-warning-fg">
+      <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
+      <div className="min-w-0">
+        <p className={cn(long && !open && 'line-clamp-3')}>{text}</p>
+        {long ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="focus-ring mt-1 rounded-sm font-medium text-accent hover:underline"
+          >
+            {open ? 'Show less' : 'Show more'}
+          </button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -106,7 +137,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
   const s = sheet.scale;
   const text = scaleShortText(sheet);
   const current = presetFor(s.pts_per_ft);
-  const views = listedViews(sheet);
+  const { views, same } = listedViews(sheet);
   const notToScale = isNotToScaleSheet(sheet);
   const [showPresets, setShowPresets] = useState(false);
   // A scan can't be checked against dimension strings, and scanned 11x17 sets are usually
@@ -236,11 +267,12 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
         </p>
       ) : null}
 
-      {warning ? (
-        <div className="flex items-start gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-xs text-warning-fg">
-          <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
-          <span>{warning}</span>
-        </div>
+      {warning ? <ScaleWarning text={warning} /> : null}
+
+      {same > 1 ? (
+        <p className="-mt-2 text-xs text-ink-subtle">
+          {same === 2 ? 'Both drawing views' : `All ${same} drawing views`} use this scale.
+        </p>
       ) : null}
 
       {views.length > 0 ? (
@@ -251,6 +283,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
               <ViewScaleRow
                 key={v.id}
                 view={v}
+                sheetWarning={s.warning}
                 onCalibrate={readOnly ? undefined : startCalibration}
               />
             ))}

@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+
+import type { ViewOut } from '@/api/types';
+import { makePipe, makeSheet, makeSheetDetail } from '@/test/fixtures';
+import { referenceRule } from '@/lib/referenceViews';
+
+import { sheetChecks, systemRows } from './sheetSummary';
+
+const view = (id: number, over: Partial<ViewOut> = {}): ViewOut => ({
+  id,
+  bbox: [0, 0, 100, 100],
+  title: null,
+  number: null,
+  kind: 'plan',
+  scale: makeSheet().scale,
+  ...over,
+});
+
+describe('systemRows', () => {
+  it('counts only the pipe the takeoff counts; reference and riser pipe is set apart', () => {
+    const sheet = makeSheet({
+      sheet_number: 'P1.0',
+      views: [
+        view(1, {
+          reference: { kind: 'enlarged', sheet: 'P1.1', view: null, items: 'all', note: '' },
+        }),
+        view(2, { kind: 'riser' }),
+        view(3),
+      ],
+    });
+    const detail = makeSheetDetail({
+      sheet,
+      pipes: [
+        makePipe({ id: 'a', system: 'SAN', length_ft: 10, view_id: 1 }),
+        makePipe({ id: 'b', system: 'SAN', length_ft: 5, view_id: 2 }),
+        makePipe({ id: 'c', system: 'SAN', length_ft: 7, view_id: 3 }),
+        makePipe({ id: 'd', system: 'SAN', length_ft: 3, view_id: 3, existing: true }),
+        // Drawn by hand inside a reference view: it counts.
+        makePipe({ id: 'e', system: 'SAN', length_ft: 2, view_id: 1, source: 'manual' }),
+      ],
+      fittings: [],
+      fixtures: [],
+    });
+    const [san] = systemRows(detail, referenceRule(sheet, ['P1.0', 'P1.1']));
+    expect(san).toMatchObject({ feet: 9, existingFeet: 3, referenceFeet: 15 });
+    // P1.1 left out of the takeoff: the enlarged area counts here (the riser view still doesn't).
+    const [own] = systemRows(detail, referenceRule(sheet, ['P1.0']));
+    expect(own).toMatchObject({ feet: 19, referenceFeet: 5 });
+  });
+});
+
+describe('sheetChecks', () => {
+  it('rewrites analysis warnings and drops notices shown elsewhere', () => {
+    const sheet = makeSheet({
+      sheet_type: 'riser',
+      warnings: [
+        'This sheet has too little drawn linework to analyze automatically. Take it off with the manual tools.',
+        '1 VENT label sits on a line style that was not recognized as pipe (0.50 pt solid #7a7a7a). If it is piping, set it in the Layers panel.',
+      ],
+    });
+    expect(sheetChecks(sheet)).toEqual([
+      '1 VENT label sits on a line style that was not recognized as pipe (a thin solid gray line). If it is piping, set its line style in Line styles.',
+    ]);
+  });
+
+  it('lists notes about reference-only areas after the things to fix', () => {
+    const sheet = makeSheet({
+      warnings: ['This area is drawn enlarged on sheet P1.1.', '1 pipe run has no size.'],
+    });
+    expect(sheetChecks(sheet)).toEqual([
+      '1 pipe run has no size.',
+      'This area is drawn enlarged on sheet P1.1.',
+    ]);
+  });
+});

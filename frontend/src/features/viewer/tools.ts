@@ -18,14 +18,14 @@ export const TOOLS: readonly ToolInfo[] = [
     id: 'select',
     name: 'Select',
     key: 'v',
-    hint: 'Click an item to see it on the right. Shift-click adds to the selection; drag to select an area.',
+    hint: 'Click an item to see it on the right. Shift-click or drag to select more.',
   },
   { id: 'pan', name: 'Pan', key: 'h', hint: 'Drag to move around the sheet.' },
   {
     id: 'pipe',
     name: 'Draw pipe',
     key: 'p',
-    hint: 'Click to add points. Double-click or press Enter to finish. Backspace removes the last point; hold Shift for 45° angles.',
+    hint: 'Click to add points. Double-click or press Enter to finish. Shift keeps 45° angles.',
   },
   {
     id: 'fixture',
@@ -102,6 +102,7 @@ export const SHORTCUT_GROUPS: readonly { title: string; items: readonly Shortcut
     items: [
       { combo: 'mod+z', label: 'Undo' },
       { combo: 'shift+mod+z', label: 'Redo' },
+      { combo: 'backspace', label: 'Remove the last point while drawing' },
       { combo: '?', label: 'Show shortcuts' },
     ],
   },

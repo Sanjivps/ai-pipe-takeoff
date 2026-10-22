@@ -175,6 +175,66 @@ describe('SheetViewer', () => {
     expect(within(card).queryByText(/Measured from dimensions/)).toBeNull();
   });
 
+  it('flags a view whose scale needs attention and shows each view’s scale and source', async () => {
+    const scale = makeSheet().scale;
+    const { user } = setup(
+      detail({
+        sheet: makeSheet({
+          id: SHEET_ID,
+          sheet_number: 'P1.0A',
+          views: [
+            {
+              id: 1,
+              bbox: [0, 0, 400, 400],
+              title: 'FLOOR PLAN',
+              number: '1',
+              kind: 'plan',
+              scale,
+            },
+            {
+              id: 2,
+              bbox: [400, 0, 800, 400],
+              title: 'ENLARGED TOILET ROOM PLAN',
+              number: '2',
+              kind: 'plan',
+              scale: {
+                ...scale,
+                pts_per_ft: 36,
+                text: '1/2" = 1\'-0"',
+                source: 'measured',
+                warning: 'Measured scale differs from the note.',
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    const chip = await screen.findByRole('button', { name: /^Scale:/ });
+    expect(chip).toHaveAccessibleName(/a view’s scale needs attention/);
+    await user.click(chip);
+    const card = await screen.findByRole('dialog', { name: 'Sheet scale' });
+    const views = within(card).getByRole('list', { name: 'Scale of each view' });
+    expect(within(views).getByText('Floor Plan')).toBeInTheDocument();
+    expect(within(views).getByText('Enlarged Toilet Room Plan')).toBeInTheDocument();
+    expect(within(views).getByText('Measured scale differs from the note.')).toBeInTheDocument();
+    expect(within(views).getByText(/measured from dimensions on the drawing/)).toBeInTheDocument();
+    await user.click(within(views).getByRole('button', { name: 'Calibrate this view' }));
+    const tools = screen.getByRole('navigation', { name: 'Tools' });
+    expect(within(tools).getByRole('button', { name: 'Calibrate scale' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('starts new pipe in the sheet’s main system, not “no system”', async () => {
+    const { user } = setup();
+    await screen.findByRole('heading', { name: 'P1.0A' });
+    await user.keyboard('p');
+    expect(await screen.findByRole('button', { name: /^New pipe:/ })).not.toHaveAccessibleName(
+      /no system/,
+    );
+  });
+
   it('dims reference-only pipe and says where it is counted', async () => {
     const sheet = makeSheet({
       id: SHEET_ID,
