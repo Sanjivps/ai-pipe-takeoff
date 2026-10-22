@@ -316,6 +316,22 @@ def _is_nts(sheet: SheetOut) -> bool:
     return sheet.scale.nts or (bool(sheet.views) and all(v.scale.nts for v in sheet.views))
 
 
+def _reference_where(sheet: SheetOut, view_ids: Iterable[int]) -> dict[int, str]:
+    """Where the items of each reference-only view are counted, in words."""
+    out: dict[int, str] = {}
+    by_id = {v.id: v for v in sheet.views}
+    for vid in view_ids:
+        ref = getattr(by_id.get(vid), "reference", None)
+        if ref is not None and ref.kind == "enlarged" and ref.sheet:
+            out[vid] = f"drawn enlarged on {ref.sheet.strip()}"
+        elif ref is not None and ref.kind == "duplicate":
+            title = next(((v.title or "").strip() for v in sheet.views if v.id == ref.view), "")
+            out[vid] = f"the same rooms as {title}" if title else "a second plan of the same rooms"
+        else:
+            out[vid] = "shown on another plan"
+    return out
+
+
 # -------------------------------------------------------------- accumulators
 
 @dataclass
@@ -375,6 +391,9 @@ class _SheetTally:
     unmeasured_pipes: int = 0
     repeat_pipes: int = 0  # measured auto pipe in riser/detail views (not counted)
     repeat_ft: float = 0.0
+    ref_pipes: int = 0  # measured auto pipe in reference-only views (counted on another sheet / plan)
+    ref_ft: float = 0.0
+    ref_where: dict[str, None] = field(default_factory=dict)  # "drawn enlarged on P1.1", ...
     flagged: int = 0  # counted items the viewer still flags for review
     off_pipe_fittings: int = 0  # counted auto fittings that no longer match a pipe
     orphan_fittings: int = 0  # counted auto fittings with no pipe left under them
@@ -404,6 +423,8 @@ class _Context:
     tallies: dict[str, _SheetTally]
     fixture_repeat_views: dict[str, dict[int, Optional[frozenset[str]]]] = field(default_factory=dict)
     counted_fittings: list[FittingOut] = field(default_factory=list)  # set by _fitting_lines (couplings)
+    #: sheet id -> {reference-only view id (all items repeat): where its items are counted}
+    reference_views: dict[str, dict[int, str]] = field(default_factory=dict)
 
     def in_repeat_view(self, sheet_id: str, view_id: Optional[int], source: str, fixture: bool = False,
                        tag: Optional[str] = None) -> bool:
@@ -454,6 +475,7 @@ def build_takeoff(
             sid: uncounted_pipe_view_ids(s.views, s.sheet_number, numbers) for sid, s in included.items()
         },
         fixture_repeat_views={sid: ref[sid][1] for sid in included},
+        reference_views={sid: _reference_where(included[sid], ref[sid][0]) for sid in included},
         rules=list(settings.materials) or default_materials(),
         include_existing=settings.include_existing if include_existing is None else bool(include_existing),
         tallies=defaultdict(_SheetTally),
@@ -527,9 +549,16 @@ def _pipe_lines(
             tally.items += 1
             length = _clean_length(pipe.length_ft)
             if length is not None and length > 0 and ctx.in_repeat_view(pipe.sheet_id, pipe.view_id, pipe.source):
-                # Same rule as fittings and fixtures: risers and details repeat the plans.
-                tally.repeat_pipes += 1
-                tally.repeat_ft += length
+                # Same rule as fittings and fixtures: risers, details and reference-only views
+                # repeat what is counted elsewhere.
+                where = ctx.reference_views.get(pipe.sheet_id, {}).get(pipe.view_id)  # type: ignore[arg-type]
+                if where is not None:
+                    tally.ref_pipes += 1
+                    tally.ref_ft += length
+                    tally.ref_where.setdefault(where, None)
+                else:
+                    tally.repeat_pipes += 1
+                    tally.repeat_ft += length
                 continue
             if pipe.existing and not ctx.include_existing:
                 if length:
@@ -998,6 +1027,12 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
             warnings.add(
                 f"{label}: {_plural(unmeasured, 'pipe run')} {_verb(unmeasured, 'is', 'are')} in not-to-scale views "
                 f"(risers, details) and {_verb(unmeasured, 'has', 'have')} no length."
+            )
+        if t.ref_pipes:
+            n = t.ref_pipes
+            warnings.add(
+                f"{label}: {_plural(n, 'pipe run')} ({t.ref_ft:,.1f} LF) {_verb(n, 'is', 'are')} in reference-only "
+                f"areas ({', '.join(t.ref_where)}) and {_verb(n, 'is', 'are')} counted there, not here."
             )
         if t.repeat_pipes:
             warnings.add(

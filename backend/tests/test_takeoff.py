@@ -904,6 +904,30 @@ class TestRiserAndDetailPipe:
         assert not any(w.startswith("Existing (E) pipe") for w in t.warnings)
 
 
+class TestReferenceOnlyPipe:
+    def test_enlarged_area_pipe_is_reported_as_counted_on_the_enlarged_sheet(self):
+        """Pipe in an enlarged-callout area is counted on the enlarged sheet: the checklist must
+        say so, not blame riser/detail views and ask for it to be drawn by hand."""
+        from app.schemas_views import ViewReference
+
+        area = view(1).model_copy(update={"title": "Enlarged plan area (see P1.1)",
+                                          "reference": ViewReference(kind="enlarged", sheet="P1.1")})
+        level = sheet("P1.0", views=[area, view(2)])
+        enlarged = sheet("P1.1", page_index=1, views=[view(1)])
+        pipes = [pipe(level.id, 28.0, "SAN", 4.0, view_id=1), pipe(level.id, 9.9, "VENT", 2.0, view_id=1),
+                 pipe(level.id, 50.0, "SAN", 4.0, view_id=2), pipe(enlarged.id, 37.9, "SAN", 4.0, view_id=1)]
+        t = build_takeoff("p", [level, enlarged], pipes, [], [], settings())
+        assert t.summary.total_pipe_ft == pytest.approx(87.9)
+        assert ("P1.0: 2 pipe runs (37.9 LF) are in reference-only areas (drawn enlarged on P1.1) and are counted "
+                "there, not here.") in t.warnings
+        assert not any("riser or detail" in w for w in t.warnings)
+
+        # without the enlarged sheet the area counts on the level plan: no note at all
+        t = build_takeoff("p", [level], pipes[:3], [], [], settings())
+        assert t.summary.total_pipe_ft == pytest.approx(87.9)
+        assert not any("reference-only" in w for w in t.warnings)
+
+
 class TestFittingsOnPipes:
     def test_stale_and_orphaned_fittings_are_reported(self):
         s = sheet("P1.0A")
