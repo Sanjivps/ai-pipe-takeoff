@@ -378,6 +378,12 @@ def flagged_in_takeoff(kind: str, item: object, scope: ReviewScope) -> bool:
     return counts_for_review(kind, item, scope) and needs_review(kind, item)
 
 
+def _names_tag(name: str, tag: str) -> bool:
+    """Does the fixture name already say its tag ('Sink' / SINK, 'Drinking fountain / EWC' /
+    EWC)? Then the description does not repeat it in brackets."""
+    return re.search(rf"(?<![A-Z0-9]){re.escape(tag.upper())}(?![A-Z0-9])", name.upper()) is not None
+
+
 def _size_text(size: float | None) -> str:
     return size_label(size) or ""
 
@@ -881,7 +887,10 @@ def _fitting_lines(
 
     lines = []
     for (type_code, system, size, size2, existing), acc in groups.items():
-        sizes = " x ".join(s for s in (_size_text(size), _size_text(size2)) if s)
+        # The run size leads; a branch size alone (run size unknown) stays out of the name, so the
+        # description never claims a run size it does not know ('Tee', Size '— x 2"').
+        sizes = (f"{_size_text(size)} x {_size_text(size2)}" if size is not None and size2 is not None
+                 else _size_text(size))
         head = f"{sizes} {fitting_name(type_code)}" if sizes else fitting_name(type_code)
         if existing:
             head = f"(E) {head}"
@@ -1009,7 +1018,7 @@ def _fixture_lines(
         lines.append(
             TakeoffLine(
                 category="fixture",
-                description=f"{name} ({tag})" if tag else name,
+                description=f"{name} ({tag})" if tag and not _names_tag(name, tag) else name,
                 item_type=type_code,
                 tag=tag,
                 quantity=float(acc.count),

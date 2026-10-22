@@ -345,6 +345,15 @@ class TestFittingsAndFixtures:
         assert _one(t, "fitting", item_type="flange_adapter").description == '1" Flange Adapter — Natural Gas'
         assert t.summary.fittings == 6
 
+    def test_fitting_with_only_a_branch_size_names_no_run_size(self):
+        """A tee whose run size is unknown but whose branch is 2": the description does not
+        claim a 2" run ('Tee', not '2" Tee'); the size labels keep the export keys."""
+        s = sheet()
+        t = build_takeoff("p", [s], [], [fitting(s.id, "tee", "SAN", None, 2.0)], [], settings())
+        tee = _one(t, "fitting", item_type="tee")
+        assert tee.description == "Tee — Sanitary / Waste"
+        assert tee.size_label is None and tee.size2_label == '2"'
+
     def test_fixtures_grouped_by_type_and_tag(self):
         s = sheet()
         t = build_takeoff(
@@ -358,6 +367,19 @@ class TestFittingsAndFixtures:
         drain = _one(t, "fixture", item_type="floor_drain")
         assert drain.description == "Floor drain" and drain.system is None
         assert t.summary.fixtures == 4
+
+    def test_fixture_name_that_says_its_tag_does_not_repeat_it(self):
+        s = sheet()
+        t = build_takeoff(
+            "p", [s], [], [],
+            [fixture(s.id, "sink", "SINK"), fixture(s.id, "drinking_fountain", "ewc"),
+             fixture(s.id, "sink", "S-1"), fixture(s.id, "drinking_fountain", "EW")],
+            settings(),
+        )
+        assert _one(t, "fixture", tag="SINK").description == "Sink"
+        assert _one(t, "fixture", tag="EWC").description == "Drinking fountain / EWC"
+        assert _one(t, "fixture", tag="S-1").description == "Sink (S-1)"
+        assert _one(t, "fixture", tag="EW").description == "Drinking fountain / EWC (EW)"
 
     def test_riser_and_detail_view_items_are_not_counted_unless_manual(self):
         s = sheet("P1.0", views=[view(1, "plan"), view(2, "riser", scale=NTS), view(3, "detail", scale=NTS)])

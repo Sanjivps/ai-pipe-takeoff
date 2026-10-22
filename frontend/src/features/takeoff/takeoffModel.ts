@@ -191,7 +191,8 @@ export function lineDescription(line: TakeoffLine): string {
 
 /** Size column text: `2"` or `2" x 1-1/2"` for reducing fittings. */
 export function lineSize(line: TakeoffLine): string {
-  if (!line.size_label) return EMPTY;
+  // A branch size with an unknown run size: '— x 2"'.
+  if (!line.size_label) return line.size2_label ? `${EMPTY} x ${line.size2_label}` : EMPTY;
   return line.size2_label ? `${line.size_label} x ${line.size2_label}` : line.size_label;
 }
 
@@ -425,7 +426,8 @@ export function lineItemName(line: TakeoffLine): string {
   let name = text;
   const sizes = [
     line.size_label && line.size2_label ? `${line.size_label} x ${line.size2_label}` : null,
-    line.size_label,
+    // an older takeoff put a lone branch size first: '2" Tee' with no run size
+    line.size_label ?? line.size2_label,
   ].filter((s): s is string => Boolean(s));
   for (const size of sizes) {
     if (name.startsWith(`${size} `)) {

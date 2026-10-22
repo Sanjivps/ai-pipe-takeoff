@@ -271,6 +271,8 @@ describe('line display helpers', () => {
     expect(lineSize(line())).toBe('4"');
     expect(lineSize(line({ size_label: '2"', size2_label: '1-1/2"' }))).toBe('2" x 1-1/2"');
     expect(lineSize(line({ size_label: null }))).toBe(EMPTY);
+    // a branch size with an unknown run size
+    expect(lineSize(line({ size_label: null, size2_label: '2"' }))).toBe(`${EMPTY} x 2"`);
   });
 
   it('labels categories', () => {
@@ -510,6 +512,23 @@ describe('lineItemName', () => {
         }),
       ),
     ).toBe('Water Closet (WC)');
+  });
+
+  it('names a fitting with only a branch size without that size', () => {
+    const branchOnly = {
+      category: 'fitting',
+      size_label: null,
+      size2_label: '2"',
+      material: null,
+    } as const;
+    expect(lineItemName(line({ ...branchOnly, description: 'Tee — Sanitary / Waste' }))).toBe(
+      'Tee',
+    );
+    // an older takeoff (or an approved copy) put the branch size first
+    expect(lineItemName(line({ ...branchOnly, description: '2" Tee — Sanitary / Waste' }))).toBe(
+      'Tee',
+    );
+    expect(lineSize(line(branchOnly))).toBe(`${EMPTY} x 2"`);
   });
 
   it('keeps the description of a pipe line without a material', () => {
