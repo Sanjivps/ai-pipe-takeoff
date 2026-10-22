@@ -8,7 +8,9 @@ from upload to an approved, exported takeoff, and signs off the
 
 Material: the [User guide](USER_GUIDE.md) (hand it out, or keep it open on a second screen),
 the [Administrator guide](ADMIN_GUIDE.md) for the admin add-on, and optionally the demo video
-(`demo/out/estimator-demo.mp4`, about 80 seconds; see `demo/README.md`).
+(`estimator-demo.mp4`, about 80 seconds). Videos are not kept in the repository: use the copy
+delivered with the handover, or record it on a training install with `demo/record.mjs` (see
+`demo/README.md`; it writes `demo/out/estimator-demo.mp4`).
 
 ## Before the session (facilitator, 30 minutes)
 
@@ -124,7 +126,7 @@ calibrate when the print is reduced.
 
 ### Exercise 4: count by example (5 min)
 
-Open **P1.0B** (the roof drain plan). It has 7 roof drains.
+Open **P1.0B** (titled *PLUMBING PLAN - AREA B*). It has 7 roof drains.
 
 1. Select one roof drain and delete it, as if the analysis had missed it.
 2. Choose **Count by example** (**E**), drag a box tightly around another roof drain, choose
