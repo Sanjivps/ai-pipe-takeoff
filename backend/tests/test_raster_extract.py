@@ -728,3 +728,14 @@ def test_callout_outlines_group_one_pen_whatever_layer_the_scan_guessed():
     assert _pen_of("w0.35|#000000|3 1.5|SCAN-ANNO") == _pen_of("w0.35|#000000|3 1.5|") == "w0.35|#000000|3 1.5|"
     assert _pen_of("w0.50|#000000||SCAN-WALL#pieces") == "w0.50|#000000||#pieces"
     assert _pen_of("w0.50|#000000||A-ANNO-DIMS") == "w0.50|#000000||A-ANNO-DIMS"
+
+
+def test_curves_and_shallow_slants_do_not_become_straight_strokes():
+    w, h = int(300 * S), int(200 * S)
+    mask = np.zeros((h, w), np.uint8)
+    cv2.line(mask, (int(20 * S), int(40 * S)), (int(280 * S), int(40 * S)), 1, 1)  # a pipe
+    cv2.ellipse(mask, (int(150 * S), int(160 * S)), (int(60 * S), int(40 * S)), 0, 200, 340, 1, 1)  # a bowl's rim
+    cv2.line(mask, (int(20 * S), int(100 * S)), (int(120 * S), int(110 * S)), 1, 1)  # a leader at 6 degrees
+    pieces = rx._trace_strokes(mask.astype(bool), S, 0.0)
+    long_axis = [p for p in pieces if p.angle in (0.0, 90.0) and math.hypot(p.x2 - p.x1, p.y2 - p.y1) >= 8 * S]
+    assert len(long_axis) == 1 and abs(long_axis[0].y1 / S - 40) < 1.0

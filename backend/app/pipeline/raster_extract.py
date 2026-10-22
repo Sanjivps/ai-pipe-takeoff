@@ -44,7 +44,9 @@ How (:func:`trace_image`)
 6. **Strokes.** For every direction the mask is turned so that direction is horizontal,
    opened with a horizontal line kernel (morphological orientation filter), thinned to
    its centre line column by column, and each 8-connected centre line becomes one
-   straight stroke (least-squares fit). Every direction runs on the full mask (crossings
+   straight stroke (least-squares fit); a piece that slopes or bows across its own length
+   (a stretch of a fixture bowl, a door swing, a shallow leader) is not one. Every
+   direction runs on the full mask (crossings
    and tees need both); the short horizontal / vertical steps of a thin diagonal's
    staircase are then dropped. The sheet border is dropped too.
 7. **Merge + dashes.** Collinear pieces are merged across small breaks; regular chains of
@@ -1162,6 +1164,7 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
     sy_ = np.bincount(lab, yc, n)
     sxx = np.bincount(lab, xs.astype(np.float64) ** 2, n)
     sxy = np.bincount(lab, xs * yc, n)
+    syy = np.bincount(lab, yc * yc, n)
     st_ = np.bincount(lab, tmap[ys, xs], n)
     x0 = st[:, cv2.CC_STAT_LEFT].astype(np.float64)
     x1 = x0 + st[:, cv2.CC_STAT_WIDTH] - 1
@@ -1175,7 +1178,10 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
     slope = np.where(var > 1e-9, (sxy[idx] - sx_[idx] * sy_[idx] / c) / np.maximum(var, 1e-9), 0.0)
     # a piece that drifts across its own length is part of a curve (a fixture bowl, a door
     # swing) or of a shallow slanted line (a leader), not a stroke in this direction
+    # (a symmetric stretch of a curve fits a level line but bows away from it: residual)
+    res = np.maximum(syy[idx] - sy_[idx] ** 2 / c - slope * (sxy[idx] - sx_[idx] * sy_[idx] / c), 0.0) / c
     straight = ~((np.abs(slope) > DRIFT_SLOPE) & (np.abs(slope) * span[idx] >= DRIFT_PX))
+    straight &= np.sqrt(res) < DRIFT_PX / 2.0
     if not straight.all():
         idx, c, slope = idx[straight], c[straight], slope[straight]
         var = var[straight]
