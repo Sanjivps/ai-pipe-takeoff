@@ -28,6 +28,7 @@ import { EMPTY, formatCurrency, formatInteger } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
 
 import { ShowOnDrawing } from './ShowOnDrawing';
+import { refsBySheet } from './traceModel';
 import {
   basisSummary,
   basisText,
@@ -205,6 +206,8 @@ function LineRow({
   const basis = basisText(line.basis);
   const summary = basisSummary(line) ?? basis;
   const counted = line.unit === 'EA';
+  // "Show on drawing" opens a menu of the line's sheets with their quantities.
+  const tracedPerSheet = Boolean(projectId) && refsBySheet(line.item_refs).length > 1;
   const sheetsText = (
     <span className="num whitespace-nowrap">
       {sheets.text}
@@ -267,10 +270,18 @@ function LineRow({
         {line.sticks != null ? formatInteger(line.sticks) : counted ? null : <Faint />}
       </TD>
       <TD muted className="whitespace-nowrap text-xs">
-        {breakdown.length > 0 || shortened || basis ? (
+        {shortened || basis || (breakdown.length > 1 && !tracedPerSheet) ? (
+          // Something here isn't shown elsewhere in the row (hidden sheets, the derivation):
+          // a button with the full list.
           <SheetsPopover line={line} name={name} breakdown={breakdown} basis={basis}>
             {sheetsText}
           </SheetsPopover>
+        ) : breakdown.length > 1 ? (
+          // Every sheet is listed; the quantity per sheet is in "Show on drawing"'s menu for
+          // keyboard users, and on hover here.
+          <Tooltip content={<BreakdownList line={line} breakdown={breakdown} />}>
+            {sheetsText}
+          </Tooltip>
         ) : (
           sheetsText
         )}
@@ -291,6 +302,22 @@ function LineRow({
         ) : null}
       </TD>
     </TR>
+  );
+}
+
+/** The per-sheet quantities as a compact list (the sheets cell's hover tooltip). */
+function BreakdownList({ line, breakdown }: { line: TakeoffLine; breakdown: [string, number][] }) {
+  return (
+    <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5">
+      {breakdown.map(([sheet, qty]) => (
+        <div key={sheet} className="contents">
+          <dt>{sheet}</dt>
+          <dd className="num text-right">
+            {formatQty(qty, line.unit)} {line.unit}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

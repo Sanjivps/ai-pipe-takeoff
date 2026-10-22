@@ -204,7 +204,8 @@ describe('Show on drawing', () => {
     );
     const menu = await screen.findByRole('menu');
     const items = within(menu).getAllByRole('menuitem');
-    expect(items.map((i) => i.textContent)).toEqual(['P1.0A1 item', 'P1.0B2 items']);
+    // Each sheet with the line's quantity on it.
+    expect(items.map((i) => i.textContent)).toEqual(['P1.0A1 EA', 'P1.0B2 EA']);
     await user.click(items[1]!);
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/projects/${PROJECT_ID}/sheets/s2`),
