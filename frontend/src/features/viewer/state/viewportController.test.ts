@@ -37,6 +37,19 @@ describe('ViewportController', () => {
     expect(svg.style.getPropertyValue('--mk')).not.toBe('');
   });
 
+  it('keeps a camera move going when the canvas is re-measured at the same size', () => {
+    const { c } = setup();
+    // Framing the first item to review starts right as the canvas settles (?review=1).
+    c.frame([600, 400, 640, 410]);
+    c.setContainer(RECT);
+    // Finishing the move lands on the framed item; a cancelled move would leave it at fit.
+    c.zoomBy(1, false);
+    expect(c.viewport.scale).toBeGreaterThan(c.fitScale() * 2);
+    const center = screenToSheet(c.viewport, [RECT.width / 2, RECT.height / 2]);
+    expect(center[0]).toBeCloseTo(620, 3);
+    expect(center[1]).toBeCloseTo(405, 3);
+  });
+
   it('converts client coordinates using the canvas origin', () => {
     const { c } = setup();
     const p = c.clientToSheet(RECT.left + 500, RECT.top + 350);

@@ -116,14 +116,27 @@ export class ViewportController {
       this.fit(false);
       return;
     }
+    // Same size (a re-measure, or the canvas only moved): nothing to re-center, and a running
+    // camera move (e.g. framing the first item to review) must keep going.
+    if (prev.width === rect.width && prev.height === rect.height) return;
     // Keep the sheet point at the center fixed while the panel layout changes.
     if (prev.width > 0 && prev.height > 0) {
-      const center = screenToSheet(this.v, [prev.width / 2, prev.height / 2]);
-      this.set({
-        scale: this.v.scale,
-        tx: rect.width / 2 - center[0] * this.v.scale,
-        ty: rect.height / 2 - center[1] * this.v.scale,
-      });
+      const recenter = (v: Viewport): Viewport => {
+        const center = screenToSheet(v, [prev.width / 2, prev.height / 2]);
+        return {
+          scale: v.scale,
+          tx: rect.width / 2 - center[0] * v.scale,
+          ty: rect.height / 2 - center[1] * v.scale,
+        };
+      };
+      const target = this.animationTarget;
+      if (target) {
+        // Mid-move: carry on toward the same spot in the resized canvas.
+        this.setInternal(recenter(this.v), true);
+        this.animateTo(recenter(target), 160);
+      } else {
+        this.set(recenter(this.v));
+      }
     } else {
       this.schedule();
     }
