@@ -230,7 +230,7 @@ describe('CompareTab', () => {
     await screen.findByText('Floor Drain');
 
     await user.click(screen.getByRole('radio', { name: 'Only in manual (1)' }));
-    expect(screen.getByText('3/4" Valve')).toBeInTheDocument();
+    expect(screen.getByText('3/4" valve')).toBeInTheDocument();
     expect(screen.queryByText('Floor Drain')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('radio', { name: 'All (5)' }));

@@ -245,7 +245,12 @@ function rowName(row: ComparisonRow): string {
   }
   if (row.category === 'fixture') return row.item_name ?? row.label;
   const name = row.category === 'valve' ? 'Valve' : (row.item_name ?? 'Fitting');
-  return row.size_label ? `${row.size_label} ${name}` : name;
+  return row.size_label ? `${row.size_label} ${inSentence(name)}` : name;
+}
+
+/** A type name after a size, as the server's labels: '1/2" tee', '2" valve'; 'P/T port' keeps its case. */
+function inSentence(name: string): string {
+  return /^[A-Z][a-z0-9 ]/.test(name) ? name[0]!.toLowerCase() + name.slice(1) : name;
 }
 
 function cell(value: number, unit: 'LF' | 'EA') {
