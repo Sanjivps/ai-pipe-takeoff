@@ -614,9 +614,11 @@ def field_value(fld: str, line: TakeoffLine, number: int, header: str = "") -> A
     if fld == "notes":
         parts = []
         if line.existing:
-            parts.append("Existing (E) work")
+            parts.append("Existing work")
         if line.sheets:
-            parts.append(("Sheet " if len(line.sheets) == 1 else "Sheets ") + ", ".join(line.sheets))
+            named = all(s.startswith("Sheet ") for s in line.sheets)  # "Sheet 3 (unnumbered)" says it already
+            prefix = "" if named else ("Sheet " if len(line.sheets) == 1 else "Sheets ")
+            parts.append(prefix + ", ".join(line.sheets))
         return "; ".join(parts) or None
     if fld in ("description", "system", "system_name", "size_label", "size2_label", "material", "item_type", "unit",
                "tag"):

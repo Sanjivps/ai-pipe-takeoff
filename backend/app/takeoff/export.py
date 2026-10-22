@@ -472,7 +472,7 @@ def _write_summary(
         ("Total pipe incl. waste (LF)", t.summary.total_pipe_ft_with_waste, _FMT_FT),
     ]
     if existing_ft > 0:
-        info.append(("  of which existing (E) (LF)", existing_ft, _FMT_FT))
+        info.append(("  of which existing (LF)", existing_ft, _FMT_FT))
     info += [
         ("Fittings (EA)", t.summary.fittings, _FMT_EA),
         ("Couplings, computed (EA)", t.summary.couplings, _FMT_EA),
@@ -1348,9 +1348,9 @@ class _PageMarker:
             rows.append(("system", code, f"{system_name(code)}  {lf:,.1f} LF" if lf > 0 else f"{system_name(code)}"))
         if st.existing_ft > 0 or any(p.existing for p in self.mp.pipes):
             note = "counted" if self.include_existing else "not counted"
-            rows.append(("existing", None, f"Existing (E), {note}  {st.existing_ft:,.1f} LF"))
+            rows.append(("existing", None, f"Existing, {note}  {st.existing_ft:,.1f} LF"))
         if st.unmeasured:
-            runs = "run" if st.unmeasured == 1 else "runs"
+            runs = "pipe" if st.unmeasured == 1 else "pipes"
             rows.append(("unmeasured", None, f"No length (not to scale)  {st.unmeasured} {runs}"))
         for kind in ("circle", "diamond", "triangle", "square"):
             if st.fittings.get(kind):
@@ -1360,7 +1360,7 @@ class _PageMarker:
         if st.not_counted:
             rows.append(("faded", None, f"Riser / detail view items (not counted)  {st.not_counted:,}"))
         if st.existing_fittings:
-            rows.append(("faded", None, f"Existing (E) fittings (not counted)  {st.existing_fittings:,}"))
+            rows.append(("faded", None, f"Existing fittings (not counted)  {st.existing_fittings:,}"))
         if not rows:
             rows.append(("empty", None, "No takeoff items on this sheet"))
         return rows
@@ -1487,7 +1487,7 @@ class _PageMarker:
         scale = sheet.scale.text or ("calibrated" if sheet.scale.source == "calibrated" else
                                      ("NTS" if sheet.scale.nts else "not set"))
         n_fit = sum(st.fittings.values())
-        runs = f"{st.runs} {'run' if st.runs == 1 else 'runs'}"
+        runs = f"{st.runs} {'pipe' if st.runs == 1 else 'pipes'}"
         pipe = f"Pipe {st.pipe_ft:,.1f} LF ({runs})"
         existing = None
         if st.existing_ft > 0:

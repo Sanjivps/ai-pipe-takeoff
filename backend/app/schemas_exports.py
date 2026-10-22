@@ -52,7 +52,7 @@ TEMPLATE_FIELD_INFO: dict[str, tuple[str, str]] = {
     "unit": ("Unit", "LF or EA"),
     "quantity_with_waste": ("Quantity with waste", "Pipe LF plus the waste factor"),
     "sticks": ("Sticks", "Full pipe lengths to order"),
-    "existing": ("Existing", "Yes for existing (E) work"),
+    "existing": ("Existing", "Yes for existing work"),
     "sheets": ("Sheets", "Sheets the quantity comes from, e.g. P1.0, P1.1"),
     "tag": ("Tag", "Fixture plan tag, e.g. WC-1"),
     "notes": ("Notes", "Existing work and source sheets in words"),
