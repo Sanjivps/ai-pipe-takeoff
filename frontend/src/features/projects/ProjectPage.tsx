@@ -41,6 +41,7 @@ import {
 import { useCanEdit } from '@/features/auth';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatFraction, formatInteger, formatRelativeDate } from '@/lib/format';
+import { jobStepLabel, measuredPipeFt } from '@/lib/projectStats';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 import { jobTitle, UploadsContext, useJobNotifications, useUploadQueue } from './api';
@@ -81,6 +82,29 @@ export function ProjectPage() {
   useDocumentTitle(project.data ? `${SECTION_TITLE[section]} – ${project.data.name}` : null);
 
   const toReview = useMemo(() => (sheets.data ?? []).filter(needsReview).length, [sheets.data]);
+  // Until the sheets arrive, the project's own counts say whether the Sheets tab will carry a
+  // "to review" count: its space is kept (invisible) so the tabs don't shift when it lands.
+  // Before the project itself is known, a one-digit count is assumed (most projects have
+  // sheets left to review).
+  const expectedToReview = project.data
+    ? Math.max(
+        0,
+        (project.data.stats.sheets_included ?? 0) -
+          (project.data.stats.sheets_included_reviewed ?? 0),
+      )
+    : 1;
+  const sheetsBadge = sheets.data ? (
+    toReview > 0 ? (
+      <span title={`${toReview} ${toReview === 1 ? 'sheet' : 'sheets'} to review`}>
+        <CountBadge count={toReview} />
+        <span className="sr-only"> to review</span>
+      </span>
+    ) : undefined
+  ) : expectedToReview > 0 ? (
+    <span aria-hidden="true" className="invisible">
+      <CountBadge count={expectedToReview} />
+    </span>
+  ) : undefined;
 
   if (notFound) {
     return (
@@ -88,6 +112,7 @@ export function ProjectPage() {
         <EmptyState
           icon={<FolderX />}
           title="Project not found"
+          headingLevel={1}
           description="It may have been deleted, or the link is out of date."
           action={
             <Link to="/" className={buttonClasses({ variant: 'primary' })}>
@@ -103,6 +128,7 @@ export function ProjectPage() {
       <PageContainer>
         <ErrorPanel
           title="Couldn’t load the project"
+          headingLevel={1}
           error={project.error}
           onRetry={() => void project.refetch()}
         />
@@ -115,7 +141,10 @@ export function ProjectPage() {
     <UploadsContext.Provider value={uploads}>
       <div className="border-b border-line bg-surface">
         <PageContainer className="pb-0">
-          <ProjectHeader project={project.data} analyzing={(activeJobs.data?.length ?? 0) > 0} />
+          <ProjectHeader
+            project={project.data}
+            analyzing={(activeJobs.data?.length ?? 0) > 0 || project.data?.stats.analyzing === true}
+          />
           <NavTabs
             className="mt-6 border-b-0 print:hidden"
             aria-label="Project sections"
@@ -123,13 +152,7 @@ export function ProjectPage() {
               {
                 to: 'sheets',
                 label: 'Sheets',
-                badge:
-                  toReview > 0 ? (
-                    <span title={`${toReview} ${toReview === 1 ? 'sheet' : 'sheets'} to review`}>
-                      <CountBadge count={toReview} />
-                      <span className="sr-only"> to review</span>
-                    </span>
-                  ) : undefined,
+                badge: sheetsBadge,
               },
               {
                 to: 'takeoff',
@@ -191,18 +214,31 @@ function ProjectHeader({
   analyzing: boolean;
 }) {
   if (!project) {
+    // The same boxes as the loaded header (title row, meta line, figures strip), so nothing
+    // below moves when the project arrives.
     return (
       <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading project">
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-8 w-80 max-w-full" />
-          <Skeleton className="h-4 w-56" />
+        <div className="min-w-0">
+          <div className={TITLE_ROW}>
+            <Skeleton className="h-8 w-80 max-w-full" />
+          </div>
+          <div className={META_ROW}>
+            <Skeleton className="h-4 w-56" />
+          </div>
         </div>
-        <Skeleton className="h-[74px] w-full" />
+        <Skeleton className={FIGURES_HEIGHT} />
       </div>
     );
   }
   return <LoadedProjectHeader project={project} analyzing={analyzing} />;
 }
+
+/** Fixed heights for the header rows, shared by the skeleton (no layout shift on load). */
+const TITLE_ROW = 'flex min-h-9 min-w-0 items-center gap-3';
+const META_ROW =
+  'mt-1 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-muted';
+/** The figures strip's height (compact tiles with a note line). */
+const FIGURES_HEIGHT = 'h-20 w-full';
 
 function LoadedProjectHeader({ project, analyzing }: { project: ProjectOut; analyzing: boolean }) {
   const update = useUpdateProject(project.id);
@@ -212,7 +248,7 @@ function LoadedProjectHeader({ project, analyzing }: { project: ProjectOut; anal
   return (
     <div className="flex flex-col gap-6">
       <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className={TITLE_ROW}>
           <InlineEdit
             value={project.name}
             label="Project name"
@@ -231,7 +267,7 @@ function LoadedProjectHeader({ project, analyzing }: { project: ProjectOut; anal
             </StatusBadge>
           ) : null}
         </div>
-        <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-muted">
+        <div className={META_ROW}>
           <InlineEdit
             value={project.client ?? ''}
             label="Client"
@@ -315,7 +351,7 @@ function ProjectFigures({ project }: { project: ProjectOut }) {
         label="Measured pipe"
         info={MEASURED_PIPE_INFO}
         loading={loading}
-        value={summary ? summary.total_pipe_ft : project.stats.total_pipe_ft}
+        value={summary ? summary.total_pipe_ft : measuredPipeFt(project.stats)}
         format={formatInteger}
         unit="LF"
         note={measuredPipeNote(project.stats, { existingCounted }) ?? 'Before waste'}
@@ -377,11 +413,13 @@ function JobLine({
 }) {
   const title = jobTitle(job, documents, sheets);
   const queued = job.status === 'queued';
+  const step = queued ? null : jobStepLabel(job);
   return (
     <div className="flex items-center gap-4">
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <p className="flex min-w-0 items-baseline gap-2 text-sm">
           <span className="truncate font-medium text-ink">{title}</span>
+          {step ? <span className="num shrink-0 text-ink-subtle">{step}</span> : null}
           <span className="truncate text-ink-muted">
             {queued ? 'Waiting to start' : (job.message ?? 'Analyzing…')}
           </span>

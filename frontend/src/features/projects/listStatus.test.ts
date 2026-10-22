@@ -36,6 +36,18 @@ describe('projects list status', () => {
     });
     // Uploaded, sheets not split out yet: being read.
     expect(listStatus({ stats: stats({ sheets: 0 }), approval: null }).status).toBe('analyzing');
+    // A server that reports analysis jobs: analyzing while one runs, failed when none does.
+    expect(
+      listStatus({ stats: stats({ sheets: 0, analyzing: true }), approval: null }).status,
+    ).toBe('analyzing');
+    expect(listStatus({ stats: stats({ sheets: 0, analyzing: false }), approval: null })).toEqual({
+      status: 'failed',
+      label: 'Analysis failed',
+    });
+    // Re-analysis of a project with sheets shows too.
+    expect(listStatus({ stats: stats({ analyzing: true }), approval: null }).label).toBe(
+      'Analyzing',
+    );
     expect(listStatus({ stats: stats(), approval: null }).label).toBe('Not started');
     // Ordinary progress has its own neutral status; warning is only for a changed approval.
     expect(listStatus({ stats: stats({ sheets_included_reviewed: 2 }), approval: null })).toEqual({
@@ -71,7 +83,11 @@ describe('projects list status', () => {
       '+412 LF existing · +154 LF reference',
     );
     expect(planPipeNote({ existing_pipe_ft: 0.2 })).toBeUndefined();
-    // The list's breakdown is the same function.
-    expect(pipeBreakdown).toBe(planPipeNote);
+    // The list's breakdown adds plan and vertical pipe when the server reports vertical pipe.
+    expect(pipeBreakdown(stats({ existing_pipe_ft: 412.4 }))).toBe('+412 LF existing');
+    expect(
+      pipeBreakdown(stats({ measured_pipe_ft: 1169, vertical_pipe_ft: 112, reference_pipe_ft: 154 })),
+    ).toBe('1,057 LF plan + 112 LF vertical · +154 LF reference');
+    expect(pipeBreakdown(stats())).toBeUndefined();
   });
 });

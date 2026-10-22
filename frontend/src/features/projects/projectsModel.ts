@@ -2,6 +2,7 @@
 import type { ProjectOut, ProjectStats } from '@/api/types';
 import type { Status } from '@/components/ui/status';
 import { formatInteger, parseApiDate } from '@/lib/format';
+import { measuredPipeFt } from '@/lib/projectStats';
 
 export type ProjectSortKey = 'name' | 'sheets' | 'pipe' | 'updated';
 export type SortDir = 'asc' | 'desc';
@@ -38,7 +39,7 @@ function compare(a: ProjectOut, b: ProjectOut, key: ProjectSortKey): number {
     case 'sheets':
       return a.stats.sheets - b.stats.sheets;
     case 'pipe':
-      return a.stats.total_pipe_ft - b.stats.total_pipe_ft;
+      return measuredPipeFt(a.stats) - measuredPipeFt(b.stats);
     case 'updated':
     default:
       return (
@@ -123,19 +124,29 @@ export function planPipeNote(stats: {
 
 /**
  * The projects list's Status column: the project header's status (`projectStatus`), plus the
- * states before any sheet exists: a drawing set still being read, or no drawings yet.
+ * states before any sheet exists: a drawing set still being read, one whose analysis stopped,
+ * or no drawings yet. `stats.analyzing` (any analysis queued or running) says when the project
+ * is being analyzed; an older server doesn't send it, so a drawing set without sheets yet is
+ * taken to be still being read.
  */
 export function listStatus(project: Pick<ProjectOut, 'stats' | 'approval'>): {
   status: Status;
   label: string;
 } {
-  if (!project.approval?.approved && count(project.stats.sheets) === 0) {
-    // A drawing set is uploaded but its sheets aren't split out yet: it's being read.
-    return count(project.stats.documents) > 0
-      ? { status: 'analyzing', label: 'Analyzing' }
-      : { status: 'not_started', label: 'No drawings yet' };
+  const { stats } = project;
+  const approved = Boolean(project.approval?.approved);
+  const analyzing = typeof stats.analyzing === 'boolean' ? stats.analyzing : undefined;
+  if (!approved && count(stats.sheets) === 0) {
+    if (count(stats.documents) === 0) return { status: 'not_started', label: 'No drawings yet' };
+    // Drawings uploaded but no sheets: still being read, or (when the server says nothing is
+    // running) the analysis stopped before any sheet came out.
+    return analyzing === false
+      ? { status: 'failed', label: 'Analysis failed' }
+      : { status: 'analyzing', label: 'Analyzing' };
   }
-  return projectStatus(project) ?? { status: 'not_started', label: 'Not started' };
+  return (
+    projectStatus(project, analyzing ?? false) ?? { status: 'not_started', label: 'Not started' }
+  );
 }
 
 /** The list's filter: everything, still being worked on, or approved and unchanged. */
@@ -151,24 +162,34 @@ export function matchesProjectFilter(
 }
 
 /**
- * The projects list's breakdown under its pipe figure. Same wording as `planPipeNote`; kept as
- * its own name for the list page, which imports it.
+ * The projects list's tooltip on its Measured pipe figure: plan and vertical pipe when the
+ * server reports vertical pipe, then pipe beside the counted figure ("+120 LF existing").
  */
-export const pipeBreakdown = planPipeNote;
-
-/** What the list's pipe figure counts (the column's info tooltip), and why the header's is higher. */
-export const LIST_PIPE_INFO =
-  'New pipe measured on the plans of the sheets in the takeoff. Existing pipe and pipe shown ' +
-  'for reference are left out. Measured pipe on the project page also adds vertical pipe ' +
-  'between floors, so it can be higher. Waste is added on the Takeoff tab.';
+export function pipeBreakdown(stats: ProjectStats): string | undefined {
+  const parts: string[] = [];
+  const vertical = stats.vertical_pipe_ft;
+  if (typeof vertical === 'number' && vertical >= 0.5) {
+    const plan = Math.max(0, measuredPipeFt(stats) - vertical);
+    parts.push(`${formatInteger(plan)} LF plan + ${formatInteger(vertical)} LF vertical`);
+  }
+  const note = planPipeNote(stats);
+  if (note) parts.push(note);
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
 
 // ------------------------------------------------------------------ measured pipe
 
-/** How the header's "Measured pipe" is counted: the same figure as the Takeoff tab. */
+/**
+ * How "Measured pipe" is counted, in the projects list and the project header alike: the same
+ * figure as the Takeoff tab.
+ */
 export const MEASURED_PIPE_INFO =
-  'New pipe measured on the sheets in the takeoff, plus vertical pipe between floors, before ' +
-  'waste. Existing pipe and pipe shown for reference (counted on another sheet) are left out. ' +
-  'The projects list shows pipe on plans only.';
+  'New pipe measured on the plans of the sheets in the takeoff, plus vertical pipe between ' +
+  'floors. Existing pipe and pipe shown for reference (counted on another sheet) are left out. ' +
+  'Waste is added on the Takeoff tab.';
+
+/** The projects list's column info: the same definition as the project header's. */
+export const LIST_PIPE_INFO = MEASURED_PIPE_INFO;
 
 /**
  * "+120 LF existing · +154 LF reference" under the measured pipe figure. Existing pipe is

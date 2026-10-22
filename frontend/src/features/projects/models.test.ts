@@ -133,10 +133,10 @@ describe('moving sheets into a takeoff group', () => {
 });
 
 describe('labels and chips', () => {
-  it('falls back to the page number when the sheet number is missing', () => {
+  it('names a sheet without a number by its place in the set, never “Page N”', () => {
     expect(sheetLabel({ sheet_number: 'P1.0A', page_index: 0 })).toBe('P1.0A');
-    expect(sheetLabel({ sheet_number: null, page_index: 2 })).toBe('Page 3');
-    expect(sheetLabel({ sheet_number: '  ', page_index: 0 })).toBe('Page 1');
+    expect(sheetLabel({ sheet_number: null, page_index: 2 })).toBe('Sheet 3 (unnumbered)');
+    expect(sheetLabel({ sheet_number: '  ', page_index: 0 })).toBe('Sheet 1 (unnumbered)');
   });
 
   it('converts clean points-per-foot values to architectural scales', () => {
@@ -382,7 +382,7 @@ describe('sharedSheetNumbers', () => {
       ],
       names,
     );
-    expect(sameFile.get('2')).toMatchObject({ source: 'Page 5 of Set rev A.pdf', suffix: ' #2' });
+    expect(sameFile.get('2')).toMatchObject({ source: 'Sheet 5 of Set rev A.pdf', suffix: ' #2' });
   });
 
   it('leaves unique numbers alone', () => {

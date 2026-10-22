@@ -51,10 +51,12 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { EMPTY, formatDateTime, formatInteger, formatRelativeDate } from '@/lib/format';
+import { measuredPipeFt } from '@/lib/projectStats';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 import { EditProjectDialog } from './EditProjectDialog';
 import { NewProjectDialog } from './NewProjectDialog';
+import { TAKEOFF_STEPS } from './takeoffSteps';
 import {
   DEFAULT_PROJECT_SORT,
   filterProjects,
@@ -140,21 +142,6 @@ export function ProjectsPage() {
 
 // ------------------------------------------------------------------ first run
 
-const STEPS = [
-  {
-    title: 'Create a project',
-    text: 'One project per job. Add the client so it’s easy to find later.',
-  },
-  {
-    title: 'Upload the drawing set',
-    text: 'Add the plumbing and mechanical drawings as PDF, DXF or DWG. Sheets are sorted and pipes, fittings and fixtures are found for you.',
-  },
-  {
-    title: 'Review and export',
-    text: 'Check each sheet on the drawing, correct anything that’s off, then export the takeoff to Excel.',
-  },
-] as const;
-
 /** `onCreate` is left out for view-only accounts: they wait for a project to be shared. */
 function FirstRun({ onCreate }: { onCreate?: () => void }) {
   return (
@@ -169,13 +156,13 @@ function FirstRun({ onCreate }: { onCreate?: () => void }) {
         </h2>
         <p className="mt-2 max-w-md text-base text-ink-muted">
           Turn a piping drawing set into measured pipe by system and size, fitting and fixture
-          counts, and a material list.
+          counts, and a material list. Create a project for the job, then:
         </p>
       </div>
-      <ol className="mx-auto mt-8 flex max-w-lg flex-col">
-        {STEPS.map((step, i) => (
+      <ol className="mx-auto mt-8 flex max-w-lg flex-col" aria-label="How a takeoff works">
+        {TAKEOFF_STEPS.map((step, i) => (
           <li key={step.title} className="relative flex gap-4 pb-6 last:pb-0">
-            {i < STEPS.length - 1 ? (
+            {i < TAKEOFF_STEPS.length - 1 ? (
               <span
                 aria-hidden="true"
                 className="absolute bottom-0 left-[13px] top-8 w-px bg-line"
@@ -323,13 +310,13 @@ function ProjectsTable({
               <TH numeric width={104} {...sortProps('sheets')}>
                 Sheets
               </TH>
-              <TH numeric width={128} {...sortProps('pipe')}>
+              <TH numeric width={176} {...sortProps('pipe')}>
                 <span className="inline-flex items-center gap-1">
-                  Pipe (LF)
+                  Measured pipe (LF)
                   <Tooltip content={LIST_PIPE_INFO}>
                     <span
                       tabIndex={0}
-                      aria-label="How pipe is counted"
+                      aria-label="How measured pipe is counted"
                       className="focus-ring inline-flex rounded-sm text-ink-subtle hover:text-ink"
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -398,7 +385,10 @@ function FilterLabel({ label, count, loaded }: { label: string; count: number; l
   return (
     <span className="inline-flex items-center gap-1.5">
       {label}
-      {loaded ? <span className="num text-ink-subtle">{count}</span> : null}
+      {/* Kept (invisible) while loading so the control doesn't widen when counts arrive. */}
+      <span className={cn('num text-ink-subtle', !loaded && 'invisible')} aria-hidden={!loaded}>
+        {loaded ? count : 0}
+      </span>
     </span>
   );
 }
@@ -419,6 +409,8 @@ function ProjectRow({
   const progress = reviewProgress(stats);
   const status = listStatus(project);
   const breakdown = pipeBreakdown(stats);
+  // Plan + vertical pipe, the figure the project header and the Takeoff tab show.
+  const pipeFt = measuredPipeFt(stats);
   const href = `/projects/${project.id}`;
 
   return (
@@ -467,21 +459,21 @@ function ProjectRow({
       <TD numeric muted={stats.sheets === 0}>
         {stats.sheets > 0 ? formatInteger(stats.sheets) : EMPTY}
       </TD>
-      <TD numeric muted={stats.total_pipe_ft <= 0}>
-        {stats.total_pipe_ft > 0 ? (
+      <TD numeric muted={pipeFt <= 0}>
+        {pipeFt > 0 ? (
           breakdown ? (
             <Tooltip content={breakdown}>
               <span
                 tabIndex={0}
                 className="focus-ring cursor-help rounded-sm underline decoration-ink-faint/60 decoration-dotted underline-offset-4"
               >
-                {formatInteger(stats.total_pipe_ft)}
+                {formatInteger(pipeFt)}
                 <span className="sr-only"> LF, {breakdown}</span>
               </span>
             </Tooltip>
           ) : (
             <>
-              {formatInteger(stats.total_pipe_ft)}
+              {formatInteger(pipeFt)}
               <span className="sr-only"> LF</span>
             </>
           )

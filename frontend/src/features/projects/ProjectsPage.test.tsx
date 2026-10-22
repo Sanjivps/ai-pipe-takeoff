@@ -30,9 +30,9 @@ describe('ProjectsPage', () => {
     const intro = screen.getByRole('region', { name: 'Start your first takeoff' });
     const steps = within(intro).getAllByRole('listitem');
     expect(steps.map((s) => within(s).getByRole('heading').textContent)).toEqual([
-      'Create a project',
-      'Upload the drawing set',
-      'Review and export',
+      'Add drawings',
+      'Review sheets',
+      'Approve and export',
     ]);
 
     await user.click(screen.getByRole('button', { name: 'New project' }));
@@ -50,6 +50,47 @@ describe('ProjectsPage', () => {
     );
     const post = api.calls.find((c) => c.method === 'POST' && c.path === '/api/projects');
     expect(post?.body).toEqual({ name: 'Riverside MOB', client: 'Hartwell' });
+  });
+
+  it('shows measured pipe (plan + vertical) like the project header, and analysis from the server', async () => {
+    const base = {
+      documents: 1,
+      sheets: 7,
+      sheets_analyzed: 7,
+      sheets_reviewed: 0,
+      sheets_included: 4,
+      sheets_included_reviewed: 0,
+      pipes: 100,
+      fittings: 50,
+      fixtures: 10,
+      total_pipe_ft: 1333,
+      existing_pipe_ft: 0,
+    };
+    mockProjectServer(
+      {},
+      {
+        'GET /api/projects': () => [
+          makeProject({
+            id: 'a',
+            name: 'Northgate Medical',
+            stats: { ...base, measured_pipe_ft: 1445, vertical_pipe_ft: 112, analyzing: true },
+          }),
+          makeProject({ id: 'b', name: 'Older server', stats: base }),
+        ],
+      },
+    );
+    renderRoute('/');
+    expect(
+      await screen.findByRole('columnheader', { name: /Measured pipe \(LF\)/ }),
+    ).toBeInTheDocument();
+    const northgate = (await screen.findByRole('link', { name: 'Northgate Medical' })).closest('tr')!;
+    expect(northgate).toHaveTextContent('1,445 LF');
+    expect(northgate).toHaveTextContent('1,333 LF plan + 112 LF vertical');
+    expect(northgate).toHaveTextContent('Analyzing');
+    // No measured_pipe_ft (an older server): the plan pipe is shown.
+    const older = screen.getByRole('link', { name: 'Older server' }).closest('tr')!;
+    expect(older).toHaveTextContent('1,333 LF');
+    expect(older).toHaveTextContent('Not started');
   });
 
   it('lists projects with sheets, review progress and pipe length, and searches them', async () => {

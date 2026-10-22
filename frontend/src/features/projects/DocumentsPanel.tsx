@@ -34,7 +34,7 @@ const KIND_LABEL: Record<string, { label: string; hint: string }> = {
   },
   mixed: {
     label: 'Partly scanned',
-    hint: 'Some pages are images. Those are traced where possible or taken off by hand.',
+    hint: 'Some pages are images. Those are traced where possible, or taken off by hand with the drawing tools.',
   },
 };
 
@@ -120,7 +120,7 @@ export function DocumentsPanel({
             ? '1 of its sheets already has takeoff work on it'
             : `${retryWork} of its sheets already have takeoff work on them`
         }. The new analysis replaces it, including anything you added, corrected or marked reviewed.`}
-        confirmLabel="Retry analysis"
+        confirmLabel="Analyze again"
         onConfirm={async () => {
           if (toRetry) await startRetry(toRetry);
         }}
@@ -313,7 +313,7 @@ function DocumentRow({
             <StatusBadge status="failed">Analysis failed</StatusBadge>
             {onRetry ? (
               <Button size="sm" leftIcon={<RotateCw />} loading={retrying} onClick={onRetry}>
-                Retry analysis
+                Analyze again
               </Button>
             ) : null}
           </>

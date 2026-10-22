@@ -5,7 +5,7 @@ import type { SheetOut, SheetUpdate } from '@/api/types';
 import { Button, Dialog, DialogContent, Field, Input, Select, toast } from '@/components/ui';
 import { DISCIPLINE_LABELS, SHEET_TYPE_LABELS } from '@/lib/systems';
 
-import { sheetLabel } from './sheetModel';
+import { sheetLabel, sheetName } from './sheetModel';
 
 export interface EditSheetDialogProps {
   projectId: string;
@@ -65,7 +65,7 @@ export function EditSheetDialog({ projectId, sheet, onClose }: EditSheetDialogPr
   return (
     <Dialog open={sheet !== null} onOpenChange={(open) => !open && !update.isPending && onClose()}>
       <DialogContent
-        title={sheet ? `Edit sheet ${sheetLabel(sheet)}` : 'Edit sheet'}
+        title={sheet ? `Edit ${sheetName(sheet)}` : 'Edit sheet'}
         description="Discipline and type decide where the sheet is listed and whether it’s analyzed."
         preventOutsideClose={update.isPending}
         footer={

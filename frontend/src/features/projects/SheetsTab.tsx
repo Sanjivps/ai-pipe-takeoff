@@ -14,9 +14,7 @@ import {
   FileText,
   FileUp,
   ListChecks,
-  ScanSearch,
   Upload,
-  type LucideIcon,
 } from 'lucide-react';
 import {
   useCallback,
@@ -62,6 +60,7 @@ import { DRAWING_ACCEPT, DRAWING_FORMATS } from './cad';
 import { DocumentsPanel } from './DocumentsPanel';
 import { EditSheetDialog } from './EditSheetDialog';
 import { SheetCard } from './SheetCard';
+import { TAKEOFF_STEPS } from './takeoffSteps';
 import {
   fileNamesOf,
   groupSheets,
@@ -195,24 +194,6 @@ export function SheetsTab() {
 
 // ------------------------------------------------------------------ upload
 
-const STEPS: ReadonlyArray<{ icon: LucideIcon; title: string; text: string }> = [
-  {
-    icon: Upload,
-    title: 'Add the drawing set',
-    text: 'Each page or CAD layout becomes a sheet. Plumbing and mechanical plans are analyzed.',
-  },
-  {
-    icon: ScanSearch,
-    title: 'Review each sheet',
-    text: 'Check the pipe, fittings and fixtures found on the drawing, and fix what’s off.',
-  },
-  {
-    icon: ListChecks,
-    title: 'Approve and export',
-    text: 'Approve the takeoff, then export it to Excel, CSV or a marked-up PDF.',
-  },
-];
-
 function FirstUpload({
   onFiles,
   maxBytes,
@@ -249,7 +230,7 @@ function FirstUpload({
         className="py-16"
       />
       <ol className="grid gap-4 sm:grid-cols-3" aria-label="How a takeoff works">
-        {STEPS.map((step, i) => (
+        {TAKEOFF_STEPS.map((step, i) => (
           <li key={step.title} className="flex gap-3 rounded-md border border-line bg-surface p-4">
             <span
               aria-hidden="true"
@@ -432,7 +413,7 @@ function SheetsOverview({
           onSuccess: () =>
             toast.info(
               `Re-analyzing ${sheetLabel(sheet)}`,
-              'Verified, edited and hand-drawn items are kept.',
+              'Your corrections and items you marked verified are kept.',
             ),
         },
       ),
@@ -518,7 +499,7 @@ function SheetsOverview({
       : anyBusy && sheets.length === 0
         ? 'Sheets appear here as the analysis reads them.'
         : handOnly
-          ? 'Open each sheet to set its scale, trace pipe and count fittings and fixtures, then mark it reviewed.'
+          ? 'Open each sheet to set its scale, trace pipe and count fittings and fixtures with the drawing tools, then mark it reviewed.'
           : 'Open each sheet, check what was found against the drawing, then mark it reviewed.';
 
   const primary = readOnly ? null : allReviewed ? (
@@ -555,7 +536,7 @@ function SheetsOverview({
         >
           {traced
             ? 'Pipe, labels and tags were traced from the images, so expect missed or misread items. A PDF exported from CAD gives far better results.'
-            : 'These pages are images, so pipe can’t be found automatically. Open a sheet to set its scale, trace pipe and count fixtures. For an automatic takeoff, ask for the PDF exported from CAD.'}
+            : 'These pages are images, so pipe can’t be found automatically. Open a sheet to set its scale, trace pipe and count fixtures with the drawing tools. For an automatic takeoff, ask for the PDF exported from CAD.'}
         </Callout>
       ) : null}
 

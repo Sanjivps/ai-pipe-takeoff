@@ -80,7 +80,7 @@ describe('view-only account', () => {
 
     // No uploads, retries or deletes.
     expect(screen.queryByRole('button', { name: 'Add drawings' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry analysis' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Analyze again' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Delete / })).not.toBeInTheDocument();
     expect(screen.getByText('Broken.pdf')).toBeInTheDocument();
 

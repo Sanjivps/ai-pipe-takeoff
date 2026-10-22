@@ -4,6 +4,22 @@
  */
 import { isSheetBusy } from '@/api/hooks';
 import type { DocumentOut, SheetOut, SheetUpdate } from '@/api/types';
+import { sheetLabel } from '@/lib/sheetLabel';
+
+/** `P1.0A`, or `Sheet 3 (unnumbered)` when the title block couldn't be read (`lib/sheetLabel`). */
+export { sheetLabel };
+
+/**
+ * The sheet as a noun inside a sentence: "sheet P1.0A", or "Sheet 3 (unnumbered)" (whose label
+ * already says "Sheet"). `capital` starts it with a capital letter, for titles and names.
+ */
+export function sheetName(
+  sheet: Pick<SheetOut, 'sheet_number' | 'page_index'>,
+  { capital = false }: { capital?: boolean } = {},
+): string {
+  if (!sheet.sheet_number?.trim()) return sheetLabel(sheet);
+  return `${capital ? 'Sheet' : 'sheet'} ${sheetLabel(sheet)}`;
+}
 
 // ------------------------------------------------------------------ groups
 
@@ -109,11 +125,6 @@ export function matchesFilters(sheet: SheetOut, filters: SheetFilters): boolean 
 
 // ------------------------------------------------------------------ labels
 
-/** `P1.0A`, or `Page 3` when the title block couldn't be read. */
-export function sheetLabel(sheet: Pick<SheetOut, 'sheet_number' | 'page_index'>): string {
-  return sheet.sheet_number?.trim() || `Page ${sheet.page_index + 1}`;
-}
-
 type LabelledSheet = Pick<
   SheetOut,
   'id' | 'document_id' | 'page_index' | 'sheet_number' | 'included'
@@ -127,7 +138,7 @@ export function fileNamesOf(documents: readonly Pick<DocumentOut, 'id' | 'filena
 }
 
 export interface SharedNumber {
-  /** What tells this sheet apart from the others: `Set rev A.pdf`, `Set.pdf (file 2)`, `page 4`. */
+  /** What tells this sheet apart from the others: `Set rev A.pdf`, `Set.pdf (file 2)`, `sheet 4 of Set.pdf`. */
   source: string;
   /**
    * What the takeoff appends to the sheet number (`backend/app/takeoff/compute.py`
@@ -174,7 +185,8 @@ export function sharedSheetNumbers(
         source = name ? `${name} (file ${i + 1})` : `File ${i + 1}`;
         suffix = ` (file ${i + 1})`;
       } else {
-        source = `Page ${sheet.page_index + 1}${name ? ` of ${name}` : ''}`;
+        // Its position in the set, counted from 1 like an unnumbered sheet's label.
+        source = `Sheet ${sheet.page_index + 1}${name ? ` of ${name}` : ''}`;
         suffix = ` #${i + 1}`;
       }
       out.set(sheet.id, { source, suffix, countedTwice: sheet.included && included > 1 });

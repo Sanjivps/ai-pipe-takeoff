@@ -202,6 +202,17 @@ function jobSubject(
 }
 
 /**
+ * The server's closing message for a finished job, shown as is under the toast title
+ * ("Analysis finished: 7 sheets, 1,445 LF of pipe"). An older server prefixed it with
+ * "Done — " or sent a bare "Done", which would only repeat the title.
+ */
+export function jobSummary(message: string | null | undefined): string | undefined {
+  const text = (message ?? '').replace(/^Done\s*[—–-]\s*/, '').trim();
+  if (!text || /^done\.?$/i.test(text)) return undefined;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
  * Toast when a job leaves the project's active set: success with the job's summary
  * message, or an error with its reason. Mount once per project (ProjectPage).
  */
@@ -236,9 +247,7 @@ export function useJobNotifications(projectId: string, activeJobs: JobOut[] | un
           } else if (job.status === 'done') {
             const title =
               job.kind === 'reanalyze_sheet' ? `${subject} re-analyzed` : `${subject} analyzed`;
-            // A bare "Done" would only repeat the title.
-            const summary = job.message && job.message !== 'Done' ? job.message : undefined;
-            toast.success(title, summary, { id: `job-${job.id}` });
+            toast.success(title, jobSummary(job.message), { id: `job-${job.id}` });
           }
         })
         .catch(() => {

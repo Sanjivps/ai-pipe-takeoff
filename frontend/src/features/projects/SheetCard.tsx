@@ -131,9 +131,9 @@ function Figures({ sheet }: { sheet: SheetOut }) {
   if (!hasCounts(sheet)) {
     const text =
       sheet.status === 'error'
-        ? 'Open the sheet to take it off by hand, or re-analyze it.'
+        ? 'Open it to take it off by hand with the drawing tools, or re-analyze it.'
         : sheet.is_raster
-          ? 'Take off by hand in the viewer.'
+          ? 'Take it off by hand with the drawing tools.'
           : sheet.sheet_type === 'riser'
             ? 'Vertical pipe is counted from the plans.'
             : 'Not analyzed automatically.';
@@ -378,7 +378,8 @@ function SheetCardImpl({
 
   return (
     <article
-      aria-label={`Sheet ${label}`}
+      // "Sheet P1.0A"; an unnumbered sheet's label already reads "Sheet 3 (unnumbered)".
+      aria-label={sheet.sheet_number?.trim() ? `Sheet ${label}` : label}
       className={cn(
         'group/card flex flex-col overflow-hidden rounded-md border border-line bg-surface',
         'transition-[border-color,box-shadow] duration-fast ease-out',

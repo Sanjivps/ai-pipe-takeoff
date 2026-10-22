@@ -65,8 +65,8 @@ describe('SheetsTab: upload', () => {
     expect(screen.getByText(/Scanned sets work too: pipe is traced from the images/)).toBeVisible();
     // The three steps of a takeoff, so the path is obvious before anything is uploaded.
     const steps = screen.getByRole('list', { name: 'How a takeoff works' });
-    expect(steps).toHaveTextContent('Add the drawing set');
-    expect(steps).toHaveTextContent('Review each sheet');
+    expect(steps).toHaveTextContent('Add drawings');
+    expect(steps).toHaveTextContent('Review sheets');
     expect(steps).toHaveTextContent('Approve and export');
 
     const file = new File(['%PDF-1.7'], 'Client_Plans.pdf', { type: 'application/pdf' });
@@ -282,7 +282,7 @@ describe('SheetsTab: failed analysis', () => {
     expect(
       await screen.findByText('The analysis stopped on page 3: the page could not be read.'),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Retry analysis' }));
+    await user.click(screen.getByRole('button', { name: 'Analyze again' }));
     await waitFor(() =>
       expect(api.calls).toContainEqual(
         expect.objectContaining({ method: 'POST', path: '/api/documents/d1/reanalyze' }),
@@ -293,7 +293,7 @@ describe('SheetsTab: failed analysis', () => {
     expect(screen.getByText('Reading page 2 of 7')).toBeInTheDocument();
     expect(await screen.findByText('Analyzing Set.pdf again')).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Retry analysis' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('button', { name: 'Analyze again' })).not.toBeInTheDocument(),
     );
   });
 
@@ -302,11 +302,11 @@ describe('SheetsTab: failed analysis', () => {
       makeSheet({ id: 's1', document_id: 'd1', sheet_number: 'P1.0A', reviewed: true }),
     ]);
     const { user } = renderRoute(SHEETS_URL);
-    await user.click(await screen.findByRole('button', { name: 'Retry analysis' }));
+    await user.click(await screen.findByRole('button', { name: 'Analyze again' }));
     const dialog = await screen.findByRole('dialog', { name: 'Analyze Set.pdf again?' });
     expect(dialog).toHaveTextContent('1 of its sheets already has takeoff work on it');
     expect(api.calls.some((c) => c.path.endsWith('/reanalyze'))).toBe(false);
-    await user.click(within(dialog).getByRole('button', { name: 'Retry analysis' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Analyze again' }));
     await waitFor(() =>
       expect(api.calls.some((c) => c.path === '/api/documents/d1/reanalyze')).toBe(true),
     );
@@ -325,7 +325,7 @@ describe('SheetsTab: failed analysis', () => {
     // The app's client: failed mutations raise a toast.
     const queryClient = createQueryClient({ onMutationError: (t, d) => toast.error(t, d) });
     const { user } = renderRoute(SHEETS_URL, { queryClient });
-    await user.click(await screen.findByRole('button', { name: 'Retry analysis' }));
+    await user.click(await screen.findByRole('button', { name: 'Analyze again' }));
     expect(await screen.findByText('Couldn’t analyze the drawing set again')).toBeInTheDocument();
     expect(
       screen.getByText('The uploaded file is missing. Delete it and upload it again.'),
@@ -572,14 +572,14 @@ describe('SheetsTab: sheets', () => {
     expect(
       await screen.findByText('Scanned drawings: take these sheets off by hand'),
     ).toBeInTheDocument();
-    const card = await screen.findByRole('article', { name: 'Sheet Page 1' });
+    const card = await screen.findByRole('article', { name: 'Sheet 1 (unnumbered)' });
     expect(card).toHaveTextContent('Scanned');
-    expect(card).toHaveTextContent('Take off by hand');
+    expect(card).toHaveTextContent('Take it off by hand with the drawing tools');
 
-    await user.click(within(card).getByRole('button', { name: 'More actions for Page 1' }));
+    await user.click(within(card).getByRole('button', { name: 'More actions for Sheet 1 (unnumbered)' }));
     expect(screen.queryByRole('menuitem', { name: 'Re-analyze sheet' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: /Edit sheet details/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Edit sheet Page 1' });
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Sheet 1 (unnumbered)' });
     await user.type(within(dialog).getByLabelText('Sheet number'), 'P1.0A');
     await user.click(within(dialog).getByRole('button', { name: 'Save sheet' }));
 

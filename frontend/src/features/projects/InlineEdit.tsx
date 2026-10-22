@@ -157,7 +157,7 @@ export function InlineEdit({
           type="button"
           aria-label={editLabel}
           onClick={begin}
-          className="absolute inset-y-0 -inset-x-1.5 cursor-text rounded-md transition-colors duration-fast hover:bg-ink/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 print:hidden"
+          className="focus-ring absolute inset-y-0 -inset-x-1.5 cursor-text rounded-md transition-colors duration-fast hover:bg-ink/[0.04] print:hidden"
         />
       </Tooltip>
     </div>

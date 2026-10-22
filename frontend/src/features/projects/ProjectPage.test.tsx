@@ -61,9 +61,10 @@ describe('ProjectPage header', () => {
     });
     renderRoute(URL);
     await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
-    const stat = screen.getByText('Measured pipe').closest('div')!;
-    await waitFor(() => expect(stat).toHaveTextContent('+154 LF reference'));
-    expect(stat).not.toHaveTextContent('existing');
+    // The tile is replaced once the takeoff arrives: look it up again each time.
+    const stat = () => screen.getByText('Measured pipe').closest('div')!;
+    await waitFor(() => expect(stat()).toHaveTextContent('+154 LF reference'));
+    expect(stat()).not.toHaveTextContent('existing');
     expect(screen.getByRole('button', { name: 'How this is counted' })).toBeInTheDocument();
   });
 
