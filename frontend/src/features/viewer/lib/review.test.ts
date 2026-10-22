@@ -7,6 +7,7 @@ import {
   DISPLAY_STATUS_ORDER,
   displayStatus,
   isSuggestion,
+  parseSizeInches,
   reviewReasonLabels,
   reviewReasons,
   stepReviewQueue,
@@ -46,10 +47,52 @@ describe('reviewReasons', () => {
     expect(reviewReasonLabels({ kind: 'pipe', item: onSheet })).toContain(
       'Size differs from the fixture schedule: 1-1/2" scheduled, 2" drawn',
     );
-    // Edited: the sizes in the note may be stale; it stays flagged (as in the takeoff) until verified.
-    expect(reviewReasons({ kind: 'pipe', item: { ...item, status: 'edited' } })).toEqual([
-      'low-confidence',
-    ]);
+    // Current wording: the schedule's sheet in brackets, the system by its name.
+    const named = makePipe({
+      size_in: 0.75,
+      notes:
+        'Fixture schedule (P2.0): WC Domestic Cold Water 1"; drawn 3/4". Check the branch size.',
+    });
+    expect(reviewReasonLabels({ kind: 'pipe', item: named })).toContain(
+      'Size differs from the fixture schedule: 1" scheduled, 3/4" drawn',
+    );
+  });
+
+  it('resolves a schedule mismatch once the size is changed, never as “unclear”', () => {
+    const item = makePipe({
+      system: 'SAN',
+      size_in: 3,
+      confidence: 0.55, // lowered by the schedule check to flag the pipe
+      notes: 'Fixture schedule (P2.0): WC Sanitary / Waste 4"; drawn 3". Check the branch size.',
+    });
+    expect(reviewReasons({ kind: 'pipe', item })).toEqual(['schedule-mismatch']);
+    // The size was changed from the drawn 3": nothing left to review, shown as edited.
+    const resized = { ...item, size_in: 4, status: 'edited' as const };
+    expect(reviewReasons({ kind: 'pipe', item: resized })).toEqual([]);
+    expect(displayStatus({ kind: 'pipe', item: resized })).toBe('edited');
+    // Only the system was edited, the size is still the drawn 3": the same specific reason.
+    const systemOnly = { ...item, system: 'VENT', status: 'edited' as const };
+    expect(reviewReasons({ kind: 'pipe', item: systemOnly })).toEqual(['schedule-mismatch']);
+    expect(reviewReasons({ kind: 'pipe', item: systemOnly })).not.toContain('low-confidence');
+    // Fractions and mixed numbers in the drawn size.
+    const branch = makePipe({
+      size_in: 1.5,
+      confidence: 0.55,
+      status: 'edited',
+      notes:
+        'Fixture schedule (P2.0): LAV Domestic Cold Water 1/2"; drawn 1-1/2". Check the branch size.',
+    });
+    expect(reviewReasons({ kind: 'pipe', item: branch })).toEqual(['schedule-mismatch']);
+    expect(reviewReasons({ kind: 'pipe', item: { ...branch, size_in: 0.5 } })).toEqual([]);
+  });
+
+  it('reads inches from size labels', () => {
+    expect(parseSizeInches('3"')).toBe(3);
+    expect(parseSizeInches('3/4"')).toBe(0.75);
+    expect(parseSizeInches('1-1/2"')).toBe(1.5);
+    expect(parseSizeInches('1 1/4"')).toBe(1.25);
+    expect(parseSizeInches('2.5"')).toBe(2.5);
+    expect(parseSizeInches('large')).toBeNull();
   });
 
   it('never flags verified items', () => {

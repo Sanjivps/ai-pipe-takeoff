@@ -7,7 +7,10 @@
  *  - any detection with confidence below `LOW_CONFIDENCE`, or
  *  - a detected pipe whose size was inferred rather than read from a label, or
  *  - a detected pipe whose drawn size differs from the fixture connection schedule
- *    (backend `schedule_check`; the reason is in its notes), or
+ *    (backend `schedule_check`; the reason is in its notes) while it is unedited or still
+ *    drawn at that size: changing the size resolves it, an edit of only the system does not.
+ *    The check lowers the pipe's confidence to flag it, so such a pipe is never flagged as
+ *    "unclear on the drawing" for that low confidence, or
  *  - a fixture of type "other", or
  *  - a symbol-detector suggestion (source `detector`) not yet accepted: it is not counted in
  *    the takeoff until the estimator verifies (or edits) it; deleting it dismisses it.
@@ -42,10 +45,12 @@ export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
 
 /**
  * The fixture-schedule check's note on a pipe (backend `schedule_check.py`):
- * 'Fixture schedule: WCO SAN 4"; drawn 3". Check the branch size.' (or 'Schedule P0.1: ...').
+ * 'Fixture schedule (P2.0): WC Domestic Cold Water 1"; drawn 3/4". Check the branch size.'
+ * Older notes read 'Fixture schedule: WCO SAN 4"; …' or 'Schedule P0.1: …'. The size is the
+ * last word before the semicolon (the system name may have spaces).
  */
 const SCHEDULE_NOTE =
-  /(?:Fixture schedule|Schedule [^:;]+): \S+ \S+ ([^;]+); drawn (.+?)\. Check the branch size/;
+  /(?:Fixture schedule(?: \([^)]*\))?|Schedule [^:;]+): \S+ .+? (\S+); drawn (.+?)\. Check the branch size/;
 
 /** Schedule and drawn size when the schedule check flagged this pipe, else null. */
 export function scheduleMismatch(
@@ -54,6 +59,24 @@ export function scheduleMismatch(
   if (pipe.source === 'manual') return null;
   const m = SCHEDULE_NOTE.exec(pipe.notes ?? '');
   return m ? { schedule: m[1]!.trim(), drawn: m[2]!.trim() } : null;
+}
+
+/** Inches in a size label: '3"', '3/4"', '1-1/2"', '1 1/2"', '2.5"'; null when unreadable. */
+export function parseSizeInches(text: string): number | null {
+  const m = /^\s*(?:(\d+(?:\.\d+)?)(?:[\s-]+(\d+)\/(\d+))?|(\d+)\/(\d+))\s*(?:"|in\b|″)?\s*$/.exec(
+    text,
+  );
+  if (!m) return null;
+  if (m[4] && m[5]) return Number(m[5]) ? Number(m[4]) / Number(m[5]) : null;
+  const whole = Number(m[1]);
+  const frac = m[2] && m[3] && Number(m[3]) ? Number(m[2]) / Number(m[3]) : 0;
+  return whole + frac;
+}
+
+/** The pipe is still at the size the drawing shows (the size the schedule check disputed). */
+function sizeMatchesDrawn(sizeIn: number | null, drawn: string): boolean {
+  const inches = parseSizeInches(drawn);
+  return sizeIn != null && inches != null && Math.abs(sizeIn - inches) < 1e-6;
 }
 
 /**
@@ -88,12 +111,15 @@ export function reviewReasons(entry: AnyItem): ReviewReason[] {
   if (item.status === 'verified') return [];
   const reasons: ReviewReason[] = [];
   switch (entry.kind) {
-    case 'pipe':
+    case 'pipe': {
       if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
       if (entry.item.size_in == null) reasons.push('no-size');
       else if (item.status === 'auto' && hasInferredSize(entry.item)) reasons.push('inferred-size');
-      if (item.status === 'auto' && scheduleMismatch(entry.item)) reasons.push('schedule-mismatch');
+      const mm = scheduleMismatch(entry.item);
+      if (mm && (item.status === 'auto' || sizeMatchesDrawn(entry.item.size_in, mm.drawn)))
+        reasons.push('schedule-mismatch');
       break;
+    }
     case 'fitting':
       if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
       break;
@@ -102,12 +128,13 @@ export function reviewReasons(entry: AnyItem): ReviewReason[] {
       break;
   }
   if (isSuggestion(item)) reasons.unshift('suggestion');
-  // The schedule check lowers the confidence to flag the pipe: the mismatch is the reason.
-  // (Same flagged set as the backend's `needs_review`; only the reason shown differs.)
+  // The schedule check lowers the confidence to flag the pipe: the mismatch is the reason,
+  // and once the size is changed nothing is unclear any more. (Same flagged set as the
+  // backend's `needs_review`.)
   if (
     item.source !== 'manual' &&
     item.confidence < LOW_CONFIDENCE &&
-    !reasons.includes('schedule-mismatch')
+    !(entry.kind === 'pipe' && scheduleMismatch(entry.item))
   )
     reasons.push('low-confidence');
   return reasons;

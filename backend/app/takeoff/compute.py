@@ -266,6 +266,10 @@ def _listed(labels: Sequence[str], shown: int = _RASTER_LIST_SHOWN, more: str = 
 #: Keep in sync with frontend/src/features/viewer/lib/review.ts (the viewer's review queue).
 _LOW_CONFIDENCE = 0.6
 _INFERRED_SIZE = re.compile(r"\bsize from\b", re.I)
+# The fixture-schedule check's note on a pipe (``schedule_check.py``), as the viewer reads it
+# (``frontend/src/features/viewer/lib/review.ts`` SCHEDULE_NOTE): group 1 is the drawn size.
+_SCHEDULE_NOTE = re.compile(
+    r"(?:Fixture schedule(?: \([^)]*\))?|Schedule [^:;]+): \S+ .+? \S+; drawn (.+?)\. Check the branch size")
 
 
 def is_suggestion(item: object) -> bool:
@@ -287,7 +291,16 @@ def needs_review(kind: str, item: object) -> bool:
         return False
     if is_suggestion(item):
         return True
-    if getattr(item, "source", "auto") != "manual" and (getattr(item, "confidence", 1.0) or 0.0) < _LOW_CONFIDENCE:
+    schedule = None
+    if kind == "pipe" and getattr(item, "source", "auto") != "manual":
+        schedule = _SCHEDULE_NOTE.search(getattr(item, "notes", None) or "")
+    if schedule is not None:
+        # The schedule check lowered the confidence to flag this pipe: it stays flagged while
+        # unedited or still at the drawn size; changing the size resolves it (as in the viewer).
+        if (getattr(item, "status", "auto") == "auto"
+                or size_label(getattr(item, "size_in", None)) == schedule.group(1).strip()):
+            return True
+    elif getattr(item, "source", "auto") != "manual" and (getattr(item, "confidence", 1.0) or 0.0) < _LOW_CONFIDENCE:
         return True
     if kind in ("pipe", "fitting"):
         system = getattr(item, "system", None)
