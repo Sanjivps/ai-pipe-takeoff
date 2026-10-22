@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from app.pipeline import schedule_check as sc
-from app.pipeline.types import (DetectedFixture, DetectedPipe, FixtureTagInfo, Legend, PageData, ScaleInfo, TextSpan,
-                                View)
+from app.pipeline.types import (DetectedFitting, DetectedFixture, DetectedPipe, FixtureTagInfo, Legend, PageData,
+                                ScaleInfo, TextSpan, View)
 
 LEGEND = Legend(fixture_tags={
     "WC": FixtureTagInfo("WC", "water_closet", connections={"CW": 1.0, "SAN": 3.0, "VENT": 2.0}),
@@ -79,3 +79,20 @@ def test_no_schedule_no_checks():
     page, pipes, fixtures = _setup()
     assert sc.check_connections(pipes, fixtures, None, VIEWS) == []
     assert sc.check_connections(pipes, fixtures, Legend(), VIEWS) == []
+
+
+def test_a_pipe_turning_up_at_a_riser_mark_is_a_stack_not_a_fixture_branch():
+    """A labelled vent stack ending at its riser circle ('VS-1 / 3"V UP') right beside a
+    lavatory: its free end is within reach of the LV tag, but it turns up to the next floor
+    there, so it is not the lavatory's vent branch and is never compared with the schedule."""
+    legend = Legend(fixture_tags={"LV": FixtureTagInfo("LV", "lavatory", connections={"VENT": 1.5})})
+    page = PageData(0, 2000, 1600, 0, True, False, "", 150, "", texts=[_span(1, '3"V', 104, 150)])
+    stack = DetectedPipe([(100, 100), (100, 300)], "VENT", 3.0, view_id=0, label_ids=[1], confidence=0.95)
+    lv = [DetectedFixture((120, 290, 140, 305), "lavatory", tag="LV", view_id=0)]
+    flagged = sc.check_connections([stack], lv, legend, VIEWS, None, page)
+    assert [(c.fixture_tag, c.mismatch) for c in flagged] == [("LV", True)]  # without the riser mark
+    riser = DetectedFitting(100.0, 302.0, "riser", "VENT", 3.0, view_id=0,
+                            meta={"tag": "VS-1", "riser": {"note": '3"V UP', "kind": "turn"}})
+    assert sc.check_connections([stack], lv, legend, VIEWS, None, page, risers=[riser]) == []
+    far = DetectedFitting(100.0, 340.0, "riser", "VENT", 3.0, view_id=0)  # another riser, not at this end
+    assert len(sc.check_connections([stack], lv, legend, VIEWS, None, page, risers=[far])) == 1

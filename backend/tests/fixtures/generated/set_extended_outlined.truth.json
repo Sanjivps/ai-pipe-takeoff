@@ -3664,7 +3664,7 @@
      ],
      "length_ft": 5.25,
      "counted": true,
-     "labeled": false,
+     "labeled": true,
      "riser_start": false,
      "riser_end": false,
      "level": "LEVEL 1",
@@ -3691,7 +3691,7 @@
      ],
      "length_ft": 4.6,
      "counted": true,
-     "labeled": false,
+     "labeled": true,
      "riser_start": false,
      "riser_end": true,
      "level": "LEVEL 1",
@@ -3865,7 +3865,7 @@
      ],
      "length_ft": 13.07,
      "counted": true,
-     "labeled": false,
+     "labeled": true,
      "riser_start": false,
      "riser_end": false,
      "level": "LEVEL 1",
@@ -4089,7 +4089,7 @@
      ],
      "length_ft": 1.8,
      "counted": true,
-     "labeled": false,
+     "labeled": true,
      "riser_start": false,
      "riser_end": false,
      "level": "LEVEL 1",
@@ -4120,7 +4120,7 @@
      ],
      "length_ft": 4.35,
      "counted": true,
-     "labeled": false,
+     "labeled": true,
      "riser_start": false,
      "riser_end": false,
      "level": "LEVEL 1",
@@ -4529,7 +4529,7 @@
      ],
      "length_ft": 13.07,
      "counted": true,
-     "labeled": false,
+     "labeled": true,
      "riser_start": false,
      "riser_end": false,
      "level": "LEVEL 2",
@@ -4722,7 +4722,7 @@
      ],
      "length_ft": 4.35,
      "counted": true,
-     "labeled": false,
+     "labeled": true,
      "riser_start": false,
      "riser_end": false,
      "level": "LEVEL 2",
@@ -6023,6 +6023,50 @@
      "material": null
     },
     {
+     "text": "2\"V",
+     "bbox": [
+      329.998,
+      213.45,
+      334.806,
+      218.973
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "vent_h1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null,
+     "material": null
+    },
+    {
+     "text": "3\"V",
+     "bbox": [
+      329.998,
+      291.45,
+      334.806,
+      296.973
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "vent_h2",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null,
+     "material": null
+    },
+    {
      "text": "1 1/2\"V",
      "bbox": [
       282.94,
@@ -6061,6 +6105,28 @@
      "size_in": 1.25,
      "existing": false,
      "pipe_id": "cw_rr1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null,
+     "material": null
+    },
+    {
+     "text": "1\"CW",
+     "bbox": [
+      305.697,
+      266.331,
+      310.506,
+      275.35
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1,
+     "existing": false,
+     "pipe_id": "cw_rr2",
      "view_index": 0,
      "extra": null,
      "extra_bbox": null,
@@ -6127,6 +6193,50 @@
      "size_in": 0.75,
      "existing": false,
      "pipe_id": "hw_rr1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null,
+     "material": null
+    },
+    {
+     "text": "1/2\"HWR",
+     "bbox": [
+      544.85,
+      294.848,
+      559.315,
+      299.657
+     ],
+     "angle": 0.0,
+     "mode": "leader",
+     "system": "HWR",
+     "systems": [
+      "HWR"
+     ],
+     "size_in": 0.5,
+     "existing": false,
+     "pipe_id": "hwr_in",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null,
+     "material": null
+    },
+    {
+     "text": "1/2\"HW",
+     "bbox": [
+      310.197,
+      320.712,
+      315.006,
+      332.65
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "HW",
+     "systems": [
+      "HW"
+     ],
+     "size_in": 0.5,
+     "existing": false,
+     "pipe_id": "hw_rr2",
      "view_index": 0,
      "extra": null,
      "extra_bbox": null,
@@ -6245,6 +6355,28 @@
     {
      "text": "1\"CW",
      "bbox": [
+      835.697,
+      266.331,
+      840.507,
+      275.35
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1,
+     "existing": false,
+     "pipe_id": "cw2_rr2",
+     "view_index": 1,
+     "extra": null,
+     "extra_bbox": null,
+     "material": null
+    },
+    {
+     "text": "1\"CW",
+     "bbox": [
       868.19,
       206.648,
       877.21,
@@ -6303,6 +6435,28 @@
      "size_in": 0.75,
      "existing": false,
      "pipe_id": "hw2_rr1",
+     "view_index": 1,
+     "extra": null,
+     "extra_bbox": null,
+     "material": null
+    },
+    {
+     "text": "1/2\"HW",
+     "bbox": [
+      840.197,
+      320.712,
+      845.007,
+      332.65
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "HW",
+     "systems": [
+      "HW"
+     ],
+     "size_in": 0.5,
+     "existing": false,
+     "pipe_id": "hw2_rr2",
      "view_index": 1,
      "extra": null,
      "extra_bbox": null,

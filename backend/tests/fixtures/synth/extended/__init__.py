@@ -27,6 +27,12 @@ Conventions
 -----------
 * **Levels.** ``views[].level`` is ``"LEVEL 1"`` / ``"LEVEL 2"`` for plan views (``null``
   for the riser diagram); every pipe / fitting / fixture repeats its view's ``level``.
+* **Sizes are drawn.** The truth states no size the drawing hides: where a pipe changes
+  size end to end (reducer, reducing elbow: the restroom CW / HW headers after their
+  1 1/4" / 3/4" mains, the LEVEL 1 vent header growing from 2" to 3" toward VS-1) both
+  sides carry a size label, and so does the 1/2" HWR return entering the enlarged plan from
+  the level plan. Unlabelled pipes are fixture branches (sized by the P2.0 schedule) or
+  continue the size before them.
 * **Reference-only (enlarged-plan reconciliation).** Each level plan has ONE dashed
   callout (``extra.callouts[0]``: ``bbox``, ``rect_ft``, ``text`` 'SEE ENLARGED PLAN n/P1.1',
   ``refers_to {sheet, view_number, level}``). Inside it the plan still shows the restroom

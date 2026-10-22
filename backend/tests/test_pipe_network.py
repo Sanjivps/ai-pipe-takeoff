@@ -279,6 +279,25 @@ def test_riser_circle_at_a_pipe_end_is_a_90_elbow_but_fixture_circles_are_not():
     assert _length(cw.points) == pytest.approx(200, abs=0.01)  # runs to the riser centre
 
 
+def test_riser_note_labels_the_pipe_turning_at_its_circle_not_the_branch_it_sits_on():
+    """'WS-1 / 4"S UP' beside the riser circle at the top of a 4" stack: the note happens to sit
+    on the line of a 3" branch tee-ing into the stack (broken where a water line crosses it).
+    It is about the stack turning up, so the branch stays 3" right up to the tee (no reducer)."""
+    pb = PageBuilder()
+    pb.add_circle((300, 121.4), 3.4, SAN)
+    pb.add_line((300, 124.8), (300, 400), SAN)  # stack: stops at the riser circle's edge
+    pb.add_line((150, 150), (276, 150), SAN)  # 3" branch, broken at the crossing ...
+    pb.add_line((284, 150), (300, 150), SAN)  # ... and on to the stack
+    pb.add_line((280, 100), (280, 250), CW)  # the water line over it
+    labels = [label(pb, '4"S', (305.6, 330), 90), label(pb, '3"W', (200, 144.4)), label(pb, '1"CW', (285.6, 220), 90),
+              label(pb, '4"S UP', (319.7, 147.0), size=6.9)]
+    res = _run(pb, labels)
+    assert _pipe_near(res, (200, 150)).size_in == 3.0
+    assert _pipe_near(res, (292, 150)).size_in == 3.0
+    assert _pipe_near(res, (300, 250)).size_in == 4.0
+    assert _types(res)["reducer"] == 0
+
+
 def test_leader_label_follows_its_arrow_not_the_nearby_main():
     pb = PageBuilder()
     pb.add_line((300, 300), (700, 300), SAN)

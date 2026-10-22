@@ -511,6 +511,9 @@ GLYPH_MARGIN_EM = 0.3
 #: read as) recognized with at least this confidence.
 SINGLE_GLYPH_MIN_SEGMENTS = 6
 SINGLE_GLYPH_MIN_SCORE = 0.9
+#: Widest lone glyph read, in cap heights: W and M are wider than they are tall (Arial W is
+#: 0.94 em wide on 0.72 em caps, 1.3 cap heights) - a lone 'W' heads a waste column.
+SINGLE_GLYPH_MAX_WIDTH = 1.5
 _SINGLE_GLYPH_RE = re.compile(r"[A-NP-Z1-9]")
 
 
@@ -594,7 +597,7 @@ def _read_glyph_lines(engine: Any, gray: np.ndarray, px_per_pt: float, glyphs: n
             grouped[idx] = True
         gw, gh = glyphs[:, 2] - glyphs[:, 0], glyphs[:, 3] - glyphs[:, 1]
         lone = (~grouped & (glyphs[:, 4] >= SINGLE_GLYPH_MIN_SEGMENTS) & (np.abs(gh / cap - 1.0) <= 0.3)
-                & (gw <= 1.2 * cap))
+                & (gw <= SINGLE_GLYPH_MAX_WIDTH * cap))
         lines += [(np.array([i]), False, True) for i in np.flatnonzero(lone)]
     jobs = []
     for idx, vertical, single in lines:
@@ -714,6 +717,9 @@ _QUOTES = str.maketrans({"“": '"', "”": '"', "″": '"', "‘": "'", "’": 
 #: Leader / pipe line pieces read as characters at the ends of a label.
 _END_JUNK = "-_~=+| "
 _CASELESS = set("cosvwxz")
+#: In sans-serif CAD fonts a capital I and a lowercase l are the same stroke: an 'l' inside a
+#: word of capitals is an I ('4"ST Cl' is '4"ST CI', cast iron).
+_L_FOR_I_RE = re.compile(r"(?<=[A-Z])l|l(?=[A-Z])")
 #: Doubled inch / foot marks after a number (``2"''V``) are one inch mark.
 _QUOTE_RUN_RE = re.compile(r"(?<=\d)[\"']{2,}")
 _DEGREE_INCH_RE = re.compile(r"(?<=\d)°(?=\s?[A-Z(])")
@@ -735,6 +741,8 @@ def clean_text(raw: str) -> str:
     s = "".join(ch for ch in s if ch in _ALLOWED)
     s = " ".join(s.split())
     s = s.strip(_END_JUNK)
+    if not any(ch.islower() for ch in s if ch not in _CASELESS | {"l"}):
+        s = _L_FOR_I_RE.sub("I", s)
     if not any(ch.islower() for ch in s if ch not in _CASELESS):
         s = s.upper()  # c o s v w x z look the same in both cases: 'wC' is 'WC'
     s = _QUOTE_RUN_RE.sub('"', s)

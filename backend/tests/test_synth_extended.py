@@ -346,6 +346,24 @@ def test_couplings_follow_the_documented_rule(truth):
     assert truth["extended"]["couplings"]["total"] == sum(expected.values())
 
 
+def test_every_size_change_along_a_pipe_is_labelled(truth):
+    """Pipe LF per size and the couplings that follow it can only be counted from what is drawn:
+    where a pipe changes size end to end (a reducer or a reducing elbow, nothing branching off)
+    the pipes on both sides carry a size label, as on a real drawing. Unlabelled, the smaller
+    side reads as the size it continues (the truth would state a size nobody can see)."""
+    labeled = {(pg["sheet_number"], p["id"]): p["labeled"] for pg in truth["pages"] for p in pg["pipes"]}
+    changes = 0
+    for pg in truth["pages"]:
+        for f in pg["fittings"]:
+            if not f["counted"] or f["size2_in"] is None or f["size2_in"] == f["size_in"]:
+                continue
+            if f["type"] == "reducer" or f["type"].startswith("elbow"):
+                changes += 1
+                for pid in f["pipe_ids"]:
+                    assert labeled[(pg["sheet_number"], pid)], (pg["sheet_number"], pid, f)
+    assert changes >= 4  # the restroom headers on both levels and the L1 vent header
+
+
 # ============================================================================ notes
 
 def test_keyed_and_general_notes(truth, spans):

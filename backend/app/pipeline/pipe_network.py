@@ -19,7 +19,8 @@ How it works
    bends when they join straight pipe on both ends (one elbow, by their total turn);
    other curves of a pipe pen (door swings, symbol arcs) are dropped.
 3. **Labels -> pipes.** Each label is attached to the graph edge it annotates (same
-   evidence as above, preferring edges whose pen agrees with the label's system).
+   evidence as above, preferring edges whose pen agrees with the label's system). A riser
+   note (``4"S UP``, ``2"V VTR``) next to a riser circle labels the pipe turning there.
 4. **Lines.** Edges are chained into *lines*: through every degree-2 node (elbows,
    joints) and straight through tees and crosses - exactly the extent a pipe of one size
    can have on a drawing. Labels split a line where their sizes / systems / new-vs-
@@ -81,6 +82,9 @@ ELBOW_TOL_DEG = 12.0  # 90 +/- 12 -> elbow_90, 45 +/- 12 -> elbow_45 (generator 
 STRAIGHT_DEG = 168.0  # arms at least this far apart are a straight-through pair at a tee
 COLLINEAR_DEFLECTION_DEG = 6.0  # a degree-2 joint deflecting less than this is straight
 PARALLEL_SIN = math.sin(math.radians(12.0))
+#: A riser note ('4"S UP', '3"V UP TO ROOF', '2"V VTR') within this many text heights of a
+#: riser circle is about the pipe turning vertical there, not the pipe it happens to sit on.
+RISER_NOTE_REACH_EM = 6.0
 TEXT_BOX_ASCENT = 1.075  # span box above the baseline / font size (Helvetica, see pdf_engine)
 TEXT_BOX_DESCENT = 0.299
 
@@ -802,6 +806,12 @@ class _Detector:
         self.unmatched_ids: list[int] = []
         for lb in self.labels:
             h = lb.size
+            riser = self._riser_note_edge(lb)
+            if riser is not None:
+                e, c = riser
+                out.append(_Attach(lb.idx, e, _project(c, a[e], b[e]), self._label_system_for(lb, edge_sys[e], 0),
+                                   lb.lab.size_in, bool(lb.lab.existing), "leader"))
+                continue
             x0, y0, x1, y1 = lb.lab.bbox
             cand = self.edge_tree.query(shapely.box(x0 - 2.2 * h, y0 - 2.2 * h, x1 + 2.2 * h, y1 + 2.2 * h))
             pen = None
@@ -844,6 +854,27 @@ class _Detector:
                 system = self._label_system_for(lb, edge_sys[e], k)
                 out.append(_Attach(lb.idx, e, p, system, lb.lab.size_in, bool(lb.lab.existing), how))
         return out
+
+    def _riser_note_edge(self, lb: _Label) -> Optional[tuple[int, np.ndarray]]:
+        """(edge, riser centre) of the pipe a riser note is about: the note names a direction
+        (UP / DN) or VTR and a riser circle at a pipe end lies within reach. Such a note sits
+        beside the circle, often right on another pipe (a branch tee-ing into the stack next
+        to the riser), which it does not label."""
+        ex = lb.lab.extra if isinstance(lb.lab.extra, dict) else {}
+        if not (ex.get("direction") or ex.get("vtr")) or not self.risers:
+            return None
+        reach = RISER_NOTE_REACH_EM * lb.size
+        best: Optional[tuple[float, int]] = None
+        for nd, c in self.risers.items():
+            d = lb.rect_distance(np.asarray(c, dtype=float))
+            if d <= reach and (best is None or d < best[0]):
+                best = (d, nd)
+        if best is None:
+            return None
+        edges = self.graph.adjacency()[best[1]]
+        if not edges:
+            return None
+        return int(edges[0]), np.asarray(self.risers[best[1]], dtype=float)
 
     def _pick_edges(self, lb: _Label, best: list[tuple[float, int, float]], a: np.ndarray, b: np.ndarray,
                     edge_sys: np.ndarray, how: str) -> list[tuple[int, np.ndarray, str]]:
