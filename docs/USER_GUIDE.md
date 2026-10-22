@@ -441,7 +441,14 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 
 ## About the screenshots
 
-They are taken from a test install holding only the synthetic demo set, with
+They are taken from a test install holding only synthetic drawings, with
 `frontend/scripts/screenshots.js` (`--guide` for the ones in `screenshots/guide/`; see the
-comment at the top of the script), and reduced to a 256-color palette to keep the repository
-small. Never take screenshots of client drawings for the documentation.
+comment at the top of the script), at 1440×900 and twice the pixel density, and reduced to a
+256-color palette to keep the repository small. The install has three projects: *Meridian
+Music, Store 214* (client *Bayside Mechanical*) with `set_basic.pdf` uploaded as
+`Meridian_Music_MEP_Set.pdf`, the Excel template `acme_material_takeoff.xlsx` and the manual
+takeoff `estimator_a_single_sheet.xlsx`; *Harbor Point Medical Office* (`set_extended.pdf`,
+approved) and *Lakeview Library addition* (`plan_samestyle.pdf`), both from
+`backend/tests/fixtures/`. The README set is taken first, before accounts are turned on; the
+guide set then runs on the same install. Never take screenshots of client drawings for the
+documentation.
