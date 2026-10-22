@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = ""
     ADMIN_PASSWORD: str = ""
     ADMIN_NAME: str = "Administrator"
+    #: Time zone of the dates and times in exports, approval stamps and messages (IANA name,
+    #: e.g. America/Chicago, America/Denver, UTC). Stored times stay in UTC.
+    DISPLAY_TIMEZONE: str = "America/Chicago"
     #: Failed sign-ins before an account is locked, and for how long.
     LOGIN_MAX_FAILURES: int = 5
     LOGIN_LOCKOUT_MINUTES: int = 15

@@ -102,7 +102,8 @@ be reactivated.
 | Variable | Default | Purpose |
 |---|---|---|
 | `AUTH_REQUIRED` | empty (auto) | Empty: sign-in is required as soon as one account exists. `true`: also before the first account (shows first-run setup). `false`: requests without a session are let through even when accounts exist (local development only; viewers who sign in are still read-only). |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | empty, empty, `Administrator` | Create the first admin at start-up when no account exists. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | empty, empty, `Administrator` | Create the first admin at start-up when no account exists. Half the pair, or a pair the account rules reject, stops the server from starting (instead of leaving the first-run setup page open). |
+| `DISPLAY_TIMEZONE` | `America/Chicago` | Time zone of the dates in exports, approval stamps and messages (IANA name, e.g. `America/Denver`, `UTC`). Stored times stay UTC. |
 | `SESSION_DAYS` | `14` | Sessions end after this many days without use. |
 | `SESSION_COOKIE_SECURE` | empty (auto) | Force the cookie's `Secure` flag on/off; auto = on for HTTPS requests. |
 | `LOGIN_MAX_FAILURES`, `LOGIN_LOCKOUT_MINUTES` | `5`, `15` | Account lockout after repeated failed sign-ins. |

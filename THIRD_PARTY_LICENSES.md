@@ -233,5 +233,6 @@ x86-64 also pulls NVIDIA's CUDA runtime packages (NVIDIA licence, training machi
 | Debian 13 base system | Docker image (python:3.12-slim) | Various (see /usr/share/doc/*/copyright in the image) | ok | https://www.debian.org/legal/licenses/ |
 | PostgreSQL client tools (pg_dump, psql) | Docker image (Debian package, used by backups) | PostgreSQL | ok | https://www.postgresql.org/about/licence/ |
 | rclone | Docker image (Debian package, optional off-site backup copy) | MIT | ok | https://rclone.org/licence/ |
+| tzdata (IANA time zone database) | Docker image (Debian package, DISPLAY_TIMEZONE) | Public-Domain | ok | https://www.iana.org/time-zones |
 | Caddy | separate container (reverse proxy, docker-compose.prod.yml) | Apache-2.0 | ok | https://github.com/caddyserver/caddy |
 | PostgreSQL server | optional separate container (docker-compose.prod.yml, profile postgres) | PostgreSQL | ok | https://www.postgresql.org/about/licence/ |

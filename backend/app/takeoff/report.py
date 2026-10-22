@@ -13,9 +13,10 @@ Pure functions over schema objects; no I/O.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Literal, Optional
 
+from app import timefmt
 from app.schemas import Takeoff
 
 __all__ = ["ApprovalStamp", "approval_stamp", "is_priced", "without_pricing"]
@@ -50,11 +51,11 @@ def _clean(text: Any) -> Optional[str]:
 
 
 def _day(when: Optional[datetime]) -> Optional[str]:
+    """The day in the site's time zone (``DISPLAY_TIMEZONE``): an evening approval in the US is
+    dated that day, not the next UTC day."""
     if not isinstance(when, datetime):
         return None
-    if when.tzinfo is not None:
-        when = when.astimezone(timezone.utc)
-    return when.strftime("%Y-%m-%d")
+    return timefmt.day_text(when)
 
 
 def approval_stamp(approval: Any) -> ApprovalStamp:

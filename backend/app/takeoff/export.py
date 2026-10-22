@@ -43,7 +43,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from app import pdfdraw
+from app import pdfdraw, timefmt
 from app.pipeline import pdf_engine
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
 from app.systems import SYSTEMS
@@ -81,10 +81,8 @@ def _tint(color: str, amount: float = 0.82) -> str:
 
 
 def _date_text(dt: datetime) -> str:
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc)
-        return dt.strftime("%Y-%m-%d %H:%M UTC")
-    return dt.strftime("%Y-%m-%d %H:%M")
+    """'2026-10-21 19:33 CDT': the site's time zone (``DISPLAY_TIMEZONE``), with its name."""
+    return timefmt.stamp_text(dt)
 
 
 # =============================================================================== CSV

@@ -89,6 +89,29 @@ class TestApprovalStamp:
         assert stale.state == "changed"
         assert stale.text == "CHANGED SINCE APPROVAL — approved by Dana Ruiz on 2026-10-20"
 
+    def test_dates_are_the_sites_day_not_utcs(self, monkeypatch):
+        """7:32 PM CDT on Oct 21 is 00:32 UTC on Oct 22: every export dates it Oct 21."""
+        from datetime import datetime, timezone
+
+        from app import timefmt
+        from app.config import reset_settings
+        from app.takeoff import export as export_lib
+
+        evening = datetime(2026, 10, 22, 0, 32, tzinfo=timezone.utc)
+        assert approval_stamp(_approval(approved_at=evening)).text == "APPROVED by Dana Ruiz on 2026-10-21"
+        assert export_lib._date_text(evening) == "2026-10-21 19:32 CDT"
+        assert timefmt.long_day_text(evening.replace(tzinfo=None)) == "Oct 21, 2026"  # stored naive UTC
+        monkeypatch.setenv("DISPLAY_TIMEZONE", "UTC")
+        reset_settings()
+        try:
+            assert export_lib._date_text(evening) == "2026-10-22 00:32 UTC"
+            monkeypatch.setenv("DISPLAY_TIMEZONE", "Not/AZone")
+            reset_settings()
+            assert approval_stamp(_approval(approved_at=evening)).text.endswith("on 2026-10-22")  # falls back to UTC
+        finally:
+            monkeypatch.delenv("DISPLAY_TIMEZONE")
+            reset_settings()
+
     def test_dicts_iso_dates_and_missing_parts(self):
         assert approval_stamp({"approved": True, "approved_at": "2026-10-20T08:00:00+00:00"}).text == \
             "APPROVED on 2026-10-20"
@@ -447,7 +470,7 @@ def _tpl(name: str, **kw) -> tuple[bytes, ExportTemplate]:
 
 def _ctx(**kw):
     base = dict(project_name="Client Clinic", client="Hartwell GC", status="DRAFT — not approved",
-                when=datetime(2026, 10, 21, tzinfo=timezone.utc))
+                when=datetime(2026, 10, 21, 15, 0, tzinfo=timezone.utc))  # 10 AM in Chicago
     base.update(kw)
     return et.FillContext(**base)
 
@@ -486,7 +509,10 @@ class TestTemplateFill:
         assert ws.cell(9, 2).fill.fgColor.rgb.endswith("EEF2F7")  # banding kept
         assert ws.cell(8, 2).fill.fgColor.rgb in ("00000000", None) or not ws.cell(8, 2).fill.fill_type
         assert ws.cell(8 + n, 2).value is None and ws.cell(8 + n, 2).border.left.style == "thin"
-        assert wb.sheetnames == ["Material Takeoff", "Notes"]
+        # the form has no "Status:" field: the approval status gets a tab of its own
+        assert wb.sheetnames == ["Material Takeoff", "Notes", "Approval"]
+        assert wb["Approval"]["A1"].value == "Takeoff status" and wb["Approval"]["B1"].value == _ctx().status
+        assert wb.properties.subject == _ctx().status
 
     def test_northwind_inserts_rows_and_everything_below_follows(self, big):
         n = len(big.lines)
@@ -792,6 +818,15 @@ class TestTemplateApi:
         assert r.status_code == 200 and "takeoff-template-" in r.headers["content-disposition"]
         wb = load_workbook(io.BytesIO(r.content))
         assert wb.sheetnames == ["Material Takeoff", "Notes", "Takeoff Items"]
+        # the form has no "Status:" field: the stamp goes below the rows of the tab we add
+        items_tab = wb["Takeoff Items"]
+        assert [items_tab.cell(r, 2).value for r in range(1, items_tab.max_row + 1)
+                if items_tab.cell(r, 1).value == "Takeoff status"] == ["DRAFT — not approved"]
+        assert client.post(f"/api/projects/{pid}/approve", json={}).status_code == 200
+        approved = load_workbook(io.BytesIO(client.get(f"/api/projects/{pid}/export.xlsx?template=1").content))
+        assert approved["Material Takeoff"]["G5"].value == "Unknown user"  # "Estimator:" = the approver
+        assert approved.properties.subject.startswith("APPROVED by Unknown user on ")
+        assert client.delete(f"/api/projects/{pid}/approve").status_code == 204
         ws = wb["Material Takeoff"]
         assert ws["B4"].value == "Client Clinic" and ws["B8"].value and ws["E8"].value > 0
         assert len(ws._images) == 1
@@ -807,7 +842,7 @@ class TestTemplateApi:
         wb = load_workbook(io.BytesIO(client.get(f"/api/projects/{pid}/export.xlsx?template=1").content))
         t = client.get(f"/api/projects/{pid}/takeoff").json()
         pipe_lines = [ln for ln in t["lines"] if ln["category"] == "pipe"]
-        assert wb.sheetnames == ["Material Takeoff", "Notes"]
+        assert wb.sheetnames == ["Material Takeoff", "Notes", "Approval"]
         assert wb["Material Takeoff"]["E8"].value == pytest.approx(pipe_lines[0]["quantity_with_waste"])
         assert wb["Material Takeoff"].cell(8 + len(pipe_lines), 2).value is None
 

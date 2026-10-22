@@ -298,6 +298,8 @@ CURATED: list[tuple[str, str, str, str]] = [
     ("PostgreSQL client tools (pg_dump, psql)", "Docker image (Debian package, used by backups)", "PostgreSQL",
      "https://www.postgresql.org/about/licence/"),
     ("rclone", "Docker image (Debian package, optional off-site backup copy)", "MIT", "https://rclone.org/licence/"),
+    ("tzdata (IANA time zone database)", "Docker image (Debian package, DISPLAY_TIMEZONE)", "Public-Domain",
+     "https://www.iana.org/time-zones"),
     ("Caddy", "separate container (reverse proxy, docker-compose.prod.yml)", "Apache-2.0", "https://github.com/caddyserver/caddy"),
     ("PostgreSQL server", "optional separate container (docker-compose.prod.yml, profile postgres)", "PostgreSQL",
      "https://www.postgresql.org/about/licence/"),

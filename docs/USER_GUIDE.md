@@ -283,7 +283,10 @@ existing work).
 | Print | The takeoff page, formatted for paper. |
 
 Every export carries the approval status (*Approved by … on …*, *Changed since approval* or
-*Not approved*). Prices are not part of the takeoff and appear only if pricing is turned on in
+*Not approved*). The client template gets it in its *Status:* field when the form has one,
+otherwise below the rows of the *Takeoff Items* tab (or on an *Approval* tab), and its
+*Estimator:* field shows who approved. Dates are the site's local day (`DISPLAY_TIMEZONE`,
+Central time unless your administrator changed it). Prices are not part of the takeoff and appear only if pricing is turned on in
 Settings.
 
 ## 9. Project settings

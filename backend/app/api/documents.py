@@ -11,7 +11,7 @@ from fastapi import APIRouter, File, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 
-from app import jobs, storage
+from app import jobs, storage, timefmt
 from app.api.deps import DB, get_or_404
 from app.config import get_settings
 from app.models import Document, Job, Project, new_id
@@ -67,7 +67,7 @@ def _refuse_duplicate(session, project_id: str, sha256: str) -> None:
         select(Document).where(Document.project_id == project_id, Document.sha256 == sha256).limit(1)
     )
     if same is not None:
-        when = same.created_at.strftime("%b %d, %Y").replace(" 0", " ")
+        when = timefmt.long_day_text(same.created_at)
         raise Conflict(
             f"This file is already in the project as {same.filename} (uploaded {when}). "
             "Uploading it again would count every sheet twice."

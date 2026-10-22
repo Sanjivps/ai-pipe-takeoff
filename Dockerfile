@@ -32,9 +32,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_ROOT_USER_ACTION=ignore \
     DATA_DIR=/data
 # Backups: pg_dump/psql for a PostgreSQL database (scripts/backup.py) and rclone for the
-# optional off-site copy (deploy/backup/backup-loop.sh). Both permissively licensed.
+# optional off-site copy (deploy/backup/backup-loop.sh). Both permissively licensed. tzdata
+# (public domain): export dates in DISPLAY_TIMEZONE (app/timefmt.py).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates postgresql-client rclone \
+    && apt-get install -y --no-install-recommends ca-certificates postgresql-client rclone tzdata \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/backend
 COPY backend/requirements.txt backend/requirements-postgres.txt backend/requirements-monitoring.txt ./

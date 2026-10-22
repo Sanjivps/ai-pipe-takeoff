@@ -45,11 +45,13 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell, MergedCell
 from openpyxl.formatting.formatting import ConditionalFormattingList
 from openpyxl.formula.tokenizer import Token, Tokenizer
 from openpyxl.formula.translate import Translator
+from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.cell_range import CellRange, MultiCellRange
 from openpyxl.worksheet.merge import MergedCellRange
 from openpyxl.worksheet.worksheet import Worksheet
 
+from app import timefmt
 from app.schemas import Takeoff, TakeoffLine
 from app.schemas_exports import ExportTemplate, column_index
 
@@ -656,6 +658,7 @@ _LABELS: dict[str, tuple[str, ...]] = {
                "customer name"),
     "date": ("date", "takeoff date", "date prepared", "prepared on", "estimate date", "bid date"),
     "status": ("status", "approval", "approval status", "takeoff status"),
+    "approved_by": ("estimator", "estimated by", "prepared by", "takeoff by", "taken off by", "approved by"),
 }
 _PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z_]+)\s*\}\}")
 _DECIMALS_RE = re.compile(r"0\.0+")
@@ -672,7 +675,7 @@ class FillContext:
     extras: dict[str, Any] = field(default_factory=dict)
 
     def values(self) -> dict[str, Any]:
-        day = (self.when or datetime.now(timezone.utc)).date()
+        day = timefmt.local_day(self.when or datetime.now(timezone.utc))  # the site's day, not UTC's
         out = {
             "project": self.project_name, "client": self.client, "date": day, "status": self.status,
             "approved_by": self.approved_by, "approved_on": self.approved_on,
@@ -691,10 +694,12 @@ def _merged_lookup(ws: Worksheet) -> dict[tuple[int, int], CellRange]:
 
 
 def _fill_header_block(ws: Worksheet, header_row: int, ctx: FillContext, skip_rows: range,
-                       *, labels_below: int = 0) -> None:
+                       *, labels_below: int = 0) -> set[str]:
     """Placeholders anywhere on ``ws`` (outside ``skip_rows``), and label neighbours above
-    ``header_row`` (or, on another sheet, in its first ``labels_below`` rows)."""
+    ``header_row`` (or, on another sheet, in its first ``labels_below`` rows). Returns the
+    keys written."""
     values = ctx.values()
+    written: set[str] = set()
 
     def text_of(key: str) -> Any:
         return values.get(key)
@@ -707,6 +712,7 @@ def _fill_header_block(ws: Worksheet, header_row: int, ctx: FillContext, skip_ro
             continue
         whole = _PLACEHOLDER_RE.fullmatch(cell.value.strip())
         if whole and whole.group(1).lower() in values:
+            written.add(whole.group(1).lower())
             value = text_of(whole.group(1).lower())
             _set_text_safe(cell, value if value is not None else "")
             if isinstance(value, date) and cell.number_format == "General":
@@ -717,6 +723,7 @@ def _fill_header_block(ws: Worksheet, header_row: int, ctx: FillContext, skip_ro
             key = m.group(1).lower()
             if key not in values:
                 return m.group(0)
+            written.add(key)
             v = values[key]
             return v.isoformat() if isinstance(v, date) else ("" if v is None else str(v))
 
@@ -740,8 +747,10 @@ def _fill_header_block(ws: Worksheet, header_row: int, ctx: FillContext, skip_ro
         if isinstance(target, MergedCell) or (target.value is not None and str(target.value).strip()):
             continue
         _set_text_safe(target, value)
+        written.add(key)
         if isinstance(value, date) and target.number_format == "General":
             target.number_format = "yyyy-mm-dd"
+    return written
 
 
 def fill_template(
@@ -832,17 +841,50 @@ def fill_template(
                 table.autoFilter.ref = grown.coord
 
     written_end = start + max(n, 1) - 1
-    _fill_header_block(ws, tpl.header_row, ctx, range(start, written_end + 1))
-    for other in wb.worksheets:  # a cover sheet with {{project}} / "Client:" fields
+    placed = _fill_header_block(ws, tpl.header_row, ctx, range(start, written_end + 1))
+    for other in list(wb.worksheets):  # a cover sheet with {{project}} / "Client:" fields
         if other is not ws:
-            _fill_header_block(other, 1, ctx, range(0), labels_below=40)
+            placed |= _fill_header_block(other, 1, ctx, range(0), labels_below=40)
+    before = set(map(id, wb.worksheets))
     if extra_sheets is not None:
         extra_sheets(wb)
+    _stamp_approval(wb, ctx, placed, [w for w in wb.worksheets if id(w) not in before])
     wb.calculation.fullCalcOnLoad = True  # totals formulas recalculate when the file is opened
     wb.template = False
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _stamp_approval(wb: Workbook, ctx: FillContext, placed: set[str], added: Sequence[Worksheet]) -> None:
+    """Every export carries the approval status: in the file's properties always, and in the
+    workbook when the form has no "Status:" label or ``{{status}}`` placeholder for it: below
+    the rows of a tab this export added ("Takeoff Items"), else on an "Approval" tab."""
+    if not ctx.status:
+        return
+    wb.properties.subject = _clean_property(ctx.status)
+    wb.properties.keywords = _clean_property(f"takeoff; {ctx.status}")
+    if "status" in placed:
+        return
+    if added:
+        tab = added[0]
+        r = (tab.max_row or 0) + 2
+    else:
+        tab = wb.create_sheet(unique_sheet_title(wb, "Approval"))
+        tab.column_dimensions["A"].width = 18
+        tab.column_dimensions["B"].width = max(24, min(80, len(str(ctx.status)) + 2))
+        r = 1
+    for label, value in (("Takeoff status", ctx.status), ("Project", None if added else ctx.project_name),
+                         ("Client", None if added else ctx.client)):
+        if value in (None, ""):
+            continue
+        tab.cell(row=r, column=1, value=label).font = Font(bold=True)
+        _set_text_safe(tab.cell(row=r, column=2), value)
+        r += 1
+
+
+def _clean_property(text: str) -> str:
+    return " ".join(ILLEGAL_CHARACTERS_RE.sub("", str(text)).split())[:255]
 
 
 def unique_sheet_title(wb: Workbook, wanted: str) -> str:
