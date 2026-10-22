@@ -144,7 +144,7 @@ describe('view-only account', () => {
     expect(screen.getByLabelText('Hanger spacing')).toBeDisabled();
     for (const name of [
       'Include existing work in totals',
-      'Enable pricing columns (optional, not part of the takeoff scope)',
+      'Show prices and costs',
       'Add a “Takeoff Items” tab',
     ]) {
       expect(screen.getByRole('switch', { name })).toBeDisabled();
