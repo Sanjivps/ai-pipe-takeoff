@@ -13,7 +13,10 @@ import { HEALTH_LABELS, useHealthState } from './health';
  */
 export function HealthIndicator({ className }: { className?: string }) {
   const { state, health } = useHealthState();
-  if (state === 'checking') return null;
+  // Hold the 32px slot while the first check runs, so the search button doesn't shift.
+  if (state === 'checking') {
+    return <span aria-hidden="true" className={cn('inline-block size-8', className)} />;
+  }
   const label = HEALTH_LABELS[state];
   const offline = state === 'offline';
 

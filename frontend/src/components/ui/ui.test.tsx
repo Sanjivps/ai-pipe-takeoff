@@ -408,6 +408,20 @@ describe('FileDropzone', () => {
     expect(fileMatchesAccept(png, undefined)).toBe(true);
   });
 
+  it('is one button named by its title, described by its hint, with no control inside', () => {
+    renderWithProviders(
+      <FileDropzone
+        accept=".pdf"
+        onFiles={() => {}}
+        title="Drop drawing sets here"
+        hint="PDF, up to 200 MB"
+      />,
+    );
+    const zone = screen.getByRole('button', { name: 'Drop drawing sets here' });
+    expect(zone).toHaveAccessibleDescription('PDF, up to 200 MB');
+    expect(zone.querySelector('input, button, a')).toBeNull();
+  });
+
   it('accepts dropped PDFs and rejects other files and oversize files', () => {
     const onFiles = vi.fn();
     const onReject = vi.fn();

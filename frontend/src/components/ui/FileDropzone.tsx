@@ -48,6 +48,7 @@ export function FileDropzone({
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
+  const titleId = useId();
   const hintId = useId();
 
   const handleFiles = (list: FileList | null) => {
@@ -99,64 +100,68 @@ export function FileDropzone({
     }
   };
 
+  // The file input sits beside the button, not inside it: an input nested in role=button is a
+  // second interactive element (axe nested-interactive) and doubles what screen readers hear.
   return (
-    <div
-      role="button"
-      tabIndex={disabled ? -1 : 0}
-      aria-disabled={disabled || undefined}
-      aria-describedby={hint ? hintId : undefined}
-      onClick={open}
-      onKeyDown={onKeyDown}
-      onDragEnter={onDragEnter}
-      onDragOver={(e) => e.preventDefault()}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-      className={cn(
-        'focus-ring flex cursor-pointer rounded-md border border-dashed text-center transition-colors duration-fast ease-standard',
-        compact
-          ? 'flex-row items-center gap-3 px-4 py-3 text-left'
-          : 'flex-col items-center gap-2 px-6 py-10',
-        dragging
-          ? 'border-accent bg-accent-subtle'
-          : 'border-line-strong bg-surface hover:border-ink-faint hover:bg-subtle',
-        disabled && 'cursor-not-allowed opacity-60 hover:border-line-strong hover:bg-surface',
-        className,
-      )}
-    >
-      <span
-        aria-hidden="true"
+    <>
+      <div
+        role="button"
+        tabIndex={disabled ? -1 : 0}
+        aria-disabled={disabled || undefined}
+        aria-labelledby={titleId}
+        aria-describedby={hint ? hintId : undefined}
+        onClick={open}
+        onKeyDown={onKeyDown}
+        onDragEnter={onDragEnter}
+        onDragOver={(e) => e.preventDefault()}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
         className={cn(
-          'flex shrink-0 items-center justify-center rounded-md border border-line bg-surface',
-          dragging ? 'text-accent' : 'text-ink-subtle',
-          compact ? 'size-8 [&_svg]:size-4' : 'size-10 [&_svg]:size-5',
+          'focus-ring flex cursor-pointer rounded-md border border-dashed text-center transition-colors duration-fast ease-standard',
+          compact
+            ? 'flex-row items-center gap-3 px-4 py-3 text-left'
+            : 'flex-col items-center gap-2 px-6 py-10',
+          dragging
+            ? 'border-accent bg-accent-subtle'
+            : 'border-line-strong bg-surface hover:border-ink-faint hover:bg-subtle',
+          disabled && 'cursor-not-allowed opacity-60 hover:border-line-strong hover:bg-surface',
+          className,
         )}
       >
-        <Upload />
-      </span>
-      <span className="flex flex-col gap-0.5">
-        <span className="text-sm font-medium text-ink">{dragging ? 'Drop to upload' : title}</span>
-        {hint ? (
-          <span id={hintId} className="text-xs text-ink-subtle">
-            {hint}
+        <span
+          aria-hidden="true"
+          className={cn(
+            'flex shrink-0 items-center justify-center rounded-md border border-line bg-surface',
+            dragging ? 'text-accent' : 'text-ink-subtle',
+            compact ? 'size-8 [&_svg]:size-4' : 'size-10 [&_svg]:size-5',
+          )}
+        >
+          <Upload />
+        </span>
+        <span className="flex flex-col gap-0.5">
+          <span id={titleId} className="text-sm font-medium text-ink">
+            {dragging ? 'Drop to upload' : title}
           </span>
-        ) : null}
-      </span>
+          {hint ? (
+            <span id={hintId} className="text-xs text-ink-subtle">
+              {hint}
+            </span>
+          ) : null}
+        </span>
+      </div>
       <input
         ref={inputRef}
         type="file"
-        className="sr-only"
-        tabIndex={-1}
-        aria-hidden="true"
+        hidden
         accept={accept}
         multiple={multiple}
         disabled={disabled}
-        onClick={(e) => e.stopPropagation()}
         onChange={(e) => {
           handleFiles(e.target.files);
           // Allow choosing the same file again.
           e.target.value = '';
         }}
       />
-    </div>
+    </>
   );
 }

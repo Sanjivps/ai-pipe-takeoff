@@ -36,7 +36,8 @@ export function TopBar() {
 
   return (
     <header className="sticky top-0 z-header h-topbar shrink-0 border-b border-line bg-surface">
-      <div className="flex h-full items-center gap-3 px-4 sm:px-6">
+      {/* Same gutters as PageContainer, so the logo lines up with the content below it. */}
+      <div className="flex h-full items-center gap-3 px-4 sm:px-6 xl:px-8">
         <Link to="/" className="focus-ring -mx-1 shrink-0 rounded px-1 py-0.5">
           <Logo />
         </Link>
