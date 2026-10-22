@@ -18,7 +18,7 @@ from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff
 from app.services import project_settings, spec_materials
 from app.pipeline.pdf_extract import PDF_LOCK
 from app.services.errors import InvalidInput
-from app.services.serializers import fitting_out, fixture_out, pipe_out, sheets_out
+from app.services.serializers import fitting_out, fixture_out, pipe_out, sheet_out, sheets_out
 from app.takeoff import compute, export, report
 
 
@@ -67,14 +67,28 @@ def load_items(session: Session, project: Project, sheet_ids: Optional[list[str]
     return ProjectItems(sheets_out(session, rows), pipes, fittings, fixtures, rows, filenames)
 
 
+def _project_sheets(session: Session, project: Project) -> list[SheetOut]:
+    """Every sheet of the project (no items): the project-wide context of a sheet-filtered takeoff."""
+    rows = session.scalars(
+        select(Sheet).join(Document, Sheet.document_id == Document.id).where(Sheet.project_id == project.id)
+        .order_by(Document.created_at, Document.id, Sheet.page_index)
+    )
+    return [sheet_out(s) for s in rows]
+
+
 def build(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> tuple[Takeoff, ProjectItems]:
+    """The takeoff of the project, or of the items on ``sheet_ids`` only. Project-level facts
+    still come from every sheet: the lowest floor (below / above grade materials), the floor
+    elevations and the riser diagram's labels for the vertical pipe."""
     items = load_items(session, project, sheet_ids)
+    project_sheets = items.sheets if sheet_ids is None else _project_sheets(session, project)
     settings = project_settings.load_effective(project)
     # drawing-derived materials (pipe labels, specification rules) with their basis
-    settings, items.pipes = spec_materials.prepare_takeoff(session, project, settings, items.pipes, items.sheets)
+    settings, items.pipes = spec_materials.prepare_takeoff(session, project, settings, items.pipes, items.sheets,
+                                                           context_sheets=project_sheets)
     takeoff = compute.build_takeoff(
         project.id, items.sheets, items.pipes, items.fittings, items.fixtures, settings,
-        include_existing=include_existing, filenames=items.filenames,
+        include_existing=include_existing, filenames=items.filenames, context_sheets=project_sheets,
     )
     if not settings.show_pricing:  # pricing is outside the takeoff scope unless the project turns it on
         takeoff = report.without_pricing(takeoff)

@@ -113,13 +113,19 @@ def _edits(settings: ProjectSettings) -> dict[str, SpecRuleEdit]:
 def _rule_out(r: dict[str, Any], edit: Optional[SpecRuleEdit]) -> SpecMaterialRuleOut:
     derived_name = str(r.get("material") or mat.material_name(str(r.get("material_code") or ""), r.get("system")))
     derived_stick = float(r.get("stick_length_ft") or mat.stick_length_ft(r.get("material_code")) or 20.0)
-    material = (edit.material if edit and edit.material else None) or derived_name
-    stick = (edit.stick_length_ft if edit and edit.stick_length_ft else None) or derived_stick
+    edited_material = edit.material if edit and edit.material else None
+    material = edited_material or derived_name
+    code = mat.material_code(material) or r.get("material_code")
+    # An explicit stick length wins; a changed material brings its own (cast iron 10 ft, not
+    # the 20 ft PVC the specification named); otherwise the stick as read.
+    stick = ((edit.stick_length_ft if edit and edit.stick_length_ft else None)
+             or (mat.stick_length_ft(mat.material_code(edited_material)) if edited_material else None)
+             or derived_stick)
     return SpecMaterialRuleOut(
         key=str(r["key"]), system=str(r.get("system") or "UNKNOWN"),
         location=r.get("location") if r.get("location") in ("above_grade", "below_grade") else None,
         min_size_in=float(r.get("min_size_in") or 0.0), max_size_in=float(r.get("max_size_in") or 99.0),
-        material=material, material_code=mat.material_code(material) or r.get("material_code"),
+        material=material, material_code=code,
         stick_length_ft=stick, enabled=not (edit is not None and edit.enabled is False),
         edited=edit is not None and any(v is not None for v in (edit.material, edit.stick_length_ft, edit.enabled)),
         derived_material=derived_name, derived_stick_length_ft=derived_stick,
@@ -200,11 +206,14 @@ def _lowest_rank(sheets: Sequence[SheetOut]) -> int:
 
 
 def resolve_takeoff_pipes(pipes: Sequence[PipeOut], sheets: Sequence[SheetOut], spec_rules: Sequence[dict[str, Any]],
-                          settings: ProjectSettings) -> list[PipeOut]:
+                          settings: ProjectSettings, context_sheets: Optional[Sequence[SheetOut]] = None
+                          ) -> list[PipeOut]:
     """Pipes with their drawing-derived material, basis and location filled in (the
-    estimator's own material is never replaced)."""
-    by_id = {s.id: s for s in sheets}
-    lowest = _lowest_rank(sheets)
+    estimator's own material is never replaced). The lowest floor (below grade) is found on
+    ``context_sheets`` (every sheet of the project) when given, so a sheet-filtered takeoff
+    gives a pipe the same location as the full one."""
+    by_id = {s.id: s for s in [*(context_sheets or []), *sheets]}
+    lowest = _lowest_rank(context_sheets if context_sheets is not None else sheets)
     base_rules = list(settings.materials) or catalog.default_materials()
     out: list[PipeOut] = []
     for p in pipes:
@@ -260,12 +269,15 @@ def takeoff_rules(settings: ProjectSettings, spec_rules: Sequence[dict[str, Any]
 
 
 def prepare_takeoff(session: Session, project: Project, settings: ProjectSettings, pipes: Sequence[PipeOut],
-                    sheets: Sequence[SheetOut]) -> tuple[ProjectSettings, list[PipeOut]]:
+                    sheets: Sequence[SheetOut], *, context_sheets: Optional[Sequence[SheetOut]] = None
+                    ) -> tuple[ProjectSettings, list[PipeOut]]:
     """(settings with the takeoff's material rules, pipes with drawing-derived materials).
-    Never raises: on any problem the takeoff runs on the stored materials as before."""
+    ``context_sheets``: every sheet of the project, for a sheet-filtered takeoff (the lowest
+    floor is project-wide). Never raises: on any problem the takeoff runs on the stored
+    materials as before."""
     try:
         spec_rules = effective_rules(session, project, settings)
-        resolved = resolve_takeoff_pipes(pipes, sheets, spec_rules, settings)
+        resolved = resolve_takeoff_pipes(pipes, sheets, spec_rules, settings, context_sheets)
         return settings.model_copy(update={"materials": takeoff_rules(settings, spec_rules, resolved)}), resolved
     except Exception:  # noqa: BLE001 - a material lookup must not sink the takeoff
         log.exception("Drawing-derived materials failed for project %s", project.id)
