@@ -107,6 +107,22 @@ describe('CompareTab', () => {
     expect(within(where).getByText('Takeoff')).toBeInTheDocument();
     expect(where).toHaveTextContent(/P1\.0A100(\.0)? LF/);
     expect(within(where).queryByText('Manual takeoff')).toBeNull();
+    await user.keyboard('{Escape}');
+
+    // Statuses are not tab stops; the Status header explains them all once.
+    expect(table.querySelectorAll('[tabindex="0"]:not(button):not(a)')).toHaveLength(0);
+    await user.click(within(table).getByRole('button', { name: 'What the statuses mean' }));
+    const help = await screen.findByRole('dialog', { name: 'What the statuses mean' });
+    expect(help).toHaveTextContent('Only in manualOnly in the manual takeoff');
+    expect(help).toHaveTextContent('Within tolerance');
+  });
+
+  it('names row differences on a category whose total matches', async () => {
+    server();
+    renderRoute(URL);
+    const totals = await screen.findByLabelText('Takeoff compared with the manual takeoff');
+    // Pipe: 198.2 vs 198 LF is within tolerance, but 2 of its 3 rows differ.
+    expect(totals).toHaveTextContent(/Pipe2 differences/);
   });
 
   it('filters the rows', async () => {
@@ -225,7 +241,7 @@ describe('CompareTab', () => {
     expect(within(dialog).getByRole('button', { name: 'Save and compare' })).toBeDisabled();
   });
 
-  it('previews the feasibility report in a sandboxed frame', async () => {
+  it('previews the comparison report in a sandboxed frame', async () => {
     server({
       extra: {
         'GET /api/benchmarks/:id/report': {
@@ -236,8 +252,8 @@ describe('CompareTab', () => {
       },
     });
     const { user } = renderRoute(URL);
-    await user.click(await screen.findByRole('button', { name: 'Open feasibility report' }));
-    const frame = await screen.findByTitle('Feasibility report');
+    await user.click(await screen.findByRole('button', { name: 'Open comparison report' }));
+    const frame = await screen.findByTitle('Comparison report');
     await waitFor(() =>
       expect(frame.getAttribute('srcdoc')).toContain('Feasibility report — Riverside MOB'),
     );

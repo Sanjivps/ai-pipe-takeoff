@@ -21,28 +21,23 @@ export const STATUS_META: Record<RowStatus, { label: string; tone: BadgeTone; hi
   under: { label: 'Under', tone: 'warning', hint: 'The takeoff has less than the manual takeoff' },
   missing: {
     label: 'Only in manual',
-    tone: 'danger',
+    tone: 'warning',
     hint: 'Only in the manual takeoff: not found on the drawings, or found with a different size or system',
   },
   extra: {
     label: 'Only in takeoff',
-    tone: 'info',
+    tone: 'warning',
     hint: 'Only in the takeoff. Check it on the drawing: it may be a detection error, or the manual takeoff missed it.',
   },
 };
 
-/** Text color for a difference; `quiet` keeps rows within tolerance muted (tables). */
+/**
+ * Text color for a difference: green within tolerance, amber ("needs attention") otherwise; the
+ * status words tell the differences apart. `quiet` keeps rows within tolerance muted (tables).
+ */
 export function differenceTone(status: RowStatus, quiet = false): string {
-  switch (status) {
-    case 'match':
-      return quiet ? 'text-ink-subtle' : 'text-success-fg';
-    case 'missing':
-      return 'text-danger-fg';
-    case 'extra':
-      return 'text-info-fg';
-    default:
-      return 'text-warning-fg';
-  }
+  if (status === 'match') return quiet ? 'text-ink-subtle' : 'text-success-fg';
+  return 'text-warning-fg';
 }
 
 export type StatusFilter = 'all' | 'differences' | 'missing' | 'extra';
@@ -182,8 +177,9 @@ export function formatDifference(value: number, unit: 'LF' | 'EA'): string {
 
 export function formatPct(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return EMPTY;
-  if (Math.abs(value) < 0.05) return '0%';
-  return `${value > 0 ? '+' : '−'}${formatNumber(Math.abs(value), { digits: 1 })}%`;
+  // Always one decimal, so the figures line up down a column ("+100.0%", "−17.9%", "0.0%").
+  if (Math.abs(value) < 0.05) return '0.0%';
+  return `${value > 0 ? '+' : '−'}${formatNumber(Math.abs(value), { digits: 1, minDigits: 1 })}%`;
 }
 
 /** Where a row's numbers come from: the takeoff's sheets and the manual takeoff's rows. */

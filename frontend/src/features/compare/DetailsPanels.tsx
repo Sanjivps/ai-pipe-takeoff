@@ -38,7 +38,7 @@ function Disclosure({
         >
           <ChevronRight
             className={cn(
-              'size-4 shrink-0 text-ink-subtle transition-transform duration-base ease-out',
+              'size-4 shrink-0 text-ink-subtle transition-transform duration-base motion-reduce:transition-none ease-out',
               open && 'rotate-90',
             )}
             aria-hidden="true"
@@ -166,7 +166,7 @@ export function AcceptancePanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
         <p className="text-xs text-ink-subtle">
           Proposed thresholds, to agree with the client after testing on representative drawings.
-          The feasibility report explains how each one is measured.
+          The comparison report explains how each one is measured.
         </p>
         {onEditThresholds ? (
           <Button size="sm" leftIcon={<SlidersHorizontal />} onClick={onEditThresholds}>

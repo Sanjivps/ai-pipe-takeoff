@@ -29,7 +29,7 @@ export function ReportDialog({
       <DialogContent
         size="xl"
         className="top-[max(16px,2.5vh)] h-[95dvh] max-h-[95dvh] w-[95vw] max-w-[1400px]"
-        title="Feasibility report"
+        title="Comparison report"
         description="The drawings, what was detected, the comparison, differences, limitations and a proposed acceptance checklist."
         footer={
           <div className="flex w-full flex-wrap items-center justify-end gap-2">
@@ -64,7 +64,7 @@ export function ReportDialog({
       >
         {report.data !== undefined ? (
           <iframe
-            title="Feasibility report"
+            title="Comparison report"
             srcDoc={report.data}
             sandbox=""
             className="h-full min-h-[60vh] w-full rounded-md border border-line bg-surface"

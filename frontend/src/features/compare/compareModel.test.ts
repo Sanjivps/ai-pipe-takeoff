@@ -116,7 +116,9 @@ describe('numbers', () => {
     expect(formatDifference(-3, 'EA')).toBe('−3');
     expect(formatDifference(0.02, 'LF')).toBe('0');
     expect(formatPct(-20.6)).toBe('−20.6%');
-    expect(formatPct(0.01)).toBe('0%');
+    expect(formatPct(0.01)).toBe('0.0%');
+    expect(formatPct(100)).toBe('+100.0%');
+    expect(formatPct(-50)).toBe('−50.0%');
     expect(formatPct(null)).toBe('—');
   });
 

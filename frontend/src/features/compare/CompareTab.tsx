@@ -4,7 +4,7 @@
  *
  * Upload the estimator's spreadsheet (.xlsx / .csv) → check how its columns were read →
  * see the takeoff vs manual by system and size, fittings, valves and fixtures, with statuses,
- * filters and traceability → export the comparison workbook or the feasibility report.
+ * filters and traceability → export the comparison workbook or the comparison report.
  * The comparison is recomputed from the current takeoff, so corrections made on the
  * drawings show up here at once.
  */
@@ -375,10 +375,10 @@ function BenchmarkCard({
                 Comparison (Excel)
               </DropdownMenuItem>
               <DropdownMenuItem icon={<FileText />} onSelect={() => void download.run('html')}>
-                Feasibility report (HTML)
+                Comparison report (HTML)
               </DropdownMenuItem>
               <DropdownMenuItem icon={<FileText />} onSelect={() => void download.run('md')}>
-                Feasibility report (Markdown)
+                Comparison report (Markdown)
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem icon={<Download />} onSelect={() => void download.run('source')}>
@@ -387,7 +387,7 @@ function BenchmarkCard({
             </DropdownMenuContent>
           </DropdownMenu>
           <Button leftIcon={<FileText />} onClick={() => setReportOpen(true)}>
-            Open feasibility report
+            Open comparison report
           </Button>
           {canEdit ? (
             <DropdownMenu>

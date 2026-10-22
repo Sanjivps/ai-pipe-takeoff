@@ -3,7 +3,7 @@
  * the difference and a colored status. Each row traces back to the drawings (the takeoff's sheets,
  * "Show on drawing") and to the spreadsheet rows it came from.
  */
-import { ScanEye } from 'lucide-react';
+import { Info, ScanEye } from 'lucide-react';
 import { Fragment } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -49,16 +49,55 @@ import type { ComparisonRow, RowStatus } from './types';
 
 const COLUMNS = 8;
 
+/**
+ * A row's status. Not a tab stop: mouse users get the hint on hover, screen readers read it with
+ * the label, and the Status column header explains every status once.
+ */
 export function RowStatusBadge({ status }: { status: RowStatus }) {
   const meta = STATUS_META[status];
   return (
     <Tooltip content={meta.hint}>
-      <span className="inline-flex" tabIndex={0}>
-        <Badge tone={meta.tone} dot>
-          {meta.label}
-        </Badge>
-      </span>
+      <Badge tone={meta.tone} dot>
+        {meta.label}
+        <span className="sr-only">: {meta.hint}</span>
+      </Badge>
     </Tooltip>
+  );
+}
+
+const STATUS_ORDER: RowStatus[] = ['match', 'over', 'under', 'missing', 'extra'];
+
+/** The Status column header: one button that explains every status. */
+function StatusHelp() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <IconButton
+          label="What the statuses mean"
+          icon={<Info />}
+          size="sm"
+          className="-my-1.5 size-6 text-ink-subtle"
+        />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80" aria-label="What the statuses mean">
+        <p className="mb-2 text-sm font-medium text-ink">What the statuses mean</p>
+        <dl className="flex flex-col gap-2 text-sm">
+          {STATUS_ORDER.map((status) => {
+            const meta = STATUS_META[status];
+            return (
+              <div key={status} className="flex flex-col items-start gap-1">
+                <dt>
+                  <Badge tone={meta.tone} dot>
+                    {meta.label}
+                  </Badge>
+                </dt>
+                <dd className="text-ink-muted">{meta.hint}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -90,7 +129,12 @@ export function ComparisonTable({
             <TH numeric width={72}>
               %
             </TH>
-            <TH width={148}>Status</TH>
+            <TH width={148}>
+              <span className="inline-flex items-center gap-1">
+                Status
+                <StatusHelp />
+              </span>
+            </TH>
             <TH width={220}>Where</TH>
             <TH width={48} className="group-data-[dense]/table:pr-3">
               <span className="sr-only">Show on drawing</span>

@@ -24,7 +24,7 @@ describe('CompareTab (view-only account)', () => {
     );
     renderRoute(`/projects/${PROJECT_ID}/compare`);
     expect(await screen.findByText('Floor Drain')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open feasibility report' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open comparison report' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
     for (const name of [
       'Upload another',

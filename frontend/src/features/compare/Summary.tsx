@@ -2,9 +2,9 @@
  * The comparison at a glance: rows within tolerance as the headline, then pipe, fittings,
  * valves and fixtures as takeoff vs manual (two bars and the difference), and pipe per system.
  */
-import { ProgressBar } from '@/components/ui';
+import { Badge, ProgressBar } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { formatInteger } from '@/lib/format';
+import { formatInteger, pluralize } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
 
 import { RowStatusBadge } from './ComparisonTable';
@@ -51,23 +51,39 @@ export function ComparisonSummary({ comparison }: { comparison: Comparison }) {
 
 function TotalTile({ total }: { total: ComparisonTotal }) {
   const max = Math.max(total.ours, total.theirs, 1e-9);
+  // Totals can agree while rows don't (a size or system swapped): then the tile names the
+  // differences, not "Match".
+  const differing = Math.max(0, total.rows - total.rows_matched);
+  const hiddenDifferences = total.status === 'match' && differing > 0;
   return (
     <div className="flex min-w-0 flex-col gap-2 p-4">
       <dt className="flex items-center justify-between gap-2 text-xs font-medium text-ink-muted">
         {total.label}
-        <RowStatusBadge status={total.status} />
+        {hiddenDifferences ? (
+          <Badge tone="warning" dot>
+            {pluralize(differing, 'difference')}
+            <span className="sr-only">: the total is within tolerance, but some rows are not</span>
+          </Badge>
+        ) : (
+          <RowStatusBadge status={total.status} />
+        )}
       </dt>
       <dd className="flex flex-col gap-2">
         <span className="num flex items-baseline gap-1 text-2xl font-semibold text-ink">
           {formatAmount(total.ours, 'EA')}
           <span className="text-sm font-medium text-ink-subtle">{total.unit}</span>
-          <span className={cn('ml-auto text-sm font-medium', differenceTone(total.status))}>
+          <span
+            className={cn(
+              'ml-auto text-sm font-medium',
+              differenceTone(total.status, hiddenDifferences),
+            )}
+          >
             {formatPct(total.difference_pct)}
           </span>
         </span>
         <span className="grid grid-cols-[56px_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
           <span className="text-ink-subtle">Takeoff</span>
-          <Bar fraction={total.ours / max} className="bg-accent" />
+          <Bar fraction={total.ours / max} className="bg-ink-muted" />
           <span className="num text-right text-ink-muted">{formatAmount(total.ours, 'EA')}</span>
           <span className="text-ink-subtle">Manual</span>
           <Bar fraction={total.theirs / max} className="bg-ink-faint" />
