@@ -337,7 +337,9 @@ function ProjectsTable({
       <TableContainer className="overflow-visible">
         <NarrowScroller label="Projects">
           <Table aria-label="Projects" aria-busy={!projects || undefined}>
-            <THead className="top-topbar">
+            {/* Below md the table scrolls in its own box, where a header pinned under the top bar
+              would cover the first row. */}
+            <THead className="top-topbar max-md:static">
               <TR>
                 <TH className="min-w-56" {...sortProps('name')}>
                   Project
@@ -348,7 +350,7 @@ function ProjectsTable({
                 <TH numeric className="w-[104px] max-md:hidden" {...sortProps('sheets')}>
                   Sheets
                 </TH>
-                <TH numeric className="w-[176px] max-md:hidden" {...sortProps('pipe')}>
+                <TH numeric className="w-[192px] max-md:hidden" {...sortProps('pipe')}>
                   <span className="inline-flex items-center gap-1">
                     Measured pipe (LF)
                     <Tooltip content={LIST_PIPE_INFO}>
@@ -595,7 +597,8 @@ function NarrowScroller({ label, children }: { label: string; children: ReactNod
   return (
     <div
       ref={ref}
-      className="focus-ring-inset rounded-md max-md:overflow-x-auto"
+      // relative: the rows' sr-only text (absolutely placed) stays inside the clip.
+      className="focus-ring-inset relative rounded-md max-md:overflow-x-auto"
       {...(overflow
         ? { tabIndex: 0, role: 'region', 'aria-label': `${label}, scrolls sideways` }
         : {})}
