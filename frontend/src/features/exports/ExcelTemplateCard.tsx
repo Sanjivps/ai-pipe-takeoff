@@ -3,7 +3,7 @@
  * columns get which takeoff field (matched automatically, editable), see the first rows as
  * they will be written, and remove it. Every change is saved right away.
  */
-import { Download, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
+import { ChevronDown, Copy, Download, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 
 import type { ExportTemplate, TakeoffCategory } from '@/api/types';
@@ -13,6 +13,11 @@ import {
   Callout,
   Checkbox,
   ConfirmDialog,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
   Field,
   FileDropzone,
   fileMatchesAccept,
@@ -36,8 +41,10 @@ import { formatBytes, formatInteger, formatRelativeDate } from '@/lib/format';
 import {
   MAX_TEMPLATE_BYTES,
   TEMPLATE_ACCEPT,
+  useCopyExportTemplate,
   useDeleteExportTemplate,
   useExportTemplate,
+  useExportTemplateSources,
   useExtraExport,
   useUpdateExportTemplate,
   useUploadExportTemplate,
@@ -52,7 +59,7 @@ import {
   placementText,
   previewText,
 } from './templateModel';
-import type { ExportTemplateInfo } from './types';
+import type { ExportTemplateInfo, ExportTemplateSource } from './types';
 
 export interface ExcelTemplateCardProps {
   projectId: string;
@@ -68,7 +75,10 @@ export function ExcelTemplateCard({
   readOnly = false,
 }: ExcelTemplateCardProps) {
   const upload = useUploadExportTemplate(projectId);
+  const copy = useCopyExportTemplate(projectId);
   const info = useExportTemplate(projectId, template !== null);
+  // A company uses one form: offer the templates already on other projects.
+  const sources = useExportTemplateSources(projectId, template === null && !readOnly);
 
   const onFile = (file: File) => {
     upload.mutate(file, {
@@ -92,11 +102,30 @@ export function ExcelTemplateCard({
     );
   }
 
+  const onCopy = (source: ExportTemplateSource) => {
+    copy.mutate(source.project_id, {
+      onSuccess: (result) => {
+        toast.success(
+          'Excel template added',
+          `Using ${result.template.filename} from ${source.project_name}, with its column matching. Check it below.`,
+        );
+      },
+    });
+  };
+
   if (template === null && !info.data) {
+    const reusable = sources.data ?? [];
+    const busy = upload.isPending || copy.isPending;
     return (
-      <div className="px-4 py-4">
-        {upload.isPending ? (
-          <UploadProgress name={upload.variables?.name} />
+      <div className="flex flex-col gap-3 px-4 py-4">
+        {busy ? (
+          <UploadProgress
+            name={
+              upload.isPending
+                ? upload.variables?.name
+                : reusable.find((s) => s.project_id === copy.variables)?.filename
+            }
+          />
         ) : (
           <FileDropzone
             accept={TEMPLATE_ACCEPT}
@@ -109,12 +138,47 @@ export function ExcelTemplateCard({
             hint={`An .xlsx file up to ${formatBytes(MAX_TEMPLATE_BYTES)}. Your logo, header, formulas and totals stay as they are.`}
           />
         )}
+        {reusable.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 duration-base animate-in fade-in-0">
+            <p className="text-sm text-ink-muted">
+              Already set it up on another project? Use that template and its column matching.
+            </p>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  leftIcon={<Copy />}
+                  rightIcon={<ChevronDown className="text-ink-subtle" />}
+                  disabled={busy}
+                >
+                  Use a template from another project
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-80">
+                <DropdownMenuLabel>Templates on other projects</DropdownMenuLabel>
+                {reusable.map((source) => (
+                  <DropdownMenuItem
+                    key={source.project_id}
+                    icon={<FileSpreadsheet />}
+                    className="h-auto min-h-8 items-start py-1.5 [&>span:first-child]:mt-0.5"
+                    onSelect={() => onCopy(source)}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate text-ink">{source.project_name}</span>
+                      <span className="truncate text-xs text-ink-subtle">{source.filename}</span>
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ) : null}
       </div>
     );
   }
 
-  if (info.isPending || upload.isPending) {
-    return upload.isPending ? (
+  if (info.isPending || upload.isPending || copy.isPending) {
+    return upload.isPending || copy.isPending ? (
       <div className="px-4 py-4">
         <UploadProgress name={upload.variables?.name} />
       </div>

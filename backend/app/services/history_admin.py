@@ -62,7 +62,9 @@ def template_state(tpl: Any) -> Optional[dict[str, Any]]:
 
 
 @_safe
-def record_template_upload(session: Session, project_id: str, previous: Any, tpl: Any) -> None:
+def record_template_upload(session: Session, project_id: str, previous: Any, tpl: Any,
+                           source: Optional[str] = None) -> None:
+    """An uploaded template, or (``source``: the other project's name) one reused from another project."""
     after = template_state(tpl) or {}
     n = int(after.get("columns_mapped") or 0)
     matched = (
@@ -70,8 +72,12 @@ def record_template_upload(session: Session, project_id: str, previous: Any, tpl
         else "no columns recognized, to be matched by hand"
     )
     old = template_state(previous)
+    origin = f" from {_quoted(source)}" if source else ""
     if old:
-        summary = f"Replaced the Excel export template {_quoted(old.get('filename'))} with {_quoted(after.get('filename'))} ({matched})"
+        summary = (f"Replaced the Excel export template {_quoted(old.get('filename'))} with "
+                   f"{_quoted(after.get('filename'))}{origin} ({matched})")
+    elif source:
+        summary = f"Used the Excel export template {_quoted(after.get('filename'))}{origin} ({matched})"
     else:
         summary = f"Uploaded the Excel export template {_quoted(after.get('filename'))} ({matched})"
     audit.record(

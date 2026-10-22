@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, Response, UploadFile, status
 
 from app.api.deps import DB, get_or_404
 from app.models import Project
-from app.schemas_exports import ExportTemplateInfo, ExportTemplateUpdate
+from app.schemas_exports import ExportTemplateCopy, ExportTemplateInfo, ExportTemplateSource, ExportTemplateUpdate
 from app.services import exports
 
 router = APIRouter(tags=["exports"])
@@ -20,6 +20,25 @@ router = APIRouter(tags=["exports"])
 def upload_export_template(project_id: str, session: DB, file: UploadFile = File(...)) -> ExportTemplateInfo:
     project = get_or_404(session, Project, project_id)
     info = exports.upload_template(session, project, file)
+    session.commit()
+    return info
+
+
+@router.get("/projects/{project_id}/export-template/sources", response_model=list[ExportTemplateSource])
+def export_template_sources(project_id: str, session: DB) -> list[ExportTemplateSource]:
+    """Other projects' Excel templates this project can reuse."""
+    return exports.template_sources(session, get_or_404(session, Project, project_id))
+
+
+@router.post(
+    "/projects/{project_id}/export-template/copy", response_model=ExportTemplateInfo,
+    status_code=status.HTTP_201_CREATED,
+)
+def copy_export_template(project_id: str, body: ExportTemplateCopy, session: DB) -> ExportTemplateInfo:
+    """Use another project's Excel template and its column mapping (replaces any template here)."""
+    project = get_or_404(session, Project, project_id)
+    source = get_or_404(session, Project, body.source_project_id)
+    info = exports.copy_template(session, project, source)
     session.commit()
     return info
 

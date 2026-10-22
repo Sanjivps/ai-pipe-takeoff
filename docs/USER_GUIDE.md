@@ -364,8 +364,9 @@ template* save each change at once and say so.
 - **Couplings**: worked out per material (no-hub cast iron: one band per 10 ft stick plus one per
   fitting end; copper, steel and plastic: one per stick, no waste). Each coupling line shows how
   it was counted. Turn them off, or change a rule's words, stick length or fitting-end setting.
-- **Excel template**: upload your company's takeoff form for the project (each project keeps
-  its own; upload it again on the next job). Its columns are matched to the
+- **Excel template**: upload your company's takeoff form for the project, or on the next job
+  pick **Use a template from another project** to reuse it with its column matching (each
+  project keeps its own copy). Its columns are matched to the
   takeoff automatically; check them, change any that are wrong, and see the first rows as they
   will be written. Choose which lines to write and whether to add the Items tab; **Download
   filled copy** gives you the filled-in form straight away. Changes here save at once.

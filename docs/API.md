@@ -74,6 +74,8 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | GET | `/projects/{pid}/export-template` | | `ExportTemplateInfo`: `template` (the `ExportTemplate` mapping), `sheets`, `columns` (header row: letter, header text, mapped field), `fields` (what can be mapped), `rows_available` / `footer_row` (blank rows before the form's totals or footer; `null` = no limit), `line_count`, `preview` (first 5 rows as written: letter -> value), `warnings` (plain sentences: unmapped description or quantity, shapes or header pictures that are not kept). 404 when none |
 | PUT | `/projects/{pid}/export-template` | `ExportTemplateUpdate` (`sheet?`, `header_row?`, `start_row?`, `columns?` field -> letter, `categories?`, `add_items_sheet?`) | `ExportTemplateInfo`. A new `sheet` / `header_row` without `columns` re-detects the columns there. 422: a column used twice, a bad letter, an unknown field, an unknown sheet, `start_row` not below `header_row`, no categories |
 | DELETE | `/projects/{pid}/export-template` | | 204 (removes the file and the mapping; 404 when none) |
+| GET | `/projects/{pid}/export-template/sources` | | `ExportTemplateSource[]`: other projects with a template on file (`project_id`, `project_name`, `filename`, `uploaded_at`), most recently updated first, to reuse a company form |
+| POST | `/projects/{pid}/export-template/copy` | `{source_project_id}` | `ExportTemplateInfo` (201). Copies the other project's template file and its mapping (replacing any template here; the two stay independent). 404 unknown project or the source has no template; 422 the project itself |
 
 ## Documents & jobs
 | Method | Path | Body | Returns |

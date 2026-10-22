@@ -144,5 +144,20 @@ class ExportTemplateInfo(BaseModel):
     warnings: list[str] = Field(default_factory=list)  # plain sentences about what may not carry over
 
 
+class ExportTemplateSource(BaseModel):
+    """Another project's Excel template, offered to reuse (``GET …/export-template/sources``)."""
+
+    project_id: str
+    project_name: str
+    filename: str
+    uploaded_at: Optional[datetime] = None
+
+
+class ExportTemplateCopy(BaseModel):
+    """``POST /projects/{pid}/export-template/copy``: use another project's template and mapping."""
+
+    source_project_id: str = Field(min_length=1)
+
+
 def template_fields() -> list[TemplateFieldInfo]:
     return [TemplateFieldInfo(key=k, label=v[0], description=v[1]) for k, v in TEMPLATE_FIELD_INFO.items()]

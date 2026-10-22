@@ -23,6 +23,7 @@ from typing import Any, Literal, Optional
 from fastapi import UploadFile
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import storage
@@ -32,6 +33,7 @@ from app.schemas_exports import (
     ALL_CATEGORIES,
     ExportTemplate,
     ExportTemplateInfo,
+    ExportTemplateSource,
     ExportTemplateUpdate,
     TemplateColumn,
     column_index,
@@ -198,6 +200,44 @@ def upload_template(session: Session, project: Project, upload: UploadFile) -> E
     settings = project_settings.load(project)
     _save_mapping(project, settings, tpl)
     history_admin.record_template_upload(session, project.id, settings.export_template, tpl)
+    session.flush()
+    return _describe(session, project, tpl, data)
+
+
+def _write_template(project_id: str, data: bytes) -> None:
+    path = template_path(project_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def template_sources(session: Session, project: Project) -> list[ExportTemplateSource]:
+    """Other projects with an Excel template on file, most recently updated first: a company
+    uses one form, so the next project can reuse it instead of uploading it again."""
+    out: list[ExportTemplateSource] = []
+    for other in session.scalars(select(Project).order_by(Project.updated_at.desc())):
+        if other.id == project.id:
+            continue
+        tpl = project_settings.load(other).export_template
+        if tpl is not None and template_path(other.id).is_file():
+            out.append(ExportTemplateSource(project_id=other.id, project_name=other.name, filename=tpl.filename,
+                                            uploaded_at=tpl.uploaded_at))
+    return out
+
+
+def copy_template(session: Session, project: Project, source: Project) -> ExportTemplateInfo:
+    """Use another project's template file and column mapping. Replaces any earlier one."""
+    if source.id == project.id:
+        raise InvalidInput("Choose another project's template.")
+    if project_settings.load(source).export_template is None:
+        raise NotFound(f"“{source.name}” has no Excel template. Upload one in its Settings.")
+    _, source_tpl, data = _stored(source)
+    tpl = source_tpl.model_copy(update={"uploaded_at": datetime.now(timezone.utc)})
+    _write_template(project.id, data)
+    settings = project_settings.load(project)
+    _save_mapping(project, settings, tpl)
+    history_admin.record_template_upload(session, project.id, settings.export_template, tpl, source=source.name)
     session.flush()
     return _describe(session, project, tpl, data)
 

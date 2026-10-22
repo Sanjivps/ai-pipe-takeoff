@@ -62,6 +62,44 @@ const calls = (api: ReturnType<typeof mockProjectServer>['api'], method: string)
   api.calls.filter((c) => c.method === method && c.path.endsWith('/export-template'));
 
 describe('ExcelTemplateCard', () => {
+  it('reuses the template already set up on another project', async () => {
+    const reused = makeTemplate({ filename: 'northwind_plumbing_estimate.xlsx' });
+    const server = templateServer(null, {
+      'GET /api/projects/:pid/export-template/sources': () => [
+        {
+          project_id: 'p-north',
+          project_name: 'Northgate Medical Office',
+          filename: 'northwind_plumbing_estimate.xlsx',
+          uploaded_at: '2026-10-20T15:00:00Z',
+        },
+      ],
+      'POST /api/projects/:pid/export-template/copy': () => {
+        const info = makeTemplateInfo({ template: reused });
+        server.state.settings = { ...server.state.settings, export_template: reused };
+        return { status: 201, body: info };
+      },
+    });
+    const { user } = renderRoute(URL);
+    await user.click(
+      await screen.findByRole('button', { name: 'Use a template from another project' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: /Northgate Medical Office/ }));
+    expect(await screen.findByText('Excel template added')).toBeInTheDocument();
+    expect(
+      server.api.calls.find((c) => c.method === 'POST' && c.path.endsWith('/copy'))?.body,
+    ).toEqual({ source_project_id: 'p-north' });
+    expect(await screen.findByText('northwind_plumbing_estimate.xlsx')).toBeInTheDocument();
+  });
+
+  it('offers no reuse when no other project has a template', async () => {
+    templateServer(null, { 'GET /api/projects/:pid/export-template/sources': () => [] });
+    renderRoute(URL);
+    await screen.findByText('Drop your Excel template here, or click to choose it');
+    expect(
+      screen.queryByRole('button', { name: 'Use a template from another project' }),
+    ).toBeNull();
+  });
+
   it('uploads a template and shows the columns it matched, with a preview', async () => {
     const { api } = templateServer();
     const { user, container } = renderRoute(URL);

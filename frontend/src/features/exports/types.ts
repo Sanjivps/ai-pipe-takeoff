@@ -70,3 +70,11 @@ export interface ExportTemplateUpdate {
   categories?: TakeoffCategory[];
   add_items_sheet?: boolean;
 }
+
+/** `GET /projects/{pid}/export-template/sources`: another project's template, offered to reuse. */
+export interface ExportTemplateSource {
+  project_id: string;
+  project_name: string;
+  filename: string;
+  uploaded_at: string | null;
+}

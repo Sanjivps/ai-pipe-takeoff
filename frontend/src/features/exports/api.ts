@@ -20,7 +20,7 @@ import { errorMessage, isAbortError } from '@/api/queryClient';
 import type { ExportTemplate, ProjectSettings, TakeoffQuery } from '@/api/types';
 import { toast } from '@/components/ui';
 
-import type { ExportTemplateInfo, ExportTemplateUpdate } from './types';
+import type { ExportTemplateInfo, ExportTemplateSource, ExportTemplateUpdate } from './types';
 
 const enc = encodeURIComponent;
 
@@ -30,6 +30,9 @@ export const TEMPLATE_ACCEPT = '.xlsx,.xltx';
 
 export const exportTemplateKey = (projectId: string) =>
   ['project', projectId, 'export-template'] as const;
+
+export const exportTemplateSourcesKey = (projectId: string) =>
+  ['project', projectId, 'export-template', 'sources'] as const;
 
 const templatePath = (projectId: string) => `/projects/${enc(projectId)}/export-template`;
 
@@ -43,6 +46,17 @@ export const updateExportTemplate = (projectId: string, body: ExportTemplateUpda
 
 export const deleteExportTemplate = (projectId: string) =>
   apiFetch<void>(templatePath(projectId), { method: 'DELETE' });
+
+/** Other projects' templates this project can reuse. */
+export const getExportTemplateSources = (projectId: string, signal?: AbortSignal) =>
+  apiFetch<ExportTemplateSource[]>(`${templatePath(projectId)}/sources`, { signal });
+
+/** Use another project's template file and column mapping. */
+export const copyExportTemplate = (projectId: string, sourceProjectId: string) =>
+  apiFetch<ExportTemplateInfo>(`${templatePath(projectId)}/copy`, {
+    method: 'POST',
+    body: { source_project_id: sourceProjectId },
+  });
 
 /** Multipart upload (JSON-only `apiFetch` can't send files). Rejects with `ApiError`. */
 export async function uploadExportTemplate(
@@ -138,6 +152,24 @@ export function useUpdateExportTemplate(projectId: string) {
   return useMutation({
     mutationFn: (body: ExportTemplateUpdate) => updateExportTemplate(projectId, body),
     meta: { errorMessage: 'Couldn’t change the template mapping' },
+    onSuccess: cache.set,
+  });
+}
+
+/** Other projects with a template on file; idle until `enabled` (no template here yet). */
+export function useExportTemplateSources(projectId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: exportTemplateSourcesKey(projectId),
+    queryFn: enabled ? ({ signal }) => getExportTemplateSources(projectId, signal) : skipToken,
+    retry: false,
+  });
+}
+
+export function useCopyExportTemplate(projectId: string) {
+  const cache = useTemplateCache(projectId);
+  return useMutation({
+    mutationFn: (sourceProjectId: string) => copyExportTemplate(projectId, sourceProjectId),
+    meta: { errorMessage: 'Couldn’t use that template' },
     onSuccess: cache.set,
   });
 }
