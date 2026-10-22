@@ -15,7 +15,7 @@ from app.schemas import MaterialRule, ScaleOut, Takeoff
 from app.systems import SYSTEMS
 from app.takeoff.catalog import default_materials, find_rule_by_material, material_for
 from app.takeoff.compute import build_takeoff, natural_sort_key, sheet_label
-from app.takeoff.export import CSV_COLUMNS, MarkedPage, to_csv, to_marked_pdf, to_xlsx
+from app.takeoff.export import CSV_COLUMNS, MarkedPage, _lf, to_csv, to_marked_pdf, to_xlsx
 from tests import pdf_testkit as kit
 from tests.takeoff_helpers import (
     NO_SCALE,
@@ -156,7 +156,7 @@ class TestPipeLines:
         s = sheet()
         t = build_takeoff("p", [s], [pipe(s.id, 7.0, "UNKNOWN", None), pipe(s.id, 3.0, "CW", None)], [], [], settings())
         unknown = _one(t, "pipe", system="UNKNOWN")
-        assert unknown.description == "Unspecified (unsized) — No system"
+        assert unknown.description == "Unspecified, no size — No system"
         assert unknown.size_in is None and unknown.size_label is None
         assert "1 pipe (7.0 LF) has no system. Set the system before you export." in t.warnings
         assert "2 pipes (10.0 LF) have no size. Set the size before you export." in t.warnings
@@ -702,8 +702,11 @@ class TestMarkedPdf:
         assert '4" PVC DWV Sch 40 — Sanitary / Waste' in summary
         assert '(E) 3/4" Copper Type L (ASTM B88) — Domestic Cold Water' in summary
         assert "P1.1: 1 pipe is in not-to-scale views (risers, details) and has no length." in summary
-        assert "Page 1 of 1" in summary
+        # numbered against the whole file, drawings included
+        assert "Page 1 of 3" in summary
+        assert "Page 2 of 3" in out[1].get_text()
         sheet_text = out[2].get_text()
+        assert "Page 3 of 3" in sheet_text
         assert "TAKEOFF MARKUP" in sheet_text and "BACKGROUND TEXT" in sheet_text
         assert "No length (not to scale)  1 pipe" in sheet_text
         assert "Riser / detail view items" not in sheet_text  # riser pipe is unmeasured, not a counted item
@@ -784,6 +787,27 @@ class TestMarkedPdf:
         joined = "".join(texts)
         assert all(f"Material {i:03d}" in joined for i in range(150))
         assert "Description" in texts[1]  # table header repeated on continuation pages
+
+    def test_lf_rounds_like_the_screen(self):
+        """Half away from zero from the shortest decimal, as Intl.NumberFormat does in the app."""
+        assert [_lf(v) for v in (5.55, 8.25, 1.45, 0.05, -5.55)] == ["5.6", "8.3", "1.5", "0.1", "-5.6"]
+        assert _lf(249.35) == "249.4" and _lf(12345.65) == "12,345.7" and _lf(3) == "3.0"
+
+    def test_summary_lf_matches_the_takeoff_screen(self):
+        """The API rounds LF to 2 dp; 5.55 shows as 5.6 in the app, so the PDF must too
+        (``f"{5.55:.1f}"`` is "5.5")."""
+        s = sheet("P1.0")
+        pipes = [pipe(s.id, 5.0, "GAS", 1.0), pipe(s.id, 8.0, "VENT", 2.0), pipe(s.id, 249.0, "SAN", 4.0)]
+        t = build_takeoff("p", [s], pipes, [], [], settings())
+        quantities = {"GAS": (5.55, 6.05), "VENT": (8.25, 9.15), "SAN": (249.35, 274.25)}
+        for line in t.lines:
+            if line.category == "pipe":
+                line.quantity, line.quantity_with_waste = quantities[line.system]
+        text = kit.Document(to_marked_pdf([], t, "Rounding"))[0].get_text()
+        for shown in ("5.6", "6.1", "8.3", "9.2", "249.4", "274.3"):
+            assert shown in text, shown
+        for wrong in ("5.5\n", "8.2\n", "249.3", "274.2"):
+            assert wrong not in text, wrong
 
     def test_many_pipes_render_quickly(self, tmp_path):
         src = make_source_pdf(tmp_path / "big.pdf", [(2592, 1728, 0)])

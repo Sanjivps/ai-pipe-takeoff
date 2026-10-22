@@ -31,6 +31,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Mapping, Optional
 
 import cv2
@@ -79,6 +80,14 @@ def _tint(color: str, amount: float = 0.82) -> str:
     r, g, b = _hex_to_rgb(color)
     mix = [round(255 * (c + (1.0 - c) * amount)) for c in (r, g, b)]
     return "".join(f"{v:02X}" for v in mix)
+
+
+def _lf(v: float) -> str:
+    """Linear feet to one decimal, rounded as the app shows them (half away from zero, from the
+    shortest decimal of the value): 5.55 -> "5.6", 249.35 -> "249.4", like ``Intl.NumberFormat``.
+    ``f"{5.55:.1f}"`` gives "5.5" (binary value), so the PDF disagreed with the screen."""
+    d = Decimal(repr(float(v))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return f"{d:,.1f}"
 
 
 def _date_text(dt: datetime) -> str:
@@ -854,6 +863,7 @@ def to_marked_pdf(
     sources = _SourceCache()
     problems: list[str] = []
     bookmarks: list[tuple[str, int]] = []  # (title, 0-based page in `out`)
+    numbered: list[tuple[_PageMarker, int]] = []  # marked pages to number once the summary is in
     if include_existing is None:
         include_existing = any(line.existing for line in takeoff.lines)
     try:
@@ -875,7 +885,9 @@ def to_marked_pdf(
                 try:
                     view = src.engine.load_page(mp.page_index)
                     try:
-                        _PageMarker(out, page, view, mp, fonts, project_name, takeoff, include_existing).draw()
+                        marker = _PageMarker(out, page, view, mp, fonts, project_name, takeoff, include_existing)
+                        marker.draw()
+                        numbered.append((marker, len(out.pages) - 1))
                     finally:
                         view.close()
                 except Exception:  # keep the clean page rather than failing the export
@@ -886,6 +898,14 @@ def to_marked_pdf(
 
         # Written into `out` itself, in front of the drawings.
         n_summary = _SummaryWriter(out, fonts, takeoff, project_name, problems).build()
+        # Every page says where it sits in the whole file ("Page 5 of 8"), so a printed or
+        # forwarded copy shows whether pages are missing.
+        total = len(out.pages)
+        for marker, index in numbered:
+            try:
+                marker.stamp_page_number(index + n_summary + 1, total)
+            except Exception:  # a page number is not worth failing the export
+                log.exception("marked pdf: page number failed on %s", marker.mp.title_label)
 
         with out.open_outline() as outline:
             outline.root.append(pikepdf.OutlineItem("Takeoff summary", 0))
@@ -1014,8 +1034,8 @@ class _SummaryWriter:
         s = self.t.summary
         hangers = int(round(sum(line.quantity for line in self.t.lines if line.category == "hanger")))
         kpis = [
-            ("PIPE (LF)", f"{s.total_pipe_ft:,.1f}"),
-            ("PIPE INCL. WASTE (LF)", f"{s.total_pipe_ft_with_waste:,.1f}"),
+            ("PIPE (LF)", _lf(s.total_pipe_ft)),
+            ("PIPE INCL. WASTE (LF)", _lf(s.total_pipe_ft_with_waste)),
             ("FITTINGS (EA)", f"{s.fittings:,}"),
             *([("COUPLINGS, COMPUTED (EA)", f"{s.couplings:,}")] if s.couplings else []),
             ("FIXTURES (EA)", f"{s.fixtures:,}"),
@@ -1051,7 +1071,7 @@ class _SummaryWriter:
             bar_x, bar_w = x + 140, col_w - 140 - 64
             self._box(bar_x, y + 3, bar_x + bar_w, y + 9, fill=_BAND)
             self._box(bar_x, y + 3, bar_x + max(1.0, bar_w * lf / top), y + 9, fill=rgb)
-            self._text(x + col_w, y + 9, f"{lf:,.1f} LF", self.FS, bold=True, right=True)
+            self._text(x + col_w, y + 9, f"{_lf(lf)} LF", self.FS, bold=True, right=True)
         self.y += rows * 12 + 12
 
     def _table_header(self) -> None:
@@ -1080,7 +1100,7 @@ class _SummaryWriter:
                 current = line.category
                 self._ensure(self.ROW_H * 2 + 4, table_header=True)
                 total = totals[current]
-                total_text = f"{total:,.1f} LF" if line.unit == "LF" else f"{int(round(total)):,} EA"
+                total_text = f"{_lf(total)} LF" if line.unit == "LF" else f"{int(round(total)):,} EA"
                 if current == "fitting" and couplings:  # "206 EA" next to a 124 KPI needs explaining
                     total_text = f"{int(round(total)) - couplings:,} EA + {couplings:,} computed couplings"
                 self._box(self.M, self.y, self.W - self.M, self.y + self.ROW_H, fill=_BAND)
@@ -1095,9 +1115,9 @@ class _SummaryWriter:
         lf = line.unit == "LF"
         cells: dict[str, str] = {
             "Description": line.description,
-            "Qty": f"{line.quantity:,.1f}" if lf else f"{int(round(line.quantity)):,}",
+            "Qty": _lf(line.quantity) if lf else f"{int(round(line.quantity)):,}",
             "Unit": line.unit,
-            "w/ Waste": f"{line.quantity_with_waste:,.1f}" if lf else "",
+            "w/ Waste": _lf(line.quantity_with_waste) if lf else "",
             "Sticks": f"{line.sticks:,}" if line.sticks is not None else "",
             "Unit $": f"{line.unit_cost:,.2f}" if line.unit_cost is not None else "",
             "Extended $": f"{line.extended_cost:,.2f}" if line.extended_cost is not None else "",
@@ -1136,9 +1156,10 @@ class _SummaryWriter:
             self.y += 11 * len(wrapped) + 2
 
     def _footers(self) -> None:
-        n = self.count
+        # Numbered against the whole file: the marked-up drawings already follow these pages.
+        n = len(self.doc.pages)
         left = self.f.fit(f"{self.project}  ·  Piping takeoff summary", 7, self.W / 2)
-        for i in range(n):
+        for i in range(self.count):
             self.page = self.doc.pages[i]
             self.shape = pdfdraw.Shape(self.H)
             self._text(self.M, self.H - self.M / 2, left, 7, color=_MUTED)
@@ -1194,6 +1215,7 @@ class _PageMarker:
         self.W = float(view.width)
         self.H = float(view.height)
         self.k = min(3.0, max(0.75, max(self.W, self.H) / 1224.0))  # stroke/text scale vs an 11x17 sheet
+        self.box = view.box  # the page box, kept for stamp_page_number after the view is closed
         self.m = pdf_engine.invert(view.rotation_matrix)  # display -> unrotated page space
         self.rot = int(view.rotation) % 360
         self.ink = np.zeros((1, 1), dtype=np.float32)
@@ -1240,7 +1262,7 @@ class _PageMarker:
     # -- main
     def draw(self) -> None:
         self.ink = self._ink_mask()  # display-space render of the clean page, before anything changes
-        x0, _, _, y1 = self.view.box  # unrotated page space -> PDF: origin at the box's top-left
+        x0, _, _, y1 = self.box  # unrotated page space -> PDF: origin at the box's top-left
         shape = pdfdraw.Shape(y1, x0)
         self._draw_pipes(shape)
         self._draw_fittings(shape)
@@ -1371,10 +1393,10 @@ class _PageMarker:
         order = {code: i for i, code in enumerate(SYSTEMS)}
         for code in sorted(st.by_system, key=lambda c: (order.get(c, len(order)), c)):
             lf = st.by_system[code]
-            rows.append(("system", code, f"{system_name(code)}  {lf:,.1f} LF" if lf > 0 else f"{system_name(code)}"))
+            rows.append(("system", code, f"{system_name(code)}  {_lf(lf)} LF" if lf > 0 else f"{system_name(code)}"))
         if st.existing_ft > 0 or any(p.existing for p in self.mp.pipes):
             note = "counted" if self.include_existing else "not counted"
-            rows.append(("existing", None, f"Existing, {note}  {st.existing_ft:,.1f} LF"))
+            rows.append(("existing", None, f"Existing, {note}  {_lf(st.existing_ft)} LF"))
         if st.unmeasured:
             runs = "pipe" if st.unmeasured == 1 else "pipes"
             rows.append(("unmeasured", None, f"No length (not to scale)  {st.unmeasured} {runs}"))
@@ -1514,14 +1536,14 @@ class _PageMarker:
                                      ("NTS" if sheet.scale.nts else "not set"))
         n_fit = sum(st.fittings.values())
         runs = f"{st.runs} {'pipe' if st.runs == 1 else 'pipes'}"
-        pipe = f"Pipe {st.pipe_ft:,.1f} LF ({runs})"
+        pipe = f"Pipe {_lf(st.pipe_ft)} LF ({runs})"
         existing = None
         if st.existing_ft > 0:
             # Existing (E) pipe is counted only when the takeoff includes it; say which.
             if self.include_existing:
-                pipe = f"Pipe {st.pipe_ft:,.1f} LF ({runs}, incl. {st.existing_ft:,.1f} LF existing)"
+                pipe = f"Pipe {_lf(st.pipe_ft)} LF ({runs}, incl. {_lf(st.existing_ft)} LF existing)"
             else:
-                existing = f"Existing {st.existing_ft:,.1f} LF not counted"
+                existing = f"Existing {_lf(st.existing_ft)} LF not counted"
         parts = [
             title,
             pipe,
@@ -1534,7 +1556,8 @@ class _PageMarker:
             parts.append("NOT INCLUDED IN TAKEOFF")
         parts.append(f"{self.project} · {_date_text(self.takeoff.generated_at)}")
         text = "   |   ".join(parts)
-        max_w = self.W - 2 * max(10.0, 0.012 * self.W) - 10 * k
+        # Room on the right for the page number (stamp_page_number, once the summary is in).
+        max_w = self.W - 2 * max(10.0, 0.012 * self.W) - 10 * k - self._page_number_width() - 6 * k
         text = self.f.fit(text, fs, max_w)
         x0 = max(10.0, 0.012 * self.W)
         y1 = self.H - max(4.0, 0.006 * self.H)
@@ -1542,4 +1565,23 @@ class _PageMarker:
         shape.draw_rect(self._rect(*box))
         shape.finish(color=_RULE, fill=_WHITE, width=0.5 * k, fill_opacity=0.9)
         self._text(shape, x0 + 5 * k, y1 - 3.8 * k, text, fs, bold=False)
+
+    def _page_number_width(self, text: str = "Page 999 of 999") -> float:
+        return self.f.width(text, 7.0 * self.k) + 10 * self.k
+
+    def stamp_page_number(self, number: int, total: int) -> None:
+        """"Page 5 of 8" at the bottom right, in a box like the footer's (after the summary is
+        written, when the page's place in the file is known)."""
+        k = self.k
+        fs = 7.0 * k
+        text = f"Page {number} of {total}"
+        x1 = self.W - max(10.0, 0.012 * self.W)
+        y1 = self.H - max(4.0, 0.006 * self.H)
+        box = (x1 - self._page_number_width(text), y1 - 12 * k, x1, y1)
+        x0, _, _, top = self.box
+        shape = pdfdraw.Shape(top, x0)
+        shape.draw_rect(self._rect(*box))
+        shape.finish(color=_RULE, fill=_WHITE, width=0.5 * k, fill_opacity=0.9)
+        self._text(shape, box[0] + 5 * k, y1 - 3.8 * k, text, fs, bold=False)
+        shape.commit(self.doc, self.page)
 

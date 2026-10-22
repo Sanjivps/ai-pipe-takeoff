@@ -82,4 +82,5 @@ def export_pdf(
 ) -> Response:
     project = get_or_404(session, Project, project_id)
     data = takeoff_service.export_pdf(session, project, include_existing, takeoff_service.parse_sheet_ids(sheet_ids))
-    return _attachment(data, "application/pdf", project, "pdf")
+    # "…-takeoff-markup-YYYYMMDD.pdf": not mixed up with the Excel export's "…-takeoff-…" name.
+    return _attachment(data, "application/pdf", project, "pdf", "takeoff-markup")
