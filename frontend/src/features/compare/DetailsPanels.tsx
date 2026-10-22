@@ -10,7 +10,7 @@ import { Badge, Button, Table, TBody, TD, TH, THead, TR } from '@/components/ui'
 import { cn } from '@/lib/cn';
 import { formatInteger, formatNumber } from '@/lib/format';
 
-import { Collapse } from '@/features/takeoff/Collapse';
+import { Collapse } from '@/components/ui/Collapse';
 
 import { ATTENTION_REASONS, REASON_LABELS } from './compareModel';
 import type { AcceptanceCheck, CorrectionEffort, ManualLine } from './types';
@@ -66,7 +66,7 @@ export function NotComparedPanel({ lines }: { lines: ManualLine[] }) {
       title={`Lines not compared (${formatInteger(lines.length)})`}
       summary={
         attention > 0 ? (
-          <Badge tone="warning">{attention} to check</Badge>
+          <Badge tone="warning">{formatInteger(attention)} to check</Badge>
         ) : (
           'Subtotals and out-of-scope lines'
         )
@@ -189,10 +189,10 @@ export function CorrectionPanel({ effort }: { effort: CorrectionEffort | null })
     <Disclosure
       title="Correction effort"
       summary={[
-        `${effort.additions} added`,
-        `${effort.edits} edited`,
-        effort.deletions !== null ? `${effort.deletions} deleted` : null,
-        `${effort.verified} verified`,
+        `${formatInteger(effort.additions)} added`,
+        `${formatInteger(effort.edits)} edited`,
+        effort.deletions !== null ? `${formatInteger(effort.deletions)} deleted` : null,
+        `${formatInteger(effort.verified)} verified`,
         minutes ? `about ${formatNumber(minutes, { digits: 0 })} min of review` : null,
       ]
         .filter(Boolean)

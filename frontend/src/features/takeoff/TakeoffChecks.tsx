@@ -8,8 +8,9 @@ import { Fragment, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { cn } from '@/lib/cn';
+import { formatInteger, pluralize } from '@/lib/format';
 
-import { Collapse } from './Collapse';
+import { Collapse } from '@/components/ui/Collapse';
 import {
   groupWarnings,
   isFlaggedItemsWarning,
@@ -43,9 +44,7 @@ export function TakeoffChecks({
           Before you export
         </h3>
         <p className="num text-xs text-ink-subtle">
-          {toFix === 0
-            ? 'Nothing to check'
-            : `${toFix} ${toFix === 1 ? 'thing' : 'things'} to check`}
+          {toFix === 0 ? 'Nothing to check' : `${formatInteger(toFix)} to check`}
         </p>
       </div>
       <ul className="divide-y divide-line">
@@ -95,9 +94,9 @@ function CheckRow({
             )}
           />
           <span className="num truncate font-medium text-ink">{group.title}</span>
-          {group.warnings.length > 1 && group.kind !== 'fix' ? (
+          {group.warnings.length > 1 ? (
             <span className="num shrink-0 text-xs text-ink-subtle">
-              {group.warnings.length} notes
+              {pluralize(group.warnings.length, 'note')}
             </span>
           ) : null}
         </button>

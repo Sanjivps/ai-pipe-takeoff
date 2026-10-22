@@ -7,7 +7,7 @@
  */
 import type { SheetOut, Takeoff, TakeoffCategory, TakeoffLine, TakeoffUnit } from '@/api/types';
 import { sharedSheetNumbers, sheetLabel, type FileNames } from '@/features/projects/sheetModel';
-import { EMPTY, formatNumber } from '@/lib/format';
+import { EMPTY, formatNumber, pluralize } from '@/lib/format';
 
 /** Display order of categories; unknown categories (if the server adds any) follow. */
 export const CATEGORY_ORDER: readonly TakeoffCategory[] = ['pipe', 'fitting', 'fixture', 'hanger'];
@@ -533,7 +533,7 @@ const leadingCount = (warnings: readonly string[]) => {
   return n ? Number(n.replace(/,/g, '')) : null;
 };
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many: string) => pluralize(n, one, many);
 
 function groupTitle(kind: WarningKind, warnings: readonly string[]): string {
   const n = leadingCount(warnings);
@@ -551,7 +551,7 @@ function groupTitle(kind: WarningKind, warnings: readonly string[]): string {
     case 'scale':
       return warnings.length === 1 ? 'A sheet needs its scale' : 'Sheets need their scale';
     case 'fix':
-      return warnings.length === 1 ? fixTitle(warnings[0]!) : `${warnings.length} things to check`;
+      return warnings.length === 1 ? fixTitle(warnings[0]!) : 'Check these on the drawings';
     case 'not_counted':
       return 'Not counted in this takeoff';
   }

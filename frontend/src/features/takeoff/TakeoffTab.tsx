@@ -1,7 +1,8 @@
 /**
  * Route `/projects/:projectId/takeoff`: the material takeoff.
  *
- * One summary card (approval status, then the headline quantities), measured pipe by system
+ * One summary card (approval status, then what only the takeoff adds to the project header's
+ * figures: pipe with waste, vertical pipe, couplings, cost), measured pipe by system
  * beside what to check before exporting, then the grouped table with its filters (existing
  * work, sheets, one system). Exports use the same filters, except the system filter, which
  * only narrows the table. The page prints cleanly (landscape, chrome hidden).
@@ -37,6 +38,7 @@ import {
   formatInteger,
   formatNumber,
   formatRelativeDate,
+  pluralize,
 } from '@/lib/format';
 import { useDelayedFlag } from '@/lib/motion';
 import { useVocabulary } from '@/lib/systems';
@@ -57,8 +59,6 @@ import {
   type PipeBreakdown,
 } from './takeoffModel';
 
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${formatInteger(n)} ${n === 1 ? one : many}`;
 const lf = (n: number) => formatNumber(n, { digits: 0 });
 
 export function TakeoffTab() {
@@ -111,7 +111,7 @@ export function TakeoffTab() {
         description={
           data && hasTakeoff ? (
             <span className="num inline-flex flex-wrap items-center gap-x-2">
-              <span>{plural(sheetCount, 'sheet')}</span>
+              <span>{pluralize(sheetCount, 'sheet')}</span>
               <MetaDot />
               <span>
                 Updated{' '}
@@ -156,7 +156,6 @@ export function TakeoffTab() {
           projectId={projectId}
           takeoff={data}
           sheets={sheets.data}
-          countedSheets={countedSheets}
           sheetLinks={sheetLinks}
           hasIncludedSheets={includedSheets.length > 0}
           filtered={filtered}
@@ -202,7 +201,6 @@ function TakeoffBody({
   projectId,
   takeoff,
   sheets,
-  countedSheets,
   sheetLinks,
   hasIncludedSheets,
   filtered,
@@ -211,8 +209,6 @@ function TakeoffBody({
   projectId: string;
   takeoff: Takeoff;
   sheets: SheetOut[] | undefined;
-  /** Included sheets within the sheet filter: the ones this takeoff is built from. */
-  countedSheets: SheetOut[];
   /** Takeoff sheet label -> sheet id. */
   sheetLinks: ReadonlyMap<string, string>;
   hasIncludedSheets: boolean;
@@ -237,12 +233,7 @@ function TakeoffBody({
     return (
       <div className="flex flex-col gap-6">
         {takeoff.approval ? (
-          <SummaryCard
-            projectId={projectId}
-            takeoff={takeoff}
-            countedSheets={countedSheets}
-            filtered={filtered}
-          />
+          <SummaryCard projectId={projectId} takeoff={takeoff} filtered={filtered} />
         ) : null}
         {hasIncludedSheets ? renderControls(null) : null}
         {checks}
@@ -258,7 +249,7 @@ function TakeoffBody({
           }
           description={
             noSheets
-              ? 'Upload a drawing set. The takeoff is built from its plumbing and mechanical sheets.'
+              ? 'Add a drawing set. The takeoff is built from its plumbing and mechanical sheets.'
               : analyzing
                 ? 'Pipe, fittings and fixtures appear here as each sheet finishes.'
                 : 'Include sheets on the Sheets tab, or trace pipe on a sheet by hand.'
@@ -270,7 +261,7 @@ function TakeoffBody({
                 className={buttonClasses({ variant: noSheets ? 'primary' : 'secondary' })}
               >
                 {noSheets ? <Upload aria-hidden="true" /> : null}
-                {noSheets ? 'Upload drawings' : 'Go to sheets'}
+                {noSheets ? 'Add drawings' : 'Go to sheets'}
               </Link>
             )
           }
@@ -301,12 +292,7 @@ function TakeoffBody({
         </Callout>
       ) : null}
 
-      <SummaryCard
-        projectId={projectId}
-        takeoff={takeoff}
-        countedSheets={countedSheets}
-        filtered={filtered}
-      />
+      <SummaryCard projectId={projectId} takeoff={takeoff} filtered={filtered} />
 
       <div
         className={cn(
@@ -346,22 +332,20 @@ function TakeoffBody({
 function SummaryCard({
   projectId,
   takeoff,
-  countedSheets,
   filtered,
 }: {
   projectId: string;
   takeoff: Takeoff;
-  countedSheets: SheetOut[];
   filtered: boolean;
 }) {
   const { summary } = takeoff;
   const pipe = pipeBreakdown(takeoff);
-  const counted = countedSheets.length;
-  const reviewed = countedSheets.filter((s) => s.reviewed).length;
   const couplings = summary.couplings ?? 0;
   const priced = isPriced(takeoff);
   const hasLines = takeoff.lines.length > 0;
 
+  // The project header already shows measured pipe, fittings, fixtures and review progress;
+  // this card keeps what only the takeoff has: waste, vertical pipe, couplings, cost.
   return (
     <div className="rounded-md border border-line bg-surface">
       <ApprovalPanel
@@ -374,32 +358,29 @@ function SummaryCard({
         <div className="overflow-x-auto border-t border-line">
           <StatGroup
             aria-label="Takeoff totals"
-            className="min-w-[720px] rounded-none border-0 bg-transparent [&>*]:py-4"
+            className="min-w-[480px] rounded-none border-0 bg-transparent [&>*]:py-4"
           >
             <StatTile
               label={
                 <span className="inline-flex items-center gap-1">
-                  Measured pipe
+                  With waste
                   <PipeHelp pipe={pipe} />
                 </span>
               }
-              value={pipe.measured}
-              format={lf}
-              unit="LF"
-              note={
-                pipe.vertical > 0
-                  ? `${lf(pipe.plan)} plan + ${lf(pipe.vertical)} vertical`
-                  : 'Measured on the plans'
-              }
-            />
-            <StatTile
-              label="With waste"
               value={pipe.withWaste}
               format={lf}
               unit="LF"
-              note={`+${formatNumber(pipe.wastePct)}% waste`}
+              note={`${lf(pipe.measured)} LF measured + ${formatNumber(pipe.wastePct)}% waste`}
             />
-            <StatTile label="Fittings" value={summary.fittings} format={formatInteger} unit="EA" />
+            {pipe.vertical > 0 ? (
+              <StatTile
+                label="Vertical pipe"
+                value={pipe.vertical}
+                format={lf}
+                unit="LF"
+                note="Risers, included in measured pipe"
+              />
+            ) : null}
             {couplings > 0 ? (
               <StatTile
                 label="Couplings"
@@ -409,27 +390,6 @@ function SummaryCard({
                 note="Worked out per material"
               />
             ) : null}
-            <StatTile label="Fixtures" value={summary.fixtures} format={formatInteger} unit="EA" />
-            <StatTile
-              label="Sheets reviewed"
-              value={reviewed}
-              format={formatInteger}
-              unit={`of ${formatInteger(counted)}`}
-              note={
-                counted === 0 ? (
-                  'No sheet is included'
-                ) : reviewed < counted ? (
-                  <Link
-                    to={`/projects/${projectId}/sheets?review=1`}
-                    className="focus-ring rounded-sm font-medium text-accent-fg hover:underline print:hidden"
-                  >
-                    Review the rest
-                  </Link>
-                ) : (
-                  'All reviewed'
-                )
-              }
-            />
             {priced ? (
               <StatTile
                 label="Priced material"
@@ -459,18 +419,18 @@ function PipeHelp({ pipe }: { pipe: PipeBreakdown }) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label="How measured pipe is counted"
+          aria-label="How pipe with waste is counted"
           className="focus-ring -m-0.5 rounded-full p-0.5 text-ink-subtle transition-colors duration-fast hover:text-ink print:hidden"
         >
           <Info className="size-3.5" aria-hidden="true" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80" aria-label="How measured pipe is counted">
+      <PopoverContent align="start" className="w-80" aria-label="How pipe with waste is counted">
         <div className="flex flex-col gap-3 text-sm text-ink-muted">
-          <p className="font-medium text-ink">How measured pipe is counted</p>
+          <p className="font-medium text-ink">How pipe with waste is counted</p>
           <dl className="flex flex-col gap-1">
             {row('Pipe measured on the plans', `${lf(pipe.plan)} LF`)}
-            {pipe.vertical > 0 ? row('Vertical riser pipe', `${lf(pipe.vertical)} LF`) : null}
+            {pipe.vertical > 0 ? row('Vertical pipe (risers)', `${lf(pipe.vertical)} LF`) : null}
             {pipe.existing > 0 ? row('Existing pipe (included)', `${lf(pipe.existing)} LF`) : null}
             <div className="my-0.5 border-t border-line" />
             {row('Measured pipe', `${lf(pipe.measured)} LF`, true)}
@@ -500,8 +460,8 @@ function TakeoffSkeleton() {
           <Skeleton className="h-6 w-28 rounded" />
           <Skeleton className="h-4 w-80" />
         </div>
-        <div className="grid grid-cols-5 divide-x divide-line border-t border-line">
-          {Array.from({ length: 5 }, (_, i) => (
+        <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+          {Array.from({ length: 3 }, (_, i) => (
             <div key={i} className="flex flex-col gap-2 px-4 py-4">
               <Skeleton className="h-3 w-20" />
               <Skeleton className="h-6 w-24" />

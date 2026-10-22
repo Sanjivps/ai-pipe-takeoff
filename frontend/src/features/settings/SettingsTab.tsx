@@ -27,14 +27,14 @@ import {
   Switch,
   toast,
 } from '@/components/ui';
+import { Collapse } from '@/components/ui/Collapse';
 import { useAuth, useCanEdit } from '@/features/auth';
 import { ExcelTemplateCard } from '@/features/exports/ExcelTemplateCard';
 import { cn } from '@/lib/cn';
+import { pluralize } from '@/lib/format';
 import { prefersReducedMotion } from '@/lib/motion';
 import { useHotkeys } from '@/lib/useHotkeys';
 import { useVocabulary } from '@/lib/systems';
-
-import { Collapse } from '@/features/takeoff/Collapse';
 
 import { MaterialsTable } from './MaterialsTable';
 import { CouplingSettings, VerticalPipeSettings } from './RiserCouplingSettings';
@@ -346,7 +346,9 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
         <Section
           id="specs"
           title="Materials from specifications"
-          description="Read from the specification sheets in this project. A pipe’s own label (such as 4″ S PVC) wins over these rules, and these win over Materials."
+          description={
+            'Read from the specification sheets in this project. A pipe’s own label (such as 4" S PVC) wins over these rules, and these win over Materials.'
+          }
           status={savesRightAway}
         >
           <SpecMaterialsBody projectId={projectId} readOnly={readOnly} />
@@ -433,7 +435,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
             <p className="flex items-center gap-2 text-sm text-ink">
               <span aria-hidden="true" className="size-2 rounded-full bg-warning" />
               {showErrors && hasErrors(errors)
-                ? `Unsaved changes: ${errorCount(errors)} ${errorCount(errors) === 1 ? 'field needs' : 'fields need'} fixing`
+                ? `Unsaved changes: ${pluralize(errorCount(errors), 'field needs', 'fields need')} fixing`
                 : 'Unsaved changes'}
             </p>
             <div className="flex items-center gap-2">

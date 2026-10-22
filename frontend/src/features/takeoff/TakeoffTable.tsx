@@ -206,7 +206,7 @@ function LineRow({
     </span>
   );
   return (
-    <TR className="hover:[&>td]:bg-subtle">
+    <TR className="[&:hover>td]:bg-subtle">
       <TD
         className={cn(
           indent ? 'group-data-[dense]/table:pl-8' : 'group-data-[dense]/table:pl-4',

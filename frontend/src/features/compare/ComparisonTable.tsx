@@ -17,6 +17,9 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
   IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   RowActions,
   Table,
   TBody,
@@ -27,6 +30,7 @@ import {
   TR,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
+import { pluralize } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
 
 import { refsBySheet } from '@/features/takeoff/traceModel';
@@ -157,7 +161,7 @@ function Row({
 }) {
   const tone = differenceTone(row.status, true);
   return (
-    <TR className="hover:[&>td]:bg-subtle">
+    <TR className="[&:hover>td]:bg-subtle">
       <TD className="group-data-[dense]/table:pl-9">
         <span className="text-ink">{rowName(row)}</span>
         {row.existing ? (
@@ -207,53 +211,83 @@ function cell(value: number, unit: 'LF' | 'EA') {
   );
 }
 
+/** Where a row's quantities come from: a short summary that opens the full list. */
 function Sources({ row }: { row: ComparisonRow }) {
-  const ours = row.our_sheets.length ? row.our_sheets.join(', ') : null;
+  const sheets = row.our_sheets.length ? row.our_sheets.join(', ') : null;
   const manual = row.manual_refs.length;
-  if (!ours && !manual) return <span className="text-ink-faint">—</span>;
-  const details = (
-    <span className="flex flex-col gap-2 py-1">
-      {ours ? (
-        <span className="flex flex-col">
-          <span className="font-medium">Takeoff</span>
-          {Object.entries(row.our_by_sheet).map(([sheet, qty]) => (
-            <span key={sheet} className="num">
-              {sheet}: {formatAmount(qty, row.unit)} {row.unit}
-            </span>
-          ))}
-        </span>
-      ) : null}
-      {manual ? (
-        <span className="flex flex-col">
-          <span className="font-medium">Manual takeoff</span>
-          {row.manual_refs.slice(0, 8).map((ref) => (
-            <span key={`${ref.worksheet}-${ref.row}`}>
-              {ref.worksheet} row {ref.row}
-              {ref.sheet_ref ? ` (${ref.sheet_ref})` : ''}: “{ref.text}” —{' '}
-              <span className="num">
-                {formatAmount(ref.quantity, row.unit)} {row.unit}
-              </span>
-            </span>
-          ))}
-          {row.manual_refs.length > 8 ? <span>+{row.manual_refs.length - 8} more</span> : null}
-        </span>
-      ) : null}
-    </span>
-  );
+  if (!sheets && !manual) return <span className="text-ink-faint">—</span>;
+  const hidden = manual - MANUAL_REFS_SHOWN;
   return (
-    <Tooltip content={details}>
-      <span className="block cursor-default truncate text-xs text-ink-muted" tabIndex={0}>
-        {ours ?? <span className="text-ink-subtle">Not on any sheet</span>}
-        {manual ? (
-          <span className="text-ink-subtle">
-            {' · '}
-            {manual === 1 ? `row ${row.manual_refs[0]!.row}` : `${manual} rows`}
-          </span>
-        ) : null}
-      </span>
-    </Tooltip>
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Where ${row.label} comes from`}
+          className="focus-ring -mx-1 block max-w-full truncate rounded-sm px-1 text-left text-xs text-ink-muted transition-colors duration-fast hover:text-ink hover:underline hover:decoration-line-strong hover:underline-offset-2"
+        >
+          {sheets ?? <span className="text-ink-subtle">Not on any sheet</span>}
+          {manual ? (
+            <span className="text-ink-subtle">
+              {' · '}
+              {manual === 1 ? `row ${row.manual_refs[0]!.row}` : pluralize(manual, 'row')}
+            </span>
+          ) : null}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-96 p-0" aria-label={`Where ${row.label} comes from`}>
+        <div className="flex max-h-80 flex-col gap-3 overflow-y-auto p-3 text-sm">
+          <p className="font-medium text-ink">{row.label}</p>
+          {sheets ? (
+            <section className="flex flex-col gap-1">
+              <h4 className="text-xs font-medium text-ink-subtle">Takeoff</h4>
+              <dl className="flex flex-col gap-0.5">
+                {Object.entries(row.our_by_sheet).map(([sheet, qty]) => (
+                  <div key={sheet} className="flex items-baseline justify-between gap-6">
+                    <dt className="text-ink">{sheet}</dt>
+                    <dd className="num text-ink-muted">
+                      {formatAmount(qty, row.unit)} {row.unit}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ) : null}
+          {manual ? (
+            <section className="flex flex-col gap-1">
+              <h4 className="text-xs font-medium text-ink-subtle">Manual takeoff</h4>
+              <ul className="flex flex-col gap-1.5">
+                {row.manual_refs.slice(0, MANUAL_REFS_SHOWN).map((ref) => (
+                  <li
+                    key={`${ref.worksheet}-${ref.row}`}
+                    className="flex items-baseline justify-between gap-6"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-ink" title={ref.text}>
+                        “{ref.text}”
+                      </span>
+                      <span className="block text-xs text-ink-subtle">
+                        {ref.worksheet}, row {ref.row}
+                        {ref.sheet_ref ? ` · ${ref.sheet_ref}` : ''}
+                      </span>
+                    </span>
+                    <span className="num shrink-0 text-ink-muted">
+                      {formatAmount(ref.quantity, row.unit)} {row.unit}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {hidden > 0 ? (
+                <p className="text-xs text-ink-subtle">{pluralize(hidden, 'more row')}</p>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
+
+const MANUAL_REFS_SHOWN = 8;
 
 function ShowRowOnDrawing({
   row,
@@ -296,9 +330,7 @@ function ShowRowOnDrawing({
           <DropdownMenuItem key={g.sheetId} onSelect={() => navigate(href(g))}>
             <span className="num flex w-full items-center justify-between gap-6">
               <span className="font-medium">{g.label}</span>
-              <span className="text-xs text-ink-subtle">
-                {g.ids.length} {g.ids.length === 1 ? 'item' : 'items'}
-              </span>
+              <span className="text-xs text-ink-subtle">{pluralize(g.ids.length, 'item')}</span>
             </span>
           </DropdownMenuItem>
         ))}

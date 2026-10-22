@@ -16,7 +16,7 @@ import { DEFAULT_COUPLING_RULES } from '@/api/typesRisers';
 import { Button, Callout, Field, IconButton, Input, NumberInput, Switch } from '@/components/ui';
 import { useRiserReport } from '@/features/risers/api';
 import { cn } from '@/lib/cn';
-import { formatNumber } from '@/lib/format';
+import { formatNumber, pluralize } from '@/lib/format';
 
 function formatElevation(ft: number): string {
   const sign = ft < 0 ? '-' : '';
@@ -67,7 +67,7 @@ export function VerticalPipeSettings({
         )}
         {report.data ? (
           <p className="num mt-3 text-xs text-ink-subtle">
-            {counted.length} riser{counted.length === 1 ? '' : 's'} counted,{' '}
+            {pluralize(counted.length, 'riser')} counted,{' '}
             {formatNumber(report.data.total_vertical_ft, { digits: 1 })} LF of vertical pipe.
           </p>
         ) : null}
@@ -170,7 +170,7 @@ export function VerticalPipeSettings({
         <div className="p-4">
           <Callout
             tone="warning"
-            title={`${unmeasured.length} riser${unmeasured.length === 1 ? ' isn’t' : 's aren’t'} counted yet`}
+            title={`${pluralize(unmeasured.length, 'riser isn’t', 'risers aren’t')} counted yet`}
           >
             <ul className="mt-1 flex list-disc flex-col gap-0.5 pl-4 text-xs">
               {(report.data?.warnings ?? []).slice(0, 8).map((w) => (
@@ -225,7 +225,10 @@ export function CouplingSettings({
             </thead>
             <tbody>
               {shown.map((r, i) => (
-                <tr key={i} className="border-t border-line align-top">
+                <tr
+                  key={i}
+                  className="border-t border-line align-top [&:hover>td]:bg-subtle [&>td]:transition-colors [&>td]:duration-fast"
+                >
                   <td className="whitespace-nowrap px-4 pb-2 pt-3 font-medium leading-5 text-ink">
                     {r.name}
                   </td>
@@ -363,7 +366,7 @@ function KeywordsInput({
           onKeyDown={onKeyDown}
           onBlur={commit}
           placeholder={words.length === 0 ? 'Add a word' : ''}
-          className="h-5 w-0 min-w-2 flex-1 focus:min-w-16 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-faint"
+          className="h-5 w-0 min-w-2 flex-1 focus:min-w-16 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-subtle"
         />
       )}
     </div>

@@ -74,7 +74,8 @@ function TotalTile({ total }: { total: ComparisonTotal }) {
           <span className="num text-right text-ink-muted">{formatAmount(total.theirs, 'EA')}</span>
         </span>
         <span className="num text-xs text-ink-subtle">
-          {total.rows_matched} of {total.rows} rows match
+          {formatInteger(total.rows_matched)} of {formatInteger(total.rows)}{' '}
+          {total.rows === 1 ? 'row matches' : 'rows match'}
         </span>
       </dd>
     </div>

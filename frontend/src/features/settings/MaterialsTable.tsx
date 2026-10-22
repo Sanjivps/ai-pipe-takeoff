@@ -100,7 +100,7 @@ export function MaterialsTable({
           const err = showErrors ? errors[index] : null;
           const row = `Row ${index + 1}`;
           return (
-            <TR key={index} className="align-top hover:[&>td]:bg-subtle">
+            <TR key={index} className="align-top [&:hover>td]:bg-subtle">
               <TD className="pl-3">
                 <Select
                   size="sm"

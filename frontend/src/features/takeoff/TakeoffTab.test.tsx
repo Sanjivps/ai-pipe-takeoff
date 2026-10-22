@@ -146,13 +146,20 @@ describe('TakeoffTab', () => {
 
     expect(await screen.findByRole('heading', { name: 'Takeoff' })).toBeInTheDocument();
     await screen.findByLabelText('Takeoff totals');
-    expect(tile('Measured pipe')).toHaveTextContent('190 LFMeasured on the plans');
-    expect(tile('With waste')).toHaveTextContent('209 LF+10% waste');
-    expect(tile('Fittings')).toHaveTextContent('12 EA');
-    expect(tile('Fixtures')).toHaveTextContent('6 EA');
-    // No couplings in this takeoff: no couplings figure.
-    expect(within(screen.getByLabelText('Takeoff totals')).queryByText('Couplings')).toBeNull();
-    expect(tile('Sheets reviewed')).toHaveTextContent(/^Sheets reviewed1\s*of 2Review the rest$/);
+    expect(tile('With waste')).toHaveTextContent('209 LF190 LF measured + 10% waste');
+    // The project header shows measured pipe, fittings, fixtures and review progress: the
+    // takeoff card doesn't repeat them. No couplings or vertical pipe here: no such figures.
+    const totals = within(screen.getByLabelText('Takeoff totals'));
+    for (const label of [
+      'Measured pipe',
+      'Fittings',
+      'Fixtures',
+      'Sheets reviewed',
+      'Couplings',
+      'Vertical pipe',
+    ]) {
+      expect(totals.queryByText(label)).toBeNull();
+    }
     // Nothing changed since the tab opened: no figure is highlighted as changed.
     expect(screen.getByLabelText('Takeoff totals').querySelector('.flash-change')).toBeNull();
     expect(screen.getByRole('region', { name: 'Not approved yet' })).toBeInTheDocument();
@@ -166,6 +173,7 @@ describe('TakeoffTab', () => {
 
     // Warnings are grouped by what to do, each with its fix.
     const checks = screen.getByRole('region', { name: 'Before you export' });
+    expect(within(checks).getByText('3 to check')).toBeInTheDocument();
     expect(
       within(checks)
         .getAllByRole('listitem')
@@ -175,6 +183,38 @@ describe('TakeoffTab', () => {
       '1 sheet not marked reviewedShow sheets',
       'Pipe without a lengthOpen P1.0B',
     ]);
+  });
+
+  it('shows vertical pipe and couplings when the takeoff has them', async () => {
+    const base = takeoff();
+    mockProjectServer({
+      sheets,
+      takeoff: {
+        ...base,
+        lines: [
+          ...base.lines,
+          line({
+            item_type: 'riser',
+            description: '4" PVC DWV Sch 40 — Sanitary / Waste — vertical (risers)',
+            quantity: 30,
+            quantity_with_waste: 33,
+          }),
+        ],
+        summary: {
+          ...base.summary,
+          total_pipe_ft: 220,
+          total_pipe_ft_with_waste: 242,
+          couplings: 14,
+        },
+      },
+    });
+    renderRoute(URL);
+    await screen.findByLabelText('Takeoff totals');
+    expect(tile('With waste')).toHaveTextContent('242 LF220 LF measured + 10% waste');
+    expect(tile('Vertical pipe')).toHaveTextContent(
+      '30 LFRisers, included in measured pipe',
+    );
+    expect(tile('Couplings')).toHaveTextContent('14 EAWorked out per material');
   });
 
   it('narrows the table to one system from the bars', async () => {
@@ -366,7 +406,8 @@ describe('TakeoffTab', () => {
     );
     // The last selected sheet can't be cleared (an empty filter would mean "all").
     expect(within(panel).getByRole('checkbox', { name: /P1.0A/ })).toBeDisabled();
-    expect(tile('Sheets reviewed')).toHaveTextContent(/^Sheets reviewed1\s*of 1All reviewed$/);
+    // The header counts the sheets the filtered takeoff is built from.
+    expect(screen.getByText('1 sheet')).toBeInTheDocument();
   });
 
   it('downloads exports with the current filters', async () => {
@@ -407,7 +448,7 @@ describe('TakeoffTab', () => {
     expect(await screen.findByText('No drawings yet')).toBeInTheDocument();
     // Nothing to export yet.
     expect(screen.queryByRole('button', { name: 'Export to Excel' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Upload drawings' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Add drawings' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets`,
     );

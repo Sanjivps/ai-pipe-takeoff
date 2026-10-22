@@ -325,7 +325,7 @@ describe('sheet labels in warnings', () => {
     );
     expect([...ids]).toEqual([
       ['P1.0A (Set rev A.pdf)', '1'],
-      ['Page 3', '2'],
+      ['Sheet 3 (unnumbered)', '2'],
       ['P1.0A (Set rev B.pdf)', '3'],
     ]);
   });
@@ -357,7 +357,9 @@ describe('sheet labels in warnings', () => {
 
   it('matches whole labels only, longest first', () => {
     expect(splitWarning('P1.0A and P10 and XP1', ['P1'])).toEqual(['P1.0A and P10 and XP1']);
-    expect(splitWarning('Page 30 is a scan', ['Page 3'])).toEqual(['Page 30 is a scan']);
+    expect(splitWarning('Sheet 30 (unnumbered) is a scan', ['Sheet 3'])).toEqual([
+      'Sheet 30 (unnumbered) is a scan',
+    ]);
     expect(splitWarning('P1.0A (Set B.pdf) has no scale', ['P1.0A', 'P1.0A (Set B.pdf)'])).toEqual([
       { label: 'P1.0A (Set B.pdf)' },
       ' has no scale',
@@ -381,7 +383,7 @@ describe('compact sheet labels', () => {
     expect(baseSheetLabel('P1.0A (Set rev B.pdf)')).toBe('P1.0A');
     expect(baseSheetLabel('P1.0A (file 2)')).toBe('P1.0A');
     expect(baseSheetLabel('P1.0A #2')).toBe('P1.0A');
-    expect(baseSheetLabel('Page 3 (Scan.PDF)')).toBe('Page 3');
+    expect(baseSheetLabel('Sheet 3 (unnumbered) (Scan.PDF)')).toBe('Sheet 3 (unnumbered)');
     // Not a copy suffix: left alone.
     expect(baseSheetLabel('P1.0 (A)')).toBe('P1.0 (A)');
   });
