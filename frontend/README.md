@@ -55,9 +55,9 @@ src/
     cn.ts                class merge (clsx + tailwind-merge)
   components/
     ui/                  design-system primitives, import from '@/components/ui'
-    layout/              app shell: TopBar, Breadcrumbs, NavTabs, Page*, ErrorBoundary, 404
+    layout/              app shell: TopBar, Breadcrumbs, NavTabs, Page*, command palette, 404
   dev/
-    UiGallery.tsx        dev-only kitchen sink at /__ui
+    UiGallery.tsx        dev-only design-system gallery at /dev/ui
   features/
     projects/            ProjectsPage, ProjectPage (tab layout), SheetsTab, DocumentsPanel
                          (upload queue, re-analyze), CAD badges (cad.ts)
@@ -190,61 +190,20 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
 
 ## Design system
 
-The tool should be calm and trustworthy: light theme, neutral slate grays, one deep blue
-accent, 1px borders rather than shadows, small radii, and no gradients or decorative motion.
-The drawing and the numbers are the product, so the chrome stays quiet.
+The full specification is **[docs/design/DESIGN_SYSTEM.md](../docs/design/DESIGN_SYSTEM.md)**:
+principles, tokens, layout, every component and when to use it, motion, icons and the voice
+and microcopy guide. In short: calm, precise, fast and honest. A light theme of neutral slate
+greys with one deep blue accent (#1F4BB5), 1px borders rather than shadows, radii of 6px
+(controls), 8px (cards) and 12px (dialogs), self-hosted Inter, tabular numbers, and short
+motion (120 / 180 / 240 ms, reduced to fades under `prefers-reduced-motion`).
 
-### Tokens (Tailwind classes)
-
-| Token                                                                                              | Use                                                                              |
-| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `bg-canvas`                                                                                        | app background (#F7F8FA)                                                         |
-| `bg-surface`                                                                                       | cards, panels, top bar, inputs (white)                                           |
-| `bg-subtle` / `bg-muted`                                                                           | hover rows and zebra / chips, skeletons, pressed                                 |
-| `text-ink`, `text-ink-muted`, `text-ink-subtle`, `text-ink-faint`                                  | primary, secondary, tertiary, placeholder text                                   |
-| `border-line`, `border-line-strong`                                                                | default borders / inputs and emphasized dividers                                 |
-| `accent` (`bg-accent`, `text-accent`, `bg-accent-subtle`, `text-accent-fg`, `border-accent-muted`) | the single accent, deep drafting blue #1F4BB5; primary actions, selection, focus |
-| `success`, `warning`, `danger` (+ `-subtle`, `-fg`)                                                | status only, always paired with text or an icon                                  |
-
-Piping **system colors** come from `/api/meta` through `useVocabulary().systemColor(code)`.
-Use them for overlays, legends and `ColorDot`s, never for UI chrome.
-
-- **Type**: Inter. Body text is 14px (`text-base`). Scale: `text-2xs` 11, `xs` 12, `sm` 13,
-  `base` 14, `lg` 16, `xl` 18, `2xl` 20, `3xl` 24 (page titles), `4xl` 30. Use sentence case
-  and no all-caps labels.
-- **Numbers**: add `num` (tabular figures) to every quantity, and right-align numeric
-  columns (`<TD numeric>`). Format with `lib/format` so missing values show as an em dash.
-- **Spacing**: 8px grid. Use even Tailwind steps (`2`, `4`, `6`, `8` = 8/16/24/32px); `1`/`3`
-  (4/12px) only inside controls.
-- **Radii**: `rounded` 4px for controls and badges, `rounded-md` 6px for cards, dialogs and popovers.
-- **Elevation**: `shadow-xs` on buttons/inputs, `shadow-popover` for menus, `shadow-dialog`
-  for modals. Cards are flat with a border.
-- **Controls**: heights are 28 (`sm`), 32 (`md`, the default) and 40px (`lg`).
-- **Focus**: every interactive element shows a ring. Use the `focus-ring` class on custom ones.
-- **Motion**: only in response to user actions (open, confirm). `prefers-reduced-motion` is respected globally.
-
-### Components (`@/components/ui`)
-
-`Button` (primary/secondary/ghost/danger, sm/md/lg, `loading`), `buttonClasses()` for links,
-`IconButton` (required `label`, tooltip, `pressed`), `Field` (label/hint/error wiring),
-`Input`, `Textarea`, `NumberInput` (fractions, clamp, arrow-key step, unit suffix), `Select`
-(options with color dots, groups), `Switch`, `Checkbox` (indeterminate), `Badge` (tones, dot),
-`Card`/`CardHeader`/`CardBody`/`CardFooter`, `Dialog`/`DialogContent`, `ConfirmDialog` (async
-confirm), `DropdownMenu*`, `Tabs*`, `Tooltip`, `Popover*`, `toast`/`useToast` (+ `ToastProvider`),
-`Spinner`, `ProgressBar` (determinate/indeterminate), `Skeleton`, `EmptyState`, `Kbd`
-(`combo="mod+z"` renders per platform), table primitives (`TableContainer`, `Table`, `THead`
-sticky, `TBody zebra`, `TR selected`, `TH numeric sort onSort`, `TD numeric`, `TFoot`,
-`TableEmptyRow`), `SegmentedControl` (radio group), `FileDropzone` (validation, keyboard),
-`ColorDot`.
-
-In development, open **`/__ui`** to see every primitive and its states (`src/dev/UiGallery.tsx`;
-the route is compiled out of production builds).
-
-Layout (`@/components/layout`): `PageContainer`, `PageHeader`, `NavTabs`, `useBreadcrumbs`,
-`ErrorBoundary`, `ErrorPanel`, `ComingSoon`, `FullPageSpinner`, `NotFoundPage`.
-
-### Copy
-
-Write plain, specific, sentence-case text. Buttons name their action ("Upload drawings",
-"Delete project"), and the toast uses the same verb ("Project deleted"). Errors say what
-happened and what to do, without apologizing. An empty state should offer the next step.
+- Tokens: CSS variables in `src/index.css`, Tailwind names in `tailwind.config.ts`
+  (`bg-canvas`, `bg-surface`, `text-ink-muted`, `border-line`, `bg-accent`, `text-success-fg` ...).
+  Never use hex or raw palette colors in feature code.
+- Primitives: `@/components/ui`. App shell: `@/components/layout` (top bar, page and section
+  headers, `NavTabs`, ⌘K command palette with `useRegisterCommands`, shortcuts sheet, error
+  panel). Motion helpers: `@/lib/motion`.
+- In development, open **`/dev/ui`** for every token and primitive in every state
+  (`src/dev/UiGallery.tsx`; compiled out of production builds).
+- Piping **system colors** come from `/api/meta` through `useVocabulary().systemColor(code)`.
+  They are data: use them for overlays, legends and `ColorDot`s, never for UI chrome.
