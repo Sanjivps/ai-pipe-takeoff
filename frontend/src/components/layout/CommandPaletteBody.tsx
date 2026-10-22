@@ -341,6 +341,8 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
         <Command.Input
           value={search}
           onValueChange={setSearch}
+          // The body loads after the dialog opens, so focus the field once it mounts.
+          autoFocus
           placeholder={
             projectId ? 'Search sheets, projects and actions…' : 'Search projects and actions…'
           }

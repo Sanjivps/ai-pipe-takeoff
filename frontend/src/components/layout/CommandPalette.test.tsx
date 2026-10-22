@@ -40,8 +40,8 @@ describe('command palette', () => {
 
     await user.keyboard('{Control>}k{/Control}');
     const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
-    expect(within(dialog).getByRole('combobox')).toHaveFocus();
     expect(await within(dialog).findByRole('option', { name: /Export to Excel/ })).toBeVisible();
+    expect(within(dialog).getByRole('combobox')).toHaveFocus();
     expect(within(dialog).getByRole('option', { name: /Go to Takeoff/ })).toBeInTheDocument();
     expect(within(dialog).getByRole('option', { name: /New project/ })).toBeInTheDocument();
   });
