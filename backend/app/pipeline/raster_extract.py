@@ -1985,14 +1985,16 @@ def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray
 #: best partner is as good as the best.
 PEN_TONE_WEIGHT = 2.0
 PEN_MARGIN = 0.15
+PEN_DASH_PENALTY = 0.5
 
 
 def _pen_distance(a: _Line, b: _Line) -> float:
-    """How unlike the pens of two strokes are: ink-width ratio (log) and darkness; strokes of
-    different line types (solid / dashed) are never the same pen."""
-    if bool(a.dash) != bool(b.dash):
-        return math.inf
-    return abs(math.log(max(a.ink, 1e-3) / max(b.ink, 1e-3))) + PEN_TONE_WEIGHT * abs(a.tone - b.tone)
+    """How unlike the pens of two strokes are: ink-width ratio (log), darkness, and line type
+    (solid / dashed)."""
+    d = abs(math.log(max(a.ink, 1e-3) / max(b.ink, 1e-3))) + PEN_TONE_WEIGHT * abs(a.tone - b.tone)
+    # a faint solid line on a noisy scan breaks into pieces that pass for dashes, so a dash
+    # mismatch weighs heavily without ruling the pair out
+    return d + (PEN_DASH_PENALTY if bool(a.dash) != bool(b.dash) else 0.0)
 
 
 def _parallel_pairs(lines: Sequence[_Line], geo: _Geo, gmin: float, gmax: float,
