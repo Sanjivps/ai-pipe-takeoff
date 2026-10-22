@@ -454,7 +454,7 @@ def _write_summary(
     _set(ws["A2"], project_name).font = _SUBTITLE_FONT
     ws.row_dimensions[1].height = 24
     stamp = stamp or approval_stamp(None)
-    color, fill = _STAMP_STYLES.get(stamp.state, _STAMP_STYLES["draft"])
+    color, fill = _STAMP_STYLES.get(stamp.tone, _STAMP_STYLES["draft"])
     banner = _set(ws["A3"], stamp.text)
     banner.font = Font(bold=True, color=color)
     for col in "ABCDE":
@@ -497,7 +497,8 @@ def _write_summary(
     for label, value, fmt in info:
         _set(ws.cell(row=row, column=1), label).font = _LABEL_FONT
         cell = _set(ws.cell(row=row, column=2), value, fmt)
-        cell.font = Font(bold=True)
+        # the status reads in the stamp's colour (green, amber); a draft stays in ink
+        cell.font = Font(bold=True, color=color) if label == "Status" and stamp.tone != "draft" else Font(bold=True)
         cell.alignment = Alignment(horizontal="left")
         row += 1
 
@@ -1018,9 +1019,10 @@ class _SummaryWriter:
         sheets = ", ".join(self.t.sheets_included) if n else "none"
         meta = f"Generated {_date_text(self.t.generated_at)}   ·   {n} {'sheet' if n == 1 else 'sheets'} included: {sheets}"
         self._text(self.M, self.y + 49, self.f.fit(meta, 8, self.W - 2 * self.M), 8, color=_MUTED)
-        # Approval stamp, top right: APPROVED by … / DRAFT — not approved / CHANGED SINCE APPROVAL.
+        # Approval stamp, top right: APPROVED by … / APPROVED, REVIEW OPEN by … (amber, with the open
+        # work under it) / DRAFT — not approved / CHANGED SINCE APPROVAL.
         stamp = approval_stamp(getattr(self.t, "approval", None))
-        tone = {"approved": (0.09, 0.40, 0.20), "changed": (0.57, 0.25, 0.05)}.get(stamp.state, _MUTED)
+        tone = {"approved": (0.09, 0.40, 0.20), "changed": (0.57, 0.25, 0.05)}.get(stamp.tone, _MUTED)
         half = (self.W - 2 * self.M) / 2
         text = self.f.fit(stamp.headline, 9, half, True)
         self._text(self.W - self.M, self.y + 16, text, 9, bold=True, color=tone, right=True)

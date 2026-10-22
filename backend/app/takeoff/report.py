@@ -4,7 +4,8 @@
   ``approved_by``, ``approved_at``, ``note``) into the line every export prints:
   ``APPROVED by Dana on 2026-10-21``, ``DRAFT — not approved`` or
   ``CHANGED SINCE APPROVAL — approved by Dana on 2026-10-21``. An approval given with review
-  work open says so: ``APPROVED by Dana on 2026-10-21 — open at approval: 38 items to review,
+  work open says so, in the app's words and the changed stamp's amber (``tone``):
+  ``APPROVED, REVIEW OPEN by Dana on 2026-10-21 — open at approval: 38 items to review,
   3 sheets not reviewed`` (``open_work``). The approval is read with
   ``getattr`` so a takeoff without the field (older server, tests) is simply a draft.
 * :func:`without_pricing` blanks every cost field. Pricing is outside the takeoff scope, so
@@ -44,6 +45,14 @@ class ApprovalStamp:
     def headline(self) -> str:
         """``text`` without the open-work qualifier (for a short stamp with it on its own line)."""
         return self.text.removesuffix(f" — {self.open_work}") if self.open_work else self.text
+
+    @property
+    def tone(self) -> StampState:
+        """The stamp's colour: an approval given with review work open draws in the changed
+        stamp's amber, not the clean approval's green (``state`` stays "approved")."""
+        if self.state == "approved" and self.open_work:
+            return "changed"
+        return self.state
 
 
 def _get(obj: Any, name: str) -> Any:
@@ -85,7 +94,7 @@ def approval_stamp(approval: Any) -> ApprovalStamp:
     if bool(_get(approval, "stale")):
         return ApprovalStamp("changed", f"CHANGED SINCE APPROVAL — approved{who}{when}", by, at, note)
     open_work = _open_work(approval)
-    text = f"APPROVED{who}{when}" + (f" — {open_work}" if open_work else "")
+    text = f"APPROVED, REVIEW OPEN{who}{when} — {open_work}" if open_work else f"APPROVED{who}{when}"
     return ApprovalStamp("approved", text, by, at, note, open_work)
 
 

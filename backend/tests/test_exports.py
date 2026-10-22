@@ -92,9 +92,14 @@ class TestApprovalStamp:
     def test_open_review_work_at_approval(self):
         open_ = approval_stamp(_approval(open_sheets=3, open_items=38))
         assert open_.text == (
-            "APPROVED by Dana Ruiz on 2026-10-20 — open at approval: 38 items to review, 3 sheets not reviewed"
+            "APPROVED, REVIEW OPEN by Dana Ruiz on 2026-10-20 — open at approval: 38 items to review, "
+            "3 sheets not reviewed"
         )
-        assert open_.headline == "APPROVED by Dana Ruiz on 2026-10-20"
+        assert open_.headline == "APPROVED, REVIEW OPEN by Dana Ruiz on 2026-10-20"
+        # still an approval, drawn in the changed stamp's amber; a clean approval stays green
+        assert (open_.state, open_.tone) == ("approved", "changed")
+        assert approval_stamp(_approval()).tone == "approved"
+        assert approval_stamp(_approval(approved=False)).tone == "draft"
         one = approval_stamp(_approval(open_sheets=1))
         assert one.text.endswith("— open at approval: 1 sheet not reviewed")
         # nothing open, or an approval recorded before the counts were kept: no qualifier
@@ -337,6 +342,8 @@ class TestApprovalInExports:
             (None, "DRAFT — not approved", "F3F4F6"),
             (_approval(), "APPROVED by Dana Ruiz on 2026-10-20", "DCFCE7"),
             (_approval(stale=True), "CHANGED SINCE APPROVAL — approved by Dana Ruiz on 2026-10-20", "FEF3C7"),
+            (_approval(open_items=38), "APPROVED, REVIEW OPEN by Dana Ruiz on 2026-10-20 — open at approval: "
+                                       "38 items to review", "FEF3C7"),
         ],
     )
     def test_summary_tab_banner(self, project, approval, text, fill):
@@ -344,8 +351,13 @@ class TestApprovalInExports:
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Client", project.sheets)))
         ws = wb["Summary"]
         assert ws["A3"].value == text and ws["A3"].fill.fgColor.rgb.endswith(fill)
+        ink = {"F3F4F6": "374151", "DCFCE7": "166534", "FEF3C7": "92400E"}[fill]
+        assert ws["A3"].font.color.rgb.endswith(ink)
         values = {r[0]: r[1] for r in ws.iter_rows(min_col=1, max_col=2, values_only=True) if r[0]}
         assert values["Status"] == text
+        status = next(r[1] for r in ws.iter_rows(min_col=1, max_col=2) if r[0].value == "Status")
+        if approval is not None:  # the status cell reads in the stamp's colour; a draft in ink
+            assert status.font.color.rgb.endswith(ink)
 
     def test_approval_note_and_explicit_argument(self, project):
         wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Client", project.sheets,
@@ -864,7 +876,8 @@ class TestTemplateApi:
         assert client.post(f"/api/projects/{pid}/approve", json={}).status_code == 200
         approved = load_workbook(io.BytesIO(client.get(f"/api/projects/{pid}/export.xlsx?template=1").content))
         assert approved["Material Takeoff"]["G5"].value == "Unknown user"  # "Estimator:" = the approver
-        assert approved.properties.subject.startswith("APPROVED by Unknown user on ")
+        # approved with review open (a fresh analysis): the stamp says so
+        assert approved.properties.subject.startswith("APPROVED, REVIEW OPEN by Unknown user on ")
         assert client.delete(f"/api/projects/{pid}/approve").status_code == 204
         ws = wb["Material Takeoff"]
         assert ws["B4"].value == "Client Clinic" and ws["B8"].value and ws["E8"].value > 0
