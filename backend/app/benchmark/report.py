@@ -13,6 +13,7 @@ renderers; the HTML has no scripts.
 from __future__ import annotations
 
 import html
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -109,13 +110,18 @@ def _signed(v: float, unit: str) -> str:
     digits = 1 if unit == "LF" else 0
     if abs(v) < (0.05 if unit == "LF" else 0.5):
         return "0"
-    return f"{v:+,.{digits}f}"
+    return _minus(f"{v:+,.{digits}f}")
+
+
+def _minus(text: str) -> str:
+    """A true minus sign (−), as the app shows differences, not a hyphen."""
+    return "−" + text[1:] if text.startswith("-") else text
 
 
 def _pct(v: Optional[float]) -> str:
     if v is None:
         return "—"
-    return "0.0%" if abs(v) < 0.05 else f"{v:+.1f}%"
+    return "0.0%" if abs(v) < 0.05 else _minus(f"{v:+.1f}%")
 
 
 def _plural(n: int, one: str, many: Optional[str] = None) -> str:
@@ -245,6 +251,46 @@ def _summary(inp: ReportInput) -> list[Block]:
     return out
 
 
+#: How each sheet was produced, in a client's words (the table keeps the precise terms).
+_KIND_WORDS = {
+    "Vector": "drawn in CAD",
+    "Vector, little linework": "little linework",
+    "Scanned (image)": "scanned",
+    "Mixed": "scanned with CAD linework",
+}
+
+
+#: How readable each sheet's text is, in plain words.
+_TEXT_WORDS = {
+    "None (image only)": "image only, no text",
+    "Outlined (no text layer)": "text drawn as outlines",
+    "Mostly outlined (very little text)": "text mostly drawn as outlines",
+    "Outlined SHX text, read from CAD comments": "CAD (SHX) text read from comments",
+    "Not checked": "text not checked",
+}
+
+
+def _set_summary(kinds: Counter, texts: Counter, total: int) -> str:
+    """'Drawn in CAD (4), little linework (3); text readable on all 7 sheets.'"""
+    made = ", ".join(f"{_KIND_WORDS.get(k, k.lower())} ({n})" for k, n in kinds.most_common())
+    readable = texts.get("Text layer", 0)
+    if readable == total:
+        text = f"text readable on all {total} sheets" if total > 1 else "text readable"
+    else:
+        others = [f"{_TEXT_WORDS.get(k, k.lower())} ({n})" for k, n in texts.most_common() if k != "Text layer"]
+        text = (f"text readable on {readable} of {total} sheets; " if readable else "") + ", ".join(others)
+    return (made[:1].upper() + made[1:] + "; " + text + ".") if made else text[:1].upper() + text[1:] + "."
+
+
+#: In-app instructions that end some takeoff warnings ("Open the sheet and check them…"): the
+#: report is read outside the app, so they are left out.
+_APP_INSTRUCTIONS = re.compile(r"\s*(?:Open the sheet|Turn off In takeoff|Exclude the cop)[^.]*\.")
+
+
+def _report_warning(text: str) -> str:
+    return _APP_INSTRUCTIONS.sub("", text).strip()
+
+
 def _drawing_set(inp: ReportInput) -> list[Block]:
     out: list[Block] = [Heading("1. Drawing set")]
     docs = list(inp.documents)
@@ -257,10 +303,7 @@ def _drawing_set(inp: ReportInput) -> list[Block]:
     sheets = list(inp.sheets)
     kinds = Counter(_sheet_kind(s) for s in sheets)
     texts = Counter(text_kind(s, inp.sheet_text.get(s.id)) for s in sheets)
-    out.append(Para(
-        f"{_plural(len(sheets), 'sheet')}. Content: " + ", ".join(f"{k.lower()} ({n})" for k, n in kinds.most_common())
-        + ". Text: " + ", ".join(f"{k.lower()} ({n})" for k, n in texts.most_common()) + "."
-    ))
+    out.append(Para(f"{_plural(len(sheets), 'sheet')}. " + _set_summary(kinds, texts, len(sheets))))
     multi = len({s.document_id for s in sheets}) > 1
     file_names = {d.id: d.filename for d in docs}
     rows = []
@@ -332,7 +375,7 @@ def _detected(inp: ReportInput) -> list[Block]:
     ))
     if t.warnings:
         out.append(Para("Open review notes from the takeoff:"))
-        out.append(Bullets(list(t.warnings)))
+        out.append(Bullets([_report_warning(w) for w in t.warnings]))
     return out
 
 
@@ -443,12 +486,12 @@ def _discrepancies(inp: ReportInput) -> list[Block]:
         amb.append(f"{len(no_system)} manual lines name no system (compared on the No system rows or across systems).")
     flagged = next((w for w in c.takeoff_warnings if _is_review_warning(w)), None)
     if flagged:
-        amb.append(flagged)
+        amb.append(_report_warning(flagged))
     out.append(Bullets(amb) if amb else Para("None found."))
 
     out.append(Heading("Repeated details and double counting", level=3))
     rep = [
-        w for w in c.takeoff_warnings
+        _report_warning(w) for w in c.takeoff_warnings
         if any(k in w.lower() for k in ("not-to-scale", "riser", "detail", "counted twice", "share", "repeated", "included twice"))
     ]
     rep.append(

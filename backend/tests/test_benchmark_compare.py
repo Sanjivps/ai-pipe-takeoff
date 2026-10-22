@@ -3,6 +3,7 @@ the workbook, and the synthetic manual takeoffs against a perfect (truth) takeof
 from __future__ import annotations
 
 import io
+import re
 from collections import Counter
 
 import pytest
@@ -295,6 +296,10 @@ def test_report_follows_phase_1_structure():
         assert text in md, text
     assert "PIPE \\| INSULATION" in md  # table cells escape pipes
     assert "<script>" not in md and "<b>" not in md
+    # Client-facing words: how the set was made, no in-app instructions, true minus signs.
+    assert "Drawn in CAD (1), scanned (1), little linework (1); text readable on 1 of 3 sheets" in md
+    assert "Open the sheet" not in md and "3 items are still flagged for review (P1: 3)." in md
+    assert not re.search(r"(?<![\w-])-\d[\d,]*\.?\d*%", md)
 
 
 def test_report_html_escapes_uploaded_text():

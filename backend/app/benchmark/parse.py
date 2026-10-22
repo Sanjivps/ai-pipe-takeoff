@@ -677,7 +677,7 @@ REASONS: dict[str, str] = {
     "unknown_fitting": "Fitting type not recognized. Write it as 90, 45, tee, wye, cross, reducer, coupling or cap.",
     "unknown_fixture": "Fixture type not recognized.",
     "not_recognized": "Not recognized as pipe, a fitting, a valve or a fixture. Check the description or the column mapping.",
-    "existing": "Existing work (E); left out like the project takeoff. Turn on Include existing work to compare it.",
+    "existing": "Existing work, left out like the project takeoff. Set Existing work to Compare in Tolerances to include it.",
 }
 for _code, (_phrases_, _sentence) in vocab.OUT_OF_SCOPE.items():
     REASONS[_code] = _sentence
