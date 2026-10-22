@@ -357,6 +357,8 @@ def drop_fragments(analysis: Any) -> int:
             x = parent[x]
         return x
 
+    fixtures = [shapely.box(*f.bbox).buffer(2.0 * FRAGMENT_JOIN_PT) for f in getattr(analysis, "fixtures", None) or []
+                if getattr(f, "bbox", None) and len(f.bbox) == 4]
     joined = np.zeros(n, dtype=int)
     for k, p in enumerate(pipes):
         if lines[k] is None:
@@ -367,6 +369,10 @@ def drop_fragments(analysis: Any) -> int:
             joined[k] += bool(near)
             for j in near:
                 parent[find(k)] = find(j)
+            if not near and p.size_in is not None and any(fx.contains(shapely.Point(end)) for fx in fixtures):
+                stub[k] = False  # a sized branch ending at a fixture is its connection
+        if p.size_in is not None and _orthogonal(p.points):
+            stub[k] = False  # a sized square branch is a fixture connection (its fixture may be unread)
     groups: dict[int, list[int]] = {}
     for k in range(n):
         groups.setdefault(find(k), []).append(k)
@@ -390,6 +396,15 @@ def drop_fragments(analysis: Any) -> int:
     dropped = set(drop)
     analysis.pipes = [p for k, p in enumerate(pipes) if k not in dropped]
     return len(drop)
+
+
+def _orthogonal(points: Sequence[Sequence[float]]) -> bool:
+    """Every leg of the polyline is horizontal or vertical (within 2 degrees)."""
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        a = math.degrees(math.atan2(abs(y2 - y1), abs(x2 - x1)))
+        if 2.0 < a < 88.0:
+            return False
+    return True
 
 
 def _dashed(style: Optional[str]) -> bool:
