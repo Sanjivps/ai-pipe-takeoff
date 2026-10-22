@@ -173,8 +173,10 @@ Z-order: `z-header` (30) < `z-overlay` (40) < `z-modal` (50) < `z-popover` (60) 
 
 ### 2.9 Focus
 
-Every interactive element shows a **2px accent ring with a 2px offset** on keyboard focus
-(`focus-ring`). Inside clipped containers (rows, list items) use `focus-ring-inset`. Text
+Every interactive element shows a **2px solid accent ring with a 2px offset** on keyboard focus
+(`focus-ring`). Inside clipped containers (rows, list items) use `focus-ring-inset`. The ring
+is the full accent (7.7:1 on white); never thin it with opacity, a focus indicator needs 3:1
+against every surface it sits on (`/80` is the floor). Text
 inputs show an accent border plus a soft 3px ring. Never remove an outline without one of
 these.
 
@@ -335,6 +337,7 @@ project". Never "OK", "Submit", "Yes".
   | `verified` | Verified | success | dot |
   | `unverified` | Unverified | neutral | outlined |
   | `not_started` | Not started | neutral | dot |
+  | `in_review` | In review (some sheets reviewed, not all) | neutral | dot |
   | `queued` | Waiting to start | neutral | dot |
   | `analyzing` | Analyzing | info | spinner |
   | `ready` | Ready to approve | accent | dot |
@@ -378,6 +381,9 @@ Dialog rules:
   **Cancel, then the primary action last**.
 - Initial focus: an element marked `data-autofocus`, else the first field, else the primary
   button. Never the close button. A destructive confirm focuses Cancel.
+- On close, focus returns to the control that opened it (a menu item's menu button). Dialogs
+  are controlled, so `DialogContent` / `DrawerContent` do this with `useReturnFocus`; a custom
+  `DialogPrimitive.Content` (the palette) wires it the same way.
 - Confirm titles read "Delete {thing}?"; the body states the consequence; the button is verb
   + noun ("Delete project").
 - One dialog at a time. Escape closes unless the dialog is saving.
@@ -602,7 +608,7 @@ short.
 | sheet (one page of a set) | page, drawing |
 | takeoff | estimate, BOM, purchase totals |
 | item (a pipe, fitting, fixture, valve, coupling) | object, entity, element |
-| needs review / reviewed | flagged, checked |
+| needs review (a flagged item) / not reviewed (a sheet not yet marked reviewed) / reviewed | flagged, checked |
 | verified (one item confirmed) | accepted, OK'd |
 | approve / approved (the takeoff) | sign off, lock |
 | existing | (E), demo |
@@ -621,7 +627,7 @@ short.
   tokens above pass on both `surface` and `canvas`; `ink-faint` never carries meaning.
 - Visible focus on everything (§2.9). Targets at least 24×24px; viewer toolbar buttons 36px.
 - Never color alone: status = mark + word; selected = tint + edge.
-- Every dialog traps focus and restores it on close (Radix). Every icon-only control has a
+- Every dialog traps focus and returns it to its opener on close (`useReturnFocus`, §4.7). Every icon-only control has a
   label. Live regions: toasts (`status` / `alert`), the palette (combobox + listbox).
 - Respect reduced motion (§5).
 

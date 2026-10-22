@@ -109,7 +109,7 @@
 
   /* Never let a stray focus outline disappear; components use .focus-ring for the standard one. */
   :focus-visible {
-    outline: 2px solid rgb(var(--ring) / 0.7);
+    outline: 2px solid rgb(var(--ring));
     outline-offset: 2px;
   }
 
@@ -143,12 +143,12 @@
 @layer components {
   /** Standard keyboard focus ring for interactive controls (2px accent, 2px offset). */
   .focus-ring {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-2 focus-visible:ring-offset-surface;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface;
   }
 
   /** Inset ring for elements inside clipped containers (table rows, list items, tabs). */
   .focus-ring-inset {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring;
   }
 
   /** Quantities: tabular figures so columns of numbers align. */
