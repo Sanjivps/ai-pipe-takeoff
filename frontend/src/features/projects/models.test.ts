@@ -87,8 +87,10 @@ describe('groupSheets / filters', () => {
     expect(groups.other.map((s) => s.id)).toEqual(['o1']);
   });
 
-  it('flags only included, unreviewed, settled takeoff sheets as needing review', () => {
-    expect(sheets.filter(needsReview).map((s) => s.id)).toEqual(['p1']);
+  it('flags every included, unreviewed, settled sheet as needing review (Other sheets too)', () => {
+    // o1 is listed under Other sheets but counts in the takeoff, like the header's figure.
+    expect(sheets.filter(needsReview).map((s) => s.id)).toEqual(['p1', 'o1']);
+    expect(needsReview(makeSheet({ sheet_type: 'legend', included: false }))).toBe(false);
   });
 
   it('filters by discipline and review state', () => {

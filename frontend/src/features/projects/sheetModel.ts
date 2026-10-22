@@ -103,13 +103,13 @@ export function needsAnalysisAfterMove(sheet: Pick<SheetOut, 'status' | 'is_rast
 }
 
 /**
- * A sheet needs the estimator's review when it is a takeoff drawing that counts toward the
- * takeoff and has not been marked reviewed yet (and is not still being analyzed).
+ * A sheet needs the estimator's review when it counts toward the takeoff and has not been
+ * marked reviewed yet (and is not still being analyzed). Every sheet in the takeoff counts,
+ * also one listed under Other sheets (a riser diagram, a scan taken off by hand): the same
+ * count as the project header's "Sheets reviewed" and the takeoff's "not marked reviewed".
  */
 export function needsReview(sheet: SheetOut): boolean {
-  return (
-    sheetGroupKey(sheet) !== 'other' && sheet.included && !sheet.reviewed && !isSheetBusy(sheet)
-  );
+  return sheet.included && !sheet.reviewed && !isSheetBusy(sheet);
 }
 
 export interface SheetFilters {
