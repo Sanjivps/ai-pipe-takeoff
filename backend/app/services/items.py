@@ -17,7 +17,7 @@ from app.schemas import (
     PipeCreate,
     PipeUpdate,
 )
-from app.services import audit, fitting_sync, risers, validation
+from app.services import audit, fitting_sync, persistence, risers, validation
 from app.services.errors import InvalidInput
 from app.services.geometry import view_for_bbox, view_for_points
 from app.services.scales import ScaleResolver
@@ -294,27 +294,14 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
     before = _bulk_states(selected)
 
     for p in pipes:
-        if system is not None:
-            p.system = system
-        if size is not None:
-            p.size_in = size
-        if body.existing is not None:
-            p.existing = body.existing
-        p.status = "edited"
+        if _assign(p, system=system, size_in=size, existing=body.existing):
+            _mark_edited(p)
     for f in fittings:
-        if system is not None:
-            f.system = system
-        if size is not None:
-            f.size_in = size
-        if fitting_type is not None:
-            f.type = fitting_type
-        if body.existing is not None:
-            f.existing = body.existing
-        f.status = "edited"
+        if _assign(f, system=system, size_in=size, type=fitting_type, existing=body.existing):
+            _mark_edited(f)
     for fx in fixtures:
-        if fixture_type is not None:
-            fx.type = fixture_type
-        fx.status = "edited"
+        if _assign(fx, type=fixture_type):
+            _mark_edited(fx)
     followed = 0
     if pipes and (system is not None or size is not None or body.existing is not None):
         # Fittings selected with the pipes were set explicitly; the others follow the pipes.
@@ -331,6 +318,24 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
     if any(changed.values()):
         summary = _bulk_update_summary(selected, applied)
         _record_bulk(session, sheet, "bulk", selected, summary, changed, applied, followed)
+
+
+def _assign(item: Any, **values: Any) -> bool:
+    """Set the given (non-None) fields on ``item``; True when any of them changed."""
+    changed = False
+    for name, value in values.items():
+        if value is not None and getattr(item, name) != value:
+            setattr(item, name, value)
+            changed = True
+    return changed
+
+
+def _mark_edited(item: Any) -> None:
+    """A bulk edit marks what it changed as edited, but never accepts a symbol-detector
+    suggestion (source ``"detector"``, status ``"auto"``): that takes an explicit verify
+    (bulk ``verify`` or a status PATCH)."""
+    if not (item.source == persistence.DETECTOR_SOURCE and item.status == "auto"):
+        item.status = "edited"
 
 
 #: Per-item before values kept on one bulk event (every item is still linked to it).

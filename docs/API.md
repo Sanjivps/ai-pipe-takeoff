@@ -181,8 +181,13 @@ In production the backend also serves the built SPA from `frontend/dist` with an
 * **Fittings follow their pipes**: changing a pipe's size, system, existing flag or
   geometry, or creating / deleting a pipe, re-derives the untouched detected fittings it
   joins (status `auto`) with the detector's rules: system, sizes (run × branch for tees) and
-  existing. Fittings placed, edited or verified by the estimator never change. Item edits
-  racing a re-analysis that replaced the item return 404.
+  existing. Fittings placed, edited or verified by the estimator never change, and neither do
+  riser marks (their size and system come from the riser note; edit them in the inspector).
+  Item edits racing a re-analysis that replaced the item return 404.
+* **Bulk update** (`BulkItems.op: "update"`) sets `edited` only on the items it actually
+  changed (a verified item that already has the value stays verified) and never accepts a
+  symbol-detector suggestion: the fields change but its status stays `auto`, so it is still
+  left out of the takeoff until a bulk `verify` or a status `PATCH` accepts it.
 * **Existing work**: `PipeOut.existing` and `FittingOut.existing` (a fitting is existing when
   every pipe it joins is). `FittingCreate.existing` / `FittingUpdate.existing` are optional
   (`null` = new / unchanged); `BulkItems.existing` applies to pipes and fittings. The
@@ -293,7 +298,8 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   flagged for review and is **left out of the takeoff** (and its exports) until accepted; the
   takeoff warns "N fixture suggestions from the symbol detector are not counted until
   accepted". There is no separate suggestions API: accepting one is `PATCH` with
-  `status: "verified"` (or any edit, which sets `edited`), dismissing it is `DELETE`, both
+  `status: "verified"` (or any single-item edit, which sets `edited`; a bulk update does not
+  accept it), dismissing it is `DELETE`, both
   recorded in the history. `DETECTOR_AUTO_COUNT=true` stores the detections as ordinary
   low-confidence items instead (fixtures `source: "auto"`, `meta.detector: "symbol"`), counted
   right away; verified, edited and hand-drawn symbols on reviewed sheets become training data

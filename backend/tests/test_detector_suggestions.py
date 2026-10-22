@@ -97,6 +97,50 @@ def test_suggestions_are_stored_flagged_and_left_out_until_accepted(client):
     assert all(f["type"] != "ball_valve" for f in detail["fittings"])
 
 
+def test_bulk_update_never_accepts_suggestions(client):
+    """A lasso selection followed by 'set system' must not count unreviewed suggestions: only an
+    explicit verify accepts them."""
+    pid = client.post("/api/projects", json={"name": "Scan bulk"}).json()["id"]
+    body = upload(client, pid, make_pdf(2)).json()
+    assert wait_job(client, body["job"]["id"])["status"] == "done"
+    plan = client.get(f"/api/projects/{pid}/sheets").json()[0]
+    detail = client.get(f"/api/sheets/{plan['id']}").json()
+    drain = next(f for f in detail["fixtures"] if f["type"] == "floor_drain")
+    valve = next(f for f in detail["fittings"] if f["type"] == "ball_valve")
+    pipe = next(p for p in detail["pipes"] if p["system"] == "CW")
+
+    r = client.post(f"/api/sheets/{plan['id']}/items/bulk", json={
+        "op": "update", "pipe_ids": [pipe["id"]], "fitting_ids": [valve["id"]], "fixture_ids": [drain["id"]],
+        "system": "SAN"})
+    assert r.status_code == 200, r.text
+    detail = client.get(f"/api/sheets/{plan['id']}").json()
+    d = next(f for f in detail["fixtures"] if f["id"] == drain["id"])
+    v = next(f for f in detail["fittings"] if f["id"] == valve["id"])
+    p = next(x for x in detail["pipes"] if x["id"] == pipe["id"])
+    assert (d["source"], d["status"]) == ("detector", "auto")
+    assert (v["source"], v["status"], v["system"]) == ("detector", "auto", "SAN")
+    assert (p["system"], p["status"]) == ("SAN", "edited")
+    takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
+    assert _fixture_lines(takeoff) == {"water_closet": 1}
+    assert "ball_valve" not in _fitting_types(takeoff)
+    assert any("1 fixture suggestion" in w for w in takeoff["warnings"])
+    assert any("1 fitting suggestion" in w for w in takeoff["warnings"])
+
+    # A no-op update leaves a verified item verified (nothing changed on it).
+    client.patch(f"/api/pipes/{pipe['id']}", json={"status": "verified"})
+    client.post(f"/api/sheets/{plan['id']}/items/bulk", json={"op": "update", "pipe_ids": [pipe["id"]], "system": "SAN"})
+    assert next(x for x in client.get(f"/api/sheets/{plan['id']}").json()["pipes"]
+                if x["id"] == pipe["id"])["status"] == "verified"
+
+    r = client.post(f"/api/sheets/{plan['id']}/items/bulk", json={
+        "op": "verify", "fitting_ids": [valve["id"]], "fixture_ids": [drain["id"]]})
+    assert r.status_code == 200, r.text
+    takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
+    assert _fixture_lines(takeoff) == {"water_closet": 1, "floor_drain": 1}
+    assert "ball_valve" in _fitting_types(takeoff)
+    assert not any("suggestion" in w for w in takeoff["warnings"])
+
+
 def test_suggestion_rules_in_the_takeoff_engine():
     s = sheet()
     suggested = fixture(s.id, "floor_drain", None, source="detector")
