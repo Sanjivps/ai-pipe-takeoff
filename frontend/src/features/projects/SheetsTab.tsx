@@ -622,7 +622,8 @@ function SheetsOverview({
       ))}
 
       {sheets.length > 0 ? (
-        <div className="flex flex-col">
+        // Pulled up to the section header: the filters and drawing sets are its controls.
+        <div className="-mt-2 flex flex-col">
           <div className="flex flex-wrap items-center gap-3">
             <div
               className="flex flex-wrap items-center gap-3"
@@ -687,14 +688,17 @@ function SheetsOverview({
             ) : null}
           </div>
           {setsCompact ? (
-            <Collapse open={setsOpen} id={setsId} className="pt-3">
-              <DocumentsPanel
-                projectId={projectId}
-                documents={documents}
-                sheets={sheets}
-                uploads={uploads}
-                bare
-              />
+            <Collapse open={setsOpen} id={setsId}>
+              {/* Padding inside the clipped box: closed, it takes no space at all. */}
+              <div className="pt-3">
+                <DocumentsPanel
+                  projectId={projectId}
+                  documents={documents}
+                  sheets={sheets}
+                  uploads={uploads}
+                  bare
+                />
+              </div>
             </Collapse>
           ) : null}
         </div>

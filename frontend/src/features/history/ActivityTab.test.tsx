@@ -137,7 +137,8 @@ describe('ActivityTab', () => {
       },
     );
     renderRoute(URL);
-    const row = (await screen.findAllByRole('listitem'))[0]!;
+    const today = await screen.findByRole('region', { name: 'Today' });
+    const row = within(today).getAllByRole('listitem')[0]!;
     await waitFor(() => expect(row).toHaveTextContent('Marked P1.0A as reviewed'));
     expect(row.textContent.match(/P1\.0A/g)).toHaveLength(1);
     expect(within(row).getByRole('link', { name: 'P1.0A' })).toHaveAttribute(

@@ -469,7 +469,6 @@ function SheetCardImpl({
         <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
           {statusBadge}
           {toReview > 0 ? <ReviewChip count={toReview} number={number} href={href} /> : null}
-          {showNotes ? <NotesButton notes={warnings} number={number} href={href} /> : null}
         </div>
       </div>
 
@@ -496,6 +495,8 @@ function SheetCardImpl({
             ) : null}
             {showScale ? <ScaleChip sheet={sheet} /> : null}
           </span>
+          {/* Beside the type and scale, so the title row keeps its width for the title. */}
+          {showNotes ? <NotesButton notes={warnings} number={number} href={href} /> : null}
         </div>
         <Figures sheet={sheet} />
       </div>
