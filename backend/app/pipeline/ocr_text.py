@@ -59,7 +59,9 @@ import math
 import re
 import tempfile
 import threading
+import time
 import unicodedata
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, Optional, Sequence
@@ -912,8 +914,47 @@ WORK_OCR = "ocr"  # vector page whose text is drawn as shapes (this module)
 WORK_SCAN = "scan"  # scanned page traced into linework + text (``raster_extract``)
 
 
+def _cgroup_cpu_quota(root: str = "/sys/fs/cgroup") -> Optional[float]:
+    """The CPU quota of this process's cgroup in CPUs (``docker run --cpus=4`` -> 4.0), or
+    None without one. Reads cgroup v2 ``cpu.max``, else v1 ``cpu.cfs_quota_us`` / ``cpu.cfs_period_us``."""
+    from pathlib import Path
+
+    base = Path(root)
+    try:
+        quota, period = (base / "cpu.max").read_text().split()[:2]
+        return None if quota == "max" else max(0.0, float(quota) / float(period)) or None
+    except (OSError, ValueError):
+        pass
+    for sub in ("cpu", "cpu,cpuacct", "cpuacct,cpu"):
+        try:
+            quota_us = float((base / sub / "cpu.cfs_quota_us").read_text().strip())
+            period_us = float((base / sub / "cpu.cfs_period_us").read_text().strip())
+        except (OSError, ValueError):
+            continue
+        return quota_us / period_us if quota_us > 0 and period_us > 0 else None
+    return None
+
+
+def cpu_budget() -> int:
+    """CPUs this process may use, at least 1: ``os.cpu_count()`` narrowed by the CPU
+    affinity mask and the cgroup CPU quota (a container's ``--cpus`` / ``APP_CPUS``), which
+    ``os.cpu_count()`` alone ignores."""
+    import os
+
+    n = os.cpu_count() or 1
+    try:
+        n = min(n, len(os.sched_getaffinity(0)))  # type: ignore[attr-defined]  # Linux only
+    except (AttributeError, OSError):
+        pass
+    quota = _cgroup_cpu_quota()
+    if quota is not None:
+        n = min(n, max(1, int(quota)))
+    return max(1, n)
+
+
 def default_workers() -> int:
-    """Worker processes for page reading: ``OCR_WORKERS`` or min(4, cores - 2), at least 1."""
+    """Worker processes for page reading: ``OCR_WORKERS`` or min(4, CPUs - 2), at least 1
+    (CPUs = :func:`cpu_budget`, so a container's CPU limit counts)."""
     import os
 
     raw = os.environ.get("OCR_WORKERS", "").strip()
@@ -924,7 +965,7 @@ def default_workers() -> int:
             n = 0
         if n > 0:
             return n
-    return max(1, min(4, (os.cpu_count() or 2) - 2))
+    return max(1, min(4, cpu_budget() - 2))
 
 
 @dataclass
@@ -966,10 +1007,36 @@ def complete_page(pdf_path: str, page: PageData, options: ReadOptions) -> PageDa
     return page
 
 
-def _worker_init(threads: int) -> None:
+def _worker_init(threads: int, parent_pid: Optional[int] = None) -> None:
     global _ENGINE_THREADS
     _ENGINE_THREADS = max(1, int(threads))
     logging.basicConfig(level=logging.WARNING)
+    if parent_pid:
+        _watch_parent(parent_pid)
+
+
+#: Seconds between a worker's checks that the process that started it is still alive.
+PARENT_CHECK_S = 2.0
+
+
+def _watch_parent(parent_pid: int, interval: float = PARENT_CHECK_S) -> threading.Thread:
+    """Exit this worker when its parent is gone (re-parented: ``os.getppid()`` changes).
+
+    A server stopped mid-analysis without shutting the pool down (killed, ``--reload``,
+    a crash) would otherwise leave its idle workers waiting on the task queue for ever:
+    each worker holds both ends of that queue, so it never sees end-of-file.
+    """
+    import os
+
+    def watch() -> None:
+        while True:
+            time.sleep(interval)
+            if os.getppid() != parent_pid:
+                os._exit(0)
+
+    t = threading.Thread(target=watch, name="ocr-parent-watch", daemon=True)
+    t.start()
+    return t
 
 
 def _worker_run(pdf_path: str, page: PageData, options: ReadOptions) -> tuple[PageData, float]:
@@ -1036,8 +1103,10 @@ class PageReader:
                 future = self._pool.submit(_worker_run, self.pdf_path, page, self.options)
             self._inflight[page.index] = (future, page, work)
         except Exception:  # noqa: BLE001 - a broken pool: read this page (and the rest) here
-            log.warning("page %d: the reading pool is unavailable; reading in process", page.index, exc_info=True)
             self._inflight.pop(page.index, None)
+            if _SHARED_POOL.stopped(self._pool):
+                raise ReaderStopped() from None
+            log.warning("page %d: the reading pool is unavailable; reading in process", page.index, exc_info=True)
             _SHARED_POOL.broken(self._pool)
             self.workers = 1
             complete_page(self.pdf_path, page, self.options)
@@ -1064,8 +1133,10 @@ class PageReader:
         if not self._inflight:
             return
         futures = {f: i for i, (f, _p, _w) in self._inflight.items()}
-        if block:
-            wait(list(futures), return_when=FIRST_COMPLETED)
+        # wait() alone can miss a future cancelled by the pool's shutdown (left CANCELLED,
+        # never "notified"), so poll: Future.done() counts it.
+        while block and not any(f.done() for f in futures):
+            wait(list(futures), timeout=1.0, return_when=FIRST_COMPLETED)
         for f, index in futures.items():
             if not f.done():
                 continue
@@ -1073,6 +1144,9 @@ class PageReader:
             try:
                 page, seconds = f.result()
             except Exception as exc:  # noqa: BLE001 - worker died: read it here instead
+                if _SHARED_POOL.stopped(self._pool):
+                    self._inflight.clear()
+                    raise ReaderStopped() from None
                 log.warning("page %d: reading on a worker failed; reading in process", index, exc_info=True)
                 from concurrent.futures.process import BrokenProcessPool
 
@@ -1116,15 +1190,23 @@ class PageReader:
 
 
 def _worker_threads(workers: int) -> int:
-    """onnxruntime threads per worker: ``OCR_THREADS``, else cores / workers."""
+    """onnxruntime threads per worker: ``OCR_THREADS``, else CPUs / workers (CPUs =
+    :func:`cpu_budget`: in a container with ``--cpus=4`` and 2 workers, 2 threads each)."""
     import os
 
     try:
         n = int(os.environ.get("OCR_THREADS", "0") or 0)
     except ValueError:
         n = 0
-    cores = os.cpu_count() or workers
-    return max(1, min(cores, n)) if n > 0 else max(1, cores // workers)
+    cores = cpu_budget()
+    return max(1, min(cores, n)) if n > 0 else max(1, cores // max(1, workers))
+
+
+class ReaderStopped(RuntimeError):
+    """The page-reading workers were stopped (server shutdown) while a document was read."""
+
+    def __init__(self) -> None:
+        super().__init__("The server stopped while the drawing set was being read. Run the analysis again.")
 
 
 class _SharedPool:
@@ -1139,6 +1221,35 @@ class _SharedPool:
         self._lock = threading.Lock()
         self._pool: Any = None
         self._users = 0
+        self._stopped: "weakref.WeakSet[Any]" = weakref.WeakSet()  # pools ended by :meth:`stop`
+
+    def stopped(self, pool: Any) -> bool:
+        """``pool`` was ended by :meth:`stop` (its users give up instead of reading in process)."""
+        return pool is not None and pool in self._stopped
+
+    def stop(self, timeout: float = 5.0) -> int:
+        """End the running pool now (server shutdown): cancel queued pages, terminate the
+        worker processes and wait for them. Returns how many processes were stopped. A
+        later :meth:`acquire` starts a fresh pool."""
+        with self._lock:
+            pool, self._pool, self._users = self._pool, None, 0
+            if pool is None:
+                return 0
+            self._stopped.add(pool)
+        procs = list((getattr(pool, "_processes", None) or {}).values())
+        pool.shutdown(wait=False, cancel_futures=True)
+        for p in procs:
+            try:
+                p.terminate()
+            except Exception:  # noqa: BLE001 - already gone
+                pass
+        deadline = time.monotonic() + timeout
+        for p in procs:
+            p.join(max(0.0, deadline - time.monotonic()))
+            if p.is_alive():
+                p.kill()
+                p.join(1.0)
+        return len(procs)
 
     def acquire(self, workers: int) -> Any:
         """The pool (started with ``workers`` processes when none runs); pair with :meth:`release`."""
@@ -1150,7 +1261,7 @@ class _SharedPool:
             if self._pool is None:
                 threads = _worker_threads(workers)
                 self._pool = ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn"),
-                                                 initializer=_worker_init, initargs=(threads,))
+                                                 initializer=_worker_init, initargs=(threads, os.getpid()))
             self._users += 1
             return self._pool
 
@@ -1174,6 +1285,12 @@ class _SharedPool:
 
 
 _SHARED_POOL = _SharedPool()
+
+
+def shutdown_workers(timeout: float = 5.0) -> int:
+    """Terminate the page-reading worker processes (call on server shutdown). Documents
+    being read stop with :class:`ReaderStopped`. Returns how many processes were stopped."""
+    return _SHARED_POOL.stop(timeout)
 
 
 _MAIN_LOCK = threading.Lock()

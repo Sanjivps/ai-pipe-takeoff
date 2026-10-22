@@ -89,6 +89,19 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         jobs.shutdown(wait=False)
+        _stop_page_readers()
+
+
+def _stop_page_readers() -> None:
+    """Terminate the OCR / scan worker processes so a stop mid-analysis leaves none behind."""
+    try:
+        from .pipeline import ocr_text
+
+        stopped = ocr_text.shutdown_workers()
+        if stopped:
+            log.info("stopped %d page-reading worker process(es)", stopped)
+    except Exception:  # noqa: BLE001 - never block shutdown
+        log.warning("could not stop the page-reading workers", exc_info=True)
 
 
 def _mount_spa(app: FastAPI, dist: Path) -> None:
