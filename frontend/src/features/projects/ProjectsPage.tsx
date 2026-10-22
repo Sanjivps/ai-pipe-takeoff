@@ -49,6 +49,7 @@ import {
   Tooltip,
   TR,
 } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { EMPTY, formatDateTime, formatInteger, formatRelativeDate } from '@/lib/format';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
@@ -422,11 +423,22 @@ function ProjectRow({
 
   return (
     <TR interactive onClick={onClick}>
-      <TD className="py-2.5">
-        <Link to={href} className="focus-ring rounded-sm font-medium text-ink hover:text-accent">
+      {/* max-w-0: the name column takes only the space the fixed-width columns leave, so long
+          names and clients truncate to one line each (full text in the title) and every row is
+          the same height (DESIGN_SYSTEM.md §4.3). */}
+      <TD className="max-w-0 py-2.5">
+        {/* The link is its own truncating box, so its focus ring wraps what's visible. */}
+        <Link
+          to={href}
+          title={project.name}
+          className="focus-ring inline-block max-w-full truncate rounded-sm align-top font-medium text-ink hover:text-accent"
+        >
           {project.name}
         </Link>
-        <p className={project.client ? 'text-xs text-ink-muted' : 'text-xs text-ink-subtle'}>
+        <p
+          title={project.client || undefined}
+          className={cn('truncate text-xs', project.client ? 'text-ink-muted' : 'text-ink-subtle')}
+        >
           {project.client || 'No client'}
         </p>
       </TD>
