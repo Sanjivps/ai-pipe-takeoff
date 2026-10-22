@@ -39,7 +39,8 @@ for p in (BACKEND, BACKEND / "tests"):
         sys.path.insert(0, str(p))
 
 ALL_VARIANTS = ("set_basic", "plan_rotated", "plan_layers", "plan_exploded", "plan_samestyle", "plan_halfsize",
-                "plan_shx", "plan_outlined", "set_raster", "set_extended")
+                "plan_shx", "plan_outlined", "set_raster", "set_extended", "set_extended_outlined",
+                "set_extended_raster")
 DESCRIPTIONS = {
     "set_basic": "7-sheet set (cover, legend, plans, enlarged plan + risers, schedules, mechanical)",
     "plan_rotated": "plan page with /Rotate 90",
@@ -52,6 +53,10 @@ DESCRIPTIONS = {
     "set_raster": "the 7-sheet set as ~170 dpi scanned images (raster only), traced from the image",
     "set_extended": "two-level 7-sheet set: risers, valves / in-line components, materials, keyed notes, "
                     "enlarged-plan callouts (reference-only piping on the level plans)",
+    "set_extended_outlined": "set_extended printed half size on 11x17, every glyph a filled outline, no text layer "
+                             "(read with OCR)",
+    "set_extended_raster": "set_extended printed half size on 11x17 and flattened to ~200 dpi grayscale scans "
+                           "(raster only), traced from the image",
 }
 
 
@@ -241,6 +246,12 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
   line weights, tag circles, local OCR of labels, tags and title blocks at 2x the scan resolution)
   and analyzed like vector sheets; every item is flagged for review (“Detected from a scanned
   image — check sizes and runs”). Sheets that cannot be traced stay flagged for manual takeoff.
+  Building and sheet linework (walls, grid lines, ductwork, fixture / equipment outlines, title
+  bars) is set aside as background before the pipe pens are classified; without that step the
+  same set measured +93.8 % LF, 95.9 % recall, 98.5 % FP and 386/135 fittings (docs/SCANNED.md).
+* **set_extended_raster**: the extended set printed half size and scanned is much harder than
+  ``set_raster`` (half-size linework at ~200 dpi: thinner pens, smaller labels and tags); the
+  traced sheets over-count pipe (see the FP column) and every item is flagged for review.
 
 {METHODOLOGY}"""
     path.write_text(text, encoding="utf-8")

@@ -98,6 +98,28 @@
     "system": "100.0%",
     "truth_lf": "530.4"
   },
+  "set_extended_outlined": {
+    "fittings": "77/78",
+    "fixtures": "66.7% / 90.9%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "3/3",
+    "size": "85.9%",
+    "system": "100.0%",
+    "truth_lf": "530.4"
+  },
+  "set_extended_raster": {
+    "fittings": "130/78",
+    "fixtures": "51.5% / 77.3%",
+    "fp": "133.7%",
+    "lf_err": "+110.0%",
+    "recall": "77.4%",
+    "scale": "3/3",
+    "size": "61.0%",
+    "system": "65.3%",
+    "truth_lf": "530.4"
+  },
   "set_raster": {
     "fittings": "187/135",
     "fixtures": "92.7% / 80.9%",
