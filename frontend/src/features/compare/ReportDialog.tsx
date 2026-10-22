@@ -28,9 +28,9 @@ export function ReportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         size="xl"
-        className="h-[calc(100dvh-48px)] max-w-6xl"
+        className="top-[max(16px,2.5vh)] h-[95dvh] max-h-[95dvh] w-[95vw] max-w-[1400px]"
         title="Feasibility report"
-        description="Drawing characteristics, what was detected, the comparison, discrepancies, limitations and a proposed acceptance checklist."
+        description="The drawings, what was detected, the comparison, differences, limitations and a proposed acceptance checklist."
         footer={
           <div className="flex w-full flex-wrap items-center justify-end gap-2">
             <a
@@ -40,7 +40,7 @@ export function ReportDialog({
               className={buttonClasses({ variant: 'ghost' })}
             >
               <ExternalLink aria-hidden="true" />
-              Open in a new tab to print
+              Open in a new tab
             </a>
             <Button
               leftIcon={<FileCode2 />}
@@ -48,7 +48,7 @@ export function ReportDialog({
               disabled={download.pending !== null}
               onClick={() => void download.run('md')}
             >
-              Markdown
+              Download Markdown
             </Button>
             <Button
               variant="primary"
@@ -57,7 +57,7 @@ export function ReportDialog({
               disabled={download.pending !== null}
               onClick={() => void download.run('html')}
             >
-              Download report
+              Download HTML
             </Button>
           </div>
         }
@@ -67,7 +67,7 @@ export function ReportDialog({
             title="Feasibility report"
             srcDoc={report.data}
             sandbox=""
-            className="h-full min-h-[60vh] w-full rounded border border-line bg-white"
+            className="h-full min-h-[60vh] w-full rounded-md border border-line bg-surface"
           />
         ) : report.error ? (
           <ErrorPanel

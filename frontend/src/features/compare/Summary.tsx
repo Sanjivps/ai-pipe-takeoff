@@ -1,0 +1,144 @@
+/**
+ * The comparison at a glance: rows within tolerance as the headline, then pipe, fittings,
+ * valves and fixtures as ours vs manual (two bars and the difference), and pipe per system.
+ */
+import { ProgressBar } from '@/components/ui';
+import { cn } from '@/lib/cn';
+import { formatInteger } from '@/lib/format';
+import { useVocabulary } from '@/lib/systems';
+
+import { RowStatusBadge } from './ComparisonTable';
+import { differenceTone, formatAmount, formatPct, toleranceSummary } from './compareModel';
+import type { Comparison, ComparisonTotal } from './types';
+
+export function ComparisonSummary({ comparison }: { comparison: Comparison }) {
+  const rows = comparison.rows.length;
+  const matched = comparison.status_counts.match ?? 0;
+  return (
+    <section
+      aria-label="Comparison summary"
+      className="grid overflow-hidden rounded-md border border-line bg-surface lg:grid-cols-[minmax(220px,1fr)_minmax(0,3fr)]"
+    >
+      <div className="flex flex-col justify-center gap-2 border-b border-line p-4 lg:border-b-0 lg:border-r">
+        <p className="text-xs font-medium text-ink-muted">Rows within tolerance</p>
+        <p className="num text-2xl font-semibold text-ink">
+          {formatInteger(matched)}
+          <span className="text-base font-medium text-ink-subtle"> of {formatInteger(rows)}</span>
+        </p>
+        <ProgressBar
+          value={rows > 0 ? matched / rows : 0}
+          label="Rows within tolerance"
+          size="sm"
+          tone="success"
+        />
+        <p className="num text-xs text-ink-subtle">
+          {comparison.pipe_agreement_pct !== null
+            ? `${formatAmount(comparison.pipe_agreement_pct, 'LF')}% of pipe length agrees`
+            : toleranceSummary(comparison.settings)}
+        </p>
+      </div>
+      <dl
+        aria-label="Ours compared with the manual takeoff"
+        className="grid grid-cols-2 divide-line md:grid-cols-4 md:divide-x [&>div]:border-line max-md:[&>div:nth-child(-n+2)]:border-b"
+      >
+        {comparison.categories.map((t) => (
+          <TotalTile key={t.key} total={t} />
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function TotalTile({ total }: { total: ComparisonTotal }) {
+  const max = Math.max(total.ours, total.theirs, 1e-9);
+  return (
+    <div className="flex min-w-0 flex-col gap-2 p-4">
+      <dt className="flex items-center justify-between gap-2 text-xs font-medium text-ink-muted">
+        {total.label}
+        <RowStatusBadge status={total.status} />
+      </dt>
+      <dd className="flex flex-col gap-2">
+        <span className="num flex items-baseline gap-1 text-2xl font-semibold text-ink">
+          {formatAmount(total.ours, 'EA')}
+          <span className="text-sm font-medium text-ink-subtle">{total.unit}</span>
+          <span className={cn('ml-auto text-sm font-medium', differenceTone(total.status))}>
+            {formatPct(total.difference_pct)}
+          </span>
+        </span>
+        <span className="grid grid-cols-[48px_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
+          <span className="text-ink-subtle">Ours</span>
+          <Bar fraction={total.ours / max} className="bg-accent" />
+          <span className="num text-right text-ink-muted">{formatAmount(total.ours, 'EA')}</span>
+          <span className="text-ink-subtle">Manual</span>
+          <Bar fraction={total.theirs / max} className="bg-ink-faint" />
+          <span className="num text-right text-ink-muted">{formatAmount(total.theirs, 'EA')}</span>
+        </span>
+        <span className="num text-xs text-ink-subtle">
+          {total.rows_matched} of {total.rows} rows match
+        </span>
+      </dd>
+    </div>
+  );
+}
+
+function Bar({ fraction, className }: { fraction: number; className: string }) {
+  return (
+    <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+      <span
+        className={cn(
+          'block h-full rounded-full transition-[width] duration-slow ease-out',
+          className,
+        )}
+        style={{ width: `${Math.max(fraction > 0 ? 2 : 0, Math.min(1, fraction) * 100)}%` }}
+      />
+    </span>
+  );
+}
+
+/** Pipe LF per system, ours vs manual, with the difference. Full names, two columns. */
+export function SystemStrip({ totals }: { totals: ComparisonTotal[] }) {
+  const vocab = useVocabulary();
+  const header = (
+    <div className="grid grid-cols-[minmax(0,1fr)_72px_72px_72px] gap-3 border-b border-line px-2 pb-1.5 text-xs font-medium text-ink-muted">
+      <span>System</span>
+      <span className="text-right">Ours</span>
+      <span className="text-right">Manual</span>
+      <span className="text-right">Difference</span>
+    </div>
+  );
+  return (
+    <section aria-labelledby="pipe-by-system" className="rounded-md border border-line bg-surface">
+      <div className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-3">
+        <h3 id="pipe-by-system" className="text-base font-semibold text-ink">
+          Pipe by system
+        </h3>
+        <p className="text-xs text-ink-subtle">Linear feet</p>
+      </div>
+      <div className="grid gap-x-8 px-2 py-3 md:grid-cols-2 md:px-4">
+        <div className="hidden md:block">{header}</div>
+        <div className="hidden md:block">{header}</div>
+        <div className="md:hidden">{header}</div>
+        {totals.map((t) => (
+          <div
+            key={t.key}
+            className="grid grid-cols-[minmax(0,1fr)_72px_72px_72px] items-center gap-3 rounded px-2 py-1.5 text-sm hover:bg-subtle"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="size-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: vocab.systemColor(t.key) }}
+              />
+              <span className="text-ink">{t.label}</span>
+            </span>
+            <span className="num text-right text-ink">{formatAmount(t.ours, 'EA')}</span>
+            <span className="num text-right text-ink-muted">{formatAmount(t.theirs, 'EA')}</span>
+            <span className={cn('num text-right font-medium', differenceTone(t.status))}>
+              {formatPct(t.difference_pct)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

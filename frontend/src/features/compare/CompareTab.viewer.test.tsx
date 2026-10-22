@@ -29,11 +29,13 @@ describe('CompareTab (view-only account)', () => {
     for (const name of [
       'Upload another',
       'Check columns',
-      'Tolerances',
-      'Delete this manual takeoff',
+      /^Tolerances/,
+      'More actions for this manual takeoff',
     ]) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
+    // The tolerances are shown, not editable.
+    expect(screen.getByText(/^Tolerances: Pipe ±/)).toBeInTheDocument();
   });
 
   it('explains that an estimator uploads the manual takeoff', async () => {

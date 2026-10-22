@@ -26,10 +26,24 @@ export const STATUS_META: Record<RowStatus, { label: string; tone: BadgeTone; hi
   },
   extra: {
     label: 'Not in manual',
-    tone: 'accent',
+    tone: 'info',
     hint: 'In our takeoff only: confirm it on the drawing (possible false positive or a manual miss)',
   },
 };
+
+/** Text color for a difference; `quiet` keeps rows within tolerance muted (tables). */
+export function differenceTone(status: RowStatus, quiet = false): string {
+  switch (status) {
+    case 'match':
+      return quiet ? 'text-ink-subtle' : 'text-success-fg';
+    case 'missing':
+      return 'text-danger-fg';
+    case 'extra':
+      return 'text-info-fg';
+    default:
+      return 'text-warning-fg';
+  }
+}
 
 export type StatusFilter = 'all' | 'differences' | 'missing' | 'extra';
 

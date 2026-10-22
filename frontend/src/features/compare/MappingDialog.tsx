@@ -75,7 +75,7 @@ export function MappingDialog({
         size="xl"
         className="max-w-6xl"
         title="Check the columns"
-        description={`How “${benchmark.filename}” is read. Pick what each column holds; the rows are read again when you save.`}
+        description={`How “${benchmark.filename}” is read. Choose what each column holds; the rows are read again when you save.`}
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <Button
@@ -84,7 +84,7 @@ export function MappingDialog({
               onClick={() => void redetect()}
               disabled={update.isPending}
             >
-              Detect again
+              Detect columns again
             </Button>
             <div className="flex items-center gap-2">
               <Button variant="secondary" onClick={() => onOpenChange(false)}>
@@ -201,7 +201,10 @@ function WorksheetEditor({
 
       {mapping.note ? <p className="text-sm text-ink-muted">{mapping.note}</p> : null}
       {problem ? (
-        <p role="alert" className="text-sm font-medium text-warning-fg">
+        <p
+          role="alert"
+          className="flex items-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-sm font-medium text-warning-fg animate-in fade-in-0"
+        >
           {problem}
         </p>
       ) : null}
@@ -273,8 +276,8 @@ function WorksheetEditor({
         </table>
       </div>
       <p className="text-xs text-ink-subtle">
-        Quantity takes its unit from the Unit column (or the row’s own text, such as “12 LF”);
-        Length is always feet and Count always each. Pricing columns are never read.
+        Quantity takes its unit from the Unit column, or from the row’s own text (“12 LF”).
+        Length is always in feet and Count is always each. Prices are never read.
       </p>
     </div>
   );

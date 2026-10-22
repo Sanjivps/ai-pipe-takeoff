@@ -86,9 +86,7 @@ describe('CompareTab', () => {
     expect(
       screen.getByText(/8 lines compared · 2 not compared \(subtotal rows 1, insulation 1\)/),
     ).toBeInTheDocument();
-    const table = await screen
-      .findByRole('table', { name: '' })
-      .catch(() => screen.getAllByRole('table')[0]!);
+    const table = await screen.findByRole('table', { name: 'Comparison rows' });
     expect(within(table).getByText('Under')).toBeInTheDocument();
     expect(within(table).getByText('Missing in ours')).toBeInTheDocument();
     expect(within(table).getByText('Not in manual')).toBeInTheDocument();
@@ -116,8 +114,8 @@ describe('CompareTab', () => {
       screen.getByRole('textbox', { name: 'Search the comparison' }),
       'nothing like this',
     );
-    expect(screen.getByText(/No row matches these filters/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Show all rows' }));
+    expect(screen.getByText(/No rows match these filters/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('Floor Drain')).toBeInTheDocument();
   });
 
@@ -162,7 +160,7 @@ describe('CompareTab', () => {
   it('saves tolerances', async () => {
     const { api } = server();
     const { user } = renderRoute(URL);
-    await user.click(await screen.findByRole('button', { name: 'Tolerances' }));
+    await user.click(await screen.findByRole('button', { name: /^Tolerances/ }));
     const field = screen.getByRole('spinbutton', { name: 'Pipe length tolerance in percent' });
     await user.clear(field);
     await user.type(field, '10{Enter}');
@@ -182,7 +180,10 @@ describe('CompareTab', () => {
   it('edits the column mapping', async () => {
     const { api } = server();
     const { user } = renderRoute(URL);
-    await user.click(await screen.findByRole('button', { name: 'Check columns' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'More actions for this manual takeoff' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Check columns…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Check the columns' });
     expect(within(dialog).getByText('COPPER')).toBeInTheDocument();
 
@@ -204,7 +205,10 @@ describe('CompareTab', () => {
   it('blocks saving a mapping without a quantity column', async () => {
     server();
     const { user } = renderRoute(URL);
-    await user.click(await screen.findByRole('button', { name: 'Check columns' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'More actions for this manual takeoff' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Check columns…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Check the columns' });
     await user.click(within(dialog).getByRole('combobox', { name: 'Column C holds' }));
     await user.click(await screen.findByRole('option', { name: 'Not used' }));
@@ -234,7 +238,10 @@ describe('CompareTab', () => {
   it('deletes a manual takeoff', async () => {
     const { api } = server();
     const { user } = renderRoute(URL);
-    await user.click(await screen.findByRole('button', { name: 'Delete this manual takeoff' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'More actions for this manual takeoff' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete manual takeoff…' }));
     await user.click(await screen.findByRole('button', { name: 'Delete manual takeoff' }));
     await waitFor(() => expect(api.calls.some((c) => c.method === 'DELETE')).toBe(true));
     expect(await screen.findByText(/Drop the estimator’s takeoff here/)).toBeInTheDocument();

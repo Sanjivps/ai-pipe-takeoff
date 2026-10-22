@@ -3,11 +3,14 @@
  * the reason), the proposed acceptance checklist measured on this project, and the
  * estimator's correction effort.
  */
-import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
 
 import { Badge, Button, Table, TBody, TD, TH, THead, TR } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { formatInteger, formatNumber } from '@/lib/format';
+
+import { Collapse } from '@/features/takeoff/Collapse';
 
 import { ATTENTION_REASONS, REASON_LABELS } from './compareModel';
 import type { AcceptanceCheck, CorrectionEffort, ManualLine } from './types';
@@ -24,22 +27,31 @@ function Disclosure({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const Icon = open ? ChevronDown : ChevronRight;
+  const id = useId();
   return (
     <section className="rounded-md border border-line bg-surface">
       <h3>
         <button
           type="button"
           aria-expanded={open}
+          aria-controls={id}
           onClick={() => setOpen(!open)}
-          className="focus-ring flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-4 py-3 text-left"
+          className="focus-ring flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-4 py-3 text-left transition-colors duration-fast hover:bg-subtle"
         >
-          <Icon className="size-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+          <ChevronRight
+            className={cn(
+              'size-4 shrink-0 text-ink-subtle transition-transform duration-base ease-out',
+              open && 'rotate-90',
+            )}
+            aria-hidden="true"
+          />
           <span className="text-sm font-semibold text-ink">{title}</span>
-          {summary ? <span className="text-sm text-ink-muted">{summary}</span> : null}
+          {summary ? <span className="num text-sm text-ink-muted">{summary}</span> : null}
         </button>
       </h3>
-      {open ? <div className="border-t border-line">{children}</div> : null}
+      <Collapse open={open} id={id}>
+        <div className="border-t border-line">{children}</div>
+      </Collapse>
     </section>
   );
 }
@@ -121,7 +133,7 @@ export function AcceptancePanel({
   return (
     <Disclosure
       title="Acceptance checklist"
-      summary={`Proposed thresholds · ${met} met, ${failed} not met, ${open} to confirm`}
+      summary={`${met} met · ${failed} not met · ${open} to confirm`}
     >
       <Table dense>
         <THead sticky={false}>
@@ -155,8 +167,8 @@ export function AcceptancePanel({
       </Table>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
         <p className="text-xs text-ink-subtle">
-          Thresholds are proposals to agree with the client after testing on representative
-          drawings; the feasibility report explains how each one is measured.
+          Proposed thresholds, to agree with the client after testing on representative drawings.
+          The feasibility report explains how each one is measured.
         </p>
         {onEditThresholds ? (
           <Button size="sm" leftIcon={<SlidersHorizontal />} onClick={onEditThresholds}>

@@ -17,6 +17,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
   IconButton,
+  RowActions,
   Table,
   TBody,
   TD,
@@ -32,6 +33,7 @@ import { refsBySheet } from '@/features/takeoff/traceModel';
 import { highlightHref } from '@/features/viewer/lib/highlight';
 
 import {
+  differenceTone,
   formatAmount,
   formatDifference,
   formatPct,
@@ -43,7 +45,7 @@ import type { ComparisonRow, RowStatus } from './types';
 
 const COLUMNS = 8;
 
-export function StatusBadge({ status }: { status: RowStatus }) {
+export function RowStatusBadge({ status }: { status: RowStatus }) {
   const meta = STATUS_META[status];
   return (
     <Tooltip content={meta.hint}>
@@ -67,11 +69,11 @@ export function ComparisonTable({
   benchmarkId?: string | null;
 }) {
   return (
-    <div className="overflow-x-auto rounded-md border border-line bg-surface">
-      <Table dense>
-        <THead>
+    <div className="overflow-x-auto border-t border-line">
+      <Table dense aria-label="Comparison rows">
+        <THead sticky={false}>
           <TR>
-            <TH className="rounded-tl-md">Item</TH>
+            <TH className="pl-4">Item</TH>
             <TH numeric width={104}>
               Ours
             </TH>
@@ -86,7 +88,7 @@ export function ComparisonTable({
             </TH>
             <TH width={148}>Status</TH>
             <TH width={220}>Where</TH>
-            <TH width={44} className="rounded-tr-md">
+            <TH width={48} className="pr-3">
               <span className="sr-only">Show on drawing</span>
             </TH>
           </TR>
@@ -98,7 +100,7 @@ export function ComparisonTable({
                 scope="rowgroup"
                 colSpan={COLUMNS}
                 className={cn(
-                  'h-9 border-b border-line bg-muted px-2 text-left text-sm font-semibold text-ink',
+                  'h-9 border-b border-line bg-subtle px-4 text-left text-sm font-semibold text-ink',
                   index > 0 && 'border-t',
                 )}
               >
@@ -124,7 +126,7 @@ function GroupHeader({ group }: { group: RowGroup }) {
   const vocab = useVocabulary();
   return (
     <tr className="border-b border-line">
-      <th scope="rowgroup" className="h-8 px-2 pt-1 text-left text-sm font-medium text-ink">
+      <th scope="rowgroup" className="h-8 px-4 pt-1 text-left text-sm font-medium text-ink">
         <span className="inline-flex items-center gap-2">
           {group.system ? <ColorDot color={vocab.systemColor(group.system)} size="md" /> : null}
           {group.title}
@@ -153,17 +155,10 @@ function Row({
   projectId: string;
   benchmarkId: string | null;
 }) {
-  const tone =
-    row.status === 'missing'
-      ? 'text-danger-fg'
-      : row.status === 'extra'
-        ? 'text-accent-fg'
-        : row.status === 'match'
-          ? 'text-ink-subtle'
-          : 'text-warning-fg';
+  const tone = differenceTone(row.status, true);
   return (
-    <TR>
-      <TD className="pl-6">
+    <TR className="hover:[&>td]:bg-subtle">
+      <TD className="pl-8">
         <span className="text-ink">{rowName(row)}</span>
         {row.existing ? (
           <Badge tone="neutral" outline className="ml-2">
@@ -180,13 +175,15 @@ function Row({
         {formatPct(row.difference_pct)}
       </TD>
       <TD>
-        <StatusBadge status={row.status} />
+        <RowStatusBadge status={row.status} />
       </TD>
       <TD>
         <Sources row={row} />
       </TD>
-      <TD align="right">
-        <ShowRowOnDrawing row={row} projectId={projectId} benchmarkId={benchmarkId} />
+      <TD align="right" className="pr-3">
+        <RowActions>
+          <ShowRowOnDrawing row={row} projectId={projectId} benchmarkId={benchmarkId} />
+        </RowActions>
       </TD>
     </TR>
   );
