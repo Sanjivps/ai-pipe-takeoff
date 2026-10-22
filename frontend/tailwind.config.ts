@@ -1,9 +1,10 @@
 import type { Config } from 'tailwindcss';
 import defaultTheme from 'tailwindcss/defaultTheme';
+import animate from 'tailwindcss-animate';
 
 /**
- * Design tokens. Semantic colors are CSS variables (RGB channels, defined in
- * src/index.css) so opacity modifiers work: `bg-accent/10`, `ring-accent/40`.
+ * Design tokens. The specification is docs/design/DESIGN_SYSTEM.md; the values live as CSS
+ * variables in src/index.css (RGB channels, so opacity modifiers work: `bg-accent/10`).
  * Prefer these semantic names over raw palette colors in feature code.
  */
 const token = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
@@ -17,6 +18,7 @@ export default {
         surface: token('surface'),
         subtle: token('subtle'),
         muted: token('muted'),
+        scrim: token('scrim'),
         ink: {
           DEFAULT: token('ink'),
           muted: token('ink-muted'),
@@ -27,6 +29,7 @@ export default {
         line: {
           DEFAULT: token('line'),
           strong: token('line-strong'),
+          hover: token('line-hover'),
         },
         accent: {
           DEFAULT: token('accent'),
@@ -52,67 +55,96 @@ export default {
           subtle: token('danger-subtle'),
           fg: token('danger-fg'),
         },
+        info: {
+          DEFAULT: token('info'),
+          subtle: token('info-subtle'),
+          fg: token('info-fg'),
+        },
+        review: token('review'),
+        ring: token('ring'),
       },
       fontFamily: {
-        sans: ['Inter', 'InterVariable', ...defaultTheme.fontFamily.sans],
-        mono: ['"JetBrains Mono"', ...defaultTheme.fontFamily.mono],
+        // Self-hosted variable Inter (@fontsource-variable/inter, imported in main.tsx).
+        sans: ['"Inter Variable"', 'Inter', ...defaultTheme.fontFamily.sans],
+        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', ...defaultTheme.fontFamily.mono],
       },
       // UI type scale (px): 11 / 12 / 13 / 14 / 16 / 18 / 20 / 24 / 30. Body text is 14.
+      // Roles: 3xl page title, xl section title, lg card title, base body, sm dense UI,
+      // xs labels and column headers, 2xs badges and key caps. 4xl is for auth screens only.
       fontSize: {
         '2xs': ['11px', { lineHeight: '16px' }],
         xs: ['12px', { lineHeight: '16px' }],
         sm: ['13px', { lineHeight: '20px' }],
         base: ['14px', { lineHeight: '20px' }],
-        lg: ['16px', { lineHeight: '24px' }],
-        xl: ['18px', { lineHeight: '28px' }],
-        '2xl': ['20px', { lineHeight: '28px', letterSpacing: '-0.01em' }],
+        lg: ['16px', { lineHeight: '24px', letterSpacing: '-0.006em' }],
+        xl: ['18px', { lineHeight: '28px', letterSpacing: '-0.01em' }],
+        '2xl': ['20px', { lineHeight: '28px', letterSpacing: '-0.012em' }],
         '3xl': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em' }],
         '4xl': ['30px', { lineHeight: '36px', letterSpacing: '-0.02em' }],
       },
+      // Controls 6px, cards and panels 8px, dialogs and sheets 12px. Pills: rounded-full.
       borderRadius: {
-        sm: '3px',
-        DEFAULT: '4px',
-        md: '6px',
-        lg: '8px',
+        sm: 'var(--radius-xs)',
+        DEFAULT: 'var(--radius-control)',
+        md: 'var(--radius-card)',
+        lg: 'var(--radius-dialog)',
+        xl: '16px',
       },
       boxShadow: {
-        xs: '0 1px 2px 0 rgb(15 23 42 / 0.04)',
-        sm: '0 1px 2px 0 rgb(15 23 42 / 0.06)',
-        popover: '0 6px 16px -4px rgb(15 23 42 / 0.12), 0 2px 4px -2px rgb(15 23 42 / 0.06)',
-        dialog: '0 20px 48px -12px rgb(15 23 42 / 0.25)',
+        xs: 'var(--shadow-xs)',
+        sm: 'var(--shadow-sm)',
+        popover: 'var(--shadow-popover)',
+        dialog: 'var(--shadow-dialog)',
+        toast: 'var(--shadow-popover)',
       },
-      height: { topbar: '48px' },
-      spacing: { topbar: '48px' },
-      zIndex: { overlay: '40', modal: '50', popover: '60', toast: '70' },
+      height: { topbar: '52px' },
+      spacing: { topbar: '52px' },
+      zIndex: {
+        header: '30',
+        overlay: '40',
+        modal: '50',
+        popover: '60',
+        toast: '70',
+        palette: '80',
+      },
+      // Motion tokens (DESIGN_SYSTEM.md, Motion). `duration-fast` etc. set both
+      // transition-duration and (via tailwindcss-animate) animation-duration.
+      transitionDuration: {
+        DEFAULT: '120ms',
+        instant: '0ms',
+        fast: 'var(--duration-fast)',
+        base: 'var(--duration-base)',
+        slow: 'var(--duration-slow)',
+        'exit-fast': 'var(--duration-exit-fast)',
+        'exit-base': 'var(--duration-exit-base)',
+        'exit-slow': 'var(--duration-exit-slow)',
+      },
+      transitionTimingFunction: {
+        DEFAULT: 'var(--ease-standard)',
+        out: 'var(--ease-out)',
+        in: 'var(--ease-in)',
+        standard: 'var(--ease-standard)',
+      },
       keyframes: {
-        'fade-in': { from: { opacity: '0' }, to: { opacity: '1' } },
-        'fade-out': { from: { opacity: '1' }, to: { opacity: '0' } },
-        'dialog-in': {
-          from: { opacity: '0', transform: 'translate(-50%, -48%) scale(0.98)' },
-          to: { opacity: '1', transform: 'translate(-50%, -50%) scale(1)' },
-        },
-        'pop-in': {
-          from: { opacity: '0', transform: 'scale(0.97)' },
-          to: { opacity: '1', transform: 'scale(1)' },
-        },
-        'toast-in': {
-          from: { opacity: '0', transform: 'translateY(8px)' },
-          to: { opacity: '1', transform: 'translateY(0)' },
-        },
         indeterminate: {
           '0%': { transform: 'translateX(-100%)' },
           '100%': { transform: 'translateX(250%)' },
         },
+        'collapsible-down': {
+          from: { height: '0', opacity: '0' },
+          to: { height: 'var(--radix-collapsible-content-height)', opacity: '1' },
+        },
+        'collapsible-up': {
+          from: { height: 'var(--radix-collapsible-content-height)', opacity: '1' },
+          to: { height: '0', opacity: '0' },
+        },
       },
       animation: {
-        'fade-in': 'fade-in 120ms ease-out',
-        'fade-out': 'fade-out 100ms ease-in',
-        'dialog-in': 'dialog-in 140ms cubic-bezier(0.2, 0, 0, 1)',
-        'pop-in': 'pop-in 100ms ease-out',
-        'toast-in': 'toast-in 160ms cubic-bezier(0.2, 0, 0, 1)',
-        indeterminate: 'indeterminate 1.2s ease-in-out infinite',
+        indeterminate: 'indeterminate 1.2s var(--ease-standard) infinite',
+        'collapsible-down': 'collapsible-down var(--duration-base) var(--ease-out)',
+        'collapsible-up': 'collapsible-up var(--duration-exit-base) var(--ease-in)',
       },
     },
   },
-  plugins: [],
+  plugins: [animate],
 } satisfies Config;

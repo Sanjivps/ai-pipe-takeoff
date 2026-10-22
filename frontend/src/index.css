@@ -3,42 +3,88 @@
 @tailwind utilities;
 
 /*
- * Design tokens (light theme). RGB channels so Tailwind opacity modifiers work.
- * Palette: neutral slate grays + one deep "drafting" blue accent.
+ * Design tokens. The full specification is docs/design/DESIGN_SYSTEM.md.
+ *
+ * Colors are RGB channels so Tailwind opacity modifiers work (`bg-accent/10`). Every color a
+ * component uses comes from a token here; feature code uses the Tailwind names
+ * (`bg-surface`, `text-ink-muted`, `border-line`), never raw hex.
+ *
+ * Only the light theme ships. Dark mode is a later token swap: redefine the same variables
+ * under `:root[data-theme='dark']` (and `prefers-color-scheme` when no theme is chosen);
+ * components never need to change.
  */
 @layer base {
   :root {
-    --canvas: 247 248 250; /* app background, #F7F8FA */
-    --surface: 255 255 255; /* cards, panels, top bar */
-    --subtle: 248 250 252; /* hover rows, zebra, wells (slate-50) */
-    --muted: 241 245 249; /* chips, skeletons, pressed (slate-100) */
+    /* ---- Surfaces (back to front) */
+    --canvas: 247 248 250; /* #F7F8FA app background */
+    --surface: 255 255 255; /* cards, panels, top bar, inputs */
+    --subtle: 248 250 252; /* row hover, table header, wells */
+    --muted: 241 245 249; /* chips, skeletons, pressed, segmented track */
+    --scrim: 15 23 42; /* dialog overlay, used at 32% */
 
-    --ink: 15 23 42; /* primary text (slate-900) */
-    --ink-muted: 71 85 105; /* secondary text (slate-600) */
-    --ink-subtle: 100 116 139; /* tertiary text, icons (slate-500) */
-    --ink-faint: 148 163 184; /* placeholders, disabled (slate-400) */
+    /* ---- Text */
+    --ink: 15 23 42; /* #0F172A primary text, 17.9:1 on white */
+    --ink-muted: 71 85 105; /* #475569 secondary text, 7.6:1 */
+    --ink-subtle: 91 107 128; /* #5B6B80 tertiary text and icons, 5.4:1 white, 5.1:1 canvas */
+    --ink-faint: 138 151 168; /* #8A97A8 placeholders, disabled, decorative only (3:1) */
     --ink-inverse: 255 255 255;
 
-    --line: 226 232 240; /* default 1px borders (slate-200) */
-    --line-strong: 203 213 225; /* inputs, emphasized dividers (slate-300) */
+    /* ---- Lines */
+    --line: 226 232 240; /* #E2E8F0 default 1px borders and dividers */
+    --line-strong: 203 213 225; /* #CBD5E1 inputs, emphasized dividers */
+    --line-hover: 148 163 184; /* #94A3B8 input / secondary-button border on hover */
 
-    --accent: 31 75 181; /* #1F4BB5 deep drafting blue */
+    /* ---- Accent: deep drafting blue. Interactive and selected only. */
+    --accent: 31 75 181; /* #1F4BB5, 7.7:1 on white */
     --accent-hover: 26 63 152;
     --accent-active: 22 53 128;
-    --accent-subtle: 238 243 252; /* selected rows, active tab wash */
+    --accent-subtle: 238 243 252; /* selected rows, active tool wash */
     --accent-muted: 199 213 242; /* borders on accent-subtle */
     --accent-fg: 26 63 152; /* text on accent-subtle */
 
-    --success: 21 128 61;
+    /* ---- Semantic status. Text uses -fg, icons and dots use the base, fills use -subtle. */
+    --success: 21 128 61; /* #15803D */
     --success-subtle: 240 253 244;
     --success-fg: 22 101 52;
-    --warning: 180 83 9;
+    --warning: 180 83 9; /* #B45309 icons only; text uses warning-fg */
     --warning-subtle: 255 251 235;
     --warning-fg: 146 64 14;
-    --danger: 185 28 28;
+    --danger: 185 28 28; /* #B91C1C */
     --danger-hover: 153 27 27;
     --danger-subtle: 254 242 242;
     --danger-fg: 153 27 27;
+    --info: 31 75 181; /* same hue as the accent: informational and in-progress */
+    --info-subtle: 238 243 252;
+    --info-fg: 26 63 152;
+    /* Review ring on the drawing (needs review). Brighter amber that reads over linework. */
+    --review: 245 158 11; /* #F59E0B */
+
+    /* ---- Focus ring */
+    --ring: 31 75 181;
+
+    /* ---- Radii: controls 6, cards 8, dialogs 12 (concentric: outer = inner + padding) */
+    --radius-xs: 4px;
+    --radius-control: 6px;
+    --radius-card: 8px;
+    --radius-dialog: 12px;
+
+    /* ---- Elevation: only things that float get a shadow. Tinted toward ink. */
+    --shadow-xs: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+    --shadow-sm: 0 1px 3px 0 rgb(15 23 42 / 0.07), 0 1px 2px -1px rgb(15 23 42 / 0.05);
+    --shadow-popover: 0 8px 24px -6px rgb(15 23 42 / 0.14), 0 2px 6px -2px rgb(15 23 42 / 0.08);
+    --shadow-dialog: 0 24px 56px -12px rgb(15 23 42 / 0.28), 0 4px 12px -4px rgb(15 23 42 / 0.08);
+
+    /* ---- Motion (DESIGN_SYSTEM.md, Motion). Exit ~70% of enter. */
+    --duration-instant: 0ms;
+    --duration-fast: 120ms;
+    --duration-base: 180ms;
+    --duration-slow: 240ms;
+    --duration-exit-fast: 90ms;
+    --duration-exit-base: 120ms;
+    --duration-exit-slow: 160ms;
+    --ease-out: cubic-bezier(0.2, 0, 0, 1);
+    --ease-in: cubic-bezier(0.4, 0, 1, 1);
+    --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
 
     color-scheme: light;
   }
@@ -49,9 +95,11 @@
 
   body {
     @apply bg-canvas font-sans text-base text-ink antialiased;
+    /* Inter features: cv11 = single-storey a, ss03 = round quotes and commas. */
     font-feature-settings:
       'cv11' 1,
       'ss03' 1;
+    font-optical-sizing: auto;
     text-rendering: optimizeLegibility;
   }
 
@@ -59,28 +107,48 @@
     @apply bg-accent/15;
   }
 
-  /* Never let a stray focus outline disappear; components use .focus-ring for a softer one. */
+  /* Never let a stray focus outline disappear; components use .focus-ring for the standard one. */
   :focus-visible {
-    outline: 2px solid rgb(var(--accent) / 0.6);
-    outline-offset: 1px;
+    outline: 2px solid rgb(var(--ring) / 0.7);
+    outline-offset: 2px;
   }
 
+  /*
+   * Reduced motion: keep fades (opacity), drop movement and scale, stop decorative loops.
+   * The tailwindcss-animate enter/exit utilities read these variables, so zeroing them turns
+   * every slide/zoom into a plain fade. Spinners and indeterminate progress keep moving: they
+   * are status, not decoration.
+   */
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
     ::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
+      --tw-enter-translate-x: 0 !important;
+      --tw-enter-translate-y: 0 !important;
+      --tw-enter-scale: 1 !important;
+      --tw-enter-rotate: 0 !important;
+      --tw-exit-translate-x: 0 !important;
+      --tw-exit-translate-y: 0 !important;
+      --tw-exit-scale: 1 !important;
+      --tw-exit-rotate: 0 !important;
       scroll-behavior: auto !important;
+    }
+    .motion-safe-only {
+      animation: none !important;
+      transition: none !important;
     }
   }
 }
 
 @layer components {
-  /** Standard keyboard focus ring for interactive controls. */
+  /** Standard keyboard focus ring for interactive controls (2px accent, 2px offset). */
   .focus-ring {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-1 focus-visible:ring-offset-surface;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-2 focus-visible:ring-offset-surface;
+  }
+
+  /** Inset ring for elements inside clipped containers (table rows, list items, tabs). */
+  .focus-ring-inset {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50;
   }
 
   /** Quantities: tabular figures so columns of numbers align. */
@@ -89,5 +157,53 @@
     font-feature-settings:
       'tnum' 1,
       'cv11' 1;
+  }
+
+  /** Skeleton shimmer: a slow, low-contrast sweep. Static under reduced motion. */
+  .shimmer {
+    background-image: linear-gradient(
+      90deg,
+      rgb(var(--muted)) 0%,
+      rgb(var(--line) / 0.7) 40%,
+      rgb(var(--muted)) 80%
+    );
+    background-size: 300% 100%;
+    animation: shimmer 1.6s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .shimmer {
+      animation: none;
+      background-image: none;
+      background-color: rgb(var(--muted));
+    }
+  }
+
+  /** Brief highlight on a figure that just changed (KPI after an edit). */
+  .flash-change {
+    animation: flash-change 900ms var(--ease-out);
+  }
+
+  /** Floating chrome over the drawing (zoom bar, tool hints). */
+  .glass {
+    @apply border border-line bg-surface/95 shadow-popover backdrop-blur supports-[backdrop-filter]:bg-surface/85;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@keyframes flash-change {
+  0%,
+  30% {
+    background-color: rgb(var(--accent) / 0.12);
+  }
+  100% {
+    background-color: transparent;
   }
 }

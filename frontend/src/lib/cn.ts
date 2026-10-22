@@ -5,9 +5,14 @@ import { extendTailwindMerge } from 'tailwind-merge';
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
-      shadow: [{ shadow: ['popover', 'dialog'] }],
+      shadow: [{ shadow: ['popover', 'dialog', 'toast'] }],
       'font-size': [{ text: ['2xs'] }],
       h: [{ h: ['topbar'] }],
+      duration: [
+        { duration: ['instant', 'fast', 'base', 'slow', 'exit-fast', 'exit-base', 'exit-slow'] },
+      ],
+      ease: [{ ease: ['standard'] }],
+      z: [{ z: ['header', 'overlay', 'modal', 'popover', 'toast', 'palette'] }],
     },
   },
 });

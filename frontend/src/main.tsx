@@ -1,3 +1,5 @@
+// Self-hosted Inter (variable weight axis); no third-party font request.
+import '@fontsource-variable/inter';
 import './index.css';
 
 import { StrictMode } from 'react';

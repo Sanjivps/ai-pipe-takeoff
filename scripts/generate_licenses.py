@@ -289,7 +289,7 @@ CURATED: list[tuple[str, str, str, str]] = [
     ("STIX fonts", "matplotlib wheel", "OFL-1.1", "https://github.com/stipub/stixfonts"),
     ("PP-OCRv6 detection / recognition models, PP-OCR mobile orientation classifier", "rapidocr wheel (models/*.onnx)",
      "Apache-2.0", "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE"),
-    ("Inter typeface", "web app (loaded from Google Fonts by the browser)", "OFL-1.1", "https://github.com/rsms/inter"),
+    ("Inter typeface", "web app (self-hosted from @fontsource-variable/inter, bundled)", "OFL-1.1", "https://github.com/rsms/inter"),
     ("Tailwind CSS preflight and utilities", "web app CSS (generated at build time)", "MIT",
      "https://github.com/tailwindlabs/tailwindcss"),
     ("Python 3.12 runtime", "Docker image (python:3.12-slim)", "PSF-2.0", "https://docs.python.org/3/license.html"),
