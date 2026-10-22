@@ -613,7 +613,7 @@ function ComparisonView({
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search items, sheets, spreadsheet rows"
+                placeholder="Search items, sheets, rows"
                 aria-label="Search the comparison"
                 leftIcon={<Search />}
                 data-page-search
