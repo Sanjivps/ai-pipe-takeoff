@@ -10,11 +10,13 @@ import { useEffect, useId, useState } from 'react';
 
 import type { FittingOut, RiserInfo } from '@/api/types';
 import { Field, Input, NumberInput, Select } from '@/components/ui';
-import { PROBLEM_TEXT, runForMark, useRiserReport, verticalText } from '@/features/risers/api';
+import { PROBLEM_TEXT, runForMark, useRiserReport } from '@/features/risers/api';
 
 import { Facts } from '../inspector/Facts';
 import { InspectorSection } from '../inspector/InspectorSection';
+import { formatLengthFtIn } from '../lib/measure';
 import { useViewerServices } from '../state/context';
+import { verticalText } from './riserText';
 
 const NONE = '__none';
 
@@ -161,7 +163,11 @@ export function RiserFields({ fitting }: { fitting: FittingOut }) {
               { label: 'From level', value: info.bottom_level ?? 'Automatic' },
               { label: 'To level', value: info.top_level ?? 'Automatic' },
               info.length_ft != null
-                ? { label: 'Vertical length', value: `${info.length_ft} ft`, numeric: true }
+                ? {
+                    label: 'Vertical length',
+                    value: formatLengthFtIn(info.length_ft),
+                    numeric: true,
+                  }
                 : null,
             ]}
           />

@@ -150,7 +150,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
     s.warning ??
     (missing
       ? scanned && halfSize
-        ? `This page is ${halfSize}. Scanned ${halfSize} sets are usually half-size prints, so the scale printed on the sheet is likely 2× too large (a 1/4″ note measures as 1/8″). Calibrate from a known dimension.`
+        ? `This sheet is ${halfSize}. Scanned ${halfSize} sets are usually half-size prints: a sheet marked 1/4" = 1'-0" measures at 1/8" = 1'-0". Calibrate from a known dimension.`
         : 'Pipe lengths can’t be measured until the scale is set. Calibrate from a known dimension, or pick the scale printed on the sheet.'
       : null);
   const printed = s.text && text !== s.text && !s.nts ? s.text : null;
@@ -225,11 +225,14 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
           </button>
         ))}
       </div>
-      <p className="mt-1.5 text-xs text-ink-subtle">
-        {scanned
-          ? 'Half-size print? Use half the printed scale (1/4″ printed → 1/8″).'
-          : 'Each is the paper length of 1′-0″.'}
-      </p>
+      {/* With no scale, the warning above already says to pick the printed one. */}
+      {scanned || !missing ? (
+        <p className="mt-1.5 text-xs text-ink-subtle">
+          {scanned
+            ? 'Half-size print? Use half the printed scale (1/4" printed → 1/8").'
+            : 'Pick the scale printed on the sheet.'}
+        </p>
+      ) : null}
     </div>
   );
 

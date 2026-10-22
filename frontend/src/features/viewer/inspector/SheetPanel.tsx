@@ -27,6 +27,8 @@ import { ScaleCard } from './ScaleCard';
 import { NotesSection } from '../notes/NotesSection';
 
 const NOT_PIPE = '__not_pipe';
+/** The Scale section, which the header's scale chip brings into view. */
+export const SCALE_SECTION_ID = 'viewer-sheet-scale';
 /** Non-pipe line styles listed before "Show all". */
 const COLLAPSED_OTHER_STYLES = 4;
 
@@ -80,11 +82,25 @@ function SystemLegend({ detail }: { detail: SheetDetail }) {
                 'focus-ring-inset group flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors duration-fast hover:bg-subtle',
               )}
             >
-              <span
-                aria-hidden="true"
-                className="mt-2 h-0.5 w-4 shrink-0 rounded-full transition-opacity duration-fast"
-                style={{ backgroundColor: vocab.systemColor(r.code), opacity: off ? 0.3 : 1 }}
-              />
+              {/* The system's colour dash; on hover (or while hidden) the eye takes its place,
+                  so the figures line up with the "Counted length" header. */}
+              <span aria-hidden="true" className="relative flex h-5 w-4 shrink-0 items-center">
+                <span
+                  className={cn(
+                    'h-0.5 w-4 rounded-full transition-opacity duration-fast group-hover:opacity-0 group-focus-visible:opacity-0',
+                    off && 'opacity-0',
+                  )}
+                  style={{ backgroundColor: vocab.systemColor(r.code) }}
+                />
+                <span
+                  className={cn(
+                    'absolute inset-0 flex items-center text-ink-subtle opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-visible:opacity-100',
+                    off && 'opacity-100',
+                  )}
+                >
+                  {off ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                </span>
+              </span>
               <span className="min-w-0 flex-1">
                 <span className={cn('block truncate', off ? 'text-ink-subtle' : 'text-ink')}>
                   {r.code === UNKNOWN_SYSTEM ? 'No system' : vocab.systemName(r.code)}
@@ -108,13 +124,6 @@ function SystemLegend({ detail }: { detail: SheetDetail }) {
                   <span className="text-ink-subtle" title="Nothing counted in the takeoff">
                     —
                   </span>
-                )}
-              </span>
-              <span className="flex h-5 w-4 shrink-0 items-center justify-end text-ink-subtle opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-visible:opacity-100 group-aria-[pressed=false]:opacity-100">
-                {off ? (
-                  <EyeOff className="size-3.5" aria-hidden="true" />
-                ) : (
-                  <Eye className="size-3.5" aria-hidden="true" />
                 )}
               </span>
             </button>
@@ -347,7 +356,12 @@ export function SheetPanel() {
   const { readOnly = false } = useViewerServices();
   const sheet = detail.sheet;
   const [editing, setEditing] = useState(false);
-  const kind = sheetKindText(sheet.discipline, sheet.sheet_type);
+  // The kind ("Plumbing plan") only when the title doesn't already say it.
+  const kindText = sheetKindText(sheet.discipline, sheet.sheet_type);
+  const kind =
+    kindText && !(sheet.title ?? '').toLowerCase().includes(kindText.toLowerCase())
+      ? kindText
+      : null;
   const checks = useMemo(() => sheetChecks(sheet), [sheet]);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -384,7 +398,7 @@ export function SheetPanel() {
         <SheetChecks checks={checks} />
       </div>
 
-      <InspectorSection title="Scale">
+      <InspectorSection title="Scale" id={SCALE_SECTION_ID}>
         <ScaleCard sheet={sheet} />
       </InspectorSection>
 

@@ -40,6 +40,7 @@ import {
 import {
   ItemLookup,
   itemKey,
+  KIND_LABEL,
   splitKeys,
   type AnyItem,
   type ItemKey,
@@ -134,6 +135,19 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
       if (patch.size_in !== undefined) next.size_in = patch.size_in;
       if (patch.existing != null) next.existing = patch.existing;
       store.set({ pipeDefaults: next });
+    };
+
+    /** "Pipe deleted" / "3 pipes deleted", with Undo; a later undo or redo replaces it. */
+    const showDeleted = (entries: readonly AnyItem[]) => {
+      const what =
+        entries.length === 1 ? KIND_LABEL[entries[0]!.kind].one : describeEntries(entries);
+      toast.undo(
+        `${what.charAt(0).toUpperCase()}${what.slice(1)} deleted`,
+        () => void editor.undo(),
+        {
+          id: UNDO_TOAST,
+        },
+      );
     };
 
     const editor: Editor = {
@@ -257,6 +271,7 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
             return;
           }
           record(deletedCommand(ctx, only, label));
+          showDeleted(entries);
           return;
         }
         const ids = splitKeys(removedKeys);
@@ -271,9 +286,7 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
           return;
         }
         record(bulkDeletedCommand(ctx, entries, label));
-        toast.info(`Deleted ${describeEntries(entries)}`, undefined, {
-          action: { label: 'Undo', onClick: () => void editor.undo() },
-        });
+        showDeleted(entries);
       },
 
       async findSimilar(request) {
@@ -296,7 +309,7 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
         try {
           const command = await stack.undo();
           if (command)
-            toast.info(`Undid: ${command.label}`, undefined, { duration: 2500, id: 'viewer-undo' });
+            toast.info('Change undone', command.label, { duration: 2500, id: UNDO_TOAST });
         } catch {
           // The failed request already raised a toast; the command stays undoable.
         }
@@ -306,7 +319,7 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
         try {
           const command = await stack.redo();
           if (command)
-            toast.info(`Redid: ${command.label}`, undefined, { duration: 2500, id: 'viewer-undo' });
+            toast.info('Change redone', command.label, { duration: 2500, id: UNDO_TOAST });
         } catch {
           // Already reported.
         }
@@ -317,6 +330,8 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
 }
 
 const FIND_SIMILAR_PROGRESS_TOAST = 'find-similar-progress';
+/** One toast for delete / undo / redo: each replaces the last instead of stacking. */
+const UNDO_TOAST = 'viewer-undo';
 
 /** Progress of a project-wide count-by-example (a server job): one toast, updated in place. */
 function showFindSimilarProgress({ progress, message }: FindSimilarProgress): void {

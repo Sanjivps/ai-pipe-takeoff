@@ -35,9 +35,9 @@ export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
   'inferred-size': 'Size inferred, not labeled',
   'schedule-mismatch': 'Size differs from the fixture schedule',
   'unknown-system': 'System not identified',
-  'low-confidence': 'Low confidence',
+  'low-confidence': 'Unclear on the drawing',
   'unknown-type': 'Type not identified',
-  suggestion: 'Suggested by the symbol detector, not counted until you accept it',
+  suggestion: 'Suggested from a matching symbol. Not counted until you accept it',
 };
 
 /**
@@ -57,14 +57,14 @@ export function scheduleMismatch(
 }
 
 /**
- * What to show for each reason: 'Size differs from the fixture schedule: schedule 4", drawn
- * 3"' carries the sizes; the others are `REVIEW_REASON_LABEL`.
+ * What to show for each reason: 'Size differs from the fixture schedule: 4" scheduled, 3"
+ * drawn' carries the sizes; the others are `REVIEW_REASON_LABEL`.
  */
 export function reviewReasonLabels(entry: AnyItem): string[] {
   return reviewReasons(entry).map((r) => {
     if (r === 'schedule-mismatch' && entry.kind === 'pipe') {
       const m = scheduleMismatch(entry.item);
-      if (m) return `${REVIEW_REASON_LABEL[r]}: schedule ${m.schedule}, drawn ${m.drawn}`;
+      if (m) return `${REVIEW_REASON_LABEL[r]}: ${m.schedule} scheduled, ${m.drawn} drawn`;
     }
     return REVIEW_REASON_LABEL[r];
   });
@@ -122,6 +122,26 @@ export const fixtureNeedsReview = (item: FixtureOut) =>
 export function needsReview(entry: AnyItem): boolean {
   return reviewReasons(entry).length > 0;
 }
+
+export type DisplayStatus = 'verified' | 'needs_review' | 'edited' | 'detected';
+
+/**
+ * The one status shown for an item, wherever it is shown (table, inspector): verified wins,
+ * then needs review, then edited, then detected.
+ */
+export function displayStatus(entry: AnyItem): DisplayStatus {
+  if (entry.item.status === 'verified') return 'verified';
+  if (needsReview(entry)) return 'needs_review';
+  return entry.item.status === 'edited' ? 'edited' : 'detected';
+}
+
+/** Sort order for `displayStatus`: what needs attention first. */
+export const DISPLAY_STATUS_ORDER: Record<DisplayStatus, number> = {
+  needs_review: 0,
+  detected: 1,
+  edited: 2,
+  verified: 3,
+};
 
 /**
  * Flagged items in reading order: horizontal bands top to bottom, left to right within a

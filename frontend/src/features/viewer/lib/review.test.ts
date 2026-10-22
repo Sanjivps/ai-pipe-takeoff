@@ -4,6 +4,8 @@ import { makeFitting, makeFixture, makePipe } from '@/test/fixtures';
 
 import {
   buildReviewQueue,
+  DISPLAY_STATUS_ORDER,
+  displayStatus,
   isSuggestion,
   reviewReasonLabels,
   reviewReasons,
@@ -35,14 +37,14 @@ describe('reviewReasons', () => {
     });
     expect(reviewReasons({ kind: 'pipe', item })).toEqual(['schedule-mismatch']);
     expect(reviewReasonLabels({ kind: 'pipe', item })).toEqual([
-      'Size differs from the fixture schedule: schedule 4", drawn 3"',
+      'Size differs from the fixture schedule: 4" scheduled, 3" drawn',
     ]);
     const onSheet = makePipe({
       size_in: 1.5,
       notes: 'size from the main; Schedule P0.1: L-1 W 1-1/2"; drawn 2". Check the branch size.',
     });
     expect(reviewReasonLabels({ kind: 'pipe', item: onSheet })).toContain(
-      'Size differs from the fixture schedule: schedule 1-1/2", drawn 2"',
+      'Size differs from the fixture schedule: 1-1/2" scheduled, 2" drawn',
     );
     // Edited: the sizes in the note may be stale; it stays flagged (as in the takeoff) until verified.
     expect(reviewReasons({ kind: 'pipe', item: { ...item, status: 'edited' } })).toEqual([
@@ -144,5 +146,22 @@ describe('review queue', () => {
 
   it('returns null for an empty queue', () => {
     expect(stepReviewQueue([], null, 1)).toBeNull();
+  });
+});
+
+describe('displayStatus', () => {
+  it('puts verified first, then needs review, then edited, then detected', () => {
+    const pipe = (over: Parameters<typeof makePipe>[0]) => ({
+      kind: 'pipe' as const,
+      item: makePipe(over),
+    });
+    expect(displayStatus(pipe({ size_in: null, status: 'verified' }))).toBe('verified');
+    expect(displayStatus(pipe({ size_in: null, status: 'edited' }))).toBe('needs_review');
+    expect(displayStatus(pipe({ size_in: null }))).toBe('needs_review');
+    expect(displayStatus(pipe({ size_in: 2, status: 'edited' }))).toBe('edited');
+    expect(displayStatus(pipe({ size_in: 2 }))).toBe('detected');
+    // Sorting by status brings what needs review first, verified last.
+    const order = Object.entries(DISPLAY_STATUS_ORDER).sort((a, b) => a[1] - b[1]);
+    expect(order.map(([k]) => k)).toEqual(['needs_review', 'detected', 'edited', 'verified']);
   });
 });

@@ -197,19 +197,29 @@ export const FixtureLayer = memo(function FixtureLayer({
 
 // ------------------------------------------------------------------ review flags
 
+/** A diamond (4.5 px to each point, screen pixels): a shape no item on the drawing uses. */
+const REVIEW_DIAMOND = 'M0 -4.5L4.5 0L0 4.5L-4.5 0Z';
+
+/**
+ * The needs-review mark: an amber diamond with a dark edge on a white halo, so it reads on
+ * white paper and on brown or gold pipe alike. Set off to the top-right of the item's anchor
+ * so it neither merges into a pipe's stroke nor hides a symbol.
+ */
 function ReviewDot({ entry }: { entry: AnyItem }) {
   let [x, y] = anyItemAnchor(entry);
-  // Fixtures and fittings: offset to the top-right so the dot doesn't hide the symbol.
   if (entry.kind === 'fixture') [x, y] = [entry.item.bbox[2], entry.item.bbox[1]];
-  const offset = entry.kind === 'pipe' ? 0 : 6;
+  const offset = entry.kind === 'pipe' ? 5 : 7;
   return (
     <g className="sv-marker" style={markerStyle(x, y)}>
-      <circle className="sv-review" r={3.5} cx={offset} cy={-offset} />
+      <g transform={`translate(${offset} ${-offset})`}>
+        <path className="sv-review-halo" d={REVIEW_DIAMOND} />
+        <path className="sv-review" d={REVIEW_DIAMOND} />
+      </g>
     </g>
   );
 }
 
-/** Amber dots on items that still need a human look. */
+/** Amber diamonds on items that still need a human look. */
 export const ReviewLayer = memo(function ReviewLayer({ entries }: { entries: readonly AnyItem[] }) {
   // Entries are rebuilt per change; cache dots on the underlying (immutable) item objects.
   const cache = useRef(new WeakMap<object, ReactElement>());

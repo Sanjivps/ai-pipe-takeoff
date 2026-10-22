@@ -45,6 +45,7 @@ import {
   Tooltip,
 } from '@/components/ui';
 import { formatInteger } from '@/lib/format';
+import { prefersReducedMotion } from '@/lib/motion';
 import { cn } from '@/lib/cn';
 
 import { isNotToScaleSheet, scaleNeedsAttention, scaleShortText } from '../lib/measure';
@@ -52,7 +53,9 @@ import { adjacentSheets } from '../lib/sheetNav';
 import { displayTitle } from '../lib/text';
 import { groupSheets, SHEET_GROUPS } from '@/features/projects/sheetModel';
 import { ScaleCard } from '../inspector/ScaleCard';
+import { SCALE_SECTION_ID } from '../inspector/SheetPanel';
 import { useViewerModel, useViewerServices } from '../state/context';
+import { useViewer } from '../state/store';
 import { useJobProgress } from '../state/useJobProgress';
 
 export interface SheetNav {
@@ -192,8 +195,14 @@ function ReviewButton() {
   );
 }
 
+/**
+ * The sheet's scale. With nothing selected the inspector already shows the Scale section, so
+ * the chip brings that into view instead of opening a second copy; otherwise a popover.
+ */
 function ScaleChip({ sheet }: { sheet: SheetOut }) {
   const [open, setOpen] = useState(false);
+  // Nothing selected: the inspector is the sheet panel, Scale section included.
+  const sheetPanelShown = useViewer((s) => s.selection.size === 0);
   const notToScale = isNotToScaleSheet(sheet);
   const text = scaleShortText(sheet) ?? (notToScale ? 'Not to scale' : null);
   const warn = scaleNeedsAttention(sheet);
@@ -204,26 +213,44 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
         ? 'Estimated'
         : 'Measured'
       : null;
+
+  const showSection = () => {
+    const section = document.getElementById(SCALE_SECTION_ID);
+    if (!section) return false;
+    section.scrollIntoView?.({
+      block: 'start',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+    section.focus({ preventScroll: true });
+    return true;
+  };
+
+  const chip = (
+    <button
+      type="button"
+      className={cn(
+        buttonClasses({ variant: 'secondary', size: 'sm' }),
+        'num',
+        warn && 'border-warning/40 bg-warning-subtle/50 text-warning-fg hover:bg-warning-subtle',
+      )}
+      aria-label={`Scale: ${text ?? 'not set'}${
+        viewWarn ? ', a view’s scale needs attention' : warn ? ', needs attention' : ''
+      }`}
+      aria-controls={sheetPanelShown ? SCALE_SECTION_ID : undefined}
+      onClick={sheetPanelShown ? () => void showSection() : undefined}
+    >
+      {warn ? <TriangleAlert className="text-warning" aria-hidden="true" /> : null}
+      {text ?? 'Set scale'}
+      {source ? <span className="font-normal text-ink-subtle">{source}</span> : null}
+    </button>
+  );
+
+  // The Scale section is on screen in the inspector: bring it into view rather than open a
+  // second copy of it.
+  if (sheetPanelShown) return chip;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            buttonClasses({ variant: 'secondary', size: 'sm' }),
-            'num',
-            warn &&
-              'border-warning/40 bg-warning-subtle/50 text-warning-fg hover:bg-warning-subtle',
-          )}
-          aria-label={`Scale: ${text ?? 'not set'}${
-            viewWarn ? ', a view’s scale needs attention' : warn ? ', needs attention' : ''
-          }`}
-        >
-          {warn ? <TriangleAlert className="text-warning" aria-hidden="true" /> : null}
-          {text ?? 'Set scale'}
-          {source ? <span className="font-normal text-ink-subtle">{source}</span> : null}
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{chip}</PopoverTrigger>
       <PopoverContent
         align="end"
         className="max-h-[min(640px,80vh)] w-80 overflow-y-auto"
@@ -332,6 +359,11 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
         <span className="max-sm:hidden">Sheets</span>
       </Link>
       <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
+      {/* The page's heading; the sheet switcher shows the same words. */}
+      <h1 className="sr-only">
+        {sheetLabel(sheet)}
+        {sheet.title ? ` ${displayTitle(sheet.title)}` : ''}
+      </h1>
       <SheetSwitcher sheet={sheet} nav={nav} />
 
       <div className="ml-auto flex shrink-0 items-center gap-2">

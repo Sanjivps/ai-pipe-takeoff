@@ -1,13 +1,15 @@
 /**
  * Riser marks on the drawing: next to each riser marker, its tag, direction and the vertical
- * pipe it adds to the takeoff ("WS-1 ↑ 14 LF"), from the project's riser report. A riser that
- * cannot be measured yet shows "? LF" in amber. Constant screen size, like the fixture tags.
+ * pipe it adds to the takeoff ("WS-1 ↑ 14'-0""), from the project's riser report. A riser that
+ * cannot be measured yet shows an em dash in amber ("WS-1 ↑ —"). Constant screen size, like the fixture tags.
  */
 import { memo, useMemo, type CSSProperties } from 'react';
 
 import type { FittingOut } from '@/api/types';
 import { RISER_TYPE } from '@/api/typesRisers';
-import { riserLabel, useRiserReport } from '@/features/risers/api';
+import { useRiserReport } from '@/features/risers/api';
+
+import { riserLabel } from './riserText';
 
 const CHAR_W = 6.2;
 

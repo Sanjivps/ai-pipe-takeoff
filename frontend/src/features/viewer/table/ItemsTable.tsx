@@ -6,9 +6,12 @@
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -38,7 +41,13 @@ import { itemReference, referenceLabel } from '@/lib/referenceViews';
 
 import { itemKey, type AnyItem, type ItemKey } from '../lib/items';
 import { formatLengthFtIn } from '../lib/measure';
-import { LOW_CONFIDENCE, needsReview } from '../lib/review';
+import {
+  DISPLAY_STATUS_ORDER,
+  displayStatus,
+  LOW_CONFIDENCE,
+  needsReview,
+  reviewReasonLabels,
+} from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer, type TableFilter } from '../state/store';
 import { fittingName, fixtureName } from '../vocabulary';
@@ -63,14 +72,13 @@ interface Column {
   value: (entry: AnyItem) => string | number | null;
 }
 
-const STATUS_ORDER = { auto: 0, edited: 1, verified: 2 } as const;
-
 function useColumns(kind: ItemKind): Column[] {
   const vocab = useVocabulary();
   return useMemo(() => {
-    const systemCol: Column = {
+    const systemCol = (width?: number): Column => ({
       key: 'system',
       label: 'System',
+      width,
       render: (e) => {
         const code = (e.item as PipeOut | FittingOut).system;
         return (
@@ -83,7 +91,7 @@ function useColumns(kind: ItemKind): Column[] {
         );
       },
       value: (e) => vocab.systemName((e.item as PipeOut | FittingOut).system),
-    };
+    });
     const sizeCol: Column = {
       key: 'size',
       label: 'Size',
@@ -116,17 +124,19 @@ function useColumns(kind: ItemKind): Column[] {
         ),
       value: (e) => (e.item.source === 'manual' ? 2 : e.item.confidence),
     };
+    // Last column, no width: it takes the remaining space, so the figures sit close to the
+    // item they describe instead of across a wide empty band.
     const statusCol: Column = {
       key: 'status',
       label: 'Status',
-      width: 104,
-      render: (e) => <StatusText status={e.item.status} />,
-      value: (e) => STATUS_ORDER[e.item.status],
+      render: (e) => <StatusText entry={e} />,
+      // Sorting by status brings what needs review together, first.
+      value: (e) => DISPLAY_STATUS_ORDER[displayStatus(e)],
     };
     switch (kind) {
       case 'pipe':
         return [
-          systemCol,
+          systemCol(240),
           sizeCol,
           {
             key: 'length',
@@ -152,6 +162,7 @@ function useColumns(kind: ItemKind): Column[] {
           {
             key: 'type',
             label: 'Type',
+            width: 220,
             render: (e) => {
               const f = e.item as FittingOut;
               return (
@@ -163,7 +174,7 @@ function useColumns(kind: ItemKind): Column[] {
             },
             value: (e) => fittingName(vocab, (e.item as FittingOut).type),
           },
-          systemCol,
+          systemCol(200),
           sizeCol,
           confidenceCol,
           statusCol,
@@ -173,6 +184,7 @@ function useColumns(kind: ItemKind): Column[] {
           {
             key: 'type',
             label: 'Type',
+            width: 240,
             render: (e) => fixtureName(vocab, (e.item as FixtureOut).type),
             value: (e) => fixtureName(vocab, (e.item as FixtureOut).type),
           },
@@ -205,13 +217,27 @@ function ExistingMark({ after = false }: { after?: boolean }) {
   );
 }
 
-/** Quiet status text: verified stands out, the rest stays out of the way. */
-function StatusText({ status }: { status: AnyItem['item']['status'] }) {
+/**
+ * Status in words, the same one the inspector shows (`displayStatus`): verified and needs
+ * review stand out, edited and detected stay out of the way.
+ */
+function StatusText({ entry }: { entry: AnyItem }) {
+  const status = displayStatus(entry);
   if (status === 'verified')
     return (
       <span className="inline-flex items-center gap-1 text-success-fg">
         <Check className="size-3.5" aria-hidden="true" strokeWidth={2.25} />
         Verified
+      </span>
+    );
+  if (status === 'needs_review')
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 font-medium text-warning-fg"
+        title={`Needs review: ${reviewReasonLabels(entry).join('. ')}`}
+      >
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
+        Needs review
       </span>
     );
   return <span className="text-ink-subtle">{status === 'edited' ? 'Edited' : 'Detected'}</span>;
@@ -249,6 +275,15 @@ const FILTERS: { value: TableFilter; label: string }[] = [
   { value: 'unverified', label: 'Unverified' },
 ];
 
+const TABS: { kind: ItemKind; label: string }[] = [
+  { kind: 'pipe', label: 'Pipes' },
+  { kind: 'fitting', label: 'Fittings' },
+  { kind: 'fixture', label: 'Fixtures' },
+];
+
+/** Height of the tab bar above the rows (px), for "rows visible" on the resize handle. */
+const BAR_H = 44;
+
 export function ItemsTable() {
   const { store, actions } = useViewerServices();
   const model = useViewerModel();
@@ -265,6 +300,10 @@ export function ItemsTable() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(TABLE_HEIGHT);
+  const ids = useId();
+  const tabId = (k: ItemKind) => `${ids}-tab-${k}`;
+  const panelId = `${ids}-panel`;
+  const tabRefs = useRef<Partial<Record<ItemKind, HTMLButtonElement | null>>>({});
 
   const counts = useMemo(
     () => ({
@@ -312,15 +351,31 @@ export function ItemsTable() {
     const key = [...selection][0];
     return rows.findIndex((e) => itemKey(e.kind, e.item.id) === key);
   }, [selection, rows]);
-  useEffect(() => {
+
+  /** Scroll so row `index` is in view (below the sticky header). */
+  const scrollRowIntoView = (index: number) => {
     const el = scrollRef.current;
-    if (!el || selectedIndex < 0) return;
-    const top = selectedIndex * ROW_H;
+    if (!el || index < 0) return;
+    const top = index * ROW_H;
     const header = ROW_H;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (top + ROW_H > el.scrollTop + el.clientHeight - header)
       el.scrollTop = top - el.clientHeight + header + ROW_H * 2;
+    // Render the new window now, so the row exists before it is focused.
+    setScrollTop(el.scrollTop);
+  };
+  useEffect(() => {
+    scrollRowIntoView(selectedIndex);
   }, [selectedIndex]);
+
+  // Roving focus: one row is the table's Tab stop; arrow keys move it. It follows the
+  // selection, so Tab into the table lands on the selected row.
+  const [activeIndex, setActiveIndex] = useState(0);
+  useEffect(() => {
+    if (selectedIndex >= 0) setActiveIndex(selectedIndex);
+  }, [selectedIndex]);
+  const active = rows.length === 0 ? -1 : Math.min(activeIndex, rows.length - 1);
+  const pendingFocus = useRef<number | null>(null);
 
   // Switch to the tab of a single selected item.
   useEffect(() => {
@@ -344,6 +399,17 @@ export function ItemsTable() {
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN);
   const visibleRows = rows.slice(first, last);
+  const activeRendered = active >= first && active < last;
+
+  // Focus a row once it has rendered (after a keyboard move scrolled the window).
+  useLayoutEffect(() => {
+    const index = pendingFocus.current;
+    if (index == null) return;
+    const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-index="${index}"]`);
+    if (!row) return;
+    pendingFocus.current = null;
+    row.focus({ preventScroll: true });
+  });
 
   const onSort = (key: SortKey) =>
     setSort((s) =>
@@ -378,8 +444,93 @@ export function ItemsTable() {
     actions.focusItem(key);
   };
 
+  const keyAt = (index: number) => {
+    const e = rows[index];
+    return e ? itemKey(e.kind, e.item.id) : null;
+  };
+
+  /** Move the focus (and the selection) to row `index`. Shift extends from the anchor. */
+  const moveTo = (index: number, extend: boolean) => {
+    const target = Math.max(0, Math.min(rows.length - 1, index));
+    const key = keyAt(target);
+    if (!key) return;
+    if (extend && !anchorRef.current) anchorRef.current = keyAt(active);
+    setActiveIndex(target);
+    pendingFocus.current = target;
+    scrollRowIntoView(target);
+    onRowClick(key, extend ? 'range' : 'single');
+  };
+
+  // One handler for every row: arrows, Page Up/Down, Home/End move; Enter/Space select.
+  const onRowsKeyDown = (e: ReactKeyboardEvent<HTMLTableSectionElement>) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('tr[data-index]');
+    if (!row || e.altKey) return;
+    const index = Number(row.dataset.index);
+    const key = keyAt(index);
+    if (!key) return;
+    const page = Math.max(1, Math.floor(viewportH / ROW_H) - 1);
+    const to: Partial<Record<string, number>> = {
+      ArrowDown: index + 1,
+      ArrowUp: index - 1,
+      PageDown: index + page,
+      PageUp: index - page,
+      Home: 0,
+      End: rows.length - 1,
+    };
+    const target = to[e.key];
+    if (target !== undefined && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      moveTo(target, e.shiftKey);
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setActiveIndex(index);
+      onRowClick(key, e.shiftKey || e.metaKey || e.ctrlKey ? 'toggle' : 'single');
+    }
+  };
+
+  // The active row scrolled out of the rendered window: Tab lands on the list, which hands
+  // the focus to that row.
+  const onListFocus = (e: ReactFocusEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget || active < 0) return;
+    pendingFocus.current = active;
+    scrollRowIntoView(active);
+  };
+
+  // Item-type tabs: one Tab stop, arrow keys switch.
+  const onTabKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const index = TABS.findIndex((t) => t.kind === tab);
+    const next =
+      e.key === 'ArrowRight'
+        ? (index + 1) % TABS.length
+        : e.key === 'ArrowLeft'
+          ? (index - 1 + TABS.length) % TABS.length
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? TABS.length - 1
+              : null;
+    if (next == null) return;
+    e.preventDefault();
+    const kind = TABS[next]!.kind;
+    store.set({ tableTab: kind, tableOpen: true });
+    tabRefs.current[kind]?.focus();
+  };
+
   // Drag the top edge to resize; double-click resets. Arrow keys work on the handle too.
   const sectionRef = useRef<HTMLElement>(null);
+  const [sectionH, setSectionH] = useState<number | null>(null);
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || !open) return;
+    const measure = () => setSectionH(Math.round(el.getBoundingClientRect().height));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open]);
   const setHeight = (h: number | null) =>
     store.set({
       tableHeight: h == null ? null : Math.round(Math.min(maxHeight(), Math.max(MIN_HEIGHT, h))),
@@ -402,11 +553,16 @@ export function ItemsTable() {
     handle.addEventListener('pointercancel', up);
   };
   const onResizeKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-    e.preventDefault();
     const h = sectionRef.current?.getBoundingClientRect().height ?? TABLE_HEIGHT;
-    setHeight(h + (e.key === 'ArrowUp' ? 32 : -32));
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+      setHeight(h + (e.key === 'ArrowUp' ? 32 : -32));
+    else if (e.key === 'Home') setHeight(MIN_HEIGHT);
+    else if (e.key === 'End') setHeight(maxHeight());
+    else return;
+    e.preventDefault();
   };
+  const currentHeight = Math.max(MIN_HEIGHT, tableHeight ?? sectionH ?? TABLE_HEIGHT);
+  const rowsShown = Math.max(0, Math.floor((currentHeight - BAR_H - ROW_H) / ROW_H));
 
   return (
     <section
@@ -428,6 +584,9 @@ export function ItemsTable() {
           aria-orientation="horizontal"
           aria-label="Resize the items table"
           aria-valuemin={MIN_HEIGHT}
+          aria-valuemax={maxHeight()}
+          aria-valuenow={Math.round(currentHeight)}
+          aria-valuetext={`${rowsShown} ${rowsShown === 1 ? 'row' : 'rows'} visible`}
           tabIndex={0}
           title="Drag to resize. Double-click to reset."
           onPointerDown={onResizeStart}
@@ -440,13 +599,20 @@ export function ItemsTable() {
       ) : null}
       <div className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3">
         <div role="tablist" aria-label="Item type" className="flex items-center gap-0.5">
-          {(['pipe', 'fitting', 'fixture'] as const).map((k) => (
+          {TABS.map(({ kind: k, label }) => (
             <button
               key={k}
+              ref={(el) => {
+                tabRefs.current[k] = el;
+              }}
+              id={tabId(k)}
               type="button"
               role="tab"
               aria-selected={tab === k}
+              aria-controls={open && tab === k ? panelId : undefined}
+              tabIndex={tab === k ? 0 : -1}
               onClick={() => store.set({ tableTab: k, tableOpen: true })}
+              onKeyDown={onTabKeyDown}
               className={cn(
                 'focus-ring flex h-7 items-center gap-1.5 rounded px-2 text-sm font-medium transition-colors duration-fast',
                 tab === k && open
@@ -454,7 +620,7 @@ export function ItemsTable() {
                   : 'text-ink-muted hover:bg-subtle hover:text-ink',
               )}
             >
-              {k === 'pipe' ? 'Pipes' : k === 'fitting' ? 'Fittings' : 'Fixtures'}
+              {label}
               <CountBadge
                 count={counts[k]}
                 tone={tab === k && open ? 'accent' : 'neutral'}
@@ -502,8 +668,14 @@ export function ItemsTable() {
       {open ? (
         <div
           ref={scrollRef}
-          className="min-h-0 flex-1 overflow-auto"
+          id={panelId}
+          role="tabpanel"
+          aria-labelledby={tabId(tab)}
+          // Only a Tab stop while the active row is scrolled out of the rendered window.
+          tabIndex={rows.length > 0 && !activeRendered ? 0 : -1}
+          className="min-h-0 flex-1 overflow-auto outline-none"
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          onFocus={onListFocus}
         >
           {rows.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center duration-fast animate-in fade-in-0">
@@ -547,10 +719,16 @@ export function ItemsTable() {
               )}
             </div>
           ) : (
-            <Table dense className="table-fixed select-none">
+            <Table
+              dense
+              role="grid"
+              aria-label={TABS.find((t) => t.kind === tab)!.label}
+              aria-rowcount={rows.length + 1}
+              aria-multiselectable="true"
+              className="table-fixed select-none"
+            >
               <THead>
-                <tr>
-                  <TH width={28} aria-label="Review" />
+                <tr aria-rowindex={1}>
                   {columns.map((c) => (
                     <TH
                       key={c.key}
@@ -564,59 +742,45 @@ export function ItemsTable() {
                   ))}
                 </tr>
               </THead>
-              <TBody>
+              <TBody onKeyDown={onRowsKeyDown}>
                 {first > 0 ? <tr aria-hidden="true" style={{ height: first * ROW_H }} /> : null}
-                {visibleRows.map((entry) => {
+                {visibleRows.map((entry, localIndex) => {
+                  const index = first + localIndex;
                   const key = itemKey(entry.kind, entry.item.id);
-                  const flagged = needsReview(entry);
                   // Shown for reference (counted on another sheet or plan): dimmed, with why.
                   const ref = itemReference(model.reference, entry.kind, entry.item);
                   const refText = ref ? referenceLabel(ref) : undefined;
+                  const selected = selection.has(key);
                   return (
                     <TR
                       key={key}
                       interactive
-                      selected={selection.has(key)}
+                      selected={selected}
+                      aria-selected={selected}
+                      aria-rowindex={index + 2}
+                      data-index={index}
                       style={{ height: ROW_H }}
-                      tabIndex={0}
+                      tabIndex={index === active ? 0 : -1}
                       title={refText}
                       data-reference={ref ? 'true' : undefined}
                       className={cn(
                         'outline-offset-[-2px]',
                         ref && 'text-ink-subtle [&_td]:opacity-70',
                       )}
-                      onClick={(e) =>
+                      onClick={(e) => {
+                        setActiveIndex(index);
                         onRowClick(
                           key,
                           e.shiftKey ? 'range' : e.metaKey || e.ctrlKey ? 'toggle' : 'single',
-                        )
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onRowClick(key, e.shiftKey ? 'toggle' : 'single');
-                        }
+                        );
                       }}
                     >
-                      <TD className="w-7 pr-0">
-                        {flagged ? (
-                          <span
-                            role="img"
-                            aria-label="Needs review"
-                            className="block size-2 rounded-full bg-review ring-1 ring-surface"
-                          />
-                        ) : refText ? (
-                          <span
-                            role="img"
-                            aria-label={refText}
-                            title={refText}
-                            className="block size-2 rounded-full border border-ink-subtle"
-                          />
-                        ) : null}
-                      </TD>
-                      {columns.map((c) => (
+                      {columns.map((c, ci) => (
                         <TD key={c.key} numeric={c.numeric} truncate>
                           {c.render(entry)}
+                          {ci === 0 && refText ? (
+                            <span className="sr-only">. {refText}</span>
+                          ) : null}
                         </TD>
                       ))}
                     </TR>

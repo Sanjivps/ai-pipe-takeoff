@@ -136,7 +136,7 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
             hint={
               ptsPerFt
                 ? `Scale: ${describeScale(ptsPerFt)}`
-                : `Your line is ${formatNumber(paperInches, { digits: 2 })}″ on paper${
+                : `Your line is ${formatNumber(paperInches, { digits: 2 })}" on paper${
                     currentFt != null ? `, ${formatLengthFtIn(currentFt)} at the current scale` : ''
                   }.`
             }

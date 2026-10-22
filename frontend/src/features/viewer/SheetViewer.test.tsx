@@ -169,7 +169,17 @@ describe('SheetViewer', () => {
     const chip = await screen.findByRole('button', { name: /^Scale:/ });
     expect(chip).toHaveTextContent('Estimated');
     expect(chip).not.toHaveTextContent('Measured');
+    // Nothing selected: the inspector shows the Scale section; the chip brings it into view.
     await user.click(chip);
+    const section = screen.getByRole('region', { name: 'Scale' });
+    expect(section).toHaveFocus();
+    expect(within(section).getByText(/Estimated from the lettering size/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Sheet scale' })).toBeNull();
+    // With an item in the inspector, the chip opens the scale card in a popover.
+    const table = screen.getByRole('region', { name: 'Items' });
+    await user.click(within(table).getAllByRole('row')[1]!);
+    await screen.findByRole('complementary', { name: 'Selection' });
+    await user.click(screen.getByRole('button', { name: /^Scale:/ }));
     const card = await screen.findByRole('dialog', { name: 'Sheet scale' });
     expect(within(card).getByText(/Estimated from the lettering size/)).toBeInTheDocument();
     expect(within(card).queryByText(/Measured from dimensions/)).toBeNull();
@@ -212,7 +222,8 @@ describe('SheetViewer', () => {
     const chip = await screen.findByRole('button', { name: /^Scale:/ });
     expect(chip).toHaveAccessibleName(/a view’s scale needs attention/);
     await user.click(chip);
-    const card = await screen.findByRole('dialog', { name: 'Sheet scale' });
+    const card = screen.getByRole('region', { name: 'Scale' });
+    expect(card).toHaveFocus();
     const views = within(card).getByRole('list', { name: 'Scale of each view' });
     expect(within(views).getByText('Floor Plan')).toBeInTheDocument();
     expect(within(views).getByText('Enlarged Toilet Room Plan')).toBeInTheDocument();
@@ -320,10 +331,12 @@ describe('SheetViewer', () => {
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
     expect(
       within(inspector).getByText(
-        /Suggested by the symbol detector, not counted until you accept it/,
+        /Suggested from a matching symbol\. Not counted until you accept it/,
       ),
     ).toBeInTheDocument();
-    expect(within(inspector).getByText(/Symbol detector · 44% confidence/)).toBeInTheDocument();
+    expect(within(inspector).getByText(/Found by symbol match/)).toHaveTextContent(
+      'Found by symbol match · 44% confidence',
+    );
     expect(
       within(inspector).getByRole('button', { name: /Dismiss suggestion/ }),
     ).toBeInTheDocument();
@@ -433,7 +446,124 @@ describe('SheetViewer', () => {
     await waitFor(() =>
       expect(state.detail.pipes.find((p) => p.id === 'p-unknown')?.status).toBe('auto'),
     );
-    expect(await screen.findByText('Undid: Mark verified')).toBeInTheDocument();
+    const toast = (await screen.findByText('Change undone')).closest('li')!;
+    expect(toast).toHaveTextContent('Mark verified');
+  });
+
+  it('deleting one item says so, with Undo that restores it', async () => {
+    const { user, state } = setup(detail(), {
+      [`POST /api/sheets/${SHEET_ID}/items/restore`]: ({ body }) => {
+        const b = body as { pipes?: PipeOut[] };
+        state.detail = { ...state.detail, pipes: [...state.detail.pipes, ...(b.pipes ?? [])] };
+        return state.detail;
+      },
+    });
+    const table = await screen.findByRole('region', { name: 'Items' });
+    await user.click(within(table).getByRole('row', { name: /Sanitary/ }));
+    await user.keyboard('{Delete}');
+    await waitFor(() => expect(state.detail.pipes.some((p) => p.id === 'p-ok')).toBe(false));
+    const toast = (await screen.findByText('Pipe deleted')).closest('li')!;
+    await user.click(within(toast).getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(state.detail.pipes.some((p) => p.id === 'p-ok')).toBe(true));
+    expect(await screen.findByText('Change undone')).toBeInTheDocument();
+  });
+
+  it('moves through the items table with the arrow keys, one Tab stop for all rows', async () => {
+    const pipes = Array.from({ length: 60 }, (_, i) =>
+      makePipe({
+        id: `k${i}`,
+        system: 'SAN',
+        size_in: 4,
+        length_ft: i + 1,
+        points: [
+          [100, 20 + i * 10],
+          [300, 20 + i * 10],
+        ],
+      }),
+    );
+    const { user } = setup(detail({ pipes }));
+    const table = await screen.findByRole('region', { name: 'Items' });
+    await user.click(within(table).getByRole('tab', { name: /Pipes/ }));
+    const grid = within(table).getByRole('grid', { name: 'Pipes' });
+    expect(grid).toHaveAttribute('aria-rowcount', '61');
+    // The resize handle says where it is (axe: a focusable separator needs a value).
+    const handle = within(table).getByRole('separator', { name: 'Resize the items table' });
+    expect(handle).toHaveAttribute('aria-valuenow');
+    expect(handle).toHaveAttribute('aria-valuemax');
+    expect(handle).toHaveAttribute('aria-valuetext', expect.stringMatching(/rows? visible$/));
+    // Rows are windowed, and only one of them is a Tab stop.
+    const tabStops = () => grid.querySelectorAll('tbody tr[tabindex="0"]');
+    expect(tabStops()).toHaveLength(1);
+    const first = tabStops()[0] as HTMLElement;
+    expect(first).toHaveAttribute('aria-rowindex', '2');
+
+    first.focus();
+    await user.keyboard('{ArrowDown}');
+    const second = grid.querySelector('tr[data-index="1"]');
+    expect(second).toHaveFocus();
+    expect(second).toHaveAttribute('aria-selected', 'true');
+    expect(first).toHaveAttribute('aria-selected', 'false');
+    expect(tabStops()).toHaveLength(1);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+
+    // One Tab leaves the table for the inspector.
+    await user.tab();
+    expect(inspector).toContainElement(document.activeElement as HTMLElement);
+
+    // End goes to the last row, rendering it first.
+    (grid.querySelector('tr[data-index="1"]') as HTMLElement).focus();
+    await user.keyboard('{End}');
+    await waitFor(() => expect(grid.querySelector('tr[data-index="59"]')).toHaveFocus());
+    expect(grid.querySelector('tr[data-index="59"]')).toHaveAttribute('aria-rowindex', '61');
+    // Shift+ArrowUp extends the selection from there.
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    await waitFor(() =>
+      expect(grid.querySelectorAll('tbody tr[aria-selected="true"]')).toHaveLength(2),
+    );
+    expect(screen.getByRole('complementary', { name: 'Selection' })).toHaveTextContent(/2 pipes/);
+  });
+
+  it('switches item type with the arrow keys on the tabs', async () => {
+    const { user } = setup();
+    const table = await screen.findByRole('region', { name: 'Items' });
+    const pipesTab = within(table).getByRole('tab', { name: /Pipes/ });
+    expect(pipesTab).toHaveAttribute('tabindex', '0');
+    expect(within(table).getByRole('tab', { name: /Fittings/ })).toHaveAttribute('tabindex', '-1');
+    expect(within(table).getByRole('tabpanel')).toHaveAccessibleName(/Pipes/);
+    pipesTab.focus();
+    await user.keyboard('{ArrowRight}');
+    const fittings = within(table).getByRole('tab', { name: /Fittings/ });
+    expect(fittings).toHaveFocus();
+    expect(fittings).toHaveAttribute('aria-selected', 'true');
+    expect(within(table).getByRole('grid', { name: 'Fittings' })).toBeInTheDocument();
+  });
+
+  it('says "Needs review" in the Status column, as the inspector does', async () => {
+    const { user } = setup(
+      detail({
+        pipes: [
+          makePipe({ id: 'p-ok', system: 'SAN', size_in: 4 }),
+          makePipe({ id: 'p-done', system: 'CW', size_in: null, status: 'verified' }),
+          makePipe({ id: 'p-nosize', system: 'VENT', size_in: null }),
+        ],
+      }),
+    );
+    const table = await screen.findByRole('region', { name: 'Items' });
+    const statusOf = (name: RegExp) => {
+      const cells = within(table).getByRole('row', { name }).querySelectorAll('td');
+      return cells[cells.length - 1]!;
+    };
+    await user.click(within(table).getByRole('tab', { name: /Pipes/ }));
+    // System names arrive with the vocabulary.
+    await within(table).findByRole('row', { name: /Vent/ });
+    expect(statusOf(/Vent/)).toHaveTextContent('Needs review');
+    expect(statusOf(/Cold Water/)).toHaveTextContent('Verified');
+    expect(statusOf(/Sanitary/)).toHaveTextContent('Detected');
+    // Sorting by status brings what needs review to the top.
+    await user.click(within(table).getByRole('button', { name: 'Status' }));
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveTextContent('Needs review');
+    expect(rows.at(-1)).toHaveTextContent('Verified');
   });
 
   it('opens on the first flagged item from the takeoff’s review link', async () => {
@@ -563,9 +693,11 @@ describe('SheetViewer', () => {
     await user.keyboard('n');
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
     expect(
-      within(inspector).getByText('Size differs from the fixture schedule: schedule 4", drawn 3".'),
+      within(inspector).getByText(
+        'Size differs from the fixture schedule: 4" scheduled, 3" drawn.',
+      ),
     ).toBeInTheDocument();
-    expect(within(inspector).queryByText(/Low confidence/)).toBeNull();
+    expect(within(inspector).queryByText(/Unclear on the drawing/)).toBeNull();
     expect(
       within(inspector).getByText('Fixture schedule: WCO SAN 4"; drawn 3". Check the branch size.'),
     ).toBeInTheDocument();
@@ -626,7 +758,9 @@ describe('SheetViewer', () => {
     });
     const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
     // No server warning: the card still explains the half-size trap, not "pick the printed scale".
-    expect(within(panel).getByText(/likely 2× too large/)).toBeInTheDocument();
+    expect(
+      within(panel).getByText(/a sheet marked 1\/4" = 1'-0" measures at 1\/8" = 1'-0"/),
+    ).toBeInTheDocument();
     expect(
       within(panel).queryByText(/Pick the scale printed on the sheet/),
     ).not.toBeInTheDocument();
@@ -646,7 +780,7 @@ describe('SheetViewer', () => {
     const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
     const calibrate = within(panel).getByRole('button', { name: /calibrate from a dimension/i });
     expect(calibrate.className).not.toContain('bg-accent');
-    expect(within(panel).getByText('Each is the paper length of 1′-0″.')).toBeInTheDocument();
+    expect(within(panel).getByText('Pick the scale printed on the sheet.')).toBeInTheDocument();
   });
 
   it('renders only the pipes near the view on a big sheet once zoomed in', async () => {

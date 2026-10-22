@@ -73,10 +73,19 @@
 }
 
 /* Needs review: the amber review mark (never a system hue). */
+/* Needs review: amber diamond, warning-fg edge (#92400E), white halo underneath. */
+.sv-review-halo {
+  fill: #ffffff;
+  stroke: #ffffff;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
 .sv-review {
   fill: rgb(var(--review));
-  stroke: #ffffff;
-  stroke-width: 1.5px;
+  stroke: #92400e;
+  stroke-width: 1.25px;
+  stroke-linejoin: round;
 }
 
 /* ------------------------------------------------------------------ selection / hover */

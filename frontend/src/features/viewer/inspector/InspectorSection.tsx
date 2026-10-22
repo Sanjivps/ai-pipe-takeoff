@@ -8,7 +8,10 @@ export function InspectorSection({
   aside,
   children,
   className,
+  id,
 }: {
+  /** Makes the section a focusable landmark (tabIndex -1) others can scroll to. */
+  id?: string;
   title: ReactNode;
   /** Right-aligned header content (a count, a small action). */
   aside?: ReactNode;
@@ -16,9 +19,19 @@ export function InspectorSection({
   className?: string;
 }) {
   return (
-    <section className={cn('border-b border-line px-4 py-4 last:border-b-0', className)}>
+    <section
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      aria-labelledby={id ? `${id}-title` : undefined}
+      className={cn(
+        'scroll-mt-2 border-b border-line px-4 py-4 outline-none last:border-b-0',
+        className,
+      )}
+    >
       <div className="mb-3 flex min-h-5 items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-ink">{title}</h3>
+        <h3 id={id ? `${id}-title` : undefined} className="text-sm font-semibold text-ink">
+          {title}
+        </h3>
         {aside ? (
           <div className="flex items-center gap-1 text-xs text-ink-subtle">{aside}</div>
         ) : null}

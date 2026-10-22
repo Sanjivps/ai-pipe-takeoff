@@ -25,7 +25,13 @@ import { COMPONENT_TYPES, RISER_TYPE } from '@/api/typesRisers';
 
 import { type AnyItem, itemKey } from '../lib/items';
 import { formatLengthFtIn, scaleAt } from '../lib/measure';
-import { isSuggestion, LOW_CONFIDENCE, needsReview, reviewReasonLabels } from '../lib/review';
+import {
+  displayStatus,
+  isSuggestion,
+  LOW_CONFIDENCE,
+  needsReview,
+  reviewReasonLabels,
+} from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { fittingName, fixtureName } from '../vocabulary';
 import {
@@ -46,17 +52,14 @@ function sentence(text: string): string {
 
 const EXISTING_HELP = 'Existing work is left out of the takeoff unless you include it.';
 
-/** Why the item needs review, as one amber line. */
+/** Why the item needs review, in plain words (the badge above already says it does). */
 function ReviewNotice({ entry }: { entry: AnyItem }) {
   const reasons = reviewReasonLabels(entry);
   if (reasons.length === 0) return null;
   return (
-    <p className="flex items-start gap-2 text-sm text-warning-fg">
+    <p className="flex items-start gap-2 text-sm text-ink">
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-      <span>
-        <span className="font-medium">Needs review: </span>
-        {sentence(reasons.join('. '))}
-      </span>
+      <span>{sentence(reasons.join('. '))}</span>
     </p>
   );
 }
@@ -80,20 +83,30 @@ function ReferenceNotice({ entry }: { entry: AnyItem }) {
   );
 }
 
-/** "Detected automatically · 61% confidence" — where the item came from, on one line. */
-function sourceText(entry: AnyItem): string {
+/**
+ * "Detected automatically · 61% confidence": where the item came from, on one quiet line.
+ * Only a confidence low enough to flag the item is amber.
+ */
+function SourceLine({ entry }: { entry: AnyItem }) {
   const { item } = entry;
-  if (item.source === 'manual') return 'Added by hand';
-  const from = item.source === 'detector' ? 'Symbol detector' : 'Detected automatically';
-  return `${from} · ${formatPercent(item.confidence * 100, 0)} confidence`;
+  if (item.source === 'manual')
+    return <span className="text-xs text-ink-subtle">Added by hand</span>;
+  const from = item.source === 'detector' ? 'Found by symbol match' : 'Detected automatically';
+  const low = item.confidence < LOW_CONFIDENCE;
+  return (
+    <span className="num text-xs text-ink-subtle">
+      {from} ·{' '}
+      <span className={low ? 'text-warning-fg' : undefined}>
+        {formatPercent(item.confidence * 100, 0)} confidence
+      </span>
+    </span>
+  );
 }
 
 function ItemStatus({ entry }: { entry: AnyItem }) {
-  const { item } = entry;
-  if (item.status === 'verified') return <StatusBadge status="verified" />;
-  if (needsReview(entry)) return <StatusBadge status="needs_review" />;
-  if (item.status === 'edited') return <StatusBadge status="detected">Edited</StatusBadge>;
-  return <StatusBadge status="detected" />;
+  const status = displayStatus(entry);
+  if (status === 'edited') return <StatusBadge status="detected">Edited</StatusBadge>;
+  return <StatusBadge status={status} />;
 }
 
 function SystemText({ code }: { code: string }) {
@@ -355,7 +368,6 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
   const key = itemKey(entry.kind, entry.item.id);
   const verified = entry.item.status === 'verified';
   const suggestion = isSuggestion(entry.item);
-  const lowConfidence = entry.item.source !== 'manual' && entry.item.confidence < LOW_CONFIDENCE;
 
   let title: string;
   let color: string | null = null;
@@ -402,9 +414,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
           <ItemStatus entry={entry} />
-          <span className={`num text-xs ${lowConfidence ? 'text-warning-fg' : 'text-ink-subtle'}`}>
-            {sourceText(entry)}
-          </span>
+          <SourceLine entry={entry} />
         </div>
         {needsReview(entry) || itemReference(reference, entry.kind, entry.item) ? (
           <div className="mt-3 flex flex-col gap-2">

@@ -7,7 +7,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { FittingOut, RiserReport, SheetDetail } from '@/api/types';
-import { riserLabel, runForMark, verticalText } from '@/features/risers/api';
+import { runForMark } from '@/features/risers/api';
+
+import { riserLabel, verticalText } from './riserText';
 import { makeFitting, makeMeta, makeSheet, makeSheetDetail } from '@/test/fixtures';
 import { mockApi } from '@/test/mockApi';
 import { renderRoute } from '@/test/utils';
@@ -102,12 +104,12 @@ describe('riser helpers', () => {
   it('labels a riser with its tag, direction and vertical pipe', () => {
     expect(runForMark(REPORT, 'r1')?.key).toBe('WS1');
     expect(runForMark(REPORT, 'nope')).toBeNull();
-    expect(verticalText(REPORT.runs[0]!)).toBe('14 LF');
-    expect(verticalText({ ...REPORT.runs[0]!, vertical_ft: 13.5 })).toBe('13.5 LF');
-    expect(verticalText(null)).toBe('? LF');
-    expect(riserLabel(RISER, REPORT)).toEqual({ text: 'WS-1 ↑ 14 LF', ok: true });
+    expect(verticalText(REPORT.runs[0]!)).toBe(`14'-0"`);
+    expect(verticalText({ ...REPORT.runs[0]!, vertical_ft: 13.5 })).toBe(`13'-6"`);
+    expect(verticalText(null)).toBe('—');
+    expect(riserLabel(RISER, REPORT)).toEqual({ text: `WS-1 ↑ 14'-0"`, ok: true });
     expect(riserLabel({ ...RISER, riser: { direction: 'down' } }, undefined)).toEqual({
-      text: 'WS-1 ↓ ? LF',
+      text: 'WS-1 ↓ —',
       ok: false,
     });
   });
@@ -117,7 +119,7 @@ describe('Risers and valves in the viewer', () => {
   it('shows the riser label on the drawing and edits the riser from the inspector', async () => {
     const { user, api, container } = setup();
     await waitFor(() =>
-      expect(container.querySelector('[data-riser-label="r1"]')?.textContent).toBe('WS-1 ↑ 14 LF'),
+      expect(container.querySelector('[data-riser-label="r1"]')?.textContent).toBe(`WS-1 ↑ 14'-0"`),
     );
 
     const table = await screen.findByRole('region', { name: 'Items' });
@@ -125,7 +127,7 @@ describe('Risers and valves in the viewer', () => {
     await user.click(within(table).getAllByText('Sanitary / Waste')[0]!);
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
     expect(within(inspector).getAllByText('Riser').length).toBeGreaterThan(0);
-    expect(await within(inspector).findByText('14 LF')).toBeInTheDocument();
+    expect(await within(inspector).findByText(`14'-0"`)).toBeInTheDocument();
     expect(
       within(inspector).getByText(/LEVEL 1 0'-0" to LEVEL 2 14'-0" = 14 LF/),
     ).toBeInTheDocument();
