@@ -4,6 +4,7 @@
  */
 import type { TakeoffCategory } from '@/api/types';
 import type { SelectOption } from '@/components/ui';
+import { formatInteger } from '@/lib/format';
 
 import type { ExportTemplateInfo, PreviewValue, TemplateColumn, TemplateFieldInfo } from './types';
 
@@ -90,16 +91,22 @@ export function previewText(value: PreviewValue | undefined): string {
   return value;
 }
 
-/** "18 lines go to Material Takeoff, rows 8–25." / "... (rows are added above row 29)". */
+/**
+ * "18 lines will be written to the “Material Takeoff” worksheet, rows 8–25." / "… Your template
+ * has 21 blank rows; 96 more are inserted above the totals."
+ */
 export function placementText(info: ExportTemplateInfo): string {
   const { template, line_count: n, rows_available: room, footer_row: footer } = info;
   if (n === 0) return 'Nothing to write yet: the takeoff has no lines of the kinds chosen below.';
-  const lines = `${n} ${n === 1 ? 'line' : 'lines'} will be written to ${template.sheet}`;
+  const lines = `${formatInteger(n)} ${n === 1 ? 'line' : 'lines'} will be written to the “${template.sheet}” worksheet`;
   const last = template.start_row + n - 1;
-  const rows = n === 1 ? `row ${template.start_row}` : `rows ${template.start_row}–${last}`;
+  const rows =
+    n === 1
+      ? `row ${formatInteger(template.start_row)}`
+      : `rows ${formatInteger(template.start_row)}–${formatInteger(last)}`;
   if (room !== null && footer !== null && n > room) {
     const extra = n - room;
-    return `${lines}. Your form has ${room} blank ${room === 1 ? 'row' : 'rows'}; ${extra} more ${
+    return `${lines}. Your template has ${formatInteger(room)} blank ${room === 1 ? 'row' : 'rows'}; ${formatInteger(extra)} more ${
       extra === 1 ? 'is' : 'are'
     } inserted above the totals.`;
   }

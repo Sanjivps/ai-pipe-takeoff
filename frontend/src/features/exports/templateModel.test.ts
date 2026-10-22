@@ -62,12 +62,17 @@ describe('templateModel', () => {
 
   it('describes where the lines go', () => {
     const info = makeTemplateInfo();
-    expect(placementText(info)).toBe('3 lines will be written to Material Takeoff, rows 8–10.');
+    expect(placementText(info)).toBe(
+      '3 lines will be written to the “Material Takeoff” worksheet, rows 8–10.',
+    );
     expect(placementText({ ...info, line_count: 25 })).toBe(
-      '25 lines will be written to Material Takeoff. Your form has 21 blank rows; 4 more are inserted above the totals.',
+      '25 lines will be written to the “Material Takeoff” worksheet. Your template has 21 blank rows; 4 more are inserted above the totals.',
     );
     expect(placementText({ ...info, line_count: 1 })).toBe(
-      '1 line will be written to Material Takeoff, row 8.',
+      '1 line will be written to the “Material Takeoff” worksheet, row 8.',
+    );
+    expect(placementText({ ...info, line_count: 1500, rows_available: null })).toBe(
+      '1,500 lines will be written to the “Material Takeoff” worksheet, rows 8–1,507.',
     );
     expect(placementText({ ...info, line_count: 0 })).toMatch(/^Nothing to write yet/);
   });

@@ -169,6 +169,6 @@ describe('view-only account', () => {
     mockProjectServer();
     renderRoute(`/projects/${PROJECT_ID}/settings`);
     expect(await screen.findByText(/No Excel template is set for this project/)).toBeVisible();
-    expect(screen.queryByText(/Drop your Excel takeoff form here/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Drop your Excel template here/)).not.toBeInTheDocument();
   });
 });

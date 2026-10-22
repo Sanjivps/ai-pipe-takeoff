@@ -71,8 +71,8 @@ src/
     specs/               notes / specification API: useSheetNotes, useMaterialRules,
                          useUpdateMaterialRule
     risers/              riser report API: useRiserReport, runForMark, verticalText
-    exports/             ExcelTemplateCard (client template in Settings), TakeoffExports
-                         (Takeoff tab); template / per-item CSV hooks in api.ts
+    exports/             ExcelTemplateCard (the Excel template, in Settings); Excel template /
+                         per-item CSV hooks in api.ts (the Takeoff tab's ExportMenu runs them)
     viewer/              SheetViewerPage (full screen): canvas/ (SVG layers, highlight, drafts),
                          inspector/, notes/ (Notes panel, keyed-note markers), risers/ (riser
                          fields and labels), state/ (store, editor, hotkeys, job progress),
@@ -147,10 +147,10 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
   `source_format` `dxf` / `dwg` gets a CAD badge and counts sheets (layouts), not pages.
 - **Exports**: `downloadExport(projectId, 'xlsx' | 'csv' | 'pdf', opts)` fetches the file and
   saves it under the server's filename (it rejects with `ApiError`), and `exportUrl(...)` gives a plain link.
-  `features/exports/api.ts` adds the client template (`useExportTemplate`, `useUploadExportTemplate`,
+  `features/exports/api.ts` adds the Excel template (`useExportTemplate`, `useUploadExportTemplate`,
   `useUpdateExportTemplate`, `useDeleteExportTemplate`; they keep `settings.export_template` in step)
-  and `useExtraExport(projectId, query).run('template' | 'items')` for the filled template and the
-  per-item CSV. Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
+  and `useExtraExport(projectId, query).run('template' | 'items')` for the filled Excel template and
+  the per-item CSV (toast "Takeoff exported", or "Couldn’t export to your Excel template"). Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
 - **Notes, specifications, risers**: `useSheetNotes(sheetId)` (keyed / general notes, markers,
   schedule flags for the viewer's Notes panel), `useMaterialRules(projectId)` /

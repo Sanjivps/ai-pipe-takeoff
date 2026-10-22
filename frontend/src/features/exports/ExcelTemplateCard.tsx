@@ -1,5 +1,5 @@
 /**
- * Settings card for the client's own Excel takeoff form: upload it once, check which of its
+ * Settings card for the client's own Excel template: upload it once, check which of its
  * columns get which takeoff field (matched automatically, editable), see the first rows as
  * they will be written, and remove it. Every change is saved right away.
  */
@@ -30,7 +30,7 @@ import {
   toast,
   TR,
 } from '@/components/ui';
-import { formatBytes, formatRelativeDate } from '@/lib/format';
+import { formatBytes, formatInteger, formatRelativeDate } from '@/lib/format';
 
 import {
   MAX_TEMPLATE_BYTES,
@@ -74,9 +74,9 @@ export function ExcelTemplateCard({
       onSuccess: (result) => {
         const n = result.columns.filter((c) => c.field).length;
         toast.success(
-          'Template ready',
+          'Excel template uploaded',
           n > 0
-            ? `${n} ${n === 1 ? 'column' : 'columns'} matched on ${result.template.sheet}. Check them below.`
+            ? `${formatInteger(n)} ${n === 1 ? 'column' : 'columns'} matched on the “${result.template.sheet}” worksheet. Check them below.`
             : 'No columns could be matched automatically. Choose them below.',
         );
       },
@@ -104,7 +104,7 @@ export function ExcelTemplateCard({
             onReject={([rejection]) =>
               rejection && toast.warning('Choose an Excel workbook', rejection.reason)
             }
-            title="Drop your Excel takeoff form here, or click to choose it"
+            title="Drop your Excel template here, or click to choose it"
             hint={`An .xlsx file up to ${formatBytes(MAX_TEMPLATE_BYTES)}. Your logo, header, formulas and totals stay as they are.`}
           />
         )}
@@ -131,7 +131,7 @@ export function ExcelTemplateCard({
         <Callout tone="danger" title="Couldn’t read the template file">
           {readOnly
             ? 'An estimator or an admin needs to upload it again.'
-            : 'Upload it again to keep exporting to your form.'}
+            : 'Upload it again to keep exporting to your Excel template.'}
         </Callout>
         {readOnly ? null : (
           <FileDropzone
@@ -189,7 +189,7 @@ function TemplateMapping({
     if (!fileMatchesAccept(file, TEMPLATE_ACCEPT)) {
       toast.warning('Choose an Excel workbook', `${file.name} isn’t an .xlsx file.`);
     } else if (file.size > MAX_TEMPLATE_BYTES) {
-      toast.warning('Template too large', `The limit is ${formatBytes(MAX_TEMPLATE_BYTES)}.`);
+      toast.warning('Excel template too large', `The limit is ${formatBytes(MAX_TEMPLATE_BYTES)}.`);
     } else {
       onReplace?.(file);
     }
@@ -334,7 +334,7 @@ function TemplateMapping({
                       {col.column}
                     </Badge>
                   </TD>
-                  <TD className={col.header ? 'text-ink' : 'text-ink-faint'}>
+                  <TD className={col.header ? 'text-ink' : 'text-ink-subtle'}>
                     {col.header || 'No header'}
                   </TD>
                   <TD>
@@ -377,8 +377,8 @@ function TemplateMapping({
                   <TH width={56}>Row</TH>
                   {preview.map((col) => (
                     <TH key={col.column}>
-                      {col.header || fieldLabel(info, col.field)}{' '}
-                      <span className="font-normal text-ink-subtle">({col.column})</span>
+                      {col.header || fieldLabel(info, col.field)}
+                      <span className="ml-1 font-normal text-ink-subtle">({col.column})</span>
                     </TH>
                   ))}
                 </TR>
@@ -426,7 +426,7 @@ function TemplateMapping({
           onCheckedChange={(v) => update.mutate({ add_items_sheet: v })}
           disabled={busy}
           label="Add a “Takeoff Items” tab"
-          description="Lists every pipe, fitting and fixture behind the quantities, with its sheet and location. Your own sheets are not changed."
+          description="Lists every pipe, fitting and fixture behind the quantities, with its sheet and location. Your own worksheets aren’t changed."
         />
       </div>
 
@@ -434,12 +434,12 @@ function TemplateMapping({
         open={confirmRemove}
         onOpenChange={setConfirmRemove}
         title="Remove the Excel template?"
-        description="Exports go back to the standard Excel workbook. The form is deleted from this project; your own copy isn’t affected."
+        description="Exports go back to the standard Excel workbook. Your Excel template is removed from this project; your own copy of the file isn’t affected."
         confirmLabel="Remove template"
         tone="danger"
         onConfirm={async () => {
           await remove.mutateAsync();
-          toast.success('Template removed');
+          toast.success('Excel template removed');
         }}
       />
     </div>

@@ -66,13 +66,16 @@ describe('ExcelTemplateCard', () => {
     const { api } = templateServer();
     const { user, container } = renderRoute(URL);
     expect(
-      await screen.findByText('Drop your Excel takeoff form here, or click to choose it'),
+      await screen.findByText('Drop your Excel template here, or click to choose it'),
     ).toBeInTheDocument();
 
     const input = container.querySelector('input[type=file]') as HTMLInputElement;
     await user.upload(input, new File(['xlsx'], 'ACME takeoff form.xlsx', { type: XLSX_TYPE }));
 
-    expect(await screen.findByText('Template ready')).toBeInTheDocument();
+    expect(await screen.findByText('Excel template uploaded')).toBeInTheDocument();
+    expect(
+      screen.getByText(/matched on the “Material Takeoff” worksheet\. Check them below\.$/),
+    ).toBeInTheDocument();
     expect(calls(api, 'POST')).toHaveLength(1);
     const init = api.fetch.mock.calls.find(([, i]) => i?.method === 'POST')?.[1];
     expect((init?.body as FormData).get('file')).toBeInstanceOf(File);
@@ -84,7 +87,7 @@ describe('ExcelTemplateCard', () => {
       'Leave empty',
     );
     expect(
-      screen.getByText('3 lines will be written to Material Takeoff, rows 8–10.'),
+      screen.getByText('3 lines will be written to the “Material Takeoff” worksheet, rows 8–10.'),
     ).toBeInTheDocument();
     const preview = screen.getByRole('table', { name: 'Preview of the first rows' });
     expect(within(preview).getByText('Qty')).toBeInTheDocument();
@@ -97,7 +100,7 @@ describe('ExcelTemplateCard', () => {
   it('refuses files that are not workbooks before uploading', async () => {
     const { api } = templateServer();
     const { container } = renderRoute(URL);
-    await screen.findByText('Drop your Excel takeoff form here, or click to choose it');
+    await screen.findByText('Drop your Excel template here, or click to choose it');
     const input = container.querySelector('input[type=file]') as HTMLInputElement;
     const pdf = new File(['%PDF'], 'drawings.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [pdf] } });
@@ -118,13 +121,13 @@ describe('ExcelTemplateCard', () => {
       onMutationError: (title, detail) => toast.error(title, detail),
     });
     const { user, container } = renderRoute(URL, { queryClient });
-    await screen.findByText('Drop your Excel takeoff form here, or click to choose it');
+    await screen.findByText('Drop your Excel template here, or click to choose it');
     const input = container.querySelector('input[type=file]') as HTMLInputElement;
     await user.upload(input, new File(['x'], 'old.xlsx', { type: XLSX_TYPE }));
     expect(await screen.findByText('Couldn’t use this template')).toBeInTheDocument();
     expect(screen.getByText(/old-style \.xls workbook/)).toBeInTheDocument();
     expect(
-      screen.getByText('Drop your Excel takeoff form here, or click to choose it'),
+      screen.getByText('Drop your Excel template here, or click to choose it'),
     ).toBeInTheDocument();
   });
 
@@ -200,9 +203,9 @@ describe('ExcelTemplateCard', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Remove the Excel template?' });
     await user.click(within(dialog).getByRole('button', { name: 'Remove template' }));
     await waitFor(() => expect(calls(api, 'DELETE')).toHaveLength(1));
-    expect(await screen.findByText('Template removed')).toBeInTheDocument();
+    expect(await screen.findByText('Excel template removed')).toBeInTheDocument();
     expect(
-      await screen.findByText('Drop your Excel takeoff form here, or click to choose it'),
+      await screen.findByText('Drop your Excel template here, or click to choose it'),
     ).toBeInTheDocument();
   });
 });

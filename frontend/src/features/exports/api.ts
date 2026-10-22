@@ -154,12 +154,18 @@ export function useDeleteExportTemplate(projectId: string) {
 export type ExtraExport = 'template' | 'items';
 
 const EXTRA_LABELS: Record<ExtraExport, string> = {
-  template: 'client template',
+  template: 'Excel template',
   items: 'item list',
 };
 
+/** "Couldn’t export to your Excel template" / "Couldn’t export the item list". */
+const failureTitle = (kind: ExtraExport) =>
+  kind === 'template'
+    ? `Couldn’t export to your ${EXTRA_LABELS.template}`
+    : `Couldn’t export the ${EXTRA_LABELS[kind]}`;
+
 /**
- * Download the filled client template or the per-item CSV with the current takeoff filters,
+ * Download your filled Excel template or the per-item CSV with the current takeoff filters,
  * one at a time, with a toast naming the saved file or the failure.
  */
 export function useExtraExport(projectId: string, query: TakeoffQuery = {}) {
@@ -176,10 +182,10 @@ export function useExtraExport(projectId: string, query: TakeoffQuery = {}) {
           kind === 'template'
             ? await downloadFile(templateExportUrl(projectId, opts), 'takeoff-template.xlsx')
             : await downloadFile(itemsCsvUrl(projectId, opts), 'takeoff-items.csv');
-        toast.success('Export downloaded', filename);
+        toast.success('Takeoff exported', filename);
       } catch (error) {
         if (!isAbortError(error)) {
-          toast.error(`Couldn’t export the ${EXTRA_LABELS[kind]}`, errorMessage(error));
+          toast.error(failureTitle(kind), errorMessage(error));
         }
       } finally {
         setPending(null);
