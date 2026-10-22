@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+import re
 from collections import Counter
 from types import SimpleNamespace
 
@@ -125,22 +126,44 @@ def test_set_basic_skips_non_plan_sheets_with_reason(runs):
         run.job["message"]
 
 
-def test_sheet_needs_review_count_matches_the_viewer(runs):
-    """Each sheet's ``counts.needs_review`` is the viewer's "Needs review" count: every item on
-    the sheet the review rule flags, in the sheet list and the sheet detail alike."""
-    run = runs("set_basic")
+def _review_by_sheet(takeoff: dict) -> dict[str, int]:
+    """The takeoff warning's per-sheet numbers: "N items still need review (P1.0A: 3, ...)"."""
+    for w in takeoff["warnings"]:
+        m = re.match(r"[\d,]+ items? still needs? review \((.+?)\)\. ", w)
+        if m:
+            return {label: int(n.replace(",", "")) for label, n in
+                    (part.rsplit(": ", 1) for part in m.group(1).split(", "))}
+    return {}
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("set_basic", {"P1.0A": 25, "P1.0B": 0, "M1.0": 0}),
+    ("set_extended", {"P1.2": 0}),
+])
+def test_sheet_needs_review_count_matches_the_takeoff(runs, name, expected):
+    """Each sheet's ``counts.needs_review`` is the takeoff's number for that sheet (flagged
+    items the takeoff counts), in the sheet list and the sheet detail alike; the included
+    sheets add up to ``summary.items_to_review`` (the approve dialog and the Excel review
+    notes use that total)."""
+    run = runs(name)
     by_number = {s["sheet_number"]: s for s in run.sheets}
-    assert by_number["P1.0A"]["counts"]["needs_review"] == 25
-    assert by_number["P1.0B"]["counts"]["needs_review"] == 0
-    assert by_number["M1.0"]["counts"]["needs_review"] == 0
+    for number, n in expected.items():
+        assert by_number[number]["counts"]["needs_review"] == n, number
+    per_sheet = _review_by_sheet(run.takeoff)
+    included = [s for s in run.sheets if s["included"]]
     for sheet in run.sheets:
         detail = run.details[sheet["id"]]
+        assert sheet["counts"]["needs_review"] == detail["sheet"]["counts"]["needs_review"], sheet["sheet_number"]
+        # never more than every flagged item on the sheet (the drawing's amber marks)
         flagged = sum(
             needs_review(kind, SimpleNamespace(**item))
             for kind, key in (("pipe", "pipes"), ("fitting", "fittings"), ("fixture", "fixtures"))
             for item in detail[key]
         )
-        assert sheet["counts"]["needs_review"] == detail["sheet"]["counts"]["needs_review"] == flagged
+        assert sheet["counts"]["needs_review"] <= flagged
+    for sheet in included:
+        assert sheet["counts"]["needs_review"] == per_sheet.get(sheet["sheet_number"], 0), sheet["sheet_number"]
+    assert sum(s["counts"]["needs_review"] for s in included) == run.takeoff["summary"]["items_to_review"]
 
 
 def test_set_basic_is_fast(runs):
@@ -507,6 +530,13 @@ def test_raster_set_is_traced_and_flagged_for_review(client, runs):
             detail = run.details[s["id"]]
             items = detail["pipes"] + detail["fixtures"]
             assert items and all(i["confidence"] <= CONFIDENCE_CAP for i in items)
+    # the card chips are the takeoff's per-sheet review numbers (riser views and repeat
+    # items are shown, not counted), adding up to the takeoff's total
+    per_sheet = _review_by_sheet(run.takeoff)
+    included = [s for s in run.sheets if s["included"]]
+    assert per_sheet and {s["sheet_number"]: s["counts"]["needs_review"] for s in included if s["counts"]["needs_review"]} \
+        == per_sheet
+    assert sum(s["counts"]["needs_review"] for s in included) == run.takeoff["summary"]["items_to_review"]
     t = score_document(run).totals
     # measured on the synthetic scan; see docs/ACCURACY.md (scale: half-size notes are flagged)
     assert t["recall"] >= 0.85 and t["sys_acc"] >= 0.8 and t["size_acc"] >= 0.6, t

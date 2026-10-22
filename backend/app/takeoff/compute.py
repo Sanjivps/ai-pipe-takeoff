@@ -105,11 +105,15 @@ from app.takeoff.catalog import (
 __all__ = [
     "CATEGORY_ORDER",
     "HANGER_DESCRIPTION",
+    "ReviewScope",
     "build_takeoff",
     "compute_takeoff",
+    "counts_for_review",
+    "flagged_in_takeoff",
     "fitting_name",
     "fixture_name",
     "natural_sort_key",
+    "review_scope",
     "sheet_label",
     "sheet_labels",
     "sorted_sheet_labels",
@@ -316,6 +320,64 @@ def needs_review(kind: str, item: object) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class ReviewScope:
+    """One sheet's counting rule, as far as the review tally needs it: the views whose
+    auto-detected items repeat what is counted elsewhere, and whether existing work counts."""
+
+    repeat_views: frozenset[int] = frozenset()  # riser / detail and reference-only views
+    fixture_repeat_views: Mapping[int, Optional[frozenset[str]]] = field(default_factory=dict)
+    include_existing: bool = False
+
+    def in_repeat_view(self, view_id: Optional[int], source: str, fixture: bool = False,
+                       tag: Optional[str] = None) -> bool:
+        if source == "manual" or view_id is None:
+            return False
+        if view_id in self.repeat_views:
+            return True
+        return fixture and view_id in self.fixture_repeat_views and fixture_repeats(
+            self.fixture_repeat_views[view_id], tag)
+
+
+def review_scope(views: Iterable[object], sheet_number: Optional[str], included_numbers: Iterable[str],
+                 include_existing: bool) -> ReviewScope:
+    """The :class:`ReviewScope` of one sheet (``included_numbers``: the sheet numbers in the
+    takeoff), by the rule :func:`build_takeoff` uses."""
+    views = list(views or [])
+    numbers = list(included_numbers)
+    return ReviewScope(
+        repeat_views=uncounted_pipe_view_ids(views, sheet_number, numbers),
+        fixture_repeat_views=reference_view_ids(views, sheet_number, numbers)[1],
+        include_existing=bool(include_existing),
+    )
+
+
+def counts_for_review(kind: str, item: object, scope: ReviewScope) -> bool:
+    """Does the takeoff count ``item`` (on an included sheet), or would it once accepted (a
+    symbol-detector suggestion waits for that decision)? Only then is its review flag one of
+    the items to review: the one rule behind the takeoff and approval count, the Excel
+    review notes, the sheet cards and the viewer's review queue. Left out: auto items in
+    riser, detail and reference-only views, existing work while it is excluded, riser marks
+    (their vertical pipe is derived) and pipe with no valid measured length."""
+    source = getattr(item, "source", "auto")
+    view_id = getattr(item, "view_id", None)
+    if kind == "fixture":
+        return not scope.in_repeat_view(view_id, source, fixture=True, tag=getattr(item, "tag", None))
+    if scope.in_repeat_view(view_id, source):
+        return False
+    if getattr(item, "existing", False) and not scope.include_existing:
+        return False
+    if kind == "fitting":
+        return (getattr(item, "type", None) or "") != RISER_TYPE
+    length = _clean_length(getattr(item, "length_ft", None))
+    return length is not None and 0 < length <= _MAX_RUN_FT
+
+
+def flagged_in_takeoff(kind: str, item: object, scope: ReviewScope) -> bool:
+    """A counted item the viewer still flags: one of the items to review."""
+    return counts_for_review(kind, item, scope) and needs_review(kind, item)
+
+
 def _size_text(size: float | None) -> str:
     return size_label(size) or ""
 
@@ -440,6 +502,7 @@ class _Context:
     counted_fittings: list[FittingOut] = field(default_factory=list)  # set by _fitting_lines (couplings)
     #: sheet id -> {reference-only view id (all items repeat): where its items are counted}
     reference_views: dict[str, dict[int, str]] = field(default_factory=dict)
+    review_scopes: dict[str, ReviewScope] = field(default_factory=dict)  # sheet id -> scope (cache)
 
     def in_repeat_view(self, sheet_id: str, view_id: Optional[int], source: str, fixture: bool = False,
                        tag: Optional[str] = None) -> bool:
@@ -449,6 +512,17 @@ class _Context:
             return True
         dup = self.fixture_repeat_views.get(sheet_id, {})
         return fixture and view_id in dup and fixture_repeats(dup[view_id], tag)
+
+    def review_flagged(self, kind: str, item: PipeOut | FittingOut | FixtureOut) -> bool:
+        """:func:`flagged_in_takeoff` with this takeoff's scope for the item's sheet."""
+        scope = self.review_scopes.get(item.sheet_id)
+        if scope is None:
+            scope = self.review_scopes[item.sheet_id] = ReviewScope(
+                repeat_views=self.repeat_views.get(item.sheet_id, frozenset()),
+                fixture_repeat_views=self.fixture_repeat_views.get(item.sheet_id, {}),
+                include_existing=self.include_existing,
+            )
+        return flagged_in_takeoff(kind, item, scope)
 
     def ref(self, kind: str, item: PipeOut | FittingOut | FixtureOut) -> ItemRef:
         """Traceability: the drawing item behind a quantity (``TakeoffLine.item_refs``)."""
@@ -590,7 +664,7 @@ def _pipe_lines(
             if length > _MAX_RUN_FT:  # corrupt geometry or scale: never let it overflow the totals
                 bad += 1
                 continue
-            if needs_review("pipe", pipe):
+            if ctx.review_flagged("pipe", pipe):
                 tally.flagged += 1
 
             system = _system_code(pipe.system)
@@ -764,7 +838,9 @@ def _fitting_lines(
         if fitting.sheet_id not in ctx.sheets:
             continue
         if is_suggestion(fitting):
-            suggestions += 1
+            suggestions += 1  # not counted until accepted, but waiting for that review
+            if ctx.review_flagged("fitting", fitting):
+                ctx.tallies[fitting.sheet_id].flagged += 1
             continue
         try:
             ctx.tallies[fitting.sheet_id].items += 1
@@ -784,7 +860,7 @@ def _fitting_lines(
             groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id], ctx.ref("fitting", fitting))
             counted.append(fitting)
             ctx.counted_fittings.append(fitting)
-            if needs_review("fitting", fitting):
+            if ctx.review_flagged("fitting", fitting):
                 ctx.tallies[fitting.sheet_id].flagged += 1
         except Exception:
             log.exception("takeoff: skipping fitting %s", getattr(fitting, "id", "?"))
@@ -902,7 +978,9 @@ def _fixture_lines(
         if fixture.sheet_id not in ctx.sheets:
             continue
         if is_suggestion(fixture):
-            suggestions += 1
+            suggestions += 1  # not counted until accepted, but waiting for that review
+            if ctx.review_flagged("fixture", fixture):
+                ctx.tallies[fixture.sheet_id].flagged += 1
             continue
         try:
             ctx.tallies[fixture.sheet_id].items += 1
@@ -911,7 +989,7 @@ def _fixture_lines(
             type_code = (fixture.type or "").strip() or "other"
             tag = (fixture.tag or "").strip().upper() or None
             groups.setdefault((type_code, tag), _CountAcc()).add(ctx.labels[fixture.sheet_id], ctx.ref("fixture", fixture))
-            if needs_review("fixture", fixture):
+            if ctx.review_flagged("fixture", fixture):
                 ctx.tallies[fixture.sheet_id].flagged += 1
         except Exception:
             log.exception("takeoff: skipping fixture %s", getattr(fixture, "id", "?"))

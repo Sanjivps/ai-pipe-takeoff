@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Link } from 'react-router-dom';
 
 import { isApiError } from '@/api/client';
-import { useSheetDetail, useSheets } from '@/api/hooks';
+import { useProjectSettings, useSheetDetail, useSheets } from '@/api/hooks';
 import type { ItemKind, SheetDetail } from '@/api/types';
 import { ErrorPanel } from '@/components/layout';
 import { buttonClasses, EmptyState, Skeleton, useToastPlacement } from '@/components/ui';
@@ -33,6 +33,7 @@ import type { HighlightRequest } from './lib/highlight';
 import { buildHitIndex, type ItemFilter } from './lib/hitTest';
 import { ItemLookup } from './lib/items';
 import { buildReviewQueue } from './lib/review';
+import { countsInTakeoff, takeoffScope } from './lib/takeoffScope';
 import { buildVertexIndex } from './lib/snapping';
 import { ItemsTable } from './table/ItemsTable';
 import {
@@ -308,13 +309,6 @@ function ViewerWorkspace({
     }),
     [detail],
   );
-  const reviewQueue = useMemo(
-    () =>
-      buildReviewQueue(detail, detail.sheet.height, (e) =>
-        visible(e.kind, e.kind === 'fixture' ? null : e.item.system),
-      ),
-    [detail, visible],
-  );
   // The takeoff's reference-only rule needs the sheet numbers in the takeoff (a string key,
   // so a sheet list refetch with the same numbers keeps the model).
   const { data: projectSheets } = useSheets(projectId);
@@ -327,6 +321,24 @@ function ViewerWorkspace({
   const reference = useMemo(
     () => (includedKey == null ? undefined : referenceRule(detail.sheet, includedKey.split('\n'))),
     [detail.sheet, includedKey],
+  );
+  // The review queue (and the header's Needs review count) holds the flagged items the
+  // takeoff counts, the sheet card's number: riser and reference-only repeats, excluded
+  // existing work and suggestions keep their mark on the drawing but are not in it.
+  const includeExisting = useProjectSettings(projectId).data?.include_existing ?? false;
+  const scope = useMemo(
+    () => takeoffScope(detail.sheet.views ?? [], reference, includeExisting),
+    [detail.sheet.views, reference, includeExisting],
+  );
+  const reviewQueue = useMemo(
+    () =>
+      buildReviewQueue(
+        detail,
+        detail.sheet.height,
+        (e) =>
+          countsInTakeoff(e, scope) && visible(e.kind, e.kind === 'fixture' ? null : e.item.system),
+      ),
+    [detail, visible, scope],
   );
   const model = useMemo<ViewerModel>(
     () => ({ detail, ...indexes, reviewQueue, visible, reference }),

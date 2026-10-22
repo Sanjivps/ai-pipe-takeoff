@@ -1,9 +1,10 @@
 """One count for "items need review": the approval's open issues read the takeoff's own figures.
 
 The Approve dialog and "Before you export" show the takeoff's "N items still need review"
-warning; the approval toast shows ``POST /approve``'s warnings. Items the takeoff leaves out
-(symbol-detector suggestions, items in riser / detail views, existing work when it is not
-included) must not be counted by one and not the other.
+warning; the approval toast shows ``POST /approve``'s warnings, the sheet cards and the
+viewer show the same number per sheet. Items the takeoff leaves out (items in riser / detail
+views, existing work when it is not included) must not be counted by one and not the other;
+a symbol-detector suggestion is not counted until accepted but waits for review everywhere.
 """
 from __future__ import annotations
 
@@ -47,7 +48,7 @@ def test_approval_counts_what_the_takeoff_counts(client):
     assert wait_job(client, r.json()["job"]["id"])["status"] == "done"
     plan = client.get(f"/api/projects/{pid}/sheets").json()[0]
     with db.session_scope() as s:
-        # a symbol-detector suggestion: flagged, reported apart, not a counted item
+        # a symbol-detector suggestion: not counted until accepted, but waiting for review
         s.add(Fixture(sheet_id=plan["id"], bbox=[400, 400, 420, 420], type="floor_drain", tag="FD",
                       confidence=0.5, source="detector", status="auto"))
         # existing pipe, left out while the project does not include existing work
@@ -74,3 +75,39 @@ def test_approval_counts_what_the_takeoff_counts(client):
     body = client.post(f"/api/projects/{pid}/approve", json={}).json()
     assert _lead(r"\bstill needs? review\b", body["warnings"]) == in_takeoff
     assert _lead(r"\bnot marked reviewed\b", body["warnings"]) == _lead(r"\bnot marked reviewed\b", takeoff["warnings"])
+
+
+def test_sheet_card_counts_what_the_takeoff_counts(client):
+    """The sheet card's "need review" chip (``counts.needs_review``, in the sheet list and
+    the sheet detail) is the takeoff's per-sheet number: riser-view items and excluded
+    existing work are shown on the drawing but are not items to review; a suggestion waits
+    for the estimator to accept or dismiss it, so it is. Including existing work brings the
+    existing pipe in, on the card and in the takeoff alike."""
+    pid = client.post("/api/projects", json={"name": "Cards"}).json()["id"]
+    r = upload(client, pid, make_pdf(2))
+    assert wait_job(client, r.json()["job"]["id"])["status"] == "done"
+    plan = client.get(f"/api/projects/{pid}/sheets").json()[0]
+    before = plan["counts"]["needs_review"]
+    with db.session_scope() as s:
+        s.add(Fixture(sheet_id=plan["id"], bbox=[400, 400, 420, 420], type="floor_drain", tag="FD",
+                      confidence=0.5, source="detector", status="auto"))
+        s.add(Pipe(sheet_id=plan["id"], points=[[100, 500], [280, 500]], system="SAN", size_in=4.0,
+                   existing=True, length_ft=10.0, view_id=1, confidence=0.3))
+        s.add(Pipe(sheet_id=plan["id"], points=[[950, 100], [950, 400]], system="CW", size_in=None,
+                   view_id=2, confidence=0.3))
+        s.add(Pipe(sheet_id=plan["id"], points=[[100, 600], [280, 600]], system="UNKNOWN", size_in=2.0,
+                   length_ft=10.0, view_id=1, confidence=0.3))
+
+    def card() -> int:
+        listed = next(s for s in client.get(f"/api/projects/{pid}/sheets").json() if s["id"] == plan["id"])
+        detail = client.get(f"/api/sheets/{plan['id']}").json()
+        assert listed["counts"]["needs_review"] == detail["sheet"]["counts"]["needs_review"]
+        return listed["counts"]["needs_review"]
+
+    takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
+    assert card() == before + 2 == takeoff["summary"]["items_to_review"]
+
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    assert client.put(f"/api/projects/{pid}/settings", json={**settings, "include_existing": True}).status_code == 200
+    takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
+    assert card() == before + 3 == takeoff["summary"]["items_to_review"]

@@ -1,6 +1,7 @@
 """ORM rows -> API schema objects (``app.schemas``)."""
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any, Optional
 
@@ -23,10 +24,11 @@ from app.schemas import (
     StyleStatOut,
     ViewOut,
 )
+from app.services import project_settings
 from app.services import risers as riser_store
 from app.services.scales import coerce_scale
 from app.services.stats import PipeFootage, pipe_footage, split_pipe, uncounted_views
-from app.takeoff.compute import needs_review
+from app.takeoff.compute import ReviewScope, flagged_in_takeoff, review_scope
 
 
 def project_out(project: Project, stats: Optional[ProjectStats] = None) -> ProjectOut:
@@ -91,27 +93,58 @@ def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetC
             select(model.sheet_id, func.count(model.id)).where(model.sheet_id.in_(ids)).group_by(model.sheet_id)
         ):
             setattr(counts[sid], attr, int(n))
-    # Items the viewer flags for review: only the columns the review rule reads, one query per kind.
+    # Items to review: flagged items the takeoff counts (the takeoff's per-sheet number), with
+    # only the columns the rule reads, one query per kind.
+    scopes = review_scopes(session, ids)
     for kind, query in _REVIEW_QUERIES:
         for row in session.execute(query.where(query.selected_columns[0].in_(ids))):
-            if needs_review(kind, row):
+            if flagged_in_takeoff(kind, row, scopes[row.sheet_id]):
                 counts[row.sheet_id].needs_review += 1
     return counts
 
 
-#: The columns :func:`app.takeoff.compute.needs_review` reads, per kind (sheet id first).
+#: The columns :func:`app.takeoff.compute.flagged_in_takeoff` reads, per kind (sheet id first).
 _REVIEW_QUERIES = (
-    ("pipe", select(Pipe.sheet_id, Pipe.status, Pipe.source, Pipe.confidence, Pipe.system, Pipe.size_in, Pipe.notes)),
-    ("fitting", select(Fitting.sheet_id, Fitting.status, Fitting.source, Fitting.confidence, Fitting.system)),
-    ("fixture", select(Fixture.sheet_id, Fixture.status, Fixture.source, Fixture.confidence, Fixture.type)),
+    ("pipe", select(Pipe.sheet_id, Pipe.status, Pipe.source, Pipe.confidence, Pipe.system, Pipe.size_in, Pipe.notes,
+                    Pipe.view_id, Pipe.existing, Pipe.length_ft)),
+    ("fitting", select(Fitting.sheet_id, Fitting.status, Fitting.source, Fitting.confidence, Fitting.system,
+                       Fitting.view_id, Fitting.existing, Fitting.type)),
+    ("fixture", select(Fixture.sheet_id, Fixture.status, Fixture.source, Fixture.confidence, Fixture.type,
+                       Fixture.view_id, Fixture.tag)),
 )
 
 
-def _needs_review_count(pipes: Iterable[Pipe], fittings: Iterable[Fitting], fixtures: Iterable[Fixture]) -> int:
+def review_scopes(session: Session, sheet_ids: Sequence[str]) -> dict[str, ReviewScope]:
+    """Sheet id -> its :class:`~app.takeoff.compute.ReviewScope` in the project's default
+    takeoff (the included sheet numbers and the project's existing-work setting). A sheet
+    left out of the takeoff gets the scope it would have once included."""
+    if not sheet_ids:
+        return {}
+    rows = session.execute(
+        select(Sheet.id, Sheet.project_id, Sheet.sheet_number, Sheet.views).where(Sheet.id.in_(list(sheet_ids)))
+    ).all()
+    pids = {r.project_id for r in rows}
+    numbers: dict[str, list[str]] = defaultdict(list)
+    for pid, number in session.execute(
+        select(Sheet.project_id, Sheet.sheet_number).where(
+            Sheet.project_id.in_(pids), Sheet.included.is_(True), Sheet.sheet_number.is_not(None)
+        )
+    ):
+        numbers[pid].append(number)
+    existing = {p.id: project_settings.load(p).include_existing
+                for p in session.scalars(select(Project).where(Project.id.in_(pids)))}
+    return {
+        r.id: review_scope(r.views or [], r.sheet_number, numbers[r.project_id], existing.get(r.project_id, False))
+        for r in rows
+    }
+
+
+def _needs_review_count(scope: ReviewScope, pipes: Iterable[Pipe], fittings: Iterable[Fitting],
+                        fixtures: Iterable[Fixture]) -> int:
     return (
-        sum(1 for p in pipes if needs_review("pipe", p))
-        + sum(1 for f in fittings if needs_review("fitting", f))
-        + sum(1 for f in fixtures if needs_review("fixture", f))
+        sum(1 for p in pipes if flagged_in_takeoff("pipe", p, scope))
+        + sum(1 for f in fittings if flagged_in_takeoff("fitting", f, scope))
+        + sum(1 for f in fixtures if flagged_in_takeoff("fixture", f, scope))
     )
 
 
@@ -242,7 +275,7 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
         pipes=len(pipes),
         fittings=len(fittings),
         fixtures=len(fixtures),
-        needs_review=_needs_review_count(pipes, fittings, fixtures),
+        needs_review=_needs_review_count(review_scopes(session, [sheet.id])[sheet.id], pipes, fittings, fixtures),
     )
     skip = uncounted_views(session, [sheet.id]).get(sheet.id, frozenset())
     footage = PipeFootage()
