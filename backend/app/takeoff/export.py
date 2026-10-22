@@ -49,7 +49,7 @@ from app.pipeline import pdf_engine
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
 from app.schemas_views import REPEAT_VIEW_KINDS
 from app.systems import SYSTEMS
-from app.takeoff.compute import fitting_name, natural_sort_key, sheet_label, sheet_labels, system_name
+from app.takeoff.compute import fitting_name, natural_sort_key, report_note, sheet_label, sheet_labels, system_name
 from app.takeoff.export_items import ItemRow, write_items_sheet
 from app.takeoff.report import ApprovalStamp, approval_stamp
 
@@ -545,9 +545,9 @@ def _write_summary(
     if t.warnings:
         row += 2
         _set(ws.cell(row=row, column=1), "Review notes").font = _SECTION_FONT
-        for warning in t.warnings:
+        for warning in t.warnings:  # the facts, without the app's "Set the size before you export."
             row += 1
-            cell = _set(ws.cell(row=row, column=1), f"•  {warning}")
+            cell = _set(ws.cell(row=row, column=1), f"•  {report_note(warning)}")
             cell.alignment = Alignment(wrap_text=False)
     _page_setup(ws, 1)
     ws.print_title_rows = None
@@ -1140,7 +1140,7 @@ class _SummaryWriter:
         self.y += self.ROW_H
 
     def _notes(self) -> None:
-        notes = list(self.t.warnings) + self.problems
+        notes = [report_note(w) for w in self.t.warnings] + self.problems
         if not notes:
             return
         self.y += 10

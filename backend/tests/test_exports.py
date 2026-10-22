@@ -972,3 +972,48 @@ class TestTemplateApi:
         assert any("No column is matched" in w for w in info["warnings"])
         r = client.get(f"/api/projects/{analyzed.pid}/export.xlsx?template=1")
         assert r.status_code == 422 and "No template column" in r.json()["detail"]
+
+
+# ================================================================== review notes in exports
+
+class TestReviewNotesInExports:
+    NOTES = [
+        "38 items still need review (P1.0A: 23, P1.1: 15). Open the sheet and check them before you export.",
+        "1 pipe (7.5 LF) on P1.1 has no size. Set the size before you export.",
+        "2 pipes (12.0 LF) on P1.0 have no system. Set the system before you export.",
+        "Sheet P1.0 is included 2 times, so its quantities are counted 2 times. "
+        "Turn off In takeoff on the copy you don’t need on the Sheets tab.",
+        "P1.1 has no scale, so 3 pipes have no length. Set the sheet scale to include them.",
+        "1 existing pipe (40.0 LF) is not included.",
+    ]
+    FACTS = [
+        "38 items were not reviewed at export (P1.0A: 23, P1.1: 15).",
+        "1 pipe (7.5 LF) on P1.1 has no size.",
+        "2 pipes (12.0 LF) on P1.0 have no system.",
+        "Sheet P1.0 is included 2 times, so its quantities are counted 2 times.",
+        "P1.1 has no scale, so 3 pipes have no length.",
+        "1 existing pipe (40.0 LF) is not included.",
+    ]
+
+    def test_report_note_states_the_fact(self):
+        from app.takeoff.compute import report_note
+
+        assert [report_note(n) for n in self.NOTES] == self.FACTS
+        assert report_note("1 item still needs review (P1: 1). Open the sheet and check them before you export.") == (
+            "1 item was not reviewed at export (P1: 1).")
+        # a report of the takeoff as it is now keeps "still need review"
+        assert report_note(self.NOTES[0], review_at=None) == "38 items still need review (P1.0A: 23, P1.1: 15)."
+        # a sentence that is all fact keeps its decimals and sheet numbers
+        assert report_note("P1.0 (Area A): 2 pipes are in not-to-scale views.") == (
+            "P1.0 (Area A): 2 pipes are in not-to-scale views.")
+
+    def test_workbook_and_pdf_review_notes_have_no_app_instructions(self, project):
+        t = project.t.model_copy(update={"warnings": self.NOTES})
+        ws = load_workbook(io.BytesIO(to_xlsx(t, "Client", project.sheets)))["Summary"]
+        cells = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+        notes = [c.removeprefix("•  ") for c in cells if c.startswith("•  ")]
+        assert notes == self.FACTS
+        assert not any("before you export" in c or "Open the sheet" in c for c in cells)
+        text = " ".join(kit.Document(to_marked_pdf([], t, "Client"))[0].get_text().split())
+        assert "were not reviewed at export" in text and "1 pipe (7.5 LF) on P1.1 has no size." in text
+        assert "before you export" not in text and "Turn off In takeoff" not in text

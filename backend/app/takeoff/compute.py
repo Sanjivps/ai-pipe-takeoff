@@ -113,6 +113,7 @@ __all__ = [
     "fitting_name",
     "fixture_name",
     "natural_sort_key",
+    "report_note",
     "review_scope",
     "sheet_label",
     "sheet_labels",
@@ -292,6 +293,35 @@ def _suggestion_warning(n: int, kind: str) -> str:
     return (f"{_plural(n, f'{kind} suggestion')} from the symbol detector {_verb(n, 'is', 'are')} not counted "
             f"until accepted. Review {_verb(n, 'it on its sheet', 'them on their sheets')}: accept (mark verified) or "
             f"delete {_verb(n, 'it', 'each one')}.")
+
+
+# A takeoff note says what to do in the app ("Set the size before you export."); an exported
+# file (the workbook's Review notes, the PDF, the comparison report) states the fact only, since
+# it may go to a GC. The second and later sentences that start with one of these verbs are the
+# app's instructions.
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+_INSTRUCTION = re.compile(
+    r"^(?:Set|Open|Check|Turn off|Review|Delete|Calibrate|Draw|Redraw|Take|Re-analyze|Pick|Mark|List|Exclude|"
+    r"Accept|Upload|Choose)\b")
+_STILL_TO_REVIEW = re.compile(r"^([\d,]+) items? still needs? review \((.+)\)\.$")
+
+
+def report_note(note: str, *, review_at: Optional[str] = "at export") -> str:
+    """A takeoff note as an exported file states it: the fact, without the app's next step.
+
+    '38 items still need review (P1.0A: 23, P1.1: 15). Open the sheet and check them before you
+    export.' -> '38 items were not reviewed at export (P1.0A: 23, P1.1: 15).';
+    '1 pipe (7.5 LF) on P1.1 has no size. Set the size before you export.' -> '1 pipe (7.5 LF)
+    on P1.1 has no size.'. ``review_at=None`` keeps "still need review" (a report of the takeoff
+    as it is now, not as exported)."""
+    sentences = _SENTENCE.split(" ".join(str(note).split()))
+    kept = sentences[:1] + [x for x in sentences[1:] if not _INSTRUCTION.match(x)]
+    text = " ".join(kept)
+    review = _STILL_TO_REVIEW.match(text) if review_at else None
+    if review:
+        n = int(review.group(1).replace(",", ""))
+        text = f"{_plural(n, 'item')} {_verb(n, 'was', 'were')} not reviewed {review_at} ({review.group(2)})."
+    return text
 
 
 def needs_review(kind: str, item: object) -> bool:

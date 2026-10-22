@@ -25,6 +25,7 @@ from app.schemas import DocumentOut, SheetOut, Takeoff
 from app.sheet_labels import sheet_label
 from app.schemas_benchmark import Comparison, ComparisonRow, ManualLine
 from app.systems import SYSTEMS, size_label
+from app.takeoff.compute import report_note
 
 # ============================================================================ blocks
 
@@ -284,13 +285,10 @@ def _set_summary(kinds: Counter, texts: Counter, total: int) -> str:
     return (made[:1].upper() + made[1:] + "; " + text + ".") if made else text[:1].upper() + text[1:] + "."
 
 
-#: In-app instructions that end some takeoff warnings ("Open the sheet and check them…"): the
-#: report is read outside the app, so they are left out.
-_APP_INSTRUCTIONS = re.compile(r"\s*(?:Open the sheet|Turn off In takeoff|Exclude the cop)[^.]*\.")
-
-
 def _report_warning(text: str) -> str:
-    return _APP_INSTRUCTIONS.sub("", text).strip()
+    """A takeoff warning without its in-app next step ("Open the sheet and check them…",
+    "Set the size before you export."): the report is read outside the app."""
+    return report_note(text, review_at=None)
 
 
 def _drawing_set(inp: ReportInput) -> list[Block]:
