@@ -50,7 +50,12 @@ import { prefersReducedMotion } from '@/lib/motion';
 import { sheetLabel } from '@/lib/sheetLabel';
 import { cn } from '@/lib/cn';
 
-import { isNotToScaleSheet, scaleNeedsAttention, scaleShortText } from '../lib/measure';
+import {
+  isNotToScaleSheet,
+  scaleMatters,
+  scaleNeedsAttention,
+  scaleShortText,
+} from '../lib/measure';
 import { adjacentSheets } from '../lib/sheetNav';
 import { displayTitle } from '../lib/text';
 import { groupSheets, SHEET_GROUPS } from '@/features/projects/sheetModel';
@@ -236,7 +241,9 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
   const sheetPanelShown = useViewer((s) => s.selection.size === 0);
   const notToScale = isNotToScaleSheet(sheet);
   const text = scaleShortText(sheet) ?? (notToScale ? 'Not to scale' : null);
-  const warn = scaleNeedsAttention(sheet);
+  // Amber only where the scale matters (in the takeoff, or measured): it then points at the
+  // inspector's one scale callout. A legend or cover sheet gets a plain chip.
+  const warn = scaleMatters(sheet) && scaleNeedsAttention(sheet);
   const viewWarn = warn && !sheet.scale.warning && Boolean(text);
   const source =
     text && !notToScale && (sheet.scale.source === 'measured' || sheet.scale.source === 'inferred')

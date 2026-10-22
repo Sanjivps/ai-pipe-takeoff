@@ -19,6 +19,7 @@ import {
   presetFor,
   SCALE_PRESETS,
   SCALE_SOURCE_LABEL,
+  scaleMatters,
   scaleShortText,
   viewScaleNeedsAttention,
 } from '../lib/measure';
@@ -55,9 +56,12 @@ function listedViews(sheet: SheetOut): { views: ViewOut[]; same: number } {
 function ViewScaleRow({
   view,
   sheetWarning,
+  matters,
   onCalibrate,
 }: {
   view: ViewOut;
+  /** False on a sheet left out of the takeoff: view scale notes stay neutral there. */
+  matters: boolean;
   /** The sheet's own scale warning, already shown above: not repeated per view. */
   sheetWarning: string | null;
   onCalibrate?: (view: ViewOut) => void;
@@ -66,7 +70,7 @@ function ViewScaleRow({
   const value = view.scale.nts
     ? 'Not to scale'
     : (describeScale(view.scale.pts_per_ft) ?? 'No scale');
-  const warn = viewScaleNeedsAttention(view);
+  const warn = matters && viewScaleNeedsAttention(view);
   return (
     <li className="flex flex-col gap-0.5 py-2.5 first:pt-0 last:pb-0">
       <span className="line-clamp-2 text-sm text-ink" title={view.title ?? undefined}>
@@ -85,7 +89,7 @@ function ViewScaleRow({
         <p
           className={cn(
             'mt-1 flex items-start gap-1.5 text-xs',
-            warn ? 'text-warning-fg' : 'text-ink-subtle',
+            warn ? 'text-ink-muted' : 'text-ink-subtle',
           )}
         >
           {warn ? (
@@ -112,7 +116,7 @@ function ScaleWarning({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const long = text.length > 160;
   return (
-    <div className="flex items-start gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-xs text-warning-fg">
+    <div className="flex items-start gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-xs text-ink-muted">
       <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
       <div className="min-w-0">
         <p className={cn(long && !open && 'line-clamp-3')}>{text}</p>
@@ -146,13 +150,17 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
   const scanned = sheet.is_raster;
   const halfSize = halfSizeFormat(sheet.width, sheet.height);
   const missing = !s.nts && !s.pts_per_ft && !notToScale;
-  const warning =
-    s.warning ??
-    (missing
-      ? scanned && halfSize
-        ? `This sheet is ${halfSize}. Scanned ${halfSize} sets are usually half-size prints: a sheet marked 1/4" = 1'-0" measures at 1/8" = 1'-0". Calibrate from a known dimension.`
-        : 'Pipe lengths can’t be measured until the scale is set. Calibrate from a known dimension, or pick the scale printed on the sheet.'
-      : null);
+  // Off the takeoff with nothing measured (a legend, a cover sheet): no warnings, the scale
+  // can still be set to measure here.
+  const matters = scaleMatters(sheet);
+  const warning = !matters
+    ? null
+    : (s.warning ??
+      (missing
+        ? scanned && halfSize
+          ? `This sheet is ${halfSize}. Scanned ${halfSize} sets are usually half-size prints: a sheet marked 1/4" = 1'-0" measures at 1/8" = 1'-0". Calibrate from a known dimension.`
+          : 'Pipe lengths can’t be measured until the scale is set. Calibrate from a known dimension, or pick the scale printed on the sheet.'
+        : null));
   const printed = s.text && text !== s.text && !s.nts ? s.text : null;
 
   const applyPreset = (label: string) => {
@@ -183,7 +191,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
   const calibrate = (
     <Button
       size="sm"
-      variant={scanned ? 'primary' : 'secondary'}
+      variant={scanned && matters ? 'primary' : 'secondary'}
       fullWidth
       leftIcon={<RulerDimensionLine />}
       onClick={() => startCalibration()}
@@ -195,6 +203,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
           scanned &&
             '[&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none',
         )}
+            matters &&
       >
         K
       </Kbd>
@@ -225,8 +234,8 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
           </button>
         ))}
       </div>
-      {/* With no scale, the warning above already says to pick the printed one. */}
-      {scanned || !missing ? (
+      {/* With a warning above, it already says to pick the printed one. */}
+      {scanned || !warning ? (
         <p className="mt-1.5 text-xs text-ink-subtle">
           {scanned
             ? 'Half-size print? Use half the printed scale (1/4" printed → 1/8").'
@@ -273,6 +282,11 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
       {warning ? <ScaleWarning text={warning} /> : null}
 
       {same > 1 ? (
+      {!matters && missing ? (
+        <p className="text-xs text-ink-muted">
+          Not in the takeoff, so no scale is needed. Set one to measure on this sheet.
+        </p>
+      ) : null}
         <p className="-mt-2 text-xs text-ink-subtle">
           {same === 2 ? 'Both drawing views' : `All ${same} drawing views`} use this scale.
         </p>
@@ -289,6 +303,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
                 sheetWarning={s.warning}
                 onCalibrate={readOnly ? undefined : startCalibration}
               />
+                matters={matters}
             ))}
           </ul>
         </div>

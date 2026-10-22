@@ -186,6 +186,50 @@ describe('SheetViewer', () => {
     expect(within(card).queryByText(/Measured from dimensions/)).toBeNull();
   });
 
+  it('warns about a missing scale only on a sheet in the takeoff', async () => {
+    const noScale = {
+      pts_per_ft: null,
+      text: null,
+      source: 'none' as const,
+      nts: false,
+      confidence: 0,
+      warning: null,
+    };
+    // A legend left out of the takeoff, nothing measured: a plain chip and one neutral line.
+    const legend = makeSheet({
+      id: SHEET_ID,
+      sheet_number: 'P0.1',
+      title: 'PLUMBING SYMBOLS LEGEND',
+      sheet_type: 'legend',
+      included: false,
+      status: 'skipped',
+      scale: noScale,
+      counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0, existing_pipe_ft: 0 },
+    });
+    const first = setup(detail({ sheet: legend, pipes: [], fittings: [], fixtures: [] }));
+    const chip = await screen.findByRole('button', { name: /^Scale:/ });
+    expect(chip).toHaveAccessibleName('Scale: not set');
+    expect(chip).toHaveTextContent('Set scale');
+    expect(chip.querySelector('.lucide-triangle-alert')).toBeNull();
+    const card = screen.getByRole('region', { name: 'Scale' });
+    expect(within(card).queryByText(/Pipe lengths can’t be measured/)).toBeNull();
+    expect(within(card).getByText(/Not in the takeoff, so no scale is needed/)).toBeInTheDocument();
+    expect(within(card).getByRole('group', { name: 'Scale presets' })).toBeInTheDocument();
+    expect(within(card).getByText('Pick the scale printed on the sheet.')).toBeInTheDocument();
+    first.unmount();
+
+    // The same sheet in the takeoff: the amber chip and the one scale callout.
+    setup(
+      detail({ sheet: { ...legend, included: true, status: 'ready' }, pipes: [], fittings: [] }),
+    );
+    const amber = await screen.findByRole('button', { name: /^Scale:/ });
+    expect(amber).toHaveAccessibleName('Scale: not set, needs attention');
+    expect(amber.querySelector('.lucide-triangle-alert')).not.toBeNull();
+    const card2 = screen.getByRole('region', { name: 'Scale' });
+    expect(within(card2).getAllByText(/Pipe lengths can’t be measured/)).toHaveLength(1);
+    expect(within(card2).getByRole('group', { name: 'Scale presets' })).toBeInTheDocument();
+  });
+
   it('flags a view whose scale needs attention and shows each view’s scale and source', async () => {
     const scale = makeSheet().scale;
     const { user } = setup(

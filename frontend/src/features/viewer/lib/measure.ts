@@ -164,6 +164,17 @@ export function scaleNeedsAttention(
   return sheetWarn || (sheet.views ?? []).some(viewScaleNeedsAttention);
 }
 
+/**
+ * Whether the scale matters on this sheet: it is in the takeoff, or something was (or will
+ * be) measured on it. Same rule as the Sheets tab (`hasCounts` in projects/sheetModel), so a
+ * legend or cover sheet left out of the takeoff never warns about a missing scale.
+ */
+export function scaleMatters(sheet: Pick<SheetOut, 'included' | 'status' | 'counts'>): boolean {
+  if (sheet.included) return true;
+  const { pipes, fittings, fixtures } = sheet.counts;
+  return sheet.status === 'ready' || pipes + fittings + fixtures > 0;
+}
+
 /** Plain-language source of a scale ("Read from the drawing", "Set by you"…). */
 export const SCALE_SOURCE_LABEL: Record<ScaleOut['source'], string> = {
   text: 'Read from the drawing',
