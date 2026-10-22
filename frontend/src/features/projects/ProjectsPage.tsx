@@ -319,7 +319,7 @@ function ProjectsTable({
               <TH {...sortProps('name')}>Project</TH>
               <TH width={196}>Status</TH>
               <TH width={200}>Review</TH>
-              <TH numeric width={88} {...sortProps('sheets')}>
+              <TH numeric width={104} {...sortProps('sheets')}>
                 Sheets
               </TH>
               <TH numeric width={128} {...sortProps('pipe')}>
@@ -461,7 +461,7 @@ function ProjectRow({
             <Tooltip content={breakdown}>
               <span
                 tabIndex={0}
-                className="focus-ring cursor-help rounded-sm underline decoration-line-strong decoration-dotted underline-offset-4"
+                className="focus-ring cursor-help rounded-sm underline decoration-ink-faint/60 decoration-dotted underline-offset-4"
               >
                 {formatInteger(stats.total_pipe_ft)}
                 <span className="sr-only"> LF, {breakdown}</span>
