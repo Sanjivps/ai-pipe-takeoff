@@ -676,6 +676,34 @@ function SettingsNav({ dirty }: { dirty: ReadonlySet<SectionKey> }) {
       title.tabIndex = -1;
       title.focus({ preventScroll: true });
     }
+    // Sections above may still be loading (vertical pipe, specifications) and push it down:
+    // keep it in place for a moment, until the user scrolls or types.
+    const section = document.getElementById(anchor(key));
+    const started = Date.now();
+    let timer = 0;
+    const stop = () => {
+      window.clearTimeout(timer);
+      if (pendingKey.current === key) pendingKey.current = null;
+      for (const e of ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const) {
+        window.removeEventListener(e, stop, true);
+      }
+    };
+    const hold = () => {
+      if (!section?.isConnected || Date.now() - started > 2000) return stop();
+      const top = section.getBoundingClientRect().top;
+      const target = parseFloat(getComputedStyle(section).scrollMarginTop) || 0;
+      if (Math.abs(top - target) > 4) {
+        // Keeps the nav on this section (not "Pricing" at the foot of the page).
+        pendingKey.current = key;
+        section.scrollIntoView({ block: 'start' });
+      }
+      timer = window.setTimeout(hold, 100);
+    };
+    for (const e of ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const) {
+      window.addEventListener(e, stop, { capture: true, passive: true });
+    }
+    timer = window.setTimeout(hold, 100);
+    return stop;
   }, [hash]);
 
   return (
