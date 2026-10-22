@@ -284,7 +284,12 @@ def _warn(page: PageData, message: str) -> None:
 
 
 def adjust_analysis(analysis: Any) -> Any:
-    """Lower the confidence of every detection on a traced sheet (in place; returns it)."""
+    """Drop traced fragments (:func:`drop_fragments`) and lower the confidence of every
+    detection on a traced sheet (in place; returns it)."""
+    try:
+        drop_fragments(analysis)
+    except Exception:  # noqa: BLE001 - a cleanup step must not fail the sheet
+        log.warning("dropping traced fragments failed", exc_info=True)
     for item in [*getattr(analysis, "pipes", []), *getattr(analysis, "fittings", []),
                  *getattr(analysis, "fixtures", [])]:
         try:
@@ -295,6 +300,65 @@ def adjust_analysis(analysis: Any) -> Any:
     if isinstance(warnings, list) and WARN_RASTER_TRACED not in warnings:
         warnings.insert(0, WARN_RASTER_TRACED)
     return analysis
+
+
+#: Fragments (:func:`drop_fragments`): an unlabelled solid run shorter than this (ft) with
+#: neither end on another pipe, or shorter than the second value with one end on one.
+FRAGMENT_FT = (3.0, 1.0)
+#: An end within this distance (pt) of another pipe is joined to it.
+FRAGMENT_JOIN_PT = 1.5
+
+
+def drop_fragments(analysis: Any) -> int:
+    """Remove the short pieces of traced linework that are not part of the piping (in place).
+
+    On a scan, symbols, letters, leaders and fixture outlines leave short straight strokes
+    behind that pass every pen test. A real pipe run is named by a label (or takes its size
+    from the run it joins) and joins the piping network; a short solid run that has no size,
+    joins nothing (or joins at one end and is shorter than a fixture connection), is such a
+    fragment. Dashed runs are left alone (vent pieces between their labels). The fittings
+    found at a removed run's points go with it. Returns the number of runs removed.
+    """
+    pipes = list(getattr(analysis, "pipes", None) or [])
+    if len(pipes) < 2:
+        return 0
+    views = {v.id: v for v in getattr(analysis, "views", None) or []}
+    default_ppf = getattr(getattr(analysis, "scale", None), "pts_per_ft", None)
+    lines = [shapely.LineString(p.points) if len(p.points) >= 2 else None for p in pipes]
+    tree = shapely.STRtree([g if g is not None else shapely.Point(0, 0) for g in lines])
+    drop: list[int] = []
+    for k, p in enumerate(pipes):
+        if lines[k] is None or p.size_in is not None or p.label_ids or _dashed(p.style):
+            continue
+        v = views.get(p.view_id)
+        ppf = (v.scale.pts_per_ft if v is not None and v.scale.pts_per_ft else None) or default_ppf
+        if not ppf:
+            continue
+        length_ft = lines[k].length / ppf
+        if length_ft >= FRAGMENT_FT[0]:
+            continue
+        joined = 0
+        for end in (p.points[0], p.points[-1]):
+            near = tree.query(shapely.Point(end), predicate="dwithin", distance=FRAGMENT_JOIN_PT)
+            joined += any(j != k and lines[j] is not None for j in near.tolist())
+        if joined == 0 or (joined == 1 and length_ft < FRAGMENT_FT[1]):
+            drop.append(k)
+    if not drop:
+        return 0
+    from app.systems import COMPONENT_TYPES, RISER_TYPE
+
+    gone = shapely.MultiPoint([pt for k in drop for pt in pipes[k].points])
+    keep_types = {*COMPONENT_TYPES, RISER_TYPE}
+    analysis.fittings = [f for f in analysis.fittings if f.type in keep_types
+                         or shapely.distance(gone, shapely.Point(f.x, f.y)) > FRAGMENT_JOIN_PT]
+    dropped = set(drop)
+    analysis.pipes = [p for k, p in enumerate(pipes) if k not in dropped]
+    return len(drop)
+
+
+def _dashed(style: Optional[str]) -> bool:
+    parts = (style or "").split("|")
+    return len(parts) > 2 and bool(parts[2])
 
 
 # ------------------------------------------------------------------- symbol detector
@@ -541,6 +605,8 @@ def trace_image(
         clock("gaps")
 
     lines = _drop_sheet_border(lines, w, h)
+    for i in np.flatnonzero(_scalloped(lines, ink, s)):
+        lines[i].layer = LAYER_CLOUD
     stats.background = tag_background(lines, shapes, texts, s, cap, w, h)
     clock("background")
     styles, paths, segments = _assemble(lines, shapes, sx, sy)
@@ -1326,7 +1392,7 @@ BACKGROUND_FILTER = True
 #: Layer names given to background strokes. ``pipe_styles.classify_layer`` never takes them
 #: for pipe, and the estimator sees them (and can override them) in the Line styles panel.
 LAYER_GRID, LAYER_WALL, LAYER_OUTLINE, LAYER_DUCT = "SCAN-GRID", "SCAN-WALL", "SCAN-FIXT-OUTLINE", "SCAN-DUCT"
-LAYER_SYMBOL, LAYER_ANNO = "SCAN-SYMB", "SCAN-ANNO"
+LAYER_SYMBOL, LAYER_ANNO, LAYER_CLOUD = "SCAN-SYMB", "SCAN-ANNO", "SCAN-REVS"
 #: Grid bubbles: round closed shapes of this radius (pt) with a stroke leaving them along a
 #: radius; every stroke of that family within GRID_AXIS_PT of the axis is grid, when they
 #: add up to GRID_MIN_SPAN of the page side.
@@ -1377,6 +1443,55 @@ class _Geo:
         return _Geo(u, off, np.minimum(t1, t2), np.maximum(t1, t2), np.hypot(*(p2 - p1).T))
 
 
+#: Scalloped strokes (:func:`_scalloped`): a "dashed" chain at least this many of whose
+#: breaks (and at least SCALLOP_MIN_GAPS of them) have ink beside them.
+SCALLOP_DIRTY = 0.75
+SCALLOP_MIN_GAPS = 3
+#: Beside a break: SCALLOP_SIDE_PT (from, to) across the stroke.
+SCALLOP_SIDE_PT = (0.8, 2.0)
+
+
+def _scalloped(lines: Sequence[_Line], ink: np.ndarray, s: float) -> np.ndarray:
+    """Dashed-looking chains that are the envelope of a row of arcs (revision clouds,
+    scalloped outlines), not a dashed pen.
+
+    The tracer sees the flat tops of the arcs as dashes. The breaks of a dashed line are
+    clean paper; between two arcs the ink curves away to one side, so nearly every break
+    of a scalloped edge has ink right beside it (a dashed line has some only where another
+    line crosses it). Those strokes go on the revision-cloud layer :data:`LAYER_CLOUD`."""
+    out = np.zeros(len(lines), dtype=bool)
+    h, w = ink.shape
+    step = max(0.5, 0.25 * s)
+    sides = np.arange(SCALLOP_SIDE_PT[0], SCALLOP_SIDE_PT[1] + 1e-9, 0.4) * s
+    for k, ln in enumerate(lines):
+        if not ln.dash:
+            continue
+        length = math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1)
+        if length <= 0:
+            continue
+        u = np.array([ln.x2 - ln.x1, ln.y2 - ln.y1]) / length
+        nv = np.array([-u[1], u[0]])
+        t = np.linspace(0.0, length, int(length / step) + 1)
+
+        def at(off: float) -> np.ndarray:
+            xi = np.clip(np.round(ln.x1 + u[0] * t + nv[0] * off).astype(np.int64), 0, w - 1)
+            yi = np.clip(np.round(ln.y1 + u[1] * t + nv[1] * off).astype(np.int64), 0, h - 1)
+            return ink[yi, xi]
+
+        centre = at(0.0) | at(0.5) | at(-0.5)
+        beside = np.zeros(len(t), dtype=bool)
+        for o in sides:
+            beside |= at(float(o)) | at(-float(o))
+        edges = np.diff(np.r_[1, centre.astype(np.int8), 1])
+        starts, ends = np.flatnonzero(edges == -1), np.flatnonzero(edges == 1)
+        gaps = [(a, b) for a, b in zip(starts, ends) if a > 0 and b < len(t)]
+        if len(gaps) < SCALLOP_MIN_GAPS:
+            continue
+        dirty = sum(1 for a, b in gaps if beside[a:b].any())
+        out[k] = dirty >= SCALLOP_DIRTY * len(gaps)
+    return out
+
+
 def tag_background(lines: list[_Line], shapes: Sequence[_Shape], texts: Sequence[TextSpan], s: float, cap: float,
                    w: int, h: int) -> dict[str, int]:
     """Give the traced strokes that are building / sheet linework a background layer (in place).
@@ -1412,6 +1527,8 @@ def tag_background(lines: list[_Line], shapes: Sequence[_Shape], texts: Sequence
     for i in np.flatnonzero(_ducts(lines, geo, texts, s) & ~keep):
         tag[i] = tag[i] or LAYER_DUCT
     for i in np.flatnonzero(_underlines(lines, geo, texts, s) & ~keep):
+        tag[i] = tag[i] or LAYER_ANNO
+    for i in np.flatnonzero(_tag_leaders(lines, shapes, texts, s, cap) & ~keep):
         tag[i] = tag[i] or LAYER_ANNO
     # a pipe beside a grid line or a duct side is no wall; but a solid stroke on a grid axis
     # is a wall face the grid line runs along (exterior walls are often gridded on a face),
@@ -1532,6 +1649,61 @@ def _leader_tips(lines: Sequence[_Line], geo: _Geo, segs: np.ndarray, tree: Any,
             continue
         tips.append(tip)
     return tips
+
+
+#: A tag's text is at most this share of the tag's smaller side.
+TAG_TEXT_FILL = 0.8
+#: Tags are at most this many cap heights long.
+TAG_MAX_CAPS = 6.0
+
+
+def _tag_leaders(lines: Sequence[_Line], shapes: Sequence[_Shape], texts: Sequence[TextSpan], s: float,
+                 cap: float) -> np.ndarray:
+    """Strokes ending on a tag: a small closed shape with text inside (fixture tags, keynote
+    hexagons, equipment tags). A tag is annotation, so a stroke drawn to it is its leader;
+    a pipe ends at a fixture, a riser circle or another pipe, never at a tag."""
+    out = np.zeros(len(lines), dtype=bool)
+    if not len(lines) or not shapes or not texts:
+        return out
+    # a lone round glyph is a ring read as a letter (a drain, a cleanout), not a tag's text
+    boxes = np.array([[v * s for v in t.bbox] for t in texts
+                      if t.text and re.search(r"[A-Za-z0-9]", t.text) and t.text.strip() not in ("O", "o", "0")])
+    if not len(boxes):
+        return out
+    cx, cy = (boxes[:, 0] + boxes[:, 2]) / 2.0, (boxes[:, 1] + boxes[:, 3]) / 2.0
+    th = np.minimum(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1])  # across the text line
+    rings = []
+    for sh in shapes:
+        x0, y0 = sh.pts.min(axis=0)
+        x1, y1 = sh.pts.max(axis=0)
+        if max(x1 - x0, y1 - y0) > TAG_MAX_CAPS * cap * s:
+            continue  # a fixture or equipment outline, not a tag
+        # text written inside the shape, smaller than it (a drain or cleanout ring read as an
+        # "O" is the shape itself, not a tag)
+        inside = ((cx > x0) & (cx < x1) & (cy > y0) & (cy < y1) & (th <= TAG_TEXT_FILL * min(x1 - x0, y1 - y0))).any()
+        if inside:
+            rings.append(shapely.LinearRing(sh.pts))
+    if not rings:
+        return out
+    tree = shapely.STRtree(rings)
+    geo = _Geo.of(lines)
+    fams = np.array([ln.angle for ln in lines])
+    tol = max(1.0, COLLINEAR_PT * s)
+    short = geo.length <= LEADER_LEN_CAPS[1] * cap * s
+    for k in (0, 1):
+        pts = shapely.points([(ln.x1, ln.y1) if k == 0 else (ln.x2, ln.y2) for ln in lines])
+        reach = np.array([OUTLINE_JOIN_PX + ln.thick for ln in lines])
+        p_i, _r = tree.query(pts, predicate="dwithin", distance=float(reach.max()))
+        for i, r in zip(p_i.tolist(), _r.tolist()):
+            if out[i] or not short[i] or shapely.distance(pts[i], rings[r]) > reach[i]:
+                continue
+            # a leader is a lone stroke; a pipe run passing a tag (a valve tag beside it) goes on
+            # past a break (the valve symbol) in line with itself
+            along = (fams == fams[i]) & (np.abs(geo.off - geo.off[i]) <= tol) & (np.arange(len(lines)) != i) \
+                & (geo.lo <= geo.hi[i] + RUN_GAP_PT * s) & (geo.hi >= geo.lo[i] - RUN_GAP_PT * s)
+            if not along.any():
+                out[i] = True
+    return out
 
 
 _WORD_RE = re.compile(r"[A-Za-z]{4,}")
