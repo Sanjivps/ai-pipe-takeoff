@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { useDeleteProject, useProjects } from '@/api/hooks';
@@ -82,6 +82,10 @@ export function ProjectsPage() {
   const [editing, setEditing] = useState<ProjectOut | null>(null);
   const [toDelete, setToDelete] = useState<ProjectOut | null>(null);
   const remove = useDeleteProject();
+  // After a delete, focus goes to the row that took its place on screen (the next one, or the
+  // previous when it was last), not to <body>. Chosen before the row goes.
+  const focusAfterDelete = useRef<string | null>(null);
+  const deleted = useRef(false);
   // View-only accounts see every project but can't create, edit or delete one.
   const canEdit = useCanEdit();
 
@@ -132,8 +136,33 @@ export function ProjectsPage() {
         tone="danger"
         onConfirm={async () => {
           if (!toDelete) return;
+          // The rows as shown (after search, filter and sort).
+          const links = Array.from(document.querySelectorAll<HTMLElement>('[data-project-link]'));
+          const i = links.findIndex((l) => l.dataset.projectLink === toDelete.id);
+          const neighbor = i < 0 ? undefined : (links[i + 1] ?? links[i - 1]);
+          focusAfterDelete.current = neighbor?.dataset.projectLink ?? null;
           await remove.mutateAsync(toDelete.id);
+          // A failed delete keeps the dialog open; closing it then returns focus as usual.
+          deleted.current = true;
           toast.success('Project deleted', toDelete.name);
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!deleted.current) return;
+          deleted.current = false;
+          event.preventDefault();
+          // Next frame: the list has re-rendered without the row.
+          requestAnimationFrame(() => {
+            const id = focusAfterDelete.current;
+            focusAfterDelete.current = null;
+            const target =
+              (id &&
+                Array.from(document.querySelectorAll<HTMLElement>('[data-project-link]')).find(
+                  (l) => l.dataset.projectLink === id,
+                )) ||
+              document.querySelector<HTMLElement>('[data-page-search]') ||
+              document.querySelector<HTMLElement>('#first-run-title');
+            target?.focus();
+          });
         }}
       />
     </PageContainer>
@@ -151,7 +180,12 @@ function FirstRun({ onCreate }: { onCreate?: () => void }) {
     >
       <div className="flex flex-col items-center text-center">
         <LogoMark className="size-10" />
-        <h2 id="first-run-title" className="mt-5 text-3xl font-semibold text-ink">
+        {/* Focusable from script: deleting the last project lands here. */}
+        <h2
+          id="first-run-title"
+          tabIndex={-1}
+          className="mt-5 text-3xl font-semibold text-ink outline-none"
+        >
           Start your first takeoff
         </h2>
         <p className="mt-2 max-w-md text-base text-ink-muted">
@@ -301,54 +335,59 @@ function ProjectsTable({
       </div>
 
       <TableContainer className="overflow-visible">
-        <Table aria-label="Projects" aria-busy={!projects || undefined}>
-          <THead className="top-topbar">
-            <TR>
-              <TH {...sortProps('name')}>Project</TH>
-              <TH width={196}>Status</TH>
-              <TH width={200}>Review</TH>
-              <TH numeric width={104} {...sortProps('sheets')}>
-                Sheets
-              </TH>
-              <TH numeric width={176} {...sortProps('pipe')}>
-                <span className="inline-flex items-center gap-1">
-                  Measured pipe (LF)
-                  <Tooltip content={LIST_PIPE_INFO}>
-                    <span
-                      tabIndex={0}
-                      aria-label="How measured pipe is counted"
-                      className="focus-ring inline-flex rounded-sm text-ink-subtle hover:text-ink"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Info className="size-3.5" aria-hidden="true" />
-                    </span>
-                  </Tooltip>
-                </span>
-              </TH>
-              <TH width={128} {...sortProps('updated')}>
-                Updated
-              </TH>
-              <TH width={52}>
-                <span className="sr-only">Actions</span>
-              </TH>
-            </TR>
-          </THead>
-          <TBody>
-            {!projects ? (
-              <TableSkeletonRows rows={4} columns={COLUMNS} numericColumns={[3, 4]} />
-            ) : (
-              rows.map((project) => (
-                <ProjectRow
-                  key={project.id}
-                  project={project}
-                  onClick={(e) => onRowClick(e, project)}
-                  onEdit={onEdit ? () => onEdit(project) : undefined}
-                  onDelete={onDelete ? () => onDelete(project) : undefined}
-                />
-              ))
-            )}
-          </TBody>
-        </Table>
+        <NarrowScroller label="Projects">
+          <Table aria-label="Projects" aria-busy={!projects || undefined}>
+            <THead className="top-topbar">
+              <TR>
+                <TH className="min-w-56" {...sortProps('name')}>
+                  Project
+                </TH>
+                {/* Narrow windows (or zoomed in) keep name, status, review count and date. */}
+                <TH className="md:w-[196px]">Status</TH>
+                <TH className="md:w-[200px]">Review</TH>
+                <TH numeric className="w-[104px] max-md:hidden" {...sortProps('sheets')}>
+                  Sheets
+                </TH>
+                <TH numeric className="w-[176px] max-md:hidden" {...sortProps('pipe')}>
+                  <span className="inline-flex items-center gap-1">
+                    Measured pipe (LF)
+                    <Tooltip content={LIST_PIPE_INFO}>
+                      <span
+                        tabIndex={0}
+                        aria-label="How measured pipe is counted"
+                        className="focus-ring inline-flex rounded-sm text-ink-subtle hover:text-ink"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Info className="size-3.5" aria-hidden="true" />
+                      </span>
+                    </Tooltip>
+                  </span>
+                </TH>
+                <TH className="w-[128px]" {...sortProps('updated')}>
+                  Updated
+                </TH>
+                <TH width={52}>
+                  <span className="sr-only">Actions</span>
+                </TH>
+              </TR>
+            </THead>
+            <TBody>
+              {!projects ? (
+                <TableSkeletonRows rows={4} columns={COLUMNS} numericColumns={[3, 4]} />
+              ) : (
+                rows.map((project) => (
+                  <ProjectRow
+                    key={project.id}
+                    project={project}
+                    onClick={(e) => onRowClick(e, project)}
+                    onEdit={onEdit ? () => onEdit(project) : undefined}
+                    onDelete={onDelete ? () => onDelete(project) : undefined}
+                  />
+                ))
+              )}
+            </TBody>
+          </Table>
+        </NarrowScroller>
         {projects && rows.length === 0 ? (
           query.trim() ? (
             <EmptyState
@@ -418,11 +457,12 @@ function ProjectRow({
       {/* max-w-0: the name column takes only the space the fixed-width columns leave, so long
           names and clients truncate to one line each (full text in the title) and every row is
           the same height (DESIGN_SYSTEM.md §4.3). */}
-      <TD className="max-w-0 py-2.5">
+      <TD className="min-w-56 max-w-0 py-2.5">
         {/* The link is its own truncating box, so its focus ring wraps what's visible. */}
         <Link
           to={href}
           title={project.name}
+          data-project-link={project.id}
           className="focus-ring inline-block max-w-full truncate rounded-sm align-top font-medium text-ink hover:text-accent"
         >
           {project.name}
@@ -448,7 +488,7 @@ function ProjectRow({
               value={progress.fraction}
               label={`${project.name}: sheets reviewed`}
               tone={progress.complete ? 'success' : 'accent'}
-              className="w-20 shrink-0"
+              className="w-20 shrink-0 max-md:hidden"
             />
             <span className="num whitespace-nowrap text-xs text-ink-muted">
               {progress.reviewed} of {progress.base} reviewed
@@ -456,14 +496,16 @@ function ProjectRow({
           </div>
         )}
       </TD>
-      <TD numeric muted={stats.sheets === 0}>
+      <TD numeric muted={stats.sheets === 0} className="max-md:hidden">
         {stats.sheets > 0 ? formatInteger(stats.sheets) : EMPTY}
       </TD>
-      <TD numeric muted={pipeFt <= 0}>
+      <TD numeric muted={pipeFt <= 0} className="max-md:hidden">
         {pipeFt > 0 ? (
           breakdown ? (
+            // The breakdown on hover, with no underline: a column of underlined figures reads
+            // like links. The header's info explains the figure.
             <Tooltip content={breakdown}>
-              <span className="cursor-help underline decoration-ink-faint/60 decoration-dotted underline-offset-4">
+              <span>
                 {formatInteger(pipeFt)}
                 <span className="sr-only"> LF, {breakdown}</span>
               </span>
@@ -528,5 +570,37 @@ function ProjectRow({
         )}
       </TD>
     </TR>
+  );
+}
+
+/**
+ * Below the md breakpoint (a narrow window, or the page zoomed in) the table scrolls inside
+ * its card instead of pushing the page sideways. While it overflows, the scroller is a
+ * labelled, focusable region so the arrow keys scroll it. From md up it adds nothing, so the
+ * header stays sticky under the top bar.
+ */
+function NarrowScroller({ label, children }: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setOverflow(el.scrollWidth - el.clientWidth > 1);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    if (el.firstElementChild) observer?.observe(el.firstElementChild);
+    return () => observer?.disconnect();
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="focus-ring-inset rounded-md max-md:overflow-x-auto"
+      {...(overflow
+        ? { tabIndex: 0, role: 'region', 'aria-label': `${label}, scrolls sideways` }
+        : {})}
+    >
+      {children}
+    </div>
   );
 }

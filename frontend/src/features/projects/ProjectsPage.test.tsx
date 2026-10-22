@@ -83,7 +83,9 @@ describe('ProjectsPage', () => {
     expect(
       await screen.findByRole('columnheader', { name: /Measured pipe \(LF\)/ }),
     ).toBeInTheDocument();
-    const northgate = (await screen.findByRole('link', { name: 'Northgate Medical' })).closest('tr')!;
+    const northgate = (await screen.findByRole('link', { name: 'Northgate Medical' })).closest(
+      'tr',
+    )!;
     expect(northgate).toHaveTextContent('1,445 LF');
     expect(northgate).toHaveTextContent('1,333 LF on the plans + 112 LF vertical');
     expect(northgate).toHaveTextContent('Analyzing');
@@ -222,9 +224,58 @@ describe('ProjectsPage', () => {
       ),
     );
     expect(await screen.findByText('Project deleted')).toBeInTheDocument();
-    expect(
-      await screen.findByRole('heading', { name: 'Start your first takeoff' }),
-    ).toBeInTheDocument();
+    const heading = await screen.findByRole('heading', { name: 'Start your first takeoff' });
+    // The last one gone: focus lands on the first-run heading, not <body>.
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('moves focus to the next row after deleting one', async () => {
+    let projects = [
+      makeProject({ id: 'a', name: 'Alpha Clinic' }),
+      makeProject({ id: 'b', name: 'Bravo School' }),
+      makeProject({ id: 'c', name: 'Cedar Ridge' }),
+    ];
+    mockProjectServer(
+      {},
+      {
+        'GET /api/projects': () => projects,
+        'DELETE /api/projects/:pid': ({ params }) => {
+          projects = projects.filter((p) => p.id !== params.pid);
+          return { status: 204 };
+        },
+      },
+    );
+    const { user } = renderRoute('/');
+    await screen.findByRole('link', { name: 'Bravo School' });
+    // Sorted by name so the order on screen is known.
+    await user.click(screen.getByRole('button', { name: /Project/ }));
+    const order = () =>
+      screen
+        .getAllByRole('link')
+        .map((l) => l.textContent)
+        .filter((t) => /Alpha|Bravo|Cedar/.test(t ?? ''));
+    expect(order()).toEqual(['Alpha Clinic', 'Bravo School', 'Cedar Ridge']);
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Bravo School' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete project…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Bravo School?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete project' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Cedar Ridge' })),
+    );
+
+    // The last row: focus goes to the one before it.
+    await user.click(screen.getByRole('button', { name: 'Actions for Cedar Ridge' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete project…' }));
+    await user.click(
+      within(await screen.findByRole('dialog', { name: 'Delete Cedar Ridge?' })).getByRole(
+        'button',
+        { name: 'Delete project' },
+      ),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Alpha Clinic' })),
+    );
   });
 
   it('shows an error with retry when projects fail to load', async () => {
