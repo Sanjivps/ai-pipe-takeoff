@@ -93,7 +93,7 @@ SHEET_FAILED_WARNING = ("Automatic analysis failed on this sheet. You can still 
 INVALID_SCALE_WARNING = "The drawing scale could not be read. Calibrate the sheet to measure pipe lengths."
 INVALID_PIPES_WARNING = ("Pipes could not be traced automatically on this sheet. Draw them with the manual "
                          "tools or try Re-analyze.")
-NO_PAGES_MESSAGE = "No pages could be read from the PDF. Check the file opens in a PDF viewer and upload it again."
+NO_PAGES_MESSAGE = "No sheets could be read from this PDF. Check that it opens in a PDF viewer, then upload it again."
 #: Below this title-block confidence we ask the vision LLM (when enabled) to classify the sheet.
 LLM_META_CONFIDENCE = 0.5
 

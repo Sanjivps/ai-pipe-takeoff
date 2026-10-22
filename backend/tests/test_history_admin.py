@@ -199,9 +199,9 @@ def test_user_administration_is_recorded_for_admins(client):
         "Updated Erin Estimator's account: renamed to Erin E, role estimator → admin",
         "Reset Erin Estimator's password (signed out everywhere; a new password must be chosen at the next sign-in)",
         "Renamed Erin to Erin Estimator",
-        "Changed Erin's role from viewer to estimator",
+        "Changed Erin's role from view-only to estimator",
         "Added Sam (sam@example.com) as an estimator, with a password set by the admin",
-        "Added Erin (erin@example.com) as a viewer (view-only), with a temporary password",
+        "Added Erin (erin@example.com) as a view-only user, with a temporary password",
     ]
     assert {e["actor_name"] for e in events} == {"Ari Admin"}
     assert all(e["project_id"] is None and e["entity_type"] == "user" for e in events)

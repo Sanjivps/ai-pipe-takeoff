@@ -2,6 +2,12 @@
 from __future__ import annotations
 
 
+def too_large_message(max_bytes: int) -> str:
+    """The upload size refusal, in the estimator's words (also used by ``app.main``)."""
+    return (f"This file is larger than the {max_bytes // (1024 * 1024):,} MB limit. Split the set into smaller "
+            "PDFs and upload them separately.")
+
+
 class ServiceError(Exception):
     status_code = 400
 

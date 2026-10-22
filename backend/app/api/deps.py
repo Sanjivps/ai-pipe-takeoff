@@ -23,19 +23,19 @@ DB = Annotated[Session, Depends(get_request_db)]
 
 T = TypeVar("T", Project, Document, Sheet, Pipe, Fitting, Fixture, Job)
 
-_LABELS = {
-    Project: "Project",
-    Document: "Document",
-    Sheet: "Sheet",
-    Pipe: "Pipe",
-    Fitting: "Fitting",
-    Fixture: "Fixture",
-    Job: "Job",
+_LABELS = {  # how a missing row reads in "This … no longer exists."
+    Project: "project",
+    Document: "drawing set",
+    Sheet: "sheet",
+    Pipe: "pipe",
+    Fitting: "fitting",
+    Fixture: "fixture",
+    Job: "analysis",
 }
 
 
 def get_or_404(session: Session, model: type[T], id_: str) -> T:
     obj = session.get(model, id_) if isinstance(id_, str) and len(id_) <= 64 else None
     if obj is None:
-        raise NotFound(f"{_LABELS[model]} not found")
+        raise NotFound(f"This {_LABELS[model]} no longer exists. Reload the page to see the latest.")
     return obj

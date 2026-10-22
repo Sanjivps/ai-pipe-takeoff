@@ -20,7 +20,7 @@ from app.pipeline import pdf_engine
 from app.pipeline.pdf_extract import PDF_LOCK
 from app.schemas import DocumentOut, JobOut, UploadResult
 from app.services import cad_intake, history_events
-from app.services.errors import Conflict, InvalidInput, NotFound, ServiceError
+from app.services.errors import Conflict, InvalidInput, NotFound, ServiceError, too_large_message
 from app.services.serializers import document_out, job_out
 
 log = logging.getLogger(__name__)
@@ -54,11 +54,11 @@ def _receive(upload: UploadFile, dest: Path, max_bytes: int) -> tuple[int, str, 
                     cad_intake.check_head(head, upload.filename)  # 415 early for unsupported files
             size += len(chunk)
             if size > max_bytes:
-                raise PayloadTooLarge(f"File exceeds the {max_bytes // (1024 * 1024)} MB upload limit")
+                raise PayloadTooLarge(too_large_message(max_bytes))
             out.write(chunk)
             digest.update(chunk)
     if size == 0:
-        raise InvalidInput("Uploaded file is empty")
+        raise InvalidInput("This file is empty. Check that it opens on your computer, then upload it again.")
     return size, digest.hexdigest(), cad_intake.source_format(head, upload.filename)
 
 
@@ -92,17 +92,19 @@ def _inspect_pdf(path: Path, max_pages: int) -> int:
         try:
             doc = pdf_engine.PdfFile(path)
         except pdf_engine.PdfPasswordError as exc:
-            raise InvalidInput("Password-protected PDFs are not supported — remove the password and re-upload") from exc
+            raise InvalidInput("This PDF is password-protected. Remove the password, or print it to a new PDF, "
+                               "and upload that copy.") from exc
         except Exception as exc:
-            raise InvalidInput("The PDF could not be read (it may be damaged)") from exc
+            raise InvalidInput("Couldn’t read this PDF. It may be damaged. Check that it opens in a PDF viewer, "
+                               "then upload it again.") from exc
         try:
             pages = int(doc.page_count)
             if pages < 1:
-                raise InvalidInput("The PDF has no pages")
+                raise InvalidInput("This PDF has no sheets. Check that it opens in a PDF viewer, then upload it again.")
             if pages > max_pages:
                 raise PayloadTooLarge(
-                    f"This PDF has {pages:,} pages; the limit is {max_pages:,} pages per upload. "
-                    "Split the set into smaller files and upload them one by one."
+                    f"This PDF has {pages:,} sheets, more than the {max_pages:,} allowed in one upload. "
+                    "Split the set into smaller PDFs and upload them separately."
                 )
             return pages
         finally:
@@ -177,12 +179,12 @@ def reanalyze_document(document_id: str, session: DB) -> JobOut:
     """
     doc = get_or_404(session, Document, document_id)
     if doc.status != "error":
-        raise Conflict("Only a file whose analysis failed can be analyzed again")
+        raise Conflict("Only a drawing set whose analysis failed can be analyzed again.")
     busy = session.scalar(
         select(Job.id).where(Job.status.in_(jobs.ACTIVE_STATUSES), Job.document_id == doc.id).limit(1)
     )
     if busy:  # also covers sheet re-analysis jobs, which carry the document id
-        raise Conflict("This file is already being analyzed — wait for that job to finish")
+        raise Conflict("This drawing set is already being analyzed. Wait for it to finish.")
     doc_dir = storage.document_dir(doc.project_id, doc.id)
     if not cad_intake.source_file(doc_dir, doc.source_format).is_file():
         raise NotFound("The uploaded file is missing. Delete it and upload it again.")
@@ -222,7 +224,7 @@ def document_file(document_id: str, session: DB) -> FileResponse:
     doc = get_or_404(session, Document, document_id)
     path = storage.source_pdf_path(doc.project_id, doc.id)
     if not path.is_file():
-        raise NotFound("Document file is missing")
+        raise NotFound("The uploaded file is missing. Delete it and upload it again.")
     return FileResponse(
         path,
         media_type="application/pdf",

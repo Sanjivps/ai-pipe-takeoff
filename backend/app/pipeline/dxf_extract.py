@@ -110,8 +110,8 @@ WARN_MODEL_FIT = ("This drawing has no plot layouts, so model space is shown on 
 
 UNREADABLE_DXF = "The DXF file could not be read (it may be damaged). Export it again from your CAD program."
 EMPTY_DXF = "The DXF file has no drawing content. Check the file opens in your CAD program and upload it again."
-NO_DWG_CONVERTER = ("DWG files need conversion — save as DXF or PDF from AutoCAD/Revit, or ask your "
-                    "administrator to install the ODA File Converter.")
+NO_DWG_CONVERTER = ("DWG files can’t be read here yet. Save the drawing as PDF or DXF from AutoCAD or Revit and "
+                    "upload that. An administrator can turn on DWG uploads by installing the ODA File Converter.")
 DWG_CONVERT_FAILED = ("The DWG file could not be converted. Save it as DXF or PDF from AutoCAD/Revit "
                       "and upload that instead.")
 

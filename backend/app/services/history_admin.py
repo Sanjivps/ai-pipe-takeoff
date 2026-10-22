@@ -221,8 +221,9 @@ def record_benchmark_delete(session: Session, bm: Any) -> None:
 
 # ------------------------------------------------------------------ user accounts
 
-ROLE_WORDS = {"admin": "an admin", "estimator": "an estimator", "viewer": "a viewer (view-only)"}
-ROLE_NAMES = {"admin": "admin", "estimator": "estimator", "viewer": "viewer"}
+#: How a role reads in a history sentence (the UI labels the viewer role "View only").
+ROLE_WORDS = {"admin": "an admin", "estimator": "an estimator", "viewer": "a view-only user"}
+ROLE_NAMES = {"admin": "admin", "estimator": "estimator", "viewer": "view-only"}
 
 
 def user_state(user: Any) -> dict[str, Any]:

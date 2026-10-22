@@ -30,9 +30,12 @@ from app.api import api_router
 from app.auth import service as auth_service
 from app.auth.middleware import AuthMiddleware
 from app.config import APP_NAME, APP_VERSION, get_settings, reset_settings
-from app.services.errors import ServiceError
+from app.services.errors import ServiceError, too_large_message
 
 log = logging.getLogger("app")
+
+#: A missing API route or file, in the estimator's words.
+NOT_FOUND_MESSAGE = "This no longer exists. Reload the page to see the latest."
 
 
 class UploadSizeLimit:
@@ -43,7 +46,7 @@ class UploadSizeLimit:
     def __init__(self, app: ASGIApp, max_bytes: int) -> None:
         self.app = app
         self.max_bytes = max_bytes + 1024 * 1024  # multipart framing adds a little on top of the file
-        self.detail = f"File exceeds the {max_bytes // (1024 * 1024)} MB upload limit"
+        self.detail = too_large_message(max_bytes)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not (scope["type"] == "http" and scope.get("method") == "POST"
@@ -113,7 +116,7 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
     @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
     def spa(full_path: str) -> Response:
         if full_path == "api" or full_path.startswith("api/"):
-            return JSONResponse({"detail": "Not Found"}, status_code=404)
+            return JSONResponse({"detail": NOT_FOUND_MESSAGE}, status_code=404)
         if full_path:
             try:
                 candidate = storage.resolve_inside(dist, full_path)
@@ -147,7 +150,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(storage.UnsafePathError)
     async def _unsafe_path(_: Request, exc: storage.UnsafePathError) -> JSONResponse:
-        return JSONResponse({"detail": "Not found"}, status_code=404)
+        return JSONResponse({"detail": NOT_FOUND_MESSAGE}, status_code=404)
 
     @app.exception_handler(StaleDataError)
     @app.exception_handler(ObjectDeletedError)

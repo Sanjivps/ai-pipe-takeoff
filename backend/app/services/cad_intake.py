@@ -25,9 +25,9 @@ log = logging.getLogger(__name__)
 #: bigger ones are checked by the analysis job.
 INSPECT_MAX_BYTES = 40 * 1024 * 1024
 
-NOT_A_DRAWING = "File is not a PDF, DXF or DWG drawing. Upload the drawing set as a PDF, or the CAD file as DXF."
-NOT_A_DXF = "This file is not a valid DXF. Save it again as DXF from your CAD program, or upload a PDF."
-IFC_UNSUPPORTED = "IFC models are not supported yet; export sheets as PDF or DXF."
+NOT_A_DRAWING = "This file isn’t a PDF or DXF drawing. Upload the drawing set as a PDF, or the CAD file as DXF."
+NOT_A_DXF = "This file isn’t a valid DXF. Save it again as DXF from your CAD program, or upload a PDF."
+IFC_UNSUPPORTED = "IFC models can’t be taken off yet. Export the sheets as PDF or DXF and upload those."
 
 
 class UnsupportedDrawing(ServiceError):
@@ -57,7 +57,7 @@ def source_format(head: bytes, filename: Optional[str]) -> str:
         return fmt
     if ext == ".dwg":
         raise UnsupportedDrawing(dxf_extract.NO_DWG_CONVERTER if dxf_extract.dwg_converter() is None
-                                 else "This file is not a valid DWG. Save it again from your CAD program.")
+                                 else "This file isn’t a valid DWG. Save it again from your CAD program, or upload a PDF.")
     if ext == ".dxf":
         raise UnsupportedDrawing(NOT_A_DXF)
     raise UnsupportedDrawing(NOT_A_DRAWING)
@@ -75,8 +75,8 @@ def accept(part: Path, doc_dir: Path, fmt: str, max_pages: int) -> int:
             raise InvalidInput(dxf_extract.EMPTY_DXF)
         if sheets > max_pages:
             raise TooManySheets(
-                f"This drawing has {sheets:,} sheets; the limit is {max_pages:,} sheets per upload. "
-                "Split it into smaller files and upload them one by one."
+                f"This drawing has {sheets:,} sheets, more than the {max_pages:,} allowed in one upload. "
+                "Split it into smaller files and upload them separately."
             )
     os.replace(part, dxf_extract.cad_source_path(doc_dir, fmt))
     return sheets

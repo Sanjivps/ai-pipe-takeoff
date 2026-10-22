@@ -79,14 +79,13 @@ def test_source_format_refusals(monkeypatch):
     monkeypatch.setattr(dxf_extract, "dwg_converter", lambda: None)
     with pytest.raises(cad_intake.UnsupportedDrawing) as e:
         cad_intake.source_format(b"AC1032....", "a.dwg")
-    assert str(e.value) == ("DWG files need conversion — save as DXF or PDF from AutoCAD/Revit, or ask your "
-                            "administrator to install the ODA File Converter.")
+    assert str(e.value) == dxf_extract.NO_DWG_CONVERTER and str(e.value).startswith("DWG files can’t be read here yet.")
     with pytest.raises(cad_intake.UnsupportedDrawing) as e:
         cad_intake.source_format(b"ISO-10303-21;", "m.ifc")
-    assert str(e.value) == "IFC models are not supported yet; export sheets as PDF or DXF."
-    with pytest.raises(cad_intake.UnsupportedDrawing, match="not a valid DXF"):
+    assert str(e.value) == "IFC models can’t be taken off yet. Export the sheets as PDF or DXF and upload those."
+    with pytest.raises(cad_intake.UnsupportedDrawing, match="isn’t a valid DXF"):
         cad_intake.source_format(b"random text", "a.dxf")
-    with pytest.raises(cad_intake.UnsupportedDrawing, match="not a PDF, DXF or DWG"):
+    with pytest.raises(cad_intake.UnsupportedDrawing, match="isn’t a PDF or DXF drawing"):
         cad_intake.source_format(b"random text", "a.txt")
     assert cad_intake.source_format(b"%PDF-1.4", "a.dxf") == "pdf"  # content wins over the name
 
@@ -550,12 +549,11 @@ def test_upload_refusals(client, cad_dir, monkeypatch):
     monkeypatch.setattr(dxf_extract, "dwg_converter", lambda: None)
     _, r = _upload(client, Path("x.dwg"), "plan.dwg", b"AC1032" + b"\x00" * 2000)
     assert r.status_code == 415
-    assert r.json()["detail"] == ("DWG files need conversion — save as DXF or PDF from AutoCAD/Revit, or ask your "
-                                  "administrator to install the ODA File Converter.")
+    assert r.json()["detail"] == dxf_extract.NO_DWG_CONVERTER
     _, r = _upload(client, Path("m.ifc"), "model.ifc", b"ISO-10303-21;\nHEADER;\n" + b" " * 2000)
-    assert r.status_code == 415 and r.json()["detail"] == "IFC models are not supported yet; export sheets as PDF or DXF."
+    assert r.status_code == 415 and r.json()["detail"] == cad_intake.IFC_UNSUPPORTED
     _, r = _upload(client, Path("n.txt"), "notes.txt", b"hello" * 500)
-    assert r.status_code == 415 and "PDF, DXF or DWG" in r.json()["detail"]
+    assert r.status_code == 415 and r.json()["detail"] == cad_intake.NOT_A_DRAWING
     _, r = _upload(client, Path("bad.dxf"), "bad.dxf",
                    b"  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n 10\nnot-a-number\n")
     assert r.status_code == 422 and ("could not be read" in r.json()["detail"]

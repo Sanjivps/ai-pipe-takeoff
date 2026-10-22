@@ -220,7 +220,7 @@ def test_upload_rejects_encrypted_pdf(client, tmp_path):
     doc.save(locked, owner_pw="o", user_pw="u")
     data = locked.read_bytes()
     r = upload(client, pid, data)
-    assert r.status_code == 422 and "Password" in r.json()["detail"]
+    assert r.status_code == 422 and r.json()["detail"].startswith("This PDF is password-protected.")
 
 
 def test_upload_size_limit(data_dir, pipeline, monkeypatch):
@@ -233,7 +233,8 @@ def test_upload_size_limit(data_dir, pipeline, monkeypatch):
         assert r.status_code == 413
         # 3 MB: rejected from the Content-Length header before the body is read
         r = upload(c, pid, pdf + b"0" * (3 * 1024 * 1024))
-        assert r.status_code == 413 and "1 MB" in r.json()["detail"]
+        assert r.status_code == 413 and r.json()["detail"] == (
+            "This file is larger than the 1 MB limit. Split the set into smaller PDFs and upload them separately.")
         assert c.get(f"/api/projects/{pid}/documents").json() == []
 
 
@@ -244,7 +245,8 @@ def test_upload_page_limit(data_dir, pipeline, monkeypatch):
         r = upload(c, pid, make_pdf(4))
         assert r.status_code == 413
         detail = r.json()["detail"]
-        assert "4 pages" in detail and "3 pages" in detail and "Split" in detail
+        assert detail == ("This PDF has 4 sheets, more than the 3 allowed in one upload. "
+                          "Split the set into smaller PDFs and upload them separately.")
         assert c.get(f"/api/projects/{pid}/documents").json() == []
         assert not any((data_dir / "projects" / pid / "documents").glob("*/upload.part"))
         assert c.get("/api/meta").json()["max_pages"] == 3
@@ -1579,7 +1581,8 @@ def test_job_errors_are_plain_sentences():
     assert jobs._describe(RuntimeError("No pages could be read from the PDF")) == "No pages could be read from the PDF."
     assert jobs._describe(KeyError("x")) == jobs.UNEXPECTED_MESSAGE
     assert jobs._describe(RuntimeError("line 1\nline 2")) == jobs.UNEXPECTED_MESSAGE
-    assert jobs._describe(MemoryError()) == "The server ran out of memory while analyzing this file."
+    assert jobs._describe(MemoryError()).startswith("The server ran out of memory while analyzing this file. Split")
+    assert "contact your administrator" in jobs.UNEXPECTED_MESSAGE
 
 
 # ------------------------------------------------------------------------- storage

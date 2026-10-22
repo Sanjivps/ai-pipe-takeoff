@@ -145,15 +145,17 @@ def _propagate_failure(s: Session, job: Job, error: str) -> None:
 
 
 #: Shown when a worker fails in a way that has no message meant for the estimator.
-UNEXPECTED_MESSAGE = "The analysis stopped because of an unexpected error."
+UNEXPECTED_MESSAGE = ("The analysis stopped because of an unexpected error. Try again, and if it keeps failing, "
+                      "contact your administrator.")
 
 
 def _describe(exc: BaseException) -> str:
     """A sentence the estimator can read (the technical details go to the server log)."""
     if isinstance(exc, MemoryError):
-        return "The server ran out of memory while analyzing this file."
+        return ("The server ran out of memory while analyzing this file. Split the set into smaller PDFs and "
+                "upload them separately.")
     text = str(exc).strip()
-    # Our own failures (e.g. "No pages could be read from the PDF") are written for people;
+    # Our own failures (e.g. "No sheets could be read from this PDF") are written for people;
     # anything else (KeyError: 'x', ...) is not.
     if text and type(exc) in (RuntimeError, ValueError) and len(text) <= 300 and "\n" not in text:
         text = text[0].upper() + text[1:]
