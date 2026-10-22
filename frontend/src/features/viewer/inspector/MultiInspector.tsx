@@ -12,7 +12,7 @@ import { itemReference } from '@/lib/referenceViews';
 import { describeEntries } from '../lib/commands';
 import type { AnyItem, ItemKey } from '../lib/items';
 import { formatLengthFtIn } from '../lib/measure';
-import { needsReview } from '../lib/review';
+import { awaitingVerification, needsReview } from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import {
   FittingTypeSelect,
@@ -55,7 +55,7 @@ export function MultiInspector({
   const fittingType = shared(fittings.map((f) => f.type));
   const fixtureType = shared(fixtures.map((f) => f.type));
   const flagged = entries.filter(needsReview).length;
-  const unverified = entries.filter((e) => e.item.status !== 'verified').length;
+  const unverified = entries.filter(awaitingVerification).length;
   const totalFt = pipes.reduce((sum, p) => sum + (p.length_ft ?? 0), 0);
   const referenceCount = entries.filter((e) => itemReference(reference, e.kind, e.item)).length;
   // Figures in tabular digits; the words stay in the text face ("reference-only").
@@ -70,7 +70,13 @@ export function MultiInspector({
       <div className="flex items-start gap-2 border-b border-line px-4 py-4">
         <div className="min-w-0 flex-1">
           <p className="num text-xs text-ink-subtle">{formatInteger(entries.length)} selected</p>
-          <h2 className="text-base font-semibold text-ink">{describeEntries(entries)}</h2>
+          <h2
+            tabIndex={-1}
+            data-inspector-heading=""
+            className="rounded-sm text-base font-semibold text-ink focus-ring outline-none"
+          >
+            {describeEntries(entries)}
+          </h2>
           {summary.length > 0 ? (
             <p className="mt-1 text-xs text-ink-muted">
               {summary.map(([figure, words], i) => (
@@ -180,6 +186,7 @@ export function MultiInspector({
               className="flex-1"
               leftIcon={<CircleCheck />}
               onClick={() => actions.verifySelection()}
+              data-inspector-primary=""
             >
               Verify {formatInteger(unverified)}
             </Button>

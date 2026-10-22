@@ -131,7 +131,7 @@ describe('SheetViewer (view-only account)', () => {
     expect(within(inspector).getByText('System').nextElementSibling).toHaveTextContent('No system');
     expect(within(inspector).getByText('Size').nextElementSibling).toHaveTextContent('4"');
     expect(within(inspector).getByText('Existing').nextElementSibling).toHaveTextContent('No');
-    expect(within(inspector).queryByRole('radio', { name: 'Vent' })).not.toBeInTheDocument();
+    expect(within(inspector).queryByRole('radio', { name: /Vent/ })).not.toBeInTheDocument();
     expect(within(inspector).queryByRole('combobox', { name: 'Size' })).not.toBeInTheDocument();
     expect(within(inspector).queryByRole('switch', { name: /Existing/ })).not.toBeInTheDocument();
     expect(

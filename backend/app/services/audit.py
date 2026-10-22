@@ -438,10 +438,12 @@ def updated_summary(kind: str, b: Mapping[str, Any], a: Mapping[str, Any]) -> st
 
 
 def followed_suffix(n: int) -> str:
-    """Appended when detected fittings were re-derived from an edited pipe."""
+    """Appended when detected fittings were re-derived from an edited pipe, as a clause of
+    its own: 'Drew 2" Sanitary / Waste pipe (49.5 LF); 1 fitting updated to match' (the
+    summary may already end in brackets)."""
     if n <= 0:
         return ""
-    return f" ({plural(n, 'fitting')} on it updated to match)"
+    return f"; {plural(n, 'fitting')} updated to match"
 
 
 __all__ = [

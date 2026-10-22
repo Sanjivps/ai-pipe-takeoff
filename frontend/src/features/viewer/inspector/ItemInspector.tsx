@@ -3,7 +3,7 @@
  * then its system, size, existing, type and tag; its history; and Mark verified / Delete.
  * A view-only account sees the same values as text.
  */
-import { CircleCheck, Crosshair, Info, Trash2, TriangleAlert } from 'lucide-react';
+import { CircleCheck, Crosshair, Info, PencilLine, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 import type { FittingOut, FixtureOut, PipeOut } from '@/api/types';
@@ -26,11 +26,15 @@ import { COMPONENT_TYPES, RISER_TYPE } from '@/api/typesRisers';
 import { type AnyItem, itemKey } from '../lib/items';
 import { formatLengthFtIn, scaleAt } from '../lib/measure';
 import {
+  awaitingVerification,
   displayStatus,
   isSuggestion,
-  LOW_CONFIDENCE,
+  notesWithoutSchedule,
+  resolvedScheduleFinding,
   needsReview,
   reviewReasonLabels,
+  reviewReasons,
+  scheduleMismatch,
 } from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { fittingName, fixtureName } from '../vocabulary';
@@ -85,14 +89,18 @@ function ReferenceNotice({ entry }: { entry: AnyItem }) {
 
 /**
  * "Detected automatically · 61% confidence": where the item came from, on one quiet line.
- * Only a confidence low enough to flag the item is amber.
+ * The confidence is amber only while it is what puts the item up for review. The schedule
+ * check sets an artificial confidence to flag a pipe, so such a pipe shows no figure: the
+ * mismatch itself is the reason.
  */
 function SourceLine({ entry }: { entry: AnyItem }) {
   const { item } = entry;
   if (item.source === 'manual')
     return <span className="text-xs text-ink-subtle">Added by hand</span>;
   const from = item.source === 'detector' ? 'Found by symbol match' : 'Detected automatically';
-  const low = item.confidence < LOW_CONFIDENCE;
+  if (entry.kind === 'pipe' && scheduleMismatch(entry.item))
+    return <span className="text-xs text-ink-subtle">{from}</span>;
+  const low = reviewReasons(entry).includes('low-confidence');
   return (
     <span className="num text-xs text-ink-subtle">
       {from} ·{' '}
@@ -106,7 +114,27 @@ function SourceLine({ entry }: { entry: AnyItem }) {
 function ItemStatus({ entry }: { entry: AnyItem }) {
   const status = displayStatus(entry);
   if (status === 'edited') return <StatusBadge status="detected">Edited</StatusBadge>;
+  if (status === 'added') return <StatusBadge status="detected">Added</StatusBadge>;
   return <StatusBadge status={status} />;
+}
+
+/**
+ * "How it was read": the detection's own notes ("size from an identical labeled branch"),
+ * without the schedule check's sentence, which is the review reason while it applies. Once
+ * the size was changed or the pipe verified, what the schedule said stays here, muted.
+ */
+function ReadingNotes({ pipe, entry }: { pipe: PipeOut; entry: AnyItem }) {
+  const notes = notesWithoutSchedule(pipe.notes);
+  const finding = resolvedScheduleFinding(entry);
+  if (!notes && !finding) return null;
+  return (
+    <InspectorSection title="How it was read">
+      <div className="flex flex-col gap-1 text-xs text-ink-muted">
+        {notes ? <p>{sentence(notes.charAt(0).toUpperCase() + notes.slice(1))}</p> : null}
+        {finding ? <p className="num text-ink-subtle">Original reading: {finding}.</p> : null}
+      </div>
+    </InspectorSection>
+  );
 }
 
 function SystemText({ code }: { code: string }) {
@@ -361,12 +389,17 @@ function kindLabel(entry: AnyItem): string {
   return 'Fitting';
 }
 
+/**
+ * The inspector for one item. Its heading takes focus (not a Tab stop) when the button that
+ * had it goes away (Inspector `useKeepFocus`).
+ */
 export function ItemInspector({ entry }: { entry: AnyItem }) {
   const { actions, editor, readOnly = false } = useViewerServices();
   const { reference } = useViewerModel();
   const vocab = useVocabulary();
   const key = itemKey(entry.kind, entry.item.id);
   const verified = entry.item.status === 'verified';
+  const awaiting = awaitingVerification(entry);
   const suggestion = isSuggestion(entry.item);
 
   let title: string;
@@ -397,7 +430,11 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <p className="text-xs text-ink-subtle">{kindLabel(entry)}</p>
-            <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+            <h2
+              tabIndex={-1}
+              data-inspector-heading=""
+              className="flex items-center gap-2 rounded-sm text-base font-semibold text-ink focus-ring outline-none"
+            >
               {color ? <ColorDot color={color} size="md" /> : null}
               <span className="truncate" title={title}>
                 {title}
@@ -434,13 +471,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
           <ComponentTagField fitting={entry.item} />
         ) : null}
         {entry.kind === 'fixture' ? <FixtureFields fixture={entry.item} /> : null}
-        {entry.kind === 'pipe' && entry.item.notes ? (
-          <InspectorSection title="How it was read">
-            <p className="text-xs text-ink-muted">
-              {sentence(entry.item.notes.charAt(0).toUpperCase() + entry.item.notes.slice(1))}
-            </p>
-          </InspectorSection>
-        ) : null}
+        {entry.kind === 'pipe' ? <ReadingNotes pipe={entry.item} entry={entry} /> : null}
         <InspectorSection title="History">
           <HistoryList
             sheetId={entry.item.sheet_id}
@@ -457,6 +488,12 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
               <CircleCheck className="size-4 text-success" aria-hidden="true" />
               Verified
             </p>
+          ) : !awaiting ? (
+            // Drawn or counted by hand: it counts as reviewed, nothing to verify.
+            <p className="flex h-8 flex-1 items-center gap-2 text-sm text-ink-muted">
+              <PencilLine className="size-4 text-ink-subtle" aria-hidden="true" />
+              Added by hand, counts as reviewed
+            </p>
           ) : (
             <Button
               variant="primary"
@@ -464,6 +501,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
               leftIcon={<CircleCheck />}
               onClick={() => actions.verifySelection()}
               aria-keyshortcuts="Enter"
+              data-inspector-primary=""
             >
               {suggestion ? 'Accept suggestion' : 'Mark verified'}
               <Kbd

@@ -42,11 +42,13 @@ import { itemReference, referenceLabel } from '@/lib/referenceViews';
 import { itemKey, type AnyItem, type ItemKey } from '../lib/items';
 import { formatLengthFtIn } from '../lib/measure';
 import {
+  awaitingVerification,
   DISPLAY_STATUS_ORDER,
   displayStatus,
-  LOW_CONFIDENCE,
   needsReview,
   reviewReasonLabels,
+  reviewReasons,
+  scheduleMismatch,
 } from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer, type TableFilter } from '../state/store';
@@ -108,20 +110,7 @@ function useColumns(kind: ItemKind): Column[] {
       label: 'Confidence',
       numeric: true,
       width: 120,
-      // Only low confidence is worth reading; the rest would be noise on every row.
-      render: (e) =>
-        e.item.source === 'manual' ? (
-          <span className="text-ink-subtle">By hand</span>
-        ) : e.item.confidence < SHOW_CONFIDENCE_BELOW ? (
-          // Amber only when it is low enough to put the item in the review queue.
-          <span
-            className={e.item.confidence < LOW_CONFIDENCE ? 'text-warning-fg' : 'text-ink-muted'}
-          >
-            {formatPercent(e.item.confidence * 100, 0)}
-          </span>
-        ) : (
-          <span className="sr-only">{formatPercent(e.item.confidence * 100, 0)}</span>
-        ),
+      render: (e) => <ConfidenceCell entry={e} />,
       value: (e) => (e.item.source === 'manual' ? 2 : e.item.confidence),
     };
     // Last column, no width: it takes the remaining space, so the figures sit close to the
@@ -218,6 +207,22 @@ function ExistingMark({ after = false }: { after?: boolean }) {
 }
 
 /**
+ * Confidence, only where it is worth reading (low); the rest would be noise on every row.
+ * Amber only while it is what puts the item up for review (not once edited into shape or
+ * verified). The schedule check's confidence only flags a pipe (the mismatch is the
+ * reason), so such a pipe shows no figure.
+ */
+function ConfidenceCell({ entry }: { entry: AnyItem }) {
+  const { item } = entry;
+  if (item.source === 'manual') return <span className="text-ink-subtle">By hand</span>;
+  if (entry.kind === 'pipe' && scheduleMismatch(entry.item)) return null;
+  const figure = formatPercent(item.confidence * 100, 0);
+  if (item.confidence >= SHOW_CONFIDENCE_BELOW) return <span className="sr-only">{figure}</span>;
+  const low = reviewReasons(entry).includes('low-confidence');
+  return <span className={low ? 'text-warning-fg' : 'text-ink-muted'}>{figure}</span>;
+}
+
+/**
  * Status in words, the same one the inspector shows (`displayStatus`): verified and needs
  * review stand out, edited and detected stay out of the way.
  */
@@ -240,7 +245,11 @@ function StatusText({ entry }: { entry: AnyItem }) {
         Needs review
       </span>
     );
-  return <span className="text-ink-subtle">{status === 'edited' ? 'Edited' : 'Detected'}</span>;
+  return (
+    <span className="text-ink-subtle">
+      {status === 'added' ? 'Added' : status === 'edited' ? 'Edited' : 'Detected'}
+    </span>
+  );
 }
 
 function compare(a: string | number | null, b: string | number | null): number {
@@ -283,6 +292,8 @@ const TABS: { kind: ItemKind; label: string }[] = [
 
 /** Height of the tab bar above the rows (px), for "rows visible" on the resize handle. */
 const BAR_H = 44;
+/** Below this table width (px) the bar drops the item count and lets the filters wrap. */
+const COMPACT_BAR = 680;
 
 export function ItemsTable() {
   const { store, actions, readOnly = false } = useViewerServices();
@@ -326,7 +337,7 @@ export function ItemsTable() {
     let list = entriesOf(tab, model);
     if (hideReference) list = list.filter((e) => !itemReference(model.reference, e.kind, e.item));
     if (filter === 'review') list = list.filter(needsReview);
-    if (filter === 'unverified') list = list.filter((e) => e.item.status !== 'verified');
+    if (filter === 'unverified') list = list.filter(awaitingVerification);
     if (sort) {
       const col = columns.find((c) => c.key === sort.key);
       if (col) {
@@ -557,10 +568,17 @@ export function ItemsTable() {
   // Drag the top edge to resize; double-click resets. Arrow keys work on the handle too.
   const sectionRef = useRef<HTMLElement>(null);
   const [sectionH, setSectionH] = useState<number | null>(null);
+  // Width of the bar: below COMPACT_BAR the item count gives way to the filters (at 200%
+  // zoom the table is a few hundred pixels wide), and the filters wrap under the tabs.
+  const [compact, setCompact] = useState(false);
   useEffect(() => {
     const el = sectionRef.current;
     if (!el || !open) return;
-    const measure = () => setSectionH(Math.round(el.getBoundingClientRect().height));
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      setSectionH(Math.round(r.height));
+      if (r.width > 0) setCompact(r.width < COMPACT_BAR);
+    };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
@@ -633,64 +651,72 @@ export function ItemsTable() {
           <span className="pointer-events-none absolute inset-x-0 top-[3px] h-0.5 bg-accent opacity-0 transition-opacity duration-fast group-hover:opacity-60 group-active:opacity-100" />
         </div>
       ) : null}
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3">
-        <div role="tablist" aria-label="Item type" className="flex items-center gap-0.5">
-          {TABS.map(({ kind: k, label }) => (
-            <button
-              key={k}
-              ref={(el) => {
-                tabRefs.current[k] = el;
-              }}
-              id={tabId(k)}
-              type="button"
-              role="tab"
-              aria-selected={tab === k}
-              aria-controls={open && tab === k ? panelId : undefined}
-              tabIndex={tab === k ? 0 : -1}
-              onClick={() => store.set({ tableTab: k, tableOpen: true })}
-              onKeyDown={onTabKeyDown}
-              className={cn(
-                'focus-ring flex h-7 items-center gap-1.5 rounded px-2 text-sm font-medium transition-colors duration-fast',
-                tab === k && open
-                  ? 'bg-muted text-ink'
-                  : 'text-ink-muted hover:bg-subtle hover:text-ink',
-              )}
-            >
-              {label}
-              <CountBadge
-                count={counts[k]}
-                tone={tab === k && open ? 'accent' : 'neutral'}
-                className={tab === k && open ? '' : 'bg-transparent'}
-              />
-            </button>
-          ))}
-        </div>
-        {open ? (
-          <>
-            <span aria-hidden="true" className="h-5 w-px bg-line" />
-            <SegmentedControl
-              size="sm"
-              aria-label="Filter"
-              value={filter}
-              onValueChange={(v) => store.set({ tableFilter: v })}
-              options={FILTERS}
-            />
-            {referenceCount > 0 ? (
-              <Switch
+      <div className="flex min-h-11 shrink-0 items-center gap-3 border-b border-line px-3 py-1.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div role="tablist" aria-label="Item type" className="flex items-center gap-0.5">
+            {TABS.map(({ kind: k, label }) => (
+              <button
+                key={k}
+                ref={(el) => {
+                  tabRefs.current[k] = el;
+                }}
+                id={tabId(k)}
+                type="button"
+                role="tab"
+                aria-selected={tab === k}
+                aria-controls={open && tab === k ? panelId : undefined}
+                tabIndex={tab === k ? 0 : -1}
+                onClick={() => store.set({ tableTab: k, tableOpen: true })}
+                onKeyDown={onTabKeyDown}
+                className={cn(
+                  'focus-ring flex h-7 items-center gap-1.5 rounded px-2 text-sm font-medium transition-colors duration-fast',
+                  tab === k && open
+                    ? 'bg-muted text-ink'
+                    : 'text-ink-muted hover:bg-subtle hover:text-ink',
+                )}
+              >
+                {label}
+                <CountBadge
+                  count={counts[k]}
+                  tone={tab === k && open ? 'accent' : 'neutral'}
+                  className={tab === k && open ? '' : 'bg-transparent'}
+                />
+              </button>
+            ))}
+          </div>
+          {open ? (
+            <>
+              {compact ? null : <span aria-hidden="true" className="h-5 w-px bg-line" />}
+              <SegmentedControl
                 size="sm"
-                checked={hideReference}
-                onCheckedChange={(v) => store.set({ hideReference: v })}
-                label={
-                  <span className="whitespace-nowrap text-xs font-normal text-ink-muted">
-                    Hide reference-only items ({formatInteger(referenceCount)})
-                  </span>
-                }
-                className="items-center gap-2 max-lg:hidden"
+                aria-label="Filter"
+                value={filter}
+                onValueChange={(v) => store.set({ tableFilter: v })}
+                options={FILTERS}
               />
-            ) : null}
-          </>
-        ) : null}
-        <span className="num ml-auto whitespace-nowrap text-xs text-ink-subtle" aria-live="polite">
+              {referenceCount > 0 ? (
+                <Switch
+                  size="sm"
+                  checked={hideReference}
+                  onCheckedChange={(v) => store.set({ hideReference: v })}
+                  label={
+                    <span className="whitespace-nowrap text-xs font-normal text-ink-muted">
+                      Hide reference-only items ({formatInteger(referenceCount)})
+                    </span>
+                  }
+                  className="items-center gap-2 max-lg:hidden"
+                />
+              ) : null}
+            </>
+          ) : null}
+        </div>
+        <span
+          className={cn(
+            'num ml-auto whitespace-nowrap text-xs text-ink-subtle',
+            compact && 'sr-only',
+          )}
+          aria-live="polite"
+        >
           {open
             ? filtered
               ? `${formatInteger(rows.length)} of ${formatInteger(total)}`

@@ -48,6 +48,7 @@ import {
   type ItemKey,
   type ItemKind,
 } from '../lib/items';
+import { awaitingVerification } from '../lib/review';
 import { scaleSnapshot, scaleUndoRequests } from '../lib/scaleUndo';
 import { IdAliases, UndoStack, type Command, type UndoSnapshot } from '../lib/undo';
 import type { ViewerStore } from './store';
@@ -265,7 +266,8 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
       },
 
       async verify(keys) {
-        const entries = entriesFor(keys).filter((e) => e.item.status !== 'verified');
+        // Items added by hand count as reviewed already (unless one still needs a look).
+        const entries = entriesFor(keys).filter(awaitingVerification);
         if (entries.length === 0) return;
         if (entries.length === 1) {
           const only = entries[0]!;

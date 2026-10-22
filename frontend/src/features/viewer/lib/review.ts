@@ -46,19 +46,50 @@ export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
 /**
  * The fixture-schedule check's note on a pipe (backend `schedule_check.py`):
  * 'Fixture schedule (P2.0): WC Domestic Cold Water 1"; drawn 3/4". Check the branch size.'
- * Older notes read 'Fixture schedule: WCO SAN 4"; …' or 'Schedule P0.1: …'. The size is the
- * last word before the semicolon (the system name may have spaces).
+ * Older notes read 'Fixture schedule: WCO SAN 4"; …' or 'Schedule P0.1: …'. The fixture tag is
+ * the first word, the size the last word before the semicolon (the system name may have
+ * spaces).
  */
 const SCHEDULE_NOTE =
-  /(?:Fixture schedule(?: \([^)]*\))?|Schedule [^:;]+): \S+ .+? (\S+); drawn (.+?)\. Check the branch size/;
+  /(?:Fixture schedule(?: \(([^)]*)\))?|Schedule ([^:;]+)): (\S+) .+? (\S+); drawn (.+?)\. Check the branch size\.?/;
+
+export interface ScheduleMismatch {
+  /** Size in the fixture connection schedule, as printed: '4"'. */
+  schedule: string;
+  /** Size drawn on the plan: '3"'. */
+  drawn: string;
+  /** Fixture tag in the schedule: 'WCO'. */
+  tag: string;
+  /** Sheet the schedule is on, when the note names it: 'P2.0'. */
+  sheet: string | null;
+}
 
 /** Schedule and drawn size when the schedule check flagged this pipe, else null. */
-export function scheduleMismatch(
-  pipe: Pick<PipeOut, 'source' | 'notes'>,
-): { schedule: string; drawn: string } | null {
+export function scheduleMismatch(pipe: Pick<PipeOut, 'source' | 'notes'>): ScheduleMismatch | null {
   if (pipe.source === 'manual') return null;
   const m = SCHEDULE_NOTE.exec(pipe.notes ?? '');
-  return m ? { schedule: m[1]!.trim(), drawn: m[2]!.trim() } : null;
+  if (!m) return null;
+  return {
+    sheet: (m[1] ?? m[2])?.trim() || null,
+    tag: m[3]!.trim(),
+    schedule: m[4]!.trim(),
+    drawn: m[5]!.trim(),
+  };
+}
+
+/**
+ * The pipe's detection notes without the schedule check's sentence (that one is the review
+ * reason, in words), e.g. 'size from an identical labeled branch'; null when nothing is left.
+ */
+export function notesWithoutSchedule(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  const rest = notes
+    .replace(SCHEDULE_NOTE, '')
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join('; ');
+  return rest || null;
 }
 
 /** Inches in a size label: '3"', '3/4"', '1-1/2"', '1 1/2"', '2.5"'; null when unreadable. */
@@ -79,18 +110,34 @@ function sizeMatchesDrawn(sizeIn: number | null, drawn: string): boolean {
   return sizeIn != null && inches != null && Math.abs(sizeIn - inches) < 1e-6;
 }
 
+/** 'WCO, P2.0': the fixture tag and the schedule's sheet, for the schedule reason. */
+const scheduleSource = (m: ScheduleMismatch) => (m.sheet ? `${m.tag}, ${m.sheet}` : m.tag);
+
 /**
- * What to show for each reason: 'Size differs from the fixture schedule: 4" scheduled, 3"
- * drawn' carries the sizes; the others are `REVIEW_REASON_LABEL`.
+ * What to show for each reason: 'Size differs from the fixture schedule (WCO, P2.0): 4"
+ * scheduled, 3" drawn' carries the fixture and the sizes; the others are
+ * `REVIEW_REASON_LABEL`.
  */
 export function reviewReasonLabels(entry: AnyItem): string[] {
   return reviewReasons(entry).map((r) => {
     if (r === 'schedule-mismatch' && entry.kind === 'pipe') {
       const m = scheduleMismatch(entry.item);
-      if (m) return `${REVIEW_REASON_LABEL[r]}: ${m.schedule} scheduled, ${m.drawn} drawn`;
+      if (m)
+        return `${REVIEW_REASON_LABEL[r]} (${scheduleSource(m)}): ${m.schedule} scheduled, ${m.drawn} drawn`;
     }
     return REVIEW_REASON_LABEL[r];
   });
+}
+
+/**
+ * What the schedule check found, once it is no longer a reason for review (the size was
+ * changed, or the item verified): '4" scheduled for WCO on P2.0, 3" drawn'. Null otherwise.
+ */
+export function resolvedScheduleFinding(entry: AnyItem): string | null {
+  if (entry.kind !== 'pipe') return null;
+  const m = scheduleMismatch(entry.item);
+  if (!m || reviewReasons(entry).includes('schedule-mismatch')) return null;
+  return `${m.schedule} scheduled for ${m.tag}${m.sheet ? ` on ${m.sheet}` : ''}, ${m.drawn} drawn`;
 }
 
 /** A symbol-detector suggestion the estimator has not accepted (verified or edited) yet. */
@@ -150,15 +197,26 @@ export function needsReview(entry: AnyItem): boolean {
   return reviewReasons(entry).length > 0;
 }
 
-export type DisplayStatus = 'verified' | 'needs_review' | 'edited' | 'detected';
+/**
+ * Still waiting for the estimator's "Mark verified". An item they added by hand counts as
+ * reviewed already (backend `is_reviewed`), unless something about it still needs a look
+ * (a pipe drawn without a size).
+ */
+export function awaitingVerification(entry: AnyItem): boolean {
+  if (entry.item.status === 'verified') return false;
+  return entry.item.source !== 'manual' || needsReview(entry);
+}
+
+export type DisplayStatus = 'verified' | 'needs_review' | 'added' | 'edited' | 'detected';
 
 /**
  * The one status shown for an item, wherever it is shown (table, inspector): verified wins,
- * then needs review, then edited, then detected.
+ * then needs review, then added by hand (counts as reviewed), then edited, then detected.
  */
 export function displayStatus(entry: AnyItem): DisplayStatus {
   if (entry.item.status === 'verified') return 'verified';
   if (needsReview(entry)) return 'needs_review';
+  if (entry.item.source === 'manual') return 'added';
   return entry.item.status === 'edited' ? 'edited' : 'detected';
 }
 
@@ -167,7 +225,8 @@ export const DISPLAY_STATUS_ORDER: Record<DisplayStatus, number> = {
   needs_review: 0,
   detected: 1,
   edited: 2,
-  verified: 3,
+  added: 3,
+  verified: 4,
 };
 
 /**

@@ -1,6 +1,7 @@
 """Change history, takeoff approval and quantity traceability (API tests, fake pipeline)."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -238,6 +239,9 @@ def test_pipe_edit_mentions_fittings_that_followed(client, analyzed):
     ev = latest(client, pid)
     assert ev["summary"].startswith('Changed 4" Sanitary / Waste pipe to 6"')
     assert "fitting" in ev["summary"] and "updated to match" in ev["summary"]
+    # Its own clause, never a second bracket after the first.
+    assert re.search(r"; \d+ fittings? updated to match$", ev["summary"]), ev["summary"]
+    assert ") (" not in ev["summary"]
 
 
 def test_fitting_and_fixture_edits(client, analyzed):

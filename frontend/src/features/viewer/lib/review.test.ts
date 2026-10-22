@@ -3,13 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { makeFitting, makeFixture, makePipe } from '@/test/fixtures';
 
 import {
+  awaitingVerification,
   buildReviewQueue,
   DISPLAY_STATUS_ORDER,
   displayStatus,
   isSuggestion,
+  notesWithoutSchedule,
   parseSizeInches,
+  resolvedScheduleFinding,
   reviewReasonLabels,
   reviewReasons,
+  scheduleMismatch,
   stepReviewQueue,
 } from './review';
 
@@ -29,7 +33,7 @@ describe('reviewReasons', () => {
     ]);
   });
 
-  it('names a fixture-schedule size mismatch as the reason, with both sizes', () => {
+  it('names a fixture-schedule size mismatch as the reason, with the fixture and both sizes', () => {
     const item = makePipe({
       system: 'SAN',
       size_in: 3,
@@ -38,14 +42,14 @@ describe('reviewReasons', () => {
     });
     expect(reviewReasons({ kind: 'pipe', item })).toEqual(['schedule-mismatch']);
     expect(reviewReasonLabels({ kind: 'pipe', item })).toEqual([
-      'Size differs from the fixture schedule: 4" scheduled, 3" drawn',
+      'Size differs from the fixture schedule (WCO): 4" scheduled, 3" drawn',
     ]);
     const onSheet = makePipe({
       size_in: 1.5,
       notes: 'size from the main; Schedule P0.1: L-1 W 1-1/2"; drawn 2". Check the branch size.',
     });
     expect(reviewReasonLabels({ kind: 'pipe', item: onSheet })).toContain(
-      'Size differs from the fixture schedule: 1-1/2" scheduled, 2" drawn',
+      'Size differs from the fixture schedule (L-1, P0.1): 1-1/2" scheduled, 2" drawn',
     );
     // Current wording: the schedule's sheet in brackets, the system by its name.
     const named = makePipe({
@@ -54,7 +58,46 @@ describe('reviewReasons', () => {
         'Fixture schedule (P2.0): WC Domestic Cold Water 1"; drawn 3/4". Check the branch size.',
     });
     expect(reviewReasonLabels({ kind: 'pipe', item: named })).toContain(
-      'Size differs from the fixture schedule: 1" scheduled, 3/4" drawn',
+      'Size differs from the fixture schedule (WC, P2.0): 1" scheduled, 3/4" drawn',
+    );
+    expect(scheduleMismatch(named)).toEqual({
+      tag: 'WC',
+      sheet: 'P2.0',
+      schedule: '1"',
+      drawn: '3/4"',
+    });
+    expect(scheduleMismatch(item)).toMatchObject({ tag: 'WCO', sheet: null });
+  });
+
+  it('keeps the detection notes apart from the schedule check’s sentence', () => {
+    expect(
+      notesWithoutSchedule(
+        'size from the main; Schedule P0.1: L-1 W 1-1/2"; drawn 2". Check the branch size.',
+      ),
+    ).toBe('size from the main');
+    expect(
+      notesWithoutSchedule('Fixture schedule: WCO SAN 4"; drawn 3". Check the branch size.'),
+    ).toBeNull();
+    expect(notesWithoutSchedule('size from an identical labeled branch')).toBe(
+      'size from an identical labeled branch',
+    );
+    expect(notesWithoutSchedule(null)).toBeNull();
+  });
+
+  it('keeps what the schedule said once the mismatch is resolved, and only then', () => {
+    const item = makePipe({
+      size_in: 3,
+      confidence: 0.55,
+      notes: 'Fixture schedule (P2.0): WCO Sanitary / Waste 4"; drawn 3". Check the branch size.',
+    });
+    expect(resolvedScheduleFinding({ kind: 'pipe', item })).toBeNull();
+    const resized = { ...item, size_in: 4, status: 'edited' as const };
+    expect(resolvedScheduleFinding({ kind: 'pipe', item: resized })).toBe(
+      '4" scheduled for WCO on P2.0, 3" drawn',
+    );
+    const verified = { ...item, status: 'verified' as const };
+    expect(resolvedScheduleFinding({ kind: 'pipe', item: verified })).toBe(
+      '4" scheduled for WCO on P2.0, 3" drawn',
     );
   });
 
@@ -205,6 +248,32 @@ describe('displayStatus', () => {
     expect(displayStatus(pipe({ size_in: 2 }))).toBe('detected');
     // Sorting by status brings what needs review first, verified last.
     const order = Object.entries(DISPLAY_STATUS_ORDER).sort((a, b) => a[1] - b[1]);
-    expect(order.map(([k]) => k)).toEqual(['needs_review', 'detected', 'edited', 'verified']);
+    expect(order.map(([k]) => k)).toEqual([
+      'needs_review',
+      'detected',
+      'edited',
+      'added',
+      'verified',
+    ]);
+  });
+
+  it('shows items added by hand as added: reviewed, nothing to verify, unless one needs a look', () => {
+    const drawn = { kind: 'pipe' as const, item: makePipe({ source: 'manual', status: 'edited' }) };
+    expect(displayStatus(drawn)).toBe('added');
+    expect(awaitingVerification(drawn)).toBe(false);
+    // Drawn without a size: it still needs review and a verify.
+    const noSize = { kind: 'pipe' as const, item: { ...drawn.item, size_in: null } };
+    expect(displayStatus(noSize)).toBe('needs_review');
+    expect(awaitingVerification(noSize)).toBe(true);
+    const verified = {
+      kind: 'pipe' as const,
+      item: { ...drawn.item, status: 'verified' as const },
+    };
+    expect(displayStatus(verified)).toBe('verified');
+    // A detected item waits for its verify, flagged or not.
+    expect(awaitingVerification({ kind: 'pipe', item: makePipe() })).toBe(true);
+    expect(awaitingVerification({ kind: 'pipe', item: makePipe({ status: 'verified' }) })).toBe(
+      false,
+    );
   });
 });

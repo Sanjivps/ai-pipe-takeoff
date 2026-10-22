@@ -144,6 +144,8 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
       ref={containerRef}
       // A Tab stop: arrow keys pan, + / - zoom, 0 fits (useCanvasInput, viewer hotkeys).
       tabIndex={0}
+      // The focus point the viewer falls back to (lib/focus.ts).
+      data-viewer-drawing=""
       role="group"
       aria-roledescription="drawing"
       aria-label={`${sheet.sheet_number ? `Drawing ${sheet.sheet_number}` : 'Drawing'}. Arrow keys pan, plus and minus zoom.`}

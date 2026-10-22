@@ -278,7 +278,8 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
         'num',
         warn && 'border-warning/40 bg-warning-subtle/50 text-warning-fg hover:bg-warning-subtle',
       )}
-      aria-label={`Scale: ${text ?? 'not set'}${
+      // The words on the chip first (WCAG 2.5.3), then what they are and the warning.
+      aria-label={`${text ?? 'Set scale'}${source ? ` ${source}` : ''}, sheet scale${
         viewWarn ? ', a view’s scale needs attention' : warn ? ', needs attention' : ''
       }`}
       aria-controls={sheetPanelShown ? SCALE_SECTION_ID : undefined}

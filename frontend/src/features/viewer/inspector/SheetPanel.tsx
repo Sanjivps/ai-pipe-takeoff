@@ -397,7 +397,13 @@ export function SheetPanel() {
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             {kind ? <p className="text-xs text-ink-subtle">{kind}</p> : null}
-            <h2 className="num text-base font-semibold text-ink">{sheetLabel(sheet)}</h2>
+            <h2
+              tabIndex={-1}
+              data-sheet-heading=""
+              className="num rounded-sm text-base font-semibold text-ink focus-ring outline-none"
+            >
+              {sheetLabel(sheet)}
+            </h2>
             <p
               className={cn('text-sm', sheet.title ? 'text-ink-muted' : 'text-ink-subtle')}
               title={sheet.title ?? undefined}

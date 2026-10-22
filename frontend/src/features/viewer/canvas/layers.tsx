@@ -12,12 +12,13 @@
  *    --mk moves in zoom buckets, so most zooms don't restyle the markers either;
  *  - on big sheets the canvas passes only the items near the view (lib/cull.ts).
  */
-import { memo, useMemo, useRef, type CSSProperties, type ReactElement } from 'react';
+import { memo, useId, useMemo, useRef, type CSSProperties, type ReactElement } from 'react';
 
 import type { FittingOut, FixtureOut, PipeOut } from '@/api/types';
 import { UNKNOWN_SYSTEM } from '@/lib/systems';
 
 import { anyItemAnchor, svgPoints, type AnyItem, type ItemLookup } from '../lib/items';
+import { useViewerModel } from '../state/context';
 import { useViewer } from '../state/store';
 import { pipeStrokeWidth } from './overlayModel';
 import { FittingMarker } from './symbols';
@@ -294,6 +295,36 @@ function Highlight({ entry, variant }: { entry: AnyItem; variant: 'selected' | '
   }
 }
 
+/**
+ * A solid accent edge round each selected pipe (WCAG 1.4.11: the soft wash alone is under
+ * 2:1 on white, hard to find on a dense sheet). The edge is a wider accent stroke with the
+ * wash's width cut out of it by a mask, so the drawing still shows through round the pipe.
+ */
+function SelectionEdges({ pipes }: { pipes: readonly PipeOut[] }) {
+  const { detail } = useViewerModel();
+  const maskId = `sv-sel-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  if (pipes.length === 0) return null;
+  const { width, height } = detail.sheet;
+  // Room past the sheet edge for the stroke round a pipe drawn along it.
+  const pad = Math.max(width, height) * 0.1;
+  const region = { x: -pad, y: -pad, width: width + 2 * pad, height: height + 2 * pad };
+  return (
+    <>
+      <mask id={maskId} maskUnits="userSpaceOnUse" {...region}>
+        <rect {...region} fill="white" />
+        {pipes.map((p) => (
+          <polyline key={p.id} className="sv-halo-cut" points={svgPoints(p.points)} />
+        ))}
+      </mask>
+      <g mask={`url(#${maskId})`}>
+        {pipes.map((p) => (
+          <polyline key={p.id} className="sv-halo sv-halo-edge" points={svgPoints(p.points)} />
+        ))}
+      </g>
+    </>
+  );
+}
+
 /** Halos under the selected items (rendered below the pipe layer). */
 export const SelectionHaloLayer = memo(function SelectionHaloLayer({
   lookup,
@@ -305,10 +336,15 @@ export const SelectionHaloLayer = memo(function SelectionHaloLayer({
     () => [...selection].map((k) => lookup.get(k)).filter((e): e is AnyItem => Boolean(e)),
     [selection, lookup],
   );
+  const pipes = useMemo(
+    () => entries.flatMap((e) => (e.kind === 'pipe' ? [e.item] : [])),
+    [entries],
+  );
   // Very large selections: draw halos only (vertex handles would be thousands of nodes).
   const many = entries.length > 200;
   return (
     <g data-layer="selection" pointerEvents="none">
+      <SelectionEdges pipes={pipes} />
       {entries.map((entry) =>
         many && entry.kind === 'pipe' ? (
           <polyline

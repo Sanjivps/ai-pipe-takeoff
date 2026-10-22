@@ -78,6 +78,12 @@ function mouseFocusOnly() {
   });
 }
 
+/** Show the first-run tips again, from the first step. */
+function resetHints() {
+  window.localStorage.removeItem('estimator.viewer.hints.v1');
+  window.localStorage.removeItem('estimator.viewer.hints.progress.v1');
+}
+
 /** Mock API with an in-memory pipe list so PATCH/DELETE round-trip. */
 function setup(
   initial: SheetDetail = detail(),
@@ -169,7 +175,7 @@ describe('SheetViewer', () => {
     );
     const chip = await screen.findByRole('button', { name: /sheet scale/ });
     // The name starts with the words on the chip (WCAG 2.5.3).
-    expect(chip).toHaveAccessibleName('1/4" = 1\'-0" Estimated, sheet scale, needs attention');
+    expect(chip).toHaveAccessibleName('1/8" = 1\'-0" Estimated, sheet scale, needs attention');
     expect(chip).toHaveTextContent('Estimated');
     expect(chip).not.toHaveTextContent('Measured');
     // Nothing selected: the inspector shows the Scale section; the chip brings it into view.
@@ -784,6 +790,71 @@ describe('SheetViewer', () => {
     expect(await screen.findByRole('complementary', { name: 'Sheet details' })).toBeInTheDocument();
   });
 
+  it('keeps keyboard focus in the inspector after Mark verified and Delete', async () => {
+    const { user } = setup();
+    await screen.findByRole('button', { name: /needs review/i });
+    await user.keyboard('n');
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    const title = within(inspector).getByRole('heading', { level: 2 }).textContent;
+    // Mark verified moves on to the next flagged item: a new inspector, focus on its button.
+    const verify = within(inspector).getByRole('button', { name: /Mark verified/ });
+    verify.focus();
+    await user.click(verify);
+    await waitFor(() =>
+      expect(within(inspector).getByRole('heading', { level: 2 }).textContent).not.toBe(title),
+    );
+    expect(document.activeElement).not.toBe(document.body);
+    expect(inspector).toContainElement(document.activeElement as HTMLElement);
+    expect(within(inspector).getByRole('button', { name: /Mark verified/ })).toHaveFocus();
+
+    // Delete: the sheet panel comes back; focus goes to the drawing, not <body>.
+    const del = within(inspector).getByRole('button', { name: 'Delete' });
+    del.focus();
+    await user.click(del);
+    await screen.findByRole('complementary', { name: 'Sheet details' });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toHaveAttribute('data-viewer-drawing');
+  });
+
+  it('leaves focus where it is when the selection changes from outside the inspector', async () => {
+    const { user } = setup();
+    const table = await screen.findByRole('region', { name: 'Items' });
+    const row = within(table).getAllByRole('row')[1]!;
+    await user.click(row);
+    await screen.findByRole('complementary', { name: 'Selection' });
+    const focused = document.activeElement;
+    expect(focused).not.toBe(document.body);
+    await user.keyboard('n');
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it('makes the system chips one Tab stop that arrow keys move through without saving', async () => {
+    const { user, api } = setup();
+    const table = await screen.findByRole('region', { name: 'Items' });
+    await user.click(within(table).getAllByText('Sanitary / Waste')[0]!);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    const group = within(inspector).getByRole('radiogroup', { name: 'System' });
+    const chips = within(group).getAllByRole('radio');
+    // The name starts with the code on the chip.
+    const san = within(group).getByRole('radio', { name: 'SAN, Sanitary / Waste' });
+    expect(san).toHaveTextContent('SAN');
+    expect(chips.filter((c) => c.tabIndex === 0)).toEqual([san]);
+    const at = chips.indexOf(san);
+    san.focus();
+    const patches = () => api.calls.filter((c) => c.method === 'PATCH').length;
+    const before = patches();
+    await user.keyboard('{ArrowRight}');
+    expect(chips[(at + 1) % chips.length]).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(chips[(at + 4) % chips.length]).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(chips[0]).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(chips[chips.length - 1]).toHaveFocus();
+    expect(patches()).toBe(before);
+    expect(san).toHaveAttribute('aria-checked', 'true');
+  });
+
   it('undoing a delete restores the detected item as it was, not as a hand-placed one', async () => {
     const sink = makeFixture({
       id: 'x-js',
@@ -845,15 +916,102 @@ describe('SheetViewer', () => {
     await screen.findByRole('button', { name: /needs review/i });
     await user.keyboard('n');
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    // The fixture tag is in the reason; the note itself (raw code, "Check the branch size")
+    // is not repeated under How it was read, nor the check's artificial 55% confidence.
     expect(
       within(inspector).getByText(
-        'Size differs from the fixture schedule: 4" scheduled, 3" drawn.',
+        'Size differs from the fixture schedule (WCO): 4" scheduled, 3" drawn.',
       ),
     ).toBeInTheDocument();
     expect(within(inspector).queryByText(/Unclear on the drawing/)).toBeNull();
+    expect(within(inspector).queryByText(/Check the branch size/)).toBeNull();
+    expect(within(inspector).queryByText('How it was read')).toBeNull();
+    expect(within(inspector).queryByText(/55%/)).toBeNull();
+    expect(within(inspector).getByText('Detected automatically')).toBeInTheDocument();
+  });
+
+  it('shows a schedule-flagged pipe resized by an estimator as edited, with nothing amber', async () => {
+    const { user } = setup(
+      detail({
+        pipes: [
+          makePipe({
+            id: 'p-wco',
+            system: 'SAN',
+            size_in: 4, // drawn 3", changed to the scheduled 4"
+            status: 'edited',
+            confidence: 0.55,
+            notes:
+              'Fixture schedule (P2.0): WCO Sanitary / Waste 4"; drawn 3". Check the branch size.',
+          }),
+        ],
+        fittings: [],
+        fixtures: [],
+      }),
+    );
+    const table = await screen.findByRole('region', { name: 'Items' });
+    const row = within(table).getByRole('row', { name: /Sanitary/ });
+    expect(within(row).getByText('Edited')).toBeInTheDocument();
+    expect(within(row).queryByText('55%')).toBeNull();
+    await user.click(row);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).getByText('Edited')).toBeInTheDocument();
+    expect(within(inspector).queryByText(/Size differs/)).toBeNull();
+    expect(within(inspector).queryByText(/Check the branch size/)).toBeNull();
+    expect(within(inspector).queryByText(/55%/)).toBeNull();
+    expect(inspector.querySelector('.text-warning-fg')).toBeNull();
+    // What the schedule said stays on record, muted.
     expect(
-      within(inspector).getByText('Fixture schedule: WCO SAN 4"; drawn 3". Check the branch size.'),
+      within(inspector).getByText('Original reading: 4" scheduled for WCO on P2.0, 3" drawn.'),
     ).toBeInTheDocument();
+  });
+
+  it('shows a verified low-confidence item without amber, in the inspector and the table', async () => {
+    const { user } = setup(
+      detail({
+        pipes: [makePipe({ id: 'p-low', system: 'SAN', confidence: 0.4, status: 'verified' })],
+        fittings: [],
+        fixtures: [],
+      }),
+    );
+    const table = await screen.findByRole('region', { name: 'Items' });
+    const row = within(table).getByRole('row', { name: /Sanitary/ });
+    expect(within(row).getByText('40%')).not.toHaveClass('text-warning-fg');
+    await user.click(row);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).getByText('40% confidence')).not.toHaveClass('text-warning-fg');
+    expect(inspector.querySelector('.text-warning-fg')).toBeNull();
+  });
+
+  it('shows a pipe drawn by hand as added, with nothing to verify', async () => {
+    const { user } = setup(
+      detail({
+        pipes: [
+          makePipe({ id: 'p-hand', system: 'SAN', source: 'manual', status: 'edited' }),
+          makePipe({
+            id: 'p-auto',
+            system: 'VENT',
+            points: [
+              [100, 500],
+              [300, 500],
+            ],
+          }),
+        ],
+        fittings: [],
+        fixtures: [],
+      }),
+    );
+    const table = await screen.findByRole('region', { name: 'Items' });
+    const row = within(table).getByRole('row', { name: /Sanitary/ });
+    expect(within(row).getByText('Added')).toBeInTheDocument();
+    await user.click(row);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).getByText('Added')).toBeInTheDocument();
+    expect(within(inspector).getByText('Added by hand, counts as reviewed')).toBeInTheDocument();
+    expect(within(inspector).queryByRole('button', { name: /Mark verified/ })).toBeNull();
+    // Unverified leaves it out: it counts as reviewed.
+    await user.click(within(table).getByRole('radio', { name: 'Unverified' }));
+    expect(within(table).queryByRole('row', { name: /Sanitary/ })).toBeNull();
+    expect(within(table).getByRole('row', { name: /Vent/ })).toBeInTheDocument();
   });
 
   it('explains flattened (raster) sheets and keeps the manual tools', async () => {
@@ -1112,10 +1270,11 @@ describe('SheetViewer', () => {
   });
 
   it('shows first-time hints once', async () => {
-    window.localStorage.removeItem('estimator.viewer.hints.v1');
+    resetHints();
     const { user } = setup();
     const hints = await screen.findByRole('complementary', { name: 'How to review this sheet' });
-    expect(hints).toHaveTextContent('Reviewing a sheet · 1 of 4');
+    // Tips, not the sheet queue.
+    expect(hints).toHaveTextContent('Tips · Step 1 of 4');
     for (let step = 2; step <= 4; step++) {
       await user.click(within(hints).getByRole('button', { name: 'Next' }));
       expect(hints).toHaveTextContent(`${step} of 4`);
@@ -1127,16 +1286,39 @@ describe('SheetViewer', () => {
     expect(window.localStorage.getItem('estimator.viewer.hints.v1')).toBe('dismissed');
   });
 
-  it('closes the first-time hints from any step', async () => {
-    window.localStorage.removeItem('estimator.viewer.hints.v1');
+  it('closes the first-time hints from any step, leaving focus on the drawing', async () => {
+    resetHints();
     const { user } = setup();
     const hints = await screen.findByRole('complementary', { name: 'How to review this sheet' });
     await user.click(within(hints).getByRole('button', { name: 'Next' }));
+    // Back to the first step: Back goes away, Next keeps the focus.
+    await user.click(within(hints).getByRole('button', { name: 'Back' }));
+    expect(within(hints).getByRole('button', { name: 'Next' })).toHaveFocus();
     await user.click(within(hints).getByRole('button', { name: 'Close tips' }));
     expect(
       screen.queryByRole('complementary', { name: 'How to review this sheet' }),
     ).not.toBeInTheDocument();
     expect(window.localStorage.getItem('estimator.viewer.hints.v1')).toBe('dismissed');
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toHaveAttribute('data-viewer-drawing');
+  });
+
+  it('moves the tips on when a step is done, and folds them into a pill', async () => {
+    resetHints();
+    const { user } = setup();
+    const hints = await screen.findByRole('complementary', { name: 'How to review this sheet' });
+    // Selecting an item is step 1's action.
+    const table = screen.getByRole('region', { name: 'Items' });
+    await user.click(within(table).getAllByRole('row')[1]!);
+    await waitFor(() => expect(hints).toHaveTextContent('Step 2 of 4'));
+    await user.click(within(hints).getByRole('button', { name: 'Hide tips' }));
+    const pill = screen.getByRole('button', { name: /Tips/ });
+    expect(pill).toHaveFocus();
+    expect(pill).toHaveTextContent('2 of 4');
+    expect(screen.queryByRole('complementary', { name: 'How to review this sheet' })).toBeNull();
+    await user.click(pill);
+    const again = screen.getByRole('complementary', { name: 'How to review this sheet' });
+    expect(within(again).getByRole('button', { name: 'Next' })).toHaveFocus();
   });
 
   it('opens the shortcuts dialog with ?', async () => {
