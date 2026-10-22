@@ -96,7 +96,10 @@ function ReferenceNotice({ entry }: { entry: AnyItem }) {
 function SourceLine({ entry }: { entry: AnyItem }) {
   const { item } = entry;
   if (item.source === 'manual')
-    return <span className="text-xs text-ink-subtle">Added by hand</span>;
+    // The "Added" badge already says it; verified or flagged, say where it came from.
+    return displayStatus(entry) === 'added' ? null : (
+      <span className="text-xs text-ink-subtle">Added by hand</span>
+    );
   const from = item.source === 'detector' ? 'Found by symbol match' : 'Detected automatically';
   if (entry.kind === 'pipe' && scheduleMismatch(entry.item))
     return <span className="text-xs text-ink-subtle">{from}</span>;

@@ -116,16 +116,20 @@
   stroke-opacity: 0.34;
 }
 
-/* The solid edge round a selected pipe: 2px each side of the wash (SelectionEdges). */
+/*
+ * The solid edge round a selected pipe: 2px each side of the wash (SelectionEdges). Sized in
+ * sheet units from the marker scale (--mk, about one screen pixel), not with
+ * non-scaling-stroke, which a mask's content does not honour.
+ */
 .sv-halo-edge {
-  stroke-width: 18px;
+  vector-effect: none;
+  stroke-width: calc(18px * var(--mk, 1));
 }
 
 .sv-halo-cut {
   fill: none;
   stroke: black;
-  stroke-width: 14px;
-  vector-effect: non-scaling-stroke;
+  stroke-width: calc(14px * var(--mk, 1));
   stroke-linecap: round;
   stroke-linejoin: round;
 }
