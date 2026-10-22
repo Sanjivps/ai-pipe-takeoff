@@ -276,8 +276,8 @@ function WorksheetEditor({
         </table>
       </div>
       <p className="text-xs text-ink-subtle">
-        Quantity takes its unit from the Unit column, or from the row’s own text (“12 LF”).
-        Length is always in feet and Count is always each. Prices are never read.
+        Quantity takes its unit from the Unit column, or from the row’s own text (“12 LF”). Length
+        is always in feet and Count is always each. Prices are never read.
       </p>
     </div>
   );

@@ -37,6 +37,10 @@ import {
 import { cn } from '@/lib/cn';
 import { useVocabulary } from '@/lib/systems';
 
+/** Inputs look like text until the row is hovered or the input focused (as in Materials). */
+const QUIET =
+  'border-transparent bg-transparent shadow-none group-hover/row:border-line-strong group-hover/row:bg-surface';
+
 const LOCATION_LABELS = { above_grade: 'Above grade', below_grade: 'Below grade' } as const;
 
 /** The rules table (or why there are none), placed in the Settings section of that name. */
@@ -192,6 +196,7 @@ function RuleRow({
           <Input
             size="sm"
             aria-label={`${name} material`}
+            className={QUIET}
             value={material}
             maxLength={120}
             disabled={!rule.enabled || update.isPending}
@@ -214,6 +219,7 @@ function RuleRow({
           <NumberInput
             size="sm"
             aria-label={`${name} stick length in feet`}
+            className={QUIET}
             value={rule.stick_length_ft}
             disabled={!rule.enabled || update.isPending}
             onChange={(v) => {

@@ -59,7 +59,7 @@ export function VerticalPipeSettings({
             {printed.map((l) => (
               <li key={l.name} className="grid grid-cols-[8rem_5rem_1fr] gap-2">
                 <span className="font-medium text-ink">{l.name}</span>
-                <span className="num text-right">{formatElevation(l.elevation_ft)}</span>
+                <span className="text-right">{formatElevation(l.elevation_ft)}</span>
                 {l.sheet ? <span className="text-ink-subtle">on {l.sheet}</span> : <span />}
               </li>
             ))}
@@ -347,7 +347,7 @@ function KeywordsInput({
           onKeyDown={onKeyDown}
           onBlur={commit}
           placeholder={words.length === 0 ? 'Add a word' : ''}
-          className="h-5 min-w-16 flex-1 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-faint"
+          className="h-5 min-w-12 flex-1 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-faint"
         />
       )}
     </div>

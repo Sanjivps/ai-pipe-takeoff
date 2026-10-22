@@ -62,7 +62,7 @@ export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
     <Table dense aria-label="Takeoff lines">
       <THead sticky={false} className="sticky top-topbar z-10 print:static">
         <TR>
-          <TH className="pl-4">Item</TH>
+          <TH className="group-data-[dense]/table:pl-4">Item</TH>
           <TH width={104}>Size</TH>
           <TH width="22%">Material</TH>
           <TH numeric width={88}>
@@ -86,7 +86,7 @@ export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
               </TH>
             </>
           ) : null}
-          <TH width={44} className="pr-3">
+          <TH width={44} className="group-data-[dense]/table:pr-3">
             <span className="sr-only">Show on drawing</span>
           </TH>
         </TR>
@@ -203,7 +203,12 @@ function LineRow({
   );
   return (
     <TR className="hover:[&>td]:bg-subtle">
-      <TD className={cn('pl-4', indent && 'group-data-[dense]/table:pl-8', basis && 'py-1.5')}>
+      <TD
+        className={cn(
+          indent ? 'group-data-[dense]/table:pl-8' : 'group-data-[dense]/table:pl-4',
+          basis && 'py-1.5',
+        )}
+      >
         <span className="inline-flex items-center gap-2" title={line.description}>
           <span className="text-ink">{lineItemName(line)}</span>
           {tag ? (
@@ -268,7 +273,7 @@ function LineRow({
           <TD numeric>{formatCurrency(line.extended_cost)}</TD>
         </>
       ) : null}
-      <TD className="pr-3">
+      <TD className="group-data-[dense]/table:pr-3">
         {projectId ? (
           <RowActions className="print:hidden">
             <ShowOnDrawing projectId={projectId} line={line} label={line.description} />
@@ -293,7 +298,13 @@ function SubtotalRow({
   const cell = cn(strong ? 'bg-subtle font-semibold text-ink' : 'font-medium text-ink-muted');
   return (
     <TR>
-      <TD colSpan={3} className={cn(cell, strong ? 'pl-4' : 'group-data-[dense]/table:pl-8')}>
+      <TD
+        colSpan={3}
+        className={cn(
+          cell,
+          strong ? 'group-data-[dense]/table:pl-4' : 'group-data-[dense]/table:pl-8',
+        )}
+      >
         {label}
       </TD>
       <TD numeric className={cell}>

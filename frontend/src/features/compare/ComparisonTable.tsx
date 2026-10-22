@@ -73,7 +73,7 @@ export function ComparisonTable({
       <Table dense aria-label="Comparison rows">
         <THead sticky={false}>
           <TR>
-            <TH className="pl-4">Item</TH>
+            <TH className="group-data-[dense]/table:pl-4">Item</TH>
             <TH numeric width={104}>
               Ours
             </TH>
@@ -88,7 +88,7 @@ export function ComparisonTable({
             </TH>
             <TH width={148}>Status</TH>
             <TH width={220}>Where</TH>
-            <TH width={48} className="pr-3">
+            <TH width={48} className="group-data-[dense]/table:pr-3">
               <span className="sr-only">Show on drawing</span>
             </TH>
           </TR>
@@ -158,7 +158,7 @@ function Row({
   const tone = differenceTone(row.status, true);
   return (
     <TR className="hover:[&>td]:bg-subtle">
-      <TD className="pl-8">
+      <TD className="group-data-[dense]/table:pl-9">
         <span className="text-ink">{rowName(row)}</span>
         {row.existing ? (
           <Badge tone="neutral" outline className="ml-2">
@@ -180,7 +180,7 @@ function Row({
       <TD>
         <Sources row={row} />
       </TD>
-      <TD align="right" className="pr-3">
+      <TD align="right" className="group-data-[dense]/table:pr-3">
         <RowActions>
           <ShowRowOnDrawing row={row} projectId={projectId} benchmarkId={benchmarkId} />
         </RowActions>
