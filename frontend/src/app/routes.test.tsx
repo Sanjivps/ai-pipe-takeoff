@@ -72,7 +72,7 @@ describe('app routes', () => {
   it('shows 404 for a project the server does not know', async () => {
     mockServer();
     renderRoute('/projects/missing/sheets');
-    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Project not found' })).toBeInTheDocument();
   });
 
   it('shows server and AI status in the top bar', async () => {
