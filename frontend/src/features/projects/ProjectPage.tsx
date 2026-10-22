@@ -153,7 +153,12 @@ export function ProjectPage() {
               {
                 to: 'takeoff',
                 label: 'Takeoff',
-                badge: approval?.approved ? <ApprovalMark stale={approval.stale} /> : undefined,
+                badge: approval?.approved ? (
+                  <ApprovalMark
+                    stale={approval.stale}
+                    reviewOpen={reviewOpen(project.data?.stats)}
+                  />
+                ) : undefined,
               },
               { to: 'compare', label: 'Compare' },
               { to: 'activity', label: 'Activity' },
@@ -201,20 +206,29 @@ function ToReviewBadge({
  * triangle and "Changed" when the takeoff moved on since. The full phrase is in the title and
  * for screen readers, so the mark never relies on colour alone.
  */
-function ApprovalMark({ stale }: { stale: boolean }) {
-  const phrase = stale ? 'Changed since approval' : 'Approved';
+/** Sheets in the takeoff still not marked reviewed. */
+function reviewOpen(stats: ProjectOut['stats'] | undefined): boolean {
+  if (!stats) return false;
+  const progress = reviewProgress(stats);
+  return progress.base > 0 && !progress.complete;
+}
+
+function ApprovalMark({ stale, reviewOpen }: { stale: boolean; reviewOpen: boolean }) {
+  // Approved with sheets not reviewed: amber like a changed approval, in its own words.
+  const open = !stale && reviewOpen;
+  const phrase = stale ? 'Changed since approval' : open ? 'Approved, review open' : 'Approved';
   return (
     <span
       title={phrase}
       className={cn(
         'inline-flex items-center gap-1 text-2xs font-medium [&_svg]:size-3.5 [&_svg]:shrink-0',
-        stale ? 'text-warning-fg' : 'text-success',
+        stale || open ? 'text-warning-fg' : 'text-success',
       )}
     >
-      {stale ? (
+      {stale || open ? (
         <>
           <TriangleAlert aria-hidden="true" className="text-warning" />
-          <span aria-hidden="true">Changed</span>
+          <span aria-hidden="true">{stale ? 'Changed' : 'Review open'}</span>
         </>
       ) : (
         <Check aria-hidden="true" strokeWidth={2.5} />

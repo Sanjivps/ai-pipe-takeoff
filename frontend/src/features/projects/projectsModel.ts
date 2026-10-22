@@ -150,7 +150,8 @@ export function listStatus(project: Pick<ProjectOut, 'stats' | 'approval'>): {
 
 /**
  * The list's filter: everything, open (not approved, or changed since approval: from "No
- * drawings yet" to "Ready to approve"), or approved and unchanged.
+ * drawings yet" to "Ready to approve"), or approved and unchanged ("Approved, review open"
+ * included: it is approved).
  */
 export type ProjectFilter = 'all' | 'active' | 'approved';
 
@@ -159,7 +160,7 @@ export function matchesProjectFilter(
   filter: ProjectFilter,
 ): boolean {
   if (filter === 'all') return true;
-  const approved = listStatus(project).status === 'approved';
+  const approved = Boolean(project.approval?.approved && !project.approval.stale);
   return filter === 'approved' ? approved : !approved;
 }
 
@@ -211,7 +212,14 @@ export function measuredPipeNote(
 // ------------------------------------------------------------------ status
 
 export interface ProjectStatusInfo {
-  status: 'changed' | 'approved' | 'analyzing' | 'ready' | 'in_review' | 'to_review';
+  status:
+    | 'changed'
+    | 'approved'
+    | 'needs_review'
+    | 'analyzing'
+    | 'ready'
+    | 'in_review'
+    | 'to_review';
   label: string;
 }
 
@@ -227,9 +235,14 @@ export function projectStatus(
   const approval = project.approval;
   if (approval?.approved && approval.stale)
     return { status: 'changed', label: 'Changed since approval' };
-  if (approval?.approved) return { status: 'approved', label: 'Approved' };
-  if (analyzing) return { status: 'analyzing', label: 'Analyzing' };
   const progress = reviewProgress(project.stats);
+  if (approval?.approved) {
+    // Approved with sheets still not reviewed: amber, so it doesn't read as a finished review.
+    return progress.base > 0 && !progress.complete
+      ? { status: 'needs_review', label: 'Approved, review open' }
+      : { status: 'approved', label: 'Approved' };
+  }
+  if (analyzing) return { status: 'analyzing', label: 'Analyzing' };
   if (progress.base === 0) return null;
   if (progress.complete) return { status: 'ready', label: 'Ready to approve' };
   // Ordinary progress, not a problem: neutral. Warning is kept for a changed approval.

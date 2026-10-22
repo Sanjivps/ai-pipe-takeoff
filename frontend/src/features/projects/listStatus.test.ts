@@ -69,24 +69,25 @@ describe('projects list status', () => {
     expect(
       listStatus({ stats: stats({ sheets_included_reviewed: 4 }), approval: null }).status,
     ).toBe('ready');
-    expect(listStatus({ stats: stats(), approval: approval(false) }).status).toBe('approved');
+    expect(
+      listStatus({ stats: stats({ sheets_included_reviewed: 4 }), approval: approval(false) }),
+    ).toEqual({ status: 'approved', label: 'Approved' });
+    // Approved with sheets still not reviewed: amber, in its own words.
+    expect(listStatus({ stats: stats(), approval: approval(false) })).toEqual({
+      status: 'needs_review',
+      label: 'Approved, review open',
+    });
     expect(listStatus({ stats: stats(), approval: approval(true) }).status).toBe('changed');
   });
 
   it('filters approved projects apart from the open ones', () => {
-    const approved = { stats: stats(), approval: approval(false) };
+    const approved = { stats: stats({ sheets_included_reviewed: 4 }), approval: approval(false) };
+    const reviewOpen = { stats: stats(), approval: approval(false) };
     const changed = { stats: stats(), approval: approval(true) };
     const open = { stats: stats(), approval: null };
-    expect([approved, changed, open].map((p) => matchesProjectFilter(p, 'approved'))).toEqual([
-      true,
-      false,
-      false,
-    ]);
-    expect([approved, changed, open].map((p) => matchesProjectFilter(p, 'active'))).toEqual([
-      false,
-      true,
-      true,
-    ]);
+    const all = [approved, reviewOpen, changed, open];
+    expect(all.map((p) => matchesProjectFilter(p, 'approved'))).toEqual([true, true, false, false]);
+    expect(all.map((p) => matchesProjectFilter(p, 'active'))).toEqual([false, false, true, true]);
     expect([approved, changed, open].every((p) => matchesProjectFilter(p, 'all'))).toBe(true);
   });
 
@@ -98,7 +99,9 @@ describe('projects list status', () => {
     // The list's breakdown adds plan and vertical pipe when the server reports vertical pipe.
     expect(pipeBreakdown(stats({ existing_pipe_ft: 412.4 }))).toBe('+412 LF existing');
     expect(
-      pipeBreakdown(stats({ measured_pipe_ft: 1169, vertical_pipe_ft: 112, reference_pipe_ft: 154 })),
+      pipeBreakdown(
+        stats({ measured_pipe_ft: 1169, vertical_pipe_ft: 112, reference_pipe_ft: 154 }),
+      ),
     ).toBe('1,057 LF on the plans + 112 LF vertical · +154 LF reference');
     expect(pipeBreakdown(stats())).toBeUndefined();
   });
