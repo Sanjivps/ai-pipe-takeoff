@@ -32,7 +32,6 @@ export { RootLayout } from './RootLayout';
 export { RouteErrorPage } from './RouteErrorPage';
 export { pageKey, useRouteContext } from './route-context';
 export { RouteTransition } from './RouteTransition';
-export { ShortcutsDialog } from './ShortcutsDialog';
 export { openShortcutsDialog } from './shortcuts-store';
 export { SignInRequired } from './SignInRequired';
 export { TopBar } from './TopBar';

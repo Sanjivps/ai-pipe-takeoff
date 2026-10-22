@@ -13,7 +13,10 @@ afterEach(() => {
 });
 
 function failFetch() {
-  vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+  );
 }
 
 const file = (name: string) => new File(['x'], name);

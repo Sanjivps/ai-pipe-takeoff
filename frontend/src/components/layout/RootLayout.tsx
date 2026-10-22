@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 
 import { queryKeys } from '@/api/queryKeys';
@@ -10,10 +10,27 @@ import { CommandPalette } from './CommandPalette';
 import { setCommandPaletteOpen, useCommandPaletteOpen } from './command-store';
 import { recordRecent } from './recent-items';
 import { useRouteContext } from './route-context';
-import { ShortcutsDialog } from './ShortcutsDialog';
-import { openShortcutsDialog } from './shortcuts-store';
+import { openShortcutsDialog, useShortcutsDialogOpen } from './shortcuts-store';
 
 const MOD_K = parseHotkey('mod+k');
+
+/** The shortcut sheet (and the viewer's key list it shows) loads the first time it opens. */
+const ShortcutsDialog = lazy(() =>
+  import('./ShortcutsDialog').then((m) => ({ default: m.ShortcutsDialog })),
+);
+
+/** Mounts the shortcut sheet on first open and keeps it, so later closes still animate. */
+function LazyShortcutsDialog() {
+  const open = useShortcutsDialogOpen();
+  const [wanted, setWanted] = useState(open);
+  if (open && !wanted) setWanted(true);
+  if (!wanted) return null;
+  return (
+    <Suspense fallback={null}>
+      <ShortcutsDialog />
+    </Suspense>
+  );
+}
 
 /** Same as `sheetLabel` in features/projects (kept here so the shell stays small). */
 const sheetLabel = (sheet: Pick<SheetOut, 'sheet_number' | 'page_index'>) =>
@@ -115,7 +132,7 @@ export function RootLayout() {
     <>
       <Outlet />
       <CommandPalette />
-      <ShortcutsDialog />
+      <LazyShortcutsDialog />
     </>
   );
 }

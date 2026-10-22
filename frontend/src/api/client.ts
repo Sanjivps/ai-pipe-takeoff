@@ -98,7 +98,8 @@ export function isApiError(error: unknown): error is ApiError {
 }
 
 /** The one message for "the request never reached the server" (status 0), app-wide. */
-export const NETWORK_ERROR_DETAIL = 'Can’t reach the server. Check your connection, then try again.';
+export const NETWORK_ERROR_DETAIL =
+  'Can’t reach the server. Check your connection, then try again.';
 
 /** 5xx with nothing useful in the body. */
 export const SERVER_ERROR_DETAIL = 'Something went wrong on the server. Try again in a moment.';
