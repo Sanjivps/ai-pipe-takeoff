@@ -135,6 +135,8 @@ function Figures({ sheet }: { sheet: SheetOut }) {
     );
   }
   if (!hasCounts(sheet)) {
+    // Only what is specific to this sheet: "Not analyzed" is its badge, and the Other sheets
+    // group says why once for all of them.
     const text =
       sheet.status === 'error'
         ? 'Open it to take it off by hand with the drawing tools, or re-analyze it.'
@@ -142,8 +144,8 @@ function Figures({ sheet }: { sheet: SheetOut }) {
           ? 'Take it off by hand with the drawing tools.'
           : sheet.sheet_type === 'riser'
             ? 'Vertical pipe is counted from the plans.'
-            : 'Not analyzed automatically.';
-    return <p className="text-xs text-ink-subtle">{text}</p>;
+            : null;
+    return text ? <p className="text-xs text-ink-subtle">{text}</p> : null;
   }
   const { pipes, fixtures, pipe_ft } = sheet.counts;
   // `|| 0`: a server without the split sends no existing_pipe_ft.
@@ -533,7 +535,7 @@ function SheetCardImpl({
         {readOnly ? (
           <>
             <span className="text-xs text-ink-muted">
-              {sheet.included ? 'Included in takeoff' : 'Not in takeoff'}
+              {sheet.included ? 'In takeoff' : 'Not in takeoff'}
             </span>
             <div className="flex items-center gap-1">
               {sheet.reviewed ? <StatusBadge status="reviewed" /> : null}

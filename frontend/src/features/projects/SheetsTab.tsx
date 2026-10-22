@@ -177,7 +177,7 @@ export function SheetsTab() {
           variant="section"
           icon={<FileText />}
           title="No drawings yet"
-          description="Sheets appear here once an estimator uploads the drawing set."
+          description="Sheets appear here once an estimator adds the drawing set."
           className="py-16"
         />
       </>
@@ -481,7 +481,11 @@ function SheetsOverview({
     ],
     [sheets, shared],
   );
-  const takeoffSheets = useMemo(
+  // The sheets in the takeoff, wherever they are listed (a riser diagram under Other sheets
+  // too): the same set as the tab's "to review" count and the header's "Sheets reviewed".
+  const takeoffSheets = useMemo(() => sheets.filter((s) => s.included), [sheets]);
+  // Those on the plans (Plumbing and Mechanical): what decides whether the takeoff is by hand.
+  const planTakeoffSheets = useMemo(
     () => [...groups.plumbing, ...groups.mechanical].filter((s) => s.included),
     [groups],
   );
@@ -502,16 +506,39 @@ function SheetsOverview({
         reviewed,
         order: Array.from(cards, (el) => el.dataset.sheetId ?? ''),
       };
+      // A card the filters now hide ("Not reviewed" on) leaves without a trace: say what
+      // happened, with Undo to bring it back. A card that stays shows its own Reviewed state.
+      const view = { discipline, needsReviewOnly };
+      const leaves = matchesFilters(sheet, view) && !matchesFilters({ ...sheet, reviewed }, view);
       patchSheet(
         { sheetId: sheet.id, patch: { reviewed } },
         {
+          onSuccess: () => {
+            if (!leaves || !reviewed) return;
+            const left = sheets.filter((s) => s.id !== sheet.id && needsReview(s)).length;
+            const sheetsLeft =
+              left > 0
+                ? `${formatInteger(left)} ${left === 1 ? 'sheet' : 'sheets'} left to review.`
+                : 'Every takeoff sheet is reviewed.';
+            const open = sheet.status === 'ready' ? Math.max(0, sheet.counts.needs_review ?? 0) : 0;
+            toast.undo(
+              `${sheetLabel(sheet)} marked reviewed`,
+              () => patchSheet({ sheetId: sheet.id, patch: { reviewed: false } }),
+              {
+                description:
+                  open > 0
+                    ? `${formatInteger(open)} ${open === 1 ? 'item still needs' : 'items still need'} review. ${sheetsLeft}`
+                    : sheetsLeft,
+              },
+            );
+          },
           onError: () => {
             if (refocus.current?.id === sheet.id) refocus.current = null;
           },
         },
       );
     },
-    [patchSheet],
+    [patchSheet, sheets, discipline, needsReviewOnly],
   );
   // The card's "Re-analyze sheet…" asks first, with the viewer's wording.
   const onReanalyze = useCallback((sheet: SheetOut) => setReanalyzing({ sheet, open: true }), []);
@@ -568,10 +595,13 @@ function SheetsOverview({
   // "Other sheets" opens by default when it is all there is (e.g. a scanned set), or when
   // it holds scanned sheets counted in the takeoff: those are taken off by hand.
   const noTakeoffGroups = groups.plumbing.length === 0 && groups.mechanical.length === 0;
-  // Scans counted in the takeoff are taken off by hand; with "Not reviewed" on, the sheets
-  // left to review under Other sheets (a riser diagram in the takeoff) show too.
+  // Scans counted in the takeoff are taken off by hand, and a sheet in the takeoff still to
+  // review (a riser diagram) is part of the review: either keeps the group open. With "Not
+  // reviewed" on, the sheets left to review under Other sheets show too.
+  const otherToReview = groups.other.filter(needsReview).length;
   const otherNeedsWork =
     groups.other.some((s) => s.is_raster && s.included) ||
+    otherToReview > 0 ||
     (needsReviewOnly && visible.other.length > 0);
   const isCollapsed = (key: SheetGroupKey) =>
     collapsed[key] ??
@@ -592,7 +622,8 @@ function SheetsOverview({
   const anyBusy = sheets.some(isSheetBusy) || documents.some(isDocumentBusy);
   const allReviewed =
     !anyBusy && takeoffSheets.length > 0 && takeoffSheets.every((s) => s.reviewed);
-  const handOnly = takeoffSheets.length > 0 && takeoffSheets.every((s) => s.is_raster) && !traced;
+  const handOnly =
+    planTakeoffSheets.length > 0 && planTakeoffSheets.every((s) => s.is_raster) && !traced;
   // The review queue in group order (Plumbing, then Mechanical), as the viewer steps it.
   const nextToReview = [...groups.plumbing, ...groups.mechanical, ...groups.other].find(
     needsReview,
@@ -633,6 +664,17 @@ function SheetsOverview({
   const approval = takeoff.data ? takeoff.data.approval : undefined;
   const approved = Boolean(approval?.approved);
   const approvalStale = approved && Boolean(approval?.stale);
+  // Items still to review in the takeoff (the Takeoff tab's "items still need review"): an
+  // approval with some open is not a finished review.
+  const openItems = Math.max(0, takeoff.data?.summary.items_to_review ?? 0);
+  const itemsOpen = approved && !approvalStale && openItems > 0;
+  const itemsPhrase = `${formatInteger(openItems)} ${openItems === 1 ? 'item' : 'items'}`;
+  // The first sheet in the takeoff with items to review, in group order (as the viewer steps).
+  const nextWithItems = itemsOpen
+    ? [...groups.plumbing, ...groups.mechanical, ...groups.other].find(
+        (s) => s.included && s.status === 'ready' && (s.counts.needs_review ?? 0) > 0,
+      )
+    : undefined;
   const description = readOnly
     ? 'Open a sheet to see what was found on it.'
     : allReviewed
@@ -640,16 +682,30 @@ function SheetsOverview({
         ? 'Every takeoff sheet is reviewed.'
         : approvalStale
           ? 'Every takeoff sheet is reviewed. The quantities changed after the takeoff was approved, so approve it again.'
-          : approved
-            ? 'Every takeoff sheet is reviewed and the takeoff is approved.'
-            : 'Every takeoff sheet is reviewed. The takeoff is ready to approve.'
+          : itemsOpen
+            ? `Every takeoff sheet is reviewed. The takeoff was approved with ${itemsPhrase} still needing review.`
+            : approved
+              ? 'Every takeoff sheet is reviewed and the takeoff is approved.'
+              : 'Every takeoff sheet is reviewed. The takeoff is ready to approve.'
       : anyBusy && sheets.length === 0
         ? 'Sheets appear here as the analysis reads them.'
         : handOnly
           ? 'Open each sheet to set its scale, trace pipe and count fittings and fixtures with the drawing tools, then mark it reviewed.'
           : 'Open each sheet, check what was found against the drawing, then mark it reviewed.';
 
-  const primary = readOnly ? null : allReviewed ? (
+  const primary = readOnly ? null : allReviewed && nextWithItems ? (
+    <Tooltip
+      content={`${itemsPhrase} still ${openItems === 1 ? 'needs' : 'need'} review. Opens ${sheetLabel(nextWithItems)}.`}
+    >
+      <Link
+        to={`/projects/${projectId}/sheets/${nextWithItems.id}`}
+        className={buttonClasses({ variant: 'primary' })}
+      >
+        Review items
+        <ArrowRight aria-hidden="true" />
+      </Link>
+    </Tooltip>
+  ) : allReviewed ? (
     <Link to={`/projects/${projectId}/takeoff`} className={buttonClasses({ variant: 'primary' })}>
       View takeoff
       <ArrowRight aria-hidden="true" />
@@ -863,6 +919,7 @@ function SheetsOverview({
               sheets={list}
               all={groups[group.key]}
               showStats={group.key !== 'other'}
+              toReview={group.key === 'other' ? otherToReview : 0}
               vertical={vertical[group.key]}
               collapsed={isCollapsed(group.key)}
               onToggle={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed(group.key) }))}
@@ -968,6 +1025,7 @@ function SheetGroup({
   sheets,
   all,
   showStats,
+  toReview = 0,
   vertical = 0,
   collapsed,
   onToggle,
@@ -980,6 +1038,11 @@ function SheetGroup({
   /** Every sheet of the group, for the stats line. */
   all: SheetOut[];
   showStats: boolean;
+  /**
+   * Sheets in the takeoff left to review in a group without the stats line (Other sheets):
+   * "· 1 to review" after the count, so a collapsed group says why the tab counts it.
+   */
+  toReview?: number;
   /** Vertical pipe between floors counted from this group's riser marks (LF). */
   vertical?: number;
   collapsed: boolean;
@@ -1024,6 +1087,9 @@ function SheetGroup({
               {sheets.length === all.length
                 ? `${sheets.length} ${sheets.length === 1 ? 'sheet' : 'sheets'}`
                 : `${sheets.length} of ${all.length} sheets`}
+              {toReview > 0 ? (
+                <span className="text-ink-muted"> · {formatInteger(toReview)} to review</span>
+              ) : null}
             </span>
           </button>
         </h3>

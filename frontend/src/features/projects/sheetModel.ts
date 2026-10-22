@@ -282,11 +282,22 @@ export function viewScaleWarning(sheet: Pick<SheetOut, 'views'>): string | null 
   return null;
 }
 
-/** Scale chip for a sheet card: what the scale is and whether it can be trusted. */
+/**
+ * Scale chip for a sheet card: what the scale is and whether it can be trusted. While the
+ * sheet waits for or is in analysis (`status`), a scale not read yet is pending, not missing.
+ */
 export function scaleChip(
-  sheet: Pick<SheetOut, 'scale'> & Partial<Pick<SheetOut, 'views'>>,
+  sheet: Pick<SheetOut, 'scale'> & Partial<Pick<SheetOut, 'views' | 'status'>>,
 ): ScaleChip {
   const { scale } = sheet;
+  const unread = !scale.nts && (scale.pts_per_ft == null || !(scale.pts_per_ft > 0));
+  if (unread && (sheet.status === 'pending' || sheet.status === 'analyzing')) {
+    return {
+      label: 'Scale pending',
+      tone: 'muted',
+      hint: 'The scale is read from the drawing when the analysis finishes.',
+    };
+  }
   if (scale.nts) {
     return {
       label: 'NTS',
@@ -330,6 +341,7 @@ export type StatusKind =
   | 'ready'
   | 'image-only'
   | 'not-analyzed'
+  | 'riser-diagram'
   | 'failed';
 
 export interface StatusInfo {
@@ -339,10 +351,14 @@ export interface StatusInfo {
 }
 
 /**
- * Status badge for a sheet card. A skipped image-only page reads "Image-only" (that is
- * why it was skipped); see `showImageOnlyBadge` for image-only pages in other states.
+ * Status badge for a sheet card. A skipped image-only page reads "Scanned" (that is why it
+ * was skipped); see `showImageOnlyBadge` for image-only pages in other states. A riser
+ * diagram isn't analyzed on purpose (vertical pipe is counted from the plans' riser marks),
+ * so it gets no badge (`riser-diagram`): its type already says what it is.
  */
-export function sheetStatus(sheet: Pick<SheetOut, 'status' | 'is_raster'>): StatusInfo {
+export function sheetStatus(
+  sheet: Pick<SheetOut, 'status' | 'is_raster'> & Partial<Pick<SheetOut, 'sheet_type'>>,
+): StatusInfo {
   switch (sheet.status) {
     case 'pending':
       return { kind: 'queued', label: 'Waiting to start', tone: 'neutral' };
@@ -353,7 +369,9 @@ export function sheetStatus(sheet: Pick<SheetOut, 'status' | 'is_raster'>): Stat
     case 'skipped':
       return sheet.is_raster
         ? { kind: 'image-only', label: 'Scanned', tone: 'neutral' }
-        : { kind: 'not-analyzed', label: 'Not analyzed', tone: 'neutral' };
+        : sheet.sheet_type === 'riser'
+          ? { kind: 'riser-diagram', label: 'Riser diagram', tone: 'neutral' }
+          : { kind: 'not-analyzed', label: 'Not analyzed', tone: 'neutral' };
     case 'ready':
     default:
       return { kind: 'ready', label: 'Ready', tone: 'success' };

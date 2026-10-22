@@ -85,7 +85,8 @@ describe('view-only account', () => {
     expect(screen.getByText('Broken.pdf')).toBeInTheDocument();
 
     // Sheet cards say whether they count, without switches or review buttons.
-    expect(within(card).getByText('Included in takeoff')).toBeInTheDocument();
+    // The same words as the estimator's switch.
+    expect(within(card).getByText('In takeoff')).toBeInTheDocument();
     expect(within(card).queryByRole('switch')).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: /Mark P1.0A as/ })).not.toBeInTheDocument();
     expect(

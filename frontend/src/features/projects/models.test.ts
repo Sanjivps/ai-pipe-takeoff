@@ -161,6 +161,17 @@ describe('labels and chips', () => {
       label: 'No scale',
       tone: 'warning',
     });
+    // Not read yet while the sheet waits for or is in analysis: pending, not a warning.
+    for (const status of ['pending', 'analyzing'] as const)
+      expect(scaleChip({ ...scale({ pts_per_ft: null, text: null }), status })).toMatchObject({
+        label: 'Scale pending',
+        tone: 'muted',
+      });
+    expect(scaleChip({ ...scale({ pts_per_ft: null, text: null }), status: 'ready' }).label).toBe(
+      'No scale',
+    );
+    // A scale already known stays shown during a re-analysis.
+    expect(scaleChip({ ...scale(), status: 'analyzing' }).label).toBe('1/4" = 1\'-0"');
     expect(scaleChip(scale({ text: null, source: 'calibrated', pts_per_ft: 17.3 }))).toMatchObject({
       label: 'Calibrated',
       tone: 'ok',
@@ -226,6 +237,10 @@ describe('labels and chips', () => {
     });
     expect(sheetStatus({ status: 'skipped', is_raster: true }).label).toBe('Scanned');
     expect(sheetStatus({ status: 'skipped', is_raster: false }).label).toBe('Not analyzed');
+    // A riser diagram isn't analyzed on purpose: no "Not analyzed" badge (its type says it).
+    expect(sheetStatus({ status: 'skipped', is_raster: false, sheet_type: 'riser' }).kind).toBe(
+      'riser-diagram',
+    );
     expect(showImageOnlyBadge({ status: 'skipped', is_raster: true })).toBe(false);
     expect(showImageOnlyBadge({ status: 'ready', is_raster: true })).toBe(true);
   });

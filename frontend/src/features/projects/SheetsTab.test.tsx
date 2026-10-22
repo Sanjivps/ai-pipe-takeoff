@@ -437,6 +437,43 @@ describe('SheetsTab: sheets', () => {
     );
   });
 
+  it('opens Other sheets when a sheet there is in the takeoff and not reviewed yet', async () => {
+    const riser = makeSheet({
+      id: 'p21',
+      sheet_number: 'P2.1',
+      title: 'PLUMBING RISER DIAGRAM',
+      sheet_type: 'riser',
+      status: 'skipped',
+      included: true,
+      page_index: 4,
+      counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0, existing_pipe_ft: 0 },
+    });
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: [...setOfSheets().map((s) => ({ ...s, reviewed: true })), riser],
+    });
+    renderRoute(SHEETS_URL);
+    const other = await screen.findByRole('region', { name: /Other sheets/ });
+    // Open by default, and the header says why the tab still counts a sheet to review.
+    expect(
+      within(other).getByRole('button', { name: /Other sheets 2 sheets · 1 to review/ }),
+    ).toHaveAttribute('aria-expanded', 'true');
+    const card = within(other).getByRole('article', { name: 'Sheet P2.1' });
+    // Not "Not analyzed": a riser diagram isn't analyzed on purpose, and says how it counts.
+    expect(card).not.toHaveTextContent('Not analyzed');
+    expect(card).toHaveTextContent('Vertical pipe is counted from the plans.');
+    // The legend keeps its badge, without repeating the group's "Not analyzed automatically".
+    const legend = within(other).getByRole('article', { name: 'Sheet MP1.0' });
+    expect(legend).toHaveTextContent('Not analyzed');
+    expect(legend).not.toHaveTextContent('Not analyzed automatically');
+    // The riser diagram is still to review: not "Every takeoff sheet is reviewed".
+    expect(screen.queryByText(/Every takeoff sheet is reviewed/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Review next sheet/ })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/p21?review=1`,
+    );
+  });
+
   it('shows new and existing pipe separately, as the takeoff counts them', async () => {
     const sheets = setOfSheets();
     sheets[0] = {
@@ -605,6 +642,50 @@ describe('SheetsTab: sheets', () => {
     expect(await screen.findByText('Nothing left to review here')).toBeInTheDocument();
     await waitFor(() => expect(document.activeElement).toHaveTextContent('Clear filters'));
     expect(document.activeElement).toHaveAttribute('data-sheets-empty-action');
+  });
+
+  it('says a sheet marked reviewed left the Not reviewed view, with Undo to bring it back', async () => {
+    const { api } = mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets().map((s) =>
+        s.id === 'p10a' ? { ...s, counts: { ...s.counts, needs_review: 15 } } : s,
+      ),
+    });
+    const { user } = renderRoute(`${SHEETS_URL}?review=1`);
+    const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
+    await user.click(within(card).getByRole('button', { name: 'Mark reviewed: P1.0A' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('article', { name: 'Sheet P1.0A' })).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByText('P1.0A marked reviewed')).toBeInTheDocument();
+    expect(
+      screen.getByText('15 items still need review. 1 sheet left to review.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/sheets/p10a',
+          body: { reviewed: false },
+        }),
+      ),
+    );
+    expect(await screen.findByRole('article', { name: 'Sheet P1.0A' })).toBeInTheDocument();
+    act(() => toast.clear());
+  });
+
+  it('says nothing when the reviewed card stays on screen: its Reviewed state is the feedback', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets(),
+    });
+    const { user } = renderRoute(SHEETS_URL);
+    const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
+    const toggle = within(card).getByRole('button', { name: 'Mark reviewed: P1.0A' });
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.queryByText('P1.0A marked reviewed')).not.toBeInTheDocument();
   });
 
   it('comes back from the viewer to the sheet that was open, focused', async () => {
@@ -927,6 +1008,40 @@ describe('SheetsTab: sheets', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/ready to approve/)).not.toBeInTheDocument();
+  });
+
+  it('says when the takeoff was approved with items still to review, and leads to them', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets().map((s) => ({
+        ...s,
+        reviewed: true,
+        counts: { ...s.counts, needs_review: s.id === 'm10' ? 40 : 0 },
+      })),
+      takeoff: makeTakeoff({
+        project_id: PROJECT_ID,
+        summary: { ...makeTakeoff().summary, items_to_review: 40 },
+        approval: {
+          approved: true,
+          stale: false,
+          approved_by: 'u1',
+          approved_at: '2026-10-01T12:00:00Z',
+          note: null,
+          takeoff_hash: null,
+        },
+      }),
+    });
+    renderRoute(SHEETS_URL);
+    expect(
+      await screen.findByText(
+        'Every takeoff sheet is reviewed. The takeoff was approved with 40 items still needing review.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/and the takeoff is approved/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Review items/ })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/m10`,
+    );
   });
 
   it('makes reviewing the next sheet the main action while sheets need review', async () => {
