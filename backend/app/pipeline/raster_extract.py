@@ -1077,6 +1077,10 @@ def _trace_strokes(mask: np.ndarray, s: float, skew: float) -> list[_Piece]:
     return _drop_staircase(axis, diagonal, s) + diagonal
 
 
+#: A traced piece whose fitted slope (in its family's frame) exceeds DRIFT_SLOPE and drifts
+#: at least DRIFT_PX across its length is not straight in that direction (dropped).
+DRIFT_SLOPE = 0.03
+DRIFT_PX = 2.0
 #: An axis piece is a step of a diagonal stroke's staircase when it is at most this long
 #: (pt) and both its ends lie within the diagonal stroke (half its thickness + this, px).
 STAIRCASE_MAX_PT = 6.0
@@ -1169,6 +1173,14 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
     c = cnt[idx]
     var = sxx[idx] - sx_[idx] ** 2 / c
     slope = np.where(var > 1e-9, (sxy[idx] - sx_[idx] * sy_[idx] / c) / np.maximum(var, 1e-9), 0.0)
+    # a piece that drifts across its own length is part of a curve (a fixture bowl, a door
+    # swing) or of a shallow slanted line (a leader), not a stroke in this direction
+    straight = ~((np.abs(slope) > DRIFT_SLOPE) & (np.abs(slope) * span[idx] >= DRIFT_PX))
+    if not straight.all():
+        idx, c, slope = idx[straight], c[straight], slope[straight]
+        var = var[straight]
+        if not len(idx):
+            return []
     slope = np.clip(slope, -0.06, 0.06)  # a piece of this family is near-horizontal here
     icpt = sy_[idx] / c - slope * sx_[idx] / c
     xa, xb = x0[idx] - 0.5, x1[idx] + 0.5  # pixel edges (pixel-centre coordinates)
@@ -1971,7 +1983,7 @@ def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray
 
     cover: list[list[tuple[float, float]]] = [[] for _ in range(n)]
     for k, (i, j, lo, hi) in enumerate(pairs):
-        if math.isfinite(dist[k]) and not outmatched(k, i) and not outmatched(k, j):
+        if dist[k] <= PEN_MAX and not outmatched(k, i) and not outmatched(k, j):
             cover[i].append((lo, hi))
             cover[j].append((lo, hi))
     for i in np.flatnonzero(among):
@@ -1986,6 +1998,8 @@ def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray
 PEN_TONE_WEIGHT = 2.0
 PEN_MARGIN = 0.15
 PEN_DASH_PENALTY = 0.5
+#: Two strokes further apart than this are never the two faces of one wall.
+PEN_MAX = 1.0
 
 
 def _pen_distance(a: _Line, b: _Line) -> float:
