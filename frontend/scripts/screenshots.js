@@ -14,7 +14,7 @@
 // admin, an estimator, a viewer; random passwords that are never printed), walks the
 // estimator flows signed in as the estimator, approves the takeoff, then takes the admin and
 // view-only screens. Run it against a throwaway data directory: it changes the install.
-// The committed guide images were then reduced to a 256-color palette to keep the repository
+// The committed images (both sets) were then reduced to a 256-color palette to keep the repository
 // small, e.g. with Pillow: Image.open(p).convert('RGB').quantize(256, dither=0).save(p, optimize=True).
 //
 // CHROME (path to Chrome) and CDP_PORT (default 9334) can be set in the environment.
@@ -307,11 +307,13 @@ async function guideShots() {
   await press('Escape');
   await press('Escape');
 
+  // Calibrate along the 30'-0" dimension between grid lines 1 and 2 (in view after the queue
+  // zoomed to the first flagged pipe on P1.0A).
   await press('k');
-  await clickAt(c.x - 200, c.y + 200);
-  await clickAt(c.x + 200, c.y + 200);
+  await clickAt(c.x - 88, c.y - 127);
+  await clickAt(c.x + 452, c.y - 127);
   await sleep(600);
-  await typeText(`20'`);
+  await typeText(`30'`);
   await shot('calibrate.png');
   await press('Escape');
   await press('Escape');
@@ -346,7 +348,7 @@ async function guideShots() {
   );
   await sleep(1500);
   await dismissToasts();
-  await clickButton('CSV');
+  await clickButton('More export options');
   await sleep(500);
   await shot('takeoff-approved.png');
   await press('Escape');
