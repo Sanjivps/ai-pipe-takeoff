@@ -151,7 +151,7 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
   `useUpdateExportTemplate`, `useDeleteExportTemplate`, and `useExportTemplateSources` /
   `useCopyExportTemplate` to reuse another project's template; they keep `settings.export_template` in step)
   and `useExtraExport(projectId, query).run('template' | 'items')` for the filled Excel template and
-  the per-item CSV (toast "Takeoff exported", or "Couldn’t export to the Excel template"). Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
+  the per-item CSV (toast "Takeoff exported", or "Couldn’t export with the Excel template"; the main button reads "Export with Excel template"). Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.
 - **Notes, specifications, risers**: `useSheetNotes(sheetId)` (keyed / general notes, markers,
   schedule flags for the viewer's Notes panel), `useMaterialRules(projectId)` /

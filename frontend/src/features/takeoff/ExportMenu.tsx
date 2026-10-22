@@ -1,6 +1,6 @@
 /**
  * The Takeoff tab's exports in one control. The main button exports to Excel: into the
- * project's Excel template when one is set in Settings ("Export to Excel template"), else the
+ * project's Excel template when one is set in Settings ("Export with Excel template"), else the
  * standard workbook ("Export to Excel"). The menu beside it has the other Excel file (the
  * standard workbook, when a template is set), the CSVs, the marked-up PDF and printing. Every
  * export uses the takeoff's current filters (existing work, sheets). The ⌘K palette's export
@@ -84,7 +84,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
         ? [
             {
               id: 'export-template',
-              label: 'Export to the Excel template',
+              label: 'Export with Excel template',
               hint: template.filename,
               icon: <FileSpreadsheet />,
               disabled: busy,
@@ -110,7 +110,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
         title={template ? `Fills ${template.filename}` : undefined}
         className="rounded-r-none"
       >
-        {template ? 'Export to Excel template' : 'Export to Excel'}
+        {template ? 'Export with Excel template' : 'Export to Excel'}
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

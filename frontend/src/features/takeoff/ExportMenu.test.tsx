@@ -59,7 +59,7 @@ describe('Takeoff export menu', () => {
     );
     const { user } = renderRoute(URL);
     await user.click(await screen.findByRole('switch', { name: 'Include existing work' }));
-    const main = await screen.findByRole('button', { name: 'Export to Excel template' });
+    const main = await screen.findByRole('button', { name: 'Export with Excel template' });
     expect(main).toHaveAttribute('title', 'Fills ACME takeoff form.xlsx');
     expect(screen.queryByRole('button', { name: 'Export to Excel' })).toBeNull();
     await user.click(main);
@@ -79,7 +79,7 @@ describe('Takeoff export menu', () => {
       { 'GET /api/projects/:pid/export.xlsx': download('riverside-takeoff.xlsx') },
     );
     const { user } = renderRoute(URL);
-    await screen.findByRole('button', { name: 'Export to Excel template' });
+    await screen.findByRole('button', { name: 'Export with Excel template' });
     await user.click(screen.getByRole('button', { name: 'More export options' }));
     await user.click(
       await screen.findByRole('menuitem', { name: /Export standard Excel workbook/ }),
