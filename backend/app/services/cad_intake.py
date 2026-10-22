@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 #: bigger ones are checked by the analysis job.
 INSPECT_MAX_BYTES = 40 * 1024 * 1024
 
-NOT_A_DRAWING = "This file isn’t a PDF or DXF drawing. Upload the drawing set as a PDF, or the CAD file as DXF."
+NOT_A_DRAWING = "This file isn’t a PDF, DXF or DWG drawing. Check that it opens on your computer, then upload it again."
 NOT_A_DXF = "This file isn’t a valid DXF. Save it again as DXF from your CAD program, or upload a PDF."
 IFC_UNSUPPORTED = "IFC models can’t be taken off yet. Export the sheets as PDF or DXF and upload those."
 

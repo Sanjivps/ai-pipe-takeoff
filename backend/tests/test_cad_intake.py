@@ -85,7 +85,7 @@ def test_source_format_refusals(monkeypatch):
     assert str(e.value) == "IFC models can’t be taken off yet. Export the sheets as PDF or DXF and upload those."
     with pytest.raises(cad_intake.UnsupportedDrawing, match="isn’t a valid DXF"):
         cad_intake.source_format(b"random text", "a.dxf")
-    with pytest.raises(cad_intake.UnsupportedDrawing, match="isn’t a PDF or DXF drawing"):
+    with pytest.raises(cad_intake.UnsupportedDrawing, match="isn’t a PDF, DXF or DWG drawing"):
         cad_intake.source_format(b"random text", "a.txt")
     assert cad_intake.source_format(b"%PDF-1.4", "a.dxf") == "pdf"  # content wins over the name
 
