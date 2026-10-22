@@ -254,6 +254,21 @@ class ScaleSet(BaseModel):
     preset: Optional[str] = None  # e.g. '1/4" = 1\'-0"' (parsed server-side)
 
 
+class ViewScale(BaseModel):
+    id: int
+    scale: ScaleOut
+
+
+class ScaleRestore(BaseModel):
+    """Put a sheet's scales back as an earlier response showed them (undo of a scale change):
+    the sheet scale, the listed views' scales (others keep theirs) and the sheet warnings
+    the change cleared (only scale warnings come back; any other warning text is ignored)."""
+
+    scale: ScaleOut
+    views: list[ViewScale] = Field(default_factory=list, max_length=500)
+    warnings: list[str] = Field(default_factory=list, max_length=200)
+
+
 # -------------------------------------------------------------------- items
 
 class PipeOut(ORM):

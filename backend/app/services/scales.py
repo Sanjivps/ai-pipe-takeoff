@@ -18,8 +18,8 @@ from sqlalchemy.orm import Session
 from app.models import Pipe, Sheet
 from app.pipeline import scale_views
 from app.pipeline.scale_views import scanned_half_size_warning
-from app.schemas import ScaleOut, ScaleSet
-from app.services.errors import InvalidInput
+from app.schemas import ScaleOut, ScaleRestore, ScaleSet
+from app.services.errors import Conflict, InvalidInput
 from app.services.geometry import bbox_area, polyline_length
 
 # ------------------------------------------------------------------ scale descriptions
@@ -258,6 +258,72 @@ def apply_scale(session: Session, sheet: Sheet, req: ScaleSet) -> None:
     sheet.views = views
     recompute_sheet_lengths(session, sheet)
     _record_scale(session, sheet, req, new, old_scale, view_title)
+
+
+def _restored(scale: ScaleOut) -> dict[str, Any]:
+    out = coerce_scale(scale.model_dump())
+    if not out["nts"] and out["pts_per_ft"] is not None:
+        ppf = _positive(out["pts_per_ft"])
+        if ppf is None:
+            raise InvalidInput("pts_per_ft must be a positive number")
+        out["pts_per_ft"] = _sane_ppf(ppf)
+    for field in ("text", "warning"):
+        if out[field] is not None:
+            out[field] = str(out[field])[:1000]
+    out["confidence"] = min(1.0, max(0.0, float(out["confidence"] or 0.0)))
+    return out
+
+
+def restore_scale(session: Session, sheet: Sheet, req: ScaleRestore) -> None:
+    """Put back the sheet's earlier scale state (undo of :func:`apply_scale`): the sheet's
+    and the given views' scales exactly as they were (source, text, confidence, warning, so
+    a detected scale reads as detected again), and the sheet warnings the change cleared.
+
+    Only scale warnings come back: those of a restored scale and, on a scan, the half-size
+    print warning. Views not listed keep their scale; a listed view the sheet no longer has
+    (it was re-analyzed meanwhile) is a conflict."""
+    views = [{**v, "scale": coerce_scale(v.get("scale"))} for v in (sheet.views or []) if isinstance(v, dict)]
+    by_id = {v.get("id"): v for v in views}
+    if any(v.id not in by_id for v in req.views):
+        raise Conflict("This sheet was re-analyzed since the scale change, so it can't be undone. Set the scale again.")
+    old_sheet_scale = coerce_scale(sheet.scale)
+    new_sheet_scale = _restored(req.scale)
+    restored = [new_sheet_scale]
+    for v in req.views:
+        by_id[v.id]["scale"] = _restored(v.scale)
+        restored.append(by_id[v.id]["scale"])
+
+    allowed = {s.get("warning") for s in restored}
+    if sheet.is_raster:
+        allowed.add(scanned_half_size_warning(float(sheet.width or 0), float(sheet.height or 0)))
+    allowed.discard(None)
+    current = [str(w) for w in (sheet.warnings or [])]
+    warnings: list[str] = []
+    for w in req.warnings:
+        if (w in current or w in allowed) and w not in warnings:
+            warnings.append(w)
+    warnings += [w for w in current if w not in warnings]
+
+    old_views = [dict(v.get("scale") or {}) for v in (sheet.views or []) if isinstance(v, dict)]
+    if (new_sheet_scale == old_sheet_scale and warnings == current
+            and [coerce_scale(s) for s in old_views] == [v["scale"] for v in views]):
+        return  # already as it was
+    sheet.scale = new_sheet_scale
+    sheet.views = views
+    sheet.warnings = warnings
+    recompute_sheet_lengths(session, sheet)
+
+    from app.services import audit
+
+    label = audit.sheet_label(sheet)
+    if new_sheet_scale.get("nts"):
+        summary = f"Set {label} back to not to scale"
+    else:  # "… back to 1/8\" = 1'-0\"", or "… back to no scale" (a first scale undone)
+        summary = f"Set the scale of {label} back to {_scale_words(new_sheet_scale)}"
+    audit.record(
+        session, project_id=sheet.project_id, sheet=sheet, entity_type="scale", entity_id=sheet.id, action="scale",
+        summary=summary + " (undo)", before=_scale_fields(old_sheet_scale), after=_scale_fields(new_sheet_scale),
+    )
 
 
 def _scale_words(scale: dict[str, Any]) -> str:

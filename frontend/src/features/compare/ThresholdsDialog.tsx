@@ -1,6 +1,6 @@
 /**
  * The acceptance thresholds agreed with the client (docs/ACCEPTANCE.md). Saved with the manual
- * takeoff's comparison settings so the checklist and the feasibility report measure against them.
+ * takeoff's comparison settings so the checklist and the comparison report measure against them.
  */
 import { useEffect, useState } from 'react';
 

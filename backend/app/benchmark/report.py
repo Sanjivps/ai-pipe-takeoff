@@ -1,6 +1,7 @@
-"""Phase 1 feasibility report: automatic takeoff vs. the estimator's manual takeoff.
+"""Comparison report: automatic takeoff vs. the estimator's manual takeoff.
 
-Follows the scope's Phase 1 deliverables: drawing characteristics (vector / scanned /
+The app calls it the comparison report; it is also the Milestone 1 (Phase 1) feasibility
+deliverable and follows that scope: drawing characteristics (vector / scanned /
 outlined text per sheet), what was detected, the comparison tables, false positives,
 missed items, ambiguous labels, repeated details, correction effort, limitations and a
 proposed acceptance checklist with measurable criteria.
@@ -201,7 +202,7 @@ def _type_text(code: str) -> str:
 def build(inp: ReportInput) -> tuple[str, list[Block]]:
     """(title, blocks) of the report."""
     c = inp.comparison
-    title = f"Feasibility report — {inp.project_name}"
+    title = f"Comparison report — {inp.project_name}"
     blocks: list[Block] = []
     stamp = inp.generated_at or c.generated_at
     when = f"{stamp:%B} {stamp.day}, {stamp.year}"

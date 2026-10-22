@@ -284,7 +284,7 @@ def _report_input():
 
 def test_report_follows_phase_1_structure():
     title, blocks = report.build(_report_input())
-    assert title == "Feasibility report — Clinic & Co"
+    assert title == "Comparison report — Clinic & Co"
     headings = [b.text for b in blocks if isinstance(b, report.Heading) and b.level == 2]
     assert headings == [
         "Summary", "1. Drawing set", "2. What was detected", "3. Comparison with the manual takeoff", "4. Discrepancies",

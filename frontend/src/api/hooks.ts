@@ -51,6 +51,7 @@ import type {
   ProjectSettings,
   ProjectUpdate,
   ReanalyzeRequest,
+  ScaleRestore,
   ScaleSet,
   SheetDetail,
   SheetOut,
@@ -552,16 +553,22 @@ export function useUpdateSheet(projectId: string) {
   });
 }
 
-export interface SetScaleVariables {
-  sheetId: string;
-  scale: ScaleSet;
-}
+/** A new scale (`scale`), or an earlier scale state put back exactly (`restore`, undo). */
+export type SetScaleVariables =
+  | { sheetId: string; scale: ScaleSet }
+  | { sheetId: string; restore: ScaleRestore };
 
-/** Set a sheet's scale (preset, direct, or two-point calibration). Lengths are recomputed. */
+/**
+ * Set a sheet's scale (preset, direct, or two-point calibration), or put back an earlier
+ * scale state (undo). Lengths are recomputed.
+ */
 export function useSetSheetScale(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ sheetId, scale }: SetScaleVariables) => api.setSheetScale(sheetId, scale),
+    mutationFn: (v: SetScaleVariables) =>
+      'restore' in v
+        ? api.restoreSheetScale(v.sheetId, v.restore)
+        : api.setSheetScale(v.sheetId, v.scale),
     meta: { errorMessage: 'Couldn’t set the scale' },
     onSuccess: (sheet) => {
       updateSheetInCaches(qc, sheet);

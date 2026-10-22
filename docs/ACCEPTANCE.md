@@ -7,7 +7,7 @@ estimators after the Phase 1 comparison on representative drawings, then measure
 during the Phase 3 pilot.
 
 Every quantitative criterion is measured by the app itself: the **Compare** tab of a project
-(and its *Feasibility report* and *Comparison* workbook) compares the automatic takeoff with
+(and its *Comparison report* and *Comparison* workbook) compares the automatic takeoff with
 an estimator-completed manual takeoff of the same sheets. The `id` column below is the id of
 the check in the comparison (`GET /api/benchmarks/{id}/comparison` → `acceptance`).
 
@@ -33,8 +33,9 @@ the check in the comparison (`GET /api/benchmarks/{id}/comparison` → `acceptan
    Open each one on the drawing (traceability) and decide who is right: a detection miss,
    a false positive, or a manual-takeoff error. Correct the drawing side if needed; the
    comparison updates at once.
-5. Export the **Comparison** workbook and the **Feasibility report**; fill in the
-   *Result* column below from the report's checklist section.
+5. Export the **Comparison** workbook and the **Comparison report** (the Milestone 1
+   feasibility deliverable); fill in the *Result* column below from the report's checklist
+   section.
 
 Run it on at least two sets (one of each drawing style the client receives), before review
 (raw detection) and after review (what the estimator exports).
@@ -92,7 +93,7 @@ the totals.
 
 ## 4. Known limitations to state with the results
 
-The feasibility report lists the ones that apply to each set; typically: scanned sheets
+The comparison report lists the ones that apply to each set; typically: scanned sheets
 (manual tools only), sheets with outlined text (labels, tags and scale notes need OCR, CAD
 comments or the AI assist), valves (not detected automatically yet), materials (taken from the
 project's material settings by system and size), hangers (calculated, not counted).

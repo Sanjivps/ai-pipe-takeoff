@@ -8,7 +8,7 @@ Pure library, no DB access (like ``app.takeoff``):
 * :mod:`.vocab` holds the estimator vocabulary used to read free-text descriptions.
 * :mod:`.compare` matches those lines with the project takeoff by (category, system,
   size, item type) and computes differences, statuses, totals and acceptance checks.
-* :mod:`.report` renders the Phase 1 feasibility report (Markdown / HTML) and
+* :mod:`.report` renders the comparison report (Markdown / HTML) and
   :mod:`.workbook` the comparison workbook (.xlsx).
 
 ``app.services.benchmarks`` loads rows from the DB and calls these.

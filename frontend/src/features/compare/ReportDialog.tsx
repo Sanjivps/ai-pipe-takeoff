@@ -1,5 +1,6 @@
 /**
- * Preview of the Phase 1 feasibility report, rendered by the server as a standalone page.
+ * Preview of the comparison report (the Milestone 1 feasibility deliverable), rendered by the
+ * server as a standalone page.
  * Shown in a sandboxed frame (no scripts, no access to the app); downloads as HTML or
  * Markdown, or opens in a new tab for printing.
  */

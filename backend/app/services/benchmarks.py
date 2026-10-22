@@ -349,7 +349,7 @@ def comparison_xlsx(run: ComparisonRun) -> bytes:
 
 
 def report(session: Session, run: ComparisonRun, fmt: str) -> str:
-    """The feasibility report as Markdown (``fmt="md"``) or a standalone HTML page."""
+    """The comparison report as Markdown (``fmt="md"``) or a standalone HTML page."""
     docs = [
         document_out(d)
         for d in session.scalars(

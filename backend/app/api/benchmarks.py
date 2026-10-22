@@ -95,7 +95,7 @@ def comparison_xlsx(benchmark_id: str, session: DB) -> Response:
 
 
 @router.get("/benchmarks/{benchmark_id}/report")
-def feasibility_report(
+def comparison_report(
     benchmark_id: str, session: DB, format: Literal["html", "md"] = "html", download: bool = False
 ) -> Response:
     run = service.comparison(session, _benchmark(session, benchmark_id))
@@ -103,6 +103,6 @@ def feasibility_report(
     media = "text/markdown; charset=utf-8" if format == "md" else "text/html; charset=utf-8"
     headers = {"Cache-Control": "no-store", "Content-Security-Policy": REPORT_CSP, "X-Content-Type-Options": "nosniff"}
     if download or format == "md":
-        name = _filename(run.project.name, "feasibility-report", "md" if format == "md" else "html")
+        name = _filename(run.project.name, "comparison-report", "md" if format == "md" else "html")
         headers["Content-Disposition"] = f'attachment; filename="{name}"'
     return Response(content=body.encode("utf-8"), media_type=media, headers=headers)

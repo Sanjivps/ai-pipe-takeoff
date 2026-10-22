@@ -11,10 +11,10 @@ from app import jobs, storage
 from app.api.deps import DB, get_or_404
 from app.models import Document, Job, Project, Sheet
 from app.pipeline import orchestrator
-from app.schemas import JobOut, ReanalyzeRequest, ScaleSet, SheetDetail, SheetOut, SheetUpdate
+from app.schemas import JobOut, ReanalyzeRequest, ScaleRestore, ScaleSet, SheetDetail, SheetOut, SheetUpdate
 from app.services import audit, persistence, history_events, validation
 from app.services.errors import Conflict, NotFound
-from app.services.scales import apply_scale
+from app.services.scales import apply_scale, restore_scale
 from app.services.serializers import job_out, sheet_counts, sheet_detail, sheet_out, sheets_out
 
 router = APIRouter(tags=["sheets"])
@@ -112,6 +112,15 @@ def sheet_thumb(sheet_id: str, request: Request, session: DB) -> Response:
 def set_scale(sheet_id: str, body: ScaleSet, session: DB) -> SheetOut:
     sheet = get_or_404(session, Sheet, sheet_id)
     apply_scale(session, sheet, body)
+    session.commit()
+    return _sheet_out(session, sheet)
+
+
+@router.post("/sheets/{sheet_id}/scale/restore", response_model=SheetOut)
+def restore_sheet_scale(sheet_id: str, body: ScaleRestore, session: DB) -> SheetOut:
+    """Undo a scale change: put back the scale state an earlier response showed."""
+    sheet = get_or_404(session, Sheet, sheet_id)
+    restore_scale(session, sheet, body)
     session.commit()
     return _sheet_out(session, sheet)
 

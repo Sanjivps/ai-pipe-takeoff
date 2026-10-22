@@ -49,7 +49,7 @@ import {
   type ItemKind,
 } from '../lib/items';
 import { awaitingVerification, blockedVerifyMessage, blockingReasons } from '../lib/review';
-import { scaleSnapshot, scaleUndoRequests } from '../lib/scaleUndo';
+import { scaleRestoreRequest, scaleSnapshot } from '../lib/scaleUndo';
 import { IdAliases, UndoStack, type Command, type UndoSnapshot } from '../lib/undo';
 import type { ViewerStore } from './store';
 
@@ -347,20 +347,14 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
       },
 
       async applyScale(sheet, req, message) {
-        const before = scaleSnapshot(sheet);
+        // Undo puts this state back exactly (source, view scales, cleared warnings).
+        const restore = scaleRestoreRequest(scaleSnapshot(sheet));
         const set = (scale: ScaleSet) =>
           setScaleRef.current.mutateAsync({ sheetId: sheet.id, scale });
-        let after: SheetOut;
         try {
-          after = await set(req);
+          await set(req);
         } catch {
           return false; // the mutation's own error toast already said so
-        }
-        const undoRequests = scaleUndoRequests(before, after, req.view_id ?? null);
-        if (!undoRequests) {
-          // A first-time scale: nothing to go back to.
-          toast.success(message.title, message.description);
-          return true;
         }
         record({
           label: 'Set scale',
@@ -368,7 +362,7 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
           redoneTitle: 'Scale set again',
           effect: 'change',
           undo: async () => {
-            for (const r of undoRequests) await set(r);
+            await setScaleRef.current.mutateAsync({ sheetId: sheet.id, restore });
           },
           redo: async () => {
             await set(req);
