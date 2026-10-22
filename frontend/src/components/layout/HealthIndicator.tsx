@@ -34,10 +34,7 @@ export function HealthIndicator({ className }: { className?: string }) {
           <span>{label}</span>
         </>
       ) : (
-        <Sparkles
-          aria-hidden="true"
-          className={cn('size-4', state === 'ai-off' && 'opacity-60')}
-        />
+        <Sparkles aria-hidden="true" className={cn('size-4', state === 'ai-off' && 'opacity-60')} />
       )}
     </PopoverTrigger>
   );

@@ -66,7 +66,11 @@ export function Tooltip({
           )}
         >
           <span>{content}</span>
-          {shortcut ? <span className="flex text-ink-faint [&_kbd]:border-ink-muted [&_kbd]:bg-ink-muted/40 [&_kbd]:text-ink-inverse [&_kbd]:shadow-none">{shortcut}</span> : null}
+          {shortcut ? (
+            <span className="flex text-ink-faint [&_kbd]:border-ink-muted [&_kbd]:bg-ink-muted/40 [&_kbd]:text-ink-inverse [&_kbd]:shadow-none">
+              {shortcut}
+            </span>
+          ) : null}
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>

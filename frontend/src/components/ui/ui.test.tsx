@@ -7,6 +7,12 @@ import { renderWithProviders } from '@/test/utils';
 import {
   Badge,
   Button,
+  Callout,
+  Dialog,
+  DialogContent,
+  SelectionBar,
+  StatTile,
+  StatusBadge,
   Checkbox,
   ConfirmDialog,
   EmptyState,
@@ -348,5 +354,112 @@ describe('display primitives', () => {
       'ascending',
     );
     expect(screen.getByRole('row', { selected: true })).toBeInTheDocument();
+  });
+});
+
+describe('foundation additions', () => {
+  it('StatusBadge uses the fixed label for each status', () => {
+    renderWithProviders(
+      <>
+        <StatusBadge status="needs_review" />
+        <StatusBadge status="changed" />
+        <StatusBadge status="failed">Analysis failed</StatusBadge>
+      </>,
+    );
+    expect(screen.getByText('Needs review')).toHaveAttribute('data-status', 'needs_review');
+    expect(screen.getByText('Changed since approval')).toBeInTheDocument();
+    expect(screen.getByText('Analysis failed')).toHaveAttribute('data-status', 'failed');
+  });
+
+  it('dialogs focus the first field, never the close button', async () => {
+    renderWithProviders(
+      <Dialog open>
+        <DialogContent
+          title="New project"
+          footer={<Button variant="primary">Create project</Button>}
+        >
+          <Field label="Project name">
+            <Input />
+          </Field>
+        </DialogContent>
+      </Dialog>,
+    );
+    await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveFocus());
+  });
+
+  it('a destructive confirm opens with focus on Cancel', async () => {
+    renderWithProviders(
+      <ConfirmDialog
+        open
+        onOpenChange={() => {}}
+        title="Delete project?"
+        confirmLabel="Delete project"
+        tone="danger"
+        onConfirm={() => {}}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
+  });
+
+  it('toast.undo offers Undo and runs it', async () => {
+    const onUndo = vi.fn();
+    const { user } = renderWithProviders(<div />);
+    act(() => {
+      toast.undo('Pipe deleted', onUndo);
+    });
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(onUndo).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Pipe deleted')).not.toBeInTheDocument();
+  });
+
+  it('keeps at most three toasts and keeps errors until dismissed', () => {
+    vi.useFakeTimers();
+    try {
+      renderWithProviders(<div />);
+      act(() => {
+        toast.error('Upload failed');
+        toast.success('One');
+        toast.success('Two');
+        toast.success('Three');
+      });
+      expect(screen.queryByText('Upload failed')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('status')).toHaveLength(3);
+      act(() => {
+        toast.clear();
+        toast.error('Export failed');
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('Export failed');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('SelectionBar shows the count and clears', async () => {
+    const onClear = vi.fn();
+    const { user } = renderWithProviders(
+      <SelectionBar count={3} noun="items selected" onClear={onClear}>
+        <Button size="sm">Delete</Button>
+      </SelectionBar>,
+    );
+    expect(screen.getByRole('region', { name: 'Selection' })).toHaveTextContent('3 items selected');
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(onClear).toHaveBeenCalled();
+  });
+
+  it('Callout and StatTile render their content', () => {
+    renderWithProviders(
+      <>
+        <Callout tone="warning" title="Scale not confirmed">
+          Lengths may be off.
+        </Callout>
+        <dl>
+          <StatTile label="Measured pipe" value="1,456" unit="LF" note="+94 LF existing" />
+        </dl>
+      </>,
+    );
+    expect(screen.getByText('Scale not confirmed')).toBeInTheDocument();
+    expect(screen.getByText('Measured pipe')).toBeInTheDocument();
+    expect(screen.getByText('1,456')).toBeInTheDocument();
   });
 });

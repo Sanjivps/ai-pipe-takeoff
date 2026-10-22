@@ -26,7 +26,9 @@ function read(): RecentItem[] {
   try {
     const raw = window.localStorage.getItem(KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    cache = Array.isArray(parsed) ? (parsed as RecentItem[]).filter((i) => i && i.id && i.href) : [];
+    cache = Array.isArray(parsed)
+      ? (parsed as RecentItem[]).filter((i) => i && i.id && i.href)
+      : [];
   } catch {
     cache = [];
   }
@@ -51,10 +53,10 @@ export function recordRecent(item: Omit<RecentItem, 'at'>): void {
     return;
   }
   write(
-    [{ ...item, at: Date.now() }, ...items.filter((i) => !(i.kind === item.kind && i.id === item.id))].slice(
-      0,
-      MAX,
-    ),
+    [
+      { ...item, at: Date.now() },
+      ...items.filter((i) => !(i.kind === item.kind && i.id === item.id)),
+    ].slice(0, MAX),
   );
 }
 

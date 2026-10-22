@@ -61,7 +61,9 @@ export function DelayedSpinner({
   const shown = useDelayedFlag(true, delay);
   if (!shown) return <span role="status" aria-label={label} className="sr-only" />;
   return (
-    <span className={cn('inline-flex text-ink-subtle duration-fast animate-in fade-in-0', className)}>
+    <span
+      className={cn('inline-flex text-ink-subtle duration-fast animate-in fade-in-0', className)}
+    >
       <Spinner size={size} label={label} />
     </span>
   );

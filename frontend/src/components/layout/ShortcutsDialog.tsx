@@ -57,7 +57,11 @@ export function ShortcutsDialog() {
             items={TOOLS.map((tool) => ({ combo: tool.key, label: tool.name }))}
           />
           {SHORTCUT_GROUPS.map((group) => (
-            <ShortcutList key={group.title} title={`Sheet viewer: ${group.title.toLowerCase()}`} items={group.items} />
+            <ShortcutList
+              key={group.title}
+              title={`Sheet viewer: ${group.title.toLowerCase()}`}
+              items={group.items}
+            />
           ))}
         </div>
       </DialogContent>

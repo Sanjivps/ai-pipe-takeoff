@@ -96,13 +96,17 @@ export function StatTile({
           >
             {valueNode}
             {unit ? (
-              <span className={cn('font-medium text-ink-subtle', size === 'sm' ? 'text-xs' : 'text-sm')}>
+              <span
+                className={cn('font-medium text-ink-subtle', size === 'sm' ? 'text-xs' : 'text-sm')}
+              >
                 {unit}
               </span>
             ) : null}
           </span>
         )}
-        {note && !loading ? <span className="num truncate text-xs text-ink-subtle">{note}</span> : null}
+        {note && !loading ? (
+          <span className="num truncate text-xs text-ink-subtle">{note}</span>
+        ) : null}
       </dd>
     </div>
   );

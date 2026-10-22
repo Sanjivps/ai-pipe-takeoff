@@ -30,7 +30,8 @@ function rawMessage(error: unknown): string | null {
 /** A human cause for common failures; otherwise the server's own message. */
 function humanCause(error: unknown): string | null {
   if (isApiError(error)) {
-    if (error.isNetworkError) return 'The server didn’t respond. Check the connection and try again.';
+    if (error.isNetworkError)
+      return 'The server didn’t respond. Check the connection and try again.';
     if (error.status >= 500 && /internal server error/i.test(error.detail)) {
       return 'Something went wrong on the server. Try again; if it keeps happening, copy the details for support.';
     }
@@ -104,7 +105,11 @@ export function ErrorPanel({
           onClick={() => void copy()}
           className="focus-ring inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs text-ink-subtle hover:text-ink"
         >
-          {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+          {copied ? (
+            <Check className="size-3.5" aria-hidden="true" />
+          ) : (
+            <Copy className="size-3.5" aria-hidden="true" />
+          )}
           {copied ? 'Copied' : 'Copy error details'}
         </button>
       ) : null}

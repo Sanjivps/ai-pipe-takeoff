@@ -39,4 +39,3 @@ export const STATUS_SPECS: Record<Status, StatusSpec> = {
   changed: { tone: 'warning', label: 'Changed since approval' },
   failed: { tone: 'danger', label: 'Failed' },
 };
-

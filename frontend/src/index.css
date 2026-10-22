@@ -163,9 +163,9 @@
   .shimmer {
     background-image: linear-gradient(
       90deg,
-      rgb(var(--muted)) 0%,
-      rgb(var(--line) / 0.7) 40%,
-      rgb(var(--muted)) 80%
+      rgb(var(--line) / 0.55) 0%,
+      rgb(var(--line) / 0.95) 40%,
+      rgb(var(--line) / 0.55) 80%
     );
     background-size: 300% 100%;
     animation: shimmer 1.6s linear infinite;
@@ -174,7 +174,7 @@
     .shimmer {
       animation: none;
       background-image: none;
-      background-color: rgb(var(--muted));
+      background-color: rgb(var(--line) / 0.7);
     }
   }
 

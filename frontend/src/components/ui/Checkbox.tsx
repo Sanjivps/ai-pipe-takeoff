@@ -82,7 +82,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
     </span>
   );
 
-  if (!label) return <span className={cn('inline-flex', className)}>{box}</span>;
+  if (!label) return <span className={cn('inline-flex align-middle', className)}>{box}</span>;
   return (
     <div className={cn('flex items-start gap-2', className)}>
       <span className="pt-0.5">{box}</span>

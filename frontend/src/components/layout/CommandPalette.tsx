@@ -28,12 +28,12 @@ import {
   Table2,
   FileDown,
 } from 'lucide-react';
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { downloadExport, isApiError, type ExportFormat } from '@/api/client';
 import { useProjects, useSheets } from '@/api/hooks';
-import type { ProjectOut, SheetOut } from '@/api/types';
+import type { SheetOut } from '@/api/types';
 import { Kbd } from '@/components/ui/Kbd';
 import { overlayMotion } from '@/components/ui/motion-classes';
 import { toast } from '@/components/ui/toast-store';
@@ -59,6 +59,11 @@ const SEP = '\u001f';
 /** Search on the label, hint and keywords only, never on ids. */
 const filter = (value: string, search: string, keywords?: string[]) =>
   defaultFilter(value.split(SEP)[0] ?? '', search, keywords);
+
+/** cmdk value: searchable text, then the id after a separator (ignored by `filter`). */
+function itemValue(item: Pick<PaletteCommand, 'id' | 'label' | 'hint'>): string {
+  return `${item.label} ${item.hint ?? ''}`.trim() + SEP + item.id;
+}
 
 const EXPORT_LABELS: Record<ExportFormat, string> = {
   xlsx: 'Export to Excel',
@@ -146,7 +151,6 @@ function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
     navigate(to);
   };
 
-  const project: ProjectOut | undefined = projects.data?.find((p) => p.id === projectId);
   const sheetList: SheetOut[] = useMemo(() => sheets.data ?? [], [sheets.data]);
 
   const groups = useMemo(() => {
@@ -174,13 +178,11 @@ function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
 
     // ---- Project context
     if (projectId) {
-      const name = project?.name ?? 'this project';
       const toReview = sheetList.filter(needsReview);
       if (canEdit) {
         builtin({
           id: 'upload-drawings',
           label: 'Upload drawings',
-          hint: name,
           group: 'Actions',
           icon: <Upload />,
           keywords: ['add', 'pdf', 'dwg', 'dxf', 'drawing set'],
@@ -193,7 +195,10 @@ function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
       builtin({
         id: 'review-queue',
         label: toReview.length > 0 ? 'Open review queue' : 'Open review queue (all reviewed)',
-        hint: toReview.length > 0 ? `${toReview.length} ${toReview.length === 1 ? 'sheet' : 'sheets'} to review` : undefined,
+        hint:
+          toReview.length > 0
+            ? `${toReview.length} ${toReview.length === 1 ? 'sheet' : 'sheets'} to review`
+            : undefined,
         group: 'Actions',
         icon: <ListChecks />,
         keywords: ['needs review', 'next', 'check'],
@@ -207,7 +212,6 @@ function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
         builtin({
           id: `export-${format}`,
           label: EXPORT_LABELS[format],
-          hint: name,
           group: 'Actions',
           icon: format === 'pdf' ? <FileDown /> : <FileSpreadsheet />,
           keywords: ['download', 'export', format, 'takeoff'],
@@ -229,7 +233,6 @@ function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
         out.push({
           id: `tab-${path}`,
           label: `Go to ${label}`,
-          hint: name,
           group: 'Go to',
           icon,
           keywords: [label.toLowerCase(), 'tab'],
@@ -334,20 +337,57 @@ function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
     return [...byGroup.entries()].sort(([a], [b]) => rank(a) - rank(b));
     // `go` and `close` are stable enough for a palette that rebuilds on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registered, projectId, sheetId, project, sheetList, projects.data, search, canEdit, auth?.isAdmin, inViewer]);
+  }, [
+    registered,
+    projectId,
+    sheetId,
+    sheetList,
+    projects.data,
+    search,
+    canEdit,
+    auth?.isAdmin,
+    inViewer,
+  ]);
 
   const recentItems = search.trim()
     ? []
-    : recent.filter((r) => !(r.kind === 'project' && r.id === projectId && !inViewer)).slice(0, 4);
+    : recent
+        .filter((r) => !(r.kind === 'project' && r.id === projectId && !inViewer))
+        .filter((r) => !(r.kind === 'sheet' && r.id === sheetId))
+        .slice(0, 4);
+
+  // cmdk only auto-selects on search changes; select the first row once the lists load.
+  const firstValue = recentItems[0]
+    ? itemValue({
+        id: `recent-${recentItems[0].kind}-${recentItems[0].id}`,
+        label: recentItems[0].label,
+        hint: recentItems[0].hint,
+      })
+    : groups[0]?.[1][0]
+      ? itemValue(groups[0][1][0])
+      : '';
+  const [selected, setSelected] = useState('');
+  useEffect(() => {
+    if (!search && firstValue && !selected) setSelected(firstValue);
+  }, [search, firstValue, selected]);
 
   return (
-    <Command label="Command palette" loop filter={filter} className="flex flex-col">
+    <Command
+      label="Command palette"
+      loop
+      filter={filter}
+      value={selected}
+      onValueChange={setSelected}
+      className="flex flex-col"
+    >
       <div className="flex items-center gap-2.5 border-b border-line px-4">
         <Search className="size-4 shrink-0 text-ink-subtle" aria-hidden="true" />
         <Command.Input
           value={search}
           onValueChange={setSearch}
-          placeholder={projectId ? 'Search sheets, projects and actions…' : 'Search projects and actions…'}
+          placeholder={
+            projectId ? 'Search sheets, projects and actions…' : 'Search projects and actions…'
+          }
           className="h-12 min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-faint"
         />
         <Kbd>Esc</Kbd>
@@ -414,10 +454,14 @@ function Group({ heading, children }: { heading: string; children: ReactNode }) 
 function PaletteItem({ item }: { item: PaletteCommand }) {
   return (
     <Command.Item
-      value={`${item.label} ${item.hint ?? ''}${SEP}${item.id}`}
+      value={itemValue(item)}
       keywords={item.keywords?.filter(Boolean)}
       disabled={item.disabled}
-      onSelect={() => item.run()}
+      onSelect={() => {
+        // Close first, so a command that opens a dialog or navigates starts from a clean slate.
+        setCommandPaletteOpen(false);
+        item.run();
+      }}
       className={cn(
         'group/item relative flex h-9 cursor-default select-none items-center gap-2.5 rounded px-2 text-sm text-ink outline-none',
         'data-[selected=true]:bg-muted data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50',

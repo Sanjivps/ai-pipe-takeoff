@@ -83,7 +83,9 @@ function Header({
   return (
     <div className="flex items-start justify-between gap-4 px-6 pb-1 pt-5">
       <div className="min-w-0">
-        <DialogPrimitive.Title className="text-lg font-semibold text-ink">{title}</DialogPrimitive.Title>
+        <DialogPrimitive.Title className="text-lg font-semibold text-ink">
+          {title}
+        </DialogPrimitive.Title>
         {description ? (
           <DialogPrimitive.Description className="mt-1 text-sm text-ink-muted">
             {description}
@@ -191,7 +193,9 @@ export function DrawerContent({
   const ref = useRef<HTMLDivElement>(null);
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className={cn('fixed inset-0 z-overlay bg-scrim/20', overlayMotion)} />
+      <DialogPrimitive.Overlay
+        className={cn('fixed inset-0 z-overlay bg-scrim/20', overlayMotion)}
+      />
       <DialogPrimitive.Content
         ref={ref}
         onOpenAutoFocus={onOpenAutoFocus ?? ((event) => focusInitial(ref.current, event))}

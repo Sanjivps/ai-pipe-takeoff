@@ -20,4 +20,3 @@ export function useHealthState(): { state: HealthState; health: ReturnType<typeo
         : 'ai-off';
   return { state, health };
 }
-

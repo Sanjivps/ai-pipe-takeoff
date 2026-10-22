@@ -70,7 +70,10 @@ export function Field({
         </div>
         {children}
         {error ? (
-          <p id={errorId} className={cn('flex items-start gap-1 text-xs text-danger-fg', appearMotion)}>
+          <p
+            id={errorId}
+            className={cn('flex items-start gap-1 text-xs text-danger-fg', appearMotion)}
+          >
             <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </p>
