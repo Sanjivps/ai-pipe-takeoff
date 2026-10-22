@@ -46,7 +46,7 @@ Everyone signs in with their own email and password. There are three roles:
 |---|---|
 | **Admin** | Everything, plus managing users (Users page in the account menu). |
 | **Estimator** | Upload drawings, review and correct takeoffs, approve, export. |
-| **Viewer** | Read and export only. Every change is refused by the server ("View-only accounts can't make changes."); the app shows a *View only* badge. |
+| **View only** | Read and export only. Every change is refused by the server ("View-only accounts can't make changes."); the app shows a *View only* badge. |
 
 **First admin.** While no account exists the app runs as before. With `AUTH_REQUIRED=true`
 the app shows a *Set up Estimator* page instead, where the first admin is created (and

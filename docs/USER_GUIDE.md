@@ -114,7 +114,8 @@ On each sheet card:
   to undo). Do this when you finish a sheet in the viewer.
 - **More actions** (`…`): **Open in new tab**; **Edit sheet details…** (sheet number, title,
   discipline, type) when the title block was misread; **List under Plumbing** / **List under
-  Mechanical** for a plan that landed in *Other sheets*; **Re-analyze sheet**.
+  Mechanical** for a plan that landed in *Other sheets*; **Re-analyze sheet…** (asks first;
+  your corrections and items you marked verified are kept).
 - **2 to check** (amber, on the card) lists what to check on that sheet, e.g. branch sizes that
   differ from the fixture schedule; click it to read them and open the sheet.
 - *Counted twice* means another included sheet has the same number (the set was uploaded twice,
@@ -182,7 +183,7 @@ selection; dragging on an empty part of the drawing selects everything in the bo
 
 - **System**: click the right system chip (SAN, VENT, CW, HW …).
 - **Size**: pick it from the list.
-- **Existing (E)**: turn it on for existing work. Existing pipe and fittings are listed on
+- **Existing**: turn it on for existing work (marked (E) on the drawing). Existing pipe and fittings are listed on
   separate lines and left out of the totals unless you include them.
 - **Fittings and fixtures**: change the type, or a fixture's tag (as written on the plan,
   e.g. WC-1).
@@ -273,14 +274,16 @@ Open the **Takeoff** tab.
 
 ![Takeoff](screenshots/takeoff.png)
 
-- The figures show measured pipe, pipe with waste, fittings, couplings, fixtures and how many
-  sheets are reviewed. **Measured pipe by system** compares the systems; click one to filter
-  the table.
+- The project header above the tabs always shows sheets, sheets reviewed, measured pipe,
+  fittings and fixtures. The Takeoff tab adds what only the takeoff has: pipe with waste (with
+  the measured pipe it is built from), vertical pipe and couplings when there are any, and the
+  priced total when pricing is on. **Measured pipe by system** compares the systems; click one
+  to filter the table.
 - **Before you export** lists what is still open: items that need review, sheets not marked
   reviewed, pipe without a length (not-to-scale views), and what is not counted in this
   takeoff. Each line opens to the details and has a link to act on it (**Start review**,
   **Show sheets**, **Open P1.1**).
-- **Include existing work** adds the existing (E) lines; the sheet filter (*All included
+- **Include existing work** adds the existing lines; the sheet filter (*All included
   sheets*) limits the takeoff to some sheets (for an addendum or a phase).
 - The table lists pipe by system, size and material (with waste and full sticks), fittings,
   couplings, fixtures and hangers. **Show on drawing** (the eye) on a line shows its items on
