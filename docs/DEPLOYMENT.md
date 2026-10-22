@@ -142,7 +142,8 @@ TEST_POSTGRES_URL=postgresql+psycopg://estimator:pgtest@127.0.0.1:55432/estimato
 ```
 
 CI runs `test_migrations.py`, `test_auth.py` and `test_history_admin.py` this way against
-PostgreSQL 17 on every push.
+PostgreSQL 17 (pull requests, the nightly run and `make ci`, which starts a throw-away PostgreSQL
+container).
 
 ## 4. Backups
 

@@ -8,7 +8,7 @@ WEB_PORT ?= 5173
 IMAGE  ?= estimator:latest
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-backend install-frontend dev backend frontend test test-backend test-frontend eval build docker docker-run up clean
+.PHONY: help install install-backend install-frontend dev backend frontend ci test test-backend test-frontend eval build docker docker-run up clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -37,6 +37,9 @@ backend: ## Run only the API (:8000, auto-reload)
 
 frontend: ## Run only the web app dev server (:5173)
 	cd frontend && VITE_API_PROXY=http://localhost:$(API_PORT) VITE_PORT=$(WEB_PORT) npm run dev
+
+ci: ## Every CI check on this machine (backend, postgres, accuracy, frontend, licences, docker); run before pushing
+	scripts/ci_local.sh
 
 test: test-backend test-frontend ## Run every test suite
 

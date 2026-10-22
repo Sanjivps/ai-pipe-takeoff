@@ -64,7 +64,11 @@ Or in one container, on `127.0.0.1:8000` only, data in the `estimator-data` volu
 docker compose up --build
 ```
 
-Checks (what CI runs):
+Checks: `make ci` runs every CI job on this machine (backend, PostgreSQL migrations and accounts,
+accuracy, frontend, licences, Docker image; the PostgreSQL and Docker jobs need Docker running) —
+run it before pushing. GitHub Actions runs the same jobs on pull requests, once a night when `main`
+changed, and by hand (Actions › CI › Run workflow), so the private repository stays inside the free
+Actions minutes. The jobs one by one:
 
 ```bash
 cd backend && LLM_DISABLED=1 .venv/bin/pytest -o addopts="" -q     # backend tests
@@ -74,7 +78,7 @@ cd frontend && npm run typecheck && npm run lint && npm run test && npm run buil
 python3.12 scripts/generate_licenses.py --check                   # licence policy
 ```
 
-`make help` lists the other targets (`test`, `eval`, `build`, `docker`, `up`, `clean`).
+`make help` lists the other targets (`ci`, `test`, `eval`, `build`, `docker`, `up`, `clean`).
 
 ## Configuration
 

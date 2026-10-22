@@ -300,7 +300,7 @@ plastic one per stick).
   are adopted (missing tables/columns/indexes added, `audit_events.project_id` made nullable)
   and stamped `0001`. Every model change ships with a revision; `tests/test_migrations.py`
   fails when the migrated schema and the models differ.
-* **CI** (`.github/workflows/ci.yml`, every push and pull request, no secrets): backend tests
+* **CI** (`.github/workflows/ci.yml`, pull requests, nightly when `main` changed, by hand; the same jobs locally with `make ci`; no secrets): backend tests
   (`LLM_DISABLED=1`; real-set tests skip because `samples/` is not in the repository),
   migrations / accounts / history tests on PostgreSQL 17 (`tests.postgres_plugin`),
   `check_accuracy.py` against the committed baseline, frontend typecheck / lint / tests / build,

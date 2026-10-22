@@ -1,7 +1,9 @@
-# Continuous integration: pushes to main and pull requests (a branch is checked through its pull
-# request, so a Dependabot update runs once, not twice). A newer push cancels the older run.
-# Jobs run only when their part of the repository changed (the `changes` job); a manual run
-# (workflow_dispatch) runs everything. This keeps the private repository inside its Actions minutes.
+# Continuous integration, kept inside GitHub's free Actions minutes for a private repository:
+#   - pull requests (Dependabot updates included) — a newer push to the branch cancels the older run;
+#   - once a night on main, only if main changed in the last 24 hours;
+#   - by hand (Actions › CI › Run workflow), which runs every job.
+# Pushes to main do not start a run: run the same checks locally first with `make ci`
+# (scripts/ci_local.sh). Jobs run only when their part of the repository changed (`changes` job).
 #
 #   backend    pytest (vision LLM off; tests on the client's real drawings skip: samples/ is
 #              not in the repo)
@@ -17,9 +19,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 7 * * *" # nightly, 07:17 UTC
   workflow_dispatch:
 
 permissions:
@@ -53,10 +55,17 @@ jobs:
       - id: paths
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          # Everything runs on a manual run, a first push, or when the base commit is unknown.
-          if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+          if [ "$EVENT" = schedule ]; then
+            # Nightly: what main gained in the last 24 hours (nothing new, nothing runs).
+            BASE=$(git rev-list -1 --before="24 hours ago" "$GITHUB_SHA")
+            [ "$BASE" = "$GITHUB_SHA" ] && BASE=EMPTY
+          fi
+          # Everything runs on a manual run, or when the base commit is unknown.
+          if [ "$BASE" = EMPTY ]; then
+            files=""
+          elif [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             files="*"
           else
             files=$(git diff --name-only "$BASE" "$GITHUB_SHA")
@@ -211,9 +220,9 @@ jobs:
   docker:
     name: Docker image and deploy kit
     needs: changes
-    # The image and deploy kit on their own changes; on main also after app changes.
+    # The image and deploy kit on their own changes; nightly also after app changes.
     if: >-
-      needs.changes.outputs.deploy == 'true' || (github.event_name == 'push' &&
+      needs.changes.outputs.deploy == 'true' || (github.event_name != 'pull_request' &&
       (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
