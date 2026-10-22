@@ -134,7 +134,7 @@ export function ExcelTemplateCard({
             onReject={([rejection]) =>
               rejection && toast.warning('Choose an Excel workbook', rejection.reason)
             }
-            title="Drop your Excel template here, or click to choose it"
+            title="Drop the Excel template here, or choose a file"
             hint={`An .xlsx file up to ${formatBytes(MAX_TEMPLATE_BYTES)}. Your logo, header, formulas and totals stay as they are.`}
           />
         )}
@@ -196,7 +196,7 @@ export function ExcelTemplateCard({
         <Callout tone="danger" title="Couldn’t read the template file">
           {readOnly
             ? 'An estimator or an admin needs to upload it again.'
-            : 'Upload it again to keep exporting to your Excel template.'}
+            : 'Upload it again to keep exporting to the Excel template.'}
         </Callout>
         {readOnly ? null : (
           <FileDropzone

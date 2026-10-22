@@ -94,7 +94,7 @@ describe('ExcelTemplateCard', () => {
   it('offers no reuse when no other project has a template', async () => {
     templateServer(null, { 'GET /api/projects/:pid/export-template/sources': () => [] });
     renderRoute(URL);
-    await screen.findByText('Drop your Excel template here, or click to choose it');
+    await screen.findByText('Drop the Excel template here, or choose a file');
     expect(
       screen.queryByRole('button', { name: 'Use a template from another project' }),
     ).toBeNull();
@@ -104,7 +104,7 @@ describe('ExcelTemplateCard', () => {
     const { api } = templateServer();
     const { user, container } = renderRoute(URL);
     expect(
-      await screen.findByText('Drop your Excel template here, or click to choose it'),
+      await screen.findByText('Drop the Excel template here, or choose a file'),
     ).toBeInTheDocument();
 
     const input = container.querySelector('input[type=file]') as HTMLInputElement;
@@ -138,7 +138,7 @@ describe('ExcelTemplateCard', () => {
   it('refuses files that are not workbooks before uploading', async () => {
     const { api } = templateServer();
     const { container } = renderRoute(URL);
-    await screen.findByText('Drop your Excel template here, or click to choose it');
+    await screen.findByText('Drop the Excel template here, or choose a file');
     const input = container.querySelector('input[type=file]') as HTMLInputElement;
     const pdf = new File(['%PDF'], 'drawings.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [pdf] } });
@@ -159,14 +159,12 @@ describe('ExcelTemplateCard', () => {
       onMutationError: (title, detail) => toast.error(title, detail),
     });
     const { user, container } = renderRoute(URL, { queryClient });
-    await screen.findByText('Drop your Excel template here, or click to choose it');
+    await screen.findByText('Drop the Excel template here, or choose a file');
     const input = container.querySelector('input[type=file]') as HTMLInputElement;
     await user.upload(input, new File(['x'], 'old.xlsx', { type: XLSX_TYPE }));
     expect(await screen.findByText('Couldn’t use this template')).toBeInTheDocument();
     expect(screen.getByText(/old-style \.xls workbook/)).toBeInTheDocument();
-    expect(
-      screen.getByText('Drop your Excel template here, or click to choose it'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Drop the Excel template here, or choose a file')).toBeInTheDocument();
   });
 
   it('remaps a column and saves it right away', async () => {
@@ -243,7 +241,7 @@ describe('ExcelTemplateCard', () => {
     await waitFor(() => expect(calls(api, 'DELETE')).toHaveLength(1));
     expect(await screen.findByText('Excel template removed')).toBeInTheDocument();
     expect(
-      await screen.findByText('Drop your Excel template here, or click to choose it'),
+      await screen.findByText('Drop the Excel template here, or choose a file'),
     ).toBeInTheDocument();
   });
 });

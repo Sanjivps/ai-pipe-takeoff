@@ -30,18 +30,25 @@ afterEach(() => {
 });
 
 describe('Takeoff export menu', () => {
-  it('offers the Excel template export only when the project has a template', async () => {
-    mockProjectServer({ sheets, takeoff: makeTakeoff() });
+  it('exports the standard workbook from the main button when there is no template', async () => {
+    const { api } = mockProjectServer(
+      { sheets, takeoff: makeTakeoff() },
+      { 'GET /api/projects/:pid/export.xlsx': download('riverside-takeoff.xlsx') },
+    );
     const { user } = renderRoute(URL);
-    await screen.findByRole('button', { name: 'Export to Excel' });
+    await user.click(await screen.findByRole('button', { name: 'Export to Excel' }));
+    expect(await screen.findByText('riverside-takeoff.xlsx')).toBeInTheDocument();
+    expect(
+      api.calls.find((c) => c.path.endsWith('/export.xlsx'))?.query.get('template'),
+    ).toBeNull();
     await user.click(screen.getByRole('button', { name: 'More export options' }));
     await screen.findByRole('menuitem', { name: /Export marked-up PDF/ });
     expect(
-      screen.queryByRole('menuitem', { name: /Export to your Excel template/ }),
+      screen.queryByRole('menuitem', { name: /Export standard Excel workbook/ }),
     ).not.toBeInTheDocument();
   });
 
-  it('fills the Excel template with the current filters', async () => {
+  it('fills the Excel template from the main button, with the current filters', async () => {
     const { api } = mockProjectServer(
       {
         sheets,
@@ -52,16 +59,34 @@ describe('Takeoff export menu', () => {
     );
     const { user } = renderRoute(URL);
     await user.click(await screen.findByRole('switch', { name: 'Include existing work' }));
-    await user.click(screen.getByRole('button', { name: 'More export options' }));
-    await user.click(
-      await screen.findByRole('menuitem', {
-        name: /Export to your Excel template.*ACME takeoff form/,
-      }),
-    );
+    const main = await screen.findByRole('button', { name: 'Export to Excel template' });
+    expect(main).toHaveAttribute('title', 'Fills ACME takeoff form.xlsx');
+    expect(screen.queryByRole('button', { name: 'Export to Excel' })).toBeNull();
+    await user.click(main);
     expect(await screen.findByText('riverside-takeoff-template.xlsx')).toBeInTheDocument();
     const call = api.calls.find((c) => c.path.endsWith('/export.xlsx'));
     expect(call?.query.get('template')).toBe('1');
     expect(call?.query.get('include_existing')).toBe('true');
+  });
+
+  it('keeps the standard workbook in the menu when a template is set', async () => {
+    const { api } = mockProjectServer(
+      {
+        sheets,
+        takeoff: makeTakeoff(),
+        settings: makeSettings({ export_template: makeTemplate() }),
+      },
+      { 'GET /api/projects/:pid/export.xlsx': download('riverside-takeoff.xlsx') },
+    );
+    const { user } = renderRoute(URL);
+    await screen.findByRole('button', { name: 'Export to Excel template' });
+    await user.click(screen.getByRole('button', { name: 'More export options' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Export standard Excel workbook/ }),
+    );
+    expect(await screen.findByText('riverside-takeoff.xlsx')).toBeInTheDocument();
+    const call = api.calls.find((c) => c.path.endsWith('/export.xlsx'));
+    expect(call?.query.get('template')).toBeNull();
   });
 
   it('downloads takeoff lines or every counted item as CSV', async () => {

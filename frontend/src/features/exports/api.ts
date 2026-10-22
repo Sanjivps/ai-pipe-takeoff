@@ -190,10 +190,10 @@ const EXTRA_LABELS: Record<ExtraExport, string> = {
   items: 'item list',
 };
 
-/** "Couldn’t export to your Excel template" / "Couldn’t export the item list". */
+/** "Couldn’t export to the Excel template" / "Couldn’t export the item list". */
 const failureTitle = (kind: ExtraExport) =>
   kind === 'template'
-    ? `Couldn’t export to your ${EXTRA_LABELS.template}`
+    ? `Couldn’t export to the ${EXTRA_LABELS.template}`
     : `Couldn’t export the ${EXTRA_LABELS[kind]}`;
 
 /**

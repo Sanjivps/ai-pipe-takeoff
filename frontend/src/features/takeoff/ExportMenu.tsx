@@ -1,6 +1,8 @@
 /**
- * The Takeoff tab's exports in one control: "Export to Excel" (the standard workbook) with a
- * menu beside it for the client's own form, the CSVs, the marked-up PDF and printing. Every
+ * The Takeoff tab's exports in one control. The main button exports to Excel: into the
+ * project's Excel template when one is set in Settings ("Export to Excel template"), else the
+ * standard workbook ("Export to Excel"). The menu beside it has the other Excel file (the
+ * standard workbook, when a template is set), the CSVs, the marked-up PDF and printing. Every
  * export uses the takeoff's current filters (existing work, sheets). The ⌘K palette's export
  * commands run the same downloads.
  */
@@ -50,13 +52,16 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
   const exporter = useExport(projectId, query);
   const extra = useExtraExport(projectId, query);
   const busy = exporter.pending !== null || extra.pending !== null;
-  const otherBusy = busy && exporter.pending !== 'xlsx';
+  // The main button exports into the client's template when there is one.
+  const mainPending = template ? extra.pending === 'template' : exporter.pending === 'xlsx';
+  const runMain = () => void (template ? extra.run('template') : exporter.run('xlsx'));
+  const otherBusy = busy && !mainPending;
 
   useRegisterCommands(
     [
       {
         id: 'export-xlsx',
-        label: 'Export to Excel',
+        label: template ? 'Export standard Excel workbook' : 'Export to Excel',
         icon: <FileSpreadsheet />,
         disabled: busy,
         run: () => void exporter.run('xlsx'),
@@ -79,7 +84,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
         ? [
             {
               id: 'export-template',
-              label: 'Export to your Excel template',
+              label: 'Export to the Excel template',
               hint: template.filename,
               icon: <FileSpreadsheet />,
               disabled: busy,
@@ -99,42 +104,42 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
       <Button
         variant={variant}
         leftIcon={<FileSpreadsheet />}
-        loading={exporter.pending === 'xlsx'}
+        loading={mainPending}
         disabled={otherBusy}
-        onClick={() => void exporter.run('xlsx')}
+        onClick={runMain}
+        title={template ? `Fills ${template.filename}` : undefined}
         className="rounded-r-none"
       >
-        Export to Excel
+        {template ? 'Export to Excel template' : 'Export to Excel'}
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
             variant={variant}
             aria-label="More export options"
-            disabled={exporter.pending === 'xlsx'}
+            disabled={mainPending}
             className={cn(
               '-ml-px rounded-l-none px-2',
               primary ? 'border-l border-l-accent-active/60' : '',
             )}
           >
-            {working && working !== 'xlsx' ? (
-              <Spinner size="xs" />
-            ) : (
-              <ChevronDown aria-hidden="true" />
-            )}
+            {working && !mainPending ? <Spinner size="xs" /> : <ChevronDown aria-hidden="true" />}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-[22rem]">
           {template ? (
             <>
-              <DropdownMenuLabel>Your Excel template</DropdownMenuLabel>
+              <DropdownMenuLabel>Excel</DropdownMenuLabel>
               <DropdownMenuItem
                 icon={<FileSpreadsheet />}
                 className={TWO_LINE}
                 disabled={busy}
-                onSelect={() => void extra.run('template')}
+                onSelect={() => void exporter.run('xlsx')}
               >
-                <ItemText title="Export to your Excel template" hint={template.filename} />
+                <ItemText
+                  title="Export standard Excel workbook"
+                  hint="Summary, pipe, fittings, fixtures and hangers on separate tabs"
+                />
               </DropdownMenuItem>
               <DropdownMenuSeparator />
             </>
