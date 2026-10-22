@@ -100,24 +100,38 @@ def _clean_size(size: Optional[float]) -> Optional[float]:
     return round(float(size), 4)
 
 
+def _in_sentence(name: str) -> str:
+    """A type name after a size or "Existing": 'Tee' -> 'tee', 'Water closet' -> 'water closet';
+    an acronym keeps its case ('P/T port', 'WC')."""
+    if len(name) > 1 and name[0].isupper() and not (name[1].isupper() or name[1] == "/"):
+        return name[0].lower() + name[1:]
+    return name
+
+
 def row_label(category: str, system: Optional[str], item_type: Optional[str], size: Optional[float], existing: bool) -> str:
+    """'2" Domestic Cold Water', '1/2" tee — Domestic Hot Water', '3/4" valve', 'Floor drain',
+    'Existing 4" wye': the type is lower case after a size, as in '1/2" 90° elbow' (system
+    names are proper names and keep their case)."""
     size_text = size_label(size)
+    proper = False  # the label starts with a system name
     if category == "pipe":
         name = system_name(system)
         if name:
-            label = f"{size_text} {name}" if size_text else f"{name}, size not stated"
+            label = f"{size_text} {name}" if size_text else f"{name}, no size"
+            proper = not size_text
         else:  # no system ("No system" rows)
-            label = f"{size_text} pipe, no system" if size_text else "Pipe, no system, size not stated"
+            label = f"{size_text} pipe, no system" if size_text else "Pipe, no system, no size"
     elif category == "fitting":
-        label = f"{size_text} {fitting_name(item_type)}" if size_text else fitting_name(item_type)
+        name = fitting_name(item_type)
+        label = f"{size_text} {_in_sentence(name)}" if size_text else name
     elif category == "valve":
-        label = f"{size_text} Valve" if size_text else "Valve, size not stated"
+        label = f"{size_text} valve" if size_text else "Valve, no size"
     else:
         label = fixture_name(item_type)
     if category in ("fitting", "valve") and system:
         label = f"{label} — {system_name(system)}"
     if existing:
-        label = f"Existing {label}"
+        label = f"Existing {label if proper else _in_sentence(label)}"
     return label
 
 

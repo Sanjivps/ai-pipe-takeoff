@@ -345,3 +345,20 @@ def test_report_status_of_a_riser_diagram_is_not_a_manual_takeoff():
     sparse = _sheet("s8", "P3.0", vector=False, status="skipped", scale=None)
     assert report._status_text(sparse) == "Manual takeoff only"
     assert report._status_text(_sheet("s9", "G0.0", status="skipped", included=False)) == "Listed, not analyzed"
+
+
+def test_row_labels_lower_case_the_type_after_a_size():
+    """'1/2" tee' reads like '1/2" 90° elbow'; acronyms and system names keep their case."""
+    assert compare.row_label("fitting", None, "tee", 0.5, False) == '1/2" tee'
+    assert compare.row_label("fitting", None, "elbow_90", 0.5, False) == '1/2" 90° elbow'
+    assert compare.row_label("fitting", "SAN", "wye", 4.0, False) == '4" wye — Sanitary / Waste'
+    assert compare.row_label("fitting", None, "pt_port", 0.5, False) == '1/2" P/T port'
+    assert compare.row_label("fitting", None, "tee", None, False) == "Tee"
+    assert compare.row_label("valve", None, None, 0.5, False) == '1/2" valve'
+    assert compare.row_label("valve", None, None, None, False) == "Valve, no size"
+    assert compare.row_label("fitting", None, "tee", None, True) == "Existing tee"
+    assert compare.row_label("pipe", "SAN", None, None, True) == "Existing Sanitary / Waste, no size"
+    assert compare.row_label("pipe", None, None, None, True) == "Existing pipe, no system, no size"
+    for label in (compare.row_label("fitting", None, code, 2.0, False) for code in
+                  ("tee", "wye", "cross", "reducer", "union", "strainer", "coupling", "cap")):
+        assert re.fullmatch(r'2" [a-z].*', label), label
