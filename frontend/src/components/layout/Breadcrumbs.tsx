@@ -9,7 +9,8 @@ import { useCurrentBreadcrumbs, type Crumb } from './breadcrumbs-context';
 export function Breadcrumbs({ items, className }: { items?: Crumb[]; className?: string }) {
   const current = useCurrentBreadcrumbs();
   const crumbs = items ?? current;
-  if (crumbs.length === 0) return null;
+  // Keep the slot before the page sets its trail, so the top bar doesn't reflow.
+  if (crumbs.length === 0) return <div aria-hidden="true" className={cn('min-w-0', className)} />;
 
   return (
     <nav aria-label="Breadcrumb" className={cn('min-w-0', className)}>

@@ -87,7 +87,7 @@ function ScrollFade() {
       ref={ref}
       aria-hidden="true"
       className={cn(
-        'pointer-events-none sticky bottom-0 -mx-6 -mt-8 h-8 bg-gradient-to-t from-surface to-transparent transition-opacity duration-fast',
+        'pointer-events-none sticky -bottom-4 -mx-6 -mt-12 h-12 rounded-b-lg bg-gradient-to-t from-surface from-20% to-transparent transition-opacity duration-fast',
         more ? 'opacity-100' : 'opacity-0',
       )}
     />
@@ -104,12 +104,7 @@ export function ShortcutsDialog() {
   const { pathname } = useLocation();
   const [showViewer, setShowViewer] = useState(false);
   const viewerId = useId();
-  const viewerRef = useRef<HTMLDivElement>(null);
   const page = pageShortcuts(pathname);
-
-  useEffect(() => {
-    if (showViewer) viewerRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [showViewer]);
 
   return (
     <Dialog
@@ -148,7 +143,6 @@ export function ShortcutsDialog() {
         </div>
         <div
           id={viewerId}
-          ref={viewerRef}
           hidden={!showViewer}
           className="mt-3 gap-x-8 duration-base animate-in fade-in-0 sm:columns-2"
         >
