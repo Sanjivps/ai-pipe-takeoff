@@ -1007,6 +1007,43 @@ describe('SheetViewer', () => {
     }
   });
 
+  it('marking a sheet reviewed offers the next sheet to review; unmarking is silent', async () => {
+    const initial = detail();
+    let current = initial.sheet;
+    const next = makeSheet({ id: 'p-next', sheet_number: 'P1.0B', reviewed: false });
+    const done = makeSheet({ id: 'p-done', sheet_number: 'P1.0C', reviewed: true });
+    const { user, router, state } = setup(initial, {
+      'GET /api/projects/proj/sheets': () => [current, next, done],
+      [`PATCH /api/sheets/${SHEET_ID}`]: ({ body }) => {
+        current = { ...current, ...(body as Partial<typeof current>) };
+        state.detail = { ...state.detail, sheet: current };
+        return current;
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Mark sheet reviewed' }));
+    const toast = (await screen.findByText('Sheet reviewed', { selector: 'li *' })).closest('li')!;
+    // Two flagged pipes are still open here: said in the toast, without a confirm dialog.
+    expect(toast).toHaveTextContent('2 items still need review · 1 sheet left to review');
+
+    // Unmarking raises no toast (the one above is dismissed first).
+    await user.click(within(toast).getByRole('button', { name: /dismiss|close/i }));
+    await waitFor(() =>
+      expect(screen.queryByText('Sheet reviewed', { selector: 'li *' })).toBeNull(),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Sheet reviewed', pressed: true }));
+    await waitFor(() => expect(current.reviewed).toBe(false));
+    expect(screen.queryByText('Sheet reviewed', { selector: 'li *' })).toBeNull();
+
+    // Marked again: the toast's action opens the next sheet in review mode.
+    await user.click(await screen.findByRole('button', { name: 'Mark sheet reviewed' }));
+    const again = (await screen.findByText('Sheet reviewed', { selector: 'li *' })).closest('li')!;
+    await user.click(within(again).getByRole('button', { name: 'Review next sheet' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/projects/proj/sheets/p-next'),
+    );
+    expect(router.state.location.search).toBe('?review=1');
+  });
+
   it('shows a clear message when the sheet no longer exists', async () => {
     mockApi({
       'GET /api/meta': makeMeta(),

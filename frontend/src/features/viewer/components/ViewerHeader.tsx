@@ -43,6 +43,7 @@ import {
   PopoverTrigger,
   ProgressBar,
   StatusBadge,
+  toast,
   Tooltip,
 } from '@/components/ui';
 import { formatInteger } from '@/lib/format';
@@ -58,7 +59,7 @@ import {
 } from '../lib/measure';
 import { adjacentSheets } from '../lib/sheetNav';
 import { displayTitle } from '../lib/text';
-import { groupSheets, SHEET_GROUPS } from '@/features/projects/sheetModel';
+import { groupSheets, needsReview, SHEET_GROUPS } from '@/features/projects/sheetModel';
 import { ScaleCard } from '../inspector/ScaleCard';
 import { SCALE_SECTION_ID } from '../inspector/SheetPanel';
 import { useViewerModel, useViewerServices } from '../state/context';
@@ -385,14 +386,61 @@ function MoreMenu({ sheet, readOnly }: { sheet: SheetOut; readOnly: boolean }) {
   );
 }
 
+/**
+ * The next takeoff sheet to review after this one, in the Sheets tab's order (plumbing,
+ * mechanical, other), and how many are left besides this one.
+ */
+function useNextToReview(sheet: SheetOut): { next: SheetOut | null; left: number } {
+  const { data: sheets = [] } = useSheets(sheet.project_id);
+  const g = groupSheets(sheets);
+  const left = [...g.plumbing, ...g.mechanical, ...g.other].filter(
+    (s) => s.id !== sheet.id && needsReview(s),
+  );
+  return { next: left[0] ?? null, left: left.length };
+}
+
 export function ViewerHeader({ nav }: { nav: SheetNav }) {
   const { detail, reviewQueue } = useViewerModel();
   const { readOnly = false } = useViewerServices();
   const sheet = detail.sheet;
   const updateSheet = useUpdateSheet(sheet.project_id);
   const job = useJobProgress();
+  const navigate = useNavigate();
+  const { next, left } = useNextToReview(sheet);
   // Once nothing is left to review, marking the sheet reviewed is the next step.
   const ready = reviewQueue.length === 0 && !sheet.reviewed;
+  const nextHref = next ? `${nav.sheetHref(next.id)}?review=1` : null;
+
+  // Marking reviewed says what is next (no confirm, no auto-advance); unmarking is silent.
+  const toggleReviewed = () => {
+    if (sheet.reviewed) {
+      updateSheet.mutate({ sheetId: sheet.id, patch: { reviewed: false } });
+      return;
+    }
+    const open = reviewQueue.length;
+    const sheetsLeft = `${formatInteger(left)} ${left === 1 ? 'sheet' : 'sheets'} left to review`;
+    updateSheet.mutate(
+      { sheetId: sheet.id, patch: { reviewed: true } },
+      {
+        onSuccess: () => {
+          const description =
+            open > 0
+              ? `${formatInteger(open)} ${open === 1 ? 'item still needs' : 'items still need'} review · ${sheetsLeft}`
+              : nextHref
+                ? sheetsLeft
+                : 'Every takeoff sheet is reviewed';
+          toast.success('Sheet reviewed', description, {
+            action: nextHref
+              ? { label: 'Review next sheet', onClick: () => navigate(nextHref) }
+              : {
+                  label: 'View takeoff',
+                  onClick: () => navigate(`/projects/${sheet.project_id}/takeoff`),
+                },
+          });
+        },
+      },
+    );
+  };
 
   return (
     <header className="relative flex h-[52px] shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
@@ -439,9 +487,7 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
             variant={ready ? 'primary' : 'secondary'}
             aria-pressed={sheet.reviewed}
             leftIcon={sheet.reviewed ? <CircleCheck className="text-success" /> : <Check />}
-            onClick={() =>
-              updateSheet.mutate({ sheetId: sheet.id, patch: { reviewed: !sheet.reviewed } })
-            }
+            onClick={toggleReviewed}
             className={cn(
               sheet.reviewed &&
                 'border-success/30 bg-success-subtle text-success-fg hover:bg-success-subtle',
@@ -453,6 +499,18 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
             </span>
           </Button>
         )}
+        {!readOnly && sheet.reviewed && next && nextHref ? (
+          <Tooltip content={`Opens ${sheetLabel(next)}`}>
+            <Link
+              to={nextHref}
+              className={buttonClasses({ variant: 'secondary', size: 'sm', className: 'shrink-0' })}
+            >
+              <span className="max-lg:hidden">Next to review</span>
+              <ChevronRight aria-hidden="true" />
+              <span className="sr-only lg:hidden">Next to review: {sheetLabel(next)}</span>
+            </Link>
+          </Tooltip>
+        ) : null}
         <MoreMenu sheet={sheet} readOnly={readOnly} />
       </div>
 
