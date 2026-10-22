@@ -195,6 +195,12 @@ export class ViewportController {
     this.set(panBy(this.v, dx, dy));
   }
 
+  /** Pan by a fraction of the container size (arrow keys); immediate, no animation. */
+  panByFraction(fx: number, fy: number): void {
+    this.cancelAnimation();
+    this.panBy(fx * this.size.width, fy * this.size.height);
+  }
+
   fit(animate = true): void {
     if (this.size.width <= 0 || this.size.height <= 0) return;
     const target = fitSheet(this.sheet, this.size);

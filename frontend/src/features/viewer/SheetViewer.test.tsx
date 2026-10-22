@@ -863,6 +863,57 @@ describe('SheetViewer', () => {
     }
   });
 
+  it('pans the drawing with the arrow keys when it has focus, never from the table', async () => {
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 1000, height: 700 }));
+    try {
+      const { user, container } = setup();
+      await screen.findByRole('heading', { name: 'P1.0A' });
+      const drawing = screen.getByRole('group', { name: /^Drawing P1\.0A\. Arrow keys pan/ });
+      expect(drawing).toHaveAttribute('tabindex', '0');
+      expect(drawing).toHaveAttribute('aria-roledescription', 'drawing');
+      const svg = container.querySelector<SVGSVGElement>('svg.sv-canvas')!;
+      const viewBox = () => svg.getAttribute('viewBox');
+      await waitFor(() => expect(viewBox()).not.toBeNull());
+      // Zoom in so there is somewhere to pan to.
+      const zoomIn = screen.getByRole('button', { name: 'Zoom in' });
+      for (let i = 0; i < 4; i += 1) await user.click(zoomIn);
+      let before = viewBox();
+      await waitFor(
+        () => {
+          const now = viewBox();
+          expect(now).toBe(before);
+          before = now;
+        },
+        { timeout: 2000, interval: 300 },
+      );
+      const origin = () => viewBox()!.split(' ').slice(0, 2).map(Number) as [number, number];
+      const start = origin();
+
+      drawing.focus();
+      await user.keyboard('{ArrowRight}');
+      await waitFor(() => expect(origin()[0]).toBeGreaterThan(start[0]));
+      const afterRight = origin();
+      await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+      await waitFor(() => expect(origin()[1]).toBeGreaterThan(afterRight[1]));
+      const panned = viewBox();
+
+      // Arrow keys in the items table move the active row and leave the drawing alone.
+      const table = screen.getByRole('region', { name: 'Items' });
+      await user.click(within(table).getByRole('tab', { name: /Pipes/ }));
+      const grid = within(table).getByRole('grid', { name: 'Pipes' });
+      const first = grid.querySelector<HTMLElement>('tbody tr[tabindex="0"]')!;
+      first.focus();
+      await user.keyboard('{ArrowDown}');
+      expect(grid.querySelector('tr[data-index="1"]')).toHaveFocus();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(viewBox()).toBe(panned);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
   it('shows a clear message when the sheet no longer exists', async () => {
     mockApi({
       'GET /api/meta': makeMeta(),

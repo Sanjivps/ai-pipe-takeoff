@@ -209,6 +209,7 @@ const LayersSection = memo(function LayersSection({
   const pipeCount = ordered.filter((s) => s.classification != null).length;
   const collapsedCount = Math.min(ordered.length, pipeCount + COLLAPSED_OTHER_STYLES);
   const styles = showAll ? ordered : ordered.slice(0, collapsedCount);
+  const selectLabels = useMemo(() => lineStyleSelectLabels(ordered), [ordered]);
   if (ordered.length === 0) return null;
 
   const options = [
@@ -289,7 +290,7 @@ const LayersSection = memo(function LayersSection({
             ) : (
               <Select
                 size="sm"
-                aria-label={`What the ${describeLineStyle(style).toLowerCase()} is`}
+                aria-label={selectLabels.get(style.style)}
                 disabled={busy}
                 value={style.classification ?? NOT_PIPE}
                 options={options}
@@ -313,6 +314,28 @@ const LayersSection = memo(function LayersSection({
     </InspectorSection>
   );
 });
+
+/**
+ * A distinct accessible name per line-style select: what the row shows (weight, pattern,
+ * colour, line count), plus "style 2 of 3" when two rows still read the same.
+ */
+function lineStyleSelectLabels(styles: readonly StyleStatOut[]): Map<string, string> {
+  const base = styles.map(
+    (s) => `What the ${describeLineStyle(s).toLowerCase()} is (${pluralize(s.n_segments, 'line')})`,
+  );
+  const totals = new Map<string, number>();
+  for (const b of base) totals.set(b, (totals.get(b) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const out = new Map<string, string>();
+  styles.forEach((s, i) => {
+    const b = base[i]!;
+    const n = totals.get(b) ?? 1;
+    const k = (seen.get(b) ?? 0) + 1;
+    seen.set(b, k);
+    out.set(s.style, n > 1 ? `${b}, style ${k} of ${n}` : b);
+  });
+  return out;
+}
 
 /** "3 things to check": the first one shown, the rest on request. */
 function SheetChecks({ checks }: { checks: readonly string[] }) {

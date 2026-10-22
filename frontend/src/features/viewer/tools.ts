@@ -25,7 +25,7 @@ export const TOOLS: readonly ToolInfo[] = [
     id: 'pipe',
     name: 'Draw pipe',
     key: 'p',
-    hint: 'Click to add points. Double-click or press Enter to finish. Shift keeps 45° angles.',
+    hint: 'Click to add points · Enter to finish · Shift for 45°',
   },
   {
     id: 'fixture',
@@ -55,7 +55,7 @@ export const TOOLS: readonly ToolInfo[] = [
     id: 'measure',
     name: 'Measure',
     key: 'm',
-    hint: 'Click points along a run. Double-click or press Enter to finish. Measurements aren’t saved.',
+    hint: 'Click points along a run · Enter to finish · Not saved',
   },
 ];
 
@@ -92,6 +92,10 @@ export const SHORTCUT_GROUPS: readonly { title: string; items: readonly Shortcut
       { combo: '+', label: 'Zoom in' },
       { combo: '-', label: 'Zoom out' },
       { combo: 'space', label: 'Hold to pan' },
+      {
+        combo: 'arrowup / arrowdown / arrowleft / arrowright',
+        label: 'Pan the drawing (Shift for larger steps)',
+      },
       { combo: 't', label: 'Show or hide the items table' },
       { combo: '[', label: 'Previous sheet' },
       { combo: ']', label: 'Next sheet' },

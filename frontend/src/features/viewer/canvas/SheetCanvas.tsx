@@ -142,9 +142,13 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
   return (
     <div
       ref={containerRef}
-      tabIndex={-1}
-      aria-label={`Drawing ${sheet.sheet_number ?? ''}`.trim()}
-      className="relative h-full w-full touch-none select-none overflow-hidden bg-line outline-none"
+      // A Tab stop: arrow keys pan, + / - zoom, 0 fits (useCanvasInput, viewer hotkeys).
+      tabIndex={0}
+      role="group"
+      aria-roledescription="drawing"
+      aria-label={`${sheet.sheet_number ? `Drawing ${sheet.sheet_number}` : 'Drawing'}. Arrow keys pan, plus and minus zoom.`}
+      aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight + - 0"
+      className="relative h-full w-full touch-none select-none overflow-hidden bg-line outline-none after:pointer-events-none after:absolute after:inset-0 after:z-20 focus-visible:after:shadow-[inset_0_0_0_2px_rgb(var(--ring))]"
     >
       <svg
         ref={svgRef}

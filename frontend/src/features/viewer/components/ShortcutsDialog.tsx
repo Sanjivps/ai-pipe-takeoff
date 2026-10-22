@@ -34,7 +34,11 @@ export function ShortcutsDialog() {
                 {group.items.map((item) => (
                   <li key={item.combo} className="flex items-center justify-between gap-4 text-sm">
                     <span className="text-ink">{item.label}</span>
-                    <Kbd combo={item.combo} />
+                    <span className="flex shrink-0 items-center gap-1">
+                      {item.combo.split(' / ').map((combo) => (
+                        <Kbd key={combo} combo={combo} />
+                      ))}
+                    </span>
                   </li>
                 ))}
               </ul>

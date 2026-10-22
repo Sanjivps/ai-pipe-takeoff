@@ -57,9 +57,7 @@ export function placeRiserLabels(
     y1: r.y + MARKER_HALF * mk,
   }));
   const placed: Box[] = [];
-  const order = risers
-    .map((r, i) => ({ r, i }))
-    .sort((a, b) => a.r.y - b.r.y || a.r.x - b.r.x);
+  const order = risers.map((r, i) => ({ r, i })).sort((a, b) => a.r.y - b.r.y || a.r.x - b.r.x);
   const out: RiserLabelPlacement[] = [];
   const free = (box: Box) =>
     !placed.some((p) => overlaps(p, box)) && !markers.some((m) => overlaps(m, box));

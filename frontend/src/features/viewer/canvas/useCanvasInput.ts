@@ -487,6 +487,35 @@ export function useCanvasInput({
       if (hit) actions.focusItem(hit.key);
     };
 
+    /**
+     * Arrow keys pan the drawing while it has focus (it is a Tab stop, and a click focuses
+     * it): 10% of the view per press, 50% with Shift, repeating while held. Bound to the
+     * canvas, never the window, so the table, menus and inputs keep their arrow keys.
+     */
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest(
+            'input, textarea, select, [role="dialog"], [data-radix-popper-content-wrapper], [data-canvas-ui]',
+          ))
+      )
+        return;
+      const f = e.shiftKey ? 0.5 : 0.1;
+      const step: Record<string, [number, number]> = {
+        ArrowRight: [-f, 0],
+        ArrowLeft: [f, 0],
+        ArrowDown: [0, -f],
+        ArrowUp: [0, f],
+      };
+      const d = step[e.key];
+      if (!d) return;
+      e.preventDefault();
+      controller.panByFraction(d[0], d[1]);
+    };
+
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
     // Middle-button drag pans; stop the browser's autoscroll from starting.
     const onMouseDown = (e: MouseEvent) => {
@@ -509,6 +538,7 @@ export function useCanvasInput({
     el.addEventListener('dblclick', onDoubleClick);
     el.addEventListener('contextmenu', onContextMenu);
     el.addEventListener('mousedown', onMouseDown);
+    el.addEventListener('keydown', onKeyDown);
     updateCursor();
 
     return () => {
@@ -525,6 +555,7 @@ export function useCanvasInput({
       el.removeEventListener('dblclick', onDoubleClick);
       el.removeEventListener('contextmenu', onContextMenu);
       el.removeEventListener('mousedown', onMouseDown);
+      el.removeEventListener('keydown', onKeyDown);
       store.set({ draft: EMPTY_DRAFT, dragBox: null, hovered: null });
     };
   }, [containerRef, tooltipRef, services]);

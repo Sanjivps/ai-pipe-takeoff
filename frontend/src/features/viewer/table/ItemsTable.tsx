@@ -3,7 +3,7 @@
  * Clicking a row selects the item and brings it into view. Rows are windowed so sheets with
  * thousands of pipes scroll smoothly. The table's height can be dragged and is remembered.
  */
-import { Check, ChevronDown, ChevronUp } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Link2 } from 'lucide-react';
 import {
   useEffect,
   useId,
@@ -20,7 +20,7 @@ import {
 import type { FittingOut, FixtureOut, ItemKind, PipeOut } from '@/api/types';
 import {
   Button,
-  Checkbox,
+  Switch,
   ColorDot,
   CountBadge,
   IconButton,
@@ -676,11 +676,16 @@ export function ItemsTable() {
               options={FILTERS}
             />
             {referenceCount > 0 ? (
-              <Checkbox
+              <Switch
+                size="sm"
                 checked={hideReference}
                 onCheckedChange={(v) => store.set({ hideReference: v })}
-                label={`Hide reference-only items (${formatInteger(referenceCount)})`}
-                className="text-xs max-lg:hidden"
+                label={
+                  <span className="whitespace-nowrap text-xs font-normal text-ink-muted">
+                    Hide reference-only items ({formatInteger(referenceCount)})
+                  </span>
+                }
+                className="items-center gap-2 max-lg:hidden"
               />
             ) : null}
           </>
@@ -801,7 +806,9 @@ export function ItemsTable() {
                       data-reference={ref ? 'true' : undefined}
                       className={cn(
                         'outline-offset-[-2px]',
-                        ref && 'text-ink-subtle [&_td]:opacity-70',
+                        // Full-strength ink-subtle, never opacity (keeps WCAG AA contrast);
+                        // the link icon in the first cell is the visual cue.
+                        ref && 'text-ink-subtle',
                       )}
                       onClick={(e) => {
                         setActiveIndex(index);
@@ -813,6 +820,13 @@ export function ItemsTable() {
                     >
                       {columns.map((c, ci) => (
                         <TD key={c.key} numeric={c.numeric} truncate>
+                          {ci === 0 && refText ? (
+                            <Link2
+                              aria-hidden="true"
+                              data-reference-icon=""
+                              className="mr-1.5 inline size-3.5 shrink-0 align-[-3px] text-ink-subtle"
+                            />
+                          ) : null}
                           {c.render(entry)}
                           {ci === 0 && refText ? (
                             <span className="sr-only">. {refText}</span>

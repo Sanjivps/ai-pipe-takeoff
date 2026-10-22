@@ -75,9 +75,15 @@ export function useViewerActions(
           hovered: null,
           toolPicker: needsType ? tool : null,
           calibrateViewId: null,
-          // New pipe starts in the sheet's main system, never "no system" by default.
-          ...(tool === 'pipe' && isUnknownSystem(s.pipeDefaults.system)
-            ? { pipeDefaults: { ...s.pipeDefaults, ...commonPipe(modelRef.current) } }
+          // New pipe starts like the selected pipe, else in the sheet's main system and size,
+          // never "no system" and never whatever was last edited on another sheet.
+          ...(tool === 'pipe' && s.tool !== 'pipe'
+            ? {
+                pipeDefaults: {
+                  ...s.pipeDefaults,
+                  ...pipeSeed(modelRef.current, entriesOf(s.selection)),
+                },
+              }
             : {}),
         });
       },
@@ -228,6 +234,20 @@ export function commonPipe(
       bySize.set(p.size_in, (bySize.get(p.size_in) ?? 0) + 1);
   const size = [...bySize.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   return { system, size_in: size };
+}
+
+/**
+ * What a newly drawn pipe starts as: the one selected pipe's system and size when it has a
+ * system, else the sheet's most used system and size (empty when the sheet has no pipe).
+ */
+export function pipeSeed(
+  model: Pick<ViewerModel, 'detail'> | null,
+  selected: readonly AnyItem[],
+): { system: string; size_in: number | null } | Record<string, never> {
+  const only = selected.length === 1 ? selected[0] : undefined;
+  if (only?.kind === 'pipe' && !isUnknownSystem(only.item.system))
+    return { system: only.item.system.toUpperCase(), size_in: only.item.size_in };
+  return commonPipe(model);
 }
 
 /** Two clicks this close (screen px) count as a double click on the same spot. */
