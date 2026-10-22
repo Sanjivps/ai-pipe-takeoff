@@ -780,16 +780,31 @@ def repair_label_text(text: str) -> str:
     """Restore what a low-resolution scan loses in a pipe label; other text is returned as is.
 
     ``3W`` -> ``3"W``, ``4'S`` -> ``4"S``, ``1 1/4"°CW`` -> ``1 1/4"CW``, ``2"V.`` -> ``2"V``,
-    ``34"CW`` -> ``3/4"CW`` (and ``12"CW`` -> ``1/2"CW`` on small-pipe systems only). Only
+    ``34"CW`` -> ``3/4"CW`` (and ``12"CW`` -> ``1/2"CW`` on small-pipe systems only),
+    ``2VCl`` -> ``2"V CI`` (an I read as l, the space before a material lost). Only
     applied when the system token is a known abbreviation and the result parses as a label.
     """
     from app.systems import ALIAS_TO_SYSTEM
 
     raw = text.strip().rstrip(".,").replace('"°', '"').replace('°"', '"')
+    if "l" in raw and not re.search(r"[a-km-z]", raw):
+        raw = raw.replace("l", "I")  # a lowercase l in capitals is an I misread ('CI', cast iron)
     m = _SCAN_LABEL_RE.match(raw)
-    if m is None or m.group("sys") not in ALIAS_TO_SYSTEM:
+    if m is None:
         return text
-    size, mark, system = m.group("size"), m.group("mark"), ALIAS_TO_SYSTEM[m.group("sys")]
+    sys_tok, post = m.group("sys"), m.group("post") or ""
+    if sys_tok not in ALIAS_TO_SYSTEM:
+        # the space before a material was lost ('2VCI' is 2"V CI): a system, then a material
+        cut = next((k for k in range(len(sys_tok) - 1, 0, -1) if sys_tok[:k] in ALIAS_TO_SYSTEM), 0)
+        if not cut or m.group("sys2"):
+            return text
+        sys_tok, post = sys_tok[:cut], " " + sys_tok[cut:] + post
+        from .labels import parse_pipe_label
+
+        probe = parse_pipe_label(f'1"{sys_tok}{post}')
+        if probe is None or not (probe.extra or {}).get("material"):
+            return text
+    size, mark, system = m.group("size"), m.group("mark"), ALIAS_TO_SYSTEM[sys_tok]
     if mark not in ('"', "''", '""', "'", "°", ""):
         return text
     if size in _LOST_SLASH and (size != "12" or system in _SMALL_PIPE_SYSTEMS):
@@ -797,7 +812,7 @@ def repair_label_text(text: str) -> str:
     mixed = re.fullmatch(r"(\d)(\d)/(\d{1,2})", size)  # 11/2 -> 1 1/2 (the space lost)
     if mixed and int(mixed.group(2)) < int(mixed.group(3)) and mixed.group(3) in ("2", "4", "8"):
         size = f"{mixed.group(1)} {mixed.group(2)}/{mixed.group(3)}"
-    out = (m.group("pre") or "") + size + '"' + m.group("sys") + (m.group("sys2") or "") + (m.group("post") or "")
+    out = (m.group("pre") or "") + size + '"' + sys_tok + (m.group("sys2") or "") + post
     return out if _is_pipe_label(out) else text
 
 

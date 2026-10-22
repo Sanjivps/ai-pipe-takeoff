@@ -513,6 +513,7 @@ def test_client_scan_page_traces_with_bounded_cost():
     ('12"CW', '1/2"CW'), ('12"ST', '12"ST'), ("1/2T", '1/2"T'), ("11/2CW", '1 1/2"CW'),
     ('34"CW/HW', '3/4"CW/HW'), ('(E)4"S', '(E)4"S'), ('1"G (84.5 CFH)', '1"G (84.5 CFH)'),
     ("WC", "WC"), ("P1.0A", "P1.0A"), ("12", "12"), ("LAV-1", "LAV-1"), ("MZ", "MZ"), ("2XY", "2XY"),
+    ("2VCl", '2"V CI'), ('2"VCI', '2"V CI'), ("4SCI", '4"S CI'), ('4" Cl', '4" Cl'), ("Wall", "Wall"), ("2VXQ", "2VXQ"),
 ])
 def test_repair_label_text(raw, fixed):
     assert rx.repair_label_text(raw) == fixed
