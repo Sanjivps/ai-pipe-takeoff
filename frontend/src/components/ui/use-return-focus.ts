@@ -76,5 +76,12 @@ export function useReturnFocus() {
     el.focus({ preventScroll: true });
   };
 
-  return { capture, restore };
+  /** Forget the opener without moving focus (the dialog's command opened another page). */
+  const discard = () => {
+    ref.current = null;
+    captured.current = false;
+    handoff = null;
+  };
+
+  return { capture, restore, discard };
 }

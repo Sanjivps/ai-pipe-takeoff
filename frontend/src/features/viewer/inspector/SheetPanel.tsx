@@ -367,7 +367,10 @@ function SheetChecks({ checks }: { checks: readonly string[] }) {
         >
           {open ? 'Show fewer' : `Show ${formatInteger(rest)} more`}
           <ChevronDown
-            className={cn('size-3.5 transition-transform duration-fast', open && 'rotate-180')}
+            className={cn(
+              'size-3.5 transition-transform duration-fast motion-reduce:transition-none',
+              open && 'rotate-180',
+            )}
             aria-hidden="true"
           />
         </button>

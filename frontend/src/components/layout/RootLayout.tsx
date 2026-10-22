@@ -4,12 +4,13 @@ import { Outlet } from 'react-router-dom';
 
 import { queryKeys } from '@/api/queryKeys';
 import type { ProjectOut, SheetDetail, SheetOut } from '@/api/types';
-import { sheetLabel } from '@/lib/sheetLabel';
+import { displayTitle, sheetLabel } from '@/lib/sheetLabel';
 import { isEditableTarget, isMacPlatform, matchesHotkey, parseHotkey } from '@/lib/useHotkeys';
 
 import { CommandPalette } from './CommandPalette';
 import { setCommandPaletteOpen, useCommandPaletteOpen } from './command-store';
 import { recordRecent } from './recent-items';
+import { RouteAnnouncer } from './RouteAnnouncer';
 import { useRouteContext } from './route-context';
 import { openShortcutsDialog, useShortcutsDialogOpen } from './shortcuts-store';
 
@@ -92,7 +93,9 @@ function useRecentTracking(projectId: string | undefined, sheetId: string | unde
           kind: 'sheet',
           id: sheetId,
           projectId,
-          label: sheet.title ? `${sheetLabel(sheet)} · ${sheet.title}` : sheetLabel(sheet),
+          label: sheet.title
+            ? `${sheetLabel(sheet)} · ${displayTitle(sheet.title)}`
+            : sheetLabel(sheet),
           hint: project.name,
           href: `/projects/${projectId}/sheets/${sheetId}`,
         });
@@ -119,7 +122,7 @@ function useRecentTracking(projectId: string | undefined, sheetId: string | unde
 
 /**
  * Root of every route (app pages and the full-screen viewer): the command palette, the
- * shortcut sheet and the app-wide keys.
+ * shortcut sheet, the app-wide keys and the screen-reader announcement of page changes.
  */
 export function RootLayout() {
   const { projectId, sheetId, inViewer } = useRouteContext();
@@ -129,6 +132,7 @@ export function RootLayout() {
     <>
       <Outlet />
       <CommandPalette />
+      <RouteAnnouncer />
       <LazyShortcutsDialog />
     </>
   );

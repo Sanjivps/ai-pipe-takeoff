@@ -120,6 +120,12 @@
     outline-offset: 2px;
   }
 
+  /* A page heading that took focus after navigation (RouteAnnouncer) is a starting point, not a control. */
+  h1[tabindex='-1']:focus,
+  [data-route-heading]:focus {
+    outline: none;
+  }
+
   /*
    * Reduced motion: keep fades (opacity), drop movement and scale, stop decorative loops.
    * The tailwindcss-animate enter/exit utilities read these variables, so zeroing them turns
@@ -143,6 +149,10 @@
     .motion-safe-only {
       animation: none !important;
       transition: none !important;
+    }
+    /* Disclosure chevrons and other rotating or sliding parts jump to their end state. */
+    .transition-transform {
+      transition-property: none !important;
     }
   }
 }

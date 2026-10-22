@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
-import { makeSheet } from '@/test/fixtures';
+import { makeProject, makeSheet } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 import { resetCommandStore, useRegisterCommands } from './command-store';
@@ -27,14 +27,48 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+const SHEETS = [
+  makeSheet({ id: 's1', project_id: PROJECT_ID, sheet_number: 'P1.1', title: 'PLUMBING PLAN' }),
+  makeSheet({ id: 's2', project_id: PROJECT_ID, sheet_number: 'M2.0', title: 'MECHANICAL' }),
+];
+
 function server() {
-  return mockProjectServer({
-    sheets: [
-      makeSheet({ id: 's1', project_id: PROJECT_ID, sheet_number: 'P1.1', title: 'PLUMBING PLAN' }),
-      makeSheet({ id: 's2', project_id: PROJECT_ID, sheet_number: 'M2.0', title: 'MECHANICAL' }),
-    ],
-  });
+  return mockProjectServer({ sheets: SHEETS });
 }
+
+/** The current project plus two others whose names share nothing with the export actions. */
+function serverWithProjects() {
+  const project = makeProject({ id: PROJECT_ID, name: 'Riverside MOB', client: 'Hartwell' });
+  const others = [
+    makeProject({ id: 'p-north', name: 'Northgate Medical Office', client: 'Hartwell' }),
+    makeProject({ id: 'p-cedar', name: 'Cedar Ridge Middle School', client: 'Lakeside ISD' }),
+  ];
+  return mockProjectServer(
+    { project, sheets: SHEETS },
+    { 'GET /api/projects': () => [project, ...others] },
+  );
+}
+
+/** A page action like the Takeoff tab's client-template export. */
+function RegistersTemplateExport() {
+  useRegisterCommands(
+    [
+      {
+        id: 'export-template',
+        label: 'Export to your Excel template',
+        hint: 'northwind_plumbing_estimate.xlsx',
+        run: () => {},
+      },
+    ],
+    [],
+  );
+  return null;
+}
+
+const selectedOption = (dialog: HTMLElement) =>
+  within(dialog)
+    .getAllByRole('option')
+    .find((o) => o.getAttribute('aria-selected') === 'true');
 
 describe('command palette', () => {
   it('opens with Ctrl+K and lists the project actions and tabs', async () => {
@@ -58,10 +92,60 @@ describe('command palette', () => {
     await user.click(screen.getByRole('button', { name: /Search or jump to/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
     await user.type(within(dialog).getByRole('combobox'), 'P1.1');
-    await user.click(await within(dialog).findByRole('option', { name: /P1\.1/ }));
+    // The drawing's "PLUMBING PLAN" reads in title case, like the viewer header.
+    const option = await within(dialog).findByRole('option', { name: /P1\.1/ });
+    expect(option).toHaveTextContent('P1.1Plumbing Plan');
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    await user.click(option);
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/projects/${PROJECT_ID}/sheets/s1`),
     );
+  });
+
+  it('puts an exact project match above weak action matches, so Enter opens it', async () => {
+    serverWithProjects();
+    const { user, router } = renderRoute(`/projects/${PROJECT_ID}/takeoff`);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    render(<RegistersTemplateExport />);
+
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    await within(dialog).findByRole('option', { name: /Export to your Excel template/ });
+    await user.type(within(dialog).getByRole('combobox'), 'Northgate');
+    await waitFor(() =>
+      expect(selectedOption(dialog)).toHaveTextContent(/^Northgate Medical Office/),
+    );
+    // "Northgate" only scatters across "northwind_plumbing_estimate": not a match.
+    expect(
+      within(dialog).queryByRole('option', { name: /Export to your Excel template/ }),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).getAllByRole('option')[0]).toBe(selectedOption(dialog));
+
+    await user.keyboard('{Enter}');
+    // /projects/:id opens the project on its Sheets tab.
+    await waitFor(() =>
+      expect(router.state.location.pathname).toMatch(/^\/projects\/p-north(\/sheets)?$/),
+    );
+  });
+
+  it('shows only real matches while searching, best group first', async () => {
+    serverWithProjects();
+    const { user } = renderRoute(`/projects/${PROJECT_ID}/sheets`);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    await within(dialog).findByRole('option', { name: /Export to Excel/ });
+    await user.type(within(dialog).getByRole('combobox'), 'Cedar');
+    await waitFor(() =>
+      expect(selectedOption(dialog)).toHaveTextContent(/^Cedar Ridge Middle School/),
+    );
+    expect(within(dialog).queryByRole('option', { name: /Export/ })).not.toBeInTheDocument();
+
+    await user.clear(within(dialog).getByRole('combobox'));
+    await user.type(within(dialog).getByRole('combobox'), 'zzqx');
+    expect(await within(dialog).findByText('No results for “zzqx”.')).toBeVisible();
+    expect(within(dialog).queryAllByRole('option')).toHaveLength(0);
   });
 
   it('runs a command a page registered, which overrides the built-in one', async () => {

@@ -38,7 +38,7 @@ import { toast } from '@/components/ui/toast-store';
 import { useAuth } from '@/features/auth/auth-context';
 import { needsReview } from '@/features/projects/sheetModel';
 import { cn } from '@/lib/cn';
-import { sheetLabel } from '@/lib/sheetLabel';
+import { displayTitle, sheetLabel } from '@/lib/sheetLabel';
 
 import { setCommandPaletteOpen, useRegisteredCommands, type PaletteCommand } from './command-store';
 import { useRecentItems } from './recent-items';
@@ -46,13 +46,58 @@ import { useRouteContext } from './route-context';
 import { openShortcutsDialog } from './shortcuts-store';
 
 const SEP = '\u001f';
-/** Search on the label, hint and keywords only, never on ids. */
-const filter = (value: string, search: string, keywords?: string[]) =>
-  defaultFilter(value.split(SEP)[0] ?? '', search, keywords);
 
-/** cmdk value: searchable text, then the id after a separator (ignored by `filter`). */
+/** cmdk value: the visible text, then the id after a separator (values must be unique). */
 function itemValue(item: Pick<PaletteCommand, 'id' | 'label' | 'hint'>): string {
   return `${item.label} ${item.hint ?? ''}`.trim() + SEP + item.id;
+}
+
+/** Below this an item only matches as a scattered subsequence ("Cedar" in "Export to Excel"). */
+const MIN_SCORE = 0.1;
+
+/**
+ * How well `item` matches `search` (0–1), on the label, hint and keywords, never on ids. A match
+ * on the label alone beats the same match found only in the hint or keywords.
+ */
+function scoreItem(item: Pick<PaletteCommand, 'label' | 'hint' | 'keywords'>, search: string) {
+  const label = defaultFilter(item.label, search);
+  const full = defaultFilter(
+    `${item.label} ${item.hint ?? ''}`.trim(),
+    search,
+    item.keywords?.filter(Boolean),
+  );
+  return Math.max(label, full * 0.9);
+}
+
+const GROUP_ORDER = ['Actions', 'Go to', 'Sheets', 'Projects', 'General'];
+const groupRank = (group: string) =>
+  GROUP_ORDER.includes(group) ? GROUP_ORDER.indexOf(group) : GROUP_ORDER.length;
+
+/**
+ * Groups in display order. With no search: the fixed order above. While searching: items
+ * scoring below `MIN_SCORE` are dropped, items sort by score within their group (ties keep
+ * their order) and groups by their best item, so the best match is the first row and Enter
+ * opens it.
+ */
+function arrangeGroups(items: Item[], search: string): Array<[string, Item[]]> {
+  const query = search.trim();
+  const byGroup = new Map<string, Array<{ item: Item; score: number }>>();
+  for (const item of items) {
+    const score = query ? scoreItem(item, query) : 1;
+    if (score < MIN_SCORE) continue;
+    const list = byGroup.get(item.group) ?? [];
+    list.push({ item, score });
+    byGroup.set(item.group, list);
+  }
+  const groups = [...byGroup.entries()].map(([heading, list]) => {
+    // Array.prototype.sort is stable, so equal scores keep the built order.
+    if (query) list.sort((a, b) => b.score - a.score);
+    return { heading, list, best: list[0]?.score ?? 0 };
+  });
+  groups.sort(
+    (a, b) => (query ? b.best - a.best : 0) || groupRank(a.heading) - groupRank(b.heading),
+  );
+  return groups.map(({ heading, list }) => [heading, list.map((x) => x.item)]);
 }
 
 const EXPORT_LABELS: Record<ExportFormat, string> = {
@@ -204,7 +249,7 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
           out.push({
             id: `sheet-${sheet.id}`,
             label: sheetLabel(sheet),
-            hint: sheet.title ?? undefined,
+            hint: sheet.title ? displayTitle(sheet.title) : undefined,
             group: 'Sheets',
             icon: <FileText />,
             keywords: [sheet.title ?? '', sheet.discipline, 'sheet'],
@@ -283,15 +328,7 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
       },
     });
 
-    const order = ['Actions', 'Go to', 'Sheets', 'Projects', 'General'];
-    const rank = (group: string) => (order.includes(group) ? order.indexOf(group) : order.length);
-    const byGroup = new Map<string, Item[]>();
-    for (const item of out) {
-      const list = byGroup.get(item.group) ?? [];
-      list.push(item);
-      byGroup.set(item.group, list);
-    }
-    return [...byGroup.entries()].sort(([a], [b]) => rank(a) - rank(b));
+    return arrangeGroups(out, search);
     // `go` and `close` are stable enough for a palette that rebuilds on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -332,7 +369,9 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
     <Command
       label="Command palette"
       loop
-      filter={filter}
+      // React owns filtering and order (arrangeGroups): cmdk 1.1 can't put a better-matching
+      // group first, so its own filter would let a weak "Actions" match win Enter.
+      shouldFilter={false}
       value={selected}
       onValueChange={setSelected}
       className="flex flex-col"
@@ -349,12 +388,19 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
           }
           className="h-12 min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-faint"
         />
-        <Kbd>Esc</Kbd>
+        <Kbd decorative>Esc</Kbd>
       </div>
       <Command.List className="max-h-[min(420px,60dvh)] scroll-py-2 overflow-y-auto overscroll-contain p-2">
-        <Command.Empty className="px-3 py-10 text-center text-sm text-ink-muted">
-          No results for “{search.trim()}”.
-        </Command.Empty>
+        {search.trim() && groups.length === 0 ? (
+          // Not Command.Empty: without cmdk's filter it counts every item, so it never shows.
+          <div
+            cmdk-empty=""
+            role="presentation"
+            className="px-3 py-10 text-center text-sm text-ink-muted"
+          >
+            No results for “{search.trim()}”.
+          </div>
+        ) : null}
         {recentItems.length > 0 ? (
           <Group heading="Recent">
             {recentItems.map((r) => (
@@ -414,7 +460,6 @@ function PaletteItem({ item }: { item: PaletteCommand }) {
   return (
     <Command.Item
       value={itemValue(item)}
-      keywords={item.keywords?.filter(Boolean)}
       disabled={item.disabled}
       onSelect={() => {
         // Close first, so a command that opens a dialog or navigates starts from a clean slate.
@@ -432,7 +477,7 @@ function PaletteItem({ item }: { item: PaletteCommand }) {
       <span className="truncate">{item.label}</span>
       {item.hint ? <span className="min-w-0 truncate text-ink-subtle">{item.hint}</span> : null}
       <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
-        {item.shortcut ? <Kbd combo={item.shortcut} /> : null}
+        {item.shortcut ? <Kbd combo={item.shortcut} decorative /> : null}
         <CornerDownLeft
           className="size-3.5 text-ink-subtle opacity-0 group-data-[selected=true]/item:opacity-100"
           aria-hidden="true"

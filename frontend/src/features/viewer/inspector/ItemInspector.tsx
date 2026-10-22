@@ -463,9 +463,13 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
               className="flex-1"
               leftIcon={<CircleCheck />}
               onClick={() => actions.verifySelection()}
+              aria-keyshortcuts="Enter"
             >
               {suggestion ? 'Accept suggestion' : 'Mark verified'}
-              <Kbd className="ml-1 [&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none">
+              <Kbd
+                decorative
+                className="ml-1 [&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none"
+              >
                 ↵
               </Kbd>
             </Button>

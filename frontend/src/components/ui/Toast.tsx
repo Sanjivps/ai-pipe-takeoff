@@ -170,8 +170,9 @@ export function Toaster() {
   return (
     <section
       ref={setRoot}
+      // A labelled landmark (F6, focus) but not itself live: each toast's status / alert role
+      // announces it, and a live region around those would read it twice.
       aria-label="Notifications"
-      aria-live="polite"
       onFocusCapture={(event) => {
         const from = event.relatedTarget;
         if (from instanceof HTMLElement && !event.currentTarget.contains(from)) {

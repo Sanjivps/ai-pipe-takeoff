@@ -14,7 +14,7 @@ import { Button, EmptyState, Select, Skeleton, type SelectOption } from '@/compo
 import { highlightHref } from '@/features/viewer/lib/highlight';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatInteger, formatRelativeDate } from '@/lib/format';
-import { sheetLabel } from '@/lib/sheetLabel';
+import { displayTitle, sheetLabel } from '@/lib/sheetLabel';
 
 import { ACTION_ICONS, ACTION_TONES } from './actionIcons';
 import { useHistoryAutoRefresh, useHistoryPeople, useProjectHistory } from './api';
@@ -70,7 +70,7 @@ export function ActivityTab() {
     { value: ALL, label: 'All sheets' },
     ...(sheets.data ?? []).map((s) => ({
       value: s.id,
-      label: s.title ? `${sheetLabel(s)} · ${s.title}` : sheetLabel(s),
+      label: s.title ? `${sheetLabel(s)} · ${displayTitle(s.title)}` : sheetLabel(s),
       textValue: sheetLabel(s),
     })),
   ];
@@ -304,7 +304,7 @@ function ActivityRow({
                 <ChevronRight
                   aria-hidden="true"
                   className={cn(
-                    'size-3.5 transition-transform duration-base ease-out',
+                    'size-3.5 transition-transform duration-base motion-reduce:transition-none ease-out',
                     open && 'rotate-90',
                   )}
                 />

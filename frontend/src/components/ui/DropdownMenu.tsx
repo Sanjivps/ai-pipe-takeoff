@@ -52,8 +52,13 @@ export interface DropdownMenuItemProps {
   children: ReactNode;
   onSelect?: (event: Event) => void;
   icon?: ReactNode;
-  /** Shortcut hint, e.g. `<Kbd combo="mod+d" />`. */
+  /**
+   * Shortcut hint, e.g. `<Kbd combo="mod+d" />`. Shown only: it is left out of the item's
+   * accessible name; give the key to assistive tech with `keyshortcuts`.
+   */
   shortcut?: ReactNode;
+  /** `aria-keyshortcuts` for the item, e.g. "Shift+?" or "Meta+D". */
+  keyshortcuts?: string;
   disabled?: boolean;
   /** Destructive action styling. */
   danger?: boolean;
@@ -65,6 +70,7 @@ export function DropdownMenuItem({
   onSelect,
   icon,
   shortcut,
+  keyshortcuts,
   disabled,
   danger,
   className,
@@ -73,6 +79,7 @@ export function DropdownMenuItem({
     <Menu.Item
       onSelect={onSelect}
       disabled={disabled}
+      aria-keyshortcuts={keyshortcuts}
       className={cn(
         itemBase,
         danger ? 'text-danger-fg data-[highlighted]:bg-danger-subtle' : 'text-ink',
@@ -83,7 +90,11 @@ export function DropdownMenuItem({
         <span className={cn('flex', danger ? 'text-danger' : 'text-ink-subtle')}>{icon}</span>
       ) : null}
       <span className="flex-1 truncate">{children}</span>
-      {shortcut ? <span className="ml-6 flex text-ink-subtle">{shortcut}</span> : null}
+      {shortcut ? (
+        <span className="ml-6 flex text-ink-subtle" aria-hidden="true">
+          {shortcut}
+        </span>
+      ) : null}
     </Menu.Item>
   );
 }

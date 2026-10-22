@@ -117,7 +117,7 @@ export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
                   <ChevronRight
                     aria-hidden="true"
                     className={cn(
-                      'size-4 shrink-0 text-ink-subtle transition-transform duration-base ease-out print:hidden',
+                      'size-4 shrink-0 text-ink-subtle transition-transform duration-base motion-reduce:transition-none ease-out print:hidden',
                       !isCollapsed && 'rotate-90',
                     )}
                   />
@@ -387,9 +387,7 @@ function SubtotalRow({
       </TD>
       <TD className={cn(cell, 'text-xs font-normal text-ink-muted')}>{subtotal.unit ?? ''}</TD>
       <TD numeric className={cell}>
-        {subtotal.quantityWithWaste !== subtotal.quantity
-          ? qty(subtotal.quantityWithWaste)
-          : ''}
+        {subtotal.quantityWithWaste !== subtotal.quantity ? qty(subtotal.quantityWithWaste) : ''}
       </TD>
       <TD numeric className={cell}>
         {subtotal.sticks != null ? formatInteger(subtotal.sticks) : ''}

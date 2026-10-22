@@ -21,7 +21,7 @@ function SearchButton() {
     >
       <Search className="size-4 shrink-0" aria-hidden="true" />
       <span className="hidden md:inline">Search or jump to…</span>
-      <Kbd combo="mod+k" className="ml-auto hidden md:inline-flex" />
+      <Kbd combo="mod+k" decorative className="ml-auto hidden md:inline-flex" />
     </button>
   );
 }

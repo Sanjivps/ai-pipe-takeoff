@@ -16,7 +16,8 @@ import { ErrorPanel } from '@/components/layout';
 import { buttonClasses, EmptyState, Skeleton, useToastPlacement } from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
 import { referenceRule } from '@/lib/referenceViews';
-import { sheetLabel } from '@/lib/sheetLabel';
+import { displayTitle, sheetLabel } from '@/lib/sheetLabel';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 import { CalibrateDialog, ExampleDialog } from './components/ToolDialogs';
 import { FirstRunHints } from './components/FirstRunHints';
@@ -33,7 +34,6 @@ import { buildHitIndex, type ItemFilter } from './lib/hitTest';
 import { ItemLookup } from './lib/items';
 import { buildReviewQueue } from './lib/review';
 import { buildVertexIndex } from './lib/snapping';
-import { displayTitle } from './lib/text';
 import { ItemsTable } from './table/ItemsTable';
 import {
   useViewerModel,
@@ -101,15 +101,11 @@ export function SheetViewer({
 }: SheetViewerProps) {
   const query = useSheetDetail(sheetId);
 
-  useEffect(() => {
-    const s = query.data?.sheet;
-    if (!s) return;
-    const previous = document.title;
-    document.title = `${sheetLabel(s)}${s.title ? ` ${displayTitle(s.title)}` : ''} – Estimator`;
-    return () => {
-      document.title = previous;
-    };
-  }, [query.data?.sheet]);
+  const titled = query.data?.sheet;
+  // Read by the route announcer when ] / [ open the next sheet.
+  useDocumentTitle(
+    titled ? `${sheetLabel(titled)}${titled.title ? ` ${displayTitle(titled.title)}` : ''}` : null,
+  );
 
   if (query.isPending) return <ViewerSkeleton nav={nav} />;
   if (query.isError) {

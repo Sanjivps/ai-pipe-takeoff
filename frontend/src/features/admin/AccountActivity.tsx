@@ -18,12 +18,7 @@ import { useId, useMemo, useState } from 'react';
 import { SectionHeader } from '@/components/layout';
 import { Button, Skeleton } from '@/components/ui';
 import { ChangeTable } from '@/features/history/HistoryEntry';
-import {
-  actorLabel,
-  changeRows,
-  entityLabel,
-  eventSummary,
-} from '@/features/history/historyModel';
+import { actorLabel, changeRows, entityLabel, eventSummary } from '@/features/history/historyModel';
 import type { AuditAction, AuditEventOut } from '@/features/history/types';
 import { useNameLookups } from '@/features/history/useNameLookups';
 import { cn } from '@/lib/cn';
@@ -161,7 +156,10 @@ function AccountChange({ event }: { event: AuditEventOut }) {
           >
             Details
             <ChevronRight
-              className={cn('size-3.5 transition-transform duration-fast', open && 'rotate-90')}
+              className={cn(
+                'size-3.5 transition-transform duration-fast motion-reduce:transition-none',
+                open && 'rotate-90',
+              )}
               aria-hidden="true"
             />
           </button>

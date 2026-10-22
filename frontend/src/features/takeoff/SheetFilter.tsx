@@ -3,6 +3,7 @@ import { ChevronDown, Layers } from 'lucide-react';
 import type { SheetOut } from '@/api/types';
 import { Button, Checkbox, Popover, PopoverContent, PopoverTrigger } from '@/components/ui';
 import { sheetLabel } from '@/features/projects/sheetModel';
+import { displayTitle } from '@/lib/sheetLabel';
 
 export interface SheetFilterProps {
   /** Sheets that count toward the takeoff (included). */
@@ -73,7 +74,7 @@ export function SheetFilter({ sheets, sources, value, onChange }: SheetFilterPro
                         <span className="num shrink-0 font-medium text-ink">
                           {sheetLabel(sheet)}
                         </span>
-                        <span className="truncate text-ink-muted">{sheet.title ?? ''}</span>
+                        <span className="truncate text-ink-muted">{displayTitle(sheet.title)}</span>
                       </span>
                       {/* Two sheets with this number: say which file each one is from. */}
                       {source ? (

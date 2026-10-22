@@ -82,6 +82,7 @@ export function UserMenu({ className }: { className?: string }) {
             <DropdownMenuItem
               icon={<Keyboard />}
               shortcut={<Kbd>?</Kbd>}
+              keyshortcuts="?"
               onSelect={openShortcutsDialog}
             >
               Keyboard shortcuts
@@ -118,12 +119,14 @@ export function UserMenu({ className }: { className?: string }) {
           <span className="hidden max-w-[12rem] truncate font-medium md:inline">{user.name}</span>
           <ChevronDown className="size-3.5 text-ink-subtle" aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuContent align="end" className="w-72">
           <div className="flex items-center gap-3 px-2 pb-2.5 pt-2">
             <Avatar name={user.name} size="lg" />
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-ink">{user.name}</p>
-              <p className="truncate text-xs text-ink-muted">{user.email}</p>
+              <p className="truncate text-xs text-ink-muted" title={user.email}>
+                {user.email}
+              </p>
               <p className="mt-0.5 text-xs text-ink-subtle">{ROLE_LABELS[user.role]}</p>
             </div>
           </div>
@@ -139,6 +142,7 @@ export function UserMenu({ className }: { className?: string }) {
           <DropdownMenuItem
             icon={<Keyboard />}
             shortcut={<Kbd>?</Kbd>}
+            keyshortcuts="?"
             onSelect={openShortcutsDialog}
           >
             Keyboard shortcuts
