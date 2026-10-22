@@ -1,7 +1,7 @@
 # Estimator user guide
 
 For estimators who take off plumbing and mechanical piping with Estimator. It follows one job
-from start to finish: upload the drawings, work through the review queue, correct what the
+from start to finish: add the drawings, work through the review queue, correct what the
 analysis got wrong, check the scale, count symbols by example, approve the takeoff and export
 it. Each step lists what to click and what to check.
 
@@ -14,7 +14,7 @@ and fixtures, and gives you a takeoff to check, not a finished one. You stay res
 the quantities: every sheet still needs a look. Sprinklers, electrical, HVAC ductwork
 quantities and pricing are not part of the takeoff.
 
-Contents: [Signing in](#signing-in) · [Getting around](#getting-around) · [1. Create a project and upload the drawings](#1-create-a-project-and-upload-the-drawings) ·
+Contents: [Signing in](#signing-in) · [Getting around](#getting-around) · [1. Create a project and add the drawings](#1-create-a-project-and-add-the-drawings) ·
 [2. Check the sheet list](#2-check-the-sheet-list) · [3. Work through the review queue](#3-work-through-the-review-queue) ·
 [4. Correct what's wrong](#4-correct-whats-wrong) · [5. Check the scale](#5-check-the-scale) ·
 [6. Count symbols by example](#6-count-symbols-by-example) · [7. Review and approve the takeoff](#7-review-and-approve-the-takeoff) ·
@@ -51,30 +51,33 @@ Open the address your administrator gave you and sign in with your email and pas
 | View only | Read and export only. Editing controls are hidden and the sheet viewer shows a **View only** badge. |
 
 A local install without accounts (one estimator on their own computer) skips sign-in; the
-history then records changes as "Unknown user".
+history then shows changes as made by *Someone (before sign-in)*.
 
 ## Getting around
 
 - **Search or jump to…** in the top bar (**Ctrl+K**, **Cmd+K** on a Mac) finds any project or
-  sheet and runs the common actions from the keyboard: open the review queue, upload drawings,
-  export, go to a tab, start a new project.
+  sheet and runs the common actions from the keyboard: open the review queue, **Add drawings**,
+  export, **Approve takeoff…**, the Excel template, go to a tab, start a new project, and in the
+  viewer its tools with their keys.
 - **?** shows the keyboard shortcuts for the page you are on (also in the menu under your name).
 - The breadcrumb at the top (*Projects › Meridian Music, Store 214*) takes you back up.
-- The sparkle icon next to your name says whether the AI assist is on for this install.
+- The foot of the menu under your name says whether AI assist is on for this install (*AI
+  assist on* / *AI assist off*) and the server version.
 
-## 1. Create a project and upload the drawings
+## 1. Create a project and add the drawings
 
 1. On **Projects**, click **New project**. Name it after the job and add the client (optional).
    Click **Create project**.
 
    ![New project](screenshots/guide/new-project.png)
 
-2. The project opens on its **Sheets** tab. Drop the drawing set on the dashed box, or click
-   it to choose the files.
+2. The project opens on its **Sheets** tab. Drop the drawing set on the box (*Drop the drawing
+   set here, or choose a file*), or click it to choose the files. Later sets (an addendum, a
+   revision) go in with **Add drawings** above the sheet cards.
 
-   ![Upload the drawings](screenshots/guide/upload.png)
+   ![Add the drawings](screenshots/guide/upload.png)
 
-What you can upload:
+What you can add:
 
 - **PDF** drawing sets. Vector PDFs exported from CAD give the best results. Sets printed with
   "Print to PDF" (text drawn as shapes) are read back with OCR, which adds about 15 seconds per
@@ -89,10 +92,10 @@ While the analysis runs, a progress bar under the project's tabs names the file 
 is on. Sheets appear as they are ready; a 7-sheet vector set takes a few seconds. You can keep
 working in other tabs and projects.
 
-**Uploaded the same file twice?** The app notices and holds it back with **Upload anyway**
+**Added the same file twice?** The app notices and holds it back with **Upload anyway**
 (uploading it again would count every sheet twice). **Analysis failed or was interrupted?** The
-file in **Drawing sets** shows *Analysis failed* with the reason and a **Retry analysis**
-button.
+file under **Drawing sets** (the *1 drawing set* link above the sheet cards) shows *Analysis
+failed* with the reason and an **Analyze again** button.
 
 ## 2. Check the sheet list
 
@@ -144,23 +147,24 @@ the sheet in its system's color.
 
 The fastest way through a sheet is the review queue:
 
-1. Click **Needs review** (or press **N**). The viewer zooms to the first flagged item and
-   opens it in the inspector, with the reason it was flagged (for example *Size inferred, not
-   labeled*, *System not identified* or *Size differs from the fixture schedule: schedule 4",
-   drawn 3"*). Items drawn in an enlarged-plan area that is counted on another sheet say so
-   (*Shown for reference, counted on P1.1*) and are dimmed in the items table.
+1. Click **Needs review** (or press **N**). The viewer zooms to the first item that needs
+   review and opens it in the inspector, with the reason (for example *Size inferred, not
+   labeled*, *System not identified* or *Size differs from the fixture schedule (WCO): 4"
+   scheduled, 3" drawn*). Items drawn in an enlarged-plan area that is counted on another sheet
+   say so (*Reference only, counted on P1.1*), are dimmed in the items table and never read
+   *Needs review*.
 2. Compare it with the drawing. If it is right, press **Enter** (or click **Mark verified**):
-   it is verified and the viewer moves on to the next flagged item.
+   it is verified and the viewer moves on to the next item that needs review.
 3. If it is wrong, fix it in the inspector first (next section), then press **Enter**.
-4. **Shift+N** goes back to the previous flagged item.
+4. **Shift+N** goes back to the previous one.
 
 On scanned sheets, a symbol detector (when one is installed) may add fixtures and valves it
-recognized in the image. They are flagged *Suggested by the symbol detector, not counted until
-you accept it*, and they stay out of the takeoff until you do: **Accept suggestion** (Enter)
+recognized in the image. They need review (*Suggested from a matching symbol. Not counted
+until you accept it*) and stay out of the takeoff until you accept them: **Accept suggestion** (Enter)
 counts it (fix the type first if needed), **Dismiss suggestion** (Del) deletes it. The takeoff
 says how many suggestions are still waiting.
 
-![Reviewing flagged items](screenshots/viewer-review.png)
+![The review queue](screenshots/viewer-review.png)
 
 When the counter reaches *Nothing to review*, look over the whole sheet once more for anything
 that was missed, then click **Mark sheet reviewed**.
@@ -181,7 +185,9 @@ selection; dragging on an empty part of the drawing selects everything in the bo
 
 ![Correcting a size](screenshots/guide/correct-size.png)
 
-- **System**: click the right system chip (SAN, VENT, CW, HW …).
+- **System**: click the right system chip (SAN, VENT, CW, HW …; **No system** when the drawing
+  doesn't say). A pipe or fitting with no system, or a pipe with no size, can't be marked
+  verified: the app says so and puts you in the field to fill in.
 - **Size**: pick it from the list.
 - **Existing**: turn it on for existing work (marked (E) on the drawing). Existing pipe and fittings are listed on
   separate lines and left out of the totals unless you include them.
@@ -213,9 +219,9 @@ selected, open **Line styles** in the inspector. Each kind of line on the drawin
 with what it was read as. Change a line style to the right system, or to *Not a pipe*; the
 sheet is re-checked and your own edits are kept.
 
-**More actions** (`…`) at the top of the viewer runs the detection again: *Re-analyze, keep my
-edits* keeps verified, edited and drawn items; *Start over from detection…* replaces everything
-on the sheet, including your edits (it asks first).
+**More actions** (`…`) at the top of the viewer runs the detection again: **Re-analyze sheet…**
+keeps verified, edited and drawn items; **Start over from detection…** replaces everything on
+the sheet, including your edits (both ask first).
 
 ### Valves and in-line components
 
@@ -300,26 +306,28 @@ this covers) and confirm. You can approve with review work still open; the appro
 ![Approving the takeoff](screenshots/guide/approve.png)
 
 The approval records your name, the time and the quantities; the project shows *Approved* next
-to its name and on the Takeoff tab. If any quantity changes afterwards the panel turns to
+to its name and on the Takeoff tab (*Approved, review open* while sheets or items are still to
+review). If any quantity changes afterwards the panel turns to
 *Changed since approval* with a link to what changed, and every export says so; click
 **Re-approve takeoff** when you have checked the change. **Withdraw approval** takes it back.
 Admins and estimators can approve; view-only accounts see the status only.
 
 ## 8. Export
 
-**Export to Excel** is at the top right of the Takeoff tab; the arrow next to it (**More export
-options**) has the other formats. Every export uses the takeoff's filters (sheets, existing
+The export button is at the top right of the Takeoff tab: **Export to Excel**, or **Export with
+Excel template** once the project has an Excel template (Settings). The arrow next to it
+(**More export options**) has the other formats. Every export uses the takeoff's filters (sheets, existing
 work).
 
 ![Exports](screenshots/guide/takeoff-approved.png)
 
 | Export | What you get |
 |---|---|
-| **Export to Excel** | A workbook: Summary (with the approval stamp), Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). |
+| **Export to Excel** (**Export standard Excel workbook** when there is a template) | A workbook: Summary (with the approval stamp), Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). |
 | **Export takeoff lines to CSV** | One row per takeoff line. |
 | **Export every counted item to CSV** | One row per pipe, fitting and fixture with its sheet and location. |
 | **Export marked-up PDF** | The original sheets with the takeoff drawn on them in system colors. |
-| **Export to your Excel template** | Your company's own Excel template, filled in (shown once a template is set up in Settings). |
+| **Export with Excel template** | Your company's own Excel template, filled in (once a template is set up in Settings). |
 | **Print…** | The takeoff page, formatted for paper. |
 
 Every export carries the approval status (*Approved by … on …*, *Changed since approval* or
@@ -380,24 +388,26 @@ template* save each change at once and say so.
 Use the **Compare** tab to check the automatic takeoff against a takeoff an estimator did by
 hand, for example while validating the app on a new kind of drawing set.
 
-1. Upload the manual takeoff (Excel or CSV, any layout). The header row and the columns are
-   found automatically; **Check columns…** (in the `…` menu next to the file) shows how the file
+1. Click **Add manual takeoff** and choose the file (Excel or CSV, any layout). The header row
+   and the columns are found automatically; **Check columns…** (in the `…` menu next to the file) shows how the file
    was read and lets you correct it.
-2. The summary shows how many rows agree and, for pipe, fittings, valves and fixtures, the
-   takeoff and manual totals side by side. The rows list pipe by system and size, fittings,
-   valves and fixtures, each with *Match*, *Over*, *Under*, *Only in manual* or *Only in
+2. The summary shows **Lines within tolerance** and, for pipe, fittings, valves and fixtures,
+   the takeoff and manual totals side by side. A *line* is one total (pipe by system and size,
+   a fitting, valve or fixture type), takeoff against manual; a *spreadsheet row* is a row of
+   your file (*75 spreadsheet rows compared*, *row 6*). The lines list pipe by system and size,
+   fittings, valves and fixtures, each with *Match*, *Over*, *Under*, *Only in manual* or *Only in
    takeoff*. Filter with **All**, **Differences**, **Only in manual** or **Only in takeoff**, by
    item, or search.
-3. **Show on drawing** (the eye) on a row shows the items on the drawing; **Back to comparison**
+3. **Show on drawing** (the eye) on a line shows the items on the drawing; **Back to comparison**
    in the viewer brings you back to the same manual takeoff.
 4. **Tolerances** sets how close counts as a match. **Export** downloads the comparison
    workbook, the comparison report or the uploaded spreadsheet; **Open comparison report**
-   previews the report with the acceptance checklist. **Upload another** adds a second manual
-   takeoff.
+   previews the report with the acceptance checklist. **Add manual takeoff** adds a second
+   one. **How lines are matched** explains the matching.
 
 ![Compare with a manual takeoff](screenshots/guide/compare.png)
 
-The comparison always uses the current takeoff: correct the drawing, come back, and the rows
+The comparison always uses the current takeoff: correct the drawing, come back, and the lines
 update.
 
 ## 11. See who changed what
@@ -423,7 +433,7 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 | Key | Does |
 |---|---|
 | **N** / **Shift+N** | Next / previous item that needs review |
-| **Enter** | Mark the selection verified (and go to the next flagged item) |
+| **Enter** | Mark the selection verified (and go to the next item that needs review) |
 | **Delete** | Delete the selection |
 | **Ctrl+Z** / **Ctrl+Shift+Z** (Cmd on a Mac) | Undo / redo |
 | **Ctrl+A** (Cmd on a Mac) | Select all visible items |
@@ -447,7 +457,7 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 | *Scanned* or *Image-only* on a sheet | Check every traced item; set the scale by calibrating; draw and count what is missing. |
 | *Changed since approval* | Check what changed on the Activity tab, then **Re-approve takeoff**. |
 | A button you expect is missing | Your account may be view only (your role is under your name in the top-right menu). Ask an administrator. |
-| *The server restarted before the analysis finished* | Click **Retry analysis** on the file. |
+| *The server restarted before the analysis finished* | Click **Analyze again** on the file. |
 
 ## About the screenshots
 
@@ -457,8 +467,9 @@ comment at the top of the script), at 1440×900 and twice the pixel density, and
 256-color palette to keep the repository small. The install has three projects: *Meridian
 Music, Store 214* (client *Bayside Mechanical*) with `set_basic.pdf` uploaded as
 `Meridian_Music_MEP_Set.pdf`, the Excel template `acme_material_takeoff.xlsx` and the manual
-takeoff `estimator_a_single_sheet.xlsx`; *Harbor Point Medical Office* (`set_extended.pdf`,
-approved) and *Lakeview Library addition* (`plan_samestyle.pdf`), both from
-`backend/tests/fixtures/`. The README set is taken first, before accounts are turned on; the
+takeoff `estimator_a_single_sheet.xlsx`; *Harbor Point Medical Office* (client *Northwind
+Plumbing*, `set_extended.pdf`, every sheet reviewed and every item verified, then approved) and
+*Lakeview Library addition* (client *Summit Construction*, `plan_samestyle.pdf`, its sheet
+marked reviewed), all from `backend/tests/fixtures/`. The README set is taken first, before accounts are turned on; the
 guide set then runs on the same install. Never take screenshots of client drawings for the
 documentation.

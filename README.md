@@ -1,7 +1,7 @@
 # Estimator — AI Pipe Takeoff
 
 Quantity takeoff for **plumbing and mechanical piping drawings**, built for Client Fire
-Protection. Upload a drawing set; Estimator sorts the sheets, traces every pipe, reads its
+Protection. Add a drawing set; Estimator sorts the sheets, traces every pipe, reads its
 size, system and material, counts fittings, valves and fixtures, and gives the estimator a
 drawing-first review screen to confirm or correct anything before exporting the takeoff to
 Excel, CSV or a marked-up PDF.
@@ -12,27 +12,29 @@ Excel, CSV or a marked-up PDF.
   read back with local OCR — and scans), DXF, and DWG with a converter. Sheet number, title,
   discipline and type come from each title block; legends, schedules and abbreviations from
   the set; views and scales from the drawing, checked against dimensions.
-- **Traces the piping.** Pipe runs with system and size from the drawing's labels, line styles
+- **Traces the piping.** Pipe with its system and size from the drawing's labels, line styles
   and CAD layers; fittings, in-line valves and components, fixtures, riser marks with vertical
   pipe floor to floor, couplings per material rule, and the pipe material from labels or the
-  specification sheets. Existing `(E)` work is kept apart; reference-only views (enlarged-plan
+  specification sheets. Existing work (marked `(E)` on the drawing) is kept apart; reference-only views (enlarged-plan
   callouts, a second plan of the same rooms, isometric risers) are not counted twice.
 - **Scanned sheets** are traced from the image and every item goes to review. At the client's
   ~170 dpi they are a starting point, not a takeoff (see [Accuracy and limits](#accuracy-and-limits)).
 - **Review on the drawing.** Every item is drawn over the sheet, coloured by system: verify,
   edit, delete, draw a missing pipe, calibrate a scale, or box one symbol and let
   count-by-example find the rest. Notes and keyed notes are shown on the plan; branch sizes that
-  differ from the fixture schedule are flagged.
-- **Takeoff and exports.** Pipe by system, size and material with waste and sticks, fittings,
+  differ from the fixture schedule are marked *Needs review*. A pipe with no system shows as
+  *No system*.
+- **Takeoff and exports.** Measured pipe by system, size and material with waste and sticks, fittings,
   valves, fixtures, hangers and couplings, per sheet and in total — as a formatted Excel
-  workbook, the company's own Excel form, CSV, or the drawings marked up. Pricing is off unless
+  workbook, the company's own Excel template, CSV, or the drawings marked up. Pricing is off unless
   a project turns it on.
 - **Approval and history.** Approve the takeoff (it says *Changed since approval* as soon as a
   quantity moves); every change is recorded with who, when, before and after; every line opens
   on the drawing.
 - **Validation.** The Compare tab reads an estimator's own manual takeoff (Excel or CSV, any
-  layout), compares it row by row and exports a feasibility report and an acceptance checklist.
-- **Accounts** for admins, estimators and view-only viewers; optional vision-AI assists
+  layout), compares it line by line (pipe by system and size, fittings, valves, fixtures) and
+  exports a comparison report with an acceptance checklist.
+- **Accounts** for admins, estimators and view-only users (role *View only*); optional vision-AI assists
   (Anthropic Claude) only where geometry cannot read the sheet, cached and capped.
 
 ![Sheet viewer](docs/screenshots/viewer.png)
@@ -50,7 +52,7 @@ make install     # backend venv + Python deps, frontend npm ci, backend/.env fro
 make dev         # API on http://localhost:8000, web app on http://localhost:5173 (Ctrl-C stops both)
 ```
 
-Open **http://localhost:5173**, create a project and upload a drawing set (try
+Open **http://localhost:5173**, create a project and add a drawing set (try
 `backend/tests/fixtures/generated/set_basic.pdf`, or `set_extended.pdf` for risers, valves and
 specifications). If `python3.12` is not on your PATH: `make install PYTHON=/path/to/python3.12`.
 Other ports: `make dev API_PORT=8100 WEB_PORT=5180`. The AI assists are optional: put
@@ -147,7 +149,7 @@ backend/app/pipeline/   drawing analysis: PDF / DXF extraction, OCR, scan tracin
                         scales, labels, pipes, fittings, fixtures, components, risers, notes,
                         specifications, symbol detector (inference), AI assists
 backend/app/takeoff/    takeoff engine (incl. vertical pipe, couplings) and CSV / Excel / PDF exports
-backend/app/benchmark/  manual-takeoff reading, comparison, feasibility report
+backend/app/benchmark/  manual-takeoff reading, comparison, comparison report
 backend/app/            API routers, services, accounts, history, health and logging
 backend/alembic/        database migrations (applied at start-up; `python -m app.db upgrade`)
 backend/detector/       symbol detector training (PyTorch, training only)

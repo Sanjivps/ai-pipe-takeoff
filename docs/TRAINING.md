@@ -40,7 +40,7 @@ delivered with the handover, or record it on a training install with `demo/recor
 |---|---|---|
 | 0:00 | Welcome, goals, what the app does and doesn't do | Talk, 5 min |
 | 0:05 | Tour: projects, sheets, viewer, takeoff (optionally the demo video) | Demo, 10 min |
-| 0:15 | Exercise 1: sign in, create a project, upload the set | Hands-on, 10 min |
+| 0:15 | Exercise 1: sign in, create a project, add the drawing set | Hands-on, 10 min |
 | 0:25 | Exercise 2: the review queue and corrections | Hands-on, 15 min |
 | 0:40 | Exercise 3: check the scale, calibrate | Hands-on, 10 min |
 | 0:50 | Exercise 4: count by example | Hands-on, 5 min |
@@ -75,27 +75,28 @@ export**, approval, exports), Compare, Activity, Settings. Mention **Search or j
 Each exercise says what to do and what you should see. If what you see differs, ask: that is
 exactly what the training is for.
 
-### Exercise 1: sign in, create a project, upload (10 min)
+### Exercise 1: sign in, create a project, add the drawings (10 min)
 
 1. Sign in with the email and temporary password on your card. Choose your own password.
 2. **New project**: name `Riverside MOB – <your initials>`, client `Hartwell Builders`.
-3. Upload `Riverside MOB - Plumbing and Mechanical.pdf`.
+3. Add `Riverside MOB - Plumbing and Mechanical.pdf`: drop it on the Sheets tab's box (*Drop the
+   drawing set here, or choose a file*).
 
 **You should see:** 7 sheets, sorted into Plumbing (P1.0A, P1.0B, P1.1), Mechanical (M1.0) and
 Other sheets (cover, legend, schedules). The analysis takes a few seconds. P1.0A shows about
 53 pipes and 19 fixtures.
 
-4. Upload the same file again. **You should see** a warning that it is already in the project;
-   cancel it.
+4. Add the same file again with **Add drawings**. **You should see** a warning that it is
+   already in the project; cancel it.
 
 ### Exercise 2: the review queue and corrections (15 min)
 
 Open **P1.0A**.
 
-1. Click **Needs review** (or press **N**). Read why the first item is flagged.
-2. Verify five flagged items with **Enter**, checking each against the drawing first. Watch the
+1. Click **Needs review** (or press **N**). Read why the first item needs review.
+2. Verify five items that need review with **Enter**, checking each against the drawing first. Watch the
    counter go down.
-3. Find a flagged pipe whose size you would label differently, change its size in the
+3. Find a pipe that needs review whose size you would label differently, change its size in the
    inspector, then press **Enter**.
 4. Select any fixture and delete it (**Delete**). Then undo with **Ctrl+Z** (**Cmd+Z** on a Mac).
    It comes back.
@@ -106,7 +107,8 @@ Open **P1.0A**.
    *Sanitary / Waste*. (Don't change it; just see where you would.)
 7. Open **Activity** for the project in another tab: your changes are listed with your name.
 
-**You should see:** each verified item turns from *Detected* to *Verified* in the items table;
+**You should see:** each verified item's status turns from *Needs review* to *Verified* in the
+items table;
 the size change, the deletion and its undo, and the drawn pipe appear in the sheet's
 **History**.
 
@@ -127,7 +129,7 @@ calibrate when the print is reduced.
 
 ### Exercise 4: count by example (5 min)
 
-Open **P1.0B** (titled *PLUMBING PLAN - AREA B*). It has 7 roof drains.
+Open **P1.0B** (*Plumbing Plan – Area B*). It has 7 roof drains.
 
 1. Select one roof drain and delete it, as if the analysis had missed it.
 2. Choose **Count by example** (**E**), drag a box tightly around another roof drain, choose
@@ -142,7 +144,7 @@ counted twice. (Try it once more: *All 7 matches were already counted*.)
 1. Mark **P1.0A** and **P1.0B** reviewed (**Mark sheet reviewed** in the viewer, or **Mark
    reviewed** on the sheet card).
 2. Open **Takeoff**. Read **Before you export**: which sheets still need review? Turn
-   **Include existing work** on and off and watch the existing (E) lines appear and go.
+   **Include existing work** on and off and watch the existing lines appear and go.
 3. On a pipe line, click **Show on drawing** (the eye) to see its items on the drawing, then
    **Back to takeoff**.
 4. **Approve takeoff** with the note `Training – bid set`.
@@ -151,27 +153,27 @@ counted twice. (Try it once more: *All 7 matches were already counted*.)
 6. **Export to Excel**. Open the workbook: find the approval stamp on the Summary tab and your
    changed pipe on the Items tab.
 7. In **Settings** > **Excel template**, upload `Company takeoff form.xlsx`. Check the matched
-   columns, then on Takeoff open the arrow next to **Export to Excel** and choose **Export to
-   your Excel template**.
+   columns, then on Takeoff click **Export with Excel template** (the button now reads so; the
+   standard workbook moves to the arrow next to it as **Export standard Excel workbook**).
 
 **You should see:** an Excel file in the company's own layout (logo, header block and totals
 kept), with one row per takeoff line in the columns you checked.
 
 ### Exercise 6 (optional): compare with a manual takeoff (10 min)
 
-1. On **Compare**, upload `Estimator A - manual takeoff.xlsx`. Open **Check columns…** (the
-   `…` menu next to the file) to see how it was read.
+1. On **Compare**, click **Add manual takeoff** and choose `Estimator A - manual takeoff.xlsx`.
+   Open **Check columns…** (the `…` menu next to the file) to see how it was read.
 2. Filter **Differences**. Find:
    - the floor drains: takeoff 7, manual 6 (the estimator missed one);
    - the 3/4" cold water valves: manual 4, takeoff 0 (*Only in manual*: they are not on these
      drawings);
    - the vent: manual has 2" where the drawing has 3" (a typing slip in the manual takeoff).
-3. Open a floor-drain row on the drawing with **Show on drawing** (the eye), then **Back to
+3. Open the floor-drain line on the drawing with **Show on drawing** (the eye), then **Back to
    comparison**.
 4. Click **Open comparison report** and look at the acceptance checklist.
 
-Takeaway: the comparison is how the team validates the app on a new kind of drawing set, row
-by row, with each difference traceable to the drawing.
+Takeaway: the comparison is how the team validates the app on a new kind of drawing set, line
+by line, with each difference traceable to the drawing.
 
 ### Roles, history and questions (10–15 min)
 
@@ -187,7 +189,7 @@ For the people who will manage the install ([Administrator guide](ADMIN_GUIDE.md
 1. **Manage users** > **Add user** (role *View only*). Note the temporary password is shown
    once.
 2. Change the new account's role to *Estimator*; in its `…` menu, **Reset password…**;
-   **Deactivate**, then **Reactivate**. Read the **Account changes** list at the bottom of the page.
+   **Deactivate…**, then **Reactivate**. Read the **Account changes** list at the bottom of the page.
 3. Show the backups: `deploy/ctl.sh status` and `deploy/ctl.sh backups` on the production
    install (nightly, verified, copied off-site), where the off-site copies go, and when the
    last test restore was done.
@@ -204,8 +206,8 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
 **Estimator**
 
 - [ ] Signs in, chooses their own password, changes it from the account menu.
-- [ ] Creates a project and uploads a drawing set; knows which formats work (PDF, DXF; DWG only
-      with a converter) and what happens to a duplicate upload.
+- [ ] Creates a project and adds a drawing set; knows which formats work (PDF, DXF; DWG only
+      with a converter) and what happens when the same file is added twice.
 - [ ] Explains the sheet groups and uses *In takeoff*.
 - [ ] Works through **Needs review** with **N** and **Enter**, checking each item against the
       drawing.
@@ -220,7 +222,7 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
 - [ ] Exports Excel, CSV (lines and items) and the marked-up PDF; finds a quantity's items on
       the drawing.
 - [ ] Finds who changed an item and when (Activity tab, item history).
-- [ ] (Optional) Uploads a manual takeoff on Compare and explains an *Only in manual* row.
+- [ ] (Optional) Adds a manual takeoff on Compare and explains an *Only in manual* line.
 
 **Administrator** (admins only)
 

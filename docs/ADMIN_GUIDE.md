@@ -54,8 +54,8 @@ The role list on the Users page and the **i** next to *Role* say the same.
 
 ### Change a role
 
-Pick the new role in the user's **Role** list (a toast confirms, e.g. *Sam Summer is now an
-estimator.*). It applies at once, also to a session that is already open. You cannot change
+Pick the new role in the user's **Role** list (a toast confirms, *Role changed: Sam Summer is
+now an estimator.*, with **Undo**). It applies at once, also to a session that is already open. You cannot change
 your own role; another admin can.
 
 ### Forgotten password or locked account
@@ -79,7 +79,7 @@ cd backend
 
 ### Someone leaves
 
-`…` > **Deactivate**. They are signed out everywhere and can't sign in. Accounts are never
+`…` > **Deactivate…**. They are signed out everywhere and can't sign in. Accounts are never
 deleted, so their name stays on the history of their work; **Reactivate** restores access.
 The last active admin can't be deactivated or demoted.
 
@@ -175,7 +175,7 @@ the previous version and restore the backup.
 Either way: tell the team first, and pick a time when no drawing set is being analyzed (an
 open project shows a progress bar under its tabs while one is). The app updates its database
 itself when it starts. An analysis that was running when the app stopped is marked *The server
-restarted before the analysis finished*; the estimator clicks **Retry analysis** on the file.
+restarted before the analysis finished*; the estimator clicks **Analyze again** on the file.
 
 ## AI settings and spend caps
 
@@ -193,8 +193,10 @@ the analysis makes no AI calls at all.
 
 - Each project can also turn the AI off in its **Settings** tab (*Use AI assist when analyzing
   drawings*).
-- When the AI is off, the sparkle icon in the top bar says *AI assist off* (hover or click it)
-  and the project settings say why: no key, turned off on the server, or the key was rejected
+- Everyone can see whether the AI is on at the foot of the account menu (your name in the
+  top-right corner): *AI assist on* or *AI assist off*, with the server version. When it is
+  off, each project's **Settings** > **AI assist** says *AI assist is off on this server*, and
+  admins see why under **Details for whoever runs the server**: no key, turned off on the server, or the key was rejected
   (check the key and the Anthropic account).
 - Reaching a cap is never an error: the analysis carries on as if the AI were off, and the
   server logs it once (`llm: daily AI call cap reached`).
@@ -264,8 +266,8 @@ backups all live there.
 | *Request blocked: it didn't come from this site.* | The page was opened from another address than the one the proxy forwards | Use the app's own address; check the proxy forwards the `Host` header. |
 | Upload refused as too large | Over `MAX_UPLOAD_MB` / `MAX_PAGES`, or the proxy's body limit | Raise the limit (and the proxy's), or split the set. |
 | *DWG files need conversion …* | No DWG converter installed | See [DWG files](#dwg-files). |
-| *AI assist off* (the sparkle icon in the top bar) | No key, `LLM_DISABLED=1`, or the key was rejected | Project Settings says which; fix the key or the setting and restart. |
-| *The server restarted before the analysis finished.* | The app stopped during an analysis | **Retry analysis** on the file. |
+| *AI assist off* (at the foot of the account menu) | No key, `LLM_DISABLED=1`, or the key was rejected | Project **Settings** > **AI assist** > **Details for whoever runs the server** says which (admins); fix the key or the setting and restart. |
+| *The server restarted before the analysis finished.* | The app stopped during an analysis | **Analyze again** on the file. |
 | Analysis of "Print to PDF" sets is slow | OCR, about 15 s per sheet | Expected; keep `WORKERS` low on small servers. |
 | Account changes missing from the Users page | Database created by an older version | Upgrade the database (see [Account history](#account-history)). |
 | Disk full | Sets, images and backups in the data volume | Delete finished projects you no longer need (after a backup), lower `BACKUP_KEEP`, or grow the disk ([OPERATIONS.md](OPERATIONS.md) › Disk filling up). |
