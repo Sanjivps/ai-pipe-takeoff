@@ -267,6 +267,10 @@ export function useCanvasInput({
 
     const onPointerDown = (e: PointerEvent) => {
       if (onCanvasUi(e)) return;
+      // The drawing takes focus (arrow keys pan) without a keyboard ring for a click. Done
+      // here, not by the browser on mousedown (prevented below): a dialog this click opens
+      // (Calibrate, Count by example) keeps the focus it moves to its field.
+      el.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
       if (e.pointerType === 'touch') {
         touches.set(e.pointerId, local(e));
         if (touches.size === 2) {
@@ -302,7 +306,6 @@ export function useCanvasInput({
         return;
       }
       if (e.button !== 0) return;
-      el.focus({ preventScroll: true });
 
       switch (s.tool) {
         case 'select': {
@@ -517,9 +520,9 @@ export function useCanvasInput({
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
-    // Middle-button drag pans; stop the browser's autoscroll from starting.
+    // Focus is handled in pointerdown; also stops middle-button autoscroll from starting.
     const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 1) e.preventDefault();
+      if (!onCanvasUi(e)) e.preventDefault();
     };
 
     // Keep the cursor in sync with tool / space-pan changes.

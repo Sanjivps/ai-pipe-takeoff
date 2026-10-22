@@ -135,14 +135,15 @@ export function FirstRunHints() {
   const { readOnly = false } = useViewerServices();
   const [open, setOpen] = useState(() => !readDismissed());
   const [index, setIndex] = useState(0);
-  if (!open) return null;
+  // A sheet left out of the takeoff (cover, legend, schedule) is not where reviewing is
+  // learned: the tour waits for the first sheet in the takeoff.
+  if (!open || !detail.sheet.included) return null;
 
   const dismiss = () => {
     writeDismissed();
     setOpen(false);
   };
-  // The scanned-sheet tour ("Set the scale"…) only where the sheet is taken off by hand:
-  // never on a cover, legend or schedule left out of the takeoff.
+  // The scanned-sheet tour ("Set the scale"…) only where the sheet is taken off by hand.
   const manual = detail.sheet.is_raster && !detail.sheet.has_vector && detail.sheet.included;
   const steps = readOnly ? VIEW_ONLY : manual ? MANUAL : DETECTED;
   const step = steps[Math.min(index, steps.length - 1)]!;

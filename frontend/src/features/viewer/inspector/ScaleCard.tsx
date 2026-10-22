@@ -160,7 +160,8 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
           ? `This sheet is ${halfSize}. Scanned ${halfSize} sets are usually half-size prints: a sheet marked 1/4" = 1'-0" measures at 1/8" = 1'-0". Calibrate from a known dimension.`
           : 'Pipe lengths can’t be measured until the scale is set. Calibrate from a known dimension, or pick the scale printed on the sheet.'
         : null));
-  const printed = s.text && text !== s.text && !s.nts ? s.text : null;
+  // What the drawing says, when the scale in use came from elsewhere (never a calibration's own text).
+  const printed = s.text && text !== s.text && !s.nts && s.source !== 'calibrated' ? s.text : null;
 
   // One click rescales every pipe on the sheet, so it is undoable (toast and Cmd+Z).
   const applyPreset = (label: string) => {

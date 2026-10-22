@@ -821,13 +821,17 @@ export function ItemsTable() {
                       {columns.map((c, ci) => (
                         <TD key={c.key} numeric={c.numeric} truncate>
                           {ci === 0 && refText ? (
-                            <Link2
-                              aria-hidden="true"
-                              data-reference-icon=""
-                              className="mr-1.5 inline size-3.5 shrink-0 align-[-3px] text-ink-subtle"
-                            />
-                          ) : null}
-                          {c.render(entry)}
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <Link2
+                                aria-hidden="true"
+                                data-reference-icon=""
+                                className="size-3.5 shrink-0 text-ink-subtle"
+                              />
+                              <span className="min-w-0 truncate">{c.render(entry)}</span>
+                            </span>
+                          ) : (
+                            c.render(entry)
+                          )}
                           {ci === 0 && refText ? (
                             <span className="sr-only">. {refText}</span>
                           ) : null}

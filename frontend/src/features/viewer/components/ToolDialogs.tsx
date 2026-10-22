@@ -174,7 +174,7 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
                 className="px-3 py-2.5"
               >
                 {check.kind === 'far'
-                  ? `Check that ${text.trim()} is the dimension for the line you drew.`
+                  ? `Check that ${feet != null ? formatLengthFtIn(feet) : text.trim()} is the dimension for the line you drew.`
                   : null}
               </Callout>
             ) : null}

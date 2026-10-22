@@ -907,9 +907,9 @@ describe('SheetViewer', () => {
     expect(screen.queryByText(/take it off by hand/i)).toBeNull();
     expect(screen.queryByText(/Take it off with the manual tools/)).toBeNull();
     expect(screen.queryByText(/Not analyzed automatically/)).toBeNull();
-    // The first-run tour is the general one, not "Taking off a scanned sheet".
-    const hints = await screen.findByRole('complementary', { name: 'How to review this sheet' });
-    expect(hints).not.toHaveTextContent(/scanned sheet/i);
+    // No first-run tour here ("Taking off a scanned sheet" least of all): it waits for a
+    // sheet in the takeoff.
+    expect(screen.queryByRole('complementary', { name: 'How to review this sheet' })).toBeNull();
   });
 
   it('on a half-size 11x17 scan, leads with calibration and warns that the printed scale is 2x', async () => {
@@ -1066,7 +1066,7 @@ describe('SheetViewer', () => {
     await user.click(await screen.findByRole('button', { name: 'Mark sheet reviewed' }));
     const toast = (await screen.findByText('Sheet reviewed', { selector: 'li *' })).closest('li')!;
     // Two flagged pipes are still open here: said in the toast, without a confirm dialog.
-    expect(toast).toHaveTextContent('2 items still need review · 1 sheet left to review');
+    expect(toast).toHaveTextContent('2 items still need review. 1 sheet left to review.');
 
     // Unmarking raises no toast (the one above is dismissed first).
     await user.click(within(toast).getByRole('button', { name: /dismiss|close/i }));

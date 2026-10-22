@@ -137,7 +137,7 @@ function NotInTakeoffBanner({ sheet }: { sheet: SheetOut }) {
       tone="neutral"
       icon={<Info />}
       actions={
-        <Link to={`/projects/${sheet.project_id}/sheets`} className={LINK}>
+        <Link to={`/projects/${sheet.project_id}/sheets`} className={cn(LINK, 'text-accent')}>
           Sheets tab
         </Link>
       }

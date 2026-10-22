@@ -407,8 +407,9 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
   const job = useJobProgress();
   const navigate = useNavigate();
   const { next, left } = useNextToReview(sheet);
-  // Once nothing is left to review, marking the sheet reviewed is the next step.
-  const ready = reviewQueue.length === 0 && !sheet.reviewed;
+  // Once nothing is left to review, marking the sheet reviewed is the next step (on a sheet
+  // in the takeoff: a legend or cover sheet left out has no next step to lead with).
+  const ready = reviewQueue.length === 0 && !sheet.reviewed && sheet.included;
   const nextHref = next ? `${nav.sheetHref(next.id)}?review=1` : null;
 
   // Marking reviewed says what is next (no confirm, no auto-advance); unmarking is silent.
@@ -425,7 +426,7 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
         onSuccess: () => {
           const description =
             open > 0
-              ? `${formatInteger(open)} ${open === 1 ? 'item still needs' : 'items still need'} review · ${sheetsLeft}`
+              ? `${formatInteger(open)} ${open === 1 ? 'item still needs' : 'items still need'} review. ${sheetsLeft}.`
               : nextHref
                 ? sheetsLeft
                 : 'Every takeoff sheet is reviewed';
