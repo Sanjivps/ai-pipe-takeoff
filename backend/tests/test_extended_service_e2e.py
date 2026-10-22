@@ -109,7 +109,7 @@ def test_sheet_filtered_takeoff_and_export_use_the_projects_lowest_floor(client,
         assert r.status_code == 200
         text = r.content.decode("utf-8-sig")
         rows = list(csv.DictReader(ln for ln in io.StringIO(text) if not ln.startswith("#")))
-        assert {row["Material"] for row in rows if row.get("System") == "SAN" and row.get("Category", "pipe") == "pipe"
+        assert {row["Material"] for row in rows if row.get("System Code") == "SAN" and row.get("Category") == "Pipe"
                 and "vertical" not in (row.get("Description") or "")} >= full
     finally:
         assert client.patch(f"/api/sheets/{ids['P1.1']}", json={"included": True}).status_code == 200
