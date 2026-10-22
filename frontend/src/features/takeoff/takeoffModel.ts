@@ -469,7 +469,9 @@ export function basisText(basis: string | null | undefined): string | null {
 
 /**
  * The one-line summary under a coupling line, read from its basis (the full derivation goes
- * in a tooltip): '7 sticks of 20 ft', '3 sticks of 10 ft + 14 ends', '6 fitting ends'.
+ * in a tooltip): '13 for 249.4 LF of pipe (1 per 20 ft)', '3 for 25.0 LF (1 per 10 ft) + 2
+ * fitting ends', '6 fitting ends'. Couplings are counted on the pipe before waste, so the
+ * summary never says "sticks": the Sticks column (sticks to order, with waste) can differ.
  * Null when the line is not a coupling or the basis has an unexpected shape.
  */
 export function basisSummary(line: Pick<TakeoffLine, 'item_type' | 'basis'>): string | null {
@@ -478,21 +480,22 @@ export function basisSummary(line: Pick<TakeoffLine, 'item_type' | 'basis'>): st
   const count = (text: string | undefined) => (text ? Number(text.replace(/,/g, '')) : null);
   // Current server: '3 for 25.00 LF of pipe at 1 per 10 ft, rounded up + 2 for fitting ends (…)';
   // an older one wrote 'ceil(25.00 LF / 10 ft) = 3 sticks + 2 fitting ends (…)'.
-  const sticks = count(
-    (/^([\d,]+) for [\d.,]+ LF\b/.exec(basis) ?? /= ([\d,]+) sticks?\b/.exec(basis))?.[1],
-  );
+  const current = /^([\d,]+) for ([\d.,]+) LF\b/.exec(basis);
+  const older = /^ceil\(([\d.,]+) LF\b.*\) = ([\d,]+) sticks?\b/.exec(basis);
+  const forLength = count(current?.[1] ?? older?.[2]);
+  const feet = current?.[2] ?? older?.[1];
   const stickFt = (/\bat 1 per ([\d.]+) ft\b/.exec(basis) ?? /\/ ([\d.]+) ft\)/.exec(basis))?.[1];
   const ends = count(/(?:^|\+ )([\d,]+) (?:for )?fitting ends?\b/.exec(basis)?.[1]);
+  const hasEnds = ends !== null && ends > 0;
   const parts: string[] = [];
-  if (sticks !== null && sticks > 0) {
-    if (!stickFt) return null;
+  if (forLength !== null && forLength > 0) {
+    if (!stickFt || !feet) return null;
     parts.push(
-      `${formatNumber(sticks, { digits: 0 })} ${sticks === 1 ? 'stick' : 'sticks'} of ${stickFt} ft`,
+      `${formatNumber(forLength, { digits: 0 })} for ${basisFeet(feet)} LF${hasEnds ? '' : ' of pipe'} (1 per ${stickFt} ft)`,
     );
   }
-  if (ends !== null && ends > 0) {
-    const noun = parts.length > 0 ? 'end' : 'fitting end';
-    parts.push(`${formatNumber(ends, { digits: 0 })} ${noun}${ends === 1 ? '' : 's'}`);
+  if (hasEnds) {
+    parts.push(`${formatNumber(ends, { digits: 0 })} fitting ${ends === 1 ? 'end' : 'ends'}`);
   }
   return parts.length > 0 ? parts.join(' + ') : null;
 }
@@ -580,9 +583,7 @@ function groupTitle(kind: WarningKind, warnings: readonly string[]): string {
         ? `${plural(n, 'item', 'items')} ${n === 1 ? 'needs' : 'need'} review`
         : 'Items that need review';
     case 'unreviewed':
-      return n !== null
-        ? `${plural(n, 'sheet', 'sheets')} not reviewed`
-        : 'Sheets not reviewed';
+      return n !== null ? `${plural(n, 'sheet', 'sheets')} not reviewed` : 'Sheets not reviewed';
     case 'repeated':
       return 'Sheets counted more than once';
     case 'scale':

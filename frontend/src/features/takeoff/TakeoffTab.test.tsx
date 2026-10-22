@@ -223,9 +223,7 @@ describe('TakeoffTab', () => {
     const { user } = renderRoute(URL);
     await screen.findByLabelText('Takeoff totals');
     expect(tile('With waste')).toHaveTextContent('242 LF220 LF measured + 10% waste');
-    expect(tile('Vertical pipe')).toHaveTextContent(
-      '30 LFRisers, included in measured pipe',
-    );
+    expect(tile('Vertical pipe')).toHaveTextContent('30 LFRisers, included in measured pipe');
     expect(tile('Couplings')).toHaveTextContent('14 EAWorked out per material');
 
     // Computed couplings are listed apart, so each total matches the project's figures:
@@ -245,7 +243,7 @@ describe('TakeoffTab', () => {
 
     // The derivation is one line under the item; the sheets popover shows it in full.
     expect(within(table).getByText('130 LF in 10 ft sticks = 14 joints')).toBeInTheDocument();
-    await user.click(within(table).getByRole('button', { name: /^Sheets for Coupling/ }));
+    await user.click(within(table).getByRole('button', { name: /^Sheets for .*Coupling/ }));
     const popover = await screen.findByRole('dialog', { name: /by sheet$/ });
     expect(within(popover).getByText('How this was worked out')).toBeInTheDocument();
   });
@@ -383,11 +381,15 @@ describe('TakeoffTab', () => {
     expect(rows).toContainEqual(expect.stringContaining('Total fixtures6EA'));
     // Sheet lists are shortened to two labels plus a count, and open the full list.
     expect(rows).toContainEqual(expect.stringContaining('P1.0A, P1.0B +2'));
+    // Named by the line's full description, so each button reads apart from the others.
     const sheetsButton = within(table).getByRole('button', {
-      name: 'Sheets for Pipe: P1.0A, P1.0B +2',
+      name: /^Sheets for 4" .*— Sanitary \/ Waste: P1\.0A, P1\.0B \+2$/,
     });
     await user.click(sheetsButton);
-    const bySheet = await screen.findByRole('dialog', { name: 'Pipe by sheet' });
+    const bySheet = await screen.findByRole('dialog', {
+      name: /^4" .*— Sanitary \/ Waste by sheet$/,
+    });
+    expect(within(bySheet).getByText('Pipe by sheet')).toBeInTheDocument();
     expect(bySheet).toHaveTextContent('P1.0A, P1.0B, P1.1, P2.0');
     await user.keyboard('{Escape}');
     // One tab stop per control: no focusable spans or paragraphs in the table.

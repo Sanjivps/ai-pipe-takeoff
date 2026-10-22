@@ -411,9 +411,9 @@ describe('sheet labels in warnings', () => {
     expect(isFlaggedItemsWarning('1 item is still flagged for review (P1: 1).')).toBe(true);
     expect(isFlaggedItemsWarning('3 items still need review (P1: 3).')).toBe(true);
     expect(isFlaggedItemsWarning('1 item still needs review (P1: 1).')).toBe(true);
-    expect(
-      isUnreviewedSheetsWarning('2 sheets in the takeoff are not marked reviewed yet'),
-    ).toBe(true);
+    expect(isUnreviewedSheetsWarning('2 sheets in the takeoff are not marked reviewed yet')).toBe(
+      true,
+    );
     expect(isFlaggedItemsWarning('P1 has no scale.')).toBe(false);
   });
 });
@@ -572,14 +572,14 @@ describe('basisText', () => {
 describe('basisSummary', () => {
   const coupling = (basis: string | null) => ({ item_type: 'coupling', basis });
 
-  it('says how many sticks of what length (plastic)', () => {
+  it('says how many for what length of pipe, never "sticks" (plastic)', () => {
     expect(
       basisSummary(
         coupling('ceil(128.47 LF / 20 ft) = 7 sticks (Plastic (PVC / CPVC / ABS) rule)'),
       ),
-    ).toBe('7 sticks of 20 ft');
+    ).toBe('7 for 128.5 LF of pipe (1 per 20 ft)');
     expect(basisSummary(coupling('ceil(6.50 LF / 10 ft) = 1 stick (Copper rule)'))).toBe(
-      '1 stick of 10 ft',
+      '1 for 6.5 LF of pipe (1 per 10 ft)',
     );
   });
 
@@ -588,7 +588,7 @@ describe('basisSummary', () => {
       basisSummary(
         coupling('ceil(23.00 LF / 10 ft) = 3 sticks + 14 fitting ends (No-hub cast iron rule)'),
       ),
-    ).toBe('3 sticks of 10 ft + 14 ends');
+    ).toBe('3 for 23.0 LF (1 per 10 ft) + 14 fitting ends');
     expect(basisSummary(coupling('6 fitting ends (No-hub cast iron rule)'))).toBe('6 fitting ends');
   });
 
@@ -599,7 +599,7 @@ describe('basisSummary', () => {
           'ceil(23.80 LF (9.80 plan + 14.00 vertical) / 10 ft) = 3 sticks + 1 fitting end (No-hub cast iron rule)',
         ),
       ),
-    ).toBe('3 sticks of 10 ft + 1 end');
+    ).toBe('3 for 23.8 LF (1 per 10 ft) + 1 fitting end');
   });
 
   it('reads the current wording (count for length at 1 per stick, rounded up)', () => {
@@ -609,17 +609,19 @@ describe('basisSummary', () => {
           '3 for 25.00 LF of pipe at 1 per 10 ft, rounded up + 2 for fitting ends (No-hub cast iron rule)',
         ),
       ),
-    ).toBe('3 sticks of 10 ft + 2 ends');
+    ).toBe('3 for 25.0 LF (1 per 10 ft) + 2 fitting ends');
     expect(
       basisSummary(
         coupling(
           '2 for 39.00 LF of pipe (25.00 plan + 14.00 vertical) at 1 per 20 ft, rounded up (Plastic (PVC / CPVC / ABS) rule)',
         ),
       ),
-    ).toBe('2 sticks of 20 ft');
+    ).toBe('2 for 39.0 LF of pipe (1 per 20 ft)');
     expect(
-      basisSummary(coupling('1 for 14.00 LF of vertical pipe at 1 per 10 ft, rounded up (Copper rule)')),
-    ).toBe('1 stick of 10 ft');
+      basisSummary(
+        coupling('1 for 14.00 LF of vertical pipe at 1 per 10 ft, rounded up (Copper rule)'),
+      ),
+    ).toBe('1 for 14.0 LF of pipe (1 per 10 ft)');
     expect(basisSummary(coupling('6 for fitting ends (No-hub cast iron rule)'))).toBe(
       '6 fitting ends',
     );

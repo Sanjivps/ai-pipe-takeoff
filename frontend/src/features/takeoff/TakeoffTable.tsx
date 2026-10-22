@@ -80,7 +80,7 @@ export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
           <TH numeric width={96}>
             With waste
           </TH>
-          <TH numeric width={64}>
+          <TH numeric width={64} title="Sticks to order, with waste">
             Sticks
           </TH>
           <TH width={128}>Sheets</TH>
@@ -345,11 +345,13 @@ function SheetsPopover({
           type="button"
           className="focus-ring -mx-1 rounded-sm px-1 text-left transition-colors duration-fast hover:text-ink hover:underline hover:decoration-line-strong hover:underline-offset-2"
         >
-          <span className="sr-only">Sheets for {name}: </span>
+          {/* The full description, so each line's button has its own name in a screen
+              reader's list ("Sheets for 2" Coupling (Plastic) — Sanitary / Waste: P1.1"). */}
+          <span className="sr-only">Sheets for {line.description}: </span>
           {children}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-0" aria-label={`${name} by sheet`}>
+      <PopoverContent align="end" className="w-80 p-0" aria-label={`${line.description} by sheet`}>
         <div className="flex max-h-80 flex-col gap-3 overflow-y-auto p-3 text-sm">
           <p className="font-medium text-ink">{name} by sheet</p>
           {breakdown.length > 0 ? (
