@@ -396,15 +396,22 @@ def _clause(kind: str, key: str, b: Mapping[str, Any], a: Mapping[str, Any]) -> 
     return None
 
 
+# The detail row's words (ITEM_STATUS in frontend/src/lib/systems.ts), never the raw status code.
+_STATUS_WORD = {"auto": "detected", "edited": "edited", "verified": "verified"}
+
+
 def updated_summary(kind: str, b: Mapping[str, Any], a: Mapping[str, Any]) -> str:
     """One sentence for a single-item edit; ``b`` / ``a`` are full states before / after."""
     _, changed = diff(b, a)
     keys = set(changed) - {"status", "length_ft"}
     subject = item_phrase(kind, b)
     if not keys:
-        if a.get("status") == "verified":
+        new, old = a.get("status"), b.get("status")
+        if new == "verified":
             return f"Verified {subject}"
-        return f"Marked {subject} as {a.get('status') or 'edited'}"
+        if old == "verified":
+            return f"Undid verification of {subject}"
+        return f"Marked {subject} as {_STATUS_WORD.get(new, 'edited')}"
     if kind == "pipe" and keys <= {"size_in", "system"}:
         if "size_in" in keys and a.get("size_in") is None and keys == {"size_in"}:
             return f"Cleared the size of {subject}"

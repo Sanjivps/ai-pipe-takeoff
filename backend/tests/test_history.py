@@ -634,6 +634,35 @@ def test_same_quantities_rules():
     assert not approval._same_quantities(None, [line])
 
 
+@pytest.mark.parametrize("kind,state", [
+    ("pipe", {"system": "SAN", "size_in": 3.0, "length_ft": 12.0}),
+    ("fitting", {"system": "SAN", "type": "reducer", "size_in": 4.0, "branch_size_in": 3.0}),
+    ("fixture", {"type": "water_closet", "tag": "WC-1"}),
+])
+def test_status_only_summaries_never_show_raw_status(kind, state):
+    """Undo of a verify reads 'Undid verification of …', never 'Marked … as auto'."""
+    def at(status):
+        return {**state, "status": status}
+    summaries = {
+        ("auto", "verified"): audit.updated_summary(kind, at("auto"), at("verified")),
+        ("edited", "verified"): audit.updated_summary(kind, at("edited"), at("verified")),
+        ("verified", "auto"): audit.updated_summary(kind, at("verified"), at("auto")),
+        ("verified", "edited"): audit.updated_summary(kind, at("verified"), at("edited")),
+        ("auto", "edited"): audit.updated_summary(kind, at("auto"), at("edited")),
+        ("edited", "auto"): audit.updated_summary(kind, at("edited"), at("auto")),
+    }
+    subject = audit.item_phrase(kind, at("auto"))
+    assert summaries[("auto", "verified")] == f"Verified {subject}"
+    assert summaries[("edited", "verified")] == f"Verified {subject}"
+    assert summaries[("verified", "auto")] == f"Undid verification of {subject}"
+    assert summaries[("verified", "edited")] == f"Undid verification of {subject}"
+    assert summaries[("auto", "edited")] == f"Marked {subject} as edited"
+    assert summaries[("edited", "auto")] == f"Marked {subject} as detected"
+    for text in summaries.values():
+        assert not re.search(r"\bas (auto|verified)\b", text), text
+        assert " as auto" not in text
+
+
 def test_takeoff_hash_is_deterministic():
     from app.schemas import TakeoffLine, TakeoffSummary
     from datetime import datetime, timezone
