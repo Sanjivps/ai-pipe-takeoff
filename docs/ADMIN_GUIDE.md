@@ -33,7 +33,7 @@ Open your name in the top-right corner > **Manage users**.
 | Role | Can |
 |---|---|
 | **Admin** | Everything, plus managing users. Keep at least two admins so one can always reset the other. |
-| **Estimator** | Upload drawings, review and edit takeoffs, approve, export, compare with manual takeoffs. |
+| **Estimator** | Add drawings, review and edit takeoffs, approve, export, compare with manual takeoffs. |
 | **View only** | Read and export only (project managers, owners, auditors). Every editing control is hidden, the sheet viewer shows a **View only** badge, and the server refuses any change from a view-only account whatever tool is used. |
 
 The role list on the Users page and the **i** next to *Role* say the same.

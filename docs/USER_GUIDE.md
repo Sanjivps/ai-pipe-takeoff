@@ -47,7 +47,7 @@ Open the address your administrator gave you and sign in with your email and pas
 | Role | Can |
 |---|---|
 | Admin | Everything, plus managing users. |
-| Estimator | Upload drawings, review and edit takeoffs, approve, export. |
+| Estimator | Add drawings, review and edit takeoffs, approve, export. |
 | View only | Read and export only. Editing controls are hidden and the sheet viewer shows a **View only** badge. |
 
 A local install without accounts (one estimator on their own computer) skips sign-in; the
@@ -279,15 +279,20 @@ Open the **Takeoff** tab.
   the measured pipe it is built from), vertical pipe and couplings when there are any, and the
   priced total when pricing is on. **Measured pipe by system** compares the systems; click one
   to filter the table.
-- **Before you export** lists what is still open: items that need review, sheets not marked
+- **Before you export** lists what is still open: items that need review, sheets not
   reviewed, pipe without a length (not-to-scale views), and what is not counted in this
   takeoff. Each line opens to the details and has a link to act on it (**Start review**,
   **Show sheets**, **Open P1.1**).
 - **Include existing work** adds the existing lines; the sheet filter (*All included
   sheets*) limits the takeoff to some sheets (for an addendum or a phase).
 - The table lists pipe by system, size and material (with waste and full sticks), fittings,
-  couplings, fixtures and hangers. **Show on drawing** (the eye) on a line shows its items on
-  the drawing; **Back to takeoff** in the viewer's highlight bar brings you back.
+  couplings, fixtures and hangers. Each group ends with its total: **Measured pipe**, **Total
+  fittings** and **Total couplings** match the project header and the Couplings figure. A
+  line on several sheets lists the first two and a count (*P1.0, P1.1 +2*); click it for the
+  full list with the quantity on each sheet and, for couplings and vertical pipe, how the
+  number was worked out. **Show on drawing** (the eye) on a line shows its items on the
+  drawing (on several sheets it asks which, with the quantity on each); **Back to takeoff**
+  in the viewer's highlight bar brings you back.
 
 When the quantities are checked, click **Approve takeoff**, add a note (which set or addendum
 this covers) and confirm. You can approve with review work still open; the approval notes it.
@@ -311,8 +316,8 @@ work).
 | Export | What you get |
 |---|---|
 | **Export to Excel** | A workbook: Summary (with the approval stamp), Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). |
-| **Export takeoff lines (CSV)** | One row per takeoff line. |
-| **Export every counted item (CSV)** | One row per pipe, fitting and fixture with its sheet and location. |
+| **Export takeoff lines to CSV** | One row per takeoff line. |
+| **Export every counted item to CSV** | One row per pipe, fitting and fixture with its sheet and location. |
 | **Export marked-up PDF** | The original sheets with the takeoff drawn on them in system colors. |
 | **Export to your Excel template** | Your company's own Excel template, filled in (shown once a template is set up in Settings). |
 | **Print…** | The takeoff page, formatted for paper. |
@@ -359,7 +364,8 @@ template* save each change at once and say so.
 - **Couplings**: worked out per material (no-hub cast iron: one band per 10 ft stick plus one per
   fitting end; copper, steel and plastic: one per stick, no waste). Each coupling line shows how
   it was counted. Turn them off, or change a rule's words, stick length or fitting-end setting.
-- **Excel template**: upload your company's takeoff form once. Its columns are matched to the
+- **Excel template**: upload your company's takeoff form for the project (each project keeps
+  its own; upload it again on the next job). Its columns are matched to the
   takeoff automatically; check them, change any that are wrong, and see the first rows as they
   will be written. Choose which lines to write and whether to add the Items tab; **Download
   filled copy** gives you the filled-in form straight away. Changes here save at once.
@@ -384,7 +390,7 @@ hand, for example while validating the app on a new kind of drawing set.
 3. **Show on drawing** (the eye) on a row shows the items on the drawing; **Back to comparison**
    in the viewer brings you back to the same manual takeoff.
 4. **Tolerances** sets how close counts as a match. **Export** downloads the comparison
-   workbook, the feasibility report or the uploaded spreadsheet; **Open feasibility report**
+   workbook, the comparison report or the uploaded spreadsheet; **Open comparison report**
    previews the report with the acceptance checklist. **Upload another** adds a second manual
    takeoff.
 

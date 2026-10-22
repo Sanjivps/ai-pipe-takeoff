@@ -55,7 +55,7 @@ export const ROLE_LABELS: Record<Role, string> = {
 
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   admin: 'Everything, plus managing users.',
-  estimator: 'Upload drawings, review and edit takeoffs, approve, export.',
+  estimator: 'Add drawings, review and edit takeoffs, approve, export.',
   viewer: 'Read and export only. Can’t make changes.',
 };
 

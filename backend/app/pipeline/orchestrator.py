@@ -494,7 +494,8 @@ def _page_reader(pdf_path: Path, doc_dir: Path, progress: Progress) -> "ocr_text
 
     def done(index: int, n_pages: int, work: str) -> None:
         state["done"] += 1
-        sub(index / max(1, n_pages), f"Read the text on {state['done']} of {_plural(state['started'], 'sheet')}")
+        # Present tense, like the other progress lines ("Reading sheet 3 of 7").
+        sub(index / max(1, n_pages), f"Reading the text, {state['done']} of {_plural(state['started'], 'sheet')} done")
 
     workers = int(getattr(get_settings(), "OCR_WORKERS", 0) or 0) or None
     return ocr_text.PageReader(str(pdf_path), str(doc_dir), _read_options(doc_dir), workers=workers,

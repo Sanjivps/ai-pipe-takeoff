@@ -168,7 +168,7 @@ kept), with one row per takeoff line in the columns you checked.
    - the vent: manual has 2" where the drawing has 3" (a typing slip in the manual takeoff).
 3. Open a floor-drain row on the drawing with **Show on drawing** (the eye), then **Back to
    comparison**.
-4. Click **Open feasibility report** and look at the acceptance checklist.
+4. Click **Open comparison report** and look at the acceptance checklist.
 
 Takeaway: the comparison is how the team validates the app on a new kind of drawing set, row
 by row, with each difference traceable to the drawing.

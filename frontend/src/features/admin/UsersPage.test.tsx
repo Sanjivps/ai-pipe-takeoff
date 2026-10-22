@@ -123,7 +123,7 @@ describe('UsersPage', () => {
     // away from the Role column.
     await user.click(screen.getByRole('button', { name: 'What each role can do' }));
     expect(
-      await screen.findByText('Upload drawings, review and edit takeoffs, approve, export.'),
+      await screen.findByText('Add drawings, review and edit takeoffs, approve, export.'),
     ).toBeInTheDocument();
     // The role is named the way the badge names it.
     expect(screen.getByText('View only', { selector: 'dt' })).toBeInTheDocument();
