@@ -597,3 +597,133 @@ def test_duct_sides_with_a_size_callout_are_ductwork():
 def test_background_filter_can_be_turned_off(monkeypatch):
     monkeypatch.setattr(rx, "BACKGROUND_FILTER", False)
     assert _tags([_ln(100, 100, 400, 100), _ln(100, 104, 400, 104)]) == ["", ""]
+
+
+# ======================================================= dense / half-size scans (set_extended_raster)
+
+def _pen(x1, y1, x2, y2, *, ink=0.19, tone=0.32, dash=""):
+    """A traced stroke with a measured pen (ink width, darkness), given in pt."""
+    ln = _ln(x1, y1, x2, y2, ink=ink, dash=dash)
+    ln.tone = tone
+    return ln
+
+
+def test_pipe_running_along_a_wall_is_not_its_other_face():
+    wall = [_pen(100, 100, 400, 100), _pen(100, 106, 400, 106)]  # one gray pen, 6 pt apart
+    pipe = [_pen(100, 111, 400, 111, ink=0.27, tone=0.45)]  # a darker, heavier pen 5 pt from a face
+    vent = [_pen(100, 200, 400, 200, ink=0.34, tone=0.87, dash="3 1.5"), _pen(100, 205, 400, 205)]
+    tags = _tags(wall + pipe + vent)
+    assert tags[:2] == [rx.LAYER_WALL] * 2
+    assert tags[2] == ""  # the face's closest pen is the other face, not the pipe
+    assert tags[3] == ""  # a dashed line is never a wall face (and a lone face is no wall)
+
+
+def test_wall_face_on_a_grid_axis_partners_the_inner_face():
+    bubble = rx._Shape(np.array([[(50 + 6 * math.cos(a)) * S, (40 + 6 * math.sin(a)) * S]
+                                 for a in np.linspace(0, 2 * math.pi, 24, endpoint=False)]), True, 0.2, 1.0)
+    grid = [_pen(50, 46, 50, 90, dash="12 3 2 3"), _pen(50, 95, 50, 500)]  # the solid part runs on the outer face
+    inner = [_pen(56, 95, 56, 500)]
+    tags = _tags(grid + inner, shapes=[bubble])
+    assert tags == [rx.LAYER_GRID, rx.LAYER_GRID, rx.LAYER_WALL]
+
+
+def test_a_label_between_a_wall_and_its_pipe_names_the_pipe():
+    wall = [_pen(100, 100, 400, 100), _pen(100, 104, 400, 104)]
+    pipe = [_pen(100, 110, 400, 110, ink=0.27, tone=0.45)]
+    label = TextSpan(id=0, text='3/4"CW', bbox=(200, 105.5, 215, 109.5), size=4.0, angle=0.0)
+    assert _tags(wall + pipe, texts=[label]) == [rx.LAYER_WALL, rx.LAYER_WALL, ""]
+
+
+def test_a_label_on_a_leader_names_the_pipe_the_leader_lands_on():
+    wall = [_pen(100, 100, 400, 100), _pen(100, 104, 400, 104)]
+    leader = [_pen(207, 110.5, 207, 125, ink=0.36, tone=1.0)]
+    pipe = [_pen(150, 126, 300, 126, ink=0.27, tone=0.45), _pen(150, 132, 300, 132, ink=0.27, tone=0.45)]
+    label = TextSpan(id=0, text='3/4"G', bbox=(200, 106, 214, 110), size=4.0, angle=0.0)
+    tags = _tags(wall + leader + pipe, texts=[label])
+    assert tags[:2] == [rx.LAYER_WALL] * 2  # the wall face beside the label is not protected
+    assert tags[3] == ""  # the leader lands on this pipe: it is kept although it has a twin beside it
+
+
+def _ring(cx, cy, r, n=6):
+    return rx._Shape(np.array([[(cx + r * math.cos(2 * math.pi * k / n)) * S, (cy + r * math.sin(2 * math.pi * k / n)) * S]
+                               for k in range(n)]), False, 0.2, 1.0)
+
+
+def test_strokes_drawn_to_a_tag_are_leaders():
+    tags_ = [_ring(300, 300, 5), _ring(400, 300, 5)]
+    texts = [TextSpan(id=0, text="4", bbox=(299, 298, 301.5, 302), size=3.0, angle=0.0),
+             TextSpan(id=1, text="CV", bbox=(397, 298, 403, 302), size=3.0, angle=0.0)]
+    leader = [_pen(300, 305.5, 300, 318, ink=0.3, tone=1.0)]
+    pipe = [_pen(400, 305.5, 400, 330, ink=0.3, tone=1.0), _pen(400, 335, 400, 380, ink=0.3, tone=1.0)]
+    stub = [_pen(500, 300, 500, 318, ink=0.3, tone=1.0)]  # no tag here
+    tags = _tags(leader + pipe + stub, shapes=tags_, texts=texts)
+    assert tags[0] == rx.LAYER_ANNO
+    assert tags[1:] == ["", "", ""]  # a run passing a valve tag goes on in line with itself
+
+
+def test_scalloped_edges_are_clouds_and_dashed_lines_are_not():
+    w, h = int(300 * S), int(200 * S)
+    ink = np.zeros((h, w), np.uint8)
+    for x in np.arange(20, 280, 4.5):  # dashed pen: 3 on, 1.5 off
+        cv2.line(ink, (int(x * S), int(50 * S)), (int((x + 3) * S), int(50 * S)), 1, 1)
+    r = 3.0
+    for x in np.arange(20 + r, 280, 2 * r):  # a revision cloud edge: arcs hanging under y = 100
+        cv2.ellipse(ink, (int(x * S), int((100 + r) * S)), (int(r * S), int(r * S)), 0, 180, 360, 1, 1)
+    lines = [rx._Line(20 * S, 50 * S, 280 * S, 50 * S, 0.0, 1.0, "3 1.5"),
+             rx._Line(20 * S, 100 * S, 280 * S, 100 * S, 0.0, 1.0, "3 1.5"),
+             rx._Line(20 * S, 150 * S, 280 * S, 150 * S, 0.0, 1.0, "")]
+    assert rx._scalloped(lines, ink.astype(bool), S).tolist() == [False, True, False]
+
+
+def _octagon(img, cx, cy, r, extend=0.0):
+    pts = [(cx + r * math.cos(math.radians(22.5 + 45 * k)), cy + r * math.sin(math.radians(22.5 + 45 * k))) for k in range(8)]
+    for k in range(8):
+        (x1, y1), (x2, y2) = pts[k], pts[(k + 1) % 8]
+        ux, uy = x2 - x1, y2 - y1
+        e = extend if k % 2 == 0 else 0.0
+        cv2.line(img, (int((x1 - ux * e) * S), int((y1 - uy * e) * S)), (int((x2 + ux * e) * S), int((y2 + uy * e) * S)),
+                 1, max(1, int(round(0.4 * S))))
+
+
+def test_cells_of_crossing_linework_are_not_symbols_but_small_circles_are_round():
+    w, h = int(200 * S), int(100 * S)
+    img = np.zeros((h, w), np.uint8)
+    _octagon(img, 40, 50, 5)  # a lone symbol
+    _octagon(img, 120, 50, 5, extend=2.0)  # the same outline with its sides running on (a cell between pipes)
+    cv2.circle(img, (int(170 * S), int(50 * S)), int(round(1.25 * S)), 1, 1)  # a riser circle (3 pt across)
+    mask = img.astype(bool)
+    shapes = rx._closed_shapes(mask.copy(), mask.astype(np.float32), S, 2.0)
+    centres = sorted(round(float(sh.pts[:, 0].mean()) / S) for sh in shapes)
+    assert len(centres) == 2 and abs(centres[0] - 40) <= 2 and abs(centres[1] - 170) <= 2
+    small = [sh for sh in shapes if sh.pts[:, 0].mean() / S > 150]
+    assert small[0].curved
+
+
+def test_short_unlabelled_fragments_joined_to_nothing_are_dropped():
+    from app.pipeline.types import DetectedFitting, View
+
+    view = View(id=0, bbox=(0, 0, 400, 400), title="PLAN", kind="plan", scale=ScaleInfo(pts_per_ft=10.0))
+    pipes = [
+        DetectedPipe(points=[(0, 0), (200, 0)], system="CW", size_in=2.0, view_id=0, style="w0.3|#000000||"),
+        DetectedPipe(points=[(50, 50), (60, 50)], system="UNKNOWN", view_id=0, style="w0.3|#000000||"),  # lone, 1 ft
+        DetectedPipe(points=[(100, 0), (100, 8)], system="CW", view_id=0, style="w0.3|#000000||"),  # 0.8 ft stub
+        DetectedPipe(points=[(150, 0), (150, 25)], system="CW", view_id=0, style="w0.3|#000000||"),  # 2.5 ft branch
+        DetectedPipe(points=[(50, 80), (60, 80)], system="VENT", view_id=0, style="w0.4|#000000|3 1.5|"),  # dashed
+        DetectedPipe(points=[(50, 120), (60, 120)], system="CW", view_id=0, style="w0.3|#000000||", label_ids=[3]),
+        DetectedPipe(points=[(300, 300), (300, 360)], system="UNKNOWN", view_id=0, style="w0.3|#000000||"),  # 6 ft
+    ]
+    fittings = [DetectedFitting(x=100, y=0, type="tee", system="CW"), DetectedFitting(x=200, y=0, type="elbow_90",
+                system="CW"), DetectedFitting(x=55, y=50, type="riser", system="CW")]
+    analysis = SheetAnalysis(meta=SheetMeta(), views=[view], scale=ScaleInfo(pts_per_ft=10.0), pipes=pipes,
+                             fittings=fittings)
+    assert rx.drop_fragments(analysis) == 2
+    assert [p.points[0] for p in analysis.pipes] == [(0, 0), (150, 0), (50, 80), (50, 120), (300, 300)]
+    assert [f.type for f in analysis.fittings] == ["elbow_90", "riser"]
+
+
+def test_callout_outlines_group_one_pen_whatever_layer_the_scan_guessed():
+    from app.pipeline.scale_views import _pen_of
+
+    assert _pen_of("w0.35|#000000|3 1.5|SCAN-ANNO") == _pen_of("w0.35|#000000|3 1.5|") == "w0.35|#000000|3 1.5|"
+    assert _pen_of("w0.50|#000000||SCAN-WALL#pieces") == "w0.50|#000000||#pieces"
+    assert _pen_of("w0.50|#000000||A-ANNO-DIMS") == "w0.50|#000000||A-ANNO-DIMS"
