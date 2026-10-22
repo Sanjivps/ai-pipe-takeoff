@@ -116,7 +116,8 @@ def test_project_upload_and_analysis_are_recorded(client, analyzed):
     assert upload_ev["summary"] == "Uploaded Plumbing Set.pdf (2 sheets)"
     assert upload_ev["actor_name"] == "Unknown user" and upload_ev["actor_id"] is None
     assert analyzed_ev["actor_name"] == "System"
-    assert analyzed_ev["summary"].startswith("Analyzed Plumbing Set.pdf: 2 sheets, 1 analyzed, found 4 pipes, 2 fittings and 1 fixture")
+    # the takeoff's figures (the job message's and the project header's), not raw detections
+    assert analyzed_ev["summary"] == "Analyzed Plumbing Set.pdf: 2 sheets, 1 analyzed, 16 LF of pipe, 2 fittings and 1 fixture"
     assert analyzed_ev["entity_id"] == analyzed["doc"]["id"]
     assert events[0]["id"] > events[1]["id"] > events[2]["id"]
 
@@ -256,7 +257,7 @@ def test_fitting_and_fixture_edits(client, analyzed):
 
     f = client.post(f"/api/sheets/{sid}/fittings", json={"x": 100, "y": 290, "type": "elbow_90", "system": "VENT",
                                                          "size_in": 2}).json()
-    assert latest(client, pid)["summary"] == 'Added 2" Vent 90° Elbow'
+    assert latest(client, pid)["summary"] == 'Added 2" Vent 90° elbow'
     assert latest(client, pid)["entity_id"] == f["id"]
 
     wc = d["fixtures"][0]
@@ -497,7 +498,7 @@ def test_approve_then_change_makes_it_stale(client, analyzed):
 
     ev = latest(client, pid)
     assert (ev["entity_type"], ev["action"], ev["actor_name"]) == ("approval", "approve", "Dana Estimator")
-    assert ev["summary"].startswith("Approved the takeoff (15.8 LF of pipe, 2 fittings, 1 fixture)")
+    assert ev["summary"].startswith("Approved the takeoff (16 LF of pipe, 2 fittings, 1 fixture)")  # integers
     assert ev["summary"].endswith("with open review items")
 
     project = client.get(f"/api/projects/{pid}").json()

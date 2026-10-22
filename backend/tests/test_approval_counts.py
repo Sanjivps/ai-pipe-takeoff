@@ -1,0 +1,76 @@
+"""One count for "items need review": the approval's open issues read the takeoff's own figures.
+
+The Approve dialog and "Before you export" show the takeoff's "N items still need review"
+warning; the approval toast shows ``POST /approve``'s warnings. Items the takeoff leaves out
+(symbol-detector suggestions, items in riser / detail views, existing work when it is not
+included) must not be counted by one and not the other.
+"""
+from __future__ import annotations
+
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api_helpers import make_pdf, standard_pipeline, upload, wait_job
+from app import db, jobs
+from app.main import create_app
+from app.models import Fixture, Pipe, Project
+from app.services import approval
+from app.takeoff import compute
+
+
+@pytest.fixture(autouse=True)
+def _no_spa(monkeypatch, tmp_path):
+    monkeypatch.setenv("FRONTEND_DIST", str(tmp_path / "no-dist"))
+
+
+@pytest.fixture()
+def client(data_dir, monkeypatch):
+    standard_pipeline().install(monkeypatch)
+    with TestClient(create_app()) as c:
+        yield c
+    jobs.wait_all(10)
+    jobs.shutdown(wait=True)
+
+
+def _lead(pattern: str, warnings: list[str]) -> int:
+    """The leading number of the one warning matching ``pattern``."""
+    found = [w for w in warnings if re.search(pattern, w)]
+    assert len(found) == 1, warnings
+    return int(found[0].split()[0].replace(",", ""))
+
+
+def test_approval_counts_what_the_takeoff_counts(client):
+    pid = client.post("/api/projects", json={"name": "Counts"}).json()["id"]
+    r = upload(client, pid, make_pdf(2))
+    assert wait_job(client, r.json()["job"]["id"])["status"] == "done"
+    plan = client.get(f"/api/projects/{pid}/sheets").json()[0]
+    with db.session_scope() as s:
+        # a symbol-detector suggestion: flagged, reported apart, not a counted item
+        s.add(Fixture(sheet_id=plan["id"], bbox=[400, 400, 420, 420], type="floor_drain", tag="FD",
+                      confidence=0.5, source="detector", status="auto"))
+        # existing pipe, left out while the project does not include existing work
+        s.add(Pipe(sheet_id=plan["id"], points=[[100, 500], [280, 500]], system="SAN", size_in=4.0,
+                   existing=True, length_ft=10.0, view_id=1, confidence=0.3))
+        # an unsized pipe in the riser view (NTS): shown, not counted on this sheet
+        s.add(Pipe(sheet_id=plan["id"], points=[[950, 100], [950, 400]], system="CW", size_in=None,
+                   view_id=2, confidence=0.3))
+        # and one counted plan pipe that needs review
+        s.add(Pipe(sheet_id=plan["id"], points=[[100, 600], [280, 600]], system="UNKNOWN", size_in=2.0,
+                   length_ft=10.0, view_id=1, confidence=0.3))
+
+    takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
+    in_takeoff = _lead(r"\bstill needs? review\b", takeoff["warnings"])
+    assert in_takeoff == takeoff["summary"]["items_to_review"] >= 1
+
+    # every flagged item on the included sheets (the old rule) is more: the test means something
+    with db.session_scope() as s:
+        _t, items = approval.default_takeoff(s, s.get(Project, pid))
+        raw = sum(1 for kind, rows in (("pipe", items.pipes), ("fitting", items.fittings), ("fixture", items.fixtures))
+                  for item in rows if compute.needs_review(kind, item))
+    assert raw > in_takeoff
+
+    body = client.post(f"/api/projects/{pid}/approve", json={}).json()
+    assert _lead(r"\bstill needs? review\b", body["warnings"]) == in_takeoff
+    assert _lead(r"\bnot marked reviewed\b", body["warnings"]) == _lead(r"\bnot marked reviewed\b", takeoff["warnings"])

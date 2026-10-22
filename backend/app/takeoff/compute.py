@@ -69,7 +69,7 @@ import logging
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Mapping, Optional
@@ -525,11 +525,13 @@ def build_takeoff(
     all_warnings = sheet_warnings.as_list() + warnings.as_list()
 
     sheets_included = [ctx.labels[s.id] for s in sheets if s.id in included]
+    summary = _summary(lines)
+    summary.items_to_review = items_to_review(ctx)
     return Takeoff(
         project_id=project_id,
         generated_at=datetime.now(timezone.utc),
         lines=lines,
-        summary=_summary(lines),
+        summary=summary,
         warnings=all_warnings,
         sheets_included=sheets_included,
     )
@@ -947,6 +949,32 @@ def _fixture_lines(
 
 # --------------------------------------------------------------- sheet checks
 
+def items_to_review(ctx: _Context) -> int:
+    """Counted items the viewer still flags, on the included sheets: the total of the
+    "items still need review" warning (``TakeoffSummary.items_to_review``)."""
+    return sum(t.flagged for sid, t in ctx.tallies.items() if sid in ctx.sheets)
+
+
+def counted_on_sheets(takeoff: Takeoff, labels: Collection[str]) -> tuple[float, int, int]:
+    """(measured pipe LF, fittings, fixtures) the takeoff counts on the sheets with these
+    labels, by the :func:`_summary` rules (computed couplings are not fittings). On every
+    included sheet these are ``summary.total_pipe_ft``, ``.fittings`` and ``.fixtures``."""
+    wanted = set(labels)
+    pipe_ft = 0.0
+    counts = Counter()
+    for line in takeoff.lines:
+        q = sum(v for label, v in line.by_sheet.items() if label in wanted)
+        if not q:
+            continue
+        if line.category == "pipe":
+            pipe_ft += q
+        elif line.category == "fitting" and line.basis and line.item_type == vertical.COUPLING:
+            continue
+        elif line.category in ("fitting", "fixture"):
+            counts[line.category] += int(round(q))
+    return round(pipe_ft, 2), counts["fitting"], counts["fixture"]
+
+
 def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnings) -> None:
     """Sheet-level warnings, most important first.
 
@@ -975,7 +1003,7 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
         where = f" (in {_listed([f for f in files if f])})" if all(files) else ""
         warnings.add(
             f"Sheet {base} is included {len(group)} times{where}, so its quantities are counted {len(group)} times. "
-            "Exclude the copy you don't need on the Sheets tab."
+            "Turn off In takeoff on the copy you don’t need on the Sheets tab."
         )
 
     flagged = [(ctx.labels[s.id], tally(s).flagged) for s in included if tally(s).flagged]

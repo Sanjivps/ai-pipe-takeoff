@@ -81,7 +81,7 @@ T = TypeVar("T")
 # Sheet warnings and job messages are read by the estimator: plain sentences that say what
 # to do next. Technical detail (exception types, stack traces) goes to the server log only.
 # The frontend recognizes the scanned-sheet notice by "image-only": keep that phrase.
-RASTER_WARNING = ("This is an image-only (scanned) sheet, so it can't be analyzed automatically. "
+RASTER_WARNING = ("This is an image-only (scanned) sheet, so it can’t be analyzed automatically. "
                   "Calibrate the scale and take it off with the manual tools.")
 NO_VECTOR_WARNING = ("This sheet has too little drawn linework to analyze automatically. "
                      "Take it off with the manual tools.")
@@ -652,7 +652,8 @@ def _analyze_pages(
         if doc is not None:
             doc.status = "ready"
             doc.error = None
-    totals["pipe_ft"] = _counted_pipe_ft(project_id, sheet_ids)
+    totals["pipe_ft"], totals["fittings"], totals["fixtures"] = _counted_items(
+        project_id, sheet_ids, (totals["fittings"], totals["fixtures"]))
     progress(1.0, _summary_message(n, totals))
 
 
@@ -671,43 +672,52 @@ def _release_memory() -> None:
         log.debug("Memory release after analysis failed", exc_info=True)
 
 
-def _counted_pipe_ft(project_id: str, sheet_ids: Sequence[str]) -> float:
-    """Measured pipe the project's default takeoff counts on these sheets: plan + vertical
-    (existing work as the project's setting says), the same figure as the project header and
-    the Takeoff tab when the sheets are the whole project. Falls back to the new plan pipe on
-    the sheets (the project stats' plan rule); 0 when unknown."""
+def _counted_items(project_id: str, sheet_ids: Sequence[str], fallback: tuple[int, int] = (0, 0)
+                   ) -> tuple[float, int, int]:
+    """(measured pipe LF, fittings, fixtures) the project's default takeoff counts on these
+    sheets: plan + vertical pipe (existing work as the project's setting says), counted
+    fittings (computed couplings apart) and fixtures. The same figures as the project header
+    and the Takeoff tab when the sheets are the whole project. Falls back to the new plan pipe
+    on the sheets (the project stats' plan rule) and the ``fallback`` raw counts."""
     try:
         from app.services import approval  # noqa: PLC0415 - the takeoff service imports the pipeline
-        from app.takeoff import compute  # noqa: PLC0415
 
         with db.session_scope() as s:
             project = s.get(Project, project_id)
             if project is not None:
-                takeoff, items = approval.default_takeoff(s, project)
-                labels = compute.sheet_labels([sh for sh in items.sheets if sh.included], items.filenames)
-                wanted = {labels[i] for i in sheet_ids if i in labels}
-                return sum(q for line in takeoff.lines if line.category == "pipe"
-                           for label, q in line.by_sheet.items() if label in wanted)
+                return approval.counted_items(s, project, sheet_ids)
     except Exception:  # noqa: BLE001 - the closing message must never fail the job
-        log.warning("Could not total the takeoff's pipe for the job message", exc_info=True)
+        log.warning("Could not total the takeoff for the job message", exc_info=True)
     try:
         with db.session_scope() as s:
-            return sum(f.new_ft for f in stats.pipe_footage(s, sheet_ids).values())
+            pipe_ft = sum(f.new_ft for f in stats.pipe_footage(s, sheet_ids).values())
     except Exception:  # noqa: BLE001
         log.warning("Could not total the pipe for the job message", exc_info=True)
-        return 0.0
+        pipe_ft = 0.0
+    return pipe_ft, int(fallback[0]), int(fallback[1])
 
 
 def _items_text(pipe_ft: float, fittings: int, fixtures: int) -> str:
     """"1,445 LF of pipe, 120 fittings and 34 fixtures"."""
-    return f"{pipe_ft:,.0f} LF of pipe, {_plural(fittings, 'fitting')} and {_plural(fixtures, 'fixture')}"
+    def count(n: int, word: str) -> str:
+        return f"{n:,} {word}" if n == 1 else f"{n:,} {word}s"
+
+    return f"{pipe_ft:,.0f} LF of pipe, {count(fittings, 'fitting')} and {count(fixtures, 'fixture')}"
 
 
 def _summary_message(n: int, totals: dict[str, Any]) -> str:
     """The job's closing message, shown as is under the "analyzed" toast: short sentences,
-    "Analysis finished: 7 sheets, 1,445 LF of pipe, 120 fittings and 34 fixtures."."""
+    "Analysis finished: 7 sheets (4 with piping), 1,445 LF of pipe, 124 fittings and 47 fixtures.".
+    The figures are the takeoff's (the project header's), not the raw detections; "4 of 7 sheets
+    analyzed" when a sheet failed or needs a manual takeoff."""
     ready = int(totals.get("ready") or 0)
-    sheets = _plural(n, "sheet") if ready == n else f"{ready} of {_plural(n, 'sheet')} analyzed"
+    not_piping = int(totals.get("not_piping") or 0)  # cover, legend, spec sheets: skipped on purpose
+    if ready == n:
+        sheets = _plural(n, "sheet")
+    elif ready + not_piping == n:
+        sheets = f"{_plural(n, 'sheet')} ({ready} with piping)"
+    else:
+        sheets = f"{ready} of {_plural(n, 'sheet')} analyzed"
     if ready:
         text = (f"Analysis finished: {sheets}, "
                 f"{_items_text(float(totals.get('pipe_ft') or 0.0), int(totals.get('fittings') or 0), int(totals.get('fixtures') or 0))}.")
@@ -772,6 +782,7 @@ def _analyze_one(
             sheet.warnings = persistence.dedupe([*(sheet.warnings or []), reason])
             # scans left for manual takeoff (a scanned cover or legend sheet is not one)
             totals["raster"] += int(page.is_raster and reason == RASTER_WARNING and meta.analyze)
+            totals["not_piping"] = totals.get("not_piping", 0) + int(not meta.analyze)
             return
         sheet.status = "analyzing"
         sheet_overrides = dict(sheet.style_overrides or {})
@@ -920,7 +931,8 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             name: s.scalar(select(func.count()).select_from(model).where(model.sheet_id == sheet_id)) or 0
             for name, model in (("pipes", Pipe), ("fittings", Fitting), ("fixtures", Fixture))
         }
-    progress(1.0, f"Re-analyzed {label}: {_items_text(_counted_pipe_ft(project_id, [sheet_id]), counts['fittings'], counts['fixtures'])}.")
+    pipe_ft, n_fittings, n_fixtures = _counted_items(project_id, [sheet_id], (counts["fittings"], counts["fixtures"]))
+    progress(1.0, f"Re-analyzed {label}: {_items_text(pipe_ft, n_fittings, n_fixtures)}.")
 
 
 __all__ = ["analyze_document", "reanalyze_sheet", "analyze_page", "build_project_legend", "RASTER_WARNING"]

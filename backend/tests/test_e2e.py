@@ -115,8 +115,14 @@ def test_set_basic_skips_non_plan_sheets_with_reason(runs):
         s = by_number[number]
         assert s["status"] == "skipped" and not s["included"]
         assert any(w.startswith("Not analyzed automatically") for w in s["warnings"])
-    assert run.job["message"].startswith("Analysis finished: 4 of 7 sheets analyzed, 1,4"), run.job["message"]
+    # the cover, legend and schedule sheets were skipped on purpose: not "4 of 7 analyzed"
+    assert run.job["message"].startswith("Analysis finished: 7 sheets (4 with piping), 1,4"), run.job["message"]
     assert " LF of pipe, " in run.job["message"] and run.job["message"].endswith(" fixtures.")
+    # the takeoff's figures, as the project header shows them, not every detected fitting
+    summary = run.takeoff["summary"]
+    assert (summary["fittings"], summary["fixtures"]) == (124, 47)
+    assert run.job["message"].endswith(f", {summary['fittings']} fittings and {summary['fixtures']} fixtures."), \
+        run.job["message"]
 
 
 def test_sheet_needs_review_count_matches_the_viewer(runs):

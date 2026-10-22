@@ -468,6 +468,9 @@ class TakeoffSummary(BaseModel):
     couplings: int = 0  # computed couplings (item_type "coupling" lines with a basis)
     by_system_ft: dict[str, float] = Field(default_factory=dict)
     total_cost: Optional[float] = None
+    # counted items the viewer still flags (the takeoff's "items still need review" warning and
+    # the approval's open issues read this one number)
+    items_to_review: int = 0
 
 
 class Takeoff(BaseModel):

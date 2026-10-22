@@ -20,6 +20,7 @@ import json
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -126,6 +127,15 @@ def current(session: Session, project_id: str) -> Optional[TakeoffApproval]:
 def default_takeoff(session: Session, project: Project) -> tuple[Takeoff, ProjectItems]:
     """The takeoff an approval covers: every sheet, the project's own settings."""
     return takeoff_service.build(session, project, None, None)
+
+
+def counted_items(session: Session, project: Project, sheet_ids: Sequence[str]) -> tuple[float, int, int]:
+    """(measured pipe LF, fittings, fixtures) the project's default takeoff counts on these
+    sheets: the project header's figures when the sheets are the whole project (job messages
+    and the Activity entry of an analysis say these, not the raw detections)."""
+    takeoff, items = default_takeoff(session, project)
+    labels = compute.sheet_labels([sh for sh in items.sheets if sh.included], items.filenames)
+    return compute.counted_on_sheets(takeoff, {labels[i] for i in sheet_ids if i in labels})
 
 
 def _info(row: TakeoffApproval, current_hash: str) -> ApprovalInfo:
@@ -293,17 +303,16 @@ def is_default_request(include_existing: Optional[bool], sheet_ids: Optional[lis
     return bool(include_existing) == project_settings.load(project).include_existing
 
 
-def open_issues(items: ProjectItems) -> list[str]:
-    """What the estimator has not checked yet (approval is allowed, but says so)."""
+def open_issues(items: ProjectItems, takeoff: Takeoff) -> list[str]:
+    """What the estimator has not checked yet (approval is allowed, but says so).
+
+    The counts are the takeoff's own (``takeoff`` built from ``items``): the sheets in the
+    takeoff not marked reviewed, and ``summary.items_to_review``, the counted items the viewer
+    still flags. The Approve dialog and "Before you export" read the same takeoff, so the
+    numbers agree (suggestions, repeat / reference views and excluded existing work are not
+    counted items)."""
     included = {s.id: s for s in items.sheets if s.included}
     labels = compute.sheet_labels(list(included.values()), items.filenames)
-    flagged = 0
-    for kind, rows in (("pipe", items.pipes), ("fitting", items.fittings), ("fixture", items.fixtures)):
-        for item in rows:
-            if item.sheet_id not in included:
-                continue
-            if compute.needs_review(kind, item):
-                flagged += 1
     out: list[str] = []
     # Every sheet in the takeoff, as the project's "Sheets reviewed" and the takeoff warning count.
     unreviewed = [labels[s.id] for s in items.sheets if s.id in included and not s.reviewed]
@@ -313,6 +322,7 @@ def open_issues(items: ProjectItems) -> list[str]:
         out.append(
             f"{audit.plural(n, 'sheet')} in the takeoff {'is' if n == 1 else 'are'} not marked reviewed ({shown})."
         )
+    flagged = int(takeoff.summary.items_to_review or 0)
     if flagged:
         out.append(f"{audit.plural(flagged, 'item')} still {'needs' if flagged == 1 else 'need'} review.")
     return out
@@ -346,10 +356,10 @@ def approve(session: Session, project: Project, note: Optional[str]) -> ApproveR
         totals={**totals, "rows": takeoff_rows(takeoff)},  # rows: see effective_hash
     )
     session.add(row)
-    warnings = open_issues(items)
+    warnings = open_issues(items, takeoff)
     summary = "Approved the takeoff" if previous is None else "Approved the takeoff again"
     summary += (
-        f" ({takeoff.summary.total_pipe_ft:,.1f} LF of pipe, {audit.plural(takeoff.summary.fittings, 'fitting')}, "
+        f" ({round(takeoff.summary.total_pipe_ft):,} LF of pipe, {audit.plural(takeoff.summary.fittings, 'fitting')}, "
         f"{audit.plural(takeoff.summary.fixtures, 'fixture')})"
     )
     if warnings:

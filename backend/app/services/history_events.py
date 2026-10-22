@@ -219,6 +219,24 @@ def record_document_delete(session: Session, project_id: str, document_id: str, 
     )
 
 
+def _takeoff_phrase(session: Session, doc: Document, raw: Mapping[str, int]) -> str:
+    """"1,445 LF of pipe, 124 fittings and 47 fixtures": what the project's takeoff counts on
+    the set's sheets, the figures of the job's closing message and the project header (the raw
+    detections stay in the event's ``after``)."""
+    pipe_ft, fittings, fixtures = 0.0, int(raw.get("fittings") or 0), int(raw.get("fixtures") or 0)
+    try:
+        from app.services import approval  # noqa: PLC0415 - approval builds the takeoff
+
+        project = session.get(Project, doc.project_id)
+        if project is not None:
+            ids = list(session.scalars(select(Sheet.id).where(Sheet.document_id == doc.id)))
+            pipe_ft, fittings, fixtures = approval.counted_items(session, project, ids)
+    except Exception:  # noqa: BLE001 - the event must still be recorded
+        log.warning("Could not total the takeoff for the analysis event", exc_info=True)
+    return (f"{round(pipe_ft):,} LF of pipe, {fittings:,} fitting{'' if fittings == 1 else 's'} and "
+            f"{fixtures:,} fixture{'' if fixtures == 1 else 's'}")
+
+
 @_safe
 def record_document_analysis(document_id: str, *, failed: Optional[BaseException] = None) -> None:
     """One 'System' event when the automatic analysis of an upload ends (job thread)."""
@@ -232,11 +250,11 @@ def record_document_analysis(document_id: str, *, failed: Optional[BaseException
         if failed is not None:
             summary = f"The analysis of {doc.filename} did not finish"
         else:
-            items = audit.counts_phrase({"pipe": c["pipes"], "fitting": c["fittings"], "fixture": c["fixtures"]})
-            summary = (
-                f"Analyzed {doc.filename}: {audit.plural(c['sheets'], 'sheet')}, {c['analyzed']} analyzed"
-                + (f", found {items}" if items else ", no takeoff items found")
-            )
+            summary = f"Analyzed {doc.filename}: {audit.plural(c['sheets'], 'sheet')}, {c['analyzed']} analyzed"
+            if c["pipes"] or c["fittings"] or c["fixtures"]:
+                summary += ", " + _takeoff_phrase(s, doc, c)
+            else:
+                summary += ", no takeoff items found"
         audit.record(
             s, project_id=doc.project_id, entity_type="document", entity_id=doc.id, action="analyze",
             summary=summary, after={**c, **({"failed": True} if failed is not None else {})}, actor=audit.SYSTEM,
@@ -328,7 +346,7 @@ def record_settings(session: Session, project: Project, before: Mapping[str, Any
     if "export_template" in new:
         parts.append(("Changed the Excel export template", "export template changed"))
     if "style_overrides" in new:
-        parts.append(("Changed the project's line style classifications", "line style classifications changed"))
+        parts.append(("Changed the project’s line style classifications", "line style classifications changed"))
     if not parts:
         parts.append(("Changed the project settings", "settings changed"))
     summary = parts[0][0] if len(parts) == 1 else "Changed the project settings: " + ", ".join(p[1] for p in parts)
