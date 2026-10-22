@@ -20,11 +20,14 @@ class System:
 
 # Order matters for UI listing. Colors are each at least 3:1 on white; the teal/cyan group
 # (CD, CHW, CNDW) is kept apart in lightness so the three read as different lines.
+# Sanitary is a muted brown, never an amber: amber (#B45309 warning, #F59E0B / #92400E
+# review mark) means "needs review" in the UI, and the review diamonds sit on sanitary pipe.
+# #624230 also stays apart from vent and gas under deuteranopia and protanopia.
 # The frontend mirrors these in frontend/src/lib/systems.ts (FALLBACK_SYSTEMS).
 SYSTEMS: dict[str, System] = {
     s.code: s
     for s in [
-        System("SAN", "Sanitary / Waste", "drainage", "#B45309",
+        System("SAN", "Sanitary / Waste", "drainage", "#624230",
                ("S", "SAN", "SS", "W", "WASTE", "SANITARY", "SOIL", "SW", "IW", "INDIRECT WASTE", "GW", "GREASE WASTE", "AW")),
         System("VENT", "Vent", "vent", "#15803D", ("V", "VENT", "VTR", "SV")),
         System("STORM", "Storm / Roof Drain", "drainage", "#4F46E5",

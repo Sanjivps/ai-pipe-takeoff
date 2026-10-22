@@ -103,7 +103,8 @@ They are **data, not UI**:
 - The palette lives in `backend/app/systems.py`; `frontend/src/lib/systems.ts` keeps a
   fallback copy for an older server. Every system color is at least 3:1 on white, and hues
   that sit near each other are pulled apart so they stay distinguishable on the drawing and
-  from each other (gas `#A16207`, vent `#15803D`; condensate drain, chilled water and
+  from each other (sanitary `#624230`, a muted brown kept clear of the warning and review
+  ambers; gas `#A16207`, vent `#15803D`; condensate drain, chilled water and
   condenser water are three clearly different blue-greens).
 - Pipe with no system (code `UNKNOWN`) is called **No system** everywhere: the inspector,
   filters, the takeoff, exports and Compare. Never "Unknown", "Unassigned" or "Other".

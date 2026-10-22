@@ -6,7 +6,7 @@
  * sensible name and a neutral color — never `undefined`.
  *
  *   const vocab = useVocabulary();
- *   vocab.systemColor(pipe.system)   // '#B45309'
+ *   vocab.systemColor(pipe.system)   // '#624230'
  *   vocab.systemName(pipe.system)    // 'Sanitary / Waste'
  */
 import { useMemo } from 'react';
@@ -32,7 +32,7 @@ export const FALLBACK_SYSTEM_COLOR = '#6B7280';
  * loads. Keep in sync with `backend/app/systems.py`.
  */
 export const FALLBACK_SYSTEMS: readonly SystemMeta[] = [
-  { code: 'SAN', name: 'Sanitary / Waste', category: 'drainage', color: '#B45309', aliases: [] },
+  { code: 'SAN', name: 'Sanitary / Waste', category: 'drainage', color: '#624230', aliases: [] },
   { code: 'VENT', name: 'Vent', category: 'vent', color: '#15803D', aliases: [] },
   {
     code: 'STORM',

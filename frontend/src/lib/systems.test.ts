@@ -58,6 +58,7 @@ describe('fallback systems', () => {
   it('mirrors the backend names and colors', () => {
     const byCode = Object.fromEntries(FALLBACK_SYSTEMS.map((s) => [s.code, s]));
     expect(byCode.UNKNOWN?.name).toBe('No system');
+    expect(byCode.SAN?.color).toBe('#624230');
     expect(byCode.GAS?.color).toBe('#A16207');
     expect(byCode.VENT?.color).toBe('#15803D');
     expect(byCode.CD?.color).toBe('#0F766E');
@@ -70,6 +71,14 @@ describe('fallback systems', () => {
       expect(contrastOnWhite(s.color), s.code).toBeGreaterThanOrEqual(3);
     }
     expect(new Set(FALLBACK_SYSTEMS.map((s) => s.color)).size).toBe(FALLBACK_SYSTEMS.length);
+  });
+
+  it('never reuses a UI state color (amber means needs review)', () => {
+    // --warning, --review and --review-edge in index.css.
+    const stateColors = ['#B45309', '#F59E0B', '#92400E'];
+    for (const s of FALLBACK_SYSTEMS) {
+      expect(stateColors, s.code).not.toContain(s.color.toUpperCase());
+    }
   });
 });
 
