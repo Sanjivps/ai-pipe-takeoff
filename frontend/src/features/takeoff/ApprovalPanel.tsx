@@ -122,6 +122,8 @@ export function ApprovalPanel({ projectId, approval, warnings }: ApprovalPanelPr
               variant="primary"
               onClick={() => {
                 approve.reset();
+                // Re-approving keeps the approval's note unless the estimator changes it.
+                setNote(stale ? (approval?.note ?? '') : '');
                 setConfirming(true);
               }}
             >

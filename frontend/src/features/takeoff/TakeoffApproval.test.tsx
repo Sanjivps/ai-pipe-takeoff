@@ -117,8 +117,14 @@ describe('Takeoff approval', () => {
     );
     await user.click(within(panel).getByRole('button', { name: 'Re-approve takeoff' }));
     const dialog = await screen.findByRole('dialog', { name: 'Re-approve the takeoff' });
+    // The approval's note carries over unless the estimator changes it.
+    expect(within(dialog).getByRole('textbox', { name: /Note/ })).toHaveValue('Bid set rev B');
     await user.click(within(dialog).getByRole('button', { name: 'Re-approve takeoff' }));
-    await waitFor(() => expect(api.calls.some((c) => c.method === 'POST')).toBe(true));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ method: 'POST', body: { note: 'Bid set rev B' } }),
+      ),
+    );
   });
 
   it('withdraws an approval after confirmation', async () => {
