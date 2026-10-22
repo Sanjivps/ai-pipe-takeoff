@@ -302,8 +302,9 @@ def _yes(flag: bool) -> Optional[str]:
     return "Yes" if flag else None
 
 
-# Every tab carries the same technical classification where the line has it: system name and
-# code, size(s), material, item type code and the existing flag.
+# Every tab carries the same classification where the line has it: system name and code,
+# size(s), material and the existing flag. Fittings and fixtures are named in words (Fitting,
+# Fixture); the machine type code (elbow_90) is only on the Items tab ("Item Type").
 _PIPE_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
     _Col("System Code", lambda ln: ln.system, width=11),
@@ -325,7 +326,6 @@ _FITTING_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
     _Col("System Code", lambda ln: ln.system, width=11),
     _Col("Fitting", lambda ln: _fitting_type_name(ln)),
-    _Col("Type Code", lambda ln: ln.item_type, width=12),
     _Col("Size", lambda ln: ln.size_label, width=9),
     _Col("Branch / Reduced", lambda ln: ln.size2_label, width=12),
     _Col("Description", lambda ln: ln.description),
@@ -339,7 +339,6 @@ _FITTING_COLS: tuple[_Col, ...] = (
 
 _FIXTURE_COLS: tuple[_Col, ...] = (
     _Col("Fixture", lambda ln: ln.description),
-    _Col("Type Code", lambda ln: ln.item_type),
     _Col("Tag", lambda ln: ln.tag, width=9),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),

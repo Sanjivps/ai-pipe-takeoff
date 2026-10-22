@@ -183,11 +183,12 @@ class TestClassifications:
         assert {"System", "System Code", "Size", "Material", "Existing"} <= set(head)
         assert {r["System Code"] for r in pipes} == {ln.system for ln in t.lines if ln.category == "pipe"}
         head, fits = table("Fittings")
-        assert {"System", "System Code", "Type Code", "Size", "Branch / Reduced", "Existing"} <= set(head)
-        tee = next(r for r in fits if r["Type Code"] == "tee")
+        assert {"System", "System Code", "Fitting", "Size", "Branch / Reduced", "Existing"} <= set(head)
+        assert "Type Code" not in head  # the fitting in words; the code (elbow_90) is on Items only
+        tee = next(r for r in fits if r["Fitting"] == "Tee")
         assert (tee["System Code"], tee["Size"], tee["Branch / Reduced"]) == ("SAN", '4"', '2"')
         head, fixtures = table("Fixtures")
-        assert {"Type Code", "Tag"} <= set(head) and {r["Tag"] for r in fixtures} == {"WC", "FD"}
+        assert "Tag" in head and "Type Code" not in head and {r["Tag"] for r in fixtures} == {"WC", "FD"}
         head, hangers = table("Hangers")
         assert "System Code" in head and all(r["System Code"] for r in hangers)
         head, _ = table("Items")

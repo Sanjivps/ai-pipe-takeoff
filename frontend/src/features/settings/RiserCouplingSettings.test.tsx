@@ -58,11 +58,21 @@ describe('Vertical pipe and coupling settings', () => {
     const rules = within(section).getByRole('table', { name: 'Coupling rules' });
     expect(within(rules).getByText('No-hub cast iron')).toBeInTheDocument();
     expect(within(rules).getByText('Plastic (PVC / CPVC / ABS)')).toBeInTheDocument();
+    // Plain words only: material codes (CU_, CI_NOHUB) stay in the rule, out of sight.
+    expect(within(rules).getByText('COPPER')).toBeInTheDocument();
+    expect(within(rules).queryByText('CU_')).not.toBeInTheDocument();
+    expect(within(rules).queryByText('CI_NOHUB')).not.toBeInTheDocument();
+    await user.click(within(rules).getByRole('button', { name: 'Remove COPPER' }));
     await user.click(within(section).getByRole('switch', { name: /Count couplings/ }));
     await user.click(screen.getByRole('button', { name: /Save/ }));
     await waitFor(() => {
       const put = api.calls.find((c) => c.method === 'PUT');
       expect((put?.body as ProjectSettings | undefined)?.couplings).toBe(false);
+      const copper = (put?.body as ProjectSettings | undefined)?.coupling_rules?.find(
+        (r) => r.name === 'Copper',
+      );
+      expect(copper?.match).toContain('CU_');
+      expect(copper?.match).not.toContain('COPPER');
     });
   });
 });

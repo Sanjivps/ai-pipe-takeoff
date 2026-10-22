@@ -291,8 +291,15 @@ export function CouplingSettings({
 }
 
 /**
+ * Material codes the drawings' readers write (CU_L, CI_NOHUB), kept in a rule so it matches
+ * them, but not shown: an estimator reads and edits the plain words.
+ */
+const isMaterialCode = (word: string) => /^[A-Z]+_[A-Z0-9_]*$/.test(word);
+
+/**
  * Words to look for in a material, as removable chips. Enter, comma or Tab adds the word
- * being typed; Backspace in an empty field removes the last one. Stored upper-case.
+ * being typed; Backspace in an empty field removes the last one. Stored upper-case. Material
+ * codes in the rule stay in it, out of sight (`isMaterialCode`).
  */
 function KeywordsInput({
   label,
@@ -307,20 +314,23 @@ function KeywordsInput({
 }) {
   const [text, setText] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  const codes = words.filter(isMaterialCode);
+  const shown = words.filter((w) => !isMaterialCode(w));
+  const change = (next: string[]) => onChange([...next, ...codes]);
   const commit = () => {
     const next = text
       .split(',')
       .map((w) => w.trim().toUpperCase())
       .filter((w) => w && !words.includes(w));
-    if (next.length > 0) onChange([...words, ...next].slice(0, 20));
+    if (next.length > 0) change([...shown, ...next].slice(0, 20 - codes.length));
     setText('');
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if ((e.key === 'Enter' || e.key === ',') && text.trim()) {
       e.preventDefault();
       commit();
-    } else if (e.key === 'Backspace' && !text && words.length > 0) {
-      onChange(words.slice(0, -1));
+    } else if (e.key === 'Backspace' && !text && shown.length > 0) {
+      change(shown.slice(0, -1));
     }
   };
   return (
@@ -339,7 +349,7 @@ function KeywordsInput({
         disabled && 'cursor-default bg-subtle shadow-none',
       )}
     >
-      {words.map((w) => (
+      {shown.map((w) => (
         <span
           key={w}
           className="inline-flex h-5 items-center rounded-sm bg-muted pl-1.5 text-xs font-medium text-ink-muted"
@@ -350,7 +360,7 @@ function KeywordsInput({
             <button
               type="button"
               aria-label={`Remove ${w}`}
-              onClick={() => onChange(words.filter((x) => x !== w))}
+              onClick={() => change(shown.filter((x) => x !== w))}
               className="focus-ring group/remove -mr-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-ink-subtle hover:text-ink"
             >
               <span className="flex size-4 items-center justify-center rounded-sm group-hover/remove:bg-line">
@@ -368,7 +378,7 @@ function KeywordsInput({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           onBlur={commit}
-          placeholder={words.length === 0 ? 'Add a word' : ''}
+          placeholder={shown.length === 0 ? 'Add a word' : ''}
           className="-my-0.5 h-6 w-6 min-w-6 flex-1 bg-transparent focus:min-w-16 px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-subtle"
         />
       )}
