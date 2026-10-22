@@ -118,7 +118,7 @@ def test_project_upload_and_analysis_are_recorded(client, analyzed):
     assert upload_ev["actor_name"] == "Unknown user" and upload_ev["actor_id"] is None
     assert analyzed_ev["actor_name"] == "System"
     # the takeoff's figures (the job message's and the project header's), not raw detections
-    assert analyzed_ev["summary"] == "Analyzed Plumbing Set.pdf: 2 sheets, 1 analyzed, 16 LF of pipe, 2 fittings and 1 fixture"
+    assert analyzed_ev["summary"] == "Analyzed Plumbing Set.pdf: 1 of 2 sheets analyzed, 16 LF of pipe, 2 fittings and 1 fixture"
     assert analyzed_ev["entity_id"] == analyzed["doc"]["id"]
     assert events[0]["id"] > events[1]["id"] > events[2]["id"]
 

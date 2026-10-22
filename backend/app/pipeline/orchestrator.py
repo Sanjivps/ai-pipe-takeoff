@@ -71,7 +71,7 @@ from app.pipeline.types import (
 )
 from app.services import persistence, project_settings, spec_materials, validation
 from app.services import risers as riser_service
-from app.services import stats
+from app.services import history_events, stats
 
 log = logging.getLogger(__name__)
 
@@ -713,12 +713,7 @@ def _summary_message(n: int, totals: dict[str, Any]) -> str:
     analyzed" when a sheet failed or needs a manual takeoff."""
     ready = int(totals.get("ready") or 0)
     not_piping = int(totals.get("not_piping") or 0)  # cover, legend, spec sheets: skipped on purpose
-    if ready == n:
-        sheets = _plural(n, "sheet")
-    elif ready + not_piping == n:
-        sheets = f"{_plural(n, 'sheet')} ({ready} with piping)"
-    else:
-        sheets = f"{ready} of {_plural(n, 'sheet')} analyzed"
+    sheets = history_events.sheets_phrase(n, ready, not_piping)  # the Activity entry's words too
     if ready:
         text = (f"Analysis finished: {sheets}, "
                 f"{_items_text(float(totals.get('pipe_ft') or 0.0), int(totals.get('fittings') or 0), int(totals.get('fixtures') or 0))}.")

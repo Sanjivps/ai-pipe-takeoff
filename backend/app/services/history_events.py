@@ -169,10 +169,30 @@ def record_reanalysis(
 
 # ------------------------------------------------------------------------- documents
 
+#: How the analysis's note on a sheet it ruled out (cover, legend, specs) starts
+#: (``app.pipeline.orchestrator.skipped_warning``).
+NOT_PIPING_NOTE = "Not analyzed automatically:"
+
+
+def sheets_phrase(n: int, ready: int, not_piping: int) -> str:
+    """How many sheets an analysis read, in the job's closing words: "7 sheets", "7 sheets
+    (4 with piping)" when the rest were ruled out on purpose (cover, legend, specs), "4 of 7
+    sheets analyzed" when a sheet failed or needs a manual takeoff."""
+    if ready == n:
+        return audit.plural(n, "sheet")
+    if ready + not_piping == n:
+        return f"{audit.plural(n, 'sheet')} ({ready} with piping)"
+    return f"{ready} of {audit.plural(n, 'sheet')} analyzed"
+
+
 def _doc_counts(session: Session, document_id: str) -> dict[str, int]:
-    rows = list(session.execute(select(Sheet.id, Sheet.status).where(Sheet.document_id == document_id)))
+    rows = list(session.execute(
+        select(Sheet.id, Sheet.status, Sheet.warnings).where(Sheet.document_id == document_id)))
     counts = _counts(session, [r[0] for r in rows])
-    return {"sheets": len(rows), "analyzed": sum(1 for r in rows if r[1] == "ready"), **counts}
+    not_piping = sum(1 for r in rows if r[1] == "skipped"
+                     and any(str(w).startswith(NOT_PIPING_NOTE) for w in (r[2] or [])))
+    return {"sheets": len(rows), "analyzed": sum(1 for r in rows if r[1] == "ready"), "not_piping": not_piping,
+            **counts}
 
 
 @_safe
@@ -250,7 +270,7 @@ def record_document_analysis(document_id: str, *, failed: Optional[BaseException
         if failed is not None:
             summary = f"The analysis of {doc.filename} did not finish"
         else:
-            summary = f"Analyzed {doc.filename}: {audit.plural(c['sheets'], 'sheet')}, {c['analyzed']} analyzed"
+            summary = f"Analyzed {doc.filename}: {sheets_phrase(c['sheets'], c['analyzed'], c['not_piping'])}"
             if c["pipes"] or c["fittings"] or c["fixtures"]:
                 summary += ", " + _takeoff_phrase(s, doc, c)
             else:
