@@ -102,11 +102,23 @@ case "$cmd" in
         read -r -p "Type RESTORE to continue: " answer
         [ "$answer" = "RESTORE" ] || die "cancelled"
         echo "Safety backup of the current data first ..."
-        compose run --rm --no-deps backup estimator-backup-loop once || echo "warning: safety backup failed" >&2
+        # BACKUP_KEEP=0: this backup must not prune old archives (the one being restored may
+        # be the oldest); the next nightly run prunes back to BACKUP_KEEP.
+        compose run --rm --no-deps -e BACKUP_KEEP=0 backup estimator-backup-loop once \
+            || echo "warning: safety backup failed" >&2
+        compose run --rm --no-deps --entrypoint sh backup -c "test -f '/backups/$archive'" \
+            || die "/backups/$archive disappeared during the safety backup: nothing was changed"
         compose stop app backup
-        # As root: restore stages files next to /data (the volume's parent); then hand them back.
-        compose run --rm --no-deps -T --user root app \
-            sh -c "python scripts/backup.py restore '/backups/$archive' --force && chown -R estimator:estimator /data"
+        # As root: restore stages files inside /data (cheap renames, checks free space first); then
+        # hands them back. On failure bring the site back up (the archive is verified before
+        # anything is touched, so that is normally the pre-restore data).
+        if ! compose run --rm --no-deps -T --user root app \
+            sh -c "python scripts/backup.py restore '/backups/$archive' --force && chown -R estimator:estimator /data"; then
+            echo "error: restore failed; restarting the site (safety backup: see 'deploy/ctl.sh backups')" >&2
+            compose up -d
+            wait_healthy || true
+            exit 1
+        fi
         compose up -d
         wait_healthy
         echo "Restored $archive. Everyone signs in again."
@@ -116,7 +128,7 @@ case "$cmd" in
             git -C "$ROOT" pull --ff-only
         fi
         echo "Backup before upgrading ..."
-        compose run --rm --no-deps backup estimator-backup-loop once || die "backup failed: not upgrading"
+        compose run --rm --no-deps -e BACKUP_KEEP=0 backup estimator-backup-loop once || die "backup failed: not upgrading"
         if docker image inspect "$(image)" >/dev/null 2>&1; then
             docker tag "$(image)" "${ESTIMATOR_PREVIOUS_IMAGE:-estimator:previous}"
         fi

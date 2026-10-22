@@ -14,7 +14,8 @@
 #
 # Settings (deploy/.env):
 #   BACKUP_TIME=02:30            time of day (container clock, UTC unless TZ is set)
-#   BACKUP_KEEP=14               archives kept on the server
+#   BACKUP_KEEP=14               archives kept on the server (0 = no pruning on this run:
+#                                ctl.sh restore's safety backup; the next run prunes again)
 #   BACKUP_ON_START=true         back up at start when the newest archive is over a day old
 #   BACKUP_VERIFY=true           re-read the archive and check every checksum after writing
 #   RCLONE_REMOTE=               e.g. offsite:my-bucket/estimator (empty = no off-site copy);
@@ -74,8 +75,15 @@ PY
 
 run_backup() {
     started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    log "starting (keep $BACKUP_KEEP in $BACKUP_DIR)"
-    out="$(cd "$BACKEND_DIR" && python scripts/backup.py backup --out "$BACKUP_DIR" --keep "$BACKUP_KEEP" 2>&1)"
+    keep_arg=""
+    if [ "$BACKUP_KEEP" -gt 0 ] 2>/dev/null; then
+        keep_arg="--keep $BACKUP_KEEP"
+        log "starting (keep $BACKUP_KEEP in $BACKUP_DIR)"
+    else
+        log "starting (no pruning in $BACKUP_DIR)"
+    fi
+    # shellcheck disable=SC2086  # keep_arg is empty or two words
+    out="$(cd "$BACKEND_DIR" && python scripts/backup.py backup --out "$BACKUP_DIR" $keep_arg 2>&1)"
     status=$?
     echo "$out"
     if [ "$status" -ne 0 ]; then

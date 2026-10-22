@@ -185,3 +185,68 @@ def test_cli(data_dir, tmp_path, capsys):
     assert "Backup OK" in capsys.readouterr().out
     assert backup.main(["restore", str(archive)]) == 1
     assert "not empty" in capsys.readouterr().err
+
+
+def test_restore_stages_inside_data_dir_and_cleans_up(data_dir, tmp_path, monkeypatch):
+    """Unpacking next to the data (in the same volume) makes the final moves renames; the
+    staging folder is never backed up and is gone afterwards."""
+    _populate(data_dir)
+    archive = backup.backup(tmp_path / "b", quiet=True)
+    (data_dir / (backup.STAGING_PREFIX + "stale")).mkdir()  # an interrupted restore's leftovers
+    (data_dir / (backup.STAGING_PREFIX + "stale") / "junk.bin").write_bytes(b"x")
+    used: list[str] = []
+    real = backup.tempfile.TemporaryDirectory
+
+    def spy(*args, **kwargs):
+        used.append(str(kwargs.get("dir")))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(backup.tempfile, "TemporaryDirectory", spy)
+    backup.restore(archive, force=True, quiet=True)
+    assert str(data_dir) in used
+    assert not list(data_dir.glob(backup.STAGING_PREFIX + "*"))
+    assert _project_names(data_dir / "app.db") == ["Clinic", "School"]
+
+    (data_dir / (backup.STAGING_PREFIX + "x")).mkdir()
+    (data_dir / (backup.STAGING_PREFIX + "x") / "half.pdf").write_bytes(b"y")
+    monkeypatch.setattr(backup.tempfile, "TemporaryDirectory", real)
+    with tarfile.open(backup.backup(tmp_path / "c", quiet=True)) as tar:
+        assert not any(backup.STAGING_PREFIX in n for n in tar.getnames())
+
+
+def test_restore_checks_free_space_before_deleting_anything(data_dir, tmp_path, monkeypatch):
+    _populate(data_dir)
+    archive = backup.backup(tmp_path / "b", quiet=True)
+    (data_dir / "stray.txt").write_text("current data")
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda _p: type("U", (), {"free": 1024, "total": 10**9})())
+    with pytest.raises(backup.BackupError, match="Not enough free disk space"):
+        backup.restore(archive, force=True, quiet=True)
+    assert (data_dir / "stray.txt").read_text() == "current data"
+    assert (data_dir / "projects" / "p1" / "documents" / "set.pdf").exists()
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs a POSIX shell")
+def test_backup_loop_keep_zero_prunes_nothing(data_dir, tmp_path):
+    """ctl.sh restore's safety backup runs with BACKUP_KEEP=0: the archive being restored
+    (often the oldest) must survive it."""
+    import os
+    import subprocess
+    import sys
+
+    _populate(data_dir)
+    out = tmp_path / "backups"
+    old = [backup.backup(out, quiet=True) for _ in range(2)]
+    for i, a in enumerate(old):
+        os.utime(a, (1_600_000_000 + i, 1_600_000_000 + i))
+    script = BACKEND.parent / "deploy" / "backup" / "backup-loop.sh"
+    env = {**os.environ, "BACKUP_DIR": str(out), "BACKEND_DIR": str(BACKEND), "BACKUP_KEEP": "0",
+           "BACKUP_VERIFY": "false", "RCLONE_REMOTE": "", "BACKUP_HEARTBEAT_URL": "",
+           "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    run = subprocess.run(["/bin/sh", str(script), "once"], env=env, capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert all(a.exists() for a in old)
+    assert len(list(out.glob("estimator-backup-*.tar.gz"))) == 3
+    env["BACKUP_KEEP"] = "2"  # the next normal run prunes back
+    run = subprocess.run(["/bin/sh", str(script), "once"], env=env, capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert len(list(out.glob("estimator-backup-*.tar.gz"))) == 2 and not old[0].exists()

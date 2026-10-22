@@ -15,6 +15,9 @@ Uploaded files are only ever added or deleted whole, so a file copied mid-backup
 Restore: stop the server first. ``restore`` refuses to overwrite a non-empty DATA_DIR or an
 existing database unless ``--force`` is given (the current data is then replaced). A
 PostgreSQL dump is restored with ``psql`` into the (empty) database named by DATABASE_URL.
+The archive is verified and unpacked inside DATA_DIR (``.restore-staging-*``, after a free
+space check) before anything is deleted, so a bad archive or a full disk leaves the current
+data as it was.
 Settings (DATA_DIR, DATABASE_URL) come from the environment / backend/.env as for the server.
 See docs/DEPLOYMENT.md > Backups.
 """
@@ -49,6 +52,11 @@ SQLITE_MEMBER = "database/app.db"
 POSTGRES_MEMBER = "database/postgres.sql"
 #: SQLite's own side files: the backup API copy replaces them.
 _SQLITE_SIDE = ("", "-wal", "-shm", "-journal")
+#: ``restore`` unpacks into a folder of this name prefix inside DATA_DIR (same file system as
+#: the data, so moving the files in place is a rename); never backed up or deleted as data.
+STAGING_PREFIX = ".restore-staging-"
+#: Free space kept on top of the archive's unpacked size when restoring.
+_RESTORE_MARGIN_BYTES = 64 * 1024 * 1024
 
 
 class BackupError(Exception):
@@ -109,7 +117,8 @@ def _data_files(data_dir: Path, skip: set[Path]) -> list[Path]:
     files = []
     for root, dirs, names in os.walk(data_dir):
         root_path = Path(root)
-        dirs[:] = sorted(d for d in dirs if (root_path / d).resolve() not in skip)
+        dirs[:] = sorted(d for d in dirs if (root_path / d).resolve() not in skip
+                         and not (root_path == data_dir and d.startswith(STAGING_PREFIX)))
         for name in sorted(names):
             path = root_path / name
             if path.resolve() in skip or path.is_symlink() or not path.is_file():
@@ -268,7 +277,9 @@ def restore(archive: Path, *, force: bool = False, quiet: bool = False) -> None:
         )
     db_path = Path(location) if kind == "sqlite" else None
     occupied = data_dir.exists() and any(
-        p for p in data_dir.iterdir() if db_path is None or p.resolve() not in {Path(location + s).resolve() for s in _SQLITE_SIDE}
+        p for p in data_dir.iterdir()
+        if not p.name.startswith(STAGING_PREFIX)
+        and (db_path is None or p.resolve() not in {Path(location + s).resolve() for s in _SQLITE_SIDE})
     )
     if not force:
         if occupied:
@@ -277,13 +288,30 @@ def restore(archive: Path, *, force: bool = False, quiet: bool = False) -> None:
             raise BackupError(f"{db_path} exists. Stop the server and pass --force to replace it.")
 
     data_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="estimator-restore-", dir=data_dir.parent) as tmp:
+    for stale in data_dir.glob(STAGING_PREFIX + "*"):  # left over from an interrupted restore
+        shutil.rmtree(stale, ignore_errors=True)
+    with tarfile.open(archive, "r:gz") as tar:
+        unpacked = sum(m.size for m in _safe_members(tar) if m.isfile())
+        db_bytes = sum(m.size for m in tar.getmembers() if m.name in (SQLITE_MEMBER, POSTGRES_MEMBER))
+    # Unpacked next to the current data (which is only deleted once everything is out), plus
+    # the SQLite file's copy: refuse up front rather than run out of disk half-way.
+    need = unpacked + (db_bytes if kind == "sqlite" else 0) + _RESTORE_MARGIN_BYTES
+    free = shutil.disk_usage(data_dir).free
+    if free < need:
+        raise BackupError(
+            f"Not enough free disk space to restore: {need / 1024**3:.2f} GB needed next to the current data, "
+            f"{free / 1024**3:.2f} GB free on {data_dir}. Nothing was changed."
+        )
+    # Staged inside DATA_DIR (a volume mount point in Docker): moving the files in is a rename.
+    with tempfile.TemporaryDirectory(prefix=STAGING_PREFIX, dir=data_dir) as tmp:
         tmp_path = Path(tmp)
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(tmp_path, members=_safe_members(tar), filter="data")
         staged = tmp_path / "data"
         if force and occupied:
             for child in data_dir.iterdir():
+                if child.name.startswith(STAGING_PREFIX):
+                    continue
                 if db_path is not None and child.resolve() in {Path(location + s).resolve() for s in _SQLITE_SIDE}:
                     continue
                 shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
