@@ -351,7 +351,8 @@ project". Never "OK", "Submit", "Yes".
   | `reviewed` | Reviewed | success | check |
   | `verified` | Verified | success | dot |
   | `unverified` | Unverified | neutral | outlined |
-  | `not_started` | Not started | neutral | dot |
+  | `not_started` | Not started ("No drawings yet" on a project) | neutral | dot |
+  | `to_review` | To review (analyzed, no sheet reviewed yet) | neutral | dot |
   | `in_review` | In review (some sheets reviewed, not all) | neutral | dot |
   | `queued` | Waiting to start | neutral | dot |
   | `analyzing` | Analyzing | info | spinner |
@@ -664,6 +665,7 @@ short.
 | manual takeoff (for Compare) | benchmark |
 | AI assist | LLM, magic, smart |
 | line styles | Layers panel |
+| Open (the projects filter: every project not approved, or changed since approval) | In progress, Active |
 
 ---
 

@@ -283,7 +283,7 @@ function ProjectsTable({
             },
             {
               value: 'active',
-              label: <FilterLabel label="In progress" count={counts.active} loaded={!!projects} />,
+              label: <FilterLabel label="Open" count={counts.active} loaded={!!projects} />,
             },
             {
               value: 'approved',

@@ -30,6 +30,7 @@ const approval = (stale: boolean): ApprovalInfo => ({
 
 describe('projects list status', () => {
   it('says what stage each project is at', () => {
+    // No drawings yet keeps the neutral not-started status.
     expect(listStatus({ stats: stats({ documents: 0, sheets: 0 }), approval: null })).toEqual({
       status: 'not_started',
       label: 'No drawings yet',
@@ -48,7 +49,18 @@ describe('projects list status', () => {
     expect(listStatus({ stats: stats({ analyzing: true }), approval: null }).label).toBe(
       'Analyzing',
     );
-    expect(listStatus({ stats: stats(), approval: null }).label).toBe('Not started');
+    // Analyzed, nothing reviewed yet: waiting for review, not "Not started".
+    expect(listStatus({ stats: stats(), approval: null })).toEqual({
+      status: 'to_review',
+      label: 'To review',
+    });
+    // Sheets, none in the takeoff yet: still to review, never a bare "Not started".
+    expect(
+      listStatus({
+        stats: stats({ sheets_included: 0, sheets_included_reviewed: 0 }),
+        approval: null,
+      }),
+    ).toEqual({ status: 'to_review', label: 'To review' });
     // Ordinary progress has its own neutral status; warning is only for a changed approval.
     expect(listStatus({ stats: stats({ sheets_included_reviewed: 2 }), approval: null })).toEqual({
       status: 'in_review',
@@ -61,7 +73,7 @@ describe('projects list status', () => {
     expect(listStatus({ stats: stats(), approval: approval(true) }).status).toBe('changed');
   });
 
-  it('filters approved projects apart from the ones still in progress', () => {
+  it('filters approved projects apart from the open ones', () => {
     const approved = { stats: stats(), approval: approval(false) };
     const changed = { stats: stats(), approval: approval(true) };
     const open = { stats: stats(), approval: null };

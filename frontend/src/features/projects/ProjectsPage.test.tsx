@@ -90,7 +90,7 @@ describe('ProjectsPage', () => {
     // No measured_pipe_ft (an older server): the plan pipe is shown.
     const older = screen.getByRole('link', { name: 'Older server' }).closest('tr')!;
     expect(older).toHaveTextContent('1,333 LF');
-    expect(older).toHaveTextContent('Not started');
+    expect(older).toHaveTextContent('To review');
   });
 
   it('lists projects with sheets, review progress and pipe length, and searches them', async () => {

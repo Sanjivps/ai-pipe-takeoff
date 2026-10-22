@@ -11,6 +11,7 @@ export type Status =
   | 'verified'
   | 'unverified'
   | 'not_started'
+  | 'to_review'
   | 'in_review'
   | 'queued'
   | 'analyzing'
@@ -33,6 +34,8 @@ export const STATUS_SPECS: Record<Status, StatusSpec> = {
   verified: { tone: 'success', label: 'Verified' },
   unverified: { tone: 'neutral', label: 'Unverified', mark: 'outline' },
   not_started: { tone: 'neutral', label: 'Not started' },
+  // Analyzed, no sheet reviewed yet. Neutral: warning is kept for "Changed since approval".
+  to_review: { tone: 'neutral', label: 'To review' },
   in_review: { tone: 'neutral', label: 'In review' },
   queued: { tone: 'neutral', label: 'Waiting to start' },
   analyzing: { tone: 'info', label: 'Analyzing', mark: 'spinner' },

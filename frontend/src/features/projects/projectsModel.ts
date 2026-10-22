@@ -144,12 +144,14 @@ export function listStatus(project: Pick<ProjectOut, 'stats' | 'approval'>): {
       ? { status: 'failed', label: 'Analysis failed' }
       : { status: 'analyzing', label: 'Analyzing' };
   }
-  return (
-    projectStatus(project, analyzing ?? false) ?? { status: 'not_started', label: 'Not started' }
-  );
+  // Sheets, none in the takeoff yet: still to review (the Review column says why).
+  return projectStatus(project, analyzing ?? false) ?? { status: 'to_review', label: 'To review' };
 }
 
-/** The list's filter: everything, still being worked on, or approved and unchanged. */
+/**
+ * The list's filter: everything, open (not approved, or changed since approval: from "No
+ * drawings yet" to "Ready to approve"), or approved and unchanged.
+ */
 export type ProjectFilter = 'all' | 'active' | 'approved';
 
 export function matchesProjectFilter(
@@ -208,13 +210,14 @@ export function measuredPipeNote(
 // ------------------------------------------------------------------ status
 
 export interface ProjectStatusInfo {
-  status: 'changed' | 'approved' | 'analyzing' | 'ready' | 'in_review' | 'not_started';
+  status: 'changed' | 'approved' | 'analyzing' | 'ready' | 'in_review' | 'to_review';
   label: string;
 }
 
 /**
  * Where the project stands, for the badge next to its name: the takeoff's approval first,
- * then analysis in progress, then how far the review has got. Null before any sheet exists.
+ * then analysis in progress, then how far the review has got: "To review" once the analysis
+ * is done and no sheet is reviewed yet. Null when no sheet is in the takeoff.
  */
 export function projectStatus(
   project: Pick<ProjectOut, 'stats' | 'approval'>,
@@ -230,5 +233,5 @@ export function projectStatus(
   if (progress.complete) return { status: 'ready', label: 'Ready to approve' };
   // Ordinary progress, not a problem: neutral. Warning is kept for a changed approval.
   if (progress.reviewed > 0) return { status: 'in_review', label: 'In review' };
-  return { status: 'not_started', label: 'Not started' };
+  return { status: 'to_review', label: 'To review' };
 }
