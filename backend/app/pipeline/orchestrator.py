@@ -652,7 +652,7 @@ def _analyze_pages(
         if doc is not None:
             doc.status = "ready"
             doc.error = None
-    totals["pipe_ft"] = _counted_pipe_ft(sheet_ids)
+    totals["pipe_ft"] = _counted_pipe_ft(project_id, sheet_ids)
     progress(1.0, _summary_message(n, totals))
 
 
@@ -671,12 +671,29 @@ def _release_memory() -> None:
         log.debug("Memory release after analysis failed", exc_info=True)
 
 
-def _counted_pipe_ft(sheet_ids: Sequence[str]) -> float:
-    """New pipe the takeoff counts on these sheets (the project stats' rule); 0 when unknown."""
+def _counted_pipe_ft(project_id: str, sheet_ids: Sequence[str]) -> float:
+    """Measured pipe the project's default takeoff counts on these sheets: plan + vertical
+    (existing work as the project's setting says), the same figure as the project header and
+    the Takeoff tab when the sheets are the whole project. Falls back to the new plan pipe on
+    the sheets (the project stats' plan rule); 0 when unknown."""
+    try:
+        from app.services import approval  # noqa: PLC0415 - the takeoff service imports the pipeline
+        from app.takeoff import compute  # noqa: PLC0415
+
+        with db.session_scope() as s:
+            project = s.get(Project, project_id)
+            if project is not None:
+                takeoff, items = approval.default_takeoff(s, project)
+                labels = compute.sheet_labels([sh for sh in items.sheets if sh.included], items.filenames)
+                wanted = {labels[i] for i in sheet_ids if i in labels}
+                return sum(q for line in takeoff.lines if line.category == "pipe"
+                           for label, q in line.by_sheet.items() if label in wanted)
+    except Exception:  # noqa: BLE001 - the closing message must never fail the job
+        log.warning("Could not total the takeoff's pipe for the job message", exc_info=True)
     try:
         with db.session_scope() as s:
             return sum(f.new_ft for f in stats.pipe_footage(s, sheet_ids).values())
-    except Exception:  # noqa: BLE001 - the closing message must never fail the job
+    except Exception:  # noqa: BLE001
         log.warning("Could not total the pipe for the job message", exc_info=True)
         return 0.0
 
@@ -903,7 +920,7 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             name: s.scalar(select(func.count()).select_from(model).where(model.sheet_id == sheet_id)) or 0
             for name, model in (("pipes", Pipe), ("fittings", Fitting), ("fixtures", Fixture))
         }
-    progress(1.0, f"Re-analyzed {label}: {_items_text(_counted_pipe_ft([sheet_id]), counts['fittings'], counts['fixtures'])}.")
+    progress(1.0, f"Re-analyzed {label}: {_items_text(_counted_pipe_ft(project_id, [sheet_id]), counts['fittings'], counts['fixtures'])}.")
 
 
 __all__ = ["analyze_document", "reanalyze_sheet", "analyze_page", "build_project_legend", "RASTER_WARNING"]
