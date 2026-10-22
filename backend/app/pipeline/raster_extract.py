@@ -158,6 +158,8 @@ SHAPE_MAX_PT = 40.0
 SHAPE_MIN_SOLIDITY = 0.88
 #: ... with at most this many strokes leaving the ring (measured this far, pt, outside it).
 SHAPE_MAX_EXITS = 2
+#: Holes at most this many cap heights across and about as wide as high are circles.
+SMALL_ROUND_CAPS = 1.6
 SHAPE_EXIT_PT = 0.8
 #: OCR span boxes are grown by this many font sizes when erasing their letters.
 TEXT_ERASE_EM = 0.25
@@ -584,7 +586,7 @@ def trace_image(
     _erase_text(strokes, texts, s)
     clock("text")
 
-    shapes = _closed_shapes(strokes, dark, s)
+    shapes = _closed_shapes(strokes, dark, s, cap)
     stats.shapes = len(shapes)
     clock("shapes")
 
@@ -838,7 +840,7 @@ class _Shape:
     tone: float
 
 
-def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float) -> list[_Shape]:
+def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float, cap: float = 0.0) -> list[_Shape]:
     """Small convex closed shapes (ovals, circles, hexagons) found as holes in the ink.
 
     Their rings are erased from ``mask`` (in place). Axis-aligned rectangles are left
@@ -903,6 +905,9 @@ def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float) -> list[_Shape]
             continue
         poly += np.array([x0, y0], dtype=float)
         curved = len(cv2.approxPolyDP(c, max(0.8, 0.04 * min(w, h)), True)) > 9  # hexagon: 6-8
+        # a small round hole (a riser circle at scan resolution) has too few pixels for the
+        # vertex count to tell a circle from a polygon; symbol tags are larger than this
+        curved = curved or (0 < max(w, h) <= SMALL_ROUND_CAPS * cap * s and max(w, h) <= 1.25 * min(w, h))
         dd = dark[y0:y1, x0:x1][near]
         tone = float(np.percentile(dd, 90)) if dd.size else 1.0
         ink_w = float(dark[y0:y1, x0:x1][near].sum()) / perim / s
