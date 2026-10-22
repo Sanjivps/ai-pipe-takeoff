@@ -148,7 +148,8 @@ Use the hooks in `@/api/hooks`, never `fetch` directly in components.
 - **Exports**: `downloadExport(projectId, 'xlsx' | 'csv' | 'pdf', opts)` fetches the file and
   saves it under the server's filename (it rejects with `ApiError`), and `exportUrl(...)` gives a plain link.
   `features/exports/api.ts` adds the Excel template (`useExportTemplate`, `useUploadExportTemplate`,
-  `useUpdateExportTemplate`, `useDeleteExportTemplate`; they keep `settings.export_template` in step)
+  `useUpdateExportTemplate`, `useDeleteExportTemplate`, and `useExportTemplateSources` /
+  `useCopyExportTemplate` to reuse another project's template; they keep `settings.export_template` in step)
   and `useExtraExport(projectId, query).run('template' | 'items')` for the filled Excel template and
   the per-item CSV (toast "Takeoff exported", or "Couldn’t export to your Excel template"). Pricing is hidden unless `settings.show_pricing`: the takeoff's costs are then `null`.
 - **Images**: `resolveApiUrl(sheet.image_url)` / `sheet.thumb_url`.

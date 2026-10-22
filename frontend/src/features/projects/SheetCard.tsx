@@ -261,7 +261,12 @@ function NotesButton({ notes, number, href }: { notes: string[]; number: string;
             {n} {plural(n, 'note')} on {number}
           </p>
         </div>
-        <ul className="flex max-h-72 flex-col gap-2.5 overflow-y-auto px-4 py-3 text-sm text-ink-muted">
+        {/* Long lists scroll: focusable, so the arrow keys scroll it too. */}
+        <ul
+          tabIndex={0}
+          aria-label={`Things to check on ${number}`}
+          className="focus-ring-inset flex max-h-72 flex-col gap-2.5 overflow-y-auto px-4 py-3 text-sm text-ink-muted"
+        >
           {notes.map((w) => (
             <li key={w} className="flex gap-2">
               <span aria-hidden="true" className="mt-2 size-1 shrink-0 rounded-full bg-ink-faint" />
