@@ -254,7 +254,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
       <div>
         <p
           className={cn(
-            'num text-lg font-semibold',
+            'text-lg font-semibold',
             text || notToScale ? 'text-ink' : 'text-ink-subtle',
           )}
         >
