@@ -46,8 +46,11 @@ def test_vertical_lines_from_marks_and_printed_levels():
     t = build_takeoff("p", [l1, l2, diag], [], fits, [], settings())
     vert = {(line.system, line.size_in): line for line in _lines(t, "riser")}
     assert vert[("SAN", 4.0)].quantity == 14.0 and vert[("VENT", 3.0)].quantity == 28.0
-    assert "WS-1: LEVEL 1 0'-0\" to LEVEL 2 14'-0\" = 14 LF" in vert[("SAN", 4.0)].basis
-    assert vert[("SAN", 4.0)].category == "pipe" and "vertical" in vert[("SAN", 4.0)].description
+    # level names display-cased, elevations in brackets, the riser's own LF (a line can list several)
+    assert "WS-1: Level 1 (0'-0\") to Level 2 (14'-0\"), 14 LF" in vert[("SAN", 4.0)].basis
+    assert "VS-1: Level 1 (0'-0\") to Roof (28'-0\"), 28 LF" in vert[("VENT", 3.0)].basis
+    assert vert[("SAN", 4.0)].category == "pipe"
+    assert vert[("SAN", 4.0)].description.endswith("— Sanitary / Waste, vertical")
     assert {r.id for r in vert[("SAN", 4.0)].item_refs} == {fits[0].id, fits[1].id}
     assert t.summary.total_pipe_ft == 42.0 and t.summary.fittings == 0  # riser marks are not fittings
     assert not [line for line in t.lines if line.category == "fitting"]

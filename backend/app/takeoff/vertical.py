@@ -8,7 +8,7 @@ the project settings (``ProjectSettings.levels``, which win) and the elevations 
 any sheet of the project (``SheetOut.levels``), then ``typical_floor_height_ft``. Each
 measured riser adds its vertical LF to a pipe line of its own (``item_type="riser"``,
 grouped by system / size / material / existing, waste factor and sticks like plan pipe)
-whose ``basis`` lists the risers, e.g. ``WS-1: LEVEL 1 0'-0" to LEVEL 2 14'-0" = 14 LF``.
+whose ``basis`` lists the risers, e.g. ``WS-1: Level 1 (0'-0") to Level 2 (14'-0"), 14 LF``.
 Riser diagrams are not-to-scale reference views: their pipe is never measured, so the
 vertical pipe is counted once. Untagged marks inside reference-only / riser views are
 left out (a tag ties the same riser together across sheets, so tagged marks never double
@@ -267,7 +267,7 @@ def riser_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[Fitting
             head = f"(E) {head}"
         lines.append(TakeoffLine(
             category="pipe", system=system, system_name=_system_name(system),
-            description=f"{head} — {_system_name(system)} — vertical (risers)", item_type="riser",
+            description=f"{head} — {_system_name(system)}, vertical", item_type="riser",
             size_in=size, size_label=label, material=material, quantity=lf, unit="LF", waste_pct=waste_pct,
             quantity_with_waste=lf_waste,
             sticks=math.ceil(lf_waste / g["stick"] - 1e-6) if g["stick"] else None,

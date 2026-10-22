@@ -136,6 +136,36 @@ def format_elevation(ft: Optional[float]) -> str:
     return f"{sign}{total // 12}'-{total % 12}\""
 
 
+#: Words kept in capitals when a level name is display-cased (frontend ``displayTitle``).
+_KEEP_UPPER = frozenset({"MEP", "HVAC", "NTS", "PVC", "CPVC", "DWV", "ABS", "PEX", "ADA", "WC", "CW", "HW", "HWR",
+                         "SAN", "RD", "OD", "ID", "FF", "EL", "II", "III", "IV"})
+_SMALL_WORDS = frozenset({"a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with"})
+
+
+def display_level(name: Optional[str]) -> str:
+    """A level name as the drawing prints it ('LEVEL 1', 'ROOF', 'SECOND FLOOR') in the
+    title case the app shows drawing text in ('Level 1', 'Roof', 'Second Floor'); codes with
+    digits ('2ND', 'L1') and trade abbreviations stay as written, and a name typed with lower
+    case letters is kept."""
+    text = (name or "").strip()
+    if not text or re.search(r"[a-z]", text):
+        return text
+    out: list[str] = []
+    first = True
+    for part in re.split(r"(\s+|/|\(|\))", text):
+        if not re.search(r"[A-Z0-9]", part):
+            out.append(part)
+            continue
+        if re.search(r"\d", part) or not re.fullmatch(r"[A-Z][A-Z']*", part) or part in _KEEP_UPPER:
+            out.append(part)
+        elif not first and part.lower() in _SMALL_WORDS:
+            out.append(part.lower())
+        else:
+            out.append(part[:1] + part[1:].lower())
+        first = False
+    return "".join(out)
+
+
 @dataclass
 class _Line:
     text: str
@@ -676,10 +706,12 @@ def riser_runs(marks: Sequence[RiserMark], levels: Mapping[str, Level]) -> tuple
         )
         runs.append(run)
         who = f"Riser {tag}" if tag else f"The riser on {g[0].sheet_label}"
+        # the takeoff line already says riser: the basis names it by its tag
+        which = tag if tag else f"Riser on {g[0].sheet_label}"
         override = next((m for m in g if m.length_ft is not None and m.length_ft >= 0), None)
         if override is not None:
             run.vertical_ft = round(float(override.length_ft), 2)  # type: ignore[arg-type]
-            run.basis = f"{who}: {run.vertical_ft:g} LF entered by the estimator"
+            run.basis = f"{which}: {run.vertical_ft:g} LF entered by the estimator"
             continue
         missing = [m.level for m in g if m.level and m.level not in names]
         if any(m.level is None for m in g):
@@ -752,8 +784,8 @@ def riser_runs(marks: Sequence[RiserMark], levels: Mapping[str, Level]) -> tuple
         run.bottom_level, run.top_level = lo.name, hi.name
         run.bottom_elevation_ft, run.top_elevation_ft = lo.elevation_ft, hi.elevation_ft
         run.vertical_ft = round(hi.elevation_ft - lo.elevation_ft, 2)
-        run.basis = (f"{who}: {lo.name} {format_elevation(lo.elevation_ft)} to {hi.name} "
-                     f"{format_elevation(hi.elevation_ft)} = {run.vertical_ft:g} LF")
+        run.basis = (f"{which}: {display_level(lo.name)} ({format_elevation(lo.elevation_ft)}) to "
+                     f"{display_level(hi.name)} ({format_elevation(hi.elevation_ft)}), {run.vertical_ft:g} LF")
         sources = {lv.source for lv in (lo, hi)}
         if "settings" in sources or "typical" in sources:
             run.basis += " (elevations from the project settings)"

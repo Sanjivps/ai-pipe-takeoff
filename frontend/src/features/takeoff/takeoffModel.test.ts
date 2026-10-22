@@ -476,7 +476,7 @@ describe('lineItemName', () => {
       lineItemName(
         line({
           item_type: 'riser',
-          description: '2" Cast Iron No-Hub (CISPI 301) — Vent — vertical (risers)',
+          description: '2" Cast Iron No-Hub (CISPI 301) — Vent, vertical',
           system_name: 'Vent',
         }),
       ),

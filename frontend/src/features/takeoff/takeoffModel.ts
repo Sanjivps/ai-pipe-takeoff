@@ -409,7 +409,7 @@ const capitalize = (text: string) => (text ? text[0]!.toUpperCase() + text.slice
  * What the line is, without what other columns already show (size, material, system):
  *
  *   pipe  '2" Cast Iron No-Hub (CISPI 301)'                      -> 'Pipe'
- *   riser '2" Cast Iron No-Hub (CISPI 301) — Vent — vertical …'  -> 'Vertical pipe (risers)'
+ *   riser '2" Cast Iron No-Hub (CISPI 301) — Vent, vertical'     -> 'Vertical pipe (risers)'
  *   fitting '4" x 2" Tee'                                         -> 'Tee'
  *   coupling '2" Coupling (No-hub cast iron)'                     -> 'Coupling'
  *   hanger '2" Pipe hanger / support'                             -> 'Pipe hanger / support'

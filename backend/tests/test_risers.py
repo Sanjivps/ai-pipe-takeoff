@@ -261,3 +261,14 @@ def test_no_riser_marks_on_the_base_sets():
         for sheet, analysis in analyses.items():
             assert not [f for f in analysis.fittings if f.type == "riser"], (name, sheet)
             assert analysis.levels == []
+
+
+def test_level_names_are_display_cased():
+    from app.pipeline.risers import display_level
+
+    assert display_level("LEVEL 1") == "Level 1"
+    assert display_level("ROOF") == "Roof"
+    assert display_level("SECOND FLOOR") == "Second Floor"
+    assert display_level("LEVEL 2 FF") == "Level 2 FF"
+    assert display_level("2ND FLOOR") == "2ND Floor"
+    assert display_level("Mezzanine") == "Mezzanine"  # typed by the estimator: kept
