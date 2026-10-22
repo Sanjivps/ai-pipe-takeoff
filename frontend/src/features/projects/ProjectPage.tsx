@@ -441,7 +441,8 @@ function ActiveJobsStrip({ projectId, jobs }: { projectId: string; jobs: JobOut[
 
 /**
  * What the live region says: "Analyzing set.pdf: step 2 of 3, finding pipe", once when a job
- * starts or moves to another step (each poll's new percentage or count is left out).
+ * starts or moves to another step (each poll's new percentage or count is left out), and
+ * nothing once no job is running.
  */
 function useStepAnnouncement(
   jobs: JobOut[] | undefined,
@@ -470,6 +471,9 @@ function useStepAnnouncement(
       setText(`${title}${what ? `: ${what.replace(/^S/, 's')}` : ''}.`);
     }
     for (const id of [...said.current.keys()]) if (!now.has(id)) said.current.delete(id);
+    // Nothing running: the last step must not stay in the page for screen readers to find
+    // later ("Analyzing …" after the job finished). Clearing it announces nothing.
+    if (jobs && jobs.length === 0) setText('');
   }, [jobs, documents, sheets]);
   return text;
 }

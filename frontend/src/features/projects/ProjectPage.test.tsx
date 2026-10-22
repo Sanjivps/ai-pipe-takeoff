@@ -367,6 +367,11 @@ describe('ProjectPage analysis progress', () => {
         'Analyzing Client_Plans.pdf: step 3 of 3, finding pipe on P1.0A.',
       ),
     );
+
+    // Done: the finished step doesn't stay in the page.
+    state.jobs = [];
+    await queryClient.invalidateQueries({ queryKey: queryKeys.activeJobs(PROJECT_ID) });
+    await waitFor(() => expect(live).toBeEmptyDOMElement());
   });
 
   it('reports a failed analysis', async () => {
