@@ -69,9 +69,9 @@ export function ComparisonTable({
   benchmarkId?: string | null;
 }) {
   return (
-    <div className="overflow-x-auto border-t border-line">
+    <div className="overflow-x-auto border-t border-line lg:overflow-visible">
       <Table dense aria-label="Comparison rows">
-        <THead sticky={false}>
+        <THead sticky={false} className="lg:sticky lg:top-topbar lg:z-10">
           <TR>
             <TH className="group-data-[dense]/table:pl-4">Item</TH>
             <TH numeric width={104}>
