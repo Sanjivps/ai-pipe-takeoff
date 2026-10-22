@@ -134,7 +134,11 @@ function isValidationItem(value: unknown): value is ValidationErrorItem {
  */
 export function errorDetailFromBody(status: number, body: unknown, _statusText = ''): string {
   const detail = (body as ApiErrorBody | null | undefined)?.detail;
-  if (typeof detail === 'string' && detail.trim()) return detail;
+  // A bare "Internal Server Error" (in JSON or plain text) says nothing: use the one wording.
+  const generic = (text: string) =>
+    status >= 500 && /^internal server error\.?$/i.test(text.trim());
+  if (typeof detail === 'string' && detail.trim())
+    return generic(detail) ? SERVER_ERROR_DETAIL : detail;
   if (Array.isArray(detail) && detail.length > 0) {
     return detail
       .map((item) => {
@@ -147,8 +151,7 @@ export function errorDetailFromBody(status: number, body: unknown, _statusText =
   if (typeof body === 'string') {
     const text = body.trim();
     const markup = /^</.test(text);
-    const genericServer = status >= 500 && /^internal server error\.?$/i.test(text);
-    if (text && text.length < 300 && !markup && !genericServer) return text;
+    if (text && text.length < 300 && !markup && !generic(text)) return text;
   }
   if (status === 413) return 'This file is too large. Upload a smaller copy.';
   if (status === 404) return 'This no longer exists. Reload the page to see the latest.';

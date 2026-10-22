@@ -70,6 +70,13 @@ describe('error details', () => {
     expect(errorDetailFromBody(502, undefined)).toMatch(/Something went wrong on the server/);
   });
 
+  it('turns a JSON "Internal server error" detail into the one server wording', () => {
+    expect(errorDetailFromBody(500, { detail: 'Internal server error' })).toBe(SERVER_ERROR_DETAIL);
+    expect(errorDetailFromBody(500, { detail: 'Sheet image could not be rendered.' })).toBe(
+      'Sheet image could not be rendered.',
+    );
+  });
+
   it('never shows status codes, HTML error pages or bare "Internal Server Error"', () => {
     const notFound = errorDetailFromBody(404, undefined, 'Not Found');
     expect(notFound).toBe('This no longer exists. Reload the page to see the latest.');
