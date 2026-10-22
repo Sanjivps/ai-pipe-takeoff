@@ -45,6 +45,27 @@ export function useViewerHotkeys(services: ViewerServices, nav: HotkeyNav): void
     { enabled: !modal, preventDefault: false, repeat: false },
   );
 
+  // A closed Select trigger focused by the mouse (the size just picked in the inspector) would
+  // also open its list on the Enter that verifies. Cancel its default in the capture phase:
+  // Radix skips opening on a prevented event and the Enter hotkey above still verifies.
+  // A keyboard-focused (:focus-visible) trigger keeps Enter for opening the list.
+  useEffect(() => {
+    if (modal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || !(e.target instanceof Element)) return;
+      if (isEditableTarget(e.target)) return;
+      const trigger = e.target.closest('[role=combobox]');
+      if (
+        trigger &&
+        trigger.getAttribute('aria-expanded') !== 'true' &&
+        !safeMatches(trigger, ':focus-visible')
+      )
+        e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [modal]);
+
   useHotkeys(
     guardAll({
       ...toolKeys,

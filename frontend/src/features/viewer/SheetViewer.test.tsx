@@ -60,6 +60,23 @@ function detail(overrides: Partial<SheetDetail> = {}): SheetDetail {
   });
 }
 
+/**
+ * jsdom treats every focus as :focus-visible; a control focused after a mouse pick is not.
+ * Restore with the returned spy.
+ */
+function mouseFocusOnly() {
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'matches')!.value as (
+    this: Element,
+    selector: string,
+  ) => boolean;
+  return vi.spyOn(Element.prototype, 'matches').mockImplementation(function (
+    this: Element,
+    selector: string,
+  ) {
+    return selector === ':focus-visible' ? false : original.call(this, selector);
+  });
+}
+
 /** Mock API with an in-memory pipe list so PATCH/DELETE round-trip. */
 function setup(
   initial: SheetDetail = detail(),
@@ -225,6 +242,71 @@ describe('SheetViewer', () => {
         }),
       ),
     );
+  });
+
+  it('Enter after picking a size verifies, moves on and does not reopen the list', async () => {
+    const { user, api, state } = setup();
+    await screen.findByRole('button', { name: /needs review/i });
+    await user.keyboard('nn'); // the unsized cold water pipe (second in reading order)
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).getByRole('heading', { level: 2 })).toHaveTextContent('Cold Water');
+    // Pick 1-1/2" with the mouse: the fix takes the pipe out of the review queue.
+    await user.click(within(inspector).getByRole('combobox', { name: 'Size' }));
+    await user.click(await screen.findByRole('option', { name: '1-1/2"' }));
+    await waitFor(() =>
+      expect(state.detail.pipes.find((p) => p.id === 'p-nosize')?.size_in).toBe(1.5),
+    );
+    const size = within(inspector).getByRole('combobox', { name: 'Size' });
+    await waitFor(() => expect(size).toHaveAttribute('aria-expanded', 'false'));
+    // Radix leaves focus on the trigger, not :focus-visible after a mouse pick.
+    const spy = mouseFocusOnly();
+    try {
+      size.focus();
+      await user.keyboard('{Enter}');
+      await waitFor(() =>
+        expect(api.calls).toContainEqual(
+          expect.objectContaining({
+            method: 'PATCH',
+            path: '/api/pipes/p-nosize',
+            body: { status: 'verified' },
+          }),
+        ),
+      );
+      expect(screen.queryAllByRole('option')).toHaveLength(0);
+      // The loop moved on to the remaining flagged pipe.
+      await waitFor(() =>
+        expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument(),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('Enter on a closed Size list focused by the mouse verifies the item without opening it', async () => {
+    const { user, api } = setup();
+    const table = await screen.findByRole('region', { name: 'Items' });
+    // A pipe that is not flagged: verifying it keeps it selected, so an opened list would stay.
+    await user.click(within(table).getByRole('row', { name: /Sanitary/ }));
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    const size = within(inspector).getByRole('combobox', { name: 'Size' });
+    const spy = mouseFocusOnly();
+    try {
+      size.focus();
+      await user.keyboard('{Enter}');
+      await waitFor(() =>
+        expect(api.calls).toContainEqual(
+          expect.objectContaining({
+            method: 'PATCH',
+            path: '/api/pipes/p-ok',
+            body: { status: 'verified' },
+          }),
+        ),
+      );
+      expect(size).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryAllByRole('option')).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('steps through flagged items with N and verifies with Enter, then undoes', async () => {

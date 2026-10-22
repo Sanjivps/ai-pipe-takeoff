@@ -73,6 +73,11 @@ export interface ViewerState {
   jobId: string | null;
   /** Index the last reviewed item had in the review queue (to continue after verifying). */
   reviewIndex: number;
+  /**
+   * The item the review loop is on (set by N / Enter). Enter on it keeps the loop going even
+   * after an edit took it out of the queue (a size fixed in the inspector).
+   */
+  reviewKey: ItemKey | null;
   /** Items opened from a takeoff line or the activity log ("Show on drawing"). */
   highlight: ReadonlySet<ItemKey>;
   highlightInfo: HighlightInfo | null;
@@ -114,6 +119,7 @@ export function initialViewerState(overrides: Partial<ViewerState> = {}): Viewer
     exampleBox: null,
     jobId: null,
     reviewIndex: -1,
+    reviewKey: null,
     highlight: EMPTY_SET,
     highlightInfo: null,
     ...overrides,

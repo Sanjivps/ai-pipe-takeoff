@@ -138,7 +138,7 @@ export function useViewerActions(
         const step = stepReviewQueue(m.reviewQueue, current, direction, s.reviewIndex);
         if (!step) return;
         if (s.tool !== 'select') actions.setTool('select');
-        store.set({ reviewIndex: step.index });
+        store.set({ reviewIndex: step.index, reviewKey: step.key });
         actions.focusItem(step.key);
       },
 
@@ -168,15 +168,20 @@ export function useViewerActions(
         const s = store.get();
         const keys = [...s.selection];
         if (!m || keys.length === 0) return;
-        // A flagged single item: continue the review loop with the next flagged item.
+        // A flagged single item, or the one the review loop is on (an edit may already have
+        // taken it out of the queue): continue the loop with the next flagged item.
         if (keys.length === 1) {
-          const at = m.reviewQueue.indexOf(keys[0]!);
-          if (at >= 0) {
-            const rest = m.reviewQueue.filter((k) => k !== keys[0]);
+          const key = keys[0]!;
+          const at = m.reviewQueue.indexOf(key);
+          if (at >= 0 || key === s.reviewKey) {
             void editor.verify(keys);
+            const rest = m.reviewQueue.filter((k) => k !== key);
             if (rest.length > 0) {
-              const next = rest[at % rest.length]!;
-              store.set({ reviewIndex: at });
+              // Gone from the queue: the item that took its place at reviewIndex is next
+              // (as stepReviewQueue does with lastIndex).
+              const idx = at >= 0 ? at : Math.max(s.reviewIndex, 0);
+              const next = rest[idx % rest.length]!;
+              store.set({ reviewIndex: idx, reviewKey: next });
               actions.focusItem(next);
             }
             return;
