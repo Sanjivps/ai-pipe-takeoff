@@ -117,7 +117,7 @@ def test_pipe_without_system_meets_unclassified_pipe():
     tk = takeoff([line("pipe", 10, system="UNKNOWN", size=2.0)])
     c = run([ml("pipe", 10, size=2.0)], tk)
     assert by_key(c)["pipe|UNKNOWN||2|N"].status == "match"
-    assert any("Unclassified" in n for n in c.notes)
+    assert any("No system rows" in n for n in c.notes)
 
 
 def test_existing_work():
@@ -128,7 +128,7 @@ def test_existing_work():
     assert [x.reason_code for x in left_out.not_compared] == ["existing"]
     included = run(lines, tk, include_existing=True)
     assert {r.key: r.status for r in included.rows} == {"pipe|SAN||4|N": "match", "pipe|SAN||4|E": "match"}
-    assert by_key(included)["pipe|SAN||4|E"].label.startswith("(E)")
+    assert by_key(included)["pipe|SAN||4|E"].label.startswith("Existing ")
     # automatic: on when the manual takeoff lists existing work
     assert compare.effective_include_existing(lines, BenchmarkSettings(), False) is True
     assert compare.effective_include_existing(lines[:1], BenchmarkSettings(), False) is False
@@ -322,10 +322,11 @@ def test_workbook_tabs_and_text_safety():
     summary = wb["Summary"]
     assert summary["A2"].value == 'Manual takeoff: =HYPERLINK("x")' and summary["A2"].data_type == "s"
     rows = list(wb["Comparison"].iter_rows(values_only=True))
-    assert rows[0][:11] == ("Category", "System", "Size", "Item", "Existing", "Unit", "Ours", "Manual", "Difference",
+    assert rows[0][:11] == ("Category", "System", "Size", "Item", "Existing", "Unit", "Takeoff", "Manual", "Difference",
                             "Difference %", "Status")
     statuses = {r[10] for r in rows[1:]}
-    assert {"Match", "Over", "Missing in ours", "Not in manual"} <= statuses
+    assert {"Match", "Over", "Only in manual", "Only in takeoff"} <= statuses
+    assert rows[0][11:13] == ("Takeoff sheets", "Takeoff material")
     lines = list(wb["Manual lines"].iter_rows(values_only=True))
     assert lines[4][10] == "No" and "Insulation" in lines[4][11]
     effort = list(wb["Correction effort"].iter_rows(values_only=True))

@@ -240,7 +240,7 @@ def _summary(inp: ReportInput) -> list[Block]:
         worst = sorted(issues, key=lambda r: -abs(r.difference) * (1 if r.unit == "EA" else 0.1))[:5]
         out.append(Para("Largest differences:"))
         out.append(Bullets([
-            f"{r.label}: ours {_qty(r.ours, r.unit)}, manual {_qty(r.theirs, r.unit)} — {_status(r.status)}" for r in worst
+            f"{r.label}: takeoff {_qty(r.ours, r.unit)}, manual {_qty(r.theirs, r.unit)} — {_status(r.status)}" for r in worst
         ]))
     return out
 
@@ -353,11 +353,16 @@ def _row_table(rows: Sequence[ComparisonRow], with_system: bool = True) -> Table
             refs or "—",
         ])
     return Table(
-        ["Item", "Ours", "Manual", "Difference", "%", "Status", "Our sheets", "Manual rows"],
+        ["Item", "Takeoff", "Manual", "Difference", "%", "Status", "Takeoff sheets", "Manual rows"],
         data,
         numeric={1, 2, 3, 4},
         status_col=5,
     )
+
+
+def _is_review_warning(text: str) -> bool:
+    """The takeoff's "items still need review" warning (older wording: "flagged for review")."""
+    return any(p in text for p in ("still need review", "still needs review", "flagged for review"))
 
 
 def _comparison_tables(c: Comparison) -> list[Block]:
@@ -373,7 +378,7 @@ def _comparison_tables(c: Comparison) -> list[Block]:
         out.append(Para(note, muted=True))
     if c.systems:
         out.append(Table(
-            ["System", "Ours LF", "Manual LF", "Difference", "%", "Status", "Sizes matching"],
+            ["System", "Takeoff LF", "Manual LF", "Difference", "%", "Status", "Sizes matching"],
             [
                 [t.label, _num(t.ours, 1), _num(t.theirs, 1), _signed(t.difference, "LF"), _pct(t.difference_pct),
                  _status(t.status), f"{t.rows_matched} of {t.rows}"]
@@ -398,7 +403,7 @@ def _discrepancies(inp: ReportInput) -> list[Block]:
     missed = [r for r in c.rows if r.status in ("missing", "under")]
     extra = [r for r in c.rows if r.status in ("extra", "over")]
 
-    out.append(Heading("Missed items (in the manual takeoff, missing or short in ours)", level=3))
+    out.append(Heading("Missed items (in the manual takeoff, missing or short in the takeoff)", level=3))
     if missed:
         out.append(Bullets([
             f"{r.label}: {_qty(r.theirs - r.ours, r.unit)} short "
@@ -408,7 +413,7 @@ def _discrepancies(inp: ReportInput) -> list[Block]:
     else:
         out.append(Para("None."))
 
-    out.append(Heading("Possible false positives (only or more in ours)", level=3))
+    out.append(Heading("Possible false positives (only in the takeoff, or more than the manual takeoff)", level=3))
     if extra:
         out.append(Bullets([
             f"{r.label}: {_qty(r.ours - r.theirs, r.unit)} more"
@@ -420,23 +425,23 @@ def _discrepancies(inp: ReportInput) -> list[Block]:
     else:
         out.append(Para("None."))
 
-    out.append(Heading("Ambiguous labels and unclassified items", level=3))
+    out.append(Heading("Ambiguous labels and items without a system", level=3))
     amb: list[str] = []
     unknown = [r for r in c.rows if r.category == "pipe" and r.system == "UNKNOWN"]
     for r in unknown:
         if r.ours:
-            amb.append(f"{_qty(r.ours, 'LF')} of pipe has no system in our takeoff ({r.label}).")
+            amb.append(f"{_qty(r.ours, 'LF')} of pipe has no system in the takeoff ({r.label}).")
     unsized = [r for r in c.rows if r.category == "pipe" and r.size_in is None and r.ours]
     for r in unsized:
-        amb.append(f"{_qty(r.ours, 'LF')} of {r.system_name or 'pipe'} has no size in our takeoff.")
+        amb.append(f"{_qty(r.ours, 'LF')} of {r.system_name or 'pipe'} has no size in the takeoff.")
     compared_lines = [line for line in inp.lines if line.compared]
     several = [line for line in inp.lines if any("several systems" in n for n in line.notes)]
     for line in several[:10]:
         amb.append(f"Manual row {line.worksheet} r{line.row} “{line.text}” names several systems.")
     no_system = [line for line in compared_lines if "No system found." in line.notes]
     if no_system:
-        amb.append(f"{len(no_system)} manual lines name no system (compared as unclassified or across systems).")
-    flagged = next((w for w in c.takeoff_warnings if "flagged for review" in w), None)
+        amb.append(f"{len(no_system)} manual lines name no system (compared on the No system rows or across systems).")
+    flagged = next((w for w in c.takeoff_warnings if _is_review_warning(w)), None)
     if flagged:
         amb.append(flagged)
     out.append(Bullets(amb) if amb else Para("None found."))
@@ -587,8 +592,8 @@ def to_markdown(title: str, blocks: Sequence[Block]) -> str:
 _STATUS_CLASS = {
     "Match": "ok", "Pass": "ok",
     "Over": "warn", "Under": "warn",
-    "Missing in ours": "bad", "Fail": "bad",
-    "Not in manual": "info", "To confirm": "muted",
+    "Only in manual": "bad", "Fail": "bad",
+    "Only in takeoff": "info", "To confirm": "muted",
 }
 
 _CSS = """

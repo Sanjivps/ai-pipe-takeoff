@@ -1,7 +1,7 @@
 """The comparison as an Excel workbook (``GET /api/benchmarks/{id}/comparison.xlsx``).
 
 Tabs: **Summary** (key figures, pipe by system, acceptance checklist), **Comparison**
-(every row with ours, manual, difference, status, our sheets and the manual rows it comes
+(every row with takeoff, manual, difference, status, takeoff sheets and the manual rows it comes
 from), **Manual lines** (each spreadsheet row as it was read, with the reason when not
 compared) and **Correction effort**. Styled like the takeoff export; strings are always
 written as text, never as formulas.
@@ -98,7 +98,7 @@ def _summary(ws: Worksheet, c: Comparison, project_name: str, benchmark_name: st
     row = 6
     _set(ws.cell(row=row, column=1), "Totals").font = _SECTION_FONT
     row += 1
-    _header(ws, row, ["Category", "Unit", "Ours", "Manual", "Difference", "Difference %", "Status", "Rows matching"])
+    _header(ws, row, ["Category", "Unit", "Takeoff", "Manual", "Difference", "Difference %", "Status", "Rows matching"])
     for t in c.categories:
         row += 1
         fmt = LF if t.unit == "LF" else EA
@@ -114,7 +114,7 @@ def _summary(ws: Worksheet, c: Comparison, project_name: str, benchmark_name: st
     row += 2
     _set(ws.cell(row=row, column=1), "Pipe by system").font = _SECTION_FONT
     row += 1
-    _header(ws, row, ["System", "Unit", "Ours", "Manual", "Difference", "Difference %", "Status", "Sizes matching"])
+    _header(ws, row, ["System", "Unit", "Takeoff", "Manual", "Difference", "Difference %", "Status", "Sizes matching"])
     for t in c.systems:
         row += 1
         _set(ws.cell(row=row, column=1), t.label)
@@ -155,8 +155,8 @@ def _summary(ws: Worksheet, c: Comparison, project_name: str, benchmark_name: st
 
 def _rows(ws: Worksheet, c: Comparison) -> None:
     headers = [
-        "Category", "System", "Size", "Item", "Existing", "Unit", "Ours", "Manual", "Difference", "Difference %",
-        "Status", "Our sheets", "Our material", "Manual rows", "Manual descriptions",
+        "Category", "System", "Size", "Item", "Existing", "Unit", "Takeoff", "Manual", "Difference", "Difference %",
+        "Status", "Takeoff sheets", "Takeoff material", "Manual rows", "Manual descriptions",
     ]
     _header(ws, 1, headers)
     r = 1

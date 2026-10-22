@@ -46,8 +46,8 @@ STATUS_LABELS = {
     "match": "Match",
     "over": "Over",
     "under": "Under",
-    "missing": "Missing in ours",
-    "extra": "Not in manual",
+    "missing": "Only in manual",
+    "extra": "Only in takeoff",
 }
 _SYSTEM_RANK = {code: i for i, code in enumerate(SYSTEMS)}
 _FITTING_RANK = {code: i for i, code in enumerate(FITTING_TYPES)}
@@ -103,8 +103,11 @@ def _clean_size(size: Optional[float]) -> Optional[float]:
 def row_label(category: str, system: Optional[str], item_type: Optional[str], size: Optional[float], existing: bool) -> str:
     size_text = size_label(size)
     if category == "pipe":
-        name = system_name(system) or "Unclassified pipe"
-        label = f"{size_text} {name}" if size_text else f"{name}, size not stated"
+        name = system_name(system)
+        if name:
+            label = f"{size_text} {name}" if size_text else f"{name}, size not stated"
+        else:  # no system ("No system" rows)
+            label = f"{size_text} pipe, no system" if size_text else "Pipe, no system, size not stated"
     elif category == "fitting":
         label = f"{size_text} {fitting_name(item_type)}" if size_text else fitting_name(item_type)
     elif category == "valve":
@@ -114,7 +117,7 @@ def row_label(category: str, system: Optional[str], item_type: Optional[str], si
     if category in ("fitting", "valve") and system:
         label = f"{label} — {system_name(system)}"
     if existing:
-        label = f"(E) {label}"
+        label = f"Existing {label}"
     return label
 
 
@@ -345,8 +348,8 @@ def compare(
             )
     if any(r.category == "pipe" and r.system == "UNKNOWN" for r in rows):
         notes.append(
-            "Pipe without a system (in either takeoff) is compared on the Unclassified Pipe rows; "
-            "set the system on the drawing or in the manual takeoff to compare it by system."
+            "Pipe without a system (in either takeoff) is compared on the No system rows. "
+            "Set the system on the drawing or in the manual takeoff to compare it by system."
         )
     notes.append("Hangers are not compared: the takeoff calculates them from pipe length and spacing.")
 
@@ -475,7 +478,7 @@ def acceptance(
         id="system_lf",
         criterion="Pipe length per system",
         threshold=f"Every system within ±{settings.accept_system_lf_pct:g}%" + (f" (or ±{floor:g} LF)" if floor else ""),
-        method="Pipe LF grouped by system (sanitary, vent, domestic water, gas …), ours vs manual.",
+        method="Pipe LF grouped by system (sanitary, vent, domestic water, gas …), takeoff vs manual.",
         measured=(
             f"{len(ok)} of {len(systems)} systems within"
             + (f"; largest difference {worst.label} {_fmt_pct(worst.difference_pct)}" if worst and len(ok) < len(systems) else "")
@@ -494,7 +497,7 @@ def acceptance(
             f"Every size within ±{settings.accept_size_lf_pct:g}% "
             f"(sizes with at least {settings.accept_size_min_lf:g} LF)"
         ),
-        method="Pipe LF grouped by system and nominal size, ours vs manual.",
+        method="Pipe LF grouped by system and nominal size, takeoff vs manual.",
         measured=f"{len(ok_sized)} of {len(sized)} sizes within" if sized else "No pipe size long enough to compare",
         passed=(len(ok_sized) == len(sized)) if sized else None,
     ))
@@ -506,7 +509,7 @@ def acceptance(
         id="fixtures",
         criterion="Fixture counts",
         threshold="Exact for every fixture type",
-        method="Fixtures and plumbing equipment counted by type, ours vs manual.",
+        method="Fixtures and plumbing equipment counted by type, takeoff vs manual.",
         measured=f"{len(exact)} of {len(fixtures)} types exact" if fixtures else "No fixtures compared",
         passed=(len(exact) == len(fixtures)) if fixtures else None,
     ))
@@ -526,7 +529,7 @@ def acceptance(
         id="fittings",
         criterion="Fitting counts per type",
         threshold=f"Every fitting type within ±{settings.accept_fitting_type_pct:g}% (all sizes together)",
-        method="Elbows, tees, wyes, reducers … counted by type, ours vs manual.",
+        method="Elbows, tees, wyes, reducers … counted by type, takeoff vs manual.",
         measured=f"{type_ok} of {len(by_type)} types within" if by_type else "No fittings compared",
         passed=(type_ok == len(by_type)) if by_type else None,
     ))
@@ -540,7 +543,7 @@ def acceptance(
             id="valves",
             criterion="Valve counts",
             threshold="Exact per size, or listed as a known limitation",
-            method="Valves counted by size, ours vs manual.",
+            method="Valves counted by size, takeoff vs manual.",
             measured=f"{v_ours:g} vs {v_theirs:g} valves",
             passed=all(abs(r.difference) < 1e-9 for r in valves),
         ))
@@ -552,8 +555,8 @@ def acceptance(
     checks.append(AcceptanceCheck(
         id="no_invention",
         criterion="No invented quantities",
-        threshold="Every quantity only in our takeoff is confirmed on the drawings by the estimator",
-        method="Rows marked Not in manual are opened on the sheet (traceability) and confirmed or deleted.",
+        threshold="Every quantity only in the takeoff is confirmed on the drawings by the estimator",
+        method="Rows marked Only in takeoff are opened on their sheet and confirmed or deleted.",
         measured=(
             f"{len(extra)} {'row' if len(extra) == 1 else 'rows'} to confirm ({extra_lf:,.0f} LF, {extra_ea:,.0f} EA)"
             if extra else "None"
