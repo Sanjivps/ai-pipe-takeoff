@@ -1101,6 +1101,39 @@ def test_fittings_follow_pipe_corrections(client, tee_sheet):
     assert (tee["size_in"], tee["size2_in"]) == (2.0, 1.0)
 
 
+def test_riser_marks_keep_their_note_size_when_the_pipe_changes(client, analyzed, pipeline):
+    """A riser mark sits at distance 0 from the pipe that turns there; its size and system come
+    from the riser note and set the vertical pipe line, so a pipe edit must not rewrite them."""
+    from app.pipeline.types import DetectedFitting, DetectedPipe
+
+    pipeline.pipes[0] = [
+        DetectedPipe(points=[(100, 100), (300, 100)], system="VENT", size_in=2.0, view_id=1),
+        DetectedPipe(points=[(100, 300), (300, 300)], system="VENT", size_in=None, view_id=1),
+    ]
+    pipeline.fittings[0] = [
+        DetectedFitting(x=300, y=100, type="riser", system="VENT", size_in=2.0, view_id=1),
+        DetectedFitting(x=300, y=300, type="riser", system="VENT", size_in=2.0, view_id=1),
+        DetectedFitting(x=100, y=100, type="cap", system="VENT", size_in=2.0, view_id=1),
+    ]
+    sid = analyzed["plan"]["id"]
+    wait_job(client, client.post(f"/api/sheets/{sid}/reanalyze", json={"keep_reviewed": False}).json()["id"])
+    d = _detail(client, sid)
+    arm = next(p for p in d["pipes"] if p["points"][0][1] == 100)
+    unsized = next(p for p in d["pipes"] if p["points"][0][1] == 300)
+
+    assert client.patch(f"/api/pipes/{arm['id']}", json={"size_in": 1.5, "system": "SAN"}).status_code == 200
+    fits = _detail(client, sid)["fittings"]
+    mark = next(f for f in fits if f["type"] == "riser" and f["y"] == 100)
+    assert (mark["size_in"], mark["size2_in"], mark["system"], mark["status"]) == (2.0, None, "VENT", "auto")
+    cap = next(f for f in fits if f["type"] == "cap")
+    assert (cap["size_in"], cap["system"]) == (1.5, "SAN")  # ordinary fittings still follow
+
+    assert client.patch(f"/api/pipes/{unsized['id']}", json={"existing": False}).status_code == 200
+    assert client.patch(f"/api/pipes/{unsized['id']}", json={"existing": True}).status_code == 200
+    mark = next(f for f in _detail(client, sid)["fittings"] if f["type"] == "riser" and f["y"] == 300)
+    assert (mark["size_in"], mark["existing"]) == (2.0, False)
+
+
 def test_reviewed_fittings_are_never_resynced(client, tee_sheet):
     sid, branch = tee_sheet["sid"], tee_sheet["branch"]
     f = _fits(client, sid)

@@ -13,7 +13,9 @@ on it are re-derived from the pipes that now meet there, with the detector's rul
 * ``system``: the largest arm with a known system; ``existing``: every arm is existing.
 
 The type and review status are never changed, and fittings the estimator placed, edited
-or verified are left alone. Re-derivation is a pure function of the current pipes, so an
+or verified are left alone. Riser marks (type ``riser``) keep the size and system read from
+their note (``2"V UP TO ROOF``): they set the vertical pipe line, so edit them in the
+inspector rather than through the pipe that turns there. Re-derivation is a pure function of the current pipes, so an
 undo (the inverse pipe PATCH) restores the fittings as well.
 """
 from __future__ import annotations
@@ -30,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Fitting, Pipe, Sheet
+from app.systems import RISER_TYPE
 
 #: A pipe passing this close to a fitting joins it (points; nodes are shared exactly).
 JOIN_TOL_PT = 1.5
@@ -134,7 +137,8 @@ def resync_fittings(
     skip = set(skip_ids)
     fittings = [
         f for f in session.scalars(
-            select(Fitting).where(Fitting.sheet_id == sheet.id, Fitting.source == "auto", Fitting.status == "auto")
+            select(Fitting).where(Fitting.sheet_id == sheet.id, Fitting.source == "auto", Fitting.status == "auto",
+                                  Fitting.type != RISER_TYPE)
         )
         if f.id not in skip
     ]
