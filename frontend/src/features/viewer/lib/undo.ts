@@ -11,8 +11,19 @@
  */
 
 export interface Command {
-  /** Short description for toasts, e.g. "Delete 3 pipes". */
+  /** What the command did, for the toolbar's "Undo: Delete 3 pipes" tooltip. */
   label: string;
+  /** Toast once undone, in the past tense: "Pipe restored", "Verification undone". */
+  undoneTitle?: string;
+  /** Toast once redone: "Pipe deleted", "Change reapplied". */
+  redoneTitle?: string;
+  /**
+   * What the command did to the items `keys` returns, so undo/redo can select what is on
+   * the sheet afterwards: a delete's items come back on undo, a create's go away.
+   */
+  effect?: 'create' | 'delete' | 'change';
+  /** The affected items' current keys (ids resolved through `IdAliases` at call time). */
+  keys?: () => string[];
   undo(): Promise<void>;
   redo(): Promise<void>;
 }

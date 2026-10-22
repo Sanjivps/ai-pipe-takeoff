@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import type { FindSimilarProgress } from '@/api/findSimilarJob';
-import { queryKeys, useFindSimilar } from '@/api/hooks';
+import { queryKeys, useFindSimilar, useSetSheetScale } from '@/api/hooks';
 import type {
   BBox,
   BulkItems,
@@ -18,7 +18,9 @@ import type {
   ItemStatus,
   PipeCreate,
   Point,
+  ScaleSet,
   SheetDetail,
+  SheetOut,
 } from '@/api/types';
 import { toast } from '@/components/ui';
 import { pluralize } from '@/lib/format';
@@ -46,6 +48,7 @@ import {
   type ItemKey,
   type ItemKind,
 } from '../lib/items';
+import { scaleSnapshot, scaleUndoRequests } from '../lib/scaleUndo';
 import { IdAliases, UndoStack, type Command, type UndoSnapshot } from '../lib/undo';
 import type { ViewerStore } from './store';
 
@@ -74,6 +77,15 @@ export interface Editor {
   verify(keys: readonly ItemKey[]): Promise<void>;
   remove(keys: readonly ItemKey[]): Promise<void>;
   findSimilar(request: FindSimilarRequest): Promise<FindSimilarResult | null>;
+  /**
+   * Set the sheet's (or one view's) scale, which rescales every pipe, as an undoable change,
+   * and say so in a toast with Undo (`message`). Resolves false when it failed.
+   */
+  applyScale(
+    sheet: SheetOut,
+    req: ScaleSet,
+    message: { title: string; description?: string },
+  ): Promise<boolean>;
   undo(): Promise<void>;
   redo(): Promise<void>;
 }
@@ -87,6 +99,9 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
   const findSimilarMutation = useFindSimilar(sheetId, { onProgress: showFindSimilarProgress });
   const findSimilarRef = useRef(findSimilarMutation);
   findSimilarRef.current = findSimilarMutation;
+  const setScaleMutation = useSetSheetScale(projectId);
+  const setScaleRef = useRef(setScaleMutation);
+  setScaleRef.current = setScaleMutation;
 
   // Undo history is per sheet and lives as long as this viewer instance.
   const historyRef = useRef<{ sheetId: string; stack: UndoStack; aliases: IdAliases } | null>(null);
@@ -123,6 +138,22 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
       });
 
     const record = (command: Command) => stack.push(command);
+
+    /**
+     * After undo/redo: select the command's items that are on the sheet now ('present'), or
+     * drop them from the selection when the operation removed them ('gone').
+     */
+    const selectAfter = (command: Command, state: 'present' | 'gone') => {
+      const keys = (command.keys?.() ?? []) as ItemKey[];
+      if (keys.length === 0) return;
+      if (state === 'gone') {
+        deselect(keys);
+        return;
+      }
+      const l = lookup();
+      const present = keys.filter((k) => l.get(k));
+      if (present.length > 0) select(present);
+    };
 
     const rememberPipeDefaults = (patch: {
       system?: string | null;
@@ -305,11 +336,51 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
         return result;
       },
 
+      async applyScale(sheet, req, message) {
+        const before = scaleSnapshot(sheet);
+        const set = (scale: ScaleSet) =>
+          setScaleRef.current.mutateAsync({ sheetId: sheet.id, scale });
+        let after: SheetOut;
+        try {
+          after = await set(req);
+        } catch {
+          return false; // the mutation's own error toast already said so
+        }
+        const undoRequests = scaleUndoRequests(before, after, req.view_id ?? null);
+        if (!undoRequests) {
+          // A first-time scale: nothing to go back to.
+          toast.success(message.title, message.description);
+          return true;
+        }
+        record({
+          label: 'Set scale',
+          undoneTitle: 'Scale change undone',
+          redoneTitle: 'Scale set again',
+          effect: 'change',
+          undo: async () => {
+            for (const r of undoRequests) await set(r);
+          },
+          redo: async () => {
+            await set(req);
+          },
+        });
+        toast.undo(message.title, () => void editor.undo(), {
+          description: message.description,
+          id: UNDO_TOAST,
+        });
+        return true;
+      },
+
       async undo() {
         try {
           const command = await stack.undo();
-          if (command)
-            toast.info('Change undone', command.label, { duration: 2500, id: UNDO_TOAST });
+          if (!command) return;
+          toast.info(command.undoneTitle ?? 'Change undone', undefined, {
+            duration: 2500,
+            id: UNDO_TOAST,
+          });
+          // Show what came back (or drop what went away) in the inspector and on the drawing.
+          selectAfter(command, command.effect === 'create' ? 'gone' : 'present');
         } catch {
           // The failed request already raised a toast; the command stays undoable.
         }
@@ -318,8 +389,12 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
       async redo() {
         try {
           const command = await stack.redo();
-          if (command)
-            toast.info('Change redone', command.label, { duration: 2500, id: UNDO_TOAST });
+          if (!command) return;
+          toast.info(command.redoneTitle ?? 'Change redone', undefined, {
+            duration: 2500,
+            id: UNDO_TOAST,
+          });
+          selectAfter(command, command.effect === 'delete' ? 'gone' : 'present');
         } catch {
           // Already reported.
         }

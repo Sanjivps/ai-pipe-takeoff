@@ -19,7 +19,7 @@ import type {
   PipeUpdate,
 } from '@/api/types';
 
-import { KIND_LABEL, type AnyItem, type ItemKind } from './items';
+import { itemKey, KIND_LABEL, type AnyItem, type ItemKey, type ItemKind } from './items';
 import { runLimited, type Command, type IdAliases } from './undo';
 
 export interface CreateBodies {
@@ -155,6 +155,24 @@ export function describeEntries(entries: readonly AnyItem[]): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}`;
 }
 
+/** "3 pipes" → "3 pipes"; "pipe" → "Pipe": the start of a toast title. */
+const cap = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+/** "Pipe" for one item, "3 pipes and 2 fittings" for several. */
+function whatOf(entries: readonly AnyItem[]): string {
+  return cap(entries.length === 1 ? KIND_LABEL[entries[0]!.kind].one : describeEntries(entries));
+}
+
+const keysOf =
+  (ctx: CommandContext, entries: readonly { kind: ItemKind; id: string }[]) => (): ItemKey[] =>
+    entries.map((e) => itemKey(e.kind, ctx.aliases.resolve(e.id)));
+
+/** Is this patch only "mark verified"? */
+const isVerifyPatch = (patch: object) => {
+  const keys = Object.keys(patch);
+  return keys.length === 1 && (patch as { status?: unknown }).status === 'verified';
+};
+
 // ------------------------------------------------------------------ single item
 
 /** An item was created (with `body`) and got `id`. */
@@ -166,8 +184,13 @@ export function createdCommand<K extends ItemKind>(
   label: string,
   sheetId?: string,
 ): Command {
+  const what = cap(KIND_LABEL[kind].one);
   return {
     label,
+    undoneTitle: `${what} removed`,
+    redoneTitle: `${what} added back`,
+    effect: 'create',
+    keys: keysOf({ ops, aliases }, [{ kind, id }]),
     undo: () => ops.remove(kind, aliases.resolve(id)),
     redo: async () => {
       const created = await ops.create(kind, body, sheetId);
@@ -185,8 +208,13 @@ export function updatedCommand<K extends ItemKind>(
   after: UpdateBodies[K],
   label: string,
 ): Command {
+  const verify = isVerifyPatch(after);
   return {
     label,
+    undoneTitle: verify ? 'Verification undone' : 'Change reverted',
+    redoneTitle: verify ? 'Verified again' : 'Change reapplied',
+    effect: 'change',
+    keys: keysOf({ ops, aliases }, [{ kind, id }]),
     undo: () => ops.update(kind, aliases.resolve(id), before),
     redo: () => ops.update(kind, aliases.resolve(id), after),
   };
@@ -228,8 +256,13 @@ async function restoreOrRecreate(ctx: CommandContext, entries: readonly AnyItem[
 
 /** `entry` was deleted. */
 export function deletedCommand(ctx: CommandContext, entry: AnyItem, label: string): Command {
+  const what = whatOf([entry]);
   return {
     label,
+    undoneTitle: `${what} restored`,
+    redoneTitle: `${what} deleted`,
+    effect: 'delete',
+    keys: keysOf(ctx, [{ kind: entry.kind, id: entry.item.id }]),
     undo: () => restoreOrRecreate(ctx, [entry]),
     redo: () => ctx.ops.remove(entry.kind, ctx.aliases.resolve(entry.item.id)),
   };
@@ -257,8 +290,16 @@ export function bulkChangedCommand(
         : bulkPatchFor(entry.kind, body);
     return { entry, before: inversePatch(entry.item, patch) };
   });
+  const verify = body.op === 'verify';
   return {
     label,
+    undoneTitle: verify ? 'Verification undone' : 'Change reverted',
+    redoneTitle: verify ? 'Verified again' : 'Change reapplied',
+    effect: 'change',
+    keys: keysOf(
+      ctx,
+      entries.map((e) => ({ kind: e.kind, id: e.item.id })),
+    ),
     undo: async () => {
       await runLimited(
         inverses.map(
@@ -278,8 +319,16 @@ export function bulkDeletedCommand(
   entries: readonly AnyItem[],
   label: string,
 ): Command {
+  const what = whatOf(entries);
   return {
     label,
+    undoneTitle: `${what} restored`,
+    redoneTitle: `${what} deleted`,
+    effect: 'delete',
+    keys: keysOf(
+      ctx,
+      entries.map((e) => ({ kind: e.kind, id: e.item.id })),
+    ),
     undo: () => restoreOrRecreate(ctx, entries),
     redo: () => ctx.ops.bulk({ op: 'delete', ...idsByKind(ctx, entries) }),
   };
@@ -293,6 +342,14 @@ export function foundSimilarCommand(
 ): Command {
   return {
     label,
+    undoneTitle: 'Counted fixtures removed',
+    redoneTitle: 'Fixtures counted again',
+    effect: 'create',
+    keys: keysOf(
+      ctx,
+      // Fixtures on other sheets are not in this viewer's lookup, so they are never selected.
+      created.map((f) => ({ kind: 'fixture' as const, id: f.id })),
+    ),
     // One bulk delete per sheet.
     undo: async () => {
       const bySheet = new Map<string, string[]>();

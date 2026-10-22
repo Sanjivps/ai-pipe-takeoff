@@ -7,10 +7,10 @@ import { ScanSearch } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 
 import { resolveApiUrl } from '@/api/client';
-import { useSetSheetScale } from '@/api/hooks';
 import type { BBox, SheetOut } from '@/api/types';
 import {
   Button,
+  Callout,
   Dialog,
   DialogContent,
   Field,
@@ -27,8 +27,11 @@ import {
   describeScale,
   formatLengthFtIn,
   lengthFtAt,
+  scaleAt,
   viewAt,
 } from '../lib/measure';
+import { calibrationCheck } from '../lib/calibrationCheck';
+import { sheetToScreen } from '../lib/viewport';
 import { displayTitle } from '../lib/text';
 import { useViewerServices } from '../state/context';
 import { EMPTY_DRAFT, useViewer } from '../state/store';
@@ -39,10 +42,10 @@ import { FixtureTypeSelect } from './fields';
 // ------------------------------------------------------------------ calibrate
 
 export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
-  const { store } = useViewerServices();
+  const { store, editor, controller } = useViewerServices();
   const points = useViewer((s) => s.calibration);
   const targetViewId = useViewer((s) => s.calibrateViewId);
-  const setScale = useSetSheetScale(sheet.project_id);
+  const [pending, setPending] = useState(false);
   const inputId = useId();
   const [text, setText] = useState('');
   const [touched, setTouched] = useState(false);
@@ -71,6 +74,19 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
   const paperInches = points ? distance(points[0], points[1]) / 72 : 0;
   // What the line measures with the scale in use now, to compare with the dimension.
   const currentFt = points ? lengthFtAt(sheet, points) : null;
+  const current = points ? scaleAt(sheet, points[0]).ptsPerFt : null;
+  const check = calibrationCheck(ptsPerFt, current);
+  const farOff = check?.kind === 'far';
+  // Keep the line in sight while typing: the dialog sits on the side of the canvas away from it.
+  const side = useMemo(() => {
+    if (!points) return 'right';
+    const mid: [number, number] = [
+      (points[0][0] + points[1][0]) / 2,
+      (points[0][1] + points[1][1]) / 2,
+    ];
+    const [x] = sheetToScreen(controller.viewport, mid);
+    return x > controller.containerSize.width / 2 ? 'left' : 'right';
+  }, [points, controller]);
 
   const close = (done: boolean) => {
     store.set({
@@ -80,36 +96,34 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
     });
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (!points || !valid || !ptsPerFt) return;
-    setScale.mutate(
+    if (!points || !valid || !ptsPerFt || pending) return;
+    const where = scope === 'view' && view ? `${displayTitle(view.title) || 'This view'}: ` : '';
+    setPending(true);
+    const ok = await editor.applyScale(
+      sheet,
       {
-        sheetId: sheet.id,
-        scale: {
-          p1: points[0],
-          p2: points[1],
-          distance_ft: feet,
-          view_id: scope === 'view' && view ? view.id : null,
-        },
+        p1: points[0],
+        p2: points[1],
+        distance_ft: feet,
+        view_id: scope === 'view' && view ? view.id : null,
       },
       {
-        onSuccess: () => {
-          toast.success(
-            'Scale calibrated',
-            `${scope === 'view' && view ? `${displayTitle(view.title) || 'This view'}: ` : ''}${describeScale(ptsPerFt) ?? 'custom scale'}. Pipe lengths were recalculated.`,
-          );
-          close(true);
-        },
+        title: `Scale set to ${describeScale(ptsPerFt) ?? 'a custom scale'}`,
+        description: `${where}Pipe lengths were recalculated.`,
       },
     );
+    setPending(false);
+    if (ok) close(true);
   };
 
   return (
     <Dialog open={Boolean(points)} onOpenChange={(open) => !open && close(false)}>
       <DialogContent
         size="sm"
+        className={side === 'left' ? 'sm:mx-0 sm:ml-24 sm:mr-auto' : 'sm:mx-0 sm:ml-auto sm:mr-6'}
         title="Calibrate scale"
         description="Enter the real length of the line you drew, as dimensioned on the drawing."
         footer={
@@ -117,25 +131,24 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
             <Button variant="secondary" onClick={() => close(false)}>
               Cancel
             </Button>
-            <Button
-              variant="primary"
-              type="submit"
-              form="sv-calibrate"
-              loading={setScale.isPending}
-            >
-              Set scale
+            <Button variant="primary" type="submit" form="sv-calibrate" loading={pending}>
+              {farOff ? 'Set scale anyway' : 'Set scale'}
             </Button>
           </>
         }
       >
-        <form id="sv-calibrate" onSubmit={submit} className="flex flex-col gap-4">
+        <form id="sv-calibrate" onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
           <Field
             label="Real distance"
             id={inputId}
             error={touched && !valid ? "Enter a length like 10' or 12'-6\"." : undefined}
             hint={
               ptsPerFt
-                ? `Scale: ${describeScale(ptsPerFt)}`
+                ? `New scale: ${describeScale(ptsPerFt)}.${
+                    currentFt != null
+                      ? ` At the current scale this line measures ${formatLengthFtIn(currentFt)}.`
+                      : ''
+                  }`
                 : `Your line is ${formatNumber(paperInches, { digits: 2 })}" on paper${
                     currentFt != null ? `, ${formatLengthFtIn(currentFt)} at the current scale` : ''
                   }.`
@@ -152,6 +165,20 @@ export function CalibrateDialog({ sheet }: { sheet: SheetOut }) {
               autoComplete="off"
             />
           </Field>
+          {/* Announced politely as it changes while typing. */}
+          <div role="status" aria-live="polite" className="empty:hidden">
+            {check ? (
+              <Callout
+                tone={check.kind === 'far' ? 'warning' : 'neutral'}
+                title={check.text}
+                className="px-3 py-2.5"
+              >
+                {check.kind === 'far'
+                  ? `Check that ${text.trim()} is the dimension for the line you drew.`
+                  : null}
+              </Callout>
+            ) : null}
+          </div>
           {view ? (
             <div className="flex flex-col gap-1.5">
               <span className="text-sm font-medium text-ink">Apply to</span>

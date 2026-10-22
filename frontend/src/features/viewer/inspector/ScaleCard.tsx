@@ -7,9 +7,8 @@
 import { RulerDimensionLine, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 
-import { useSetSheetScale } from '@/api/hooks';
 import type { SheetOut, ViewOut } from '@/api/types';
-import { Button, Kbd, toast } from '@/components/ui';
+import { Button, Kbd } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
 import {
@@ -136,8 +135,8 @@ function ScaleWarning({ text }: { text: string }) {
 }
 
 export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => void }) {
-  const { actions, controller, store, readOnly = false } = useViewerServices();
-  const setScale = useSetSheetScale(sheet.project_id);
+  const { actions, controller, store, editor, readOnly = false } = useViewerServices();
+  const [pending, setPending] = useState(false);
   const s = sheet.scale;
   const text = scaleShortText(sheet);
   const current = presetFor(s.pts_per_ft);
@@ -163,19 +162,21 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
         : null));
   const printed = s.text && text !== s.text && !s.nts ? s.text : null;
 
+  // One click rescales every pipe on the sheet, so it is undoable (toast and Cmd+Z).
   const applyPreset = (label: string) => {
-    setScale.mutate(
-      { sheetId: sheet.id, scale: { preset: label } },
-      {
-        onSuccess: () =>
-          scanned
-            ? toast.warning(
-                `Scale set to ${label}`,
-                'Check it against a known dimension with Measure (M): on a half-size print use half the printed scale.',
-              )
-            : toast.success(`Scale set to ${label}`, 'Pipe lengths were recalculated.'),
-      },
-    );
+    setPending(true);
+    void editor
+      .applyScale(
+        sheet,
+        { preset: label },
+        {
+          title: `Scale set to ${label}`,
+          description: scanned
+            ? 'Check it against a known dimension with Measure (M): on a half-size print use half the printed scale.'
+            : 'Pipe lengths were recalculated.',
+        },
+      )
+      .finally(() => setPending(false));
     onDone?.();
   };
 
@@ -222,7 +223,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
           <button
             key={p.label}
             type="button"
-            disabled={setScale.isPending}
+            disabled={pending}
             onClick={() => applyPreset(p.label)}
             aria-pressed={current?.label === p.label}
             className={cn(

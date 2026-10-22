@@ -186,6 +186,45 @@ describe('SheetViewer', () => {
     expect(within(card).queryByText(/Measured from dimensions/)).toBeNull();
   });
 
+  it('makes a scale change undoable: toast Undo and the toolbar Undo send the old scale back', async () => {
+    const { user, api, state } = setup(detail(), {
+      [`POST /api/sheets/${SHEET_ID}/scale`]: ({ body }) => {
+        const b = body as { pts_per_ft?: number; preset?: string };
+        const ppf = b.pts_per_ft ?? (b.preset === '1/8" = 1\'-0"' ? 9 : 18);
+        const sheet = {
+          ...state.detail.sheet,
+          scale: { ...state.detail.sheet.scale, pts_per_ft: ppf, source: 'calibrated' as const },
+        };
+        state.detail = { ...state.detail, sheet };
+        return sheet;
+      },
+    });
+    await screen.findByRole('heading', { name: 'P1.0A' });
+    const tools = screen.getByRole('navigation', { name: 'Tools' });
+    expect(within(tools).getByRole('button', { name: /^Undo/ })).toBeDisabled();
+
+    const card = screen.getByRole('region', { name: 'Scale' });
+    const presets = within(card).getByRole('group', { name: 'Scale presets' });
+    await user.click(within(presets).getByRole('button', { name: '1/8"' }));
+    const toast = (await screen.findByText('Scale set to 1/8" = 1\'-0"')).closest('li')!;
+    expect(toast).toHaveTextContent('Pipe lengths were recalculated.');
+    expect(within(toast).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+
+    const undo = within(tools).getByRole('button', { name: /^Undo/ });
+    await waitFor(() => expect(undo).toBeEnabled());
+    await user.click(undo);
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'POST',
+          path: `/api/sheets/${SHEET_ID}/scale`,
+          body: { view_id: null, pts_per_ft: 18 },
+        }),
+      ),
+    );
+    expect(await screen.findByText('Scale change undone')).toBeInTheDocument();
+  });
+
   it('warns about a missing scale only on a sheet in the takeoff', async () => {
     const noScale = {
       pts_per_ft: null,
@@ -491,8 +530,13 @@ describe('SheetViewer', () => {
     await waitFor(() =>
       expect(state.detail.pipes.find((p) => p.id === 'p-unknown')?.status).toBe('auto'),
     );
-    const toast = (await screen.findByText('Change undone')).closest('li')!;
-    expect(toast).toHaveTextContent('Mark verified');
+    // A past-tense title only (no "Mark verified" line that reads like an instruction), and
+    // the item is selected again.
+    const toast = (await screen.findByText('Verification undone')).closest('li')!;
+    expect(toast).not.toHaveTextContent('Mark verified');
+    await waitFor(() =>
+      expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument(),
+    );
   });
 
   it('deleting one item says so, with Undo that restores it', async () => {
@@ -510,7 +554,12 @@ describe('SheetViewer', () => {
     const toast = (await screen.findByText('Pipe deleted')).closest('li')!;
     await user.click(within(toast).getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(state.detail.pipes.some((p) => p.id === 'p-ok')).toBe(true));
-    expect(await screen.findByText('Change undone')).toBeInTheDocument();
+    const undone = (await screen.findByText('Pipe restored')).closest('li')!;
+    expect(undone).not.toHaveTextContent(/Delete 1 pipe/);
+    // The restored pipe is selected: the inspector shows it, not the sheet panel.
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).getAllByText(/Sanitary/).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('complementary', { name: 'Sheet details' })).toBeNull();
   });
 
   it('moves through the items table with the arrow keys, one Tab stop for all rows', async () => {
