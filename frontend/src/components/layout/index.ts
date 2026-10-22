@@ -29,6 +29,7 @@ export {
 } from './Page';
 export { forgetRecent, recordRecent, useRecentItems, type RecentItem } from './recent-items';
 export { RootLayout } from './RootLayout';
+export { RouteAnnouncer } from './RouteAnnouncer';
 export { RouteErrorPage } from './RouteErrorPage';
 export { pageKey, useRouteContext } from './route-context';
 export { RouteTransition } from './RouteTransition';

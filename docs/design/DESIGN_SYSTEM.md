@@ -493,6 +493,12 @@ sit next to their field (§4.2).
   current project (Add drawings, Open review queue, Export to Excel / CSV / marked-up PDF),
   Go to (the project's tabs), Sheets (while searching: type "P1.1"), Projects, and General
   (New project, All projects, Manage users for admins, Keyboard shortcuts).
+- **While searching the palette ranks, it doesn't just filter.** Each row is scored on its
+  label (a label match counts more), hint and keywords; scattered-letter matches (score
+  under 0.1, e.g. "Cedar" in "Export to Excel") are dropped; rows sort by score within their
+  group and groups by their best row. The first row is the best match, so Enter does what
+  the user typed: "Northgate" opens the Northgate project, never an export. React owns the
+  order (`shouldFilter={false}`), and the palette renders its own "No results for “…”." line.
 - Pages add their own actions with `useRegisterCommands([...], deps)` from
   `@/components/layout`. Reusing a built-in id (`upload-drawings`, `export-xlsx`,
   `export-csv`, `export-pdf`, `review-queue`, `keyboard-shortcuts`, `new-project`) replaces
@@ -503,6 +509,11 @@ sit next to their field (§4.2).
   search field (`data-page-search`). Esc closes the topmost layer.
 - Show shortcuts where people look: in tooltips (`shortcut={<Kbd>P</Kbd>}`) and in menus
   (`DropdownMenuItem shortcut`). `Kbd combo="mod+z"` renders ⌘Z on a Mac and Ctrl Z elsewhere.
+- A key hint **inside** a control is `<Kbd decorative>` (hidden from screen readers, so the
+  button is "Mark verified", not "Mark verified down-left arrow") and the control carries
+  `aria-keyshortcuts` ("Enter", "K", "Meta+K Control+K"). `DropdownMenuItem` hides its
+  `shortcut` the same way and takes `keyshortcuts`. Where the key is the content (the
+  shortcuts sheet, the palette footer, "press N to…" text) `Kbd` stays readable.
 - Never override a browser or OS shortcut.
 
 ---
@@ -557,7 +568,8 @@ How to build it:
 
 **Reduced motion** (`prefers-reduced-motion: reduce`): fades stay, movement and scale go
 (the slide and zoom variables are zeroed globally; transform transitions such as the switch
-thumb and rotating chevrons use `motion-reduce:transition-none`), count-ups jump to the
+thumb and rotating chevrons use `motion-reduce:transition-none`, and `.transition-transform`
+is switched off globally as a catch-all), count-ups jump to the
 value, list reorders and the tab underline snap, toasts leave at once, and the shimmer
 becomes a static block. Spinners and indeterminate progress keep moving because they
 are status, not decoration.
@@ -650,6 +662,7 @@ short.
 | --- | --- |
 | drawing set (the uploaded file) | PDF, document, upload |
 | sheet (one page of a set); a sheet with no number is "Sheet 3 (unnumbered)" (`sheetLabel` in `lib/sheetLabel.ts`) | page, drawing, "Page 3" |
+| a sheet's title as shown: `displayTitle` ("PLUMBING PLAN - LEVEL 1" → "Plumbing Plan – Level 1"; trade codes such as HVAC, PVC, P1.1 kept) on cards, lists, filters, the palette and the viewer; the raw title stays in tooltips, search keywords and exports | the drawing's capitals in the UI |
 | takeoff | estimate, BOM, purchase totals |
 | item (a pipe, fitting, fixture, valve, coupling) | object, entity, element |
 | needs review (a flagged item) / not reviewed (a sheet not yet marked reviewed) / reviewed | flagged, checked |
@@ -676,7 +689,18 @@ short.
 - Visible focus on everything (§2.9). Targets at least 24×24px; viewer toolbar buttons 36px.
 - Never color alone: status = mark + word; selected = tint + edge.
 - Every dialog traps focus and returns it to its opener on close (`useReturnFocus`, §4.7). Every icon-only control has a
-  label. Live regions: toasts (`status` / `alert`), the palette (combobox + listbox).
+  label. Live regions: each toast (`status` / `alert`; the Notifications region around them
+  is labelled but not live, so a toast is read once), the palette (combobox + listbox), and
+  `RouteAnnouncer`.
+- Page changes (`RouteAnnouncer`, in `RootLayout`): after a client-side navigation to a new
+  page (another page, a project, the viewer, the next sheet with `]` / `[`) the polite live
+  region reads the new tab title without " – Estimator", once the page has set it (it waits
+  up to 3 s for the data). Focus then moves to the page's `h1` (`main h1` or
+  `[data-route-heading]`), as a page load would, unless focus is still on something on the
+  page (a project tab link, the top bar), and never between sheets in the viewer, whose keys
+  work from the drawing. A project's tab switches are one page: the focused tab link says
+  where you are. Pages set their tab title with `useDocumentTitle` (null while loading),
+  which never leaves a closed page's title behind.
 - Respect reduced motion (§5).
 
 ---
@@ -698,14 +722,15 @@ short.
 `@/components/layout`: `AppLayout`, `RootLayout`, `TopBar`, `PageContainer`, `PageHeader`,
 `SectionHeader`, `MetaDot`, `NavTabs`, `Breadcrumbs`, `useBreadcrumbs`, `RouteTransition`,
 `ErrorPanel`, `ErrorBoundary`, `NotFoundPage`, `FullPageSpinner`, `Logo`, `LogoMark`,
-`CommandPalette`, `useRegisterCommands`, `openCommandPalette`, `ShortcutsDialog`,
+`CommandPalette`, `useRegisterCommands`, `openCommandPalette`, `ShortcutsDialog`, `RouteAnnouncer`,
 `openShortcutsDialog`, `useHealthState`, `recordRecent`, `forgetRecent`.
 
 `@/lib/motion`: `duration`, `easing`, `animateEnter`, `useFlip`, `useCountUp`,
 `useDelayedFlag`, `useChangeKey`, `useReducedMotion`, `prefersReducedMotion`.
 
 `@/lib/sheetLabel`: `sheetLabel`, `unnumberedSheetLabel` ("Sheet 3 (unnumbered)", never
-"Page 3"). `@/lib/projectStats`: `measuredPipeFt` (measured pipe with the older-server
+"Page 3"), `displayTitle` (a drawing title for display, §7). `@/lib/useDocumentTitle`: the
+tab title, read by `RouteAnnouncer`. `@/lib/projectStats`: `measuredPipeFt` (measured pipe with the older-server
 fallback), `jobStepLabel` ("Step 2 of 3").
 
 ### Checklist for a screen
