@@ -1,6 +1,6 @@
 /**
  * The project's drawing sets: uploads in flight (with progress, cancel and retry; a file
- * that is already in the project waits for "Upload anyway") and uploaded sets (pages, kind,
+ * that is already in the project waits for "Upload anyway") and uploaded sets (sheets, kind,
  * analysis status, retry a failed analysis, delete).
  */
 import { CopyX, FileText, RotateCw, Trash2, X } from 'lucide-react';
@@ -30,11 +30,11 @@ import { cadHint, isCadDocument, pageCountLabel } from './cad';
 const KIND_LABEL: Record<string, { label: string; hint: string }> = {
   raster: {
     label: 'Scanned',
-    hint: 'Pages are images. Pipe is traced from them where it’s clear enough; check every item.',
+    hint: 'These sheets are images. Pipe is traced from them where it’s clear enough; check every item.',
   },
   mixed: {
     label: 'Partly scanned',
-    hint: 'Some pages are images. Those are traced where possible, or taken off by hand with the drawing tools.',
+    hint: 'Some sheets are images. Those are traced where possible, or taken off by hand with the drawing tools.',
   },
 };
 
@@ -46,6 +46,11 @@ export interface DocumentsPanelProps {
   uploads: UploadQueue;
   /** Shown on the right of the panel header (the "Add drawings" button). */
   actions?: ReactNode;
+  /**
+   * The list alone, without its "Drawing sets" header: the Sheets tab shows it under its
+   * "2 drawing sets" control, which already names and counts the sets.
+   */
+  bare?: boolean;
 }
 
 /** Sheets of `doc` with takeoff items or marked reviewed: a fresh analysis replaces them. */
@@ -63,6 +68,7 @@ export function DocumentsPanel({
   sheets = [],
   uploads,
   actions,
+  bare = false,
 }: DocumentsPanelProps) {
   const remove = useDeleteDocument(projectId);
   const reanalyze = useReanalyzeDocument(projectId);
@@ -84,19 +90,22 @@ export function DocumentsPanel({
 
   return (
     <section
-      aria-labelledby="drawing-sets-title"
+      aria-labelledby={bare ? undefined : 'drawing-sets-title'}
+      aria-label={bare ? 'Drawing sets' : undefined}
       className="overflow-hidden rounded-md border border-line bg-surface"
     >
-      <div className="flex min-h-12 items-center justify-between gap-4 border-b border-line px-4 py-2">
-        <h3
-          id="drawing-sets-title"
-          className="flex items-center gap-2 text-sm font-semibold text-ink"
-        >
-          Drawing sets
-          <CountBadge count={documents.length} />
-        </h3>
-        {actions}
-      </div>
+      {bare ? null : (
+        <div className="flex min-h-12 items-center justify-between gap-4 border-b border-line px-4 py-2">
+          <h3
+            id="drawing-sets-title"
+            className="flex items-center gap-2 text-sm font-semibold text-ink"
+          >
+            Drawing sets
+            <CountBadge count={documents.length} />
+          </h3>
+          {actions}
+        </div>
+      )}
       <ul className="divide-y divide-line">
         {uploads.items.map((item) => (
           <UploadRow key={item.id} item={item} uploads={uploads} />
@@ -283,7 +292,8 @@ function DocumentRow({
           <Badge outline>{badge.label}</Badge>
         </span>
       </Tooltip>
-      <span className="sr-only">: {badge.hint}</span>
+      {/* "Scanned: these sheets are images…", one sentence after the badge's word. */}
+      <span className="sr-only">: {badge.hint.charAt(0).toLowerCase() + badge.hint.slice(1)}</span>
     </>
   ) : null;
 

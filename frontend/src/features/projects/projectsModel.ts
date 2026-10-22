@@ -172,7 +172,8 @@ export function pipeBreakdown(stats: ProjectStats): string | undefined {
   const vertical = stats.vertical_pipe_ft;
   if (typeof vertical === 'number' && vertical >= 0.5) {
     const plan = Math.max(0, measuredPipeFt(stats) - vertical);
-    parts.push(`${formatInteger(plan)} LF plan + ${formatInteger(vertical)} LF vertical`);
+    // The Sheets tab's group lines say it the same way: "1,057 LF on the plans" "+112 LF vertical".
+    parts.push(`${formatInteger(plan)} LF on the plans + ${formatInteger(vertical)} LF vertical`);
   }
   const note = planPipeNote(stats);
   if (note) parts.push(note);

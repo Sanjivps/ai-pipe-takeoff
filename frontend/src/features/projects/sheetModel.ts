@@ -3,7 +3,7 @@
  * filtering, and the text for scale and status chips.
  */
 import { isSheetBusy } from '@/api/hooks';
-import type { DocumentOut, SheetOut, SheetUpdate } from '@/api/types';
+import type { DocumentOut, SheetOut, SheetUpdate, TakeoffLine } from '@/api/types';
 import { sheetLabel } from '@/lib/sheetLabel';
 
 /** `P1.0A`, or `Sheet 3 (unnumbered)` when the title block couldn't be read (`lib/sheetLabel`). */
@@ -40,6 +40,37 @@ export const SHEET_GROUPS: ReadonlyArray<{
       'Not analyzed automatically: specifications, schedules, legends, cover sheets, riser diagrams and other trades.',
   },
 ];
+
+/**
+ * Vertical pipe between floors (the takeoff's riser lines) per takeoff group, split by the
+ * plan sheets its riser marks are on (`by_sheet`). Pipe that matches no sheet of `sheets`
+ * (a label the takeoff spells differently) goes to the first group that has sheets in the
+ * takeoff, so the groups always add up to the takeoff's vertical pipe.
+ */
+export function verticalByGroup(
+  lines: readonly TakeoffLine[] | undefined,
+  sheets: readonly SheetOut[],
+): Partial<Record<SheetGroupKey, number>> {
+  const out: Partial<Record<SheetGroupKey, number>> = {};
+  if (!lines) return out;
+  const groupOf = new Map<string, SheetGroupKey>();
+  for (const s of sheets) if (s.included) groupOf.set(sheetLabel(s), sheetGroupKey(s));
+  let unmatched = 0;
+  for (const line of lines) {
+    if (line.category !== 'pipe' || line.item_type !== 'riser') continue;
+    let matched = 0;
+    for (const [label, ft] of Object.entries(line.by_sheet ?? {})) {
+      const key = groupOf.get(label);
+      if (!key || !Number.isFinite(ft)) continue;
+      out[key] = (out[key] ?? 0) + ft;
+      matched += ft;
+    }
+    unmatched += Math.max(0, (line.quantity || 0) - matched);
+  }
+  const first = [...groupOf.values()].find((k) => k !== 'other');
+  if (unmatched > 0 && first) out[first] = (out[first] ?? 0) + unmatched;
+  return out;
+}
 
 /** Sheet types that carry no measurable piping. */
 const NON_TAKEOFF_TYPES = new Set(['specs', 'schedule', 'legend', 'cover']);

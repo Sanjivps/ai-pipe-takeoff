@@ -99,7 +99,7 @@ describe('projects list status', () => {
     expect(pipeBreakdown(stats({ existing_pipe_ft: 412.4 }))).toBe('+412 LF existing');
     expect(
       pipeBreakdown(stats({ measured_pipe_ft: 1169, vertical_pipe_ft: 112, reference_pipe_ft: 154 })),
-    ).toBe('1,057 LF plan + 112 LF vertical · +154 LF reference');
+    ).toBe('1,057 LF on the plans + 112 LF vertical · +154 LF reference');
     expect(pipeBreakdown(stats())).toBeUndefined();
   });
 });

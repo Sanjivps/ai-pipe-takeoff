@@ -85,7 +85,7 @@ describe('ProjectsPage', () => {
     ).toBeInTheDocument();
     const northgate = (await screen.findByRole('link', { name: 'Northgate Medical' })).closest('tr')!;
     expect(northgate).toHaveTextContent('1,445 LF');
-    expect(northgate).toHaveTextContent('1,333 LF plan + 112 LF vertical');
+    expect(northgate).toHaveTextContent('1,333 LF on the plans + 112 LF vertical');
     expect(northgate).toHaveTextContent('Analyzing');
     // No measured_pipe_ft (an older server): the plan pipe is shown.
     const older = screen.getByRole('link', { name: 'Older server' }).closest('tr')!;

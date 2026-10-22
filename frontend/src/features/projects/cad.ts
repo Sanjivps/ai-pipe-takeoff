@@ -23,9 +23,11 @@ export function cadHint(doc: Pick<DocumentOut, 'source_format'>): string {
   return `${from} straight from the CAD drawing: layers, linework and the exact viewport scale. Each layout is a sheet.`;
 }
 
-/** "3 sheets" for CAD files (layouts), "3 pages" for PDFs. */
+/**
+ * "3 sheets": every page of a PDF and every layout of a CAD file is a sheet (the glossary's
+ * unit for a set; the upload's Activity entry says the same).
+ */
 export function pageCountLabel(doc: Pick<DocumentOut, 'source_format' | 'page_count'>): string {
   const n = doc.page_count;
-  const unit = isCadDocument(doc) ? 'sheet' : 'page';
-  return `${n} ${n === 1 ? unit : `${unit}s`}`;
+  return `${n} ${n === 1 ? 'sheet' : 'sheets'}`;
 }

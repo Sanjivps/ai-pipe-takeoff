@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createQueryClient } from '@/api/queryClient';
 import { toast } from '@/components/ui';
-import { makeDocument, makeJob, makeMeta, makeSheet } from '@/test/fixtures';
+import { makeDocument, makeJob, makeMeta, makeSheet, makeTakeoff } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 import { installFakeXhr, mockProjectServer, PROJECT_ID } from './testServer';
@@ -141,7 +141,7 @@ describe('SheetsTab: upload', () => {
     expect(screen.getAllByText('CAD')).toHaveLength(2);
     expect(screen.getByText(/^2 sheets,/)).toBeInTheDocument();
     expect(screen.getByText(/^1 sheet,/)).toBeInTheDocument();
-    expect(screen.getByText(/^3 pages,/)).toBeInTheDocument();
+    expect(screen.getByText(/^3 sheets,/)).toBeInTheDocument();
 
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input.accept).toContain('.dxf');
@@ -450,10 +450,50 @@ describe('SheetsTab: sheets', () => {
     // P1.0B has no existing pipe: no existing sub-value.
     const p10b = within(plumbing).getByRole('article', { name: 'Sheet P1.0B' });
     expect(p10b).not.toHaveTextContent('existing');
-    // Group: 45.5 + 318.25 new, 555.4 existing.
-    expect(within(plumbing).getByText('364 LF').parentElement).toHaveTextContent(
-      '364 LF+555 LF existing',
+    // Group: 45.5 + 318.25 new on the plans, 555.4 existing.
+    expect(within(plumbing).getByText('364 LF').closest('p')).toHaveTextContent(
+      '364 LF on the plans+555 LF existing',
     );
+  });
+
+  it('adds each group’s vertical pipe, so the groups add up to Measured pipe', async () => {
+    const sheets = setOfSheets();
+    sheets[0] = { ...sheets[0]!, counts: { ...sheets[0]!.counts, pipe_ft: 1000 } };
+    sheets[1] = { ...sheets[1]!, counts: { ...sheets[1]!.counts, pipe_ft: 57 } };
+    const base = makeTakeoff({ project_id: PROJECT_ID });
+    const riser = {
+      ...base.lines[0]!,
+      item_type: 'riser',
+      description: '4" PVC DWV Sch 40 — Sanitary / Waste — vertical',
+      quantity: 112,
+      sheets: ['P1.0A', 'M1.0'],
+      by_sheet: { 'P1.0A': 100, 'M1.0': 12 },
+    };
+    // 1,057 LF on the plumbing plans + 127 LF on the mechanical plan + 112 LF vertical.
+    const takeoff = makeTakeoff({
+      project_id: PROJECT_ID,
+      lines: [riser],
+      summary: { ...base.summary, total_pipe_ft: 1296 },
+    });
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets,
+      takeoff,
+    });
+    renderRoute(SHEETS_URL);
+
+    const plumbing = await screen.findByRole('region', { name: /Plumbing/ });
+    const mechanical = screen.getByRole('region', { name: /Mechanical/ });
+    const plumbingLine = within(plumbing).getByText('1,057 LF').closest('p')!;
+    expect(plumbingLine).toHaveTextContent('1,057 LF on the plans');
+    expect(await within(plumbing).findByText('+100 LF vertical')).toBeInTheDocument();
+    expect(within(mechanical).getByText('127 LF').closest('p')).toHaveTextContent(
+      '127 LF on the plans+12 LF vertical',
+    );
+    // Plan + vertical of each group adds up to the header's Measured pipe.
+    const measured = screen.getByText('Measured pipe').closest('div')!;
+    await waitFor(() => expect(measured).toHaveTextContent('1,296'));
+    expect(1057 + 100 + 127 + 12).toBe(1296);
   });
 
   it('filters by discipline and by sheets that need review', async () => {
@@ -567,7 +607,7 @@ describe('SheetsTab: sheets', () => {
         }),
       ],
     });
-    renderRoute(SHEETS_URL);
+    const { user } = renderRoute(SHEETS_URL);
     expect(
       await screen.findByText(
         'Scanned drawings: check every item and calibrate each sheet’s scale',
@@ -579,6 +619,7 @@ describe('SheetsTab: sheets', () => {
     // Said once, in the callout and on the drawing set's row, not on every card.
     const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
     expect(card).not.toHaveTextContent(/scan/i);
+    await user.click(screen.getByRole('button', { name: '1 drawing set' }));
     expect(screen.getByRole('region', { name: /Drawing sets/ })).toHaveTextContent('Scanned');
     // The next step agrees with the callout: check what was found, not "trace by hand".
     expect(
@@ -614,7 +655,9 @@ describe('SheetsTab: sheets', () => {
     expect(card).toHaveTextContent('Scanned');
     expect(card).toHaveTextContent('Take it off by hand with the drawing tools');
 
-    await user.click(within(card).getByRole('button', { name: 'More actions for Sheet 1 (unnumbered)' }));
+    await user.click(
+      within(card).getByRole('button', { name: 'More actions for Sheet 1 (unnumbered)' }),
+    );
     expect(screen.queryByRole('menuitem', { name: 'Re-analyze sheet…' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: /Edit sheet details/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit Sheet 1 (unnumbered)' });
@@ -697,6 +740,44 @@ describe('SheetsTab: sheets', () => {
     );
   });
 
+  it('folds the drawing sets into a control beside the filters until one needs attention', async () => {
+    const { state } = mockProjectServer({
+      documents: [
+        makeDocument({ id: 'd1', project_id: PROJECT_ID, filename: 'Set.pdf' }),
+        makeDocument({ id: 'd2', project_id: PROJECT_ID, filename: 'Addendum 1.pdf' }),
+      ],
+      sheets: setOfSheets(),
+    });
+    const queryClient = createQueryClient();
+    const { user } = renderRoute(SHEETS_URL, { queryClient });
+    const toggle = await screen.findByRole('button', { name: '2 drawing sets' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('region', { name: /Drawing sets/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add drawings' })).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const sets = screen.getByRole('region', { name: 'Drawing sets' });
+    expect(sets).toHaveTextContent('Set.pdf');
+    expect(sets).toHaveTextContent('Addendum 1.pdf');
+
+    // A failed analysis shows the full list inline, with its reason and the retry.
+    state.documents = [
+      { ...state.documents[0]!, status: 'error', error: 'The file is damaged.' },
+      state.documents[1]!,
+    ];
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '2 drawing sets' })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole('region', { name: /Drawing sets/ })).toHaveTextContent(
+      'The file is damaged.',
+    );
+    expect(screen.getByRole('button', { name: 'Analyze again' })).toBeInTheDocument();
+  });
+
   it('deletes a drawing file after confirmation', async () => {
     let documents = [
       makeDocument({ id: 'd1', project_id: PROJECT_ID, filename: 'Set.pdf', page_count: 7 }),
@@ -712,6 +793,7 @@ describe('SheetsTab: sheets', () => {
       },
     );
     const { user } = renderRoute(SHEETS_URL);
+    await user.click(await screen.findByRole('button', { name: /^\d+ drawing sets?$/ }));
     await user.click(await screen.findByRole('button', { name: 'Delete Set.pdf' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Set.pdf?' });
     expect(dialog).toHaveTextContent('Its 7 sheets and every pipe, fitting and fixture');

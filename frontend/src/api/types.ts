@@ -356,6 +356,8 @@ export interface SheetCounts {
    * repeated plan, riser diagrams and details): not counted on this sheet.
    */
   reference_pipe_ft?: number;
+  /** Items the viewer flags for review (same rule as the viewer's Needs review). */
+  needs_review?: number;
 }
 
 export interface SheetOut {

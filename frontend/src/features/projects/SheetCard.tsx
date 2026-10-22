@@ -4,13 +4,15 @@
  * in the takeoff, mark it reviewed, more actions).
  *
  * The thumbnail carries no badges so the drawing stays readable; everything that needs
- * attention (scale to check, things to check, a failed analysis) sits in the rows below.
+ * attention (items that need review, a scale to check, the analysis's notes, a failed
+ * analysis) sits in the rows below.
  */
 import {
   Check,
   Files,
   FolderInput,
   ImageOff,
+  Info,
   MoreHorizontal,
   PencilLine,
   RotateCw,
@@ -211,44 +213,58 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
 }
 
 /**
- * "6 to check": opens the list of things to check on this sheet, with a way to open it. A
- * pointer shortcut only (out of the Tab order): the card link's description reads the same
- * list, and the viewer shows each one on the drawing.
+ * "25 need review": the items the viewer flags on this sheet (its "Needs review" count, the
+ * same rule). Opens the sheet, where N steps through them. A pointer shortcut only (out of
+ * the Tab order): the card link's description says the count first.
  */
-function ChecksButton({
-  warnings,
-  number,
-  href,
-}: {
-  warnings: string[];
-  number: string;
-  href: string;
-}) {
-  const n = warnings.length;
+function ReviewChip({ count, number, href }: { count: number; number: string; href: string }) {
+  return (
+    <Link
+      to={href}
+      tabIndex={-1}
+      aria-label={`${formatInteger(count)} ${plural(count, 'item needs', 'items need')} review on ${number}`}
+      className="focus-ring inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-warning-subtle px-2 text-2xs font-medium text-warning-fg ring-1 ring-inset ring-warning/20 transition-colors duration-fast hover:bg-warning/15"
+    >
+      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
+      <span className="num">{formatInteger(count)}</span>
+      {plural(count, 'needs review', 'need review')}
+    </Link>
+  );
+}
+
+/**
+ * "2 notes": what the analysis noted on this sheet (a missing scale on a detail, text it
+ * couldn't read), in a popover with a way to open the sheet. Neutral: the review work is the
+ * review chip; these are notes. A pointer shortcut only (out of the Tab order): the card
+ * link's description reads the same notes, and the viewer shows each one on the drawing.
+ */
+function NotesButton({ notes, number, href }: { notes: string[]; number: string; href: string }) {
+  const n = notes.length;
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
           tabIndex={-1}
-          aria-label={`${n} ${plural(n, 'thing')} to check on ${number}`}
-          className="focus-ring inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-warning-subtle px-2 text-2xs font-medium text-warning-fg ring-1 ring-inset ring-warning/20 transition-colors duration-fast hover:bg-warning/15 [&_svg]:size-3"
+          aria-label={`${n} ${plural(n, 'note')} on ${number}`}
+          title={`Notes on ${number}`}
+          className="focus-ring -mr-1 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1 text-2xs font-medium text-ink-subtle transition-colors duration-fast hover:bg-ink/[0.04] hover:text-ink-muted [&_svg]:size-3.5"
         >
-          <TriangleAlert aria-hidden="true" />
+          <Info aria-hidden="true" />
           <span className="num">{n}</span>
-          <span>to check</span>
+          <span>{plural(n, 'note')}</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-0" aria-label={`Things to check on ${number}`}>
+      <PopoverContent align="end" className="w-80 p-0" aria-label={`Notes on ${number}`}>
         <div className="border-b border-line px-4 py-3">
           <p className="text-sm font-semibold text-ink">
-            {n} {plural(n, 'thing')} to check on {number}
+            {n} {plural(n, 'note')} on {number}
           </p>
         </div>
         <ul className="flex max-h-72 flex-col gap-2.5 overflow-y-auto px-4 py-3 text-sm text-ink-muted">
-          {warnings.map((w) => (
+          {notes.map((w) => (
             <li key={w} className="flex gap-2">
-              <span aria-hidden="true" className="mt-2 size-1 shrink-0 rounded-full bg-warning" />
+              <span aria-hidden="true" className="mt-2 size-1 shrink-0 rounded-full bg-ink-faint" />
               <span className="min-w-0">{w}</span>
             </li>
           ))}
@@ -320,21 +336,26 @@ function cardDescription(
     source,
     countedTwice,
     showScale,
-    warnings,
+    toReview,
+    notes,
   }: {
     number: string;
     source?: string;
     countedTwice: boolean;
     showScale: boolean;
-    warnings: string[];
+    /** Items the viewer flags for review (0 when none or not analyzed). */
+    toReview: number;
+    notes: string[];
   },
 ): string {
   const parts: string[] = [];
-  if (warnings.length > 0) {
-    const n = warnings.length;
+  if (toReview > 0)
     parts.push(
-      `${n} ${plural(n, 'thing')} to check: ${warnings.map((w) => w.replace(/\.$/, '')).join('; ')}.`,
+      `${formatInteger(toReview)} ${plural(toReview, 'item needs', 'items need')} review.`,
     );
+  if (notes.length > 0) {
+    const n = notes.length;
+    parts.push(`${n} ${plural(n, 'note')}: ${notes.map((w) => w.replace(/\.$/, '')).join('; ')}.`);
   }
   if (source)
     parts.push(
@@ -386,7 +407,10 @@ function SheetCardImpl({
       Boolean(w) &&
       !(showScale && (w === sheet.scale.warning || w === scaleHint || w === viewWarning)),
   );
-  const showChecks = warnings.length > 0 && sheet.status !== 'skipped';
+  const showNotes = warnings.length > 0 && sheet.status !== 'skipped';
+  // The viewer's "Needs review" count, once the sheet is analyzed (an older server sends none).
+  const toReview =
+    !busy && sheet.status === 'ready' ? Math.max(0, sheet.counts.needs_review ?? 0) : 0;
   // A scan traced from its image (has_vector) re-analyzes like a vector sheet.
   const canReanalyze = !busy && (!sheet.is_raster || sheet.has_vector);
   const typeLabel =
@@ -444,7 +468,8 @@ function SheetCardImpl({
         </Link>
         <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
           {statusBadge}
-          {showChecks ? <ChecksButton warnings={warnings} number={number} href={href} /> : null}
+          {toReview > 0 ? <ReviewChip count={toReview} number={number} href={href} /> : null}
+          {showNotes ? <NotesButton notes={warnings} number={number} href={href} /> : null}
         </div>
       </div>
 
@@ -455,7 +480,8 @@ function SheetCardImpl({
           source,
           countedTwice,
           showScale,
-          warnings: showChecks ? warnings : [],
+          toReview,
+          notes: showNotes ? warnings : [],
         })}
       </span>
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1.5">

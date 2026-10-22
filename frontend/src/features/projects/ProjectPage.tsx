@@ -30,7 +30,6 @@ import {
 } from '@/components/layout';
 import {
   buttonClasses,
-  CountBadge,
   EmptyState,
   ProgressBar,
   Skeleton,
@@ -93,17 +92,13 @@ export function ProjectPage() {
           (project.data.stats.sheets_included_reviewed ?? 0),
       )
     : 1;
+  // "5 to review", in words: a bare count next to "Sheets" would read as the number of sheets.
   const sheetsBadge = sheets.data ? (
     toReview > 0 ? (
-      <span title={`${toReview} ${toReview === 1 ? 'sheet' : 'sheets'} to review`}>
-        <CountBadge count={toReview} />
-        <span className="sr-only"> to review</span>
-      </span>
+      <ToReviewBadge count={toReview} />
     ) : undefined
   ) : expectedToReview > 0 ? (
-    <span aria-hidden="true" className="invisible">
-      <CountBadge count={expectedToReview} />
-    </span>
+    <ToReviewBadge count={expectedToReview} className="invisible" aria-hidden="true" />
   ) : undefined;
 
   if (notFound) {
@@ -146,7 +141,7 @@ export function ProjectPage() {
             analyzing={(activeJobs.data?.length ?? 0) > 0 || project.data?.stats.analyzing === true}
           />
           <NavTabs
-            className="mt-6 border-b-0 print:hidden"
+            className="mt-4 border-b-0 print:hidden"
             aria-label="Project sections"
             items={[
               {
@@ -173,6 +168,30 @@ export function ProjectPage() {
         </RouteTransition>
       </PageContainer>
     </UploadsContext.Provider>
+  );
+}
+
+/** The Sheets tab's "5 to review": sheets in the takeoff not yet marked reviewed. */
+function ToReviewBadge({
+  count,
+  className,
+  'aria-hidden': ariaHidden,
+}: {
+  count: number;
+  className?: string;
+  'aria-hidden'?: 'true';
+}) {
+  return (
+    <span
+      aria-hidden={ariaHidden}
+      title={`${formatInteger(count)} ${count === 1 ? 'sheet' : 'sheets'} in the takeoff not reviewed yet`}
+      className={cn(
+        'num inline-flex h-[18px] items-center whitespace-nowrap rounded-full bg-muted px-1.5 text-2xs font-medium text-ink-muted',
+        className,
+      )}
+    >
+      {formatInteger(count)} to review
+    </span>
   );
 }
 
@@ -217,7 +236,7 @@ function ProjectHeader({
     // The same boxes as the loaded header (title row, meta line, figures strip), so nothing
     // below moves when the project arrives.
     return (
-      <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading project">
+      <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading project">
         <div className="min-w-0">
           <div className={TITLE_ROW}>
             <Skeleton className="h-8 w-80 max-w-full" />
@@ -235,8 +254,7 @@ function ProjectHeader({
 
 /** Fixed heights for the header rows, shared by the skeleton (no layout shift on load). */
 const TITLE_ROW = 'flex min-h-9 min-w-0 items-center gap-3';
-const META_ROW =
-  'mt-1 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-muted';
+const META_ROW = 'mt-1 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-muted';
 /** The figures strip's height (compact tiles with a note line). */
 const FIGURES_HEIGHT = 'h-20 w-full';
 
@@ -246,7 +264,7 @@ function LoadedProjectHeader({ project, analyzing }: { project: ProjectOut; anal
   const status = projectStatus(project, analyzing);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <div className="min-w-0">
         <div className={TITLE_ROW}>
           <InlineEdit

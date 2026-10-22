@@ -8,16 +8,10 @@
  * sheet opens it in the viewer. Drawings (PDF, DXF, DWG) can also be dropped anywhere on the
  * tab.
  */
-import {
-  ArrowRight,
-  ChevronDown,
-  FileText,
-  FileUp,
-  ListChecks,
-  Upload,
-} from 'lucide-react';
+import { ArrowRight, ChevronDown, FileText, FileUp, ListChecks, Upload } from 'lucide-react';
 import {
   useCallback,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -33,6 +27,7 @@ import {
   useDocuments,
   useReanalyzeSheet,
   useSheets,
+  useTakeoff,
   useUpdateSheet,
 } from '@/api/hooks';
 import type { DocumentOut, SheetOut } from '@/api/types';
@@ -41,6 +36,7 @@ import {
   Button,
   buttonClasses,
   Callout,
+  Collapse,
   ConfirmDialog,
   CountBadge,
   EmptyState,
@@ -59,6 +55,7 @@ import { formatBytes, formatInteger } from '@/lib/format';
 import { useMaxUploadBytes, useMaxUploadPages, useUploads } from './api';
 import { DRAWING_ACCEPT, DRAWING_FORMATS } from './cad';
 import { DocumentsPanel } from './DocumentsPanel';
+import { planPipeNote } from './projectsModel';
 import { EditSheetDialog } from './EditSheetDialog';
 import { SheetCard } from './SheetCard';
 import { TAKEOFF_STEPS } from './takeoffSteps';
@@ -73,6 +70,7 @@ import {
   sharedSheetNumbers,
   sheetGroupKey,
   sheetLabel,
+  verticalByGroup,
   type DisciplineFilter,
   type SheetGroupKey,
 } from './sheetModel';
@@ -370,9 +368,7 @@ function SheetsOverview({
   const [collapsed, setCollapsed] = useState<Partial<Record<SheetGroupKey, boolean>>>({});
   const [editing, setEditing] = useState<SheetOut | null>(null);
   // The sheet stays set while the confirm closes, so its title doesn't change mid-animation.
-  const [reanalyzing, setReanalyzing] = useState<{ sheet: SheetOut; open: boolean } | null>(
-    null,
-  );
+  const [reanalyzing, setReanalyzing] = useState<{ sheet: SheetOut; open: boolean } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const { mutate: patchSheet } = useUpdateSheet(projectId);
@@ -411,10 +407,7 @@ function SheetsOverview({
     [patchSheet],
   );
   // The card's "Re-analyze sheet…" asks first, with the viewer's wording.
-  const onReanalyze = useCallback(
-    (sheet: SheetOut) => setReanalyzing({ sheet, open: true }),
-    [],
-  );
+  const onReanalyze = useCallback((sheet: SheetOut) => setReanalyzing({ sheet, open: true }), []);
   const runReanalyze = useCallback(
     (sheet: SheetOut) =>
       reanalyze(
@@ -466,7 +459,7 @@ function SheetsOverview({
   );
 
   // "Other sheets" opens by default when it is all there is (e.g. a scanned set), or when
-  // it holds scanned pages counted in the takeoff: those are taken off by hand.
+  // it holds scanned sheets counted in the takeoff: those are taken off by hand.
   const noTakeoffGroups = groups.plumbing.length === 0 && groups.mechanical.length === 0;
   // Scans counted in the takeoff are taken off by hand; with "Not reviewed" on, the sheets
   // left to review under Other sheets (a riser diagram in the takeoff) show too.
@@ -478,7 +471,7 @@ function SheetsOverview({
     (key === 'other' ? !(noTakeoffGroups || otherNeedsWork) : DEFAULT_COLLAPSED[key]);
 
   const scanned = documents.filter((d) => d.kind === 'raster' || d.kind === 'mixed');
-  // Scanned pages traced from the image (has_vector) carry detections to check.
+  // Scanned sheets traced from the image (has_vector) carry detections to check.
   const traced = sheets.some(
     (s) =>
       s.is_raster &&
@@ -505,6 +498,28 @@ function SheetsOverview({
     onAddFiles?.(Array.from(event.target.files ?? []));
     event.target.value = '';
   };
+  const addDrawings = readOnly ? null : (
+    <Button size="sm" leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
+      Add drawings
+    </Button>
+  );
+
+  // The drawing sets fold into a "2 drawing sets" control beside the filters, so the sheets
+  // start higher up. The full list shows inline while an upload, an analysis or a failure
+  // needs to be seen.
+  const setsNeedAttention =
+    uploads.items.length > 0 || documents.some((d) => isDocumentBusy(d) || d.status === 'error');
+  const setsCompact = sheets.length > 0 && !setsNeedAttention;
+  const [setsOpen, setSetsOpen] = useState(false);
+  const setsId = useId();
+
+  // Vertical pipe between floors, per group: the Measured pipe the header shows is the plan
+  // pipe on the groups' lines plus this.
+  const takeoff = useTakeoff(projectId);
+  const vertical = useMemo(
+    () => verticalByGroup(takeoff.data?.lines, [...groups.plumbing, ...groups.mechanical]),
+    [takeoff.data, groups],
+  );
 
   const description = readOnly
     ? 'Open a sheet to see what was found on it.'
@@ -550,7 +565,7 @@ function SheetsOverview({
         >
           {traced
             ? 'Pipe, labels and tags were traced from the images, so expect missed or misread items. A PDF exported from CAD gives far better results.'
-            : 'These pages are images, so pipe can’t be found automatically. Open a sheet to set its scale, trace pipe and count fixtures with the drawing tools. For an automatic takeoff, ask for the PDF exported from CAD.'}
+            : 'These sheets are images, so pipe can’t be found automatically. Open a sheet to set its scale, trace pipe and count fixtures with the drawing tools. For an automatic takeoff, ask for the PDF exported from CAD.'}
         </Callout>
       ) : null}
 
@@ -564,40 +579,37 @@ function SheetsOverview({
           }
         >
           {countedTwice.length === 1
-            ? 'Two files in the takeoff have this sheet number. '
-            : `Two files in the takeoff have each of these sheet numbers (${countedTwice.join(', ')}). `}
+            ? 'Two drawing sets in the takeoff have this sheet number. '
+            : `Two drawing sets in the takeoff have each of these sheet numbers (${countedTwice.join(', ')}). `}
           {readOnly
             ? 'An estimator can turn off In takeoff on the copy that isn’t needed.'
             : `Turn off In takeoff on the ${countedTwice.length === 1 ? 'copy' : 'copies'} you don’t need.`}
         </Callout>
       ) : null}
 
-      <DocumentsPanel
-        projectId={projectId}
-        documents={documents}
-        sheets={sheets}
-        uploads={uploads}
-        actions={
-          readOnly ? null : (
-            <>
-              <Button size="sm" leftIcon={<Upload />} onClick={() => fileInput.current?.click()}>
-                Add drawings
-              </Button>
-              <input
-                ref={fileInput}
-                type="file"
-                accept={DRAWING_ACCEPT}
-                multiple
-                data-upload="drawings"
-                className="sr-only"
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={onFileInput}
-              />
-            </>
-          )
-        }
-      />
+      {readOnly ? null : (
+        <input
+          ref={fileInput}
+          type="file"
+          accept={DRAWING_ACCEPT}
+          multiple
+          data-upload="drawings"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={onFileInput}
+        />
+      )}
+
+      {setsCompact ? null : (
+        <DocumentsPanel
+          projectId={projectId}
+          documents={documents}
+          sheets={sheets}
+          uploads={uploads}
+          actions={addDrawings}
+        />
+      )}
 
       {preparing.map((doc) => (
         <section key={doc.id} aria-label={`Reading ${doc.filename}`} aria-busy="true">
@@ -610,41 +622,80 @@ function SheetsOverview({
       ))}
 
       {sheets.length > 0 ? (
-        <div
-          className="flex flex-wrap items-center gap-3"
-          role="toolbar"
-          aria-label="Filter sheets"
-        >
-          <SegmentedControl
-            aria-label="Discipline"
-            value={filters.discipline}
-            onValueChange={(discipline) => filters.update({ discipline })}
-            options={[
-              { value: 'all', label: <FilterLabel text="All" count={sheets.length} /> },
-              {
-                value: 'plumbing',
-                label: <FilterLabel text="Plumbing" count={groups.plumbing.length} />,
-                disabled: groups.plumbing.length === 0 && filters.discipline !== 'plumbing',
-              },
-              {
-                value: 'mechanical',
-                label: <FilterLabel text="Mechanical" count={groups.mechanical.length} />,
-                disabled: groups.mechanical.length === 0 && filters.discipline !== 'mechanical',
-              },
-            ]}
-          />
-          <FilterChip
-            pressed={filters.needsReviewOnly}
-            onPressedChange={(needsReviewOnly) => filters.update({ needsReviewOnly })}
-            count={reviewQueue}
-            disabled={reviewQueue === 0 && !filters.needsReviewOnly}
-          >
-            Not reviewed
-          </FilterChip>
-          {filtered ? (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              Clear filters
-            </Button>
+        <div className="flex flex-col">
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              className="flex flex-wrap items-center gap-3"
+              role="toolbar"
+              aria-label="Filter sheets"
+            >
+              <SegmentedControl
+                aria-label="Discipline"
+                value={filters.discipline}
+                onValueChange={(discipline) => filters.update({ discipline })}
+                options={[
+                  { value: 'all', label: <FilterLabel text="All" count={sheets.length} /> },
+                  {
+                    value: 'plumbing',
+                    label: <FilterLabel text="Plumbing" count={groups.plumbing.length} />,
+                    disabled: groups.plumbing.length === 0 && filters.discipline !== 'plumbing',
+                  },
+                  {
+                    value: 'mechanical',
+                    label: <FilterLabel text="Mechanical" count={groups.mechanical.length} />,
+                    disabled: groups.mechanical.length === 0 && filters.discipline !== 'mechanical',
+                  },
+                ]}
+              />
+              <FilterChip
+                pressed={filters.needsReviewOnly}
+                onPressedChange={(needsReviewOnly) => filters.update({ needsReviewOnly })}
+                count={reviewQueue}
+                disabled={reviewQueue === 0 && !filters.needsReviewOnly}
+              >
+                Not reviewed
+              </FilterChip>
+              {filtered ? (
+                <Button variant="ghost" size="sm" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : null}
+            </div>
+            {setsCompact ? (
+              <div className="ml-auto flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={<FileText />}
+                  aria-expanded={setsOpen}
+                  aria-controls={setsId}
+                  onClick={() => setSetsOpen((open) => !open)}
+                  className="text-ink-muted"
+                >
+                  {formatInteger(documents.length)}{' '}
+                  {documents.length === 1 ? 'drawing set' : 'drawing sets'}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      'transition-transform duration-base ease-out motion-reduce:transition-none',
+                      !setsOpen && '-rotate-90',
+                    )}
+                  />
+                </Button>
+                {addDrawings}
+              </div>
+            ) : null}
+          </div>
+          {setsCompact ? (
+            <Collapse open={setsOpen} id={setsId} className="pt-3">
+              <DocumentsPanel
+                projectId={projectId}
+                documents={documents}
+                sheets={sheets}
+                uploads={uploads}
+                bare
+              />
+            </Collapse>
           ) : null}
         </div>
       ) : null}
@@ -678,6 +729,7 @@ function SheetsOverview({
             sheets={list}
             all={groups[group.key]}
             showStats={group.key !== 'other'}
+            vertical={vertical[group.key]}
             collapsed={isCollapsed(group.key)}
             onToggle={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed(group.key) }))}
           >
@@ -769,12 +821,18 @@ function FilterChip({
   );
 }
 
+const PLAN_PIPE_HINT =
+  'New pipe measured on the plans of this group’s sheets in the takeoff. Vertical pipe between floors is counted in Measured pipe and on the Takeoff tab.';
+const PLAN_PIPE_HINT_VERTICAL =
+  'New pipe measured on the plans of this group’s sheets in the takeoff, then the vertical pipe between floors from its riser marks. Together they make this group’s Measured pipe, as on the Takeoff tab.';
+
 function SheetGroup({
   title,
   description,
   sheets,
   all,
   showStats,
+  vertical = 0,
   collapsed,
   onToggle,
   children,
@@ -786,6 +844,8 @@ function SheetGroup({
   /** Every sheet of the group, for the stats line. */
   all: SheetOut[];
   showStats: boolean;
+  /** Vertical pipe between floors counted from this group's riser marks (LF). */
+  vertical?: number;
   collapsed: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -793,14 +853,16 @@ function SheetGroup({
   const id = `sheet-group-${title.toLowerCase().replace(/\W+/g, '-')}`;
   const included = all.filter((s) => s.included);
   const reviewed = included.filter((s) => s.reviewed).length;
-  // Counted new pipe, as the takeoff counts it (reference-only pipe is already left out of
-  // each sheet's pipe_ft); existing and reference pipe follow, muted.
+  // New pipe measured on the plans, as the takeoff counts it (reference-only pipe is already
+  // left out of each sheet's pipe_ft). Vertical pipe between floors, then existing and
+  // reference pipe follow, muted: plan + vertical is this group's share of Measured pipe.
   const feet = included.reduce((sum, s) => sum + (s.counts.pipe_ft || 0), 0);
   const existingFeet = included.reduce((sum, s) => sum + (s.counts.existing_pipe_ft || 0), 0);
   const referenceFeet = included.reduce((sum, s) => sum + (s.counts.reference_pipe_ft || 0), 0);
+  const verticalNote = vertical >= 0.5 ? `+${formatInteger(vertical)} LF vertical` : null;
   const extra = [
-    existingFeet >= 0.5 ? `+${formatInteger(existingFeet)} LF existing` : null,
-    referenceFeet >= 0.5 ? `+${formatInteger(referenceFeet)} LF reference` : null,
+    verticalNote,
+    planPipeNote({ existing_pipe_ft: existingFeet, reference_pipe_ft: referenceFeet }),
   ].filter(Boolean);
 
   return (
@@ -838,7 +900,12 @@ function SheetGroup({
               ·
             </span>
             <span>
-              <span className="font-medium text-ink">{formatInteger(feet)} LF</span>
+              <Tooltip content={verticalNote ? PLAN_PIPE_HINT_VERTICAL : PLAN_PIPE_HINT}>
+                <span className="cursor-help underline decoration-ink-faint/60 decoration-dotted underline-offset-4">
+                  <span className="font-medium text-ink">{formatInteger(feet)} LF</span> on the
+                  plans
+                </span>
+              </Tooltip>
               {extra.length > 0 ? (
                 <span className="ml-2 text-xs text-ink-subtle">{extra.join(' · ')}</span>
               ) : null}
