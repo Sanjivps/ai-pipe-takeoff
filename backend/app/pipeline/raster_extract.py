@@ -328,23 +328,46 @@ def drop_fragments(analysis: Any) -> int:
     default_ppf = getattr(getattr(analysis, "scale", None), "pts_per_ft", None)
     lines = [shapely.LineString(p.points) if len(p.points) >= 2 else None for p in pipes]
     tree = shapely.STRtree([g if g is not None else shapely.Point(0, 0) for g in lines])
-    drop: list[int] = []
+    n = len(pipes)
+    loose = np.zeros(n, dtype=bool)  # no size, no label, solid
+    length_ft = np.zeros(n)
     for k, p in enumerate(pipes):
-        if lines[k] is None or p.size_in is not None or p.label_ids or _dashed(p.style):
-            continue
         v = views.get(p.view_id)
         ppf = (v.scale.pts_per_ft if v is not None and v.scale.pts_per_ft else None) or default_ppf
-        if not ppf:
+        if lines[k] is None or not ppf:
             continue
-        length_ft = lines[k].length / ppf
-        if length_ft >= FRAGMENT_FT[0]:
+        length_ft[k] = lines[k].length / ppf
+        loose[k] = p.size_in is None and not p.label_ids and not _dashed(p.style)
+    # runs joined end to anything; a group of loose runs joined only to each other (the
+    # pieces of one symbol) is judged as a whole
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    joined = np.zeros(n, dtype=int)
+    for k, p in enumerate(pipes):
+        if lines[k] is None:
             continue
-        joined = 0
         for end in (p.points[0], p.points[-1]):
-            near = tree.query(shapely.Point(end), predicate="dwithin", distance=FRAGMENT_JOIN_PT)
-            joined += any(j != k and lines[j] is not None for j in near.tolist())
-        if joined == 0 or (joined == 1 and length_ft < FRAGMENT_FT[1]):
-            drop.append(k)
+            near = [j for j in tree.query(shapely.Point(end), predicate="dwithin", distance=FRAGMENT_JOIN_PT).tolist()
+                    if j != k and lines[j] is not None]
+            joined[k] += bool(near)
+            for j in near:
+                parent[find(k)] = find(j)
+    groups: dict[int, list[int]] = {}
+    for k in range(n):
+        groups.setdefault(find(k), []).append(k)
+    drop: list[int] = []
+    for members in groups.values():
+        if all(loose[members]) and length_ft[members].sum() < FRAGMENT_FT[0]:
+            drop += members  # a group joined to nothing that is pipe
+        else:
+            drop += [k for k in members if loose[k] and joined[k] == 1 and length_ft[k] < FRAGMENT_FT[1]
+                     and len(members) > 1]
     if not drop:
         return 0
     from app.systems import COMPONENT_TYPES, RISER_TYPE
@@ -607,6 +630,7 @@ def trace_image(
         clock("gaps")
 
     lines = _drop_sheet_border(lines, w, h)
+    lines = _join_along_shapes(lines, shapes, s)
     for i in np.flatnonzero(_scalloped(lines, ink, s)):
         lines[i].layer = LAYER_CLOUD
     stats.background = tag_background(lines, shapes, texts, s, cap, w, h)
@@ -1208,21 +1232,29 @@ def _chain(idx: np.ndarray, lo: np.ndarray, hi: np.ndarray, off: np.ndarray, thi
             j += 1
         pieces = spans[k:j + 1]
         if len(pieces) >= DASH_MIN_PIECES:
-            out.append(_make_line(pieces, off, thick, u, nrm, fam, _dash_class(pieces, s)))
+            out.append(_make_line(pieces, off, thick, u, nrm, fam, _dash_class(pieces, s), hi - lo))
             k = j + 1
             continue
         a, b, r = spans[k]
         if (b - a) >= MIN_LONE_CAPS * cap * s:
-            out.append(_make_line([spans[k]], off, thick, u, nrm, fam, ""))
+            out.append(_make_line([spans[k]], off, thick, u, nrm, fam, "", hi - lo))
         k += 1
     return out
 
 
 def _make_line(pieces: list, off: np.ndarray, thick: np.ndarray, u: np.ndarray, nrm: np.ndarray, fam: float,
-               dash: str) -> _Line:
+               dash: str, length: Optional[np.ndarray] = None) -> _Line:
     members = [i for _a, _b, r in pieces for i in r]
     a, b = pieces[0][0], pieces[-1][1]
-    o = float(np.median(off[members]))
+    if length is None:
+        o = float(np.median(off[members]))
+    else:
+        # length-weighted median: a few short ticks beside a long stroke (merged with it when
+        # they lie within the collinear tolerance) must not pull the stroke off its ink
+        m = np.asarray(members)
+        order = m[np.argsort(off[m], kind="stable")]
+        cum = np.cumsum(np.maximum(length[order], 1e-6))
+        o = float(off[order][int(np.searchsorted(cum, cum[-1] / 2.0))])
     p1, p2 = a * u + o * nrm, b * u + o * nrm
     return _Line(float(p1[0]), float(p1[1]), float(p2[0]), float(p2[1]), fam, float(np.median(thick[members])), dash)
 
@@ -1424,6 +1456,9 @@ GRID_MIN_SPAN = 0.25
 #: the other(s) along DOUBLE_COVER of its length, of similar weight (ink ratio at most
 #: DOUBLE_INK_RATIO).
 DOUBLE_GAP_PT = (1.4, 8.0)
+#: ... and up to WIDE_WALL_PT[0] apart when both are at least WIDE_WALL_PT[1] long and drawn
+#: with the same pen (thick walls on enlarged plans).
+WIDE_WALL_PT = (16.0, 60.0)
 DOUBLE_COVER = 0.6
 DOUBLE_INK_RATIO = 2.0
 #: Walls run in these directions; parallel 30 / 60 degree pairs are pipe bundles in
@@ -1461,6 +1496,48 @@ class _Geo:
         t1, t2 = (p1 * u).sum(1), (p2 * u).sum(1)
         off = (((p1 + p2) / 2.0) * nrm).sum(1)
         return _Geo(u, off, np.minimum(t1, t2), np.maximum(t1, t2), np.hypot(*(p2 - p1).T))
+
+
+def _join_along_shapes(lines: list[_Line], shapes: Sequence[_Shape], s: float) -> list[_Line]:
+    """Join two pieces of one dashed line broken where a small closed shape sits on it.
+
+    A tag box or oval drawn on a line (a room number on a callout boundary) shares a stretch
+    of it with its own outline, and that stretch goes with the shape's ring when the ring is
+    taken out of the stroke image. When the break lies along a side of the shape, the line
+    runs on under it."""
+    if not shapes:
+        return lines
+    boxes = [(sh.pts[:, 0].min(), sh.pts[:, 1].min(), sh.pts[:, 0].max(), sh.pts[:, 1].max()) for sh in shapes]
+    tol = max(1.0, COLLINEAR_PT * s)
+    edge = 1.5 * s
+    along = edge + DASH_GAP_MAX_PT * s
+    gone: set[int] = set()
+    for fam in AXIS_ANGLES:
+        vertical = fam == 90.0
+        idx = [i for i, ln in enumerate(lines) if ln.angle == fam and ln.dash]
+
+        def span(ln: _Line) -> tuple[float, float, float]:
+            if vertical:
+                return ln.x1, min(ln.y1, ln.y2), max(ln.y1, ln.y2)
+            return ln.y1, min(ln.x1, ln.x2), max(ln.x1, ln.x2)
+
+        rows = sorted((span(lines[i]) + (i,) for i in idx), key=lambda r: (round(r[0] / tol), r[1]))
+        for a, b in zip(rows, rows[1:]):
+            (oa, _la, ha, ia), (ob, lb, _hb, ib) = a, b
+            if abs(oa - ob) > tol or lb <= ha or ia in gone or lines[ia].dash != lines[ib].dash:
+                continue
+            for x0, y0, x1, y1 in boxes:
+                lo_, hi_, e0, e1 = (y0, y1, x0, x1) if vertical else (x0, x1, y0, y1)
+                # the ring's erased band, and a dash gap, may lie between the shape and a piece
+                if lo_ - along <= ha and lb <= hi_ + along and min(abs(oa - e0), abs(oa - e1)) <= edge:
+                    la, lbb = lines[ia], lines[ib]
+                    if vertical:
+                        lbb.y1, lbb.y2 = min(la.y1, la.y2, lbb.y1, lbb.y2), max(la.y1, la.y2, lbb.y1, lbb.y2)
+                    else:
+                        lbb.x1, lbb.x2 = min(la.x1, la.x2, lbb.x1, lbb.x2), max(la.x1, la.x2, lbb.x1, lbb.x2)
+                    gone.add(ia)
+                    break
+    return [ln for i, ln in enumerate(lines) if i not in gone]
 
 
 #: Scalloped strokes (:func:`_scalloped`): a "dashed" chain at least this many of whose
@@ -1826,8 +1903,22 @@ def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray
     """
     n = len(lines)
     pool = among | partners if partners is not None else among
-    _covered, pairs = _parallel_pairs(lines, geo, DOUBLE_GAP_PT[0] * s, DOUBLE_GAP_PT[1] * s, pool)
+    _covered, pairs = _parallel_pairs(lines, geo, DOUBLE_GAP_PT[0] * s, WIDE_WALL_PT[0] * s, pool)
     out = np.zeros(n, dtype=bool)
+    # a thick wall on an enlarged plan (an exterior wall at 1/4" = 1'-0" is 12 pt and more):
+    # only long strokes drawn with one pen
+    wide = [abs(geo.off[i] - geo.off[j]) > DOUBLE_GAP_PT[1] * s for i, j, _lo, _hi in pairs]
+    face = partners if partners is not None else np.zeros(n, dtype=bool)
+
+    def same_pen(i: int, j: int) -> bool:
+        a, b = lines[i], lines[j]
+        if bool(a.dash) != bool(b.dash) or abs(math.log(max(a.ink, 1e-3) / max(b.ink, 1e-3))) > 2 * PEN_MARGIN:
+            return False
+        # a face under a grid line is darkened by it: its weight still tells, its tone does not
+        return bool(face[i] or face[j]) or abs(a.tone - b.tone) <= PEN_MARGIN
+
+    pairs = [pr for pr, w_ in zip(pairs, wide) if not w_ or (
+        min(geo.length[pr[0]], geo.length[pr[1]]) >= WIDE_WALL_PT[1] * s and same_pen(pr[0], pr[1]))]
     if not pairs:
         return out
     dist = [_pen_distance(lines[i], lines[j]) for i, j, _lo, _hi in pairs]
