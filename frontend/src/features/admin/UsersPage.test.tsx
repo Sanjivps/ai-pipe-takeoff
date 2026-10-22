@@ -119,6 +119,10 @@ describe('UsersPage', () => {
     expect(within(rows[2]!).getByText('Locked')).toBeInTheDocument();
     expect(within(rows[3]!).getByText('Deactivated')).toBeInTheDocument();
     expect(screen.getByText('3 active users')).toBeInTheDocument();
+    // Role cards match the permissions (and docs/ADMIN_GUIDE.md): estimators can approve.
+    expect(
+      screen.getByText('Upload drawings, review and edit takeoffs, approve, export.'),
+    ).toBeInTheDocument();
   });
 
   it('adds a user and shows the temporary password once', async () => {

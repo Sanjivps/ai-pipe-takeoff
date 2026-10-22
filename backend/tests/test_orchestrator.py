@@ -123,6 +123,9 @@ def test_document_analysis_holds_one_pages_geometry_at_a_time(real_client, monke
         ("plumbing", "schedule", "this looks like a plumbing schedule sheet."),
         ("unknown", "other", "this looks like a sheet without piping plans."),
         ("electrical", "enlarged_plan", "this looks like an electrical enlarged plan sheet."),
+        ("mep", "legend", "this looks like an MEP legend sheet."),
+        ("fire", "plan", "this looks like a fire protection plan sheet."),
+        ("unknown", "specs", "this looks like a specifications sheet."),
     ],
 )
 def test_skipped_sheet_warning_is_plain_english(discipline, sheet_type, expected):

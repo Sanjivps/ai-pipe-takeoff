@@ -189,7 +189,8 @@ function FirstUpload({
           <span className="text-sm">
             {DRAWING_FORMATS} up to {formatBytes(maxBytes)}
             {maxPages ? ` and ${formatInteger(maxPages)} pages` : ''}. CAD files and vector PDFs
-            exported from CAD give the best results; scanned sets work too, with manual takeoff.
+            exported from CAD give the best results; scanned sets work too: pipes are traced from
+            the images where they are clear enough, and you check every item.
           </span>
         }
         className="py-20"
@@ -520,9 +521,11 @@ function SheetsOverview({
         </Callout>
       ) : noneReviewed && !readOnly ? (
         <Callout title="Next: review each sheet">
-          {takeoffSheets.every((sheet) => sheet.is_raster)
+          {takeoffSheets.every((sheet) => sheet.is_raster) && !traced
             ? 'Open a sheet to set its scale, then trace pipe and count fittings and fixtures by hand. Mark it reviewed when it’s complete; the takeoff updates as you go.'
-            : 'Open a sheet to check the detected pipe, fittings and fixtures against the drawing, then mark it reviewed. The takeoff updates as you go.'}
+            : takeoffSheets.every((sheet) => sheet.is_raster)
+              ? 'Open a sheet to calibrate its scale, check every pipe, fitting and fixture traced from the scan against the drawing and add what was missed, then mark it reviewed. The takeoff updates as you go.'
+              : 'Open a sheet to check the detected pipe, fittings and fixtures against the drawing, then mark it reviewed. The takeoff updates as you go.'}
         </Callout>
       ) : null}
 

@@ -62,6 +62,9 @@ describe('SheetsTab: upload', () => {
       await screen.findByText('Drop your drawings here (PDF, DXF or DWG), or click to browse'),
     ).toBeInTheDocument();
     expect(screen.getByText(/vector PDFs exported from CAD give the best results/)).toBeVisible();
+    expect(
+      screen.getByText(/scanned sets work too: pipes are traced from the images/),
+    ).toBeVisible();
 
     const file = new File(['%PDF-1.7'], 'Client_Plans.pdf', { type: 'application/pdf' });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -511,6 +514,10 @@ describe('SheetsTab: sheets', () => {
     ).not.toBeInTheDocument();
     const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
     expect(card).toHaveTextContent('Traced from scan');
+    // The next step agrees with the banner: check what was traced, not "trace by hand".
+    const next = screen.getByText(/check every pipe, fitting and fixture traced from the scan/);
+    expect(next).toBeInTheDocument();
+    expect(screen.queryByText(/count fittings and fixtures by hand/)).not.toBeInTheDocument();
   });
 
   it('edits sheet details, which can move a sheet into a takeoff group', async () => {

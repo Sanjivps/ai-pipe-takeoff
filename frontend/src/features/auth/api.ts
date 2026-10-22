@@ -55,7 +55,7 @@ export const ROLE_LABELS: Record<Role, string> = {
 
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   admin: 'Everything, plus managing users.',
-  estimator: 'Upload drawings, review and edit takeoffs, export.',
+  estimator: 'Upload drawings, review and edit takeoffs, approve, export.',
   viewer: 'Read and export only. Can’t make changes.',
 };
 
@@ -155,12 +155,18 @@ export function useSetupFirstAdmin() {
   });
 }
 
-export function useLogout() {
+/**
+ * Sign out. `onSignedOut` runs before the sign-in page replaces the app (the caller may be
+ * unmounted by then, so it is not a `mutate` callback): the top-bar menu uses it to go back to
+ * Projects, so the next person to sign in doesn't land on the page the last one left open.
+ */
+export function useLogout({ onSignedOut }: { onSignedOut?: () => void } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: logout,
     meta: { errorMessage: 'Couldn’t sign out' },
     onSuccess: () => {
+      onSignedOut?.();
       const previous = queryClient.getQueryData<AuthStatus>(authKeys.status);
       // Drop everything the signed-in user could see before showing the sign-in page (the
       // status query stays: the gate is subscribed to it).

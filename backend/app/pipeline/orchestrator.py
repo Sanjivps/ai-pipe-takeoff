@@ -682,12 +682,17 @@ def _summary_message(n: int, totals: dict[str, int]) -> str:
     return "".join(parts)
 
 
+#: How a classifier label reads in a sentence (shown on the Sheets tab and in the Excel notes).
+_KIND_WORDS = {"mep": "MEP", "fire": "fire protection", "specs": "specifications", "enlarged_plan": "enlarged plan"}
+
+
 def skipped_warning(meta: SheetMeta) -> str:
     """Why a sheet the classifier ruled out was not analyzed, and how to analyze it anyway."""
-    kind = " ".join(x for x in (meta.discipline, meta.sheet_type) if x and x not in ("unknown", "other"))
+    kind = " ".join(_KIND_WORDS.get(x, x) for x in (meta.discipline, meta.sheet_type)
+                    if x and x not in ("unknown", "other"))
     kind = kind.replace("_", " ")
     what = f"a {kind} sheet" if kind else "a sheet without piping plans"
-    if kind[:1] in ("a", "e", "i", "o", "u"):
+    if kind[:1] in ("a", "e", "i", "o", "u") or kind.startswith("MEP"):
         what = f"an {kind} sheet"
     return f"Not analyzed automatically: this looks like {what}. If it has piping to take off, click Re-analyze."
 

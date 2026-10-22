@@ -196,6 +196,8 @@ describe('UserMenu', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(api.calls.some((c) => c.method === 'POST' && c.path === '/api/auth/logout')).toBe(true);
+    // The next person to sign in starts on Projects, not on the admin-only page left open.
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
   });
 
   it('marks view-only accounts and hides user management', async () => {
