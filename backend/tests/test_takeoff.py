@@ -637,7 +637,7 @@ class TestMarkedPdf:
         assert r > 235 and r - b > 25
 
         footer = page.get_text()
-        assert "P1.0 — PLUMBING PLAN" in footer and "Pipe 20.0 LF (1 run)" in footer
+        assert "P1.0 — PLUMBING PLAN" in footer and "Pipe 20.0 LF (1 pipe)" in footer
 
     @pytest.mark.parametrize("include_existing", [False, True])
     def test_footer_separates_existing_pipe(self, tmp_path, include_existing):
@@ -650,9 +650,9 @@ class TestMarkedPdf:
                                          include_existing=include_existing))
         footer = " ".join(out[1].get_text().split())
         if include_existing:
-            assert "Pipe 25.0 LF (2 runs, incl. 5.0 LF existing)" in footer and "not counted" not in footer
+            assert "Pipe 25.0 LF (2 pipes, incl. 5.0 LF existing)" in footer and "not counted" not in footer
         else:
-            assert "Pipe 20.0 LF (1 run)" in footer and "Existing 5.0 LF not counted" in footer
+            assert "Pipe 20.0 LF (1 pipe)" in footer and "Existing 5.0 LF not counted" in footer
 
     @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
     def test_overlay_follows_source_linework_on_cropped_rotated_pages(self, tmp_path, rotation):
@@ -702,7 +702,7 @@ class TestMarkedPdf:
         assert "Page 1 of 1" in summary
         sheet_text = out[2].get_text()
         assert "TAKEOFF MARKUP" in sheet_text and "BACKGROUND TEXT" in sheet_text
-        assert "No length (not to scale)  1 run" in sheet_text
+        assert "No length (not to scale)  1 pipe" in sheet_text
         assert "Riser / detail view items" not in sheet_text  # riser pipe is unmeasured, not a counted item
 
     def test_unreadable_sources_are_reported_not_raised(self, tmp_path):
