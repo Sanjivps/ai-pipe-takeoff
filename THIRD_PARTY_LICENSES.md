@@ -112,7 +112,7 @@ Installed from `backend/requirements-postgres.txt` and `backend/requirements-mon
 | watchfiles | 1.3.0 | MIT | ok | https://github.com/samuelcolvin/watchfiles |
 | websockets | 17.3 | BSD-3-Clause | ok | https://github.com/python-websockets/websockets |
 
-## JavaScript packages (web app, 65)
+## JavaScript packages (web app, 67)
 
 The production dependency tree of `frontend/package.json`, bundled into the built web app.
 
@@ -122,6 +122,7 @@ The production dependency tree of `frontend/package.json`, bundled into the buil
 | @floating-ui/dom | 1.8.0 | MIT | ok | https://github.com/floating-ui/floating-ui |
 | @floating-ui/react-dom | 2.1.9 | MIT | ok | https://github.com/floating-ui/floating-ui |
 | @floating-ui/utils | 0.2.12 | MIT | ok | https://github.com/floating-ui/floating-ui |
+| @fontsource-variable/inter | 5.3.0 | OFL-1.1 | ok | https://github.com/fontsource/font-files |
 | @radix-ui/number | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
 | @radix-ui/primitive | 1.1.3 | MIT | ok | https://github.com/radix-ui/primitives |
 | @radix-ui/react-arrow | 1.1.7 | MIT | ok | https://github.com/radix-ui/primitives |
@@ -165,6 +166,7 @@ The production dependency tree of `frontend/package.json`, bundled into the buil
 | @types/react-dom | 18.3.7 | MIT | ok | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | aria-hidden | 1.2.6 | MIT | ok | https://github.com/theKashey/aria-hidden |
 | clsx | 2.1.1 | MIT | ok | https://github.com/lukeed/clsx |
+| cmdk | 1.1.1 | MIT | ok | https://github.com/pacocoursey/cmdk |
 | csstype | 3.2.3 | MIT | ok | https://github.com/frenic/csstype |
 | detect-node-es | 1.1.0 | MIT | ok | https://github.com/thekashey/detect-node |
 | get-nonce | 1.0.1 | MIT | ok | git@github.com:theKashey/get-nonce |
@@ -227,7 +229,7 @@ x86-64 also pulls NVIDIA's CUDA runtime packages (NVIDIA licence, training machi
 | DejaVu fonts | matplotlib wheel (used to render DXF sheets) | Bitstream-Vera AND Public-Domain | ok | https://dejavu-fonts.github.io/License.html |
 | STIX fonts | matplotlib wheel | OFL-1.1 | ok | https://github.com/stipub/stixfonts |
 | PP-OCRv6 detection / recognition models, PP-OCR mobile orientation classifier | rapidocr wheel (models/*.onnx) | Apache-2.0 | ok | https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE |
-| Inter typeface | web app (loaded from Google Fonts by the browser) | OFL-1.1 | ok | https://github.com/rsms/inter |
+| Inter typeface | web app (self-hosted from @fontsource-variable/inter, bundled) | OFL-1.1 | ok | https://github.com/rsms/inter |
 | Tailwind CSS preflight and utilities | web app CSS (generated at build time) | MIT | ok | https://github.com/tailwindlabs/tailwindcss |
 | Python 3.12 runtime | Docker image (python:3.12-slim) | PSF-2.0 | ok | https://docs.python.org/3/license.html |
 | Debian 13 base system | Docker image (python:3.12-slim) | Various (see /usr/share/doc/*/copyright in the image) | ok | https://www.debian.org/legal/licenses/ |
