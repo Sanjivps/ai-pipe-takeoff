@@ -85,6 +85,10 @@ describe('ExcelTemplateCard', () => {
     );
     await user.click(await screen.findByRole('menuitem', { name: /Northgate Medical Office/ }));
     expect(await screen.findByText('Excel template added')).toBeInTheDocument();
+    // The menu's trigger went with the dropzone: focus moves to the Columns heading.
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 4, name: 'Columns' })).toHaveFocus(),
+    );
     expect(
       server.api.calls.find((c) => c.method === 'POST' && c.path.endsWith('/copy'))?.body,
     ).toEqual({ source_project_id: 'p-north' });
@@ -102,15 +106,22 @@ describe('ExcelTemplateCard', () => {
 
   it('uploads a template and shows the columns it matched, with a preview', async () => {
     const { api } = templateServer();
-    const { user, container } = renderRoute(URL);
+    const { container } = renderRoute(URL);
     expect(
       await screen.findByText('Drop the Excel template here, or choose a file'),
     ).toBeInTheDocument();
 
+    screen.getByRole('button', { name: /Drop the Excel template here/ }).focus();
     const input = container.querySelector('input[type=file]') as HTMLInputElement;
-    await user.upload(input, new File(['xlsx'], 'ACME takeoff form.xlsx', { type: XLSX_TYPE }));
+    fireEvent.change(input, {
+      target: { files: [new File(['xlsx'], 'ACME takeoff form.xlsx', { type: XLSX_TYPE })] },
+    });
 
     expect(await screen.findByText('Excel template uploaded')).toBeInTheDocument();
+    // "Check them below": focus is on the Columns heading, not on <body>.
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 4, name: 'Columns' })).toHaveFocus(),
+    );
     expect(
       screen.getByText(/matched on the “Material Takeoff” worksheet\. Check them below\.$/),
     ).toBeInTheDocument();

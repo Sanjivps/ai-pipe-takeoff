@@ -37,6 +37,11 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatInteger, formatRelativeDate } from '@/lib/format';
+import {
+  cancelFocusWhenReady,
+  requestFocusWhenReady,
+  useFocusWhenReady,
+} from '@/lib/useFocusWhenReady';
 
 import {
   MAX_TEMPLATE_BYTES,
@@ -81,7 +86,11 @@ export function ExcelTemplateCard({
   const sources = useExportTemplateSources(projectId, template === null && !readOnly);
 
   const onFile = (file: File) => {
+    // The toast says "Check them below": the Columns heading takes focus once it shows (when
+    // focus was lost with the dropzone).
+    requestFocusWhenReady(COLUMNS_FOCUS);
     upload.mutate(file, {
+      onError: () => cancelFocusWhenReady(COLUMNS_FOCUS),
       onSuccess: (result) => {
         const n = result.columns.filter((c) => c.field).length;
         toast.success(
@@ -103,7 +112,9 @@ export function ExcelTemplateCard({
   }
 
   const onCopy = (source: ExportTemplateSource) => {
+    requestFocusWhenReady(COLUMNS_FOCUS);
     copy.mutate(source.project_id, {
+      onError: () => cancelFocusWhenReady(COLUMNS_FOCUS),
       onSuccess: (result) => {
         toast.success(
           'Excel template added',
@@ -118,26 +129,35 @@ export function ExcelTemplateCard({
     const busy = upload.isPending || copy.isPending;
     return (
       <div className="flex flex-col gap-3 px-4 py-4">
-        {busy ? (
-          <UploadProgress
-            name={
-              upload.isPending
-                ? upload.variables?.name
-                : reusable.find((s) => s.project_id === copy.variables)?.filename
-            }
-          />
-        ) : (
-          <FileDropzone
-            accept={TEMPLATE_ACCEPT}
-            maxSizeBytes={MAX_TEMPLATE_BYTES}
-            onFiles={([file]) => file && onFile(file)}
-            onReject={([rejection]) =>
-              rejection && toast.warning('Choose an Excel workbook', rejection.reason)
-            }
-            title="Drop the Excel template here, or choose a file"
-            hint={`An .xlsx file up to ${formatBytes(MAX_TEMPLATE_BYTES)}. Your logo, header, formulas and totals stay as they are.`}
-          />
-        )}
+        {/* Stays mounted (disabled) while the file is read, so keyboard focus stays on it. */}
+        <FileDropzone
+          accept={TEMPLATE_ACCEPT}
+          maxSizeBytes={MAX_TEMPLATE_BYTES}
+          disabled={busy}
+          onFiles={([file]) => file && onFile(file)}
+          onReject={([rejection]) =>
+            rejection && toast.warning('Choose an Excel workbook', rejection.reason)
+          }
+          title={
+            busy ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="xs" /> Reading{' '}
+                {(upload.isPending
+                  ? upload.variables?.name
+                  : reusable.find((s) => s.project_id === copy.variables)?.filename) ??
+                  'the template'}{' '}
+                and matching its columns…
+              </span>
+            ) : (
+              'Drop the Excel template here, or choose a file'
+            )
+          }
+          hint={
+            busy
+              ? 'Finding the header row and matching each column to the takeoff'
+              : `An .xlsx file up to ${formatBytes(MAX_TEMPLATE_BYTES)}. Your logo, header, formulas and totals stay as they are.`
+          }
+        />
         {reusable.length > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 duration-base animate-in fade-in-0">
             <p className="text-sm text-ink-muted">
@@ -284,6 +304,9 @@ function ScrollTable({ label, children }: { label: string; children: ReactNode }
   );
 }
 
+/** `useFocusWhenReady` key: the Columns heading once a template is read. */
+const COLUMNS_FOCUS = 'excel-template-columns';
+
 function UploadProgress({ name }: { name: string | undefined }) {
   return (
     <p className="flex items-center gap-2 rounded-md border border-dashed border-line-strong px-4 py-6 text-sm text-ink-muted">
@@ -308,6 +331,8 @@ function TemplateMapping({
   const exporter = useExtraExport(projectId);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const columnsHeading = useRef<HTMLHeadingElement>(null);
+  useFocusWhenReady(COLUMNS_FOCUS, columnsHeading);
   const { template } = info;
   const busy = update.isPending || readOnly;
 
@@ -446,7 +471,12 @@ function TemplateMapping({
       ) : null}
 
       <section aria-labelledby="template-columns" className="flex flex-col gap-2">
-        <h4 id="template-columns" className="text-sm font-semibold text-ink">
+        <h4
+          ref={columnsHeading}
+          id="template-columns"
+          tabIndex={-1}
+          className="focus-ring self-start rounded-sm text-sm font-semibold text-ink"
+        >
           Columns
         </h4>
         <TableContainer>

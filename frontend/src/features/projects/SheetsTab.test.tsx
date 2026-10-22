@@ -71,10 +71,16 @@ describe('SheetsTab: upload', () => {
     expect(steps).toHaveTextContent('Approve and export');
 
     const file = new File(['%PDF-1.7'], 'Client_Plans.pdf', { type: 'application/pdf' });
+    // Chosen from the keyboard: focus on the drop zone, which the sheets list replaces.
+    screen.getByRole('button', { name: /Drop the drawing set here/ }).focus();
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     fireEvent.change(input, { target: { files: [file] } });
 
     await waitFor(() => expect(xhr).toHaveLength(1));
+    // Focus goes to the Sheets heading beside the new upload, not to <body>.
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2, name: 'Sheets' })).toHaveFocus(),
+    );
     expect(xhr[0]?.url).toBe(`/api/projects/${PROJECT_ID}/documents`);
     expect((xhr[0]?.body?.get('file') as File).name).toBe('Client_Plans.pdf');
 

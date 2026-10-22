@@ -52,6 +52,11 @@ import {
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatInteger, formatRelativeDate } from '@/lib/format';
 import { useDelayedFlag } from '@/lib/motion';
+import {
+  cancelFocusWhenReady,
+  requestFocusWhenReady,
+  useFocusWhenReady,
+} from '@/lib/useFocusWhenReady';
 import { useVocabulary } from '@/lib/systems';
 
 import {
@@ -125,6 +130,7 @@ export function CompareTab() {
       }
     } catch {
       /* reported by the mutation's error toast */
+      cancelFocusWhenReady(TAKEOFF_NAME_FOCUS);
     }
   };
 
@@ -168,7 +174,14 @@ export function CompareTab() {
         />
       ) : benchmarks.length === 0 ? (
         canEdit ? (
-          <UploadFirst onFile={(f) => void onFile(f)} busy={upload.isPending} />
+          <UploadFirst
+            onFile={(f) => {
+              // The dropzone gives way to the takeoff's card: focus its name, not <body>.
+              requestFocusWhenReady(TAKEOFF_NAME_FOCUS);
+              void onFile(f);
+            }}
+            busy={upload.isPending}
+          />
         ) : (
           <EmptyState
             variant="section"
@@ -185,6 +198,9 @@ export function CompareTab() {
 }
 
 // ------------------------------------------------------------------ upload
+
+/** `useFocusWhenReady` key: the manual takeoff's name after the first upload. */
+const TAKEOFF_NAME_FOCUS = 'compare-takeoff-name';
 
 function UploadButton({ onFile, busy }: { onFile: (file: File) => void; busy: boolean }) {
   const input = useRef<HTMLInputElement>(null);
@@ -322,6 +338,8 @@ function BenchmarkCard({
   const needsMapping =
     benchmark.warnings.length > 0 || benchmark.mapping.some((m) => m.note && m.included);
   const showFilename = benchmark.name !== benchmark.filename.replace(/\.[^.]+$/, '');
+  const nameRef = useRef<HTMLHeadingElement>(null);
+  useFocusWhenReady(TAKEOFF_NAME_FOCUS, nameRef);
 
   return (
     <div className="flex flex-col gap-3">
@@ -334,14 +352,19 @@ function BenchmarkCard({
             <FileSpreadsheet />
           </span>
           <div className="min-w-0">
-            <p className="truncate font-semibold text-ink" title={benchmark.filename}>
+            <h3
+              ref={nameRef}
+              tabIndex={-1}
+              className="focus-ring truncate rounded-sm font-semibold text-ink"
+              title={benchmark.filename}
+            >
               {benchmark.name}
               {showFilename ? (
                 <span className="ml-2 text-sm font-normal text-ink-subtle">
                   {benchmark.filename}
                 </span>
               ) : null}
-            </p>
+            </h3>
             <p className="num flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
               <span>
                 {rowsCompared(stats.compared)}

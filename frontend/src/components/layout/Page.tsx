@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { HTMLAttributes, ReactNode, Ref } from 'react';
 
 import { cn } from '@/lib/cn';
 
@@ -83,6 +83,11 @@ export interface SectionHeaderProps {
   actions?: ReactNode;
   /** Heading level (default h2). */
   as?: 'h2' | 'h3';
+  /**
+   * Makes the heading a focus target (`tabIndex={-1}`, ring only for keyboard focus), e.g. for
+   * `useFocusWhenReady` after an upload replaces the dropzone.
+   */
+  headingRef?: Ref<HTMLHeadingElement>;
   className?: string;
 }
 
@@ -95,12 +100,19 @@ export function SectionHeader({
   description,
   actions,
   as: Heading = 'h2',
+  headingRef,
   className,
 }: SectionHeaderProps) {
   return (
     <div className={cn('flex flex-wrap items-end justify-between gap-x-6 gap-y-3', className)}>
       <div className="min-w-0">
-        <Heading className="text-xl font-semibold text-ink">{title}</Heading>
+        <Heading
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+          className={cn('text-xl font-semibold text-ink', headingRef && 'focus-ring rounded-sm')}
+        >
+          {title}
+        </Heading>
         {description ? (
           <p className="mt-0.5 max-w-2xl text-sm text-ink-muted">{description}</p>
         ) : null}

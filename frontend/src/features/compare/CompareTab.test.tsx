@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
@@ -62,14 +62,21 @@ describe('CompareTab', () => {
         },
       },
     });
-    const { user, container } = renderRoute(URL);
+    const { container } = renderRoute(URL);
 
     expect(await screen.findByText(/Drop the manual takeoff here/)).toBeInTheDocument();
     expect(screen.getByText('What gets compared')).toBeInTheDocument();
+    screen.getByRole('button', { name: /Drop the manual takeoff here/ }).focus();
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    await user.upload(input, new File(['a,b'], 'manual.csv', { type: 'text/csv' }));
+    fireEvent.change(input, {
+      target: { files: [new File(['a,b'], 'manual.csv', { type: 'text/csv' })] },
+    });
 
     expect(await screen.findByText('Estimator B')).toBeInTheDocument();
+    // The keyboard user lands on the takeoff the toast is about, not on <body>.
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 3, name: /^Estimator B/ })).toHaveFocus(),
+    );
     expect(
       api.calls.some(
         (c) => c.method === 'POST' && c.path === `/api/projects/${PROJECT_ID}/benchmarks`,

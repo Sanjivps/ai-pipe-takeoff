@@ -53,6 +53,7 @@ import {
 import { useCanEdit } from '@/features/auth';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatInteger } from '@/lib/format';
+import { requestFocusWhenReady, useFocusWhenReady } from '@/lib/useFocusWhenReady';
 
 import { useMaxUploadBytes, useMaxUploadPages, useUploads } from './api';
 import { DRAWING_ACCEPT, DRAWING_FORMATS } from './cad';
@@ -136,6 +137,7 @@ export function SheetsTab() {
       const { accepted, rejected } = validateFiles(files, maxBytes);
       reportRejections(rejected);
       if (accepted.length > 0) uploads.add(accepted);
+      return accepted.length > 0;
     },
     [uploads, maxBytes],
   );
@@ -161,7 +163,13 @@ export function SheetsTab() {
     );
   } else if (documents.data.length === 0 && uploads.items.length === 0) {
     body = canEdit ? (
-      <FirstUpload onFiles={addFiles} maxBytes={maxBytes} />
+      <FirstUpload
+        onFiles={(files) => {
+          // The dropzone gives way to the sheets list: focus its heading, not <body>.
+          if (addFiles(files)) requestFocusWhenReady(SHEETS_HEADING_FOCUS);
+        }}
+        maxBytes={maxBytes}
+      />
     ) : (
       <>
         <SectionHeader title="Sheets" />
@@ -194,6 +202,9 @@ export function SheetsTab() {
 }
 
 // ------------------------------------------------------------------ upload
+
+/** `useFocusWhenReady` key: the Sheets heading after the first upload. */
+const SHEETS_HEADING_FOCUS = 'sheets-heading';
 
 function FirstUpload({
   onFiles,
@@ -406,6 +417,8 @@ function SheetsOverview({
     [sheets, discipline, needsReviewOnly],
   );
   const reviewQueue = useMemo(() => sheets.filter(needsReview).length, [sheets]);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useFocusWhenReady(SHEETS_HEADING_FOCUS, headingRef);
 
   // Once the change shows: if the card went (filtered out) and took focus with it, focus the
   // next card's review toggle (or the previous card's, when it was the last one).
@@ -657,7 +670,12 @@ function SheetsOverview({
 
   return (
     <>
-      <SectionHeader title="Sheets" description={description} actions={primary} />
+      <SectionHeader
+        title="Sheets"
+        description={description}
+        actions={primary}
+        headingRef={headingRef}
+      />
 
       {scanned.length > 0 ? (
         <Callout
