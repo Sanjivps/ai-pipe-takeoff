@@ -70,8 +70,8 @@ export function SystemBars({
                   />
                 </span>
                 <span className="num text-right text-ink-muted">
-                  {formatNumber(bar.feet, { digits: 0 })}
-                  <span className="ml-1 text-xs text-ink-subtle">LF</span>
+                  {formatNumber(bar.feet, { digits: 0 })}{' '}
+                  <span className="text-xs text-ink-subtle">LF</span>
                 </span>
               </button>
             </li>

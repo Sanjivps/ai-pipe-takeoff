@@ -19,6 +19,11 @@ export interface ConfirmDialogProps {
    * closes when it resolves (stays open if it rejects, so the user can retry).
    */
   onConfirm: () => void | Promise<unknown>;
+  /**
+   * Runs when the dialog closes, before focus returns to the opener. Call
+   * `event.preventDefault()` and focus something else when the action removed the opener.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
@@ -36,6 +41,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   tone = 'default',
   onConfirm,
+  onCloseAutoFocus,
 }: ConfirmDialogProps) {
   const [pending, setPending] = useState(false);
 
@@ -64,6 +70,7 @@ export function ConfirmDialog({
         description={description}
         hideClose
         preventOutsideClose={pending}
+        onCloseAutoFocus={onCloseAutoFocus}
         footer={
           <>
             <Button

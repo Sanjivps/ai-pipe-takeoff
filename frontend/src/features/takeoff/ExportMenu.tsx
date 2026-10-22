@@ -158,7 +158,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
             onSelect={() => void exporter.run('csv')}
           >
             <ItemText
-              title="Export takeoff lines (CSV)"
+              title="Export takeoff lines to CSV"
               hint="One row per line in the table below"
             />
           </DropdownMenuItem>
@@ -168,7 +168,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
             disabled={busy}
             onSelect={() => void extra.run('items')}
           >
-            <ItemText title="Export every counted item (CSV)" hint="With its sheet and location" />
+            <ItemText title="Export every counted item to CSV" hint="With its sheet and location" />
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem icon={<Printer />} onSelect={() => window.print()}>

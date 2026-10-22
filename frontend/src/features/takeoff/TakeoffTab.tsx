@@ -32,14 +32,7 @@ import {
 } from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
 import { cn } from '@/lib/cn';
-import {
-  formatCurrency,
-  formatDateTime,
-  formatInteger,
-  formatNumber,
-  formatRelativeDate,
-  pluralize,
-} from '@/lib/format';
+import { formatCurrency, formatInteger, formatNumber, pluralize } from '@/lib/format';
 import { useDelayedFlag } from '@/lib/motion';
 import { useVocabulary } from '@/lib/systems';
 
@@ -112,13 +105,6 @@ export function TakeoffTab() {
           data && hasTakeoff ? (
             <span className="num inline-flex flex-wrap items-center gap-x-2">
               <span>{pluralize(sheetCount, 'sheet')}</span>
-              <MetaDot />
-              <span>
-                Updated{' '}
-                <time dateTime={data.generated_at} title={formatDateTime(data.generated_at)}>
-                  {formatRelativeDate(data.generated_at)}
-                </time>
-              </span>
               {existingOn ? (
                 <>
                   <MetaDot />

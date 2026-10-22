@@ -205,6 +205,46 @@ describe('groupTakeoffLines', () => {
   it('returns no groups for no lines', () => {
     expect(groupTakeoffLines([])).toEqual([]);
   });
+
+  it('names the pipe footer "Measured pipe" and the others "Total …"', () => {
+    expect(groupTakeoffLines(lines).map((g) => g.totalLabel)).toEqual([
+      'Measured pipe',
+      'Total fittings',
+      'Total fixtures',
+      'Total hangers',
+    ]);
+  });
+
+  it('lists computed couplings apart, right after fittings; hand-placed ones stay fittings', () => {
+    const coupling = (basis: string | null, quantity: number) =>
+      line({
+        category: 'fitting',
+        item_type: 'coupling',
+        system: 'SAN',
+        description: '4" Coupling (No-hub cast iron) — Sanitary / Waste',
+        unit: 'EA',
+        quantity,
+        quantity_with_waste: quantity,
+        sticks: null,
+        basis,
+      });
+    const groups = groupTakeoffLines([
+      ...lines,
+      coupling('100 LF / 10 ft sticks = 10 joints', 10),
+      coupling(null, 2),
+    ]);
+    expect(groups.map((g) => [g.key, g.label, g.totalLabel])).toEqual([
+      ['pipe', 'Pipe', 'Measured pipe'],
+      ['fitting', 'Fittings', 'Total fittings'],
+      ['coupling', 'Couplings', 'Total couplings'],
+      ['fixture', 'Fixtures', 'Total fixtures'],
+      ['hanger', 'Hangers', 'Total hangers'],
+    ]);
+    // Fittings: the elbows plus the hand-placed coupling, as summary.fittings counts them.
+    expect(groups[1]?.subtotal.quantity).toBe(14);
+    expect(groups[2]?.category).toBe('fitting');
+    expect(groups[2]?.subtotal.quantity).toBe(10);
+  });
 });
 
 describe('line display helpers', () => {
@@ -627,7 +667,7 @@ describe('groupWarnings', () => {
     ]);
     expect(groups.map((g) => [g.kind, g.title, g.tone, g.warnings.length])).toEqual([
       ['flagged', '30 items need review', 'warning', 1],
-      ['unreviewed', '3 sheets not marked reviewed', 'warning', 1],
+      ['unreviewed', '3 sheets not reviewed', 'warning', 1],
       ['scale', 'A sheet needs its scale', 'warning', 1],
       ['fix', 'Pipe without a size', 'warning', 1],
       ['not_counted', 'Not counted in this takeoff', 'info', 2],
@@ -665,7 +705,7 @@ describe('plainWarning and openReviewSummary', () => {
         '1 item is still flagged for review (P1.0: 1). Open the sheet and check them before you export.',
         '2 sheets in the takeoff are not marked reviewed yet (P1.0, P1.1).',
       ]),
-    ).toBe('1 item that needs review and 2 unreviewed sheets');
+    ).toBe('1 item that needs review and 2 sheets not reviewed');
     expect(openReviewSummary(['P1.0 has no scale.'])).toBeNull();
   });
 });

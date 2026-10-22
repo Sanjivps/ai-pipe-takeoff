@@ -169,7 +169,7 @@ describe('TakeoffTab', () => {
       within(bars)
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual(['Sanitary / Waste150LF', 'Vent40LF']);
+    ).toEqual(['Sanitary / Waste150 LF', 'Vent40 LF']);
 
     // Warnings are grouped by what to do, each with its fix.
     const checks = screen.getByRole('region', { name: 'Before you export' });
@@ -180,7 +180,7 @@ describe('TakeoffTab', () => {
         .map((li) => li.textContent),
     ).toEqual([
       '3 items need reviewStart review',
-      '1 sheet not marked reviewedShow sheets',
+      '1 sheet not reviewedShow sheets',
       'Pipe without a lengthOpen P1.0B',
     ]);
   });
@@ -199,6 +199,18 @@ describe('TakeoffTab', () => {
             quantity: 30,
             quantity_with_waste: 33,
           }),
+          line({
+            category: 'fitting',
+            item_type: 'coupling',
+            description: '4" Coupling (No-hub cast iron) — Sanitary / Waste',
+            material: 'Cast iron no-hub',
+            unit: 'EA',
+            quantity: 14,
+            quantity_with_waste: 14,
+            waste_pct: 0,
+            sticks: null,
+            basis: '130 LF in 10 ft sticks = 14 joints',
+          }),
         ],
         summary: {
           ...base.summary,
@@ -208,13 +220,34 @@ describe('TakeoffTab', () => {
         },
       },
     });
-    renderRoute(URL);
+    const { user } = renderRoute(URL);
     await screen.findByLabelText('Takeoff totals');
     expect(tile('With waste')).toHaveTextContent('242 LF220 LF measured + 10% waste');
     expect(tile('Vertical pipe')).toHaveTextContent(
       '30 LFRisers, included in measured pipe',
     );
     expect(tile('Couplings')).toHaveTextContent('14 EAWorked out per material');
+
+    // Computed couplings are listed apart, so each total matches the project's figures:
+    // Total fittings = summary.fittings (12), Total couplings = summary.couplings (14).
+    const table = screen.getByRole('table');
+    expect(
+      within(table)
+        .getAllByRole('rowheader')
+        .map((h) => h.textContent)
+        .filter((t) => /line/.test(t ?? '')),
+    ).toEqual(['Pipe4 lines', 'Fittings1 line', 'Couplings1 line', 'Fixtures1 line']);
+    const rows = within(table)
+      .getAllByRole('row')
+      .map((r) => r.textContent ?? '');
+    expect(rows).toContainEqual(expect.stringContaining('Total fittings12EA'));
+    expect(rows).toContainEqual(expect.stringContaining('Total couplings14EA'));
+
+    // The derivation is one line under the item; the sheets popover shows it in full.
+    expect(within(table).getByText('130 LF in 10 ft sticks = 14 joints')).toBeInTheDocument();
+    await user.click(within(table).getByRole('button', { name: /^Sheets for Coupling/ }));
+    const popover = await screen.findByRole('dialog', { name: /by sheet$/ });
+    expect(within(popover).getByText('How this was worked out')).toBeInTheDocument();
   });
 
   it('narrows the table to one system from the bars', async () => {
@@ -248,7 +281,7 @@ describe('TakeoffTab', () => {
       `/projects/${PROJECT_ID}/sheets?review=1`,
     );
     const flagged = await expandCheck(user, /need review/);
-    const unreviewed = await expandCheck(user, /not marked reviewed/);
+    const unreviewed = await expandCheck(user, /sheet not reviewed/);
     const unscaled = await expandCheck(user, /without a length/);
 
     // Flagged items open the sheet on its review list.
@@ -309,7 +342,7 @@ describe('TakeoffTab', () => {
       'href',
       `/projects/${PROJECT_ID}/sheets`,
     );
-    // The table's narrow Sheets column lists the number once (the tooltip names both files).
+    // The table's narrow Sheets column lists the number once (its popover names both files).
     const row = within(screen.getByRole('table'))
       .getAllByRole('row')
       .find((r) => r.textContent?.startsWith('Pipe4"'));
@@ -346,10 +379,19 @@ describe('TakeoffTab', () => {
     expect(rows).toContainEqual(expect.stringMatching(/^Pipe4"PVC DWV Sch 40100\.0LF110\.06/));
     expect(rows).toContainEqual(expect.stringMatching(/^90° Elbow4"—12EAP1\.0A$/));
     expect(rows).toContainEqual(expect.stringContaining('Sanitary / Waste subtotal150.0LF165.09'));
-    expect(rows).toContainEqual(expect.stringContaining('Total pipe190.0LF209.012'));
+    expect(rows).toContainEqual(expect.stringContaining('Measured pipe190LF20912'));
     expect(rows).toContainEqual(expect.stringContaining('Total fixtures6EA'));
-    // Sheet lists are shortened.
-    expect(rows).toContainEqual(expect.stringContaining('P1.0A, P1.0B, P1.1 +1'));
+    // Sheet lists are shortened to two labels plus a count, and open the full list.
+    expect(rows).toContainEqual(expect.stringContaining('P1.0A, P1.0B +2'));
+    const sheetsButton = within(table).getByRole('button', {
+      name: 'Sheets for Pipe: P1.0A, P1.0B +2',
+    });
+    await user.click(sheetsButton);
+    const bySheet = await screen.findByRole('dialog', { name: 'Pipe by sheet' });
+    expect(bySheet).toHaveTextContent('P1.0A, P1.0B, P1.1, P2.0');
+    await user.keyboard('{Escape}');
+    // One tab stop per control: no focusable spans or paragraphs in the table.
+    expect(table.querySelectorAll('[tabindex="0"]:not(button):not(a)')).toHaveLength(0);
     // No price columns without prices.
     expect(within(table).queryByRole('columnheader', { name: 'Extended' })).not.toBeInTheDocument();
 
@@ -359,7 +401,7 @@ describe('TakeoffTab', () => {
       .getAllByRole('row')
       .map((r) => r.textContent ?? '');
     expect(collapsed).not.toContainEqual(expect.stringContaining('Sanitary / Waste subtotal150'));
-    expect(collapsed).toContainEqual(expect.stringContaining('Total pipe190.0LF209.012'));
+    expect(collapsed).toContainEqual(expect.stringContaining('Measured pipe190LF20912'));
   });
 
   it('shows price columns when the takeoff is priced', async () => {

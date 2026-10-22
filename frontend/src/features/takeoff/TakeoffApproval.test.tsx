@@ -87,7 +87,7 @@ describe('Takeoff approval', () => {
     // The open review work in one line, not the warnings again.
     expect(alert).toHaveTextContent('Review isn’t finished');
     expect(alert).toHaveTextContent(
-      '3 items that need review and 1 unreviewed sheet are still open.',
+      '3 items that need review and 1 sheet not reviewed are still open.',
     );
     await user.type(within(dialog).getByRole('textbox', { name: /note/i }), 'Bid set rev B');
     await user.click(within(dialog).getByRole('button', { name: 'Approve takeoff' }));
@@ -99,6 +99,10 @@ describe('Takeoff approval', () => {
     expect(approved).toHaveTextContent('Approved by Dana Estimator on');
     expect(approved).toHaveTextContent('“Bid set rev B”');
     expect(await screen.findByText('Takeoff approved with open review work')).toBeInTheDocument();
+    // The button that opened the dialog is gone; focus lands on the approval heading, not <body>.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.getElementById('takeoff-approval')),
+    );
   });
 
   it('says when the takeoff changed since approval and re-approves', async () => {
@@ -147,6 +151,9 @@ describe('Takeoff approval', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Withdraw approval' }));
     await waitFor(() => expect(api.calls.some((c) => c.method === 'DELETE')).toBe(true));
     expect(await screen.findByRole('region', { name: 'Not approved yet' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.getElementById('takeoff-approval')),
+    );
   });
 
   it('shows a refused approval as an error', async () => {

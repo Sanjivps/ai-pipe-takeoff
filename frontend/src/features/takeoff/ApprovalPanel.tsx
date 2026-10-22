@@ -3,7 +3,7 @@
  * by whom and when, and whether the quantities changed since; "Approve takeoff" records the
  * approval (with an optional note) after summarizing any open review work.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { errorMessage } from '@/api/queryClient';
@@ -60,9 +60,20 @@ export function ApprovalPanel({
   const approved = Boolean(approval?.approved);
   const stale = approved && Boolean(approval?.stale);
   const headline = approvalHeadline(approval);
+  // Approving or withdrawing swaps the button that opened the dialog for another one, so focus
+  // goes to the approval heading (its badge reads the new state) instead of falling to <body>.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const saved = useRef(false);
+  const focusHeadingAfterSave = (event: Event) => {
+    if (!saved.current) return;
+    saved.current = false;
+    event.preventDefault();
+    headingRef.current?.focus({ preventScroll: true });
+  };
 
   const submit = async () => {
     const result = await approve.mutateAsync({ note: note.trim() || null });
+    saved.current = true;
     setNote('');
     if (result.warnings.length > 0) {
       toast.warning(
@@ -79,7 +90,12 @@ export function ApprovalPanel({
       aria-labelledby="takeoff-approval"
       className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
     >
-      <h3 id="takeoff-approval" className="shrink-0">
+      <h3
+        id="takeoff-approval"
+        ref={headingRef}
+        tabIndex={-1}
+        className="focus-ring shrink-0 rounded-sm outline-none"
+      >
         <StatusBadge size="md" status={!approved ? 'not_started' : stale ? 'changed' : 'approved'}>
           {headline}
         </StatusBadge>
@@ -149,6 +165,7 @@ export function ApprovalPanel({
         description="The approval records your name, the time and the current quantities. A later change to the quantities marks the takeoff as changed."
         confirmLabel={stale ? 'Re-approve takeoff' : 'Approve takeoff'}
         onConfirm={submit}
+        onCloseAutoFocus={focusHeadingAfterSave}
       >
         {openWork ? (
           <div role="alert" className="mb-4">
@@ -178,8 +195,10 @@ export function ApprovalPanel({
         tone="danger"
         onConfirm={async () => {
           await withdraw.mutateAsync();
+          saved.current = true;
           toast.success('Approval withdrawn');
         }}
+        onCloseAutoFocus={focusHeadingAfterSave}
       >
         {withdraw.error ? <DialogError error={withdraw.error} /> : null}
       </ConfirmDialog>

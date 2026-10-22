@@ -79,12 +79,12 @@ describe('Takeoff export menu', () => {
     const { user } = renderRoute(URL);
     await user.click(await screen.findByRole('button', { name: 'More export options' }));
     await user.click(
-      await screen.findByRole('menuitem', { name: /Export every counted item \(CSV\)/ }),
+      await screen.findByRole('menuitem', { name: /Export every counted item to CSV/ }),
     );
     expect(await screen.findByText('riverside-takeoff-items.csv')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'More export options' }));
-    await user.click(await screen.findByRole('menuitem', { name: /Export takeoff lines \(CSV\)/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /Export takeoff lines to CSV/ }));
     expect(await screen.findByText('riverside-takeoff.csv')).toBeInTheDocument();
     await waitFor(() => {
       const csv = api.calls.filter((c) => c.path.endsWith('/export.csv'));

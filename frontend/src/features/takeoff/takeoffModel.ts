@@ -46,8 +46,15 @@ export interface SystemGroup {
 }
 
 export interface CategoryGroup {
+  /**
+   * Stable key for the group (collapse state, React lists): the category, or `'coupling'` for
+   * the computed couplings, which are fittings listed apart.
+   */
+  key: string;
   category: TakeoffCategory;
   label: string;
+  /** The group's footer: "Measured pipe", "Total fittings", "Total couplings", … */
+  totalLabel: string;
   /**
    * False when no line in the category has a system (fixtures): the table then lists the
    * lines directly, without system header and subtotal rows.
@@ -90,24 +97,48 @@ export function subtotal(lines: readonly TakeoffLine[]): Subtotal {
 }
 
 /**
+ * A coupling worked out from pipe length and fitting ends (it carries its basis). The server
+ * counts these in `summary.couplings`, not in `summary.fittings`; a hand-placed coupling (no
+ * basis) stays a fitting. Same rule as the backend's takeoff summary.
+ */
+export function isComputedCoupling(line: Pick<TakeoffLine, 'category' | 'item_type' | 'basis'>) {
+  return line.category === 'fitting' && line.item_type === 'coupling' && !!line.basis?.trim();
+}
+
+const COUPLING_KEY = 'coupling';
+
+/** The footer of a category group: the glossary's "Measured pipe", else "Total <label>". */
+function totalLabel(key: string, label: string): string {
+  return key === 'pipe' ? 'Measured pipe' : `Total ${label.toLowerCase()}`;
+}
+
+/**
  * Group lines Category -> System. Categories follow `CATEGORY_ORDER` (unknown ones after,
- * in order of appearance); systems and lines keep the server's order.
+ * in order of appearance); computed couplings get their own group right after Fittings, so
+ * "Total fittings" and "Total couplings" match the project's Fittings and Couplings figures.
+ * Systems and lines keep the server's order.
  */
 export function groupTakeoffLines(lines: readonly TakeoffLine[]): CategoryGroup[] {
-  const byCategory = new Map<TakeoffCategory, TakeoffLine[]>();
+  const byKey = new Map<string, TakeoffLine[]>();
   for (const line of lines) {
-    const bucket = byCategory.get(line.category);
+    const key = isComputedCoupling(line) ? COUPLING_KEY : line.category;
+    const bucket = byKey.get(key);
     if (bucket) bucket.push(line);
-    else byCategory.set(line.category, [line]);
+    else byKey.set(key, [line]);
   }
 
-  const categories = [
-    ...CATEGORY_ORDER.filter((c) => byCategory.has(c)),
-    ...[...byCategory.keys()].filter((c) => !CATEGORY_ORDER.includes(c)),
+  const order: string[] = CATEGORY_ORDER.flatMap((c) =>
+    c === 'fitting' ? [c, COUPLING_KEY] : [c],
+  );
+  const keys = [
+    ...order.filter((k) => byKey.has(k)),
+    ...[...byKey.keys()].filter((k) => !order.includes(k)),
   ];
 
-  return categories.map((category) => {
-    const categoryLines = byCategory.get(category) ?? [];
+  return keys.map((key) => {
+    const categoryLines = byKey.get(key) ?? [];
+    const category = categoryLines[0]!.category;
+    const label = key === COUPLING_KEY ? 'Couplings' : categoryLabel(category);
     const systems = new Map<string, SystemGroup>();
     for (const line of categoryLines) {
       const key = line.system ?? 'none';
@@ -126,8 +157,10 @@ export function groupTakeoffLines(lines: readonly TakeoffLine[]): CategoryGroup[
     }
     const systemGroups = [...systems.values()].map((g) => ({ ...g, subtotal: subtotal(g.lines) }));
     return {
+      key,
       category,
-      label: categoryLabel(category),
+      label,
+      totalLabel: totalLabel(key, label),
       bySystem: categoryLines.some((l) => l.system !== null),
       systems: systemGroups,
       subtotal: subtotal(categoryLines),
@@ -548,8 +581,8 @@ function groupTitle(kind: WarningKind, warnings: readonly string[]): string {
         : 'Items that need review';
     case 'unreviewed':
       return n !== null
-        ? `${plural(n, 'sheet', 'sheets')} not marked reviewed`
-        : 'Sheets not marked reviewed';
+        ? `${plural(n, 'sheet', 'sheets')} not reviewed`
+        : 'Sheets not reviewed';
     case 'repeated':
       return 'Sheets counted more than once';
     case 'scale':
@@ -591,7 +624,7 @@ export function plainWarning(text: string): string {
 
 /**
  * The takeoff's warnings grouped by what to do about them, most important first: sheets
- * counted twice, items that need review, unreviewed sheets, missing scales, items to check, then
+ * counted twice, items that need review, sheets not reviewed, missing scales, items to check, then
  * what isn't counted (reference-only areas, existing work). Repeated-sheet warnings are
  * merged first (`mergeRepeatedSheetWarnings`).
  */
@@ -613,7 +646,7 @@ export function groupWarnings(warnings: readonly string[]): WarningGroup[] {
 }
 
 /**
- * "30 items that need review and 3 unreviewed sheets": open review work in one line (approve
+ * "30 items that need review and 3 sheets not reviewed": open review work in one line (approve
  * dialog).
  */
 export function openReviewSummary(warnings: readonly string[]): string | null {
@@ -630,7 +663,7 @@ export function openReviewSummary(warnings: readonly string[]): string | null {
     );
   if (unreviewed.length)
     parts.push(
-      u !== null ? plural(u, 'unreviewed sheet', 'unreviewed sheets') : 'unreviewed sheets',
+      u !== null ? plural(u, 'sheet not reviewed', 'sheets not reviewed') : 'sheets not reviewed',
     );
   return parts.length ? parts.join(' and ') : null;
 }

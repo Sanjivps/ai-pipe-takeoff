@@ -5,12 +5,15 @@
  * columns appear only when priced. "Show on drawing" sits at the end of each row.
  */
 import { ChevronRight } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 
-import type { TakeoffCategory, TakeoffLine } from '@/api/types';
+import type { TakeoffLine } from '@/api/types';
 import {
   Badge,
   ColorDot,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   RowActions,
   Table,
   TBody,
@@ -48,14 +51,15 @@ export interface TakeoffTableProps {
 
 export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
   const vocab = useVocabulary();
-  const [collapsed, setCollapsed] = useState<ReadonlySet<TakeoffCategory>>(new Set());
+  // Keyed by group (the category, or "coupling" for computed couplings).
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const columns = (priced ? 10 : 8) + 1;
 
-  const toggle = (category: TakeoffCategory) =>
+  const toggle = (key: string) =>
     setCollapsed((prev) => {
       const next = new Set(prev);
-      if (next.has(category)) next.delete(category);
-      else next.add(category);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
 
@@ -95,9 +99,9 @@ export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
         </TR>
       </THead>
       {groups.map((group) => {
-        const isCollapsed = collapsed.has(group.category);
+        const isCollapsed = collapsed.has(group.key);
         return (
-          <TBody key={group.category}>
+          <TBody key={group.key}>
             <tr>
               <th
                 scope="rowgroup"
@@ -107,7 +111,7 @@ export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
                 <button
                   type="button"
                   aria-expanded={!isCollapsed}
-                  onClick={() => toggle(group.category)}
+                  onClick={() => toggle(group.key)}
                   className="focus-ring-inset flex h-9 w-full items-center gap-2 px-3 text-left transition-colors duration-fast hover:bg-muted print:pointer-events-none"
                 >
                   <ChevronRight
@@ -161,7 +165,7 @@ export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
                   </Fragment>
                 ))}
             <SubtotalRow
-              label={`Total ${group.label.toLowerCase()}`}
+              label={group.totalLabel}
               subtotal={group.subtotal}
               priced={priced}
               strong
@@ -190,17 +194,19 @@ function LineRow({
   indent: boolean;
   projectId?: string;
 }) {
-  // Copies of a sheet number from two files are listed once; the tooltip names each file.
+  // Copies of a sheet number from two files are listed once; the popover names each file.
+  // Two labels at most, so the "+N" always fits the column on one line.
   const compact = compactSheetLabels(line.sheets);
-  const sheets = summarizeSheets(compact, 3);
+  const sheets = summarizeSheets(compact, 2);
   const shortened = sheets.hidden > 0 || compact.length < line.sheets.length;
   const breakdown = sheetBreakdown(line);
   const tag = lineTag(line);
+  const name = lineItemName(line);
   const basis = basisText(line.basis);
   const summary = basisSummary(line) ?? basis;
   const counted = line.unit === 'EA';
   const sheetsText = (
-    <span className="num" tabIndex={breakdown.length > 0 || shortened ? 0 : undefined}>
+    <span className="num whitespace-nowrap">
       {sheets.text}
       {sheets.hidden > 0 ? <span className="text-ink-subtle"> +{sheets.hidden}</span> : null}
     </span>
@@ -214,7 +220,7 @@ function LineRow({
         )}
       >
         <span className="inline-flex items-center gap-2" title={line.description}>
-          <span className="text-ink">{lineItemName(line)}</span>
+          <span className="text-ink">{name}</span>
           {tag ? (
             <Badge outline className="num">
               {tag}
@@ -224,19 +230,24 @@ function LineRow({
         </span>
         {basis ? (
           // Derived quantities (couplings, vertical riser pipe): how the number was worked out,
-          // one short line; the full derivation is in the tooltip.
+          // one short line. Mouse users get the full derivation on hover; keyboard users in the
+          // sheets popover; screen readers read it here.
           <Tooltip content={basis} align="start">
-            <p
-              tabIndex={0}
-              className="focus-ring mt-0.5 w-fit max-w-80 truncate rounded-sm text-xs text-ink-subtle"
-            >
-              {summary}
+            <p className="mt-0.5 w-fit max-w-80 truncate text-xs text-ink-subtle">
+              {basis === summary ? (
+                summary
+              ) : (
+                <>
+                  <span aria-hidden="true">{summary}</span>
+                  <span className="sr-only">{basis}</span>
+                </>
+              )}
             </p>
           </Tooltip>
         ) : null}
       </TD>
       <TD numeric className="whitespace-nowrap">
-        {lineSize(line)}
+        {line.size_label ? lineSize(line) : <Faint />}
       </TD>
       <TD muted truncate title={line.material ?? undefined}>
         {line.material ?? <Faint />}
@@ -255,26 +266,11 @@ function LineRow({
       <TD numeric>
         {line.sticks != null ? formatInteger(line.sticks) : counted ? null : <Faint />}
       </TD>
-      <TD muted className="text-xs">
-        {breakdown.length > 0 ? (
-          <Tooltip
-            content={
-              <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5">
-                {breakdown.map(([sheet, qty]) => (
-                  <div key={sheet} className="contents">
-                    <dt>{sheet}</dt>
-                    <dd className="num text-right">
-                      {formatQty(qty, line.unit)} {line.unit}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            }
-          >
+      <TD muted className="whitespace-nowrap text-xs">
+        {breakdown.length > 0 || shortened || basis ? (
+          <SheetsPopover line={line} name={name} breakdown={breakdown} basis={basis}>
             {sheetsText}
-          </Tooltip>
-        ) : shortened ? (
-          <Tooltip content={line.sheets.join(', ')}>{sheetsText}</Tooltip>
+          </SheetsPopover>
         ) : (
           sheetsText
         )}
@@ -298,6 +294,63 @@ function LineRow({
   );
 }
 
+/**
+ * The sheets cell as a button: a popover with the line's quantity per sheet (or every sheet it
+ * comes from) and, for derived lines, how the number was worked out.
+ */
+function SheetsPopover({
+  line,
+  name,
+  breakdown,
+  basis,
+  children,
+}: {
+  line: TakeoffLine;
+  name: string;
+  breakdown: [string, number][];
+  basis: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="focus-ring -mx-1 rounded-sm px-1 text-left transition-colors duration-fast hover:text-ink hover:underline hover:decoration-line-strong hover:underline-offset-2"
+        >
+          <span className="sr-only">Sheets for {name}: </span>
+          {children}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-0" aria-label={`${name} by sheet`}>
+        <div className="flex max-h-80 flex-col gap-3 overflow-y-auto p-3 text-sm">
+          <p className="font-medium text-ink">{name} by sheet</p>
+          {breakdown.length > 0 ? (
+            <dl className="flex flex-col gap-0.5">
+              {breakdown.map(([sheet, qty]) => (
+                <div key={sheet} className="flex items-baseline justify-between gap-6">
+                  <dt className="text-ink">{sheet}</dt>
+                  <dd className="num text-ink-muted">
+                    {formatQty(qty, line.unit)} {line.unit}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="text-ink-muted">{line.sheets.join(', ')}</p>
+          )}
+          {basis ? (
+            <section className="flex flex-col gap-1 border-t border-line pt-3">
+              <h4 className="text-xs font-medium text-ink-subtle">How this was worked out</h4>
+              <p className="text-ink-muted">{basis}</p>
+            </section>
+          ) : null}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function SubtotalRow({
   label,
   subtotal,
@@ -314,6 +367,10 @@ function SubtotalRow({
   const cell = cn(
     strong ? 'bg-subtle font-semibold text-ink' : 'bg-subtle/60 font-medium text-ink',
   );
+  // Category totals in whole feet, like the project header and the KPIs ("Measured pipe 1,169");
+  // system subtotals keep the lines' one decimal.
+  const qty = (value: number) =>
+    strong && subtotal.unit === 'LF' ? formatInteger(value) : formatQty(value, subtotal.unit);
   return (
     <TR>
       <TD
@@ -326,12 +383,12 @@ function SubtotalRow({
         {label}
       </TD>
       <TD numeric className={cell}>
-        {formatQty(subtotal.quantity, subtotal.unit)}
+        {qty(subtotal.quantity)}
       </TD>
       <TD className={cn(cell, 'text-xs font-normal text-ink-muted')}>{subtotal.unit ?? ''}</TD>
       <TD numeric className={cell}>
         {subtotal.quantityWithWaste !== subtotal.quantity
-          ? formatQty(subtotal.quantityWithWaste, subtotal.unit)
+          ? qty(subtotal.quantityWithWaste)
           : ''}
       </TD>
       <TD numeric className={cell}>
