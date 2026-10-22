@@ -4,6 +4,7 @@ import { Outlet } from 'react-router-dom';
 
 import { queryKeys } from '@/api/queryKeys';
 import type { ProjectOut, SheetDetail, SheetOut } from '@/api/types';
+import { sheetLabel } from '@/lib/sheetLabel';
 import { isEditableTarget, isMacPlatform, matchesHotkey, parseHotkey } from '@/lib/useHotkeys';
 
 import { CommandPalette } from './CommandPalette';
@@ -32,9 +33,6 @@ function LazyShortcutsDialog() {
   );
 }
 
-/** Same as `sheetLabel` in features/projects (kept here so the shell stays small). */
-const sheetLabel = (sheet: Pick<SheetOut, 'sheet_number' | 'page_index'>) =>
-  sheet.sheet_number?.trim() || `Page ${sheet.page_index + 1}`;
 
 /**
  * App-wide keys: ⌘K / Ctrl+K toggles the command palette (even while typing), "?" opens the

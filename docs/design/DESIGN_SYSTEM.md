@@ -605,7 +605,7 @@ short.
 | Use | Not |
 | --- | --- |
 | drawing set (the uploaded file) | PDF, document, upload |
-| sheet (one page of a set) | page, drawing |
+| sheet (one page of a set); a sheet with no number is "Sheet 3 (unnumbered)" (`sheetLabel` in `lib/sheetLabel.ts`) | page, drawing, "Page 3" |
 | takeoff | estimate, BOM, purchase totals |
 | item (a pipe, fitting, fixture, valve, coupling) | object, entity, element |
 | needs review (a flagged item) / not reviewed (a sheet not yet marked reviewed) / reviewed | flagged, checked |
