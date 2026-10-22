@@ -135,12 +135,39 @@ function useSignedIn() {
   };
 }
 
+/**
+ * The temporary password just used to sign in, kept in memory only (never stored) so the
+ * "Choose a new password" page that follows doesn't ask for it again. For that user, for a
+ * few minutes, and forgotten once used, on sign-out or on reload.
+ */
+let temporary: { userId: string; password: string; at: number } | null = null;
+const TEMPORARY_KEPT_MS = 10 * 60_000;
+
+/** The temporary password this user just signed in with, if it is still at hand. */
+export function temporaryPasswordFor(userId: string | undefined): string | null {
+  if (!temporary || !userId || temporary.userId !== userId) return null;
+  if (Date.now() - temporary.at > TEMPORARY_KEPT_MS) {
+    temporary = null;
+    return null;
+  }
+  return temporary.password;
+}
+
+export function forgetTemporaryPassword() {
+  temporary = null;
+}
+
 export function useLogin() {
   const signedIn = useSignedIn();
   return useMutation({
     mutationFn: login,
     meta: { silent: true },
-    onSuccess: signedIn,
+    onSuccess: (user: AuthUser, body: LoginBody) => {
+      temporary = user.must_change_password
+        ? { userId: user.id, password: body.password, at: Date.now() }
+        : null;
+      return signedIn(user);
+    },
   });
 }
 
@@ -164,6 +191,7 @@ export function useLogout({ onSignedOut }: { onSignedOut?: () => void } = {}) {
     mutationFn: logout,
     meta: { errorMessage: 'Couldn’t sign out' },
     onSuccess: () => {
+      forgetTemporaryPassword();
       onSignedOut?.();
       const previous = queryClient.getQueryData<AuthStatus>(authKeys.status);
       // Drop everything the signed-in user could see before showing the sign-in page (the
@@ -189,6 +217,7 @@ export function useChangePassword() {
     mutationFn: changePassword,
     meta: { silent: true },
     onSuccess: () => {
+      forgetTemporaryPassword();
       queryClient.setQueryData<AuthStatus>(authKeys.status, (status) =>
         status?.user
           ? { ...status, user: { ...status.user, must_change_password: false } }

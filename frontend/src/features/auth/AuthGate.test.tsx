@@ -5,12 +5,13 @@ import { setAccountSignIn } from '@/api/auth';
 import { makeHealth, makeMeta, makeProject } from '@/test/fixtures';
 import { type mockApi } from '@/test/mockApi';
 
-import type { AuthStatus } from './api';
+import { forgetTemporaryPassword, type AuthStatus } from './api';
 import { makeAuthStatus, makeAuthUser, mockAuthApi, renderApp } from './testUtils';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   setAccountSignIn(false);
+  forgetTemporaryPassword();
 });
 
 const PROJECT = makeProject({ name: 'Client Clinic' });
@@ -174,6 +175,55 @@ describe('AuthGate', () => {
       current_password: 'Tmp4567abcdEF',
       new_password: 'my own passphrase',
     });
+  });
+});
+
+describe('AuthGate: first sign-in with a temporary password', () => {
+  it('doesn’t ask again for the temporary password just typed', async () => {
+    const api = server(makeAuthStatus({ user: null }), {
+      'POST /api/auth/login': makeAuthUser({ must_change_password: true }),
+      'POST /api/auth/password': { status: 204 },
+    });
+    const { user } = renderApp('/');
+    await user.type(await screen.findByLabelText('Email'), 'avery@example.com');
+    await user.type(screen.getByLabelText('Password'), 'Tmp4567abcdEF');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Choose a new password' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Temporary password')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('New password')).toHaveFocus();
+    await user.type(screen.getByLabelText('New password'), 'my own passphrase');
+    await user.type(screen.getByLabelText('Confirm new password'), 'my own passphrase');
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(api.calls.find((c) => c.path === '/api/auth/password')?.body).toEqual({
+      current_password: 'Tmp4567abcdEF',
+      new_password: 'my own passphrase',
+    });
+  });
+
+  it('asks for it when the server turns the kept one down', async () => {
+    server(makeAuthStatus({ user: null }), {
+      'POST /api/auth/login': makeAuthUser({ must_change_password: true }),
+      'POST /api/auth/password': {
+        status: 400,
+        body: { detail: 'Your current password is incorrect.' },
+      },
+    });
+    const { user } = renderApp('/');
+    await user.type(await screen.findByLabelText('Email'), 'avery@example.com');
+    await user.type(screen.getByLabelText('Password'), 'Tmp4567abcdEF');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByRole('heading', { name: 'Choose a new password' });
+    await user.type(screen.getByLabelText('New password'), 'my own passphrase');
+    await user.type(screen.getByLabelText('Confirm new password'), 'my own passphrase');
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your current password is incorrect.',
+    );
+    expect(screen.getByLabelText('Temporary password')).toBeInTheDocument();
   });
 });
 

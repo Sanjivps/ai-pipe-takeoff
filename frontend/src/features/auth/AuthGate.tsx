@@ -1,11 +1,11 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { setAccountSignIn, useSignInRequired } from '@/api/auth';
 import { isApiError } from '@/api/client';
 import { FullPageSpinner } from '@/components/layout/FullPageSpinner';
 import { SignInRequired } from '@/components/layout/SignInRequired';
 
-import { useAuthStatus, useLogout, type AuthStatus } from './api';
+import { temporaryPasswordFor, useAuthStatus, useLogout, type AuthStatus } from './api';
 import { AuthContext, type AuthContextValue } from './auth-context';
 import { AuthLayout } from './AuthLayout';
 import { ChangePasswordForm } from './ChangePasswordForm';
@@ -59,14 +59,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return <LoginPage expired={sessionEnded} email={sessionEnded ? data.user?.email : undefined} />;
   }
   if (data.user?.must_change_password && !sessionEnded) {
-    return <ChooseOwnPassword />;
+    return <ChooseOwnPassword userId={data.user.id} />;
   }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-/** After signing in with a temporary password (new account or admin reset). */
-function ChooseOwnPassword() {
+/**
+ * After signing in with a temporary password (new account or admin reset). Straight after
+ * sign-in the temporary password is still at hand, so only the new one is asked for; after a
+ * reload it is asked for again.
+ */
+function ChooseOwnPassword({ userId }: { userId: string }) {
   const logout = useLogout();
+  // Read once: the form keeps it while the page is open.
+  const [known] = useState(() => temporaryPasswordFor(userId));
   return (
     <AuthLayout
       title="Choose a new password"
@@ -84,7 +90,11 @@ function ChooseOwnPassword() {
         </>
       }
     >
-      <ChangePasswordForm currentLabel="Temporary password" submitLabel="Save and continue" />
+      <ChangePasswordForm
+        knownCurrent={known}
+        currentLabel="Temporary password"
+        submitLabel="Save and continue"
+      />
     </AuthLayout>
   );
 }
