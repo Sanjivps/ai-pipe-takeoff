@@ -89,7 +89,7 @@ five reasons:
 | Page width and gutters | At 1440 the content is centered (~1150px max) with 145px gutters. At 1280 it goes nearly full-bleed with 38px gutters, so cards grow and the 4-column sheet grid falls to 3 with one orphan gap. | One `PageContainer` with `max-w-[1200px] px-8` (24px below 1280). Grid by `auto-fill, minmax(260px,1fr)`. | P1 |
 | Page title vs tab title | Project pages show an H1 project name, then each tab repeats its own H2 ("Takeoff", "Compare with a manual takeoff", "Activity"), with descriptions on some (Compare, Activity) and not others (Sheets, Settings). | Every tab gets a compact section header: title, one-line description, and actions right-aligned on one baseline. Sheets and Settings too. | P2 |
 | Callouts and banners | At least six styles: green success callout (Sheets "Every takeoff sheet is reviewed"), amber callout with a list (Takeoff checks), amber full-width banner (scanned viewer), plain bordered info box (Settings view-only), info box inside a card (AI assist), amber pill-badge inside a thumbnail. Padding, icon size and title weight all differ. | One `Callout` primitive (info / success / warning / danger; title + body + optional action; 16px icon; 12/16px padding). Use banners only for page-level state. | P1 |
-| Dialog footers | Most use right-aligned **Cancel + Primary**. Change password and Setup/Choose password use a full-width primary with no Cancel. The Feasibility report puts a text link next to two buttons. | Dialogs: right-aligned Secondary + Primary. Auth cards: full-width primary is fine, but keep it to auth. | P2 |
+| Dialog footers | Most use right-aligned **Cancel + Primary**. Change password and Setup/Choose password use a full-width primary with no Cancel. The Comparison report puts a text link next to two buttons. | Dialogs: right-aligned Secondary + Primary. Auth cards: full-width primary is fine, but keep it to auth. | P2 |
 | Dialog initial focus | Change password, Count by example and Keyboard shortcuts focus the **close ×** on open (visible focus ring). New project focuses the first field. | Always focus the first input. If there are no inputs, focus the primary button. Never focus the close button. | P2 |
 | Layout shift on validation | Sign-in, Setup and New project dialogs re-center vertically when error text appears (the card jumps 8–20px). | Reserve helper-text height, or anchor auth cards to the top third (`pt-[18vh]`). Pin dialogs to a top offset rather than vertical centering. | P2 |
 | Destructive confirmations | Good copy and a red primary everywhere ("Delete file", "Withdraw approval", "Delete manual takeoff"), but the title style varies ("Delete set_extended.pdf?" vs "Withdraw the approval?"). | Title "Delete {thing}?", body = consequence, primary = verb + noun. | P3 |
@@ -214,14 +214,14 @@ Shots: `d03-project-empty-compare`, `f05-compare(-full)`, `k01–k08`, `m05-view
 
 | Issue | Sev | Fix |
 |---|---|---|
-| The header row has 6 controls (Check columns, Tolerances, Export, Feasibility report (primary), delete, plus the selector and Upload another above it). | P1 | Selector + "Upload" on the page header. File row: primary "Feasibility report", then "⋯" (Check columns, Tolerances, Export ▸, Delete). |
+| The header row has 6 controls (Check columns, Tolerances, Export, Comparison report (primary), delete, plus the selector and Upload another above it). | P1 | Selector + "Upload" on the page header. File row: primary "Comparison report", then "⋯" (Check columns, Tolerances, Export ▸, Delete). |
 | 5 KPI cards with tiny secondary text ("Manual 1,445 LF · −55.6% · 0 of 22 rows match") wrapped to 2 lines; the Under/Over pills are amber for both. | P2 | 4 cards (Pipe, Fittings, Valves, Fixtures), each with ours vs manual as a mini bar plus the delta in red/green. "Rows within tolerance" becomes the page's headline metric. |
 | "Pipe by system" truncates names ("Domestic Hot Wa…", "Domestic Cold …"). | P2 | 2-column list, full names, delta pill right-aligned. |
 | Three lines of grey prose under the filters ("Fittings are compared by type…", "Valves…", "Hangers are not compared…"). | P2 | Collapse into one "How rows are compared ⓘ" popover. |
 | Table "Where" column ("P1.1 · 2 rows") and the eye icon at the far right. Long rows. | P3 | Fine. Add a row hover tint and a sticky header. |
 | Tolerances popover: clear. Segmented Auto/Compare/Leave out. | ok | Keep it, and add a one-line explanation for "Auto". |
 | Check columns dialog: excellent. The column role selectors sit above the preview. | ok | Highlight the header row in the preview, and use a sticky first column on wide files. |
-| Feasibility report dialog: a nested scroll inside the dialog plus a page-in-page look. | P2 | Full-screen sheet (Radix Dialog at 95vw/95vh) with a sticky footer. |
+| Comparison report dialog: a nested scroll inside the dialog plus a page-in-page look. | P2 | Full-screen sheet (Radix Dialog at 95vw/95vh) with a sticky footer. |
 | Acceptance checklist: good table. "Not met" red pills dominate. | P3 | Fine for validation. Add a summary line on top ("2 met · 6 not met · 2 to confirm"). |
 | Empty state: the dropzone and the "What gets compared" card have unequal heights. | P3 | Match heights or stack. |
 | The selector shows the benchmark name without the file extension; the file row shows the same. Fine. In the upload toast the name differs. | P3 | Same display name everywhere. |
@@ -489,7 +489,7 @@ each as `<name>@1440.png` and `<name>@1280.png` (2× density). Full-page variant
 | h01–h06 | upload progress, analyzing ×4, projects with analyzing, takeoff while analyzing, duplicate upload, wrong type |
 | i01–i08 | other sheets, needs-review filter, card menu, edit sheet dialog, warning tooltip, scale tooltip, delete document, inline rename |
 | j01–j08 | CSV menu, sheet filter, withdraw confirm, checks expanded, include existing, show-on-drawing tooltip, export toast, approve dialog |
-| k01–k08 | benchmark select, column mapping, tolerances, export menu, feasibility report, delete benchmark, acceptance + correction effort, missing filter |
+| k01–k08 | benchmark select, column mapping, tolerances, export menu, comparison report, delete benchmark, acceptance + correction effort, missing filter |
 | l01–l06 | users, add user, temporary password, row menu, role select, admin user menu |
 | m01–m06 | view-only: projects, sheets, takeoff, settings, compare, users denied |
 | n00–n16 | viewer loading, first-run hints, overview, scale popover, zoomed, review queue ×2, items table, fitting/fixture selected, filter, multi-selection, sheet panel scrolled |

@@ -304,25 +304,59 @@ def restore_scale(session: Session, sheet: Sheet, req: ScaleRestore) -> None:
             warnings.append(w)
     warnings += [w for w in current if w not in warnings]
 
-    old_views = [dict(v.get("scale") or {}) for v in (sheet.views or []) if isinstance(v, dict)]
-    if (new_sheet_scale == old_sheet_scale and warnings == current
-            and [coerce_scale(s) for s in old_views] == [v["scale"] for v in views]):
+    old_views = {v.get("id"): coerce_scale(v.get("scale")) for v in (sheet.views or []) if isinstance(v, dict)}
+    changed = [v for v in views if v["scale"] != old_views.get(v.get("id"))]
+    if new_sheet_scale == old_sheet_scale and warnings == current and not changed:
         return  # already as it was
     sheet.scale = new_sheet_scale
     sheet.views = views
     sheet.warnings = warnings
     recompute_sheet_lengths(session, sheet)
+    _record_restore(session, sheet, old_sheet_scale, new_sheet_scale, changed, old_views)
 
+
+def _record_restore(
+    session: Session,
+    sheet: Sheet,
+    old_sheet_scale: dict[str, Any],
+    new_sheet_scale: dict[str, Any],
+    changed: list[dict[str, Any]],
+    old_views: dict[Any, dict[str, Any]],
+) -> None:
+    """History entry of an undo, worded after what it put back (as :func:`_record_scale`
+    words the change): the sheet scale when that changed, else the one view whose scale
+    changed ('Set the scale of view "WATER RISER" on P1.0 back to not to scale (undo)')."""
     from app.services import audit
 
     label = audit.sheet_label(sheet)
-    if new_sheet_scale.get("nts"):
-        summary = f"Set {label} back to not to scale"
-    else:  # "… back to 1/8\" = 1'-0\"", or "… back to no scale" (a first scale undone)
-        summary = f"Set the scale of {label} back to {_scale_words(new_sheet_scale)}"
+    if new_sheet_scale == old_sheet_scale and len(changed) == 1:
+        view = changed[0]
+        title = (view.get("title") or "").strip()
+        target = f'view "{title}" on {label}' if title else f"a view on {label}"
+        ids = {"view_id": view.get("id")}
+        before, after = old_views.get(view.get("id")) or coerce_scale(None), view["scale"]
+    elif new_sheet_scale == old_sheet_scale and changed:
+        target, ids = f"{len(changed)} views on {label}", {"view_ids": [v.get("id") for v in changed]}
+        before = after = None
+    else:
+        target, ids = label, {}
+        before, after = old_sheet_scale, new_sheet_scale
+
+    if before is None:  # several views, each back to its own scale
+        summary = f"Set the scales of {target} back to what they were"
+        fields_before = {**ids, "views": [_scale_fields(old_views.get(v.get("id")) or {}) for v in changed]}
+        fields_after = {**ids, "views": [_scale_fields(v["scale"]) for v in changed]}
+    else:
+        if after == before:  # only the scale warnings came back
+            summary = f"Put back the scale warning of {target}"
+        elif after.get("nts"):
+            summary = f"Set {target} back to not to scale"
+        else:  # "… back to 1/8\" = 1'-0\"", or "… back to no scale" (a first scale undone)
+            summary = f"Set the scale of {target} back to {_scale_words(after)}"
+        fields_before, fields_after = {**_scale_fields(before), **ids}, {**_scale_fields(after), **ids}
     audit.record(
         session, project_id=sheet.project_id, sheet=sheet, entity_type="scale", entity_id=sheet.id, action="scale",
-        summary=summary + " (undo)", before=_scale_fields(old_sheet_scale), after=_scale_fields(new_sheet_scale),
+        summary=summary + " (undo)", before=fields_before, after=fields_after,
     )
 
 

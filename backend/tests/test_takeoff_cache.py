@@ -76,6 +76,44 @@ def test_expired_entry_with_a_warmer_is_served_and_refreshed_once(monkeypatch):
     assert calls == [(PID, True)]
 
 
+def _age_file(data_dir, seconds: float) -> None:
+    path = data_dir / "projects" / PID / tc.FILE_NAME
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["built_at"] -= seconds
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+
+def test_saved_entry_is_current_after_any_downtime(data_dir, monkeypatch):
+    """A file saved long before this process started is not 'expired': its key and code
+    digests say it is current, and the TTL clock starts when this process loads it."""
+    calls: list[tuple[str, bool]] = []
+    tc.put(PID, KEY, FACTS)
+    _age_file(data_dir, tc.TTL_S + 3600)
+    tc.clear(persisted=False)  # a new process, an hour and more later
+    tc.start(lambda pid, force: calls.append((pid, force)))
+    assert tc.get(PID, KEY, refresh=False) == FACTS
+    tc.clear(persisted=False)
+    for _ in range(3):
+        assert tc.get(PID, KEY) == FACTS
+    assert tc.wait_idle(5)
+    assert calls == []
+    # ...and once it has been served for TTL_S in this process, it is refreshed as usual.
+    monkeypatch.setattr(tc, "TTL_S", 0.05)
+    time.sleep(0.1)
+    assert tc.get(PID, KEY) == FACTS
+    assert tc.wait_idle(5)
+    assert calls == [(PID, True)]
+
+
+def test_peek_never_schedules_a_refresh(monkeypatch):
+    calls: list[str] = []
+    tc.start(lambda pid, force: calls.append(pid))
+    tc.put(PID, KEY, FACTS)
+    monkeypatch.setattr(tc, "TTL_S", -1.0)
+    assert tc.get(PID, KEY, refresh=False) == FACTS
+    assert tc.wait_idle(5) and calls == []
+
+
 def test_warmer_coalesces_quick_edits():
     calls: list[str] = []
     tc.start(lambda pid, force: calls.append(pid))

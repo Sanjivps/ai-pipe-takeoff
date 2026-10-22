@@ -272,8 +272,11 @@ def start_warmer() -> None:
                 .order_by(Project.updated_at.desc())
             ))
             keys = _version_keys(session, projects)
-            # Entries saved by the last run load now (a few file reads); the rest are built.
-            missing = [p.id for p in projects if p.id in keys and takeoff_cache.get(p.id, keys[p.id]) is None]
+            # Entries saved by the last run load now (a few file reads), however long the server
+            # was down (their key and code digests say they are current; the TTL starts now);
+            # only projects without one are built.
+            missing = [p.id for p in projects
+                       if p.id in keys and takeoff_cache.get(p.id, keys[p.id], refresh=False) is None]
         takeoff_cache.schedule(missing, delay=0.0)
     except Exception:  # noqa: BLE001 - warming up is an optimisation
         log.warning("could not list the projects to prepare", exc_info=True)

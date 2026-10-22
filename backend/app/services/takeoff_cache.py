@@ -17,7 +17,10 @@ A build costs tens of milliseconds for a small set and seconds for a large one, 
 * **TTL** (:data:`TTL_S`): a backstop for a change that moves none of the key's parts. An
   entry older than that is still served (its key says nothing recorded changed) and is
   rebuilt in the background; without a running warmer (scripts, tests without the app's
-  lifespan) it is rebuilt before it is served, as before.
+  lifespan) it is rebuilt before it is served, as before. The clock runs per process: an
+  entry loaded from its file starts it then (its key and code digests already say it is
+  current), so a restart after any downtime reuses the saved entries instead of rebuilding
+  every project at once.
 
 One build per project at a time (:func:`build_lock`): a request that needs a project the
 warmer is building waits for that build instead of making a second one.
@@ -101,16 +104,17 @@ def _path(project_id: str) -> Path:
     return storage.project_dir(project_id) / FILE_NAME
 
 
-def _load(project_id: str, key: tuple) -> Optional[tuple[float, TakeoffFacts]]:
-    """(age in seconds, facts) from the project's file when it holds this key, else None."""
+def _load(project_id: str, key: tuple) -> Optional[TakeoffFacts]:
+    """The facts in the project's file when it holds this key and this code, else None.
+
+    The file's ``built_at`` is not an age for :data:`TTL_S`: the TTL guards against changes
+    the key misses while this process serves the entry, and starts when it is loaded."""
     try:
         raw = json.loads(_path(project_id).read_text(encoding="utf-8"))
         if (not isinstance(raw, dict) or raw.get("format") != _FORMAT or raw.get("code") != code_version()
                 or raw.get("key") != key_digest(key)):
             return None
-        facts = TakeoffFacts(**raw["facts"])
-        age = max(0.0, time.time() - float(raw["built_at"]))
-        return age, facts
+        return TakeoffFacts(**raw["facts"])
     except (OSError, ValueError, TypeError, KeyError, storage.UnsafePathError):
         return None
 
@@ -131,19 +135,20 @@ def _save(project_id: str, key: tuple, facts: TakeoffFacts) -> None:
         log.debug("could not save the takeoff facts of project %s", project_id, exc_info=True)
 
 
-def _remember(project_id: str, key: tuple, facts: TakeoffFacts, age: float = 0.0) -> None:
+def _remember(project_id: str, key: tuple, facts: TakeoffFacts) -> None:
     with _lock:
-        _entries[project_id] = (key, time.monotonic() - age, facts)
+        _entries[project_id] = (key, time.monotonic(), facts)
         _entries.move_to_end(project_id)
         while len(_entries) > MAX_ENTRIES:
             _entries.popitem(last=False)
 
 
-def get(project_id: str, key: tuple) -> Optional[TakeoffFacts]:
+def get(project_id: str, key: tuple, *, refresh: bool = True) -> Optional[TakeoffFacts]:
     """The cached facts for this data version, or None (build them).
 
     An entry past :data:`TTL_S` is returned and rebuilt in the background when the warmer
-    runs; without it, it is a miss."""
+    runs; without it, it is a miss. ``refresh=False`` only looks (the startup probe): an
+    entry is returned whatever its age and nothing is scheduled."""
     with _lock:
         hit = _entries.get(project_id)
         if hit is not None and hit[0] == key:
@@ -152,12 +157,12 @@ def get(project_id: str, key: tuple) -> Optional[TakeoffFacts]:
         else:
             hit = None
     if hit is None:
-        loaded = _load(project_id, key)
-        if loaded is None:
+        facts = _load(project_id, key)
+        if facts is None:
             return None
-        age, facts = loaded
-        _remember(project_id, key, facts, age)
-    if age > TTL_S:
+        age = 0.0
+        _remember(project_id, key, facts)
+    if refresh and age > TTL_S:
         if not schedule([project_id], force=True, delay=0.0):
             forget(project_id)
             return None

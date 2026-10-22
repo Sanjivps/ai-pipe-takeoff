@@ -952,6 +952,41 @@ def test_undo_of_a_first_scale_takes_it_off_again(client, analyzed):
     assert _detail(client, rid)["pipes"][0]["length_ft"] is None
 
 
+def test_undo_of_a_view_scale_change_is_recorded_for_that_view(client, analyzed):
+    """Undoing a change to one view's scale words the history entry after that view (as the
+    change itself was), with its own before/after, not the unchanged sheet scale."""
+    sid = analyzed["plan"]["id"]
+    plan = _view(1, (0, 0, 900, 792), pts_per_ft=18.0, text='1/4" = 1\'-0"')
+    riser = {**_view(2, (900, 0, 1224, 792), "riser", nts=True), "title": "WATER RISER"}
+    _set_views(sid, [plan, riser], scales.coerce_scale({"pts_per_ft": 18.0, "text": '1/4" = 1\'-0"', "source": "text"}))
+    before = _detail(client, sid)["sheet"]
+    changed = client.post(f"/api/sheets/{sid}/scale", json={"view_id": 2, "pts_per_ft": 24}).json()
+    assert changed["scale"] == before["scale"]  # the sheet (its largest view) kept its scale
+
+    r = client.post(f"/api/sheets/{sid}/scale/restore", json=_scale_state(before))
+    assert r.status_code == 200, r.text
+    assert _scale_state(r.json()) == _scale_state(before)
+    event = client.get(f"/api/sheets/{sid}/history").json()[0]
+    label = event["sheet_label"]
+    assert event["summary"] == f'Set view "WATER RISER" on {label} back to not to scale (undo)'
+    assert event["before"]["view_id"] == 2 and event["after"]["view_id"] == 2
+    assert event["before"]["pts_per_ft"] == pytest.approx(24.0)
+    assert event["after"]["scale"] == "not to scale" and event["after"]["pts_per_ft"] is None
+
+    # ...and a view put back to a number reads like the change did.
+    client.post(f"/api/sheets/{sid}/scale", json={"view_id": 1, "pts_per_ft": 9})
+    mid = _detail(client, sid)["sheet"]
+    client.post(f"/api/sheets/{sid}/scale", json={"view_id": 2, "pts_per_ft": 36})
+    client.post(f"/api/sheets/{sid}/scale/restore", json=_scale_state(mid))
+    event = client.get(f"/api/sheets/{sid}/history").json()[0]
+    assert event["summary"] == f'Set view "WATER RISER" on {label} back to not to scale (undo)'
+    # undoing the plan view's change moves the sheet scale too: that is what is recorded
+    client.post(f"/api/sheets/{sid}/scale/restore", json=_scale_state(before))
+    event = client.get(f"/api/sheets/{sid}/history").json()[0]
+    assert event["summary"] == f'Set the scale of {label} back to 1/4" = 1\'-0" (undo)'
+    assert event["before"]["pts_per_ft"] == pytest.approx(9.0) and "view_id" not in event["after"]
+
+
 def test_scale_restore_brings_back_only_scale_warnings(client, analyzed):
     sid = analyzed["plan"]["id"]
     state = _scale_state(_detail(client, sid)["sheet"])

@@ -2,6 +2,7 @@
 (fake pipeline): memory, a file per project, and a background warmer."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -204,11 +205,18 @@ def test_a_restarted_server_starts_warm(data_dir, monkeypatch, builds):
     jobs.shutdown(wait=True)
     assert (data_dir / "projects" / pid / takeoff_cache.FILE_NAME).is_file()
 
-    takeoff_cache.clear(persisted=False)  # a new process: nothing in memory
+    # A new process, after downtime longer than the TTL (a deploy): the saved entry is still
+    # current (same data, same code), so nothing is rebuilt at startup or on the first load.
+    path = data_dir / "projects" / pid / takeoff_cache.FILE_NAME
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["built_at"] -= takeoff_cache.TTL_S + 3600
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    takeoff_cache.clear(persisted=False)  # nothing in memory
     builds.clear()
     with TestClient(create_app()) as c:
         idle()
         again = {p["id"]: p["stats"] for p in c.get("/api/projects").json()}
+        idle()
     assert builds == [] and builds.by_warmer == []
     assert again == before
 
