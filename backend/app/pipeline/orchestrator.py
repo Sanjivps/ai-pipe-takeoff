@@ -85,6 +85,12 @@ RASTER_WARNING = ("This is an image-only (scanned) sheet, so it can’t be analy
                   "Calibrate the scale and take it off with the manual tools.")
 NO_VECTOR_WARNING = ("This sheet has too little drawn linework to analyze automatically. "
                      "Take it off with the manual tools.")
+#: A riser diagram with no plan linework is skipped on purpose, not left for a manual takeoff: its
+#: vertical pipe is measured from the plans' riser marks and the floor elevations it prints.
+#: Starts with history_events.NOT_PIPING_NOTE so the job and Activity count it as "not piping"
+#: ("7 sheets (3 with piping)", not "3 of 7 sheets analyzed").
+RISER_NOTE = (f"{history_events.NOT_PIPING_NOTE} this is a riser diagram. "
+              "Vertical pipe is counted from the plans’ riser notes and floor elevations.")
 NO_SCALE_WARNING = "No drawing scale was found on this sheet. Calibrate it to measure pipe lengths."
 MEASURED_SCALE_WARNING = ("No scale note was found, so the scale ({scale}) was measured from the dimensions. "
                           "Check it by calibrating a known dimension.")
@@ -756,6 +762,8 @@ def _skip_reason(page: PageData, meta: SheetMeta) -> Optional[str]:
         too_complex = getattr(pdf_extract, "WARN_TOO_COMPLEX", None)
         if too_complex and too_complex in (page.warnings or []):
             return too_complex  # extraction already said why (and kept no geometry)
+        if meta.sheet_type == "riser":
+            return RISER_NOTE
         return NO_VECTOR_WARNING
     return None
 
@@ -780,7 +788,8 @@ def _analyze_one(
             sheet.warnings = persistence.dedupe([*(sheet.warnings or []), reason])
             # scans left for manual takeoff (a scanned cover or legend sheet is not one)
             totals["raster"] += int(page.is_raster and reason == RASTER_WARNING and meta.analyze)
-            totals["not_piping"] = totals.get("not_piping", 0) + int(not meta.analyze)
+            # ruled out on purpose (cover, legend, specs, a riser diagram): not a manual takeoff
+            totals["not_piping"] = totals.get("not_piping", 0) + int(reason.startswith(history_events.NOT_PIPING_NOTE))
             return
         sheet.status = "analyzing"
         sheet_overrides = dict(sheet.style_overrides or {})

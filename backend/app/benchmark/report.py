@@ -183,6 +183,8 @@ def _status_text(s: SheetOut) -> str:
     if s.status == "ready":
         return "Analyzed" if s.included else "Analyzed, not counted"
     if s.status == "skipped":
+        if s.sheet_type == "riser":
+            return "Riser diagram, counted from the plans"
         return "Listed, not analyzed" if not s.included else "Manual takeoff only"
     if s.status == "error":
         return "Analysis failed"
@@ -238,7 +240,7 @@ def _summary(inp: ReportInput) -> list[Block]:
     failed = [a for a in c.acceptance if a.passed is False]
     open_ = [a for a in c.acceptance if a.passed is None]
     out.append(Para(
-        f"Against the proposed acceptance checklist (section 7): {len(passed)} criteria met, {len(failed)} not met, "
+        f"Against the proposed acceptance checklist (section 7): {len(passed)} {'criterion' if len(passed) == 1 else 'criteria'} met, {len(failed)} not met, "
         f"{len(open_)} to be measured or confirmed by the estimator."
     ))
     issues = [r for r in c.rows if r.status != "match"]
@@ -296,7 +298,7 @@ def _drawing_set(inp: ReportInput) -> list[Block]:
     docs = list(inp.documents)
     if docs:
         out.append(Table(
-            ["File", "Pages", "Content", "Status"],
+            ["File", "Sheets", "Content", "Status"],
             [[d.filename, str(d.page_count), (d.kind or "—").capitalize(), d.status.capitalize()] for d in docs],
             numeric={1},
         ))
@@ -349,7 +351,7 @@ def _detected(inp: ReportInput) -> list[Block]:
                 [
                     (SYSTEMS[code].name if code in SYSTEMS else code),
                     _num(lf, 1),
-                    ", ".join([size_label(v) or "" for v in sorted(sizes[code])] + (["unsized"] if code in unsized else [])),
+                    ", ".join([size_label(v) or "" for v in sorted(sizes[code])] + (["no size"] if code in unsized else [])),
                 ]
                 for code, lf in sorted(by_system.items(), key=lambda kv: list(SYSTEMS).index(kv[0]) if kv[0] in SYSTEMS else 99)
             ],

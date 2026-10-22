@@ -163,3 +163,29 @@ def test_sheet_count_reads_the_same_in_the_job_and_the_activity():
     assert sheets_phrase(4, 4, 0) == "4 sheets"
     assert sheets_phrase(7, 4, 3) == "7 sheets (4 with piping)"  # the rest are cover, legend, specs
     assert sheets_phrase(7, 4, 2) == "4 of 7 sheets analyzed"  # one failed or needs a manual takeoff
+
+
+def test_riser_diagram_without_linework_is_not_piping_not_a_manual_takeoff():
+    """A riser diagram with no plan linework is ruled out on purpose (its vertical pipe is
+    counted from the plans), so a set with one reads "7 sheets (3 with piping)", never
+    "3 of 7 sheets analyzed"; a sparse plan still says to take it off by hand."""
+    from types import SimpleNamespace
+
+    from app.pipeline import orchestrator
+    from app.pipeline.types import SheetMeta
+    from app.services.history_events import NOT_PIPING_NOTE, sheets_phrase
+
+    sparse = SimpleNamespace(is_raster=False, has_vector=False, warnings=[])
+    riser = SheetMeta(discipline="plumbing", sheet_type="riser", analyze=True)
+    reason = orchestrator._skip_reason(sparse, riser)
+    assert reason == orchestrator.RISER_NOTE and reason.startswith(NOT_PIPING_NOTE)
+    assert "riser diagram" in reason and "counted from the plans" in reason
+    assert "manual tools" not in reason and "'" not in reason
+    plan = SheetMeta(discipline="plumbing", sheet_type="plan", analyze=True)
+    assert orchestrator._skip_reason(sparse, plan) == orchestrator.NO_VECTOR_WARNING
+    drawn = SimpleNamespace(is_raster=False, has_vector=True, warnings=[])
+    assert orchestrator._skip_reason(drawn, riser) is None  # a riser drawn as linework is analyzed
+
+    totals = {"ready": 3, "raster": 0, "not_piping": 4, "pipe_ft": 641.0, "fittings": 12, "fixtures": 5}
+    assert orchestrator._summary_message(7, totals).startswith("Analysis finished: 7 sheets (3 with piping), 641 LF")
+    assert sheets_phrase(7, 3, 4) == "7 sheets (3 with piping)"

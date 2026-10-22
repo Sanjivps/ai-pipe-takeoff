@@ -55,6 +55,7 @@ describe('sheetChecks', () => {
       sheet_type: 'riser',
       warnings: [
         'This sheet has too little drawn linework to analyze automatically. Take it off with the manual tools.',
+        'Not analyzed automatically: this is a riser diagram. Vertical pipe is counted from the plans’ riser notes and floor elevations.',
         '1 VENT label sits on a line style that was not recognized as pipe (0.50 pt solid #7a7a7a). If it is piping, set it in the Layers panel.',
       ],
     });

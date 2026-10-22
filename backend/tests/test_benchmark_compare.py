@@ -238,11 +238,12 @@ def test_synthetic_takeoffs_are_fresh():
 
 # ============================================================== report & workbook
 
-def _sheet(sid, number, *, raster=False, vector=True, status="ready", included=True, views=(), pipe_ft=0.0, scale=18.0):
+def _sheet(sid, number, *, raster=False, vector=True, status="ready", included=True, views=(), pipe_ft=0.0, scale=18.0,
+           sheet_type="plan"):
     return SheetOut(
         id=sid, project_id="p", document_id="d", page_index=int(sid[-1]), sheet_number=number, title=f"<b>{number}</b>",
         width=2592, height=1728, image_url="", thumb_url="", image_dpi=150, has_vector=vector, is_raster=raster,
-        status=status, included=included, reviewed=False,
+        status=status, included=included, reviewed=False, sheet_type=sheet_type,
         scale=ScaleOut(pts_per_ft=scale, text='1/4" = 1\'-0"', source="text") if scale else ScaleOut(),
         views=list(views), counts=SheetCounts(pipes=3 if pipe_ft else 0, pipe_ft=pipe_ft),
     )
@@ -336,3 +337,11 @@ def test_workbook_tabs_and_text_safety():
     assert lines[4][10] == "No" and "Insulation" in lines[4][11]
     effort = list(wb["Correction effort"].iter_rows(values_only=True))
     assert effort[4][:3] == ("P1", 2, 1) and effort[-1][0] == "Total"
+
+
+def test_report_status_of_a_riser_diagram_is_not_a_manual_takeoff():
+    riser = _sheet("s7", "P2.1", vector=False, status="skipped", sheet_type="riser", scale=None)
+    assert report._status_text(riser) == "Riser diagram, counted from the plans"
+    sparse = _sheet("s8", "P3.0", vector=False, status="skipped", scale=None)
+    assert report._status_text(sparse) == "Manual takeoff only"
+    assert report._status_text(_sheet("s9", "G0.0", status="skipped", included=False)) == "Listed, not analyzed"

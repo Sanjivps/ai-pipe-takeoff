@@ -76,8 +76,12 @@ const isRasterNotice = (warning: string) =>
 /** The orchestrator's note on a sheet it ruled out (`skipped_warning`). */
 const isSkippedNotice = (warning: string) => /^Not analyzed automatically\b/i.test(warning);
 
-/** The analysis's "too little linework" note, expected on riser diagrams and details. */
-const isLineworkNotice = (warning: string) => /too little drawn linework/i.test(warning);
+/**
+ * The analysis's "too little linework" note, expected on riser diagrams and details, and its
+ * note on a riser diagram it left to the plans (the Scale section says how they count).
+ */
+const isLineworkNotice = (warning: string) =>
+  /too little drawn linework|this is a riser diagram\./i.test(warning);
 
 /** The analysis's notes that it failed or stopped on this sheet (backend `jobs`, orchestrator). */
 const isFailureNotice = (warning: string) =>
@@ -87,8 +91,42 @@ const isFailureNotice = (warning: string) =>
 export const SHEET_FAILED_CHECK =
   'Automatic analysis failed on this sheet. Take it off by hand, or re-analyze it from More actions.';
 
-/** The sheet's warnings in plain words, with the notices shown elsewhere left out. */
-export function sheetChecks(sheet: SheetDetail['sheet']): string[] {
+/** The analysis's per-sheet tally of pipe with no size or no system (`pipe_network.py`). */
+const PIPE_GAP_NOTICE = /^\d+ pipes? ha(?:s|ve) no (?:size|system)\b/i;
+
+/**
+ * Pipe on the sheet with no size or no system, among the pipe the takeoff counts here
+ * (`countsForReview`), as of now: the analysis's own tally also counts reference-only and
+ * riser repeats, and goes stale once the estimator fixes them.
+ */
+export interface PipeGaps {
+  noSize: number;
+  noSystem: number;
+}
+
+const pipeGapLines = ({ noSize, noSystem }: PipeGaps): string[] => [
+  ...(noSize > 0
+    ? [
+        noSize === 1
+          ? '1 pipe has no size. Review it and set the size.'
+          : `${noSize} pipes have no size. Review them and set the size.`,
+      ]
+    : []),
+  ...(noSystem > 0
+    ? [
+        noSystem === 1
+          ? '1 pipe has no system. Review it and set the system.'
+          : `${noSystem} pipes have no system. Review them and set the system.`,
+      ]
+    : []),
+];
+
+/**
+ * The sheet's warnings in plain words, with the notices shown elsewhere left out. With
+ * `gaps`, the analysis's "N pipes have no size / system" lines give way to the live count of
+ * the pipe this sheet's takeoff counts (none: no line).
+ */
+export function sheetChecks(sheet: SheetDetail['sheet'], gaps?: PipeGaps): string[] {
   const notToScaleSheet = sheet.sheet_type === 'riser' || sheet.sheet_type === 'detail';
   const failed: string[] = [];
   const out: string[] = [];
@@ -107,11 +145,37 @@ export function sheetChecks(sheet: SheetDetail['sheet']): string[] {
     if (notToScaleSheet && isLineworkNotice(w)) continue;
     // A half-size or scale note repeats the scale warning shown in the Scale section.
     if (sheet.scale.warning && /half-size|\bscale\b/i.test(w)) continue;
+    if (gaps && PIPE_GAP_NOTICE.test(w)) continue;
     const text = plainWarning(w);
     if (!out.includes(text)) out.push(text);
   }
   if (sheet.status === 'error' && failed.length === 0) failed.push(SHEET_FAILED_CHECK);
+  if (gaps) out.unshift(...pipeGapLines(gaps));
   // Things to act on first; notes about reference-only areas (nothing to fix) last.
   const info = (t: string) => /for reference|drawn enlarged|counted on/i.test(t);
   return [...failed, ...out.filter((t) => !info(t)), ...out.filter(info)];
+}
+
+/**
+ * Why an empty sheet stays empty, instead of "Draw it with Draw pipe": a riser diagram or a
+ * detail repeats what the plans count (drawing it would count it twice), and a sheet left
+ * out of the takeoff was not traced. Null for a sheet where drawing is the next step.
+ */
+export function emptySheetNote(sheet: {
+  included: boolean;
+  sheet_type: string;
+}): { title: string; detail: string } | null {
+  if (!sheet.included)
+    return { title: 'Not in the takeoff.', detail: 'Nothing was traced on this sheet.' };
+  if (sheet.sheet_type === 'riser')
+    return {
+      title: 'Vertical pipe from this diagram is counted on the plans.',
+      detail: 'Nothing to draw here.',
+    };
+  if (sheet.sheet_type === 'detail')
+    return {
+      title: 'Details repeat what is counted on the plans.',
+      detail: 'Nothing to draw here.',
+    };
+  return null;
 }

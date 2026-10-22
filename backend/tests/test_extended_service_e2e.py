@@ -163,3 +163,20 @@ def test_resizing_the_pipe_at_a_riser_keeps_the_riser_line(client, run, ids):
         assert after == before
     finally:
         client.patch(f"/api/pipes/{arm['id']}", json={"size_in": arm["size_in"]})
+
+
+# ------------------------------------------------------------------ sheet count
+
+def test_riser_diagram_is_not_counted_as_a_sheet_left_unanalyzed(client, run):
+    """P2.1 (the riser diagram, no plan linework) is ruled out on purpose: the job and the
+    Activity entry read "7 sheets (3 with piping)", not "3 of 7 sheets analyzed"."""
+    from app.pipeline.orchestrator import RISER_NOTE
+
+    riser = next(s for s in run.sheets if s["sheet_number"] == "P2.1")
+    assert riser["status"] == "skipped" and RISER_NOTE in run.details[riser["id"]]["sheet"]["warnings"]
+    ready = sum(1 for s in run.sheets if s["status"] == "ready")
+    phrase = f"{len(run.sheets)} sheets ({ready} with piping)"
+    assert run.job["message"].startswith(f"Analysis finished: {phrase}, "), run.job["message"]
+    events = client.get(f"/api/projects/{run.project_id}/history", params={"entity_type": "document"}).json()
+    analyzed = next(e for e in events if e["summary"].startswith("Analyzed "))
+    assert f": {phrase}, " in analyzed["summary"], analyzed["summary"]
