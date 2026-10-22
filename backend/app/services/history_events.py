@@ -303,7 +303,7 @@ def record_settings(session: Session, project: Project, before: Mapping[str, Any
     if "include_existing" in new:
         on = bool(new["include_existing"])
         parts.append((
-            "Included existing (E) work in the takeoff" if on else "Left existing (E) work out of the takeoff",
+            "Included existing work in the takeoff" if on else "Left existing work out of the takeoff",
             "existing work included" if on else "existing work left out",
         ))
     if "hanger_spacing_ft" in new:

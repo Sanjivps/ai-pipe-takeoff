@@ -684,8 +684,8 @@ def riser_runs(marks: Sequence[RiserMark], levels: Mapping[str, Level]) -> tuple
         missing = [m.level for m in g if m.level and m.level not in names]
         if any(m.level is None for m in g):
             run.problem = "no level"
-            warnings.append(f"{who} is on a plan whose level is not known. Set its level in the inspector to count "
-                            "its vertical pipe.")
+            warnings.append(f"{who} is on a plan whose floor level is not known. Select the riser on the drawing "
+                            "and set its level in the panel on the right to count its vertical pipe.")
             continue
         if missing:
             run.problem = "no elevation"
@@ -735,18 +735,18 @@ def riser_runs(marks: Sequence[RiserMark], levels: Mapping[str, Level]) -> tuple
                             "floor elevations (and the roof) in Settings.")
             continue
         if open_bottom and not fixed_bottom and top > bottom:
-            warnings.append(f"{who} continues below {names[bottom]}, but no lower level has an elevation: it is "
+            warnings.append(f"{who} continues below {names[bottom]}, but no lower level has an elevation, so it is "
                             f"counted from {names[bottom]}.")
         if top <= bottom and open_bottom:
             run.problem = "no bottom"
             warnings.append(f"{who} goes down from {names[bottom]}, below the lowest level with an elevation, so its "
-                            "vertical pipe is not counted. Enter the lower level in Settings or set its levels in "
-                            "the inspector.")
+                            "vertical pipe is not counted. Enter the lower level in Settings, or select the riser on "
+                            "the drawing and set its levels in the panel on the right.")
             continue
         if top <= bottom:
             run.problem = "one level"
-            warnings.append(f"{who} is only shown on {names[bottom]} with no UP / DN note, so its vertical length is "
-                            "not known. Set its levels in the inspector.")
+            warnings.append(f"{who} is only shown on {names[bottom]} with no UP or DN note, so its vertical length "
+                            "is not known. Select the riser on the drawing and set its levels in the panel on the right.")
             continue
         lo, hi = order[bottom], order[top]
         run.bottom_level, run.top_level = lo.name, hi.name

@@ -196,12 +196,12 @@ def test_pipe_create_update_verify_delete(client, analyzed):
 
     client.patch(f"/api/pipes/{vent['id']}", json={"points": [[100, 200], [100, 380]]})
     ev = latest(client, pid)
-    assert ev["summary"] == 'Redrew (E) 4" Sanitary / Waste pipe (5.0 LF → 10.0 LF)'
+    assert ev["summary"] == 'Redrew existing 4" Sanitary / Waste pipe (5.0 LF → 10.0 LF)'
     assert ev["before"]["points"] == [[100.0, 200.0], [100.0, 290.0]]
 
     client.patch(f"/api/pipes/{vent['id']}", json={"status": "verified"})
     ev = latest(client, pid)
-    assert (ev["action"], ev["summary"]) == ("verify", 'Verified (E) 4" Sanitary / Waste pipe')
+    assert (ev["action"], ev["summary"]) == ("verify", 'Verified existing 4" Sanitary / Waste pipe')
 
     n = len(history(client, pid))
     client.patch(f"/api/pipes/{vent['id']}", json={"status": "verified"})  # nothing changes
@@ -209,7 +209,7 @@ def test_pipe_create_update_verify_delete(client, analyzed):
 
     client.patch(f"/api/pipes/{vent['id']}", json={"material": "Cast iron", "notes": "check"})
     assert latest(client, pid)["summary"] == (
-        'Edited (E) 4" Sanitary / Waste pipe: material → Cast iron, note edited'
+        'Edited existing 4" Sanitary / Waste pipe: material → Cast iron, note edited'
     )
 
     new = client.post(f"/api/sheets/{sid}/pipes",
@@ -493,7 +493,7 @@ def test_approve_then_change_makes_it_stale(client, analyzed):
     assert len(a["takeoff_hash"]) == 64 and a["approved_at"]
     # open review work is reported, approval still given
     assert any("not marked reviewed (P1.0)" in w for w in body["warnings"])
-    assert any("still flagged for review" in w for w in body["warnings"])
+    assert any("still need review" in w or "still needs review" in w for w in body["warnings"])
 
     ev = latest(client, pid)
     assert (ev["entity_type"], ev["action"], ev["actor_name"]) == ("approval", "approve", "Dana Estimator")

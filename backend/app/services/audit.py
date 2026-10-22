@@ -293,10 +293,10 @@ def feet(v: Any) -> Optional[str]:
 
 
 def pipe_phrase(d: Mapping[str, Any]) -> str:
-    """'2" Vent pipe', '(E) 4" Sanitary / Waste pipe', 'unsized pipe'."""
+    """'2" Vent pipe', 'existing 4" Sanitary / Waste pipe', 'unsized pipe'."""
     words = []
     if d.get("existing"):
-        words.append("(E)")
+        words.append("existing")
     size = size_text(d.get("size_in"))
     words.append(size or "unsized")
     sys_ = system_name(d.get("system"))
@@ -314,7 +314,7 @@ def fitting_phrase(d: Mapping[str, Any]) -> str:
     """'4" x 2" Sanitary / Waste tee'."""
     words = []
     if d.get("existing"):
-        words.append("(E)")
+        words.append("existing")
     sizes = _sizes(d)
     if sizes:
         words.append(sizes)

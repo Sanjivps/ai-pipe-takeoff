@@ -158,8 +158,8 @@ class TestPipeLines:
         unknown = _one(t, "pipe", system="UNKNOWN")
         assert unknown.description == "Unspecified (unsized) — No system"
         assert unknown.size_in is None and unknown.size_label is None
-        assert "1 pipe run (7.0 LF) has no system. Set the system before you export." in t.warnings
-        assert "2 pipe runs (10.0 LF) have no size. Set the size before you export." in t.warnings
+        assert "1 pipe (7.0 LF) has no system. Set the system before you export." in t.warnings
+        assert "2 pipes (10.0 LF) have no size. Set the size before you export." in t.warnings
 
 
 class TestExistingPipe:
@@ -173,7 +173,7 @@ class TestExistingPipe:
         t = build_takeoff("p", [s], pipes, [], [], settings())
         assert [ln.existing for ln in _lines(t, "pipe")] == [False]
         assert t.summary.total_pipe_ft == pytest.approx(40.0)
-        assert "Existing (E) pipe is not included: 1 run, 15.0 LF." in t.warnings
+        assert "Existing pipe is not included: 1 pipe, 15.0 LF." in t.warnings
 
     def test_included_as_separate_flagged_lines(self):
         s, pipes = self._data()
@@ -185,7 +185,7 @@ class TestExistingPipe:
         assert t.summary.total_pipe_ft == pytest.approx(55.0)
         assert t.summary.by_system_ft == {"CW": pytest.approx(55.0)}
         assert _one(t, "hanger", existing=True).quantity == 2
-        assert not any("Existing (E)" in w for w in t.warnings)
+        assert not any("Existing (E)" in w or "Existing pipe" in w for w in t.warnings)
 
     def test_argument_overrides_project_setting(self):
         s, pipes = self._data()
@@ -200,7 +200,7 @@ class TestExistingFittings:
         fits = [fitting(s.id, "tee", "SAN", 4.0), fitting(s.id, "tee", "SAN", 4.0, existing=True)]
         t = build_takeoff("p", [s], [], fits, [], settings())
         assert [ln.existing for ln in _lines(t, "fitting")] == [False] and t.summary.fittings == 1
-        assert "Existing (E) fittings are not included: 1." in t.warnings
+        assert "Existing fittings are not included: 1." in t.warnings
         t = build_takeoff("p", [s], [], fits, [], settings(), include_existing=True)
         old = _one(t, "fitting", existing=True)
         assert old.description == '(E) 4" Tee — Sanitary / Waste' and old.quantity == 1
@@ -237,7 +237,7 @@ class TestSheetsAndWarnings:
             [], [], settings(),
         )
         assert [w for w in t.warnings if w.startswith("P1.1")] == [
-            "P1.1: 6 pipe runs are in not-to-scale views (risers, details) and have no length."
+            "P1.1: 6 pipes are in not-to-scale views (risers, details) and have no length."
         ]
         assert t.summary.total_pipe_ft == pytest.approx(10.0)
 
@@ -251,7 +251,7 @@ class TestSheetsAndWarnings:
             [pipe(unscaled.id, None) for _ in range(3)], [], [], settings(),
         )
         assert t.warnings == [
-            "P2.0 has no scale, so 3 pipe runs have no length. Set the sheet scale to include them.",
+            "P2.0 has no scale, so 3 pipes have no length. Set the sheet scale to include them.",
             "P2.1 has no scale. Set the sheet scale before measuring pipe.",
         ]
 
@@ -458,7 +458,7 @@ class TestRobustness:
         fixtures = [fixture(s.id, "", "")]
         t = build_takeoff("p", [s], pipes, fittings, fixtures,
                           settings(waste_factor_pct=float("nan"), hanger_spacing_ft=float("inf")))
-        assert "P1.0: 3 pipe runs are in not-to-scale views (risers, details) and have no length." in t.warnings
+        assert "P1.0: 3 pipes are in not-to-scale views (risers, details) and have no length." in t.warnings
         assert _one(t, "pipe", system="SAN", size_in=2.0).quantity == pytest.approx(4.0)
         assert _one(t, "pipe", system="SAN", size_in=None).quantity == pytest.approx(3.0)
         assert _one(t, "pipe", system="UNKNOWN").quantity == pytest.approx(12.0)
@@ -698,7 +698,7 @@ class TestMarkedPdf:
         assert "Piping Quantity Takeoff" in summary and "Client TI" in summary
         assert '4" PVC DWV Sch 40 — Sanitary / Waste' in summary
         assert '(E) 3/4" Copper Type L (ASTM B88) — Domestic Cold Water' in summary
-        assert "P1.1: 1 pipe run is in not-to-scale views (risers, details) and has no length." in summary
+        assert "P1.1: 1 pipe is in not-to-scale views (risers, details) and has no length." in summary
         assert "Page 1 of 1" in summary
         sheet_text = out[2].get_text()
         assert "TAKEOFF MARKUP" in sheet_text and "BACKGROUND TEXT" in sheet_text
@@ -805,7 +805,7 @@ def test_marked_pdf_on_raster_client_set():
               for i in range(2)]
     pipes = [pipe(s.id, None, "SAN", 4.0, points=[(300.0, 300.0), (700.0, 300.0)], source="manual") for s in sheets]
     t = build_takeoff("p", sheets, pipes, [], [], settings())
-    assert t.warnings[0].startswith("P0.0 has no scale, so 1 pipe run has no length.")
+    assert t.warnings[0].startswith("P0.0 has no scale, so 1 pipe has no length.")
     out = kit.Document(to_marked_pdf(
         [MarkedPage(str(SCAN_SET), i, s, [pipes[i]]) for i, s in enumerate(sheets)], t, "Client set"))
     assert out.page_count == 3
@@ -867,18 +867,18 @@ class TestReviewWarnings:
         low = _with(fitting(s.id, "tee", "CW", 1.0, x=100.0, y=100.0), confidence=0.4)
         other = fixture(s.id, "other", None)
         t = build_takeoff("p", [s], [inferred, pipe(s.id, 5.0, "CW", 1.0)], [low], [other], settings())
-        assert t.warnings[0] == ("3 items are still flagged for review (P1.0A: 3). Open the sheet and check them "
+        assert t.warnings[0] == ("3 items still need review (P1.0A: 3). Open the sheet and check them "
                                  "before you export.")
         done = [_with(inferred, status="verified"), _with(low, status="verified"), _with(other, status="verified")]
         t = build_takeoff("p", [s], [done[0], pipe(s.id, 5.0, "CW", 1.0)], [done[1]], [done[2]], settings())
-        assert not any("flagged" in w for w in t.warnings)
+        assert not any("need review" in w or "needs review" in w for w in t.warnings)
 
     def test_excluded_items_are_not_counted_as_flagged(self):
         s = sheet("P1.0", views=[view(1), view(2, "riser", scale=NTS)])
         old = _with(pipe(s.id, 12.0, "UNKNOWN", None, existing=True), notes="size from x")
         riser = fitting(s.id, "tee", "UNKNOWN", 1.0, view_id=2)
         t = build_takeoff("p", [s], [old], [riser], [], settings())
-        assert not any("flagged" in w for w in t.warnings)
+        assert not any("need review" in w or "needs review" in w for w in t.warnings)
 
     def test_unreviewed_sheets_with_items(self):
         a, b, c = sheet("P1.0", reviewed=False), sheet("P1.1", page_index=1), sheet("P2.0", page_index=2, reviewed=False)
@@ -899,9 +899,9 @@ class TestRiserAndDetailPipe:
         ]
         t = build_takeoff("p", [s], pipes, [], [], settings())
         assert t.summary.total_pipe_ft == pytest.approx(38.0)
-        assert ("P1.1: 3 pipe runs (24.5 LF) in riser or detail views are not counted because those views repeat "
+        assert ("P1.1: 3 pipes (24.5 LF) in riser or detail views are not counted because those views repeat "
                 "the plans. Vertical pipe is counted from the riser marks on the plans.") in t.warnings
-        assert not any(w.startswith("Existing (E) pipe") for w in t.warnings)
+        assert not any(w.startswith("Existing pipe") for w in t.warnings)
 
 
 class TestReferenceOnlyPipe:
@@ -918,7 +918,7 @@ class TestReferenceOnlyPipe:
                  pipe(level.id, 50.0, "SAN", 4.0, view_id=2), pipe(enlarged.id, 37.9, "SAN", 4.0, view_id=1)]
         t = build_takeoff("p", [level, enlarged], pipes, [], [], settings())
         assert t.summary.total_pipe_ft == pytest.approx(87.9)
-        assert ("P1.0: 2 pipe runs (37.9 LF) are in reference-only areas (drawn enlarged on P1.1) and are counted "
+        assert ("P1.0: 2 pipes (37.9 LF) are in reference-only areas (drawn enlarged on P1.1) and are counted "
                 "there, not here.") in t.warnings
         assert not any("riser or detail" in w for w in t.warnings)
 
@@ -953,7 +953,7 @@ class TestCorruptData:
         t = build_takeoff("p", [s], [pipe(s.id, 1e300), pipe(s.id, 10.0)], [], [],
                           settings(hanger_spacing_ft=8.0))
         assert t.summary.total_pipe_ft == pytest.approx(10.0)
-        assert any(w.startswith("1 pipe run was left out") for w in t.warnings)
+        assert any(w.startswith("1 pipe was left out") for w in t.warnings)
 
 
 class TestXlsxText:

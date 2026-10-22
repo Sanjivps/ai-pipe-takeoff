@@ -1806,11 +1806,11 @@ class _Detector:
                                  "are unknown.")
         no_size = sum(1 for p in pipes if p.size_in is None)
         if no_size:
-            self.warnings.append(f"{no_size} pipe run{'s have' if no_size != 1 else ' has'} no size. Review "
+            self.warnings.append(f"{no_size} pipe{'s have' if no_size != 1 else ' has'} no size. Review "
                                  f"{'them' if no_size != 1 else 'it'} and set the size.")
         no_sys = sum(1 for p in pipes if p.system == "UNKNOWN")
         if no_sys:
-            self.warnings.append(f"{no_sys} pipe run{'s have' if no_sys != 1 else ' has'} an unknown system. "
+            self.warnings.append(f"{no_sys} pipe{'s have' if no_sys != 1 else ' has'} no system. "
                                  f"Review {'them' if no_sys != 1 else 'it'} and set the system.")
         assumed = sum(1 for ln in self.lines for r in ln.runs
                       if r.size_src in ("family", "schedule", "pair", "typical", "main"))

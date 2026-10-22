@@ -151,7 +151,7 @@ def sorted_sheet_labels(labels: Iterable[str]) -> list[str]:
 
 
 def sheet_label(sheet: SheetOut) -> str:
-    """Human label of a sheet: its sheet number, else its 1-based page number."""
+    """Human label of a sheet: its sheet number, else "Sheet 3 (unnumbered)" (app.sheet_labels)."""
     number = (sheet.sheet_number or "").strip()
     return number if number else unnumbered_sheet_label(sheet.page_index)
 
@@ -601,22 +601,22 @@ def _pipe_lines(
 
     if existing_runs:
         warnings.add(
-            f"Existing (E) pipe is not included: {_plural(existing_runs, 'run')}, {existing_ft:,.1f} LF."
+            f"Existing pipe is not included: {_plural(existing_runs, 'pipe')}, {existing_ft:,.1f} LF."
         )
     if unknown_runs:
         warnings.add(
-            f"{_plural(unknown_runs, 'pipe run')} ({unknown_ft:,.1f} LF) {_verb(unknown_runs, 'has', 'have')} "
+            f"{_plural(unknown_runs, 'pipe')} ({unknown_ft:,.1f} LF) {_verb(unknown_runs, 'has', 'have')} "
             "no system. Set the system before you export."
         )
     if unsized_runs:
         warnings.add(
-            f"{_plural(unsized_runs, 'pipe run')} ({unsized_ft:,.1f} LF) {_verb(unsized_runs, 'has', 'have')} "
+            f"{_plural(unsized_runs, 'pipe')} ({unsized_ft:,.1f} LF) {_verb(unsized_runs, 'has', 'have')} "
             "no size. Set the size before you export."
         )
     if bad:
         warnings.add(
-            f"{_plural(bad, 'pipe run')} {_verb(bad, 'was', 'were')} left out because the drawn line or the "
-            "scale is not valid. Check the sheet scale and redraw the run."
+            f"{_plural(bad, 'pipe')} {_verb(bad, 'was', 'were')} left out because the drawn line or the "
+            "scale is not valid. Check the sheet scale and redraw the pipe."
         )
 
     pipe_lines: list[TakeoffLine] = []
@@ -775,7 +775,7 @@ def _fitting_lines(
             log.exception("takeoff: skipping fitting %s", getattr(fitting, "id", "?"))
             bad += 1
     if existing_skipped:
-        warnings.add(f"Existing (E) fittings are not included: {existing_skipped}.")
+        warnings.add(f"Existing fittings are not included: {existing_skipped}.")
     if suggestions:
         warnings.add(_suggestion_warning(suggestions, "fitting"))
     if bad:
@@ -953,7 +953,8 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
 
     groups: dict[str, list[SheetOut]] = defaultdict(list)
     for s in included:
-        groups[sheet_label(s)].append(s)
+        if (s.sheet_number or "").strip():  # unnumbered sheets of different sets are not copies
+            groups[sheet_label(s)].append(s)
     for base, group in groups.items():
         if len(group) < 2:
             continue
@@ -969,7 +970,7 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
         total = sum(n for _, n in flagged)
         shown = _listed([f"{label}: {n}" for label, n in flagged], more="more sheets")
         warnings.add(
-            f"{_plural(total, 'item')} {_verb(total, 'is', 'are')} still flagged for review ({shown}). "
+            f"{_plural(total, 'item')} still {_verb(total, 'needs', 'need')} review ({shown}). "
             "Open the sheet and check them before you export."
         )
     unreviewed = [ctx.labels[s.id] for s in included if not s.reviewed and tally(s).items > 0]
@@ -1020,25 +1021,25 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
         if not has_scale and not _is_nts(sheet) and (unmeasured or sheet.sheet_type in _MEASURED_SHEET_TYPES):
             if unmeasured:
                 warnings.add(
-                    f"{label} has no scale, so {_plural(unmeasured, 'pipe run')} {_verb(unmeasured, 'has', 'have')} "
+                    f"{label} has no scale, so {_plural(unmeasured, 'pipe')} {_verb(unmeasured, 'has', 'have')} "
                     "no length. Set the sheet scale to include them."
                 )
             else:
                 warnings.add(f"{label} has no scale. Set the sheet scale before measuring pipe.")
         elif unmeasured:
             warnings.add(
-                f"{label}: {_plural(unmeasured, 'pipe run')} {_verb(unmeasured, 'is', 'are')} in not-to-scale views "
+                f"{label}: {_plural(unmeasured, 'pipe')} {_verb(unmeasured, 'is', 'are')} in not-to-scale views "
                 f"(risers, details) and {_verb(unmeasured, 'has', 'have')} no length."
             )
         if t.ref_pipes:
             n = t.ref_pipes
             warnings.add(
-                f"{label}: {_plural(n, 'pipe run')} ({t.ref_ft:,.1f} LF) {_verb(n, 'is', 'are')} in reference-only "
+                f"{label}: {_plural(n, 'pipe')} ({t.ref_ft:,.1f} LF) {_verb(n, 'is', 'are')} in reference-only "
                 f"areas ({', '.join(t.ref_where)}) and {_verb(n, 'is', 'are')} counted there, not here."
             )
         if t.repeat_pipes:
             warnings.add(
-                f"{label}: {_plural(t.repeat_pipes, 'pipe run')} ({t.repeat_ft:,.1f} LF) in riser or detail views "
+                f"{label}: {_plural(t.repeat_pipes, 'pipe')} ({t.repeat_ft:,.1f} LF) in riser or detail views "
                 f"{_verb(t.repeat_pipes, 'is', 'are')} not counted because those views repeat the plans. "
                 "Vertical pipe is counted from the riser marks on the plans."
             )

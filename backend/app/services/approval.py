@@ -315,7 +315,7 @@ def open_issues(items: ProjectItems) -> list[str]:
             f"{audit.plural(n, 'sheet')} in the takeoff {'is' if n == 1 else 'are'} not marked reviewed ({shown})."
         )
     if flagged:
-        out.append(f"{audit.plural(flagged, 'item')} {'is' if flagged == 1 else 'are'} still flagged for review.")
+        out.append(f"{audit.plural(flagged, 'item')} still {'needs' if flagged == 1 else 'need'} review.")
     return out
 
 

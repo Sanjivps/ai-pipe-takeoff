@@ -27,7 +27,9 @@ and the counted fittings, with the first matching coupling rule (``ProjectSettin
 ``sticks = ceil(round(LF, 2) / stick)`` (no waste factor); couplings = sticks, plus one per
 fitting end for rules with ``per_fitting_end`` (no-hub cast iron: elbow / reducer 2, tee /
 wye 3, cross 4, each end at its own size). Lines are fittings with ``item_type="coupling"``
-and the derivation in ``basis``. Materials no rule matches get no couplings (and a warning).
+and the derivation in ``basis``, in words: ``3 for 25.00 LF of pipe at 1 per 10 ft, rounded up
++ 2 for fitting ends (No-hub cast iron rule)``. Materials no rule matches get no couplings (and
+a warning).
 """
 from __future__ import annotations
 
@@ -361,6 +363,15 @@ def _apportion(total: int, weights: dict[str, float]) -> dict[str, float]:
     return {k: float(v) for k, v in sorted(out.items()) if v > 0}
 
 
+def _lf_text(total: float, plan: float, vertical: float) -> str:
+    """"25.00 LF of pipe", "14.00 LF of vertical pipe", "39.00 LF of pipe (25.00 plan + 14.00 vertical)"."""
+    if not vertical:
+        return f"{total:,.2f} LF of pipe"
+    if round(plan, 2) <= 0:
+        return f"{total:,.2f} LF of vertical pipe"
+    return f"{total:,.2f} LF of pipe ({plan:,.2f} plan + {vertical:,.2f} vertical)"
+
+
 def coupling_lines(ctx: Any, pipe_lines: Sequence[TakeoffLine], counted_fittings: Sequence[FittingOut],
                    pipes: Sequence[PipeOut], settings: ProjectSettings, resolve: Resolve
                    ) -> tuple[list[TakeoffLine], list[str]]:
@@ -435,11 +446,9 @@ def coupling_lines(ctx: Any, pipe_lines: Sequence[TakeoffLine], counted_fittings
             continue
         parts = []
         if rule.per_stick:
-            lf_text = f"{total:.2f} LF" if not a.vertical_lf else \
-                f"{total:.2f} LF ({a.plan_lf:.2f} plan + {a.vertical_lf:.2f} vertical)"
-            parts.append(f"ceil({lf_text} / {a.stick:g} ft) = {sticks} stick{'s' if sticks != 1 else ''}")
+            parts.append(f"{sticks} for {_lf_text(total, a.plan_lf, a.vertical_lf)} at 1 per {a.stick:g} ft, rounded up")
         if rule.per_fitting_end:
-            parts.append(f"{ends} fitting end{'s' if ends != 1 else ''}")
+            parts.append(f"{ends} for fitting ends")
         label = size_label(size)
         head = f"{label} Coupling" if label else "Coupling"
         lines.append(TakeoffLine(

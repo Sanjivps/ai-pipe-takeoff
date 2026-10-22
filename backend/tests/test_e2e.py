@@ -230,7 +230,7 @@ def test_takeoff_totals_match_truth(runs):
     for k in truth_fx:
         assert abs(det_fx[k] - truth_fx[k]) <= max(1, 0.1 * truth_fx[k]), k
     assert abs(tk["takeoff_fittings"] - tk["truth_fittings_new"]) <= 0.1 * tk["truth_fittings_new"]
-    assert any(w.startswith("Existing (E) pipe is not included") for w in tk["warnings"])
+    assert any(w.startswith("Existing pipe is not included") for w in tk["warnings"])
 
     # including existing adds exactly the existing truth LF
     truth = load_truth("set_basic")

@@ -114,7 +114,9 @@ def test_couplings_per_stick_and_per_fitting_end():
     fits = [fitting(a.id, "elbow_90", "SAN", 4.0, x=100, y=100), fitting(a.id, "ball_valve", "CW", 1.0, x=50, y=300)]
     t = build_takeoff("p", [a], pipes, fits, [], settings(couplings=True))
     cpl = {line.system: line for line in _lines(t, "coupling")}
-    assert cpl["SAN"].quantity == 3 + 2 and cpl["SAN"].basis.startswith("ceil(25.00 LF / 10 ft) = 3 sticks + 2 fitting")
+    assert cpl["SAN"].quantity == 3 + 2 and cpl["SAN"].basis == (
+        "3 for 25.00 LF of pipe at 1 per 10 ft, rounded up + 2 for fitting ends (No-hub cast iron rule)")
+    assert "ceil" not in cpl["CW"].basis and "rounded up" in cpl["CW"].basis
     assert cpl["CW"].quantity == 3 and "No-hub" not in cpl["CW"].basis
     assert t.summary.fittings == 2  # the elbow and the valve; computed couplings are not counted there
     for line in t.lines:
@@ -202,3 +204,11 @@ def test_couplings_match_the_extended_truth_exactly():
     for line in _lines(t, "riser"):
         vert[f"{line.system}|{line.size_in:g}"] += line.quantity
     assert dict(vert) == truth["extended"]["vertical_lf_by_system_size"]
+
+
+def test_coupling_basis_names_plan_and_vertical_pipe_in_words():
+    from app.takeoff.vertical import _lf_text
+
+    assert _lf_text(25.0, 25.0, 0.0) == "25.00 LF of pipe"
+    assert _lf_text(14.0, 0.0, 14.0) == "14.00 LF of vertical pipe"
+    assert _lf_text(1239.0, 1225.0, 14.0) == "1,239.00 LF of pipe (1,225.00 plan + 14.00 vertical)"
