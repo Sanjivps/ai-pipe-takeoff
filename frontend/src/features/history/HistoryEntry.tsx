@@ -16,6 +16,7 @@ import {
   UserX,
   ScanSearch,
   Trash2,
+  Undo2,
   Upload,
   type LucideIcon,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ const ICONS: Record<AuditAction, LucideIcon> = {
   create: Plus,
   update: Pencil,
   delete: Trash2,
+  restore: Undo2,
   verify: CheckCircle2,
   bulk: Layers,
   find_similar: ScanSearch,

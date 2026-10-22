@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session
 
 from app import systems
 from app.models import Fitting, Fixture, Pipe, Sheet, new_id
+from app.models_audit import AuditEvent, AuditEventItem
 from app.schemas import (
     BulkItems,
+    ItemsRestore,
     FittingCreate,
     FittingUpdate,
     FixtureCreate,
@@ -425,6 +427,124 @@ def _record_bulk(
         after=after,
         items=items,
     )
+
+
+# ------------------------------------------------------------------------ restore
+
+def _confidence(value: Any) -> float:
+    try:
+        c = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    return min(max(c, 0.0), 1.0) if c == c else 1.0
+
+
+def _deleted_here(session: Session, sheet: Sheet, ids: list[str]) -> set[str]:
+    """The ``ids`` the change history shows deleted from ``sheet`` (single or bulk delete)."""
+    out: set[str] = set()
+    unique = list(dict.fromkeys(ids))
+    for i in range(0, len(unique), 500):  # stay below SQLite's bound-parameter limit
+        chunk = unique[i : i + 500]
+        out.update(session.scalars(
+            select(AuditEvent.entity_id).where(AuditEvent.sheet_id == sheet.id, AuditEvent.action == "delete",
+                                               AuditEvent.entity_id.in_(chunk))
+        ))
+        out.update(session.scalars(
+            select(AuditEventItem.entity_id)
+            .join(AuditEvent, AuditEventItem.event_id == AuditEvent.id)
+            .where(AuditEvent.sheet_id == sheet.id, AuditEvent.action == "delete", AuditEventItem.entity_id.in_(chunk))
+        ))
+    return out
+
+
+def _taken(session: Session, ids: list[str]) -> set[str]:
+    out: set[str] = set()
+    for model in (Pipe, Fitting, Fixture):
+        for i in range(0, len(ids), 500):
+            out.update(session.scalars(select(model.id).where(model.id.in_(ids[i : i + 500]))))
+    return out
+
+
+def restore_items(session: Session, sheet: Sheet, body: ItemsRestore) -> dict[str, list]:
+    """Undo of a delete: put the deleted items back as they were (same id, source,
+    confidence, status, view), not as new hand-placed items. Items the history does not show
+    deleted from this sheet, or whose id is in use again, are skipped (the caller recreates
+    those). Pipe lengths are measured with the sheet's current scale; the auto fittings on a
+    restored pipe follow it again. Returns the restored rows by kind."""
+    ids = [i.id for i in (*body.pipes, *body.fittings, *body.fixtures)]
+    allowed = _deleted_here(session, sheet, ids) - _taken(session, ids)
+    page = _page(sheet)
+    views = sheet.views or []
+    resolver = ScaleResolver.for_sheet(sheet)
+    restored: dict[str, list] = {"pipe": [], "fitting": [], "fixture": []}
+    seen: set[str] = set()
+
+    def wanted(item_id: str) -> bool:
+        if item_id not in allowed or item_id in seen:
+            return False
+        seen.add(item_id)
+        return True
+
+    for p in body.pipes:
+        if not wanted(p.id):
+            continue
+        pts = validation.points(p.points, page=page)
+        view_id = p.view_id if p.view_id is not None else view_for_points(pts, views)
+        pipe = Pipe(
+            id=p.id, sheet_id=sheet.id, points=[list(x) for x in pts],
+            system=validation.system_code(p.system), size_in=validation.snap_size(p.size_in),
+            existing=bool(p.existing), material=_text(p.material, 200), notes=p.notes, view_id=view_id,
+            style=_text(p.style, 300), confidence=_confidence(p.confidence), source=p.source, status=p.status,
+            meta={"material_text": p.material_label} if p.material_label else {},
+            length_ft=resolver.length_ft(pts, view_id),
+        )
+        session.add(pipe)
+        restored["pipe"].append(pipe)
+    for f in body.fittings:
+        if not wanted(f.id):
+            continue
+        validation.points([(f.x, f.y)], min_points=1, page=page)
+        fitting = Fitting(
+            id=f.id, sheet_id=sheet.id, x=float(f.x), y=float(f.y), type=validation.fitting_type(f.type),
+            system=validation.system_code(f.system), size_in=validation.snap_size(f.size_in),
+            size2_in=validation.snap_size(f.size2_in), existing=bool(f.existing),
+            view_id=f.view_id if f.view_id is not None else view_for_points([(f.x, f.y)], views),
+            confidence=_confidence(f.confidence), source=f.source, status=f.status,
+            meta={"suggestion": f.source} if f.source == persistence.DETECTOR_SOURCE else {},
+        )
+        risers.apply_fitting_meta(fitting, {"tag": f.tag, **({"riser": f.riser} if f.riser else {})})
+        session.add(fitting)
+        restored["fitting"].append(fitting)
+    for x in body.fixtures:
+        if not wanted(x.id):
+            continue
+        bbox = validation.bbox(x.bbox, page=page)
+        fixture = Fixture(
+            id=x.id, sheet_id=sheet.id, bbox=list(bbox), type=validation.fixture_type(x.type),
+            tag=_fixture_tag(x.tag), system=x.system, view_id=x.view_id if x.view_id is not None
+            else view_for_bbox(bbox, views), confidence=_confidence(x.confidence), source=x.source,
+            status=x.status, meta={"suggestion": x.source} if x.source == persistence.DETECTOR_SOURCE else {},
+        )
+        session.add(fixture)
+        restored["fixture"].append(fixture)
+
+    if not seen:
+        return restored
+    followed = 0
+    if restored["pipe"]:  # the auto fittings a restored pipe joined follow it again
+        followed = fitting_sync.resync_fittings(session, sheet, [p.points for p in restored["pipe"]],
+                                                skip_ids=[f.id for f in restored["fitting"]])
+    rows = [(k, r) for k, v in restored.items() for r in v]
+    if len(rows) == 1:
+        kind, row = rows[0]
+        state = audit.state_of(kind, row)
+        audit.record(
+            session, project_id=sheet.project_id, sheet=sheet, entity_type=kind, entity_id=row.id, action="restore",
+            summary=audit.restored_summary(kind, state) + audit.followed_suffix(followed), after=state,
+        )
+    else:
+        _record_bulk(session, sheet, "restore", restored, f"Restored {_counts(restored)}", None, None, followed)
+    return restored
 
 
 def _select(session: Session, model, sheet_id: str, ids: list[str]) -> list:

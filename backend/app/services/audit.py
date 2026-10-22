@@ -352,6 +352,13 @@ def deleted_summary(kind: str, d: Mapping[str, Any]) -> str:
     return f"Deleted {item_phrase(kind, d)}"
 
 
+def restored_summary(kind: str, d: Mapping[str, Any]) -> str:
+    if kind == "pipe":
+        length = feet(d.get("length_ft"))
+        return f"Restored {pipe_phrase(d)}" + (f" ({length})" if length else "")
+    return f"Restored {item_phrase(kind, d)}"
+
+
 _DESCRIPTIVE = {
     "pipe": {"size_in", "system"},
     "fitting": {"type", "system", "size_in", "size2_in"},

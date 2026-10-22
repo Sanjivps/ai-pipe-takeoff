@@ -553,6 +553,17 @@ export interface BulkItems {
   type?: string | null;
 }
 
+/**
+ * Undo of a delete (`POST /sheets/{id}/items/restore`): the deleted items as the API returned
+ * them. They come back with the same ids, source, confidence and status; items the history
+ * does not show deleted from the sheet are skipped (the caller recreates those).
+ */
+export interface ItemsRestore {
+  pipes?: PipeOut[];
+  fittings?: FittingOut[];
+  fixtures?: FixtureOut[];
+}
+
 export interface StyleStatOut {
   style: string;
   width: number;

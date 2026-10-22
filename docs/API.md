@@ -112,6 +112,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | PATCH | `/fixtures/{id}` | `FixtureUpdate` | `FixtureOut` |
 | DELETE | `/fixtures/{id}` | | 204 |
 | POST | `/sheets/{sid}/items/bulk` | `BulkItems` | `SheetDetail` |
+| POST | `/sheets/{sid}/items/restore` | `ItemsRestore` (`pipes`, `fittings`, `fixtures` as returned before the delete) | `SheetDetail` (undo of a delete: the items back with the same ids, source, confidence and status; only items the history shows deleted from this sheet and whose id is free; history action `restore`, which cancels the deletion in the correction effort) |
 | POST | `/sheets/{sid}/fixtures/find-similar` | `FindSimilarRequest` | `FindSimilarResult` — `created` (new manual fixtures) and `already_counted` (matches an existing fixture already stands for: same box, or a detected fixture placed at its tag next to the symbol) |
 | POST | `/sheets/{sid}/fixtures/find-similar/jobs` | `FindSimilarRequest` | `JobOut` (202, kind `find_similar`) — the same search as a background job with progress (the web app uses it for `scope: "project"`); poll `GET /jobs/{jid}/find-similar`. Bad input is refused up front (422); 409 while another count-by-example runs in the project. The history event names the person who started it |
 

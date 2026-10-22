@@ -1132,6 +1132,55 @@ def test_inferred_half_size_scale_round_trips_and_replaces_the_scan_warning(clie
     assert d["sheet"]["warnings"].count(inferred.warning) == 1
 
 
+def test_undo_of_a_delete_restores_the_detected_items_as_they_were(client, analyzed):
+    """Undo restores the original records (same id, source, confidence, status), not new
+    hand-placed items; the history says 'Restored' and the deletion no longer counts."""
+    sid = analyzed["plan"]["id"]
+    d = _detail(client, sid)
+    pipe = next(p for p in d["pipes"] if p["source"] == "auto")
+    assert client.delete(f"/api/pipes/{pipe['id']}").status_code == 204
+    r = client.post(f"/api/sheets/{sid}/items/restore", json={"pipes": [pipe]})
+    assert r.status_code == 200, r.text
+    back = next(p for p in r.json()["pipes"] if p["id"] == pipe["id"])
+    for key in ("source", "status", "confidence", "system", "size_in", "view_id", "length_ft", "points"):
+        assert back[key] == pipe[key], key
+    events = client.get(f"/api/sheets/{sid}/history").json()
+    assert events[0]["action"] == "restore" and events[0]["entity_id"] == pipe["id"]
+    assert events[0]["summary"].startswith("Restored ")
+
+    # several items deleted together come back together
+    d = _detail(client, sid)
+    pipes, fittings = d["pipes"][:2], d["fittings"][:1]
+    body = {"op": "delete", "pipe_ids": [p["id"] for p in pipes], "fitting_ids": [f["id"] for f in fittings]}
+    assert client.post(f"/api/sheets/{sid}/items/bulk", json=body).status_code == 200
+    r = client.post(f"/api/sheets/{sid}/items/restore", json={"pipes": pipes, "fittings": fittings})
+    got = r.json()
+    assert {p["id"] for p in pipes} <= {p["id"] for p in got["pipes"]}
+    assert {f["id"] for f in fittings} <= {f["id"] for f in got["fittings"]}
+    restored = next(f for f in got["fittings"] if f["id"] == fittings[0]["id"])
+    assert (restored["source"], restored["confidence"]) == (fittings[0]["source"], fittings[0]["confidence"])
+
+    # only what the history shows deleted from this sheet, and only once
+    again = client.post(f"/api/sheets/{sid}/items/restore", json={"pipes": [pipe]}).json()
+    assert [p["id"] for p in again["pipes"]].count(pipe["id"]) == 1
+    forged = {**pipe, "id": "f" * 32, "source": "auto", "confidence": 0.99}
+    out = client.post(f"/api/sheets/{sid}/items/restore", json={"pipes": [forged]}).json()
+    assert all(p["id"] != forged["id"] for p in out["pipes"])
+
+
+def test_restore_cancels_the_deletion_in_correction_effort(client, analyzed):
+    from app.services import benchmarks as bench
+
+    sid = analyzed["plan"]["id"]
+    fixture = _detail(client, sid)["fixtures"][0]
+    assert client.delete(f"/api/fixtures/{fixture['id']}").status_code == 204
+    client.post(f"/api/sheets/{sid}/items/restore", json={"fixtures": [fixture]})
+    with db.session_scope() as s:
+        effort = bench._history_effort(s, analyzed["pid"], {})
+    sheet = next(e for e in effort.sheets if e.sheet_id == sid)
+    assert sheet.deletions == 0 and sheet.additions == 0
+
+
 # ------------------------------------------------------------------ fittings follow pipes
 
 @pytest.fixture()

@@ -1,7 +1,8 @@
 /**
  * Undoable item commands. Each builder returns a `Command` for an operation that has ALREADY
  * been executed; `undo`/`redo` re-issue API calls through `ItemOps`. Ids are resolved through
- * `IdAliases` at call time, because undoing a delete recreates the item under a new id.
+ * `IdAliases` at call time: undoing a delete restores the item under its own id, but where the
+ * server cannot restore it (an older server) it is recreated under a new id.
  */
 import type {
   BulkItems,
@@ -11,6 +12,7 @@ import type {
   FixtureCreate,
   FixtureOut,
   FixtureUpdate,
+  ItemsRestore,
   ItemStatus,
   PipeCreate,
   PipeOut,
@@ -48,6 +50,11 @@ export interface ItemOps {
   update<K extends ItemKind>(kind: K, id: string, patch: UpdateBodies[K]): Promise<void>;
   remove(kind: ItemKind, id: string): Promise<void>;
   bulk(body: BulkItems, sheetId?: string): Promise<void>;
+  /**
+   * Undo of a delete: put the items back as they were (same id, source, confidence). Resolves
+   * to the ids now on the sheet; an item missing from it was not restored.
+   */
+  restore?(body: ItemsRestore): Promise<Set<string>>;
 }
 
 export interface CommandContext {
@@ -195,11 +202,35 @@ async function recreate(ctx: CommandContext, entry: AnyItem): Promise<void> {
   }
 }
 
+/**
+ * Bring deleted `entries` back: restored as they were (same id, source, confidence, status)
+ * where the server can; recreated as new items otherwise.
+ */
+async function restoreOrRecreate(ctx: CommandContext, entries: readonly AnyItem[]): Promise<void> {
+  let back = new Set<string>();
+  if (ctx.ops.restore) {
+    const body: Required<ItemsRestore> = { pipes: [], fittings: [], fixtures: [] };
+    for (const e of entries) {
+      const item = { ...e.item, id: ctx.aliases.resolve(e.item.id) };
+      if (e.kind === 'pipe') body.pipes.push(item as PipeOut);
+      else if (e.kind === 'fitting') body.fittings.push(item as FittingOut);
+      else body.fixtures.push(item as FixtureOut);
+    }
+    try {
+      back = await ctx.ops.restore(body);
+    } catch {
+      back = new Set(); // e.g. a server without the restore endpoint: recreate below
+    }
+  }
+  const rest = entries.filter((e) => !back.has(ctx.aliases.resolve(e.item.id)));
+  await runLimited(rest.map((entry) => () => recreate(ctx, entry)));
+}
+
 /** `entry` was deleted. */
 export function deletedCommand(ctx: CommandContext, entry: AnyItem, label: string): Command {
   return {
     label,
-    undo: () => recreate(ctx, entry),
+    undo: () => restoreOrRecreate(ctx, [entry]),
     redo: () => ctx.ops.remove(entry.kind, ctx.aliases.resolve(entry.item.id)),
   };
 }
@@ -249,9 +280,7 @@ export function bulkDeletedCommand(
 ): Command {
   return {
     label,
-    undo: async () => {
-      await runLimited(entries.map((entry) => () => recreate(ctx, entry)));
-    },
+    undo: () => restoreOrRecreate(ctx, entries),
     redo: () => ctx.ops.bulk({ op: 'delete', ...idsByKind(ctx, entries) }),
   };
 }

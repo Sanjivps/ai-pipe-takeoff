@@ -368,6 +368,16 @@ class BulkItems(BaseModel):
     type: Optional[str] = None
 
 
+class ItemsRestore(BaseModel):
+    """Undo of a delete: the deleted items exactly as the API returned them. They come back
+    with the same ids, source, confidence and review status (not as new hand-placed items).
+    Only items the change history shows deleted from this sheet are restored."""
+
+    pipes: list[PipeOut] = Field(default_factory=list, max_length=5000)
+    fittings: list[FittingOut] = Field(default_factory=list, max_length=5000)
+    fixtures: list[FixtureOut] = Field(default_factory=list, max_length=5000)
+
+
 class StyleStatOut(BaseModel):
     style: str
     width: float

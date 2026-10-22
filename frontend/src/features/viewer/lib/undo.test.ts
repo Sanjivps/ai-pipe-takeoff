@@ -344,6 +344,50 @@ describe('item commands', () => {
     expect(server.rows.size).toBe(0);
   });
 
+  it('delete -> undo restores the original record where the server can, recreates the rest', async () => {
+    const server = fakeServer();
+    const restorable = new Set(['p1']);
+    const ops: ItemOps = {
+      ...server.ops,
+      restore: (body) => {
+        server.calls.push('restore');
+        const back = new Set<string>();
+        for (const item of [...(body.pipes ?? []), ...(body.fixtures ?? [])]) {
+          if (!restorable.has(item.id)) continue;
+          server.rows.set(item.id, { ...item });
+          back.add(item.id);
+        }
+        return Promise.resolve(back);
+      },
+    };
+    const ctx: CommandContext = { ops, aliases: new IdAliases() };
+    const p1 = makePipe({ id: 'p1', source: 'auto', confidence: 0.9 });
+    const f1 = makeFixture({ id: 'f1' });
+    const cmd = bulkDeletedCommand(
+      ctx,
+      [
+        { kind: 'pipe', item: p1 },
+        { kind: 'fixture', item: f1 },
+      ],
+      'Delete',
+    );
+    await cmd.undo();
+    expect(server.rows.get('p1')).toMatchObject({ id: 'p1', source: 'auto', confidence: 0.9 });
+    expect(ctx.aliases.resolve('p1')).toBe('p1');
+    // f1 was refused: recreated under a new id that later commands follow.
+    expect(ctx.aliases.resolve('f1')).not.toBe('f1');
+    expect(server.calls).toEqual(['restore', 'create fixture']);
+
+    // A server without the endpoint (the call fails): everything is recreated.
+    const old = fakeServer();
+    const ctx2: CommandContext = {
+      ops: { ...old.ops, restore: () => Promise.reject(new Error('404')) },
+      aliases: new IdAliases(),
+    };
+    await deletedCommand(ctx2, { kind: 'pipe', item: p1 }, 'Delete').undo();
+    expect(old.calls).toEqual(['create pipe']);
+  });
+
   it('bulk change -> undo restores each item individually; redo re-applies in bulk', async () => {
     const server = fakeServer();
     const ctx: CommandContext = { ops: server.ops, aliases: new IdAliases() };

@@ -15,6 +15,7 @@ from app.schemas import (
     FixtureCreate,
     FixtureOut,
     FixtureUpdate,
+    ItemsRestore,
     PipeCreate,
     PipeOut,
     PipeUpdate,
@@ -107,6 +108,15 @@ def delete_fixture(fixture_id: str, session: DB) -> Response:
 def bulk_items(sheet_id: str, body: BulkItems, session: DB) -> SheetDetail:
     sheet = get_or_404(session, Sheet, sheet_id)
     items.apply_bulk(session, sheet, body)
+    session.commit()
+    return sheet_detail(session, sheet)
+
+
+@router.post("/sheets/{sheet_id}/items/restore", response_model=SheetDetail)
+def restore_items(sheet_id: str, body: ItemsRestore, session: DB) -> SheetDetail:
+    """Undo of a delete: the deleted items back with their ids, source and confidence."""
+    sheet = get_or_404(session, Sheet, sheet_id)
+    items.restore_items(session, sheet, body)
     session.commit()
     return sheet_detail(session, sheet)
 

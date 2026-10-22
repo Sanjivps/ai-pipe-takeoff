@@ -23,6 +23,8 @@ export type AuditAction =
   | 'create'
   | 'update'
   | 'delete'
+  /** Undo of a delete: the same items back (same ids, source and confidence). */
+  | 'restore'
   | 'verify'
   | 'bulk'
   | 'find_similar'

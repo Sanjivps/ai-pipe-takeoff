@@ -194,15 +194,15 @@ export function changeRows(
     const field = FIELDS[key]!;
     const hasBefore = key in before;
     const hasAfter = key in after;
-    if (event.action === 'create' && !hasAfter) continue;
-    const b =
-      hasBefore && event.action !== 'create' ? field.format(before[key], names, kind) : null;
+    const added = event.action === 'create' || event.action === 'restore';
+    if (added && !hasAfter) continue;
+    const b = hasBefore && !added ? field.format(before[key], names, kind) : null;
     const a = hasAfter && event.action !== 'delete' ? field.format(after[key], names, kind) : null;
     if (b === a || (b === null && a === '—')) continue;
     rows.push({ label: field.label, before: b, after: a });
   }
   // Creation / deletion snapshots: keep them short and useful.
-  if (event.action === 'create' || event.action === 'delete') {
+  if (event.action === 'create' || event.action === 'delete' || event.action === 'restore') {
     return rows.filter((r) => r.label !== 'Status' && r.label !== 'Note');
   }
   return rows;

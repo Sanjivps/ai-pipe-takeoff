@@ -20,6 +20,7 @@ import {
   useDeleteFitting,
   useDeleteFixture,
   useDeletePipe,
+  useRestoreItems,
   useUpdateFitting,
   useUpdateFixture,
   useUpdatePipe,
@@ -31,6 +32,7 @@ import type {
   FixtureCreate,
   FixtureUpdate,
   ItemKind,
+  ItemsRestore,
   PipeCreate,
   PipeUpdate,
 } from '@/api/types';
@@ -53,6 +55,7 @@ export function useItemOps(sheetId: string, projectId: string): ItemOps {
     updateFixture: useUpdateFixture(sheetId),
     deleteFixture: useDeleteFixture(sheetId),
     bulk: useBulkItems(sheetId),
+    restore: useRestoreItems(sheetId),
   };
   // Mutation objects change identity every render; read the latest through a ref.
   const ref = useRef(mutations);
@@ -140,6 +143,14 @@ export function useItemOps(sheetId: string, projectId: string): ItemOps {
       await ref.current.bulk.mutateAsync(body);
     };
 
-    return { create, update, remove, bulk };
+    /** Undo of a delete on this sheet: the ids that came back as they were. */
+    const restore = async (body: ItemsRestore): Promise<Set<string>> => {
+      const detail = await ref.current.restore.mutateAsync(body);
+      return new Set(
+        [...detail.pipes, ...detail.fittings, ...detail.fixtures].map((item) => item.id),
+      );
+    };
+
+    return { create, update, remove, bulk, restore };
   }, [qc, sheetId, projectId]);
 }

@@ -506,6 +506,8 @@ def _history_effort(session: Session, project_id: str, labels: dict[str, str]) -
             e.additions += n
         elif is_items and action == "delete":
             e.deletions += n
+        elif is_items and action == "restore":  # undo of a delete: the deletion is cancelled
+            e.deletions = max(0, e.deletions - n)
         elif is_items and action == "update":
             e.edits += n
         elif action == "verify":

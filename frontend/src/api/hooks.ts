@@ -41,6 +41,7 @@ import type {
   FixtureCreate,
   FixtureOut,
   FixtureUpdate,
+  ItemsRestore,
   JobOut,
   PipeCreate,
   PipeOut,
@@ -920,6 +921,28 @@ export function useBulkItems(sheetId: string) {
       invalidateDerivedForSheet(qc, sheetId);
       // Nothing new is due (the response carries the fittings), but a refresh another edit
       // left pending while this one ran happens now.
+      refreshFittingsWhenIdle(qc, sheetId, false);
+    },
+  });
+}
+
+/**
+ * Undo of a delete: put the deleted items back as they were (same ids, source, confidence).
+ * The server's sheet (with the restored items, fittings re-derived) replaces the cache.
+ */
+export function useRestoreItems(sheetId: string) {
+  const qc = useQueryClient();
+  const key = queryKeys.sheetDetail(sheetId);
+  return useMutation({
+    mutationKey: itemMutationKey(sheetId),
+    mutationFn: (body: ItemsRestore) => api.restoreItems(sheetId, body),
+    meta: { errorMessage: 'Couldn’t bring the deleted items back' },
+    onMutate: async () => {
+      await holdSheetRefetch(qc, sheetId);
+    },
+    onSuccess: (detail) => qc.setQueryData(key, detail),
+    onSettled: () => {
+      invalidateDerivedForSheet(qc, sheetId);
       refreshFittingsWhenIdle(qc, sheetId, false);
     },
   });

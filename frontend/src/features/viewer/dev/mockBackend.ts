@@ -17,6 +17,7 @@ import type {
   FittingOut,
   FixtureCreate,
   FixtureOut,
+  ItemsRestore,
   JobOut,
   PipeCreate,
   PipeOut,
@@ -197,6 +198,8 @@ function route(method: string, path: string, body: unknown): Response {
     if (sub === 'fixtures' && method === 'POST')
       return json(createFixture(detail, body as FixtureCreate), 201);
     if (sub === 'items/bulk' && method === 'POST') return json(bulk(detail, body as BulkItems));
+    if (sub === 'items/restore' && method === 'POST')
+      return json(restore(detail, body as ItemsRestore));
     if (sub === 'fixtures/find-similar' && method === 'POST')
       return json(findSimilar(detail, body as FindSimilarRequest));
     return notFound('Endpoint');
@@ -303,6 +306,18 @@ function updateItem(
   list[index] = next;
   (detail as unknown as Record<string, unknown>)[kind] = list;
   return next;
+}
+
+/** Undo of a delete: the items back as they were (ids not on the sheet already). */
+function restore(detail: SheetDetail, body: ItemsRestore): SheetDetail {
+  const taken = new Set([...detail.pipes, ...detail.fittings, ...detail.fixtures].map((i) => i.id));
+  const fresh = <T extends { id: string }>(items: T[] | undefined): T[] =>
+    (items ?? []).filter((i) => !taken.has(i.id)).map((i) => ({ ...i, sheet_id: detail.sheet.id }));
+  detail.pipes = [...detail.pipes, ...fresh(body.pipes)];
+  detail.fittings = [...detail.fittings, ...fresh(body.fittings)];
+  detail.fixtures = [...detail.fixtures, ...fresh(body.fixtures)];
+  touch(detail);
+  return detail;
 }
 
 function bulk(detail: SheetDetail, body: BulkItems): SheetDetail {

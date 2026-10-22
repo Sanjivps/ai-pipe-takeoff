@@ -23,6 +23,7 @@ import type {
   FixtureOut,
   FixtureUpdate,
   Health,
+  ItemsRestore,
   JobOut,
   Meta,
   PipeCreate,
@@ -420,6 +421,9 @@ export const deleteFixture = (fixtureId: string) =>
 
 export const bulkItems = (sheetId: string, body: BulkItems) =>
   apiFetch<SheetDetail>(`/sheets/${enc(sheetId)}/items/bulk`, { method: 'POST', body });
+
+export const restoreItems = (sheetId: string, body: ItemsRestore) =>
+  apiFetch<SheetDetail>(`/sheets/${enc(sheetId)}/items/restore`, { method: 'POST', body });
 
 export const findSimilar = (sheetId: string, body: FindSimilarRequest) =>
   apiFetch<FindSimilarResult>(`/sheets/${enc(sheetId)}/fixtures/find-similar`, {

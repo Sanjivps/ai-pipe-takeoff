@@ -21,6 +21,7 @@ AuditAction = Literal[
     "create",
     "update",
     "delete",
+    "restore",  # undo of a delete: the same items back (same ids, source, confidence)
     "verify",
     "bulk",
     "find_similar",

@@ -432,6 +432,48 @@ describe('SheetViewer', () => {
     expect(await screen.findByRole('complementary', { name: 'Sheet details' })).toBeInTheDocument();
   });
 
+  it('undoing a delete restores the detected item as it was, not as a hand-placed one', async () => {
+    const sink = makeFixture({
+      id: 'x-js',
+      type: 'mop_sink',
+      tag: 'JS',
+      source: 'auto',
+      status: 'auto',
+      confidence: 0.95,
+      bbox: [600, 600, 640, 640],
+    });
+    const { user, api, state } = setup(detail({ fixtures: [sink] }), {
+      'DELETE /api/fixtures/:id': ({ params }) => {
+        state.detail = {
+          ...state.detail,
+          fixtures: state.detail.fixtures.filter((f) => f.id !== params.id),
+        };
+        return { status: 204 };
+      },
+      [`POST /api/sheets/${SHEET_ID}/items/restore`]: ({ body }) => {
+        const b = body as { fixtures?: (typeof sink)[] };
+        state.detail = {
+          ...state.detail,
+          fixtures: [...state.detail.fixtures, ...(b.fixtures ?? [])],
+        };
+        return state.detail;
+      },
+    });
+    const table = await screen.findByRole('region', { name: 'Items' });
+    await user.click(within(table).getByRole('tab', { name: /Fixtures/ }));
+    await user.click(within(table).getByRole('row', { name: /JS/ }));
+    await user.keyboard('{Delete}');
+    await waitFor(() => expect(state.detail.fixtures).toHaveLength(0));
+
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => expect(state.detail.fixtures).toHaveLength(1));
+    const restore = api.calls.find((c) => c.path === `/api/sheets/${SHEET_ID}/items/restore`);
+    expect(restore?.body).toMatchObject({
+      fixtures: [{ id: 'x-js', source: 'auto', status: 'auto', confidence: 0.95 }],
+    });
+    expect(api.calls.some((c) => c.method === 'POST' && c.path.endsWith('/fixtures'))).toBe(false);
+  });
+
   it('explains flattened (raster) sheets and keeps the manual tools', async () => {
     setup(
       makeSheetDetail({
