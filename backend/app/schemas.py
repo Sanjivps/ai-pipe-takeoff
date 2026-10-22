@@ -149,7 +149,7 @@ class ScaleOut(BaseModel):
     pts_per_ft: Optional[float] = None
     text: Optional[str] = None
     # text = scale note; measured = from dimension strings; calibrated = set by the estimator
-    source: Literal["text", "measured", "calibrated", "llm", "default", "none"] = "none"
+    source: Literal["text", "measured", "inferred", "calibrated", "llm", "default", "none"] = "none"
     nts: bool = False
     confidence: float = 0.0
     warning: Optional[str] = None

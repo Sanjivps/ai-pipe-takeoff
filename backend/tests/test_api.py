@@ -1101,6 +1101,37 @@ def test_first_analysis_keeps_work_done_while_the_sheet_was_pending(client, anal
     assert NO_SCALE_WARNING not in d["sheet"]["warnings"]
 
 
+def test_inferred_half_size_scale_round_trips_and_replaces_the_scan_warning(client, analyzed):
+    """A traced half-size scan: the scale estimated from the lettering is 'inferred' (not
+    'measured'), and its warning replaces the generic scanned-print warning."""
+    from app.pipeline.types import ScaleInfo, SheetAnalysis, View
+    from app.services import persistence
+
+    sid = analyzed["plan"]["id"]
+    half = persistence.scale_views.scanned_half_size_warning(17 * 72, 11 * 72)
+    assert half
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        sheet.is_raster, sheet.width, sheet.height = True, 17 * 72.0, 11 * 72.0
+        sheet.warnings = [half]
+        sheet.scale = scales.coerce_scale({"warning": half})
+    inferred = ScaleInfo(pts_per_ft=9.0, text='1/4" = 1\'-0"', source="inferred", confidence=0.45,
+                         warning="This 11x17 sheet looks like a half-size print: its lettering is only .03\" tall.")
+    analysis = SheetAnalysis(
+        meta=SheetMeta(sheet_number="P1.0", sheet_type="plan"),
+        views=[View(id=1, bbox=(0, 0, 1224, 792), kind="plan", scale=inferred)],
+        scale=inferred,
+        warnings=[half, "Detected from a scanned image."],
+    )
+    with db.session_scope() as s:
+        persistence.apply_analysis(s, s.get(Sheet, sid), analysis, keep_reviewed=True)
+    d = _detail(client, sid)
+    assert d["sheet"]["scale"]["source"] == "inferred" and d["sheet"]["scale"]["pts_per_ft"] == pytest.approx(9.0)
+    assert d["sheet"]["views"][0]["scale"]["source"] == "inferred"
+    assert half not in d["sheet"]["warnings"]
+    assert d["sheet"]["warnings"].count(inferred.warning) == 1
+
+
 # ------------------------------------------------------------------ fittings follow pipes
 
 @pytest.fixture()

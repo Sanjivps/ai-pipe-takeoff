@@ -175,7 +175,7 @@ def test_no_reference_without_a_closed_outline():
 def test_reduced_print_without_dimensions_halves_the_noted_scale_with_a_warning():
     v = sv.detect_views(reduced_print_plan())[0]
     assert v.scale.pts_per_ft == pytest.approx(6.75)  # 3/16" note -> 3/32" = 1'-0"
-    assert v.scale.source == "measured" and v.scale.confidence <= 0.5
+    assert v.scale.source == "inferred" and v.scale.confidence <= 0.5
     w = v.scale.warning or ""
     assert "half-size print" in w and "3/32\" = 1'-0\"" in w and "3/16\" = 1'-0\"" in w and "calibrating" in w
     assert sv.primary_scale([v]).pts_per_ft == pytest.approx(6.75)

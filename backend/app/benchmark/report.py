@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Optional, Sequence, Union
 
 from app.benchmark.compare import CATEGORY_LABELS, STATUS_LABELS, fitting_name, fixture_name
+from app.pipeline.scale_views import describe_scale, parse_scale_text
 from app.schemas import DocumentOut, SheetOut, Takeoff
 from app.schemas_benchmark import Comparison, ComparisonRow, ManualLine
 from app.systems import SYSTEMS, size_label
@@ -157,11 +158,17 @@ def _scale(s: SheetOut) -> str:
     source = {
         "text": "from the scale note",
         "measured": "measured from dimensions",
+        "inferred": "estimated from lettering size (half-size print)",
         "calibrated": "calibrated by the estimator",
         "llm": "read by the AI assist",
         "default": "default",
     }.get(sc.source, sc.source)
-    text = sc.text or f"{sc.pts_per_ft / 72 * 12:g}\" = 1'-0\""
+    # The scale in use wins over the note: a half-size print measures (or is estimated) at
+    # half the noted scale.
+    text = sc.text or describe_scale(sc.pts_per_ft)
+    noted = parse_scale_text(sc.text) if sc.text else None
+    if noted is not None and noted.pts_per_ft and abs(noted.pts_per_ft / sc.pts_per_ft - 1.0) > 0.03:
+        text = f"{describe_scale(sc.pts_per_ft)}, noted as {sc.text}"
     return f"{text} ({source})"
 
 

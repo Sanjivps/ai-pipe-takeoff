@@ -47,7 +47,18 @@ export type SheetStatus = 'pending' | 'analyzing' | 'ready' | 'skipped' | 'error
 export type DocumentKind = 'vector' | 'raster' | 'mixed';
 export type JobKind = 'analyze_document' | 'reanalyze_sheet' | 'find_similar';
 /** `measured` = derived from dimension strings on the drawing. */
-export type ScaleSource = 'text' | 'measured' | 'calibrated' | 'llm' | 'default' | 'none';
+/**
+ * text: scale note; measured: from dimension strings; inferred: estimated from the lettering
+ * height (a half-size print with nothing to measure); calibrated: set by the estimator.
+ */
+export type ScaleSource =
+  | 'text'
+  | 'measured'
+  | 'inferred'
+  | 'calibrated'
+  | 'llm'
+  | 'default'
+  | 'none';
 export type ViewKind = 'plan' | 'riser' | 'detail' | 'other';
 
 /** Disciplines produced by the sheet classifier (`pipeline/types.py::Discipline`). */

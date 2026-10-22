@@ -379,7 +379,7 @@ def _reduced_print(s: ScaleInfo, cap: Optional[float], fmt: str) -> Optional[Sca
     return replace(
         s,
         pts_per_ft=corrected,
-        source="measured",
+        source="inferred",  # from the lettering height, not measured from dimensions
         confidence=0.45,
         warning=(f"This {fmt} sheet looks like a half-size print: its lettering is only {_fmt_inches(cap)} tall, "
                  f"well below the 3/32\" (.09\") lettering of a full-size drawing, and there are no dimensions to "

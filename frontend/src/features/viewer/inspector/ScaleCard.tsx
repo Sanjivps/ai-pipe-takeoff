@@ -22,6 +22,7 @@ import { useViewerServices } from '../state/context';
 const SOURCE_LABEL: Record<ScaleSource, string> = {
   text: 'Read from the drawing',
   measured: 'Measured from dimensions on the drawing',
+  inferred: 'Estimated from lettering size (looks like a half-size print). Calibrate to confirm',
   calibrated: 'Set by you',
   llm: 'Read by AI from the title block',
   default: 'Project default',

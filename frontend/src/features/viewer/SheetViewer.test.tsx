@@ -148,6 +148,32 @@ describe('SheetViewer', () => {
     expect(vent).not.toHaveTextContent(/0'-0"\s*\+/);
   });
 
+  it('calls a scale estimated from the lettering "Estimated", not measured', async () => {
+    const { user } = setup(
+      detail({
+        sheet: makeSheet({
+          id: SHEET_ID,
+          sheet_number: 'P1.0A',
+          scale: {
+            pts_per_ft: 9,
+            text: '1/4" = 1\'-0"',
+            source: 'inferred',
+            nts: false,
+            confidence: 0.45,
+            warning: 'This 11x17 sheet looks like a half-size print.',
+          },
+        }),
+      }),
+    );
+    const chip = await screen.findByRole('button', { name: /^Scale:/ });
+    expect(chip).toHaveTextContent('Estimated');
+    expect(chip).not.toHaveTextContent('Measured');
+    await user.click(chip);
+    const card = await screen.findByRole('dialog', { name: 'Sheet scale' });
+    expect(within(card).getByText(/Estimated from lettering size/)).toBeInTheDocument();
+    expect(within(card).queryByText(/Measured from dimensions/)).toBeNull();
+  });
+
   it('dims reference-only pipe and says where it is counted', async () => {
     const sheet = makeSheet({
       id: SHEET_ID,

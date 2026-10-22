@@ -175,7 +175,9 @@ In production the backend also serves the built SPA from `frontend/dist` with an
 
 * **Scale** (`ScaleOut.source`): `text` (scale note), `measured` (from dimension strings —
   e.g. a half-size print whose note says 1/4" but whose dimensions measure 1/8"; comes with
-  a `warning`), `calibrated` (set by the estimator), `llm`, `default`, `none`.
+  a `warning`), `inferred` (estimated from the lettering height: a half-size print with no
+  dimensions to measure gets half the noted scale; low confidence and a `warning` asking for a
+  calibration), `calibrated` (set by the estimator), `llm`, `default`, `none`.
 * **Coordinates** of created/edited items must lie on the sheet (a margin of a quarter of
   the sheet's long side is allowed); anything else is a 422.
 * **Fittings follow their pipes**: changing a pipe's size, system, existing flag or

@@ -125,9 +125,10 @@ class SheetMeta:
 
 
 #: text = read from a scale note; measured = derived from dimension strings (e.g. a
-#: half-size print whose note says 1/4" but whose dimensions measure 1/8");
+#: half-size print whose note says 1/4" but whose dimensions measure 1/8"); inferred =
+#: estimated from the lettering height (a half-size print with no dimensions to measure);
 #: calibrated = set by the estimator.
-ScaleSource = Literal["text", "measured", "calibrated", "llm", "default", "none"]
+ScaleSource = Literal["text", "measured", "inferred", "calibrated", "llm", "default", "none"]
 
 
 @dataclass

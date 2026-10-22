@@ -172,6 +172,12 @@ describe('labels and chips', () => {
       scaleChip(scale({ text: '1/4" = 1\'-0"', pts_per_ft: 9, source: 'measured' })),
     ).toMatchObject({ label: '1/8" = 1\'-0" (measured)', tone: 'ok' });
     expect(scaleChip(scale({ text: '1/4" = 1\'-0"', pts_per_ft: 9 })).label).toBe('1/8" = 1\'-0"');
+    // Half-size scan with nothing to measure: estimated from the lettering, not "measured".
+    const inferred = scaleChip(scale({ text: '1/4" = 1\'-0"', pts_per_ft: 9, source: 'inferred' }));
+    expect(inferred.label).toBe('1/8" = 1\'-0" (estimated)');
+    expect(scaleChip(scale({ pts_per_ft: 9, source: 'inferred' })).hint).toMatch(
+      /lettering size.*Calibrate to confirm/,
+    );
   });
 
   it('labels sheet status, with image-only pages called out', () => {

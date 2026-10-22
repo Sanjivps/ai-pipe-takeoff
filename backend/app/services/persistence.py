@@ -446,6 +446,12 @@ def apply_analysis(session: Session, sheet: Sheet, analysis: SheetAnalysis, *, k
         warnings = [w for w in warnings if w != scale_warning]
     elif scale_warning:
         warnings.append(scale_warning)
+    half = scale_views.scanned_half_size_warning(float(sheet.width or 0), float(sheet.height or 0)) \
+        if sheet.is_raster else None
+    if half and scale_warning and scale_warning != half and not calibrated:
+        # The analysis's own scale warning (a half-size print's scale inferred or measured)
+        # says the same, with the numbers: drop the generic one the scan started with.
+        warnings = [w for w in warnings if w != half]
     if ScaleResolver.for_sheet(sheet).has_scale():
         warnings = [w for w in warnings if w != _no_scale_warning()]
     if result.dropped:

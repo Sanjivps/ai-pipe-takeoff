@@ -262,7 +262,12 @@ function SheetCardImpl({
   // Names for links and buttons: the file tells apart sheets that share a number.
   const label = source ? `${number} (${source})` : number;
   const busy = isSheetBusy(sheet);
-  const warnings = sheet.warnings.filter(Boolean);
+  // Scale matters only where something is (or will be) measured.
+  const showScale = sheetGroupKey(sheet) !== 'other' || hasCounts(sheet);
+  // The scale chip's tooltip already says the scale warning: list it once.
+  const warnings = sheet.warnings.filter(
+    (w) => Boolean(w) && !(showScale && w === sheet.scale.warning),
+  );
   // A scan traced from its image (has_vector) re-analyzes like a vector sheet.
   const canReanalyze = !busy && (!sheet.is_raster || sheet.has_vector);
   const inOther = sheetGroupKey(sheet) === 'other';
@@ -296,12 +301,7 @@ function SheetCardImpl({
             </Badge>
           ) : null}
           <div className="absolute inset-x-2 bottom-2 flex items-end justify-between gap-2">
-            {/* Scale matters only where something is (or will be) measured. */}
-            {sheetGroupKey(sheet) !== 'other' || hasCounts(sheet) ? (
-              <ScaleChip sheet={sheet} />
-            ) : (
-              <span />
-            )}
+            {showScale ? <ScaleChip sheet={sheet} /> : <span />}
             {warnings.length > 0 && sheet.status !== 'skipped' ? (
               <WarningsBadge warnings={warnings} />
             ) : null}

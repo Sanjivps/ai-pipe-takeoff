@@ -74,3 +74,25 @@ describe('SheetCard pipe LF', () => {
     expect(screen.queryByText(/ref$/)).toBeNull();
   });
 });
+
+describe('SheetCard warnings', () => {
+  it('lists the scale warning once, on the scale chip, not again in the warnings badge', () => {
+    const half = 'This 11x17 sheet looks like a half-size print. Confirm the scale by calibrating.';
+    renderCard(
+      makeSheet({
+        warnings: [half, '20 pipe runs have no size. Review them and set the size.'],
+        scale: {
+          pts_per_ft: 9,
+          text: '1/4" = 1\'-0"',
+          source: 'inferred',
+          nts: false,
+          confidence: 0.45,
+          warning: half,
+        },
+      }),
+    );
+    expect(screen.getByText('1/8" = 1\'-0" (estimated)')).toBeInTheDocument();
+    expect(screen.getByText('1', { selector: '.num' })).toBeInTheDocument(); // one warning left
+    expect(screen.getAllByText(new RegExp(half.slice(0, 30)))).toHaveLength(1);
+  });
+});

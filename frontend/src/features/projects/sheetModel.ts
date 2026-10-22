@@ -195,6 +195,8 @@ export interface ScaleChip {
 const SCALE_SOURCE_HINT: Record<string, string> = {
   text: 'Read from the drawing.',
   measured: 'Measured from dimensions on the drawing.',
+  inferred:
+    'Estimated from the lettering size: it looks like a half-size print. Calibrate to confirm.',
   calibrated: 'Set by you.',
   llm: 'Read by AI assist. Check it against a known dimension.',
   default: 'Assumed, not read from the drawing. Check it before trusting lengths.',
@@ -238,12 +240,17 @@ export function scaleChip(sheet: Pick<SheetOut, 'scale'>): ScaleChip {
     };
   }
   // The scale in use (pts_per_ft) wins over the printed text: they differ on half-size
-  // sets, where the scale is measured from the dimensions instead.
+  // sets, where the scale is measured from the dimensions (or estimated from the lettering).
   const base =
     architecturalScale(scale.pts_per_ft) ||
     scale.text?.trim() ||
     (scale.source === 'calibrated' ? 'Calibrated' : 'Custom scale');
-  const label = scale.source === 'measured' ? `${base} (measured)` : base;
+  const label =
+    scale.source === 'measured'
+      ? `${base} (measured)`
+      : scale.source === 'inferred'
+        ? `${base} (estimated)`
+        : base;
   const risky = Boolean(scale.warning) || scale.source === 'default';
   return {
     label,

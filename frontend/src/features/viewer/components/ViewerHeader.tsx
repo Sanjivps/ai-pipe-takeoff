@@ -195,8 +195,10 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
         >
           {warn ? <AlertTriangle className="text-warning" aria-hidden="true" /> : null}
           {text ?? 'Set scale'}
-          {sheet.scale.source === 'measured' && text ? (
-            <span className="font-normal text-ink-subtle">Measured</span>
+          {text && (sheet.scale.source === 'measured' || sheet.scale.source === 'inferred') ? (
+            <span className="font-normal text-ink-subtle">
+              {sheet.scale.source === 'inferred' ? 'Estimated' : 'Measured'}
+            </span>
           ) : null}
         </button>
       </PopoverTrigger>
