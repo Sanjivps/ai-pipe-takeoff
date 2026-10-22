@@ -20,6 +20,7 @@ from app.pipeline.labels import (
 )
 from app.pipeline.types import Legend, PipeLabel, TextSpan
 from tests.labels_helpers import SpanFactory, make_page, make_span, text_len
+from tests.timing import budget
 
 # ============================================================================ grammar
 
@@ -593,7 +594,7 @@ def test_performance_ten_thousand_spans():
     t0 = time.perf_counter()
     labels = find_pipe_labels(f.page(3000, 2000))
     elapsed = time.perf_counter() - t0
-    assert labels and elapsed < 5.0, elapsed
+    assert labels and elapsed < budget(5.0), elapsed
 
 
 # ======================================================================= synthetic sets

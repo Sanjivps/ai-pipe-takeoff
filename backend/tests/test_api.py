@@ -32,6 +32,7 @@ from app.pipeline.orchestrator import (
 )
 from app.pipeline.types import PipeDetectionResult, SheetMeta
 from app.services import scales
+from tests.timing import budget
 
 
 # ------------------------------------------------------------------------ fixtures
@@ -1793,4 +1794,4 @@ def test_reanalysis_dedupe_scales_to_many_kept_items(client, analyzed):
         res = persistence.apply_analysis(s, sheet, analysis, keep_reviewed=True)
         elapsed = _time.perf_counter() - t0
     assert res.duplicates == 2 * n and res.fittings == 0 and res.fixtures == 0
-    assert elapsed < 5.0
+    assert elapsed < budget(5.0)

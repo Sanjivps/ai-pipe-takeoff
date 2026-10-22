@@ -41,6 +41,7 @@ from tests.fixtures_helpers import (
     tag_oval,
     text_centered,
 )
+from tests.timing import budget
 
 BACKEND = Path(__file__).resolve().parents[1]
 SCAN_SET = BACKEND.parent / "samples" / "scan_set.pdf"
@@ -534,7 +535,7 @@ def test_find_similar_raster_rotations(tmp_path):
     t0 = time.monotonic()
     found = find_similar(pd, (cx - 14, cy - 8, cx + 14, cy + 8), image_path=render)
     elapsed = time.monotonic() - t0
-    assert elapsed < 3.0, elapsed
+    assert elapsed < budget(3.0), elapsed
     centres = [_center(b) for b in found]
     assert len(found) == len(truth)
     for tx, ty in truth:

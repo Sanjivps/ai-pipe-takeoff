@@ -30,6 +30,7 @@ from sheet_meta_helpers import (
     has_text_layer,
     plan_linework,
 )
+from tests.timing import budget
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
 
@@ -399,7 +400,7 @@ def test_large_sheet_is_fast():
     meta = analyze_sheet_meta(page)
     elapsed = time.perf_counter() - t0
     assert meta.sheet_number == "P1.0A" and meta.title == "PLUMBING PLAN"
-    assert elapsed < 5.0, elapsed
+    assert elapsed < budget(5.0), elapsed
 
 
 # =============================================================================

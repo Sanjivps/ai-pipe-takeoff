@@ -28,6 +28,7 @@ from tests.takeoff_helpers import (
     sheet,
     view,
 )
+from tests.timing import budget
 
 SCAN_SET = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
 
@@ -499,7 +500,7 @@ class TestRobustness:
         fittings = [fitting(sheets[i % 20].id, "tee", "SAN", 2.0) for i in range(5_000)]
         start = time.perf_counter()
         t = build_takeoff("p", sheets, pipes, fittings, [], settings(hanger_spacing_ft=8.0))
-        assert time.perf_counter() - start < 5.0
+        assert time.perf_counter() - start < budget(5.0)
         assert t.summary.total_pipe_ft == pytest.approx(sum(p.length_ft for p in pipes))
         assert t.summary.fittings == 5_000
 
@@ -841,7 +842,7 @@ class TestMarkedPdf:
         t = build_takeoff("p", [s], pipes, fittings, [], settings())
         start = time.perf_counter()
         data = to_marked_pdf([MarkedPage(str(src), 0, s, pipes, fittings, [])], t, "Perf")
-        assert time.perf_counter() - start < 10.0
+        assert time.perf_counter() - start < budget(10.0)
         assert kit.Document(data).page_count == 2
 
 

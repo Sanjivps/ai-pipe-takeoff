@@ -34,6 +34,7 @@ from sheet_meta_helpers import (
     riser_linework,
     write_vector_pdf,
 )
+from tests.timing import budget
 
 SAMPLE = Path(__file__).resolve().parents[2] / "samples" / "scan_set.pdf"
 QUARTER = 'SCALE: 1/4" = 1\'-0"'
@@ -737,7 +738,7 @@ def test_large_sheet_is_fast():
     views = detect_views(page)
     elapsed = time.perf_counter() - t0
     assert len(views) == 3
-    assert elapsed < 10.0, elapsed
+    assert elapsed < budget(10.0), elapsed
 
 
 @pytest.mark.skipif(not SAMPLE.exists(), reason="client sample not present")

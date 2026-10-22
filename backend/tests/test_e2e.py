@@ -242,7 +242,7 @@ def test_text_as_linework_degrades_gracefully_and_calibration_recovers_lengths(c
 
 # ===================================================================== fittings
 
-@pytest.mark.parametrize("name", VECTOR_VARIANTS)
+@pytest.mark.parametrize("name", _params(VECTOR_VARIANTS))
 def test_fitting_counts(runs, name):
     t = score_document(runs(name)).totals
     truth, det = Counter(t["truth_fittings"]), Counter(t["det_fittings"])

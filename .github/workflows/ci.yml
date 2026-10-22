@@ -35,6 +35,7 @@ env:
   LLM_DISABLED: "1"
   ANTHROPIC_API_KEY: ""
   OMP_NUM_THREADS: "2"
+  PERF_SLACK: "2" # shared 2-CPU runners: performance-test time budgets doubled (backend/tests/timing.py)
   PYTHONUNBUFFERED: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 

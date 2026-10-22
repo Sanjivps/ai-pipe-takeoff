@@ -14,6 +14,7 @@ import pytest
 
 from app.pipeline import pdf_extract as pe
 from app.pipeline.types import PageData, page_from_json, to_json
+from tests.timing import budget
 
 try:
     import pdf_testkit as kit
@@ -1095,7 +1096,7 @@ def test_performance_100k_lines():
     elapsed = time.perf_counter() - t0
     assert len(data.segments) == 100_000 and len(data.paths) == 100_000
     assert data.has_vector
-    assert elapsed < 6.0, f"100k-line page took {elapsed:.2f}s"
+    assert elapsed < budget(6.0), f"100k-line page took {elapsed:.2f}s"
     t0 = time.perf_counter()
     encoded = pe._page_to_json(data)
     assert time.perf_counter() - t0 < 3.0
