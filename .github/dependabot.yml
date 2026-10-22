@@ -1,4 +1,5 @@
-# Weekly dependency update pull requests (security fixes arrive as soon as they are published).
+# Weekly dependency update pull requests for minor and patch versions; security fixes arrive as soon as
+# they are published. Major versions are ignored here and upgraded deliberately.
 # CI checks each one: tests, accuracy gate, licence policy (no GPL/AGPL), Docker build.
 # After merging a Python or npm update, regenerate THIRD_PARTY_LICENSES.md
 # (python3 scripts/generate_licenses.py).
@@ -12,6 +13,11 @@ updates:
     groups:
       python-minor:
         update-types: [minor, patch]
+    ignore:
+      # Major upgrades are done deliberately, not by bot (security fixes still arrive).
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: npm
     directory: /frontend
     schedule:
@@ -20,15 +26,34 @@ updates:
     groups:
       npm-minor:
         update-types: [minor, patch]
+    ignore:
+      # Major upgrades are done deliberately, not by bot (security fixes still arrive).
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Major upgrades are done deliberately, not by bot (security fixes still arrive).
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Major upgrades are done deliberately, not by bot (security fixes still arrive).
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Major upgrades are done deliberately, not by bot (security fixes still arrive).
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
