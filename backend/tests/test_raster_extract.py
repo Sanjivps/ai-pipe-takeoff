@@ -360,6 +360,7 @@ def test_symbol_detector_hook_is_optional_and_defensive(monkeypatch):
 
 # ============================================================================ real OCR
 
+@pytest.mark.slow
 def test_set_raster_crop_reads_labels_and_tags():
     """A crop of the synthetic scan (170 dpi, 11x17 half-size) read with the real OCR."""
     path = GENERATED / "set_raster.pdf"
@@ -412,6 +413,7 @@ def _texts(out: Path, n: int) -> list[list[tuple]]:
     return [[(t.text, t.bbox, t.size, t.angle) for t in p.texts] for p in pages]
 
 
+@pytest.mark.slow
 def test_parallel_reading_gives_the_serial_result(tmp_path):
     path = _outlined_two_page_pdf(tmp_path)
     opts = ocr_text.ReadOptions(ocr_dpi=300)

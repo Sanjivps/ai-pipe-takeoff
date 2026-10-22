@@ -102,8 +102,11 @@ jobs:
           fi
       - name: pytest
         working-directory: backend
-        # A test stuck for 4 minutes prints every thread's stack, so a hang shows where it is.
-        run: python -m pytest -o addopts="" -q -p no:cacheprovider -o faulthandler_timeout=240 --durations=15
+        # Slow OCR tests (whole scanned / outlined sets) run in `make ci`; the accuracy job measures
+        # the same sets here. A test stuck for 4 minutes prints every thread's stack.
+        run: >-
+          python -m pytest -o addopts="" -q -p no:cacheprovider -m "not slow"
+          -o faulthandler_timeout=240 --durations=15
 
   postgres:
     name: Migrations on PostgreSQL

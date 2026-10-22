@@ -58,13 +58,35 @@ def test_generation_is_deterministic(built):
         assert dumps(truth) == dumps(built[name][1]), f"{name}: truth differs between runs"
 
 
+# PDFium draws the outlined and scanned variants (glyph outlines, page images): its floating point
+# and JPEG output differ in the last bits between platforms (macOS / Linux, ARM / x86), so when
+# their bytes differ those files are compared as rendered pages instead.
+PDFIUM_MADE = {n for n, v in VARIANTS.items() if v.raster_dpi or v.opts.outlined}
+
+
+def _rendered_pages(pdf: bytes, dpi: int = 36) -> list:
+    doc = kit.Document(pdf)
+    return [render_gray(page, dpi).astype("int16") for page in doc]
+
+
 @pytest.mark.parametrize("name", list(VARIANTS))
 def test_committed_files_regenerate_identically(built, name):
     pdf_path, truth_path = GENERATED / f"{name}.pdf", GENERATED / f"{name}.truth.json"
     assert pdf_path.exists() and truth_path.exists(), "run backend/scripts/generate_samples.py"
     pdf, truth = built[name]
     assert truth_path.read_text(encoding="utf-8") == dumps(truth), f"{truth_path.name} is stale: regenerate"
-    assert pdf_path.read_bytes() == pdf, f"{pdf_path.name} is stale: regenerate"
+    committed = pdf_path.read_bytes()
+    if committed == pdf:
+        return
+    assert name in PDFIUM_MADE, f"{pdf_path.name} is stale: regenerate"
+    old, new = _rendered_pages(committed), _rendered_pages(pdf)
+    assert [p.shape for p in old] == [p.shape for p in new], f"{pdf_path.name} is stale: regenerate"
+    for i, (a, b) in enumerate(zip(old, new)):
+        diff = abs(a - b)
+        # last-bit differences only (measured macOS vs Linux ARM / x86: mean <= 0.09 grey levels,
+        # <= 0.002 % of pixels off by more than 64); a drawing that changed moves lines and labels
+        assert diff.mean() < 0.3 and (diff > 64).mean() < 0.0002, \
+            f"{pdf_path.name} page {i + 1} is stale: regenerate (mean {diff.mean():.2f}, {(diff > 64).mean():.4%} px)"
 
 
 def test_committed_size_budget():

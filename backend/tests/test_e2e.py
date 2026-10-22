@@ -45,6 +45,13 @@ from e2e_helpers import (
 #: linework with no text layer: only pipe labels are readable without OCR / the LLM.
 NO_TEXT_LAYER = {"plan_shx"}
 FULLY_READABLE = [v for v in VECTOR_VARIANTS if v not in NO_TEXT_LAYER]
+#: Variants read with OCR take minutes on a 2-CPU machine: their tests are marked slow. `make ci`
+#: runs them; GitHub Actions leaves them out (its accuracy job measures the same sets).
+OCR_VARIANTS = {"plan_outlined", "set_extended_outlined"}
+
+
+def _params(names) -> list:
+    return [pytest.param(n, marks=pytest.mark.slow) if n in OCR_VARIANTS else n for n in names]
 
 pytestmark = pytest.mark.filterwarnings("ignore::ResourceWarning")
 
@@ -95,7 +102,7 @@ def _check_job(run: DocRun) -> None:
 
 # ================================================================== sheets & jobs
 
-@pytest.mark.parametrize("name", FULLY_READABLE)
+@pytest.mark.parametrize("name", _params(FULLY_READABLE))
 def test_sheet_metadata(runs, name):
     run = runs(name)
     _check_job(run)
@@ -172,7 +179,7 @@ def test_set_basic_is_fast(runs):
 
 # ======================================================================== pipes
 
-@pytest.mark.parametrize("name", FULLY_READABLE)
+@pytest.mark.parametrize("name", _params(FULLY_READABLE))
 def test_pipe_accuracy_with_detected_scale(runs, name):
     t = score_document(runs(name)).totals
     assert abs(t["lf_err"]) <= 0.03, t
@@ -182,14 +189,14 @@ def test_pipe_accuracy_with_detected_scale(runs, name):
     assert t["fp_ratio"] <= 0.03, t
 
 
-@pytest.mark.parametrize("name", FULLY_READABLE)
+@pytest.mark.parametrize("name", _params(FULLY_READABLE))
 def test_scale_detected_or_flagged(runs, name):
     score = score_document(runs(name))
     assert score.totals["scale_unresolved"] == []
     assert score.totals["scale_ok"] == score.totals["scale_views"], [m["scale"] for m in score.sheets if "scale" in m]
 
 
-@pytest.mark.parametrize("name", ["plan_halfsize", "plan_outlined"])
+@pytest.mark.parametrize("name", _params(["plan_halfsize", "plan_outlined"]))
 def test_half_size_print_is_measured_and_flagged(runs, name):
     run = runs(name)
     sheet = run.sheets[0]
@@ -198,6 +205,7 @@ def test_half_size_print_is_measured_and_flagged(runs, name):
     assert "half-size" in (sheet["scale"]["warning"] or "") and sheet["scale"]["warning"] in sheet["warnings"]
 
 
+@pytest.mark.slow
 def test_text_drawn_as_outlines_is_read_back(runs):
     """plan_outlined ("Print to PDF": every glyph a filled outline, no text layer) is read
     with OCR and analyzed like its text-layer twin plan_halfsize; the sheet says so."""
@@ -252,7 +260,7 @@ def test_existing_fittings_are_flagged(runs):
 
 # ===================================================================== fixtures
 
-@pytest.mark.parametrize("name", FULLY_READABLE)
+@pytest.mark.parametrize("name", _params(FULLY_READABLE))
 def test_fixture_precision_recall(runs, name):
     t = score_document(runs(name)).totals
     assert t["fixture_precision"] >= 0.95 and t["fixture_recall"] >= 0.95, t
@@ -511,6 +519,7 @@ def test_count_by_example_does_not_recount_fixtures_detected_at_their_tag(client
 
 # ======================================================================= raster
 
+@pytest.mark.slow
 def test_raster_set_is_traced_and_flagged_for_review(client, runs):
     """The scanned set (170 dpi, half-size) is traced from the images: plans are analyzed,
     every detection is flagged for review, and the manual tools still work on the scans."""
