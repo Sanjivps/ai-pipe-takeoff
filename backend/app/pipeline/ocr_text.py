@@ -526,13 +526,15 @@ def _covered(boxes: np.ndarray, spans: Sequence[BBox]) -> np.ndarray:
     return covered
 
 
-def glyph_lines(boxes: np.ndarray) -> list[tuple[np.ndarray, bool]]:
+def glyph_lines(boxes: np.ndarray, max_ratio: Optional[float] = None) -> list[tuple[np.ndarray, bool]]:
     """Group glyph boxes (n x 4, pt) into text lines: ``[(indices, vertical)]``.
 
     Two glyphs are on one horizontal line when their vertical centers are within
     :data:`GLYPH_ALIGN_SHARE` of the taller one's height and the horizontal gap is at
     most :data:`GLYPH_GAP_EM` of it (vertical lines: the same with x and y swapped). A
     glyph linked both ways goes with the longer line. Lines need two glyphs or more.
+    With ``max_ratio``, two glyphs whose sizes (longer box side) differ by more than that
+    factor are not linked (a symbol next to a label is not one of its letters).
     """
     n = len(boxes)
     if n < 2:
@@ -552,6 +554,11 @@ def glyph_lines(boxes: np.ndarray) -> list[tuple[np.ndarray, bool]]:
     gap_y = np.maximum(boxes[j, 1] - boxes[i, 3], boxes[i, 1] - boxes[j, 3])
     horiz = (np.abs(cy[i] - cy[j]) <= GLYPH_ALIGN_SHARE * hh) & (gap_x <= GLYPH_GAP_EM * hh)
     vert = (np.abs(cx[i] - cx[j]) <= GLYPH_ALIGN_SHARE * ww) & (gap_y <= GLYPH_GAP_EM * ww)
+    if max_ratio is not None:
+        size = np.maximum(w, h)
+        similar = np.maximum(size[i], size[j]) <= max_ratio * np.maximum(np.minimum(size[i], size[j]), 1e-9)
+        horiz &= similar
+        vert &= similar
     comp_h = _components(n, i[horiz], j[horiz])
     comp_v = _components(n, i[vert], j[vert])
     size_h = np.bincount(comp_h, minlength=n)[comp_h]
@@ -910,7 +917,7 @@ def read_glyph_lines(gray: np.ndarray, px_per_pt: float, boxes: np.ndarray, cap:
 # ------------------------------------------------------------- parallel page reading
 
 #: Kinds of page work done by :class:`PageReader`.
-WORK_OCR = "ocr"  # vector page whose text is drawn as shapes (this module)
+WORK_OCR = "ocr"  # vector page whose text is drawn as shapes (this module) or strokes (stroke_text)
 WORK_SCAN = "scan"  # scanned page traced into linework + text (``raster_extract``)
 
 
@@ -985,15 +992,23 @@ def page_work(page: PageData, options: ReadOptions) -> Optional[str]:
         return WORK_SCAN if options.scan_enabled else None
     if needs_ocr(page):
         return WORK_OCR  # also with OCR off: recover_drawn_text adds the warning
+    from . import stroke_text
+
+    if stroke_text.needs_stroke_ocr(page):
+        return WORK_OCR  # text drawn as single strokes (SHX): stroke_text
     return None
 
 
 def complete_page(pdf_path: str, page: PageData, options: ReadOptions) -> PageData:
     """Do the page's work in place (see :func:`page_work`) and return it. Never raises."""
     work = page_work(page, options)
-    if work == WORK_OCR:
+    if work == WORK_OCR and needs_ocr(page):
         recover_drawn_text(pdf_path, page, enabled=options.ocr_enabled, dpi=options.ocr_dpi,
                            workdir=options.workdir, cache_dir=options.cache_dir)
+    elif work == WORK_OCR:
+        from . import stroke_text
+
+        stroke_text.recover_stroked_text(page, enabled=options.ocr_enabled, cache_dir=options.cache_dir)
     elif work == WORK_SCAN:
         from . import raster_extract
 

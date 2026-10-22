@@ -128,7 +128,8 @@ nightly verified backups, an optional off-site copy, health checks and JSON logs
   calibrates.
 - **Not yet measured against an estimator's manual takeoff** of the client's drawings; that
   comparison is the real acceptance test ([docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).
-- Piping only; ductwork is excluded. Text drawn as stroked SHX lines is not OCR'd.
+- Piping only; ductwork is excluded. Text drawn as stroked SHX lines or glyph outlines is read
+  with local OCR and flagged on the sheet (check sizes and tags).
 
 Status, open items and what is needed from the client:
 [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md).

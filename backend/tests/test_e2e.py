@@ -41,13 +41,12 @@ from e2e_helpers import (
     wait_job,
 )
 
-#: Variants whose sheet text (title block, scale notes, tags, dimensions) is stroked SHX
-#: linework with no text layer: only pipe labels are readable without OCR / the LLM.
-NO_TEXT_LAYER = {"plan_shx"}
-FULLY_READABLE = [v for v in VECTOR_VARIANTS if v not in NO_TEXT_LAYER]
+#: Every vector variant is read whole: plan_shx's stroked SHX text and plan_outlined's glyph
+#: outlines with OCR.
+FULLY_READABLE = list(VECTOR_VARIANTS)
 #: Variants read with OCR take minutes on a 2-CPU machine: their tests are marked slow. `make ci`
 #: runs them; GitHub Actions leaves them out (its accuracy job measures the same sets).
-OCR_VARIANTS = {"plan_outlined", "set_extended_outlined"}
+OCR_VARIANTS = {"plan_outlined", "set_extended_outlined", "plan_shx"}
 
 
 def _params(names) -> list:
@@ -220,24 +219,21 @@ def test_text_drawn_as_outlines_is_read_back(runs):
     assert sheet["counts"] == twin["counts"]
 
 
-def test_text_as_linework_degrades_gracefully_and_calibration_recovers_lengths(client, runs):
-    """plan_shx: no text layer except pipe labels. Pipes are still traced and classified;
-    the sheet asks for calibration; after calibrating, the lengths match the truth."""
+@pytest.mark.slow
+def test_text_drawn_as_strokes_is_read_back(runs):
+    """plan_shx (title block, scale note, tags and dimensions drawn as single-stroke SHX
+    linework, no text layer for them) is read with OCR (``stroke_text``) and analyzed like
+    its text-layer twin plan_layers: the scale comes from the scale note, no calibration."""
     run = runs("plan_shx")
     _check_job(run)
+    assert "Reading the text on sheet 1 of 1" in run.messages
     sheet = run.sheets[0]
-    assert sheet["status"] == "ready" and sheet["scale"]["pts_per_ft"] is None
-    assert NO_SCALE_WARNING in sheet["warnings"]
-    t = score_document(run).totals
-    assert t["recall"] >= 0.97 and t["sys_acc"] >= 0.95 and t["size_acc"] >= 0.90, t
-
-    r = client.post(f"/api/sheets/{sheet['id']}/scale", json={"preset": '1/4" = 1\'-0"'})
-    assert r.status_code == 200 and r.json()["scale"]["source"] == "calibrated"
-    detail = client.get(f"/api/sheets/{sheet['id']}").json()
-    truth = load_truth("plan_shx")["pages"][0]
-    truth_lf = sum(p["length_ft"] for p in truth["pipes"] if p["counted"])
-    det_lf = sum(p["length_ft"] or 0.0 for p in detail["pipes"])
-    assert det_lf == pytest.approx(truth_lf, rel=0.03)
+    assert WARN_OCR_USED in sheet["warnings"] and NO_SCALE_WARNING not in sheet["warnings"]
+    assert sheet["scale"]["source"] == "text" and sheet["scale"]["pts_per_ft"] == pytest.approx(18.0)
+    twin = runs("plan_layers").sheets[0]
+    for key in ("sheet_number", "title", "discipline", "sheet_type"):
+        assert sheet[key] == twin[key], key
+    assert sheet["counts"] == twin["counts"]
 
 
 # ===================================================================== fittings
