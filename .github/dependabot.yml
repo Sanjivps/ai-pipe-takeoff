@@ -1,5 +1,6 @@
-# Weekly dependency update pull requests for minor and patch versions; security fixes arrive as soon as
-# they are published. Major versions are ignored here and upgraded deliberately.
+# Monthly dependency update pull requests for minor and patch versions, one grouped pull request per
+# ecosystem (each CI run costs Actions minutes on the private repository); security fixes arrive as
+# soon as they are published. Major versions are ignored here and upgraded deliberately.
 # CI checks each one: tests, accuracy gate, licence policy (no GPL/AGPL), Docker build.
 # After merging a Python or npm update, regenerate THIRD_PARTY_LICENSES.md
 # (python3 scripts/generate_licenses.py).
@@ -8,7 +9,7 @@ updates:
   - package-ecosystem: pip
     directory: /backend
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     groups:
       python-minor:
@@ -21,7 +22,7 @@ updates:
   - package-ecosystem: npm
     directory: /frontend
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     groups:
       npm-minor:
@@ -35,6 +36,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    groups:
+      actions:
+        update-types: [minor, patch]
     ignore:
       # Major upgrades are done deliberately, not by bot (security fixes still arrive).
       - dependency-name: "*"
@@ -44,6 +48,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    groups:
+      docker:
+        update-types: [minor, patch]
     ignore:
       # Major upgrades are done deliberately, not by bot (security fixes still arrive).
       - dependency-name: "*"
@@ -53,6 +60,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    groups:
+      compose:
+        update-types: [minor, patch]
     ignore:
       # Major upgrades are done deliberately, not by bot (security fixes still arrive).
       - dependency-name: "*"
