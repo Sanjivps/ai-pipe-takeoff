@@ -121,7 +121,11 @@ export function SheetViewer({
               title="This sheet no longer exists"
               description="It may have been removed with its drawing set."
               action={
-                <Link to={nav.backHref} className={buttonClasses({ variant: 'primary' })}>
+                <Link
+                  to={nav.backHref}
+                  state={nav.backState}
+                  className={buttonClasses({ variant: 'primary' })}
+                >
                   Back to sheets
                 </Link>
               }
@@ -134,7 +138,11 @@ export function SheetViewer({
               onRetry={() => void query.refetch()}
               showHomeLink={false}
               secondaryAction={
-                <Link to={nav.backHref} className={buttonClasses({ variant: 'secondary' })}>
+                <Link
+                  to={nav.backHref}
+                  state={nav.backState}
+                  className={buttonClasses({ variant: 'secondary' })}
+                >
                   <ArrowLeft aria-hidden="true" />
                   Back to sheets
                 </Link>
@@ -164,6 +172,7 @@ function BareHeader({ nav }: { nav: SheetNav }) {
     <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
       <Link
         to={nav.backHref}
+        state={nav.backState}
         aria-label="Back to sheets"
         className={buttonClasses({ variant: 'ghost', size: 'sm' })}
       >
@@ -181,6 +190,7 @@ function ViewerSkeleton({ nav }: { nav: SheetNav }) {
       <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
         <Link
           to={nav.backHref}
+          state={nav.backState}
           aria-label="Back to sheets"
           className={buttonClasses({ variant: 'ghost', size: 'sm' })}
         >
@@ -392,7 +402,7 @@ function WorkspaceLayout({
   useToastPlacement('bottom-center');
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-canvas" data-tool={tool}>
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-canvas" data-tool={tool}>
       <ViewerHeader nav={nav} />
       <div className="flex min-h-0 flex-1">
         <Toolbar />

@@ -11,7 +11,9 @@
 import { ArrowRight, ChevronDown, FileText, FileUp, ListChecks, Upload } from 'lucide-react';
 import {
   useCallback,
+  useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,7 +21,7 @@ import {
   type DragEvent,
   type ReactNode,
 } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import {
   isDocumentBusy,
@@ -321,6 +323,16 @@ function PageDropTarget({
 
 // ------------------------------------------------------------------ overview
 
+/** The card of one sheet on screen (SheetCard marks its article with `data-sheet-id`). */
+function findCard(root: HTMLElement | null, sheetId: string): HTMLElement | null {
+  if (!root) return null;
+  return (
+    Array.from(root.querySelectorAll<HTMLElement>('[data-sheet-id]')).find(
+      (el) => el.dataset.sheetId === sheetId,
+    ) ?? null
+  );
+}
+
 const DEFAULT_COLLAPSED: Record<SheetGroupKey, boolean> = {
   plumbing: false,
   mechanical: false,
@@ -365,7 +377,15 @@ function SheetsOverview({
   const uploads = useUploads();
   const readOnly = !onAddFiles;
   const filters = useSheetFilters();
-  const [collapsed, setCollapsed] = useState<Partial<Record<SheetGroupKey, boolean>>>({});
+  // Back from the viewer, "Back to sheets" names the sheet that was open (see below).
+  const location = useLocation();
+  const navigate = useNavigate();
+  const fromSheet = (location.state as { fromSheet?: unknown } | null)?.fromSheet;
+  // A sheet under "Other sheets" opens its group, closed by default, to come back to it.
+  const [collapsed, setCollapsed] = useState<Partial<Record<SheetGroupKey, boolean>>>(() => {
+    const back = sheets.find((s) => s.id === fromSheet);
+    return back && sheetGroupKey(back) === 'other' ? { other: false } : {};
+  });
   const [editing, setEditing] = useState<SheetOut | null>(null);
   // The sheet stays set while the confirm closes, so its title doesn't change mid-animation.
   const [reanalyzing, setReanalyzing] = useState<{ sheet: SheetOut; open: boolean } | null>(null);
@@ -386,6 +406,61 @@ function SheetsOverview({
     [sheets, discipline, needsReviewOnly],
   );
   const reviewQueue = useMemo(() => sheets.filter(needsReview).length, [sheets]);
+
+  // Once the change shows: if the card went (filtered out) and took focus with it, focus the
+  // next card's review toggle (or the previous card's, when it was the last one).
+  useLayoutEffect(() => {
+    const pending = refocus.current;
+    const grid = gridRef.current;
+    if (!pending || !grid) return;
+    if (sheets.find((s) => s.id === pending.id)?.reviewed !== pending.reviewed) return;
+    refocus.current = null;
+    const card = (id: string) => findCard(grid, id);
+    if (card(pending.id)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && document.contains(active)) return;
+    const i = pending.order.indexOf(pending.id);
+    const candidates = [...pending.order.slice(i + 1), ...pending.order.slice(0, i).reverse()];
+    for (const id of candidates) {
+      const next = card(id);
+      const target =
+        next?.querySelector<HTMLElement>('[data-review-toggle]:not(:disabled)') ??
+        next?.querySelector<HTMLElement>('[data-sheet-open]');
+      if (target) {
+        target.focus();
+        return;
+      }
+    }
+    // None left in this view: the empty state's Clear filters.
+    document.querySelector<HTMLElement>('[data-sheets-empty-action]')?.focus();
+  }, [sheets, visible]);
+
+  // Back from the viewer ("Back to sheets" carries the sheet): the list scrolls to that card
+  // and focus lands on its link, so a reviewer picks up where they left off. Once only: the
+  // state is cleared so a refresh doesn't repeat it.
+  const [returnedTo, setReturnedTo] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (typeof fromSheet !== 'string') return;
+    const card = findCard(gridRef.current, fromSheet);
+    if (card) {
+      // Focus now, so the page's heading doesn't take it; scroll on the next frame, after the
+      // scroll restoration's reset to the top for a new page.
+      card.querySelector<HTMLElement>('[data-sheet-open]')?.focus({ preventScroll: true });
+      requestAnimationFrame(() => card.scrollIntoView({ block: 'center' }));
+      setReturnedTo(fromSheet);
+    }
+    // Not on screen (filtered out, or in a closed group): the page opens as usual.
+    navigate(`${location.pathname}${location.search}`, {
+      replace: true,
+      state: null,
+      preventScrollReset: true,
+    });
+  }, [fromSheet, location.pathname, location.search, navigate]);
+  useEffect(() => {
+    if (!returnedTo) return;
+    const timer = window.setTimeout(() => setReturnedTo(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [returnedTo]);
   // Sheet numbers the takeoff counts more than once (two included copies).
   const countedTwice = useMemo(
     () => [
@@ -402,8 +477,27 @@ function SheetsOverview({
     (sheet: SheetOut, included: boolean) => patchSheet({ sheetId: sheet.id, patch: { included } }),
     [patchSheet],
   );
+  // Marking a sheet reviewed with "Not reviewed" on hides its card, and focus with it: the
+  // cards on screen are noted first, so focus can move on to the next one (see below).
+  const gridRef = useRef<HTMLDivElement>(null);
+  const refocus = useRef<{ id: string; reviewed: boolean; order: string[] } | null>(null);
   const onReviewedChange = useCallback(
-    (sheet: SheetOut, reviewed: boolean) => patchSheet({ sheetId: sheet.id, patch: { reviewed } }),
+    (sheet: SheetOut, reviewed: boolean) => {
+      const cards = gridRef.current?.querySelectorAll<HTMLElement>('[data-sheet-id]') ?? [];
+      refocus.current = {
+        id: sheet.id,
+        reviewed,
+        order: Array.from(cards, (el) => el.dataset.sheetId ?? ''),
+      };
+      patchSheet(
+        { sheetId: sheet.id, patch: { reviewed } },
+        {
+          onError: () => {
+            if (refocus.current?.id === sheet.id) refocus.current = null;
+          },
+        },
+      );
+    },
     [patchSheet],
   );
   // The card's "Re-analyze sheet…" asks first, with the viewer's wording.
@@ -521,10 +615,21 @@ function SheetsOverview({
     [takeoff.data, groups],
   );
 
+  // Once every sheet is reviewed, the next step depends on the takeoff's approval. Until the
+  // takeoff has loaded, the sentence says only what is known.
+  const approval = takeoff.data ? takeoff.data.approval : undefined;
+  const approved = Boolean(approval?.approved);
+  const approvalStale = approved && Boolean(approval?.stale);
   const description = readOnly
     ? 'Open a sheet to see what was found on it.'
     : allReviewed
-      ? 'Every takeoff sheet is reviewed. The takeoff is ready to approve.'
+      ? approval === undefined
+        ? 'Every takeoff sheet is reviewed.'
+        : approvalStale
+          ? 'Every takeoff sheet is reviewed. The quantities changed after the takeoff was approved, so approve it again.'
+          : approved
+            ? 'Every takeoff sheet is reviewed and the takeoff is approved.'
+            : 'Every takeoff sheet is reviewed. The takeoff is ready to approve.'
       : anyBusy && sheets.length === 0
         ? 'Sheets appear here as the analysis reads them.'
         : handOnly
@@ -718,43 +823,52 @@ function SheetsOverview({
               ? 'Every included sheet in this view is marked reviewed.'
               : 'Try another discipline, or clear the filters.'
           }
-          action={filtered ? <Button onClick={clearFilters}>Clear filters</Button> : undefined}
+          action={
+            filtered ? (
+              <Button onClick={clearFilters} data-sheets-empty-action="">
+                Clear filters
+              </Button>
+            ) : undefined
+          }
         />
       ) : null}
 
-      {SHEET_GROUPS.map((group) => {
-        const list = visible[group.key];
-        if (list.length === 0) return null;
-        return (
-          <SheetGroup
-            key={group.key}
-            title={group.title}
-            description={group.description}
-            sheets={list}
-            all={groups[group.key]}
-            showStats={group.key !== 'other'}
-            vertical={vertical[group.key]}
-            collapsed={isCollapsed(group.key)}
-            onToggle={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed(group.key) }))}
-          >
-            {list.map((sheet) => (
-              <SheetCard
-                key={sheet.id}
-                sheet={sheet}
-                source={shared.get(sheet.id)?.source}
-                countedTwice={shared.get(sheet.id)?.countedTwice}
-                href={`/projects/${projectId}/sheets/${sheet.id}`}
-                readOnly={readOnly}
-                onIncludedChange={onIncludedChange}
-                onReviewedChange={onReviewedChange}
-                onEdit={onEdit}
-                onReanalyze={onReanalyze}
-                onMoveToGroup={onMoveToGroup}
-              />
-            ))}
-          </SheetGroup>
-        );
-      })}
+      <div ref={gridRef} className="contents">
+        {SHEET_GROUPS.map((group) => {
+          const list = visible[group.key];
+          if (list.length === 0) return null;
+          return (
+            <SheetGroup
+              key={group.key}
+              title={group.title}
+              description={group.description}
+              sheets={list}
+              all={groups[group.key]}
+              showStats={group.key !== 'other'}
+              vertical={vertical[group.key]}
+              collapsed={isCollapsed(group.key)}
+              onToggle={() => setCollapsed((c) => ({ ...c, [group.key]: !isCollapsed(group.key) }))}
+            >
+              {list.map((sheet) => (
+                <SheetCard
+                  key={sheet.id}
+                  highlighted={returnedTo === sheet.id}
+                  sheet={sheet}
+                  source={shared.get(sheet.id)?.source}
+                  countedTwice={shared.get(sheet.id)?.countedTwice}
+                  href={`/projects/${projectId}/sheets/${sheet.id}`}
+                  readOnly={readOnly}
+                  onIncludedChange={onIncludedChange}
+                  onReviewedChange={onReviewedChange}
+                  onEdit={onEdit}
+                  onReanalyze={onReanalyze}
+                  onMoveToGroup={onMoveToGroup}
+                />
+              ))}
+            </SheetGroup>
+          );
+        })}
+      </div>
 
       {readOnly ? null : (
         <>

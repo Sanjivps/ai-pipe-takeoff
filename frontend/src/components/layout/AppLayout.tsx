@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { Outlet, ScrollRestoration, useLocation } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -55,7 +55,6 @@ export function AppLayout() {
           </RouteTransition>
         </ErrorBoundary>
       </main>
-      <ScrollRestoration />
     </div>
   );
 }

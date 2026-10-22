@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, ScrollRestoration } from 'react-router-dom';
 
 import { queryKeys } from '@/api/queryKeys';
 import type { ProjectOut, SheetDetail, SheetOut } from '@/api/types';
@@ -134,6 +134,9 @@ export function RootLayout() {
       <CommandPalette />
       <RouteAnnouncer />
       <LazyShortcutsDialog />
+      {/* Here, not in AppLayout: it stays mounted through the viewer, so Back from a sheet
+          returns the list to where it was. */}
+      <ScrollRestoration />
     </>
   );
 }

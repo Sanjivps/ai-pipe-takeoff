@@ -30,9 +30,10 @@ export function SheetViewerPage() {
   const nav = useMemo<SheetNav>(
     () => ({
       backHref: `/projects/${projectId}/sheets`,
+      backState: { fromSheet: sheetId },
       sheetHref: (id) => `/projects/${projectId}/sheets/${id}`,
     }),
-    [projectId],
+    [projectId, sheetId],
   );
   return (
     <SheetViewer

@@ -69,6 +69,8 @@ import { useJobProgress } from '../state/useJobProgress';
 export interface SheetNav {
   /** Where "back" goes (the project's sheet list). */
   backHref: string;
+  /** History state for "back": the Sheets tab scrolls to and focuses this sheet's card. */
+  backState?: { fromSheet: string };
   /** URL of another sheet in the same project. */
   sheetHref: (sheetId: string) => string;
 }
@@ -447,6 +449,7 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
     <header className="relative flex h-[52px] shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
       <Link
         to={nav.backHref}
+        state={nav.backState}
         aria-label="Back to sheets"
         className={buttonClasses({ variant: 'ghost', size: 'sm', className: 'shrink-0' })}
       >

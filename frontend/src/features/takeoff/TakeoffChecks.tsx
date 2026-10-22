@@ -15,6 +15,7 @@ import {
   isFlaggedItemsWarning,
   splitWarning,
   type WarningGroup,
+  type WarningKind,
 } from './takeoffModel';
 
 const LINK = 'focus-ring rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline';
@@ -95,7 +96,7 @@ function CheckRow({
           <span className="num truncate font-medium text-ink">{group.title}</span>
           {group.warnings.length > 1 ? (
             <span className="num shrink-0 text-xs text-ink-subtle">
-              {pluralize(group.warnings.length, 'note')}
+              {groupCount(group.kind, group.warnings.length)}
             </span>
           ) : null}
         </button>
@@ -211,4 +212,14 @@ function WarningText({
       })}
     </>
   );
+}
+
+/**
+ * The count beside a group's title, in its own words: "Notes" is kept for text printed on
+ * the drawing, so the analysis's findings are things to check or items left out.
+ */
+function groupCount(kind: WarningKind, n: number): string {
+  if (kind === 'fix') return `${formatInteger(n)} to check`;
+  if (kind === 'not_counted') return `${formatInteger(n)} left out`;
+  return pluralize(n, 'item');
 }

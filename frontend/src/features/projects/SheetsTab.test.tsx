@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '@/api/queryClient';
 import { toast } from '@/components/ui';
 import { makeDocument, makeJob, makeMeta, makeSheet, makeTakeoff } from '@/test/fixtures';
+import type { ApprovalInfo } from '@/api/types';
 import { renderRoute } from '@/test/utils';
 
 import { installFakeXhr, mockProjectServer, PROJECT_ID } from './testServer';
@@ -539,7 +540,9 @@ describe('SheetsTab: sheets', () => {
       ),
     );
 
-    await user.click(within(card).getByRole('button', { name: 'Mark P1.0A as reviewed' }));
+    const toggle = within(card).getByRole('button', { name: 'Mark reviewed: P1.0A' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await user.click(toggle);
     await waitFor(() =>
       expect(api.calls).toContainEqual(
         expect.objectContaining({
@@ -549,9 +552,69 @@ describe('SheetsTab: sheets', () => {
         }),
       ),
     );
-    expect(
-      await within(card).findByRole('button', { name: 'Mark P1.0A as not reviewed' }),
-    ).toHaveAttribute('aria-pressed', 'true');
+    // One name in both states; aria-pressed says which.
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));
+    expect(toggle).toHaveTextContent('Reviewed');
+  });
+
+  it('keeps focus on the review toggle when it is pressed from the keyboard', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets(),
+    });
+    const { user } = renderRoute(SHEETS_URL);
+    const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
+    const toggle = within(card).getByRole('button', { name: 'Mark reviewed: P1.0A' });
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));
+    // The same element, still focused: the state flip doesn't remount it.
+    expect(within(card).getByRole('button', { name: 'Mark reviewed: P1.0A' })).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'));
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('moves focus to the next card when Not reviewed hides the one just reviewed', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets(),
+    });
+    const { user } = renderRoute(`${SHEETS_URL}?review=1`);
+    const card = await screen.findByRole('article', { name: 'Sheet P1.0A' });
+    within(card).getByRole('button', { name: 'Mark reviewed: P1.0A' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(screen.queryByRole('article', { name: 'Sheet P1.0A' })).not.toBeInTheDocument(),
+    );
+    // M1.0 is the next card left to review.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Mark reviewed: M1.0' }),
+      ),
+    );
+    // The last one: nothing left in this view, so Clear filters takes focus (not <body>).
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('Nothing left to review here')).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toHaveTextContent('Clear filters'));
+    expect(document.activeElement).toHaveAttribute('data-sheets-empty-action');
+  });
+
+  it('comes back from the viewer to the sheet that was open, focused', async () => {
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets(),
+    });
+    const { router } = renderRoute(`/projects/${PROJECT_ID}/takeoff`);
+    await act(() => router.navigate(SHEETS_URL, { state: { fromSheet: 'm10' } }));
+    const card = await screen.findByRole('article', { name: 'Sheet M1.0' });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(card).getByRole('link', { name: 'Open M1.0' })),
+    );
+    // Once only: the state is cleared, so a refresh doesn't do it again.
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    expect(router.state.location.pathname).toBe(SHEETS_URL);
   });
 
   it('re-analyzes a sheet from the card after asking, keeping corrections', async () => {
@@ -812,12 +875,52 @@ describe('SheetsTab: sheets', () => {
       sheets: setOfSheets().map((s) => ({ ...s, reviewed: true })),
     });
     renderRoute(SHEETS_URL);
-    expect(await screen.findByText(/^Every takeoff sheet is reviewed\./)).toBeInTheDocument();
+    expect(
+      await screen.findByText('Every takeoff sheet is reviewed. The takeoff is ready to approve.'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View takeoff' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/takeoff`,
     );
     expect(screen.queryByRole('link', { name: /Review next sheet/ })).not.toBeInTheDocument();
+  });
+
+  it('says the takeoff is approved, or to approve it again once it changed', async () => {
+    const approval = {
+      approved: true,
+      stale: false,
+      approved_by: 'u1',
+      approved_at: '2026-10-01T12:00:00Z',
+      note: null,
+      takeoff_hash: null,
+    } satisfies ApprovalInfo;
+    const { state } = mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID })],
+      sheets: setOfSheets().map((s) => ({ ...s, reviewed: true })),
+      takeoff: makeTakeoff({
+        project_id: PROJECT_ID,
+        approval,
+      }),
+    });
+    const { unmount } = renderRoute(SHEETS_URL);
+    expect(
+      await screen.findByText('Every takeoff sheet is reviewed and the takeoff is approved.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/ready to approve/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View takeoff' })).toBeInTheDocument();
+    unmount();
+
+    state.takeoff = makeTakeoff({
+      project_id: PROJECT_ID,
+      approval: { ...approval, stale: true },
+    });
+    renderRoute(SHEETS_URL);
+    expect(
+      await screen.findByText(
+        'Every takeoff sheet is reviewed. The quantities changed after the takeoff was approved, so approve it again.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/ready to approve/)).not.toBeInTheDocument();
   });
 
   it('makes reviewing the next sheet the main action while sheets need review', async () => {

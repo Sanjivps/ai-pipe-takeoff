@@ -4,15 +4,14 @@
  * in the takeoff, mark it reviewed, more actions).
  *
  * The thumbnail carries no badges so the drawing stays readable; everything that needs
- * attention (items that need review, a scale to check, the analysis's notes, a failed
- * analysis) sits in the rows below.
+ * attention (items that need review, a scale to check, the things the analysis flagged, a
+ * failed analysis) sits in the rows below.
  */
 import {
   Check,
   Files,
   FolderInput,
   ImageOff,
-  Info,
   MoreHorizontal,
   PencilLine,
   RotateCw,
@@ -76,6 +75,8 @@ export interface SheetCardProps {
   href: string;
   /** View-only accounts: show whether the sheet is included, with no controls to change it. */
   readOnly?: boolean;
+  /** Just came back to it from the viewer: a brief ring shows where the list picked up. */
+  highlighted?: boolean;
   onIncludedChange: (sheet: SheetOut, included: boolean) => void;
   onReviewedChange: (sheet: SheetOut, reviewed: boolean) => void;
   onEdit: (sheet: SheetOut) => void;
@@ -206,7 +207,7 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
         )}
       >
         {warn ? <TriangleAlert aria-hidden="true" /> : <Ruler aria-hidden="true" />}
-        <span className="num truncate">{chip.label}</span>
+        <span className="truncate">{chip.label}</span>
       </span>
     </Tooltip>
   );
@@ -215,14 +216,15 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
 /**
  * "25 need review": the items the viewer flags on this sheet (its "Needs review" count, the
  * same rule). Opens the sheet, where N steps through them. A pointer shortcut only (out of
- * the Tab order): the card link's description says the count first.
+ * the Tab order): the card link's description says the count first. Its name starts with
+ * what it shows ("25 need review on P1.0"), so voice control finds it by its words.
  */
 function ReviewChip({ count, number, href }: { count: number; number: string; href: string }) {
   return (
     <Link
       to={href}
       tabIndex={-1}
-      aria-label={`${formatInteger(count)} ${plural(count, 'item needs', 'items need')} review on ${number}`}
+      aria-label={`${formatInteger(count)} ${plural(count, 'needs', 'need')} review on ${number}`}
       className="focus-ring inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-warning-subtle px-2 text-2xs font-medium text-warning-fg ring-1 ring-inset ring-warning/20 transition-colors duration-fast hover:bg-warning/15"
     >
       <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
@@ -233,32 +235,41 @@ function ReviewChip({ count, number, href }: { count: number; number: string; hr
 }
 
 /**
- * "2 notes": what the analysis noted on this sheet (a missing scale on a detail, text it
- * couldn't read), in a popover with a way to open the sheet. Neutral: the review work is the
- * review chip; these are notes. A pointer shortcut only (out of the Tab order): the card
- * link's description reads the same notes, and the viewer shows each one on the drawing.
+ * "2 to check": what the analysis flagged on this sheet (a missing scale on a detail, text it
+ * couldn't read), in a popover with a way to open the sheet. The viewer's sheet panel calls
+ * the same list "things to check"; "Notes" is kept for text printed on the drawing. A pointer
+ * shortcut only (out of the Tab order): the card link's description reads the same list, and
+ * the viewer shows each one on the drawing.
  */
-function NotesButton({ notes, number, href }: { notes: string[]; number: string; href: string }) {
-  const n = notes.length;
+function ChecksButton({
+  checks,
+  number,
+  href,
+}: {
+  checks: string[];
+  number: string;
+  href: string;
+}) {
+  const n = checks.length;
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
           tabIndex={-1}
-          aria-label={`${n} ${plural(n, 'note')} on ${number}`}
-          title={`Notes on ${number}`}
-          className="focus-ring -mr-1 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1 text-2xs font-medium text-ink-subtle transition-colors duration-fast hover:bg-ink/[0.04] hover:text-ink-muted [&_svg]:size-3.5"
+          aria-label={`${formatInteger(n)} to check on ${number}`}
+          title={`Things to check on ${number}`}
+          className="focus-ring -mr-1 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1 text-2xs font-medium text-ink-muted transition-colors duration-fast hover:bg-ink/[0.04] hover:text-ink [&_svg]:size-3.5 [&_svg]:text-warning"
         >
-          <Info aria-hidden="true" />
-          <span className="num">{n}</span>
-          <span>{plural(n, 'note')}</span>
+          <TriangleAlert aria-hidden="true" />
+          <span className="num">{formatInteger(n)}</span>
+          <span>to check</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-0" aria-label={`Notes on ${number}`}>
+      <PopoverContent align="end" className="w-80 p-0" aria-label={`Things to check on ${number}`}>
         <div className="border-b border-line px-4 py-3">
           <p className="text-sm font-semibold text-ink">
-            {n} {plural(n, 'note')} on {number}
+            {formatInteger(n)} {plural(n, 'thing', 'things')} to check on {number}
           </p>
         </div>
         {/* Long lists scroll: focusable, so the arrow keys scroll it too. */}
@@ -267,7 +278,7 @@ function NotesButton({ notes, number, href }: { notes: string[]; number: string;
           aria-label={`Things to check on ${number}`}
           className="focus-ring-inset flex max-h-72 flex-col gap-2.5 overflow-y-auto px-4 py-3 text-sm text-ink-muted"
         >
-          {notes.map((w) => (
+          {checks.map((w) => (
             <li key={w} className="flex gap-2">
               <span aria-hidden="true" className="mt-2 size-1 shrink-0 rounded-full bg-ink-faint" />
               <span className="min-w-0">{w}</span>
@@ -342,7 +353,7 @@ function cardDescription(
     countedTwice,
     showScale,
     toReview,
-    notes,
+    checks,
   }: {
     number: string;
     source?: string;
@@ -350,17 +361,20 @@ function cardDescription(
     showScale: boolean;
     /** Items the viewer flags for review (0 when none or not analyzed). */
     toReview: number;
-    notes: string[];
+    checks: string[];
   },
 ): string {
-  const parts: string[] = [];
+  // The title first: the link's name is "Open P1.0", the title is shown beside it.
+  const parts: string[] = [`${sheet.title ? displayTitle(sheet.title) : 'Untitled sheet'}.`];
   if (toReview > 0)
     parts.push(
       `${formatInteger(toReview)} ${plural(toReview, 'item needs', 'items need')} review.`,
     );
-  if (notes.length > 0) {
-    const n = notes.length;
-    parts.push(`${n} ${plural(n, 'note')}: ${notes.map((w) => w.replace(/\.$/, '')).join('; ')}.`);
+  if (checks.length > 0) {
+    const n = checks.length;
+    parts.push(
+      `${formatInteger(n)} ${plural(n, 'thing', 'things')} to check: ${checks.map((w) => w.replace(/\.$/, '')).join('; ')}.`,
+    );
   }
   if (source)
     parts.push(
@@ -389,6 +403,7 @@ function SheetCardImpl({
   countedTwice = false,
   href,
   readOnly = false,
+  highlighted = false,
   onIncludedChange,
   onReviewedChange,
   onEdit,
@@ -412,7 +427,7 @@ function SheetCardImpl({
       Boolean(w) &&
       !(showScale && (w === sheet.scale.warning || w === scaleHint || w === viewWarning)),
   );
-  const showNotes = warnings.length > 0 && sheet.status !== 'skipped';
+  const showChecks = warnings.length > 0 && sheet.status !== 'skipped';
   // The viewer's "Needs review" count, once the sheet is analyzed (an older server sends none).
   const toReview =
     !busy && sheet.status === 'ready' ? Math.max(0, sheet.counts.needs_review ?? 0) : 0;
@@ -435,46 +450,54 @@ function SheetCardImpl({
           ? `${sheetName(sheet, { capital: true })} (${source})`
           : sheetName(sheet, { capital: true })
       }
+      data-sheet-id={sheet.id}
       className={cn(
         'group/card flex flex-col overflow-hidden rounded-md border border-line bg-surface',
         'transition-[border-color,box-shadow] duration-fast ease-out',
         'hover:border-line-strong hover:shadow-sm focus-within:border-line-strong',
         !sheet.included && 'bg-subtle',
+        highlighted && 'motion-safe:border-accent motion-safe:ring-2 motion-safe:ring-accent/30',
       )}
     >
-      {/* The thumbnail opens the sheet too; the title link below is the one in the tab order. */}
+      {/* The thumbnail and the title open the sheet too; the number link is the one in the
+          tab order (its description starts with the title). */}
       <Link
         to={href}
         tabIndex={-1}
         aria-hidden="true"
-        className="thumb-link block border-b border-line"
+        className="sheet-alt-link block border-b border-line"
       >
         <Thumbnail sheet={sheet} status={status} />
       </Link>
-      <div className="flex items-start gap-2 px-3 pt-2.5">
+      <div className="flex flex-col gap-0.5 px-3 pt-2.5">
+        {/* The chips share the number's line, so the title below gets the card's full width. */}
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <Link
+            to={href}
+            aria-label={`Open ${label}`}
+            aria-describedby={descriptionId}
+            data-sheet-open=""
+            className="num focus-ring -mx-1 block min-w-0 truncate rounded px-1 text-base font-semibold text-ink transition-colors duration-fast hover:text-accent group-has-[.sheet-alt-link:hover]/card:text-accent"
+          >
+            {number}
+          </Link>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {statusBadge}
+            {toReview > 0 ? <ReviewChip count={toReview} number={number} href={href} /> : null}
+          </div>
+        </div>
         <Link
           to={href}
-          aria-label={`Open ${label}`}
-          aria-describedby={descriptionId}
-          className="focus-ring group/link -mx-1 flex min-w-0 flex-1 flex-col gap-0.5 rounded px-1"
+          tabIndex={-1}
+          aria-hidden="true"
+          title={sheet.title ?? undefined}
+          className={cn(
+            'sheet-alt-link line-clamp-1 text-xs font-medium',
+            sheet.title ? 'text-ink-muted' : 'text-ink-subtle',
+          )}
         >
-          <span className="num truncate text-base font-semibold text-ink group-hover/link:text-accent group-has-[.thumb-link:hover]/card:text-accent">
-            {number}
-          </span>
-          <span
-            title={sheet.title ?? undefined}
-            className={cn(
-              'line-clamp-1 text-xs font-medium',
-              sheet.title ? 'text-ink-muted' : 'text-ink-subtle',
-            )}
-          >
-            {sheet.title ? displayTitle(sheet.title) : 'Untitled sheet'}
-          </span>
+          {sheet.title ? displayTitle(sheet.title) : 'Untitled sheet'}
         </Link>
-        <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-          {statusBadge}
-          {toReview > 0 ? <ReviewChip count={toReview} number={number} href={href} /> : null}
-        </div>
       </div>
 
       {/* Hidden: read only as the link's description, not a second time when browsing. */}
@@ -485,7 +508,7 @@ function SheetCardImpl({
           countedTwice,
           showScale,
           toReview,
-          notes: showNotes ? warnings : [],
+          checks: showChecks ? warnings : [],
         })}
       </span>
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1.5">
@@ -501,7 +524,7 @@ function SheetCardImpl({
             {showScale ? <ScaleChip sheet={sheet} /> : null}
           </span>
           {/* Beside the type and scale, so the title row keeps its width for the title. */}
-          {showNotes ? <NotesButton notes={warnings} number={number} href={href} /> : null}
+          {showChecks ? <ChecksButton checks={warnings} number={number} href={href} /> : null}
         </div>
         <Figures sheet={sheet} />
       </div>
@@ -564,7 +587,12 @@ function SheetCardImpl({
   );
 }
 
-/** Labelled toggle: "Mark reviewed" until it is, then a green "Reviewed" that undoes on click. */
+/**
+ * Labelled toggle: "Mark reviewed" until it is, then a green "Reviewed" that undoes on click.
+ * One name for both states ("Mark reviewed: P1.0", which holds both visible words) with
+ * aria-pressed saying which, and one element whatever the state (the tooltip wrapper is always
+ * there), so the button keeps focus when it flips.
+ */
 function ReviewToggle({
   reviewed,
   label,
@@ -576,28 +604,32 @@ function ReviewToggle({
   disabled: boolean;
   onChange: (reviewed: boolean) => void;
 }) {
-  const button = (
-    <Button
-      size="sm"
-      variant={reviewed ? 'ghost' : 'secondary'}
-      leftIcon={<Check strokeWidth={reviewed ? 2.25 : undefined} />}
-      aria-label={reviewed ? `Mark ${label} as not reviewed` : `Mark ${label} as reviewed`}
-      aria-pressed={reviewed}
-      disabled={disabled}
-      onClick={() => onChange(!reviewed)}
-      className={cn(
-        'px-2',
-        reviewed &&
-          'bg-success-subtle text-success-fg hover:bg-success-subtle hover:text-success-fg [&_svg]:text-success',
-      )}
+  return (
+    <Tooltip
+      content={
+        reviewed
+          ? 'Click to mark it not reviewed'
+          : 'Mark it reviewed once you’ve checked it against the drawing'
+      }
     >
-      {reviewed ? 'Reviewed' : 'Mark reviewed'}
-    </Button>
-  );
-  return reviewed && !disabled ? (
-    <Tooltip content="Click to mark it not reviewed">{button}</Tooltip>
-  ) : (
-    button
+      <Button
+        size="sm"
+        variant={reviewed ? 'ghost' : 'secondary'}
+        leftIcon={<Check strokeWidth={reviewed ? 2.25 : undefined} />}
+        aria-label={`Mark reviewed: ${label}`}
+        aria-pressed={reviewed}
+        data-review-toggle=""
+        disabled={disabled}
+        onClick={() => onChange(!reviewed)}
+        className={cn(
+          'px-2',
+          reviewed &&
+            'bg-success-subtle text-success-fg hover:bg-success-subtle hover:text-success-fg [&_svg]:text-success',
+        )}
+      >
+        {reviewed ? 'Reviewed' : 'Mark reviewed'}
+      </Button>
+    </Tooltip>
   );
 }
 

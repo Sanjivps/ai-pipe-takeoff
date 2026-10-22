@@ -167,7 +167,9 @@ describe('SheetViewer', () => {
         }),
       }),
     );
-    const chip = await screen.findByRole('button', { name: /^Scale:/ });
+    const chip = await screen.findByRole('button', { name: /sheet scale/ });
+    // The name starts with the words on the chip (WCAG 2.5.3).
+    expect(chip).toHaveAccessibleName('1/4" = 1\'-0" Estimated, sheet scale, needs attention');
     expect(chip).toHaveTextContent('Estimated');
     expect(chip).not.toHaveTextContent('Measured');
     // Nothing selected: the inspector shows the Scale section; the chip brings it into view.
@@ -180,7 +182,7 @@ describe('SheetViewer', () => {
     const table = screen.getByRole('region', { name: 'Items' });
     await user.click(within(table).getAllByRole('row')[1]!);
     await screen.findByRole('complementary', { name: 'Selection' });
-    await user.click(screen.getByRole('button', { name: /^Scale:/ }));
+    await user.click(screen.getByRole('button', { name: /sheet scale/ }));
     const card = await screen.findByRole('dialog', { name: 'Sheet scale' });
     expect(within(card).getByText(/Estimated from the lettering size/)).toBeInTheDocument();
     expect(within(card).queryByText(/Measured from dimensions/)).toBeNull();
@@ -246,8 +248,8 @@ describe('SheetViewer', () => {
       counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0, existing_pipe_ft: 0 },
     });
     const first = setup(detail({ sheet: legend, pipes: [], fittings: [], fixtures: [] }));
-    const chip = await screen.findByRole('button', { name: /^Scale:/ });
-    expect(chip).toHaveAccessibleName('Scale: not set');
+    const chip = await screen.findByRole('button', { name: /sheet scale/ });
+    expect(chip).toHaveAccessibleName('Set scale, sheet scale');
     expect(chip).toHaveTextContent('Set scale');
     expect(chip.querySelector('.lucide-triangle-alert')).toBeNull();
     const card = screen.getByRole('region', { name: 'Scale' });
@@ -261,8 +263,8 @@ describe('SheetViewer', () => {
     setup(
       detail({ sheet: { ...legend, included: true, status: 'ready' }, pipes: [], fittings: [] }),
     );
-    const amber = await screen.findByRole('button', { name: /^Scale:/ });
-    expect(amber).toHaveAccessibleName('Scale: not set, needs attention');
+    const amber = await screen.findByRole('button', { name: /sheet scale/ });
+    expect(amber).toHaveAccessibleName('Set scale, sheet scale, needs attention');
     expect(amber.querySelector('.lucide-triangle-alert')).not.toBeNull();
     const card2 = screen.getByRole('region', { name: 'Scale' });
     expect(within(card2).getAllByText(/Pipe lengths can’t be measured/)).toHaveLength(1);
@@ -303,7 +305,7 @@ describe('SheetViewer', () => {
         }),
       }),
     );
-    const chip = await screen.findByRole('button', { name: /^Scale:/ });
+    const chip = await screen.findByRole('button', { name: /sheet scale/ });
     expect(chip).toHaveAccessibleName(/a view’s scale needs attention/);
     await user.click(chip);
     const card = screen.getByRole('region', { name: 'Scale' });
@@ -745,7 +747,7 @@ describe('SheetViewer', () => {
     expect(sheetGets()).toBe(1);
     await user.click(within(table).getAllByText('Sanitary / Waste')[0]!);
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
-    await user.click(within(inspector).getByRole('radio', { name: 'Vent' }));
+    await user.click(within(inspector).getByRole('radio', { name: 'VENT, Vent' }));
     await waitFor(() => expect(sheetGets()).toBe(2));
 
     await user.click(within(table).getByRole('tab', { name: /Fittings/ }));
@@ -760,7 +762,7 @@ describe('SheetViewer', () => {
     await user.click(within(table).getAllByText('Sanitary / Waste')[0]!);
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
 
-    await user.click(within(inspector).getByRole('radio', { name: 'Vent' }));
+    await user.click(within(inspector).getByRole('radio', { name: 'VENT, Vent' }));
     await waitFor(() =>
       expect(api.calls).toContainEqual(
         expect.objectContaining({
@@ -876,7 +878,7 @@ describe('SheetViewer', () => {
     expect(await screen.findByText('This sheet is a scanned image')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Draw pipe' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Calibrate scale' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /scale: not set/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Set scale, sheet scale/ })).toBeInTheDocument();
     // No items at all: no review counter.
     expect(screen.queryByRole('button', { name: /needs review/i })).not.toBeInTheDocument();
   });
@@ -1094,12 +1096,19 @@ describe('SheetViewer', () => {
       'GET /api/projects/proj/sheets': [],
       'GET /api/projects/proj/jobs': [],
     });
-    renderRoute(PATH);
+    const { user, router } = renderRoute(PATH);
     expect(await screen.findByText('This sheet no longer exists')).toBeInTheDocument();
     // The header's back link and the empty state's action both lead to the sheet list.
     const links = screen.getAllByRole('link', { name: 'Back to sheets' });
     expect(links).toHaveLength(2);
     for (const link of links) expect(link).toHaveAttribute('href', '/projects/proj/sheets');
+    // ... naming the sheet, so the list comes back to its card (Sheets then clears it).
+    const states: unknown[] = [];
+    const unsubscribe = router.subscribe((s) => states.push(s.location.state));
+    await user.click(links[1]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/proj/sheets'));
+    expect(states).toContainEqual({ fromSheet: SHEET_ID });
+    unsubscribe();
   });
 
   it('shows first-time hints once', async () => {

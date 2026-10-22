@@ -85,7 +85,7 @@ describe('SheetCard pipe LF', () => {
 describe('SheetCard warnings', () => {
   const half = 'This 11x17 sheet looks like a half-size print. Confirm the scale by calibrating.';
 
-  it('lists the scale warning once, on the scale chip, not again in the notes', async () => {
+  it('lists the scale warning once, on the scale chip, not again in the things to check', async () => {
     const { user } = renderCard(
       makeSheet({
         sheet_number: 'P1.0',
@@ -105,8 +105,8 @@ describe('SheetCard warnings', () => {
     expect(screen.getByRole('link', { name: 'Open P1.0' })).toHaveAccessibleDescription(
       expect.stringContaining(`Scale 1/8" = 1'-0" (estimated), check it. ${half}`),
     );
-    await user.click(screen.getByRole('button', { name: '1 note on P1.0' }));
-    const list = await screen.findByRole('dialog', { name: 'Notes on P1.0' });
+    await user.click(screen.getByRole('button', { name: '1 to check on P1.0' }));
+    const list = await screen.findByRole('dialog', { name: 'Things to check on P1.0' });
     expect(list).toHaveTextContent('20 pipe runs have no size');
     expect(list).not.toHaveTextContent('half-size');
     expect(within(list).getByRole('link', { name: 'Open P1.0' })).toHaveAttribute('href', '/x');
@@ -139,7 +139,7 @@ describe('SheetCard warnings', () => {
     expect(open).toHaveAccessibleDescription(expect.stringMatching(/Scale .*, check it\./));
     expect(open).toHaveAccessibleDescription(expect.stringContaining(`Enlarged plan: ${half}`));
     // Said once, on the chip.
-    expect(screen.queryByRole('button', { name: /notes? on/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /to check on/ })).not.toBeInTheDocument();
   });
 });
 
@@ -159,16 +159,18 @@ describe('SheetCard review work', () => {
         },
       }),
     );
-    const chip = screen.getByRole('link', { name: '25 items need review on P1.0A' });
+    const chip = screen.getByRole('link', { name: '25 need review on P1.0A' });
     expect(chip).toHaveTextContent('25need review');
     expect(chip).toHaveAttribute('href', '/x');
     // Out of the Tab order: the card link says it first.
     expect(chip).toHaveAttribute('tabindex', '-1');
     expect(screen.getByRole('link', { name: 'Open P1.0A' })).toHaveAccessibleDescription(
-      /^25 items need review\. 1 note: Two fixtures overlap\./,
+      /^Plumbing Floor Plan – Area a\. 25 items need review\. 1 thing to check: Two fixtures overlap\./,
     );
-    // The sheet's notes are neutral, apart from the review work.
-    expect(screen.getByRole('button', { name: '1 note on P1.0A' })).toHaveTextContent('1note');
+    // What the analysis flagged reads as "things to check", apart from the review work.
+    expect(screen.getByRole('button', { name: '1 to check on P1.0A' })).toHaveTextContent(
+      '1to check',
+    );
   });
 
   it('says one item in the singular', () => {
@@ -185,7 +187,7 @@ describe('SheetCard review work', () => {
         },
       }),
     );
-    expect(screen.getByRole('link', { name: '1 item needs review on P1.1' })).toHaveTextContent(
+    expect(screen.getByRole('link', { name: '1 needs review on P1.1' })).toHaveTextContent(
       '1needs review',
     );
   });
@@ -207,7 +209,7 @@ describe('SheetCard review work', () => {
     );
     expect(screen.queryByRole('link', { name: /need(s)? review/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/need(s)? review/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '1 note on P1.0B' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1 to check on P1.0B' })).toBeInTheDocument();
     unmount();
 
     renderCard(
@@ -254,12 +256,12 @@ describe('SheetCard keyboard', () => {
     ).filter((el) => el.tabIndex >= 0 && !el.hasAttribute('disabled'));
     expect(tabbable.map((el) => el.getAttribute('aria-label'))).toEqual([
       'Open P1.0',
-      'Mark P1.0 as reviewed',
+      'Mark reviewed: P1.0',
       'More actions for P1.0',
     ]);
-    // What the "2 notes" button shows is read with the card link.
+    // What the "2 to check" button shows is read with the card link.
     expect(screen.getByRole('link', { name: 'Open P1.0' })).toHaveAccessibleDescription(
-      /2 notes: Pipe on the left wing has no size; Two fixtures overlap\./,
+      /2 things to check: Pipe on the left wing has no size; Two fixtures overlap\./,
     );
     // The switch stays for the pointer; the menu carries the same setting.
     await user.click(screen.getByRole('button', { name: 'More actions for P1.0' }));
