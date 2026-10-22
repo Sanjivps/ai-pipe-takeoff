@@ -8,7 +8,7 @@ import { memo, useMemo, useState } from 'react';
 
 import { useReanalyzeSheet } from '@/api/hooks';
 import type { ItemKind, SheetDetail, StyleStatOut } from '@/api/types';
-import { ColorDot, IconButton, ProgressBar, Select, Switch } from '@/components/ui';
+import { ColorDot, IconButton, Measure, ProgressBar, Select, Switch } from '@/components/ui';
 import { HistoryList } from '@/features/history/HistoryList';
 import { EditSheetDialog } from '@/features/projects/EditSheetDialog';
 import { formatInteger, pluralize } from '@/lib/format';
@@ -106,9 +106,7 @@ function SystemLegend({ detail }: { detail: SheetDetail }) {
                 <span className={cn('block truncate', off ? 'text-ink-subtle' : 'text-ink')}>
                   {r.code === UNKNOWN_SYSTEM ? 'No system' : vocab.systemName(r.code)}
                 </span>
-                {extras ? (
-                  <span className="num block text-xs text-ink-subtle">{extras}</span>
-                ) : null}
+                {extras ? <span className="block text-xs text-ink-subtle">{extras}</span> : null}
               </span>
               <span
                 className={cn(
@@ -120,7 +118,7 @@ function SystemLegend({ detail }: { detail: SheetDetail }) {
                 {!hasLength ? (
                   pluralize(r.pipes + r.fittings, 'item')
                 ) : r.feet > 0 ? (
-                  formatLengthFtIn(r.feet)
+                  <Measure>{formatLengthFtIn(r.feet)}</Measure>
                 ) : (
                   <span className="text-ink-subtle" title="Nothing counted in the takeoff">
                     —

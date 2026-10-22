@@ -5,7 +5,7 @@
 import { CircleCheck, Crosshair, Trash2 } from 'lucide-react';
 import { Fragment, useId } from 'react';
 
-import { Button, Checkbox, Field, IconButton, Kbd } from '@/components/ui';
+import { Button, Checkbox, Field, IconButton, Kbd, Measure } from '@/components/ui';
 import { formatInteger } from '@/lib/format';
 import { itemReference } from '@/lib/referenceViews';
 
@@ -83,7 +83,10 @@ export function MultiInspector({
                 <Fragment key={words}>
                   {i > 0 ? ' · ' : null}
                   <span className="whitespace-nowrap">
-                    <span className="num">{figure}</span> {words}
+                    <span className="num">
+                      <Measure>{figure}</Measure>
+                    </span>{' '}
+                    {words}
                   </span>
                 </Fragment>
               ))}

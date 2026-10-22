@@ -275,7 +275,6 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
       type="button"
       className={cn(
         buttonClasses({ variant: 'secondary', size: 'sm' }),
-        'num',
         warn && 'border-warning/40 bg-warning-subtle/50 text-warning-fg hover:bg-warning-subtle',
       )}
       // The words on the chip first (WCAG 2.5.3), then what they are and the warning.
@@ -510,9 +509,9 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
               to={nextHref}
               className={buttonClasses({ variant: 'secondary', size: 'sm', className: 'shrink-0' })}
             >
-              <span className="max-lg:hidden">Next to review</span>
+              <span className="max-lg:hidden">Review next sheet</span>
               <ChevronRight aria-hidden="true" />
-              <span className="sr-only lg:hidden">Next to review: {sheetLabel(next)}</span>
+              <span className="sr-only lg:hidden">Review next sheet: {sheetLabel(next)}</span>
             </Link>
           </Tooltip>
         ) : null}
