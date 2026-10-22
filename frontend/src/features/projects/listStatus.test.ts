@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { ApprovalInfo, ProjectStats } from '@/api/types';
 
-import { listStatus, matchesProjectFilter, pipeBreakdown, planPipeNote } from './projectsModel';
+import {
+  approvalReviewOpen,
+  listStatus,
+  matchesProjectFilter,
+  pipeBreakdown,
+  planPipeNote,
+} from './projectsModel';
 
 const stats = (over: Partial<ProjectStats> = {}): ProjectStats => ({
   documents: 1,
@@ -78,6 +84,50 @@ describe('projects list status', () => {
       label: 'Approved, review open',
     });
     expect(listStatus({ stats: stats(), approval: approval(true) }).status).toBe('changed');
+  });
+
+  it('keeps an approval with flagged items open amber, by the live count, as the Takeoff tab does', () => {
+    // Every sheet reviewed, 40 counted items still flagged: review open.
+    const allReviewed = { sheets_included: 4, sheets_included_reviewed: 4 };
+    const open = {
+      stats: stats({ ...allReviewed, items_to_review: 40 }),
+      approval: approval(false),
+    };
+    expect(listStatus(open)).toEqual({ status: 'needs_review', label: 'Approved, review open' });
+    expect(approvalReviewOpen(open)).toBe(true);
+    // The items confirmed since: approved, green, although the approval recorded 40 open.
+    const done = {
+      stats: stats({ ...allReviewed, items_to_review: 0 }),
+      approval: { ...approval(false), open_items: 40 },
+    };
+    expect(listStatus(done)).toEqual({ status: 'approved', label: 'Approved' });
+    expect(approvalReviewOpen(done)).toBe(false);
+    // An older server without the live count: the open items recorded at approval.
+    const legacy = {
+      stats: stats(allReviewed),
+      approval: { ...approval(false), open_items: 3 },
+    };
+    expect(listStatus(legacy).label).toBe('Approved, review open');
+    // Changed since approval, or not approved: never "review open".
+    expect(approvalReviewOpen({ ...open, approval: approval(true) })).toBe(false);
+    expect(approvalReviewOpen({ ...open, approval: null })).toBe(false);
+    // Still approved for the list's filter.
+    expect(matchesProjectFilter(open, 'approved')).toBe(true);
+  });
+
+  it("gives the project header the list row's badge, before any drawing is added too", () => {
+    expect(
+      listStatus({ stats: stats({ documents: 0, sheets: 0 }), approval: null }, false),
+    ).toEqual({
+      status: 'not_started',
+      label: 'No drawings yet',
+    });
+    expect(listStatus({ stats: stats({ sheets: 0 }), approval: null }, true).status).toBe(
+      'analyzing',
+    );
+    expect(
+      listStatus({ stats: stats({ sheets: 0, analyzing: false }), approval: null }, false).status,
+    ).toBe('failed');
   });
 
   it('filters approved projects apart from the open ones', () => {

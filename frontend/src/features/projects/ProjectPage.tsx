@@ -46,9 +46,10 @@ import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import { jobTitle, UploadsContext, useJobNotifications, useUploadQueue } from './api';
 import { InlineEdit } from './InlineEdit';
 import {
+  approvalReviewOpen,
+  listStatus,
   MEASURED_PIPE_INFO,
   measuredPipeNote,
-  projectStatus,
   reviewProgress,
   stepName,
 } from './projectsModel';
@@ -156,7 +157,7 @@ export function ProjectPage() {
                 badge: approval?.approved ? (
                   <ApprovalMark
                     stale={approval.stale}
-                    reviewOpen={reviewOpen(project.data?.stats)}
+                    reviewOpen={project.data ? approvalReviewOpen(project.data) : false}
                   />
                 ) : undefined,
               },
@@ -206,15 +207,9 @@ function ToReviewBadge({
  * triangle and "Changed" when the takeoff moved on since. The full phrase is in the title and
  * for screen readers, so the mark never relies on colour alone.
  */
-/** Sheets in the takeoff still not marked reviewed. */
-function reviewOpen(stats: ProjectOut['stats'] | undefined): boolean {
-  if (!stats) return false;
-  const progress = reviewProgress(stats);
-  return progress.base > 0 && !progress.complete;
-}
-
 function ApprovalMark({ stale, reviewOpen }: { stale: boolean; reviewOpen: boolean }) {
-  // Approved with sheets not reviewed: amber like a changed approval, in its own words.
+  // Approved with sheets or flagged items still to review: amber like a changed approval, in
+  // its own words.
   const open = !stale && reviewOpen;
   const phrase = stale ? 'Changed since approval' : open ? 'Approved, review open' : 'Approved';
   return (
@@ -276,7 +271,8 @@ const FIGURES_HEIGHT = 'h-20 w-full';
 function LoadedProjectHeader({ project, analyzing }: { project: ProjectOut; analyzing: boolean }) {
   const update = useUpdateProject(project.id);
   const canEdit = useCanEdit();
-  const status = projectStatus(project, analyzing);
+  // The same badge as the project's row in the projects list ("No drawings yet" included).
+  const status = listStatus(project, analyzing);
 
   return (
     <div className="flex flex-col gap-4">

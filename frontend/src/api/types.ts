@@ -234,6 +234,12 @@ export interface ProjectStats {
    * to `total_pipe_ft`.
    */
   measured_pipe_ft?: number;
+  /**
+   * The default takeoff's `summary.items_to_review`: counted items the viewer still flags,
+   * kept live. With the sheets not reviewed it decides "Approved, review open". Absent on
+   * older servers.
+   */
+  items_to_review?: number;
   /** True while any analysis job for the project is queued or running. Absent on older servers. */
   analyzing?: boolean;
 }
@@ -685,6 +691,8 @@ export interface TakeoffSummary {
   couplings: number;
   by_system_ft: Record<string, number>;
   total_cost: number | null;
+  /** Counted items the viewer still flags (the "items still need review" warning). */
+  items_to_review?: number;
 }
 
 export interface Takeoff {

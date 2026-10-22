@@ -123,19 +123,27 @@ export function planPipeNote(stats: {
 // ------------------------------------------------------------------ list status
 
 /**
- * The projects list's Status column: the project header's status (`projectStatus`), plus the
- * states before any sheet exists: a drawing set still being read, one whose analysis stopped,
- * or no drawings yet. `stats.analyzing` (any analysis queued or running) says when the project
- * is being analyzed; an older server doesn't send it, so a drawing set without sheets yet is
+ * The project's status badge, in the projects list's Status column and next to the project's
+ * name alike: `projectStatus`, plus the states before any sheet exists: a drawing set still
+ * being read, one whose analysis stopped, or no drawings yet. `stats.analyzing` (any analysis
+ * queued or running) says when the project is being analyzed, or `analyzingNow` (the project
+ * page's live jobs); an older server doesn't send it, so a drawing set without sheets yet is
  * taken to be still being read.
  */
-export function listStatus(project: Pick<ProjectOut, 'stats' | 'approval'>): {
+export function listStatus(
+  project: Pick<ProjectOut, 'stats' | 'approval'>,
+  analyzingNow = false,
+): {
   status: Status;
   label: string;
 } {
   const { stats } = project;
   const approved = Boolean(project.approval?.approved);
-  const analyzing = typeof stats.analyzing === 'boolean' ? stats.analyzing : undefined;
+  const analyzing = analyzingNow
+    ? true
+    : typeof stats.analyzing === 'boolean'
+      ? stats.analyzing
+      : undefined;
   if (!approved && count(stats.sheets) === 0) {
     if (count(stats.documents) === 0) return { status: 'not_started', label: 'No drawings yet' };
     // Drawings uploaded but no sheets: still being read, or (when the server says nothing is
@@ -224,9 +232,27 @@ export interface ProjectStatusInfo {
 }
 
 /**
+ * The one rule for "Approved, review open", read by the project header, its Takeoff tab mark
+ * and the projects list (the Takeoff tab's approval card reads the same takeoff's warnings):
+ * the takeoff is approved and unchanged, and review work is open now, either a sheet in the
+ * takeoff not reviewed or counted items still flagged for review (`stats.items_to_review`,
+ * the default takeoff's live count). An older server without that count falls back to the
+ * open work recorded at approval.
+ */
+export function approvalReviewOpen(project: Pick<ProjectOut, 'stats' | 'approval'>): boolean {
+  const { stats, approval } = project;
+  if (!approval?.approved || approval.stale) return false;
+  const progress = reviewProgress(stats);
+  if (progress.base > 0 && !progress.complete) return true;
+  const items = stats.items_to_review ?? approval.open_items;
+  return count(items) > 0;
+}
+
+/**
  * Where the project stands, for the badge next to its name: the takeoff's approval first,
  * then analysis in progress, then how far the review has got: "To review" once the analysis
- * is done and no sheet is reviewed yet. Null when no sheet is in the takeoff.
+ * is done and no sheet is reviewed yet. Null when no sheet is in the takeoff (`listStatus`
+ * adds the states before that).
  */
 export function projectStatus(
   project: Pick<ProjectOut, 'stats' | 'approval'>,
@@ -237,8 +263,9 @@ export function projectStatus(
     return { status: 'changed', label: 'Changed since approval' };
   const progress = reviewProgress(project.stats);
   if (approval?.approved) {
-    // Approved with sheets still not reviewed: amber, so it doesn't read as a finished review.
-    return progress.base > 0 && !progress.complete
+    // Approved with sheets or flagged items still to review: amber, so it doesn't read as a
+    // finished review.
+    return approvalReviewOpen(project)
       ? { status: 'needs_review', label: 'Approved, review open' }
       : { status: 'approved', label: 'Approved' };
   }

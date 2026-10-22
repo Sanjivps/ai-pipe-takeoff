@@ -92,6 +92,84 @@ describe('ProjectPage header', () => {
     );
   });
 
+  it('keeps an approval with items still to review amber in the header and on the tab', async () => {
+    const approval = {
+      approved: true,
+      stale: false,
+      approved_by: 'Dana',
+      approved_at: '2026-10-20T10:00:00',
+      note: null,
+      takeoff_hash: 'x',
+    };
+    const reviewedStats = {
+      ...makeProject().stats,
+      sheets_included: 4,
+      sheets_included_reviewed: 4,
+    };
+    mockProjectServer({
+      project: makeProject({
+        id: PROJECT_ID,
+        name: 'Riverside MOB',
+        approval,
+        stats: { ...reviewedStats, items_to_review: 40 },
+      }),
+    });
+    renderRoute(URL);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    expect(screen.getByText('Approved, review open')).toHaveAttribute(
+      'data-status',
+      'needs_review',
+    );
+    const tabs = screen.getByRole('navigation', { name: 'Project sections' });
+    const takeoff = within(tabs).getByRole('link', { name: /Takeoff/ });
+    expect(takeoff).toHaveTextContent('Review open');
+    expect(takeoff).toHaveTextContent('(Approved, review open)');
+  });
+
+  it('shows a plain approval once nothing is left to review', async () => {
+    mockProjectServer({
+      project: makeProject({
+        id: PROJECT_ID,
+        name: 'Riverside MOB',
+        approval: {
+          approved: true,
+          stale: false,
+          approved_by: 'Dana',
+          approved_at: '2026-10-20T10:00:00',
+          note: null,
+          takeoff_hash: 'x',
+          open_items: 40,
+        },
+        stats: {
+          ...makeProject().stats,
+          sheets_included: 4,
+          sheets_included_reviewed: 4,
+          items_to_review: 0,
+        },
+      }),
+    });
+    renderRoute(URL);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    expect(screen.getByText('Approved')).toHaveAttribute('data-status', 'approved');
+    const tabs = screen.getByRole('navigation', { name: 'Project sections' });
+    expect(within(tabs).getByRole('link', { name: /Takeoff/ })).toHaveTextContent('(Approved)');
+  });
+
+  it('says No drawings yet next to the name of a project without drawings, as the list does', async () => {
+    mockProjectServer({
+      project: makeProject({
+        id: PROJECT_ID,
+        name: 'Riverside MOB',
+        stats: { ...makeProject().stats, documents: 0, sheets: 0, analyzing: false },
+      }),
+      sheets: [],
+      documents: [],
+    });
+    renderRoute(URL);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    expect(screen.getByText('No drawings yet')).toHaveAttribute('data-status', 'not_started');
+  });
+
   it('counts the sheets to review on the Sheets tab', async () => {
     mockProjectServer({
       sheets: [
