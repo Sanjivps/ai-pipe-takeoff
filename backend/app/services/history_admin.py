@@ -141,7 +141,7 @@ def _stats(bm: Any) -> dict[str, Any]:
 def record_benchmark_upload(session: Session, bm: Any) -> None:
     stats = _stats(bm)
     compared, not_compared = int(stats.get("compared") or 0), int(stats.get("not_compared") or 0)
-    detail = f"{audit.plural(compared, 'row')} compared"
+    detail = f"{audit.plural(compared, 'spreadsheet row')} compared"
     if not_compared:
         detail += f", {not_compared} left out"
     summary = f"Uploaded the manual takeoff {_quoted(bm.name)} ({bm.filename}): {detail}"
@@ -193,7 +193,7 @@ def record_benchmark_update(session: Session, bm: Any, before: Mapping[str, Any]
     if before.get("lines_compared") != after["lines_compared"]:
         old_vals["lines_compared"], new_vals["lines_compared"] = before.get("lines_compared"), after["lines_compared"]
         if redetect or before.get("mapping") != after["mapping"]:
-            parts[-1] += f" ({before.get('lines_compared')} → {after['lines_compared']} rows compared)"
+            parts[-1] += f" ({before.get('lines_compared')} → {after['lines_compared']} spreadsheet rows compared)"
     old_settings, new_settings = dict(before.get("settings") or {}), after["settings"]
     if old_settings != new_settings:
         changed = {k for k in set(old_settings) | set(new_settings) if old_settings.get(k) != new_settings.get(k)}

@@ -1,5 +1,6 @@
 /**
- * The comparison at a glance: rows within tolerance as the headline, then pipe, fittings,
+ * The comparison at a glance: lines within tolerance as the headline (a line is one
+ * size/system/category total on both sides; "row" is kept for spreadsheet rows), then pipe, fittings,
  * valves and fixtures as takeoff vs manual (two bars and the difference), and pipe per system.
  */
 import { Badge, ProgressBar } from '@/components/ui';
@@ -8,7 +9,13 @@ import { formatInteger, pluralize } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
 
 import { RowStatusBadge } from './ComparisonTable';
-import { differenceTone, formatAmount, formatPct, toleranceSummary } from './compareModel';
+import {
+  differenceTone,
+  formatAmount,
+  formatPct,
+  toleranceSummary,
+  totalDifferenceText,
+} from './compareModel';
 import type { Comparison, ComparisonTotal } from './types';
 
 export function ComparisonSummary({ comparison }: { comparison: Comparison }) {
@@ -20,14 +27,14 @@ export function ComparisonSummary({ comparison }: { comparison: Comparison }) {
       className="grid overflow-hidden rounded-md border border-line bg-surface lg:grid-cols-[minmax(220px,1fr)_minmax(0,3fr)]"
     >
       <div className="flex flex-col justify-center gap-2 border-b border-line p-4 lg:border-b-0 lg:border-r">
-        <p className="text-xs font-medium text-ink-muted">Rows within tolerance</p>
+        <p className="text-xs font-medium text-ink-muted">Lines within tolerance</p>
         <p className="num text-2xl font-semibold text-ink">
           {formatInteger(matched)}
           <span className="text-base font-medium text-ink-subtle"> of {formatInteger(rows)}</span>
         </p>
         <ProgressBar
           value={rows > 0 ? matched / rows : 0}
-          label="Rows within tolerance"
+          label="Lines within tolerance"
           size="sm"
           tone="success"
         />
@@ -51,10 +58,12 @@ export function ComparisonSummary({ comparison }: { comparison: Comparison }) {
 
 function TotalTile({ total }: { total: ComparisonTotal }) {
   const max = Math.max(total.ours, total.theirs, 1e-9);
-  // Totals can agree while rows don't (a size or system swapped): then the tile names the
+  // Totals can agree while lines don't (a size or system swapped): then the tile names the
   // differences, not "Match".
   const differing = Math.max(0, total.rows - total.rows_matched);
   const hiddenDifferences = total.status === 'match' && differing > 0;
+  const difference = totalDifferenceText(total);
+  const pct = formatPct(total.difference_pct);
   return (
     <div className="flex min-w-0 flex-col gap-2 p-4">
       <dt className="flex items-center justify-between gap-2 text-xs font-medium text-ink-muted">
@@ -62,7 +71,7 @@ function TotalTile({ total }: { total: ComparisonTotal }) {
         {hiddenDifferences ? (
           <Badge tone="warning" dot>
             {pluralize(differing, 'difference')}
-            <span className="sr-only">: the total is within tolerance, but some rows are not</span>
+            <span className="sr-only">: the total is within tolerance, but some lines are not</span>
           </Badge>
         ) : (
           <RowStatusBadge status={total.status} />
@@ -74,12 +83,13 @@ function TotalTile({ total }: { total: ComparisonTotal }) {
           {formatAmount(total.ours, 'EA')}
           <span className="text-sm font-medium text-ink-subtle">{total.unit}</span>
           <span
-            className={cn(
-              'ml-auto text-sm font-medium',
-              differenceTone(total.status, hiddenDifferences),
-            )}
+            className={cn('ml-auto text-sm', differenceTone(total.status))}
+            title={difference !== pct ? `${pct} against the manual takeoff` : undefined}
           >
-            {formatPct(total.difference_pct)}
+            {difference}
+            {difference !== pct && total.difference_pct !== null ? (
+              <span className="sr-only"> ({pct})</span>
+            ) : null}
           </span>
         </span>
         <span className="grid grid-cols-[56px_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
@@ -96,7 +106,7 @@ function TotalTile({ total }: { total: ComparisonTotal }) {
         </span>
         <span className="num text-xs text-ink-subtle">
           {formatInteger(total.rows_matched)} of {formatInteger(total.rows)}{' '}
-          {total.rows === 1 ? 'row matches' : 'rows match'}
+          {total.rows === 1 ? 'line matches' : 'lines match'}
         </span>
       </dd>
     </div>
@@ -155,7 +165,7 @@ export function SystemStrip({ totals }: { totals: ComparisonTotal[] }) {
             </span>
             <span className="num text-right text-ink">{formatAmount(t.ours, t.unit)}</span>
             <span className="num text-right text-ink-muted">{formatAmount(t.theirs, t.unit)}</span>
-            <span className={cn('num text-right font-medium', differenceTone(t.status))}>
+            <span className={cn('num text-right', differenceTone(t.status))}>
               {formatPct(t.difference_pct)}
             </span>
           </div>

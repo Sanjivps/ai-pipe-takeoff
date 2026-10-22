@@ -10,6 +10,7 @@ import {
   mappingProblem,
   notComparedSummary,
   rowsCompared,
+  totalDifferenceText,
   reasonsSummary,
   rolesByColumn,
   setColumnRole,
@@ -212,9 +213,19 @@ describe('tolerances', () => {
     );
   });
 
+  it('states small count differences as counts, larger ones as percentages', () => {
+    const t = (unit: 'LF' | 'EA', theirs: number, difference: number, pct: number | null) =>
+      totalDifferenceText({ unit, theirs, difference, difference_pct: pct });
+    expect(t('EA', 1, 11, 1100)).toBe('+11 EA');
+    expect(t('EA', 4, -4, -100)).toBe('−4 EA');
+    expect(t('EA', 3, 0, 0)).toBe('0 EA');
+    expect(t('EA', 40, 4, 10)).toBe('+10.0%');
+    expect(t('LF', 2, 6, 300)).toBe('+300.0%');
+  });
+
   it('counts compared and skipped lines in words', () => {
-    expect(rowsCompared(1)).toBe('1 row compared');
-    expect(rowsCompared(1204)).toBe('1,204 rows compared');
+    expect(rowsCompared(1)).toBe('1 spreadsheet row compared');
+    expect(rowsCompared(1204)).toBe('1,204 spreadsheet rows compared');
     expect(notComparedSummary(4, { subtotal: 4 })).toBe('4 subtotal rows left out');
     expect(notComparedSummary(6, { subtotal: 4, labor_pricing: 2 })).toBe(
       '6 left out: 4 subtotal rows, 2 labor and pricing',

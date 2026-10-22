@@ -41,8 +41,8 @@ const FIELDS: { key: ThresholdKey; label: string; hint: string; suffix: string; 
   },
   {
     key: 'accept_size_min_lf',
-    label: 'Smallest size row checked',
-    hint: 'Shorter size rows are left out',
+    label: 'Least pipe per size checked',
+    hint: 'Sizes with less pipe are left out',
     suffix: 'LF',
     max: 100000,
   },

@@ -552,7 +552,7 @@ function ComparisonView({
         <div className="flex flex-col gap-3 px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 id="compare-rows" className="text-base font-semibold text-ink">
-              Rows{' '}
+              Lines{' '}
               <span className="num ml-1 text-sm font-normal text-ink-subtle">
                 {filtered ? `${formatInteger(shown.length)} of ` : ''}
                 {formatInteger(rows.length)}
@@ -586,7 +586,7 @@ function ComparisonView({
               <SegmentedControl
                 value={status}
                 onValueChange={setStatus}
-                aria-label="Show rows"
+                aria-label="Show lines"
                 options={STATUS_FILTERS.map((f) => ({
                   value: f.value,
                   label: (
@@ -613,7 +613,7 @@ function ComparisonView({
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search items, sheets, rows"
+                placeholder="Search items, sheets, spreadsheet rows"
                 aria-label="Search the comparison"
                 leftIcon={<Search />}
                 data-page-search
@@ -632,7 +632,7 @@ function ComparisonView({
             <tbody>
               <TableEmptyRow colSpan={1}>
                 <span className="flex flex-col items-center gap-2">
-                  No rows match these filters.
+                  No lines match these filters.
                   <Button size="sm" onClick={clear}>
                     Clear filters
                   </Button>
@@ -664,19 +664,19 @@ function ComparisonView({
   );
 }
 
-/** The server's notes on how rows are matched, behind one info button. */
+/** The server's notes on how lines are matched, behind one info button. */
 function HowCompared({ notes }: { notes: string[] }) {
   if (notes.length === 0) return null;
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm" leftIcon={<Info />}>
-          How rows are compared
+          How lines are matched
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-96" aria-label="How rows are compared">
+      <PopoverContent align="end" className="w-96" aria-label="How lines are matched">
         <div className="flex flex-col gap-2 text-sm">
-          <p className="font-medium text-ink">How rows are compared</p>
+          <p className="font-medium text-ink">How lines are matched</p>
           <ul className="flex list-disc flex-col gap-1.5 pl-4 text-ink-muted">
             {notes.map((n) => (
               <li key={n}>{n}</li>

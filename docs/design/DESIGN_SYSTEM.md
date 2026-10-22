@@ -692,6 +692,8 @@ short.
 | Add drawings (the action, buttons and the palette) | Upload drawings, Upload PDF |
 | View only (the role, in labels) / view-only (in sentences: "a view-only account") | Viewer, read-only |
 | manual takeoff (for Compare) | benchmark |
+| Compare: line (one size/system/category total, takeoff vs manual: "Lines within tolerance 13 of 74") vs spreadsheet row (a row of the uploaded manual takeoff: "105 spreadsheet rows compared", "row 19") | "rows" for both |
+| pipe with no size: "Pipe, no size" / "{system}, no size" (takeoff, Compare, exports, reports) | Size not stated, unsized, without a size |
 | AI assist | LLM, magic, smart |
 | line styles | Layers panel |
 | Open (the projects filter: every project not approved, or changed since approval) | In progress, Active |

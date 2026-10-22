@@ -84,7 +84,7 @@ describe('CompareTab', () => {
     ).toBe(true);
     expect(await screen.findByRole('heading', { name: 'Pipe by system' })).toBeInTheDocument();
     expect(screen.getByText('Manual takeoff added')).toBeInTheDocument();
-    expect(screen.getByText('8 rows compared, 2 left out.')).toBeInTheDocument();
+    expect(screen.getByText('8 spreadsheet rows compared, 2 left out.')).toBeInTheDocument();
   });
 
   it('warns, without a success toast, when nothing in the file could be compared', async () => {
@@ -119,7 +119,7 @@ describe('CompareTab', () => {
       await screen.findByText('Nothing compared yet. Choose the quantity column in Check columns.'),
     ).toBeInTheDocument();
     expect(screen.getByText('Manual takeoff added')).toBeInTheDocument();
-    expect(screen.queryByText(/0 rows compared\./)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 spreadsheet rows compared\./)).not.toBeInTheDocument();
     expect(await screen.findByText('Check how the spreadsheet was read')).toBeInTheDocument();
   });
 
@@ -129,9 +129,9 @@ describe('CompareTab', () => {
 
     expect(await screen.findByText('Estimator A')).toBeInTheDocument();
     expect(
-      screen.getByText(/8 rows compared · 2 left out: 1 subtotal row, 1 insulation/),
+      screen.getByText(/8 spreadsheet rows compared · 2 left out: 1 subtotal row, 1 insulation/),
     ).toBeInTheDocument();
-    const table = await screen.findByRole('table', { name: 'Comparison rows' });
+    const table = await screen.findByRole('table', { name: 'Comparison lines' });
     expect(within(table).getByText('Under')).toBeInTheDocument();
     expect(within(table).getByText('Only in manual')).toBeInTheDocument();
     expect(within(table).getByText('Only in takeoff')).toBeInTheDocument();
@@ -166,11 +166,65 @@ describe('CompareTab', () => {
     server();
     renderRoute(URL);
     const totals = await screen.findByLabelText('Takeoff compared with the manual takeoff');
-    // Pipe: 198.2 vs 198 LF is within tolerance, but 2 of its 3 rows differ.
+    // Pipe: 198.2 vs 198 LF is within tolerance, but 2 of its 3 lines differ.
     expect(totals).toHaveTextContent(/Pipe2 differences/);
   });
 
-  it('filters the rows', async () => {
+  it('sets difference figures in ink and leaves the colour to the status badges', async () => {
+    const base = makeComparison();
+    server({
+      comparison: {
+        ...base,
+        systems: [
+          {
+            ...base.systems[1]!,
+            ours: 150.6,
+            theirs: 98,
+            difference: 52.6,
+            difference_pct: 53.7,
+            status: 'over',
+          },
+        ],
+        categories: [
+          {
+            ...base.categories[0]!,
+            ours: 160.4,
+            theirs: 198.2,
+            difference: -37.8,
+            difference_pct: -19.1,
+            status: 'under',
+          },
+          {
+            ...base.categories[1]!,
+            ours: 12,
+            theirs: 1,
+            difference: 11,
+            difference_pct: 1100,
+            status: 'over',
+          },
+        ],
+      },
+    });
+    renderRoute(URL);
+    const totals = await screen.findByLabelText('Takeoff compared with the manual takeoff');
+
+    const pipePct = within(totals).getByText('−19.1%');
+    expect(pipePct).toHaveClass('text-ink', 'font-medium');
+    expect(pipePct).not.toHaveClass('text-warning-fg');
+    expect(within(totals).getByText('Under')).toHaveClass('text-warning-fg');
+
+    // A small count leads with the count, not "+1,100.0%".
+    const valves = within(totals).getByText('+11 EA');
+    expect(valves).toHaveClass('text-ink');
+    expect(within(totals).queryByText('+1,100.0%')).toBeNull();
+
+    const strip = screen.getByRole('region', { name: 'Pipe by system' });
+    const ventPct = within(strip).getByText('+53.7%');
+    expect(ventPct).toHaveClass('text-ink');
+    expect(ventPct).not.toHaveClass('text-warning-fg');
+  });
+
+  it('filters the lines', async () => {
     server();
     const { user } = renderRoute(URL);
     await screen.findByText('Floor Drain');
@@ -184,7 +238,7 @@ describe('CompareTab', () => {
       screen.getByRole('textbox', { name: 'Search the comparison' }),
       'nothing like this',
     );
-    expect(screen.getByText(/No rows match these filters/)).toBeInTheDocument();
+    expect(screen.getByText(/No lines match these filters/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('Floor Drain')).toBeInTheDocument();
   });

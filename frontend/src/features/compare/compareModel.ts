@@ -32,12 +32,11 @@ export const STATUS_META: Record<RowStatus, { label: string; tone: BadgeTone; hi
 };
 
 /**
- * Text color for a difference: green within tolerance, amber ("needs attention") otherwise; the
- * status words tell the differences apart. `quiet` keeps rows within tolerance muted (tables).
+ * Text style for a difference figure: ink when outside tolerance, muted within it. The status
+ * badge carries the colour (one rule for the summary tiles, Pipe by system and the table).
  */
-export function differenceTone(status: RowStatus, quiet = false): string {
-  if (status === 'match') return quiet ? 'text-ink-subtle' : 'text-success-fg';
-  return 'text-warning-fg';
+export function differenceTone(status: RowStatus): string {
+  return status === 'match' ? 'text-ink-subtle' : 'font-medium text-ink';
 }
 
 export type StatusFilter = 'all' | 'differences' | 'missing' | 'extra';
@@ -173,6 +172,26 @@ export function formatDifference(value: number, unit: 'LF' | 'EA'): string {
   if (Math.abs(value) < small) return '0';
   const text = formatAmount(Math.abs(value), unit);
   return value > 0 ? `+${text}` : `−${text}`;
+}
+
+/** Below this manual count, an EA difference reads as a count ("+11 EA"), not a percentage. */
+const SMALL_COUNT = 20;
+
+/**
+ * A summary total's difference: the percentage, except for small counts, where "+1,100.0%"
+ * (12 vs 1) reads like an alarm and says less than "+11 EA".
+ */
+export function totalDifferenceText(total: {
+  unit: 'LF' | 'EA';
+  theirs: number;
+  difference: number;
+  difference_pct: number | null;
+}): string {
+  if (total.unit === 'EA' && total.theirs < SMALL_COUNT) {
+    const diff = formatDifference(total.difference, 'EA');
+    return diff === '0' ? '0 EA' : `${diff} EA`;
+  }
+  return formatPct(total.difference_pct);
 }
 
 export function formatPct(value: number | null | undefined): string {
@@ -379,9 +398,12 @@ export function reasonsSummary(byReason: Record<string, number>): string {
     .join(', ');
 }
 
-/** "1 row compared", "75 rows compared" (the manual takeoff is a spreadsheet: rows). */
+/**
+ * "1 spreadsheet row compared", "75 spreadsheet rows compared". "Row" always means a row of the
+ * uploaded spreadsheet; the comparison itself is counted in lines (one size/system/category total).
+ */
 export function rowsCompared(n: number): string {
-  return `${formatNumber(n, { digits: 0 })} ${n === 1 ? 'row' : 'rows'} compared`;
+  return `${formatNumber(n, { digits: 0 })} spreadsheet ${n === 1 ? 'row' : 'rows'} compared`;
 }
 
 /**

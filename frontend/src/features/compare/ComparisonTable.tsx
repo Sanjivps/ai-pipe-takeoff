@@ -1,6 +1,6 @@
 /**
- * The comparison, row by row: grouped by category and system, the takeoff vs the manual takeoff,
- * the difference and a colored status. Each row traces back to the drawings (the takeoff's sheets,
+ * The comparison, line by line: grouped by category and system, the takeoff vs the manual takeoff,
+ * the difference and a colored status. Each line traces back to the drawings (the takeoff's sheets,
  * "Show on drawing") and to the spreadsheet rows it came from.
  */
 import { Info, ScanEye } from 'lucide-react';
@@ -37,6 +37,7 @@ import { refsBySheet } from '@/features/takeoff/traceModel';
 import { highlightHref } from '@/features/viewer/lib/highlight';
 
 import {
+  differenceTone,
   formatAmount,
   formatDifference,
   formatPct,
@@ -115,7 +116,7 @@ export function ComparisonTable({
 }) {
   return (
     <div className="overflow-x-auto border-t border-line lg:overflow-visible">
-      <Table dense aria-label="Comparison rows">
+      <Table dense aria-label="Comparison lines">
         <THead sticky={false} className="lg:sticky lg:top-topbar lg:z-10">
           <TR>
             <TH className="group-data-[dense]/table:pl-4">Item</TH>
@@ -203,7 +204,7 @@ function Row({
   benchmarkId: string | null;
 }) {
   // The status badge carries the colour; out-of-tolerance figures are only set in medium.
-  const tone = row.status === 'match' ? 'text-ink-subtle' : 'font-medium text-ink';
+  const tone = differenceTone(row.status);
   return (
     <TR className="[&:hover>td]:bg-subtle">
       <TD className="group-data-[dense]/table:pl-9">
@@ -240,7 +241,7 @@ function Row({
 /** The row's name without the group's system (already in the group header). */
 function rowName(row: ComparisonRow): string {
   if (row.category === 'pipe') {
-    return row.size_label ? `${row.size_label} pipe` : 'Size not stated';
+    return row.size_label ? `${row.size_label} pipe` : 'Pipe, no size';
   }
   if (row.category === 'fixture') return row.item_name ?? row.label;
   const name = row.category === 'valve' ? 'Valve' : (row.item_name ?? 'Fitting');

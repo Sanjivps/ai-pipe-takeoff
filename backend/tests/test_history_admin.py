@@ -133,7 +133,7 @@ def test_manual_takeoff_import_edit_and_delete_are_recorded(client, project):
     events = _history(client, project, "benchmark")
     assert [e["action"] for e in events] == ["upload"]
     assert events[0]["entity_id"] == bm["id"] and events[0]["actor_name"] == "Unknown user"
-    assert events[0]["summary"] == f"Uploaded the manual takeoff “manual” (manual.csv): {bm['stats']['compared']} rows compared"
+    assert events[0]["summary"] == f"Uploaded the manual takeoff “manual” (manual.csv): {bm['stats']['compared']} spreadsheet rows compared"
     # The Activity tab's "Files and analysis" filter asks for documents and manual takeoffs.
     assert [e["entity_type"] for e in _history(client, project, "document,benchmark")][0] == "benchmark"
 
