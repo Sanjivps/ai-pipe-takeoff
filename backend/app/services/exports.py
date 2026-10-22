@@ -229,7 +229,7 @@ def template_sources(session: Session, project: Project) -> list[ExportTemplateS
 def copy_template(session: Session, project: Project, source: Project) -> ExportTemplateInfo:
     """Use another project's template file and column mapping. Replaces any earlier one."""
     if source.id == project.id:
-        raise InvalidInput("Choose another project's template.")
+        raise InvalidInput("That’s this project’s own template. Pick a template from another project.")
     if project_settings.load(source).export_template is None:
         raise NotFound(f"“{source.name}” has no Excel template. Upload one in its Settings.")
     _, source_tpl, data = _stored(source)

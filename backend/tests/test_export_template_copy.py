@@ -96,5 +96,7 @@ def test_copy_needs_a_source_with_a_template(client):
     assert client.post(f"/api/projects/{b}/export-template/copy",
                        json={"source_project_id": "missing"}).status_code == 404
     _upload(client, a, "northwind_plumbing_estimate.xlsx")
-    assert client.post(f"/api/projects/{a}/export-template/copy", json={"source_project_id": a}).status_code == 422
+    own = client.post(f"/api/projects/{a}/export-template/copy", json={"source_project_id": a})
+    assert own.status_code == 422
+    assert own.json()["detail"] == "That’s this project’s own template. Pick a template from another project."
     assert client.get(f"/api/projects/{b}/export-template").status_code == 404
