@@ -243,6 +243,21 @@ class TestItemRows:
         (row,) = item_rows(t, [s], [p], [], [], settings())
         assert (row.x, row.y, row.location_unit) == (50.0, 0.0, "pt")
 
+    def test_derived_rows_leave_out_reference_only_views_like_the_takeoff(self):
+        """Without item refs the Items rows are derived with the takeoff's own rule: pipe in an
+        enlarged-callout area (counted on the enlarged sheet) is not listed on the level plan."""
+        from app.schemas_views import ViewReference
+
+        area = view(1).model_copy(update={"reference": ViewReference(kind="enlarged", sheet="P1.1")})
+        level = sheet("P1.0", views=[area, view(2)])
+        enlarged = sheet("P1.1", page_index=1, views=[view(1)])
+        pipes = [pipe(level.id, 28.0, view_id=1), pipe(level.id, 50.0, view_id=2), pipe(enlarged.id, 28.0, view_id=1)]
+        t = build_takeoff("p", [level, enlarged], pipes, [], [], settings())
+        bare = t.model_copy(update={"lines": [ln.model_copy(update={"item_refs": []}) for ln in t.lines]})
+        rows = item_rows(bare, [level, enlarged], pipes, [], [], settings())
+        assert {r.item_id for r in rows} == {pipes[1].id, pipes[2].id}
+        assert sum(r.quantity for r in rows) == pytest.approx(t.summary.total_pipe_ft) == pytest.approx(78.0)
+
     def test_items_csv(self, project):
         data = items_csv(_rows(project), ["Client — piping takeoff", "Status: DRAFT — not approved"])
         text = data.decode("utf-8-sig")

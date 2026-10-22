@@ -28,13 +28,13 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.schemas import FittingOut, FixtureOut, PipeOut, ProjectSettings, SheetOut, Takeoff, TakeoffLine
+from app.schemas_views import fixture_repeats, reference_view_ids, uncounted_pipe_view_ids
 from app.systems import size_label
 from app.takeoff import compute
 from app.takeoff.catalog import default_materials
 
 __all__ = ["ITEM_COLUMNS", "ItemRow", "item_rows", "items_csv", "write_items_sheet"]
 
-_REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 _CATEGORY_TITLES = {"pipe": "Pipe", "fitting": "Fitting", "fixture": "Fixture", "hanger": "Hanger"}
 _VIEW_KIND_TITLES = {"plan": "Plan view", "riser": "Riser diagram", "detail": "Detail", "other": "View"}
 
@@ -117,7 +117,11 @@ class _Assigner:
         self.sheets = sheets
         self.include_existing = include_existing
         self.rules = list(settings.materials) or default_materials()
-        self.repeat = {sid: {v.id for v in s.views if v.kind in _REPEAT_VIEW_KINDS} for sid, s in sheets.items()}
+        # the takeoff's own rule: riser / detail views and reference-only views repeat items
+        numbers = [s.sheet_number for s in sheets.values() if s.sheet_number]
+        self.repeat = {sid: uncounted_pipe_view_ids(s.views, s.sheet_number, numbers) for sid, s in sheets.items()}
+        self.fixture_repeat = {sid: reference_view_ids(s.views, s.sheet_number, numbers)[1]
+                               for sid, s in sheets.items()}
         self.pipe_lines: dict[tuple, int] = {}
         self.fitting_lines: dict[tuple, int] = {}
         self.fixture_lines: dict[tuple, int] = {}
@@ -167,6 +171,9 @@ class _Assigner:
 
     def fixture(self, fx: FixtureOut) -> Optional[int]:
         if fx.sheet_id not in self.sheets or self._in_repeat(fx) or compute.is_suggestion(fx):
+            return None
+        dup = self.fixture_repeat.get(fx.sheet_id, {})
+        if fx.source != "manual" and fx.view_id in dup and fixture_repeats(dup[fx.view_id], fx.tag):
             return None
         type_code = (fx.type or "").strip() or "other"
         tag = (fx.tag or "").strip().upper() or None

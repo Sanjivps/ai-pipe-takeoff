@@ -17,6 +17,7 @@ from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff
 from app.services import project_settings, spec_materials
 from app.pipeline.pdf_extract import PDF_LOCK
+from app.schemas_views import uncounted_pipe_view_ids
 from app.services.errors import InvalidInput
 from app.services.serializers import fitting_out, fixture_out, pipe_out, sheet_out, sheets_out
 from app.takeoff import compute, export, report
@@ -117,6 +118,7 @@ def export_pdf(session: Session, project: Project, include_existing: Optional[bo
         include_existing if include_existing is not None else project_settings.load_effective(project).include_existing
     )
     labels = compute.sheet_labels([s for s in items.sheets if s.included], items.filenames)
+    numbers = [s.sheet_number for s in items.sheets if s.included and s.sheet_number]
     by_sheet: dict[str, tuple[list[PipeOut], list[FittingOut], list[FixtureOut]]] = {s.id: ([], [], []) for s in items.sheets}
     for p in items.pipes:
         by_sheet[p.sheet_id][0].append(p)
@@ -142,6 +144,7 @@ def export_pdf(session: Session, project: Project, include_existing: Optional[bo
                 fittings=fittings,
                 fixtures=fixtures,
                 label=labels.get(sheet.id),
+                uncounted_views=uncounted_pipe_view_ids(sheet.views, sheet.sheet_number, numbers),
             )
         )
     with PDF_LOCK:  # PDFium is not thread-safe; analysis jobs may be running

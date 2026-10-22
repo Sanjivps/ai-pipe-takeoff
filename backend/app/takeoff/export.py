@@ -46,6 +46,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from app import pdfdraw, timefmt
 from app.pipeline import pdf_engine
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
+from app.schemas_views import REPEAT_VIEW_KINDS
 from app.systems import SYSTEMS
 from app.takeoff.compute import fitting_name, natural_sort_key, sheet_label, sheet_labels, system_name
 from app.takeoff.export_items import ItemRow, write_items_sheet
@@ -672,6 +673,9 @@ class MarkedPage:
     fixtures: list[FixtureOut] = field(default_factory=list)
     #: The sheet's takeoff label (see ``compute.sheet_labels``); default: its sheet number.
     label: Optional[str] = None
+    #: Views whose auto items the takeoff does not count (``schemas_views.uncounted_pipe_view_ids``
+    #: with the takeoff's included sheet numbers); default: riser diagrams and details only.
+    uncounted_views: Optional[frozenset[int]] = None
 
     @property
     def title_label(self) -> str:
@@ -693,7 +697,6 @@ _LEGEND_SCALE = 0.85  # legend text relative to the sheet scale factor
 def _dashes(width: float) -> str:
     """Dash pattern for existing pipe that stays readable at any stroke width (round caps eat into gaps)."""
     return f"[{max(6.0, 3.0 * width):.1f} {max(4.0, 2.2 * width):.1f}] 0"
-_REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 
 
 class _Fonts:
@@ -1179,7 +1182,8 @@ class _PageMarker:
                         mp.title_label, sw, sh, self.W, self.H)
         self.sx = self.W / sw if mismatch and not swapped else 1.0
         self.sy = self.H / sh if mismatch and not swapped else 1.0
-        self.repeat_views = {v.id for v in mp.sheet.views if v.kind in _REPEAT_VIEW_KINDS}
+        self.repeat_views = (set(mp.uncounted_views) if mp.uncounted_views is not None
+                             else {v.id for v in mp.sheet.views if v.kind in REPEAT_VIEW_KINDS})
         self.stats = _PageStats()
         # Display-space overlay geometry, used to keep the legend off our own markup.
         self.overlay_lines: list[list[tuple[float, float]]] = []
