@@ -476,6 +476,7 @@ def _write_summary(
         info.append(("  of which existing (E) (LF)", existing_ft, _FMT_FT))
     info += [
         ("Fittings (EA)", t.summary.fittings, _FMT_EA),
+        ("Couplings, computed (EA)", t.summary.couplings, _FMT_EA),
         ("Fixtures (EA)", t.summary.fixtures, _FMT_EA),
         ("Hangers / supports (EA)", hangers, _FMT_EA),
     ]
@@ -602,16 +603,18 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
     for line in t.lines:
         for label in line.sheets:
             lines_per_sheet[label] += 1
+        # computed couplings apart, so "Takeoff Fittings" adds up to the Summary's Fittings (EA)
+        kind = "coupling" if line.category == "fitting" and line.item_type == "coupling" else line.category
         for label, qty in line.by_sheet.items():
-            takeoff_qty[label][line.category] += qty
+            takeoff_qty[label][kind] += qty
 
     header = (
         "Sheet", "Title", "Type", "Included", "Reviewed", "Scale",
-        "Takeoff Pipe LF", "Takeoff Fittings", "Takeoff Fixtures",
+        "Takeoff Pipe LF", "Takeoff Fittings", "Takeoff Couplings", "Takeoff Fixtures",
         "Detected Pipe Runs", "Detected New Pipe LF", "Detected Existing Pipe LF", "Detected Fittings (all)",
         "Detected Fixtures (all)", "Takeoff Lines", "Notes",
     )
-    fmts = (None, None, None, None, None, None, _FMT_FT, _FMT_EA, _FMT_EA,
+    fmts = (None, None, None, None, None, None, _FMT_FT, _FMT_EA, _FMT_EA, _FMT_EA,
             _FMT_EA, _FMT_FT, _FMT_FT, _FMT_EA, _FMT_EA, _FMT_EA, None)
     rows: list[tuple[Any, ...]] = []
     if sheets:
@@ -625,7 +628,8 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
             rows.append(
                 (
                     label, s.title, s.sheet_type.replace("_", " "), _yes(s.included) or "No", _yes(s.reviewed),
-                    scale, round(qty.get("pipe", 0.0), 2), int(qty.get("fitting", 0)), int(qty.get("fixture", 0)),
+                    scale, round(qty.get("pipe", 0.0), 2), int(round(qty.get("fitting", 0))),
+                    int(round(qty.get("coupling", 0))), int(round(qty.get("fixture", 0))),
                     s.counts.pipes, s.counts.pipe_ft, s.counts.existing_pipe_ft, s.counts.fittings, s.counts.fixtures,
                     lines_per_sheet.get(label, 0) if s.included else 0, notes,
                 )
@@ -634,8 +638,8 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
         for label in sorted(lines_per_sheet, key=natural_sort_key):
             qty = takeoff_qty.get(label, {})
             rows.append((label, None, None, "Yes", None, None, round(qty.get("pipe", 0.0), 2),
-                         int(qty.get("fitting", 0)), int(qty.get("fixture", 0)), None, None, None, None, None,
-                         lines_per_sheet[label], None))
+                         int(round(qty.get("fitting", 0))), int(round(qty.get("coupling", 0))),
+                         int(round(qty.get("fixture", 0))), None, None, None, None, None, lines_per_sheet[label], None))
 
     for c, text in enumerate(header, start=1):
         cell = _set(ws.cell(row=1, column=c), text)
@@ -986,6 +990,7 @@ class _SummaryWriter:
             ("PIPE (LF)", f"{s.total_pipe_ft:,.1f}"),
             ("PIPE INCL. WASTE (LF)", f"{s.total_pipe_ft_with_waste:,.1f}"),
             ("FITTINGS (EA)", f"{s.fittings:,}"),
+            *([("COUPLINGS, COMPUTED (EA)", f"{s.couplings:,}")] if s.couplings else []),
             ("FIXTURES (EA)", f"{s.fixtures:,}"),
             ("HANGERS (EA)", f"{hangers:,}"),
         ]
@@ -1041,6 +1046,7 @@ class _SummaryWriter:
         totals: dict[str, float] = defaultdict(float)
         for line in self.t.lines:
             totals[line.category] += line.quantity
+        couplings = self.t.summary.couplings
         current = None
         for line in self.t.lines:
             if line.category != current:
@@ -1048,6 +1054,8 @@ class _SummaryWriter:
                 self._ensure(self.ROW_H * 2 + 4, table_header=True)
                 total = totals[current]
                 total_text = f"{total:,.1f} LF" if line.unit == "LF" else f"{int(round(total)):,} EA"
+                if current == "fitting" and couplings:  # "206 EA" next to a 124 KPI needs explaining
+                    total_text = f"{int(round(total)) - couplings:,} EA + {couplings:,} computed couplings"
                 self._box(self.M, self.y, self.W - self.M, self.y + self.ROW_H, fill=_BAND)
                 self._text(self.M + 4, self.y + 9.3, f"{titles.get(current, current.upper())}   ·   {total_text}",
                            7, bold=True)

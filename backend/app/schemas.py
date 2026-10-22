@@ -428,8 +428,9 @@ class TakeoffLine(BaseModel):
 class TakeoffSummary(BaseModel):
     total_pipe_ft: float = 0.0
     total_pipe_ft_with_waste: float = 0.0
-    fittings: int = 0
+    fittings: int = 0  # counted fittings and components (computed couplings not included)
     fixtures: int = 0
+    couplings: int = 0  # computed couplings (item_type "coupling" lines with a basis)
     by_system_ft: dict[str, float] = Field(default_factory=dict)
     total_cost: Optional[float] = None
 

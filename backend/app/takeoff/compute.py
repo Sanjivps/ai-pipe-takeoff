@@ -40,8 +40,9 @@ Counting rules
   fitting lines of their own type, system and size. **Riser marks** (type ``riser``) are
   not fittings: their **vertical pipe** is measured floor to floor and added as pipe lines
   with ``item_type="riser"``, and **couplings** are computed per material rule
-  (``item_type="coupling"``); both carry their derivation in ``basis`` and are not
-  counted in ``summary.fittings`` (see :mod:`app.takeoff.vertical`).
+  (``item_type="coupling"``); both carry their derivation in ``basis``. Couplings are not
+  counted in ``summary.fittings`` but in ``summary.couplings``, so the fitting lines add up
+  to ``fittings + couplings`` (see :mod:`app.takeoff.vertical`).
 * **Costs** are applied only where a price exists (> 0): pipe per LF *with*
   waste, fittings/fixtures per each. ``summary.total_cost`` is ``None`` when
   nothing is priced, so "not priced" is never confused with "$0".
@@ -1091,13 +1092,16 @@ def _summary(lines: Sequence[TakeoffLine]) -> TakeoffSummary:
     priced = [line.extended_cost for line in lines if line.extended_cost is not None]
     counts = Counter()
     for line in lines:
-        if line.category in ("fitting", "fixture") and not (line.basis and line.item_type == vertical.COUPLING):
-            counts[line.category] += int(round(line.quantity))  # computed couplings: like hangers, not counted
+        if line.category == "fitting" and line.basis and line.item_type == vertical.COUPLING:
+            counts["coupling"] += int(round(line.quantity))  # computed, reported apart (like hangers)
+        elif line.category in ("fitting", "fixture"):
+            counts[line.category] += int(round(line.quantity))
     return TakeoffSummary(
         total_pipe_ft=round(sum(line.quantity for line in pipe), 2),
         total_pipe_ft_with_waste=round(sum(line.quantity_with_waste for line in pipe), 2),
         fittings=counts["fitting"],
         fixtures=counts["fixture"],
+        couplings=counts["coupling"],
         by_system_ft={code: round(by_system[code], 2) for code in ordered},
         total_cost=round(sum(priced), 2) if priced else None,
     )

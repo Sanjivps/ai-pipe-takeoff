@@ -329,4 +329,7 @@ Interactive OpenAPI docs: `/api/docs` (schema at `/api/openapi.json`).
   copper, steel, plastic one per stick).
 - **Takeoff lines**: vertical pipe is `category: pipe, item_type: riser`; couplings `category: fitting,
   item_type: coupling`; both carry `basis` (how the number was worked out) and are left out of the Items
-  rows and of `summary.fittings`. Valves and in-line components are fitting lines of their own type.
+  rows and of `summary.fittings`; computed couplings are totalled in `summary.couplings` instead, so the
+  fitting lines add up to `fittings + couplings` (Excel: "Couplings, computed (EA)" on Summary and a
+  "Takeoff Couplings" column on Sheets; PDF: a COUPLINGS KPI and "N EA + M computed couplings" on the
+  fittings header). Valves and in-line components are fitting lines of their own type.

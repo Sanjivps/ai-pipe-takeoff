@@ -127,6 +127,38 @@ def test_couplings_per_stick_and_per_fitting_end():
     assert any("No coupling rule matches" in w for w in t.warnings)
 
 
+def test_fitting_totals_agree_with_computed_couplings_reported_apart():
+    """Summary, Excel tabs and the sheet index tell the same fitting story: counted fittings
+    plus computed couplings add up to the fitting lines."""
+    import io
+
+    from openpyxl import load_workbook
+
+    from app.takeoff.export import to_xlsx
+
+    a, b = sheet("P1.0"), sheet("P1.1", page_index=1)
+    pipes = [pipe(a.id, 25.0, "SAN", 4.0, material="Cast Iron No-Hub (CISPI 301)", points=((0, 100), (100, 100))),
+             pipe(b.id, 41.0, "CW", 1.0, points=((0, 300), (100, 300)))]
+    fits = [fitting(a.id, "elbow_90", "SAN", 4.0, x=100, y=100), fitting(b.id, "ball_valve", "CW", 1.0, x=50, y=300)]
+    t = build_takeoff("p", [a, b], pipes, fits, [], settings(couplings=True))
+    fitting_lines = [ln for ln in t.lines if ln.category == "fitting"]
+    assert t.summary.fittings == 2 and t.summary.couplings == 8
+    assert t.summary.fittings + t.summary.couplings == sum(ln.quantity for ln in fitting_lines)
+
+    wb = load_workbook(io.BytesIO(to_xlsx(t, "P", [a, b])))
+    summary = {r[0].value: r[1].value for r in wb["Summary"].iter_rows(min_row=1, max_col=2) if r[0].value}
+    ws = wb["Fittings"]
+    total = next(row for row in ws.iter_rows() if row[0].value == "Total")
+    qty_col = next(c for c in range(1, ws.max_column + 1) if ws.cell(row=1, column=c).value == "Qty (EA)")
+    assert summary["Fittings (EA)"] + summary["Couplings, computed (EA)"] == total[qty_col - 1].value == 10
+    ws = wb["Sheets"]
+    head = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+    rows = [dict(zip(head, (ws.cell(row=r, column=c).value for c in range(1, ws.max_column + 1))))
+            for r in range(2, ws.max_row + 1)]
+    assert sum(r["Takeoff Fittings"] for r in rows) == summary["Fittings (EA)"] == 2
+    assert sum(r["Takeoff Couplings"] for r in rows) == summary["Couplings, computed (EA)"] == 8
+
+
 def _truth_inputs():
     """The extended set's counted plan pipes, counted fittings and riser marks as API objects."""
     truth = json.loads((GENERATED / "set_extended.truth.json").read_text(encoding="utf-8"))
