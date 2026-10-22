@@ -6,6 +6,8 @@
  *  - a pipe or fitting with an unclassified (UNKNOWN) system, or
  *  - any detection with confidence below `LOW_CONFIDENCE`, or
  *  - a detected pipe whose size was inferred rather than read from a label, or
+ *  - a detected pipe whose drawn size differs from the fixture connection schedule
+ *    (backend `schedule_check`; the reason is in its notes), or
  *  - a fixture of type "other", or
  *  - a symbol-detector suggestion (source `detector`) not yet accepted: it is not counted in
  *    the takeoff until the estimator verifies (or edits) it; deleting it dismisses it.
@@ -22,6 +24,7 @@ export const LOW_CONFIDENCE = 0.6;
 export type ReviewReason =
   | 'no-size'
   | 'inferred-size'
+  | 'schedule-mismatch'
   | 'unknown-system'
   | 'low-confidence'
   | 'unknown-type'
@@ -30,11 +33,42 @@ export type ReviewReason =
 export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
   'no-size': 'No size',
   'inferred-size': 'Size inferred, not labeled',
+  'schedule-mismatch': 'Size differs from the fixture schedule',
   'unknown-system': 'System not identified',
   'low-confidence': 'Low confidence',
   'unknown-type': 'Type not identified',
   suggestion: 'Suggested by the symbol detector, not counted until you accept it',
 };
+
+/**
+ * The fixture-schedule check's note on a pipe (backend `schedule_check.py`):
+ * 'Fixture schedule: WCO SAN 4"; drawn 3". Check the branch size.' (or 'Schedule P0.1: ...').
+ */
+const SCHEDULE_NOTE =
+  /(?:Fixture schedule|Schedule [^:;]+): \S+ \S+ ([^;]+); drawn (.+?)\. Check the branch size/;
+
+/** Schedule and drawn size when the schedule check flagged this pipe, else null. */
+export function scheduleMismatch(
+  pipe: Pick<PipeOut, 'source' | 'notes'>,
+): { schedule: string; drawn: string } | null {
+  if (pipe.source === 'manual') return null;
+  const m = SCHEDULE_NOTE.exec(pipe.notes ?? '');
+  return m ? { schedule: m[1]!.trim(), drawn: m[2]!.trim() } : null;
+}
+
+/**
+ * What to show for each reason: 'Size differs from the fixture schedule: schedule 4", drawn
+ * 3"' carries the sizes; the others are `REVIEW_REASON_LABEL`.
+ */
+export function reviewReasonLabels(entry: AnyItem): string[] {
+  return reviewReasons(entry).map((r) => {
+    if (r === 'schedule-mismatch' && entry.kind === 'pipe') {
+      const m = scheduleMismatch(entry.item);
+      if (m) return `${REVIEW_REASON_LABEL[r]}: schedule ${m.schedule}, drawn ${m.drawn}`;
+    }
+    return REVIEW_REASON_LABEL[r];
+  });
+}
 
 /** A symbol-detector suggestion the estimator has not accepted (verified or edited) yet. */
 export const isSuggestion = (item: { source: string; status: string }): boolean =>
@@ -58,6 +92,7 @@ export function reviewReasons(entry: AnyItem): ReviewReason[] {
       if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
       if (entry.item.size_in == null) reasons.push('no-size');
       else if (item.status === 'auto' && hasInferredSize(entry.item)) reasons.push('inferred-size');
+      if (item.status === 'auto' && scheduleMismatch(entry.item)) reasons.push('schedule-mismatch');
       break;
     case 'fitting':
       if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
@@ -67,7 +102,14 @@ export function reviewReasons(entry: AnyItem): ReviewReason[] {
       break;
   }
   if (isSuggestion(item)) reasons.unshift('suggestion');
-  if (item.source !== 'manual' && item.confidence < LOW_CONFIDENCE) reasons.push('low-confidence');
+  // The schedule check lowers the confidence to flag the pipe: the mismatch is the reason.
+  // (Same flagged set as the backend's `needs_review`; only the reason shown differs.)
+  if (
+    item.source !== 'manual' &&
+    item.confidence < LOW_CONFIDENCE &&
+    !reasons.includes('schedule-mismatch')
+  )
+    reasons.push('low-confidence');
   return reasons;
 }
 

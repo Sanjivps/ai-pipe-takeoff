@@ -474,6 +474,34 @@ describe('SheetViewer', () => {
     expect(api.calls.some((c) => c.method === 'POST' && c.path.endsWith('/fixtures'))).toBe(false);
   });
 
+  it('gives the fixture-schedule mismatch as the reason for review, without a double period', async () => {
+    const { user } = setup(
+      detail({
+        pipes: [
+          makePipe({
+            id: 'p-wco',
+            system: 'SAN',
+            size_in: 3,
+            confidence: 0.55,
+            notes: 'Fixture schedule: WCO SAN 4"; drawn 3". Check the branch size.',
+          }),
+        ],
+        fittings: [],
+        fixtures: [],
+      }),
+    );
+    await screen.findByRole('button', { name: /needs review/i });
+    await user.keyboard('n');
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(
+      within(inspector).getByText('Size differs from the fixture schedule: schedule 4", drawn 3".'),
+    ).toBeInTheDocument();
+    expect(within(inspector).queryByText(/Low confidence/)).toBeNull();
+    expect(
+      within(inspector).getByText('Fixture schedule: WCO SAN 4"; drawn 3". Check the branch size.'),
+    ).toBeInTheDocument();
+  });
+
   it('explains flattened (raster) sheets and keeps the manual tools', async () => {
     setup(
       makeSheetDetail({

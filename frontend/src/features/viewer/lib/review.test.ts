@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { makeFitting, makeFixture, makePipe } from '@/test/fixtures';
 
-import { buildReviewQueue, isSuggestion, reviewReasons, stepReviewQueue } from './review';
+import {
+  buildReviewQueue,
+  isSuggestion,
+  reviewReasonLabels,
+  reviewReasons,
+  stepReviewQueue,
+} from './review';
 
 describe('reviewReasons', () => {
   it('flags pipes without size, unknown system, or low confidence', () => {
@@ -16,6 +22,30 @@ describe('reviewReasons', () => {
       'unknown-system',
     ]);
     expect(reviewReasons({ kind: 'pipe', item: makePipe({ confidence: 0.4 }) })).toEqual([
+      'low-confidence',
+    ]);
+  });
+
+  it('names a fixture-schedule size mismatch as the reason, with both sizes', () => {
+    const item = makePipe({
+      system: 'SAN',
+      size_in: 3,
+      confidence: 0.55, // lowered by the schedule check to flag the pipe
+      notes: 'Fixture schedule: WCO SAN 4"; drawn 3". Check the branch size.',
+    });
+    expect(reviewReasons({ kind: 'pipe', item })).toEqual(['schedule-mismatch']);
+    expect(reviewReasonLabels({ kind: 'pipe', item })).toEqual([
+      'Size differs from the fixture schedule: schedule 4", drawn 3"',
+    ]);
+    const onSheet = makePipe({
+      size_in: 1.5,
+      notes: 'size from the main; Schedule P0.1: L-1 W 1-1/2"; drawn 2". Check the branch size.',
+    });
+    expect(reviewReasonLabels({ kind: 'pipe', item: onSheet })).toContain(
+      'Size differs from the fixture schedule: schedule 1-1/2", drawn 2"',
+    );
+    // Edited: the sizes in the note may be stale; it stays flagged (as in the takeoff) until verified.
+    expect(reviewReasons({ kind: 'pipe', item: { ...item, status: 'edited' } })).toEqual([
       'low-confidence',
     ]);
   });

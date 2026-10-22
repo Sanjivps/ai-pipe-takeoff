@@ -11,7 +11,7 @@ import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 
 import { formatLengthFtIn } from '../lib/measure';
-import { REVIEW_REASON_LABEL, reviewReasons } from '../lib/review';
+import { reviewReasonLabels } from '../lib/review';
 import { useViewerModel } from '../state/context';
 import { useViewer } from '../state/store';
 
@@ -58,7 +58,7 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
       rows.push(['Confidence', formatPercent(entry.item.confidence * 100, 0)]);
     rows.push(['Status', ITEM_STATUS[entry.item.status].label]);
   }
-  const reasons = entry ? reviewReasons(entry) : [];
+  const reasons = entry ? reviewReasonLabels(entry) : [];
 
   return (
     <div
@@ -88,7 +88,7 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
           {reasons.length > 0 ? (
             <p className="mt-1.5 flex items-center gap-1.5 text-[#FCD34D]">
               <span aria-hidden="true" className="size-1.5 rounded-full bg-[#F59E0B]" />
-              {reasons.map((r) => REVIEW_REASON_LABEL[r]).join(', ')}
+              {reasons.join(', ')}
             </p>
           ) : null}
         </>

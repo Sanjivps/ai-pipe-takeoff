@@ -14,7 +14,7 @@ import { ITEM_STATUS, useVocabulary } from '@/lib/systems';
 
 import { type AnyItem, itemKey } from '../lib/items';
 import { formatLengthFtIn, scaleAt } from '../lib/measure';
-import { REVIEW_REASON_LABEL, isSuggestion, reviewReasons } from '../lib/review';
+import { isSuggestion, reviewReasonLabels } from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { fittingName, fixtureName } from '../vocabulary';
 import {
@@ -27,15 +27,21 @@ import { InspectorSection } from './InspectorSection';
 import { COMPONENT_TYPES, RISER_TYPE } from '@/api/typesRisers';
 import { ComponentTagField, RiserFields } from '../risers/RiserFields';
 
+/** End with a period unless the text already ends with punctuation. */
+function sentence(text: string): string {
+  const t = text.trimEnd();
+  return /[.!?:;…]$/.test(t) ? t : `${t}.`;
+}
+
 function ReviewNotice({ entry }: { entry: AnyItem }) {
-  const reasons = reviewReasons(entry);
+  const reasons = reviewReasonLabels(entry);
   if (reasons.length === 0) return null;
   return (
     <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
       <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <div>
         <p className="font-medium">Needs review</p>
-        <p className="text-xs">{reasons.map((r) => REVIEW_REASON_LABEL[r]).join('. ')}.</p>
+        <p className="text-xs">{sentence(reasons.join('. '))}</p>
       </div>
     </div>
   );
@@ -91,7 +97,7 @@ function Provenance({ entry }: { entry: AnyItem }) {
         <>
           <dt className="col-span-2 mt-1 text-ink-subtle">How it was read</dt>
           <dd className="col-span-2 text-xs text-ink-muted">
-            {entry.item.notes.charAt(0).toUpperCase() + entry.item.notes.slice(1)}.
+            {sentence(entry.item.notes.charAt(0).toUpperCase() + entry.item.notes.slice(1))}
           </dd>
         </>
       ) : null}

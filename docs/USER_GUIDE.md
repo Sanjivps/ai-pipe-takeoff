@@ -123,7 +123,9 @@ The fastest way through a sheet is the review queue:
 
 1. Click **Needs review** (or press **N**). The viewer zooms to the first flagged item and
    opens it in the inspector, with the reason it was flagged (for example *Size inferred, not
-   labeled* or *System not identified*).
+   labeled*, *System not identified* or *Size differs from the fixture schedule: schedule 4",
+   drawn 3"*). Items drawn in an enlarged-plan area that is counted on another sheet say so
+   (*Shown for reference, counted on P1.1*) and are dimmed in the items table.
 2. Compare it with the drawing. If it is right, press **Enter** (or click **Mark verified**):
    it is verified and the viewer moves on to the next flagged item.
 3. If it is wrong, fix it in the inspector first (next section), then press **Enter**.
