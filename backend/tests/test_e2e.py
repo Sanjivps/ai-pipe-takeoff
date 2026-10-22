@@ -308,7 +308,7 @@ def test_exports_are_valid(client, runs):
     assert text.startswith("# E2E set_basic") and "# Status: DRAFT" in text  # project + approval stamp
     rows = list(csv.DictReader(line for line in io.StringIO(text) if not line.startswith("#")))
     assert len(rows) == len(run.takeoff["lines"])
-    pipe_lf = sum(float(row["Quantity"]) for row in rows if row["Category"] == "pipe")
+    pipe_lf = sum(float(row["Quantity"]) for row in rows if row["Category"] == "Pipe")
     assert pipe_lf == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
 
     r = client.get(f"/api/projects/{pid}/export.xlsx")

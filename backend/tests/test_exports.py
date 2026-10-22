@@ -180,10 +180,20 @@ class TestClassifications:
         head, _ = table("Items")
         assert {"System Code", "System", "Material", "Size", "Size 2", "Item Type", "Existing", "Tag"} <= set(head)
 
+    def test_sheet_types_in_words(self):
+        from app.takeoff.export import _sheet_type_text
+
+        assert [_sheet_type_text(c) for c in ("riser", "specs", "enlarged_plan", "detail", None)] == [
+            "Riser diagram", "Specifications", "Enlarged plan", "Details", ""]
+        assert _sheet_type_text("site_utility") == "Site utility"
+
     def test_csv_carries_tag_and_codes(self, project):
         rows = list(csv.DictReader(io.StringIO(to_csv(project.t).decode("utf-8-sig"))))
-        assert {r["Tag"] for r in rows if r["Category"] == "fixture"} == {"WC", "FD"}
-        assert all(r["System"] for r in rows if r["Category"] in ("pipe", "fitting", "hanger"))
+        assert {r["Tag"] for r in rows if r["Category"] == "Fixture"} == {"WC", "FD"}
+        piped = [r for r in rows if r["Category"] in ("Pipe", "Fitting", "Hanger")]
+        # "System" is the name, as in the workbook; "System Code" the short code.
+        assert all(r["System"] and r["System Code"] for r in piped)
+        assert all(r["System"] != r["System Code"] for r in piped if r["System Code"] == "SAN")
 
 
 # ================================================================== source references

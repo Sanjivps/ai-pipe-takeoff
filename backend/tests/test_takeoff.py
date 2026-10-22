@@ -509,14 +509,17 @@ class TestCsv:
         assert tuple(rows[0]) == CSV_COLUMNS
         assert len(rows) == len(t.lines) + 1
         records = [dict(zip(rows[0], r)) for r in rows[1:]]
-        san = next(r for r in records if r["Category"] == "pipe" and r["System"] == "SAN")
+        # The workbook's words: Category "Pipe", System the name, System Code the code.
+        san = next(r for r in records if r["Category"] == "Pipe" and r["System Code"] == "SAN")
+        assert san["System"] == "Sanitary / Waste"
         assert san["Description"] == '4" PVC DWV Sch 40 — Sanitary / Waste'
         assert float(san["Quantity"]) == pytest.approx(30.0)
         assert float(san["Quantity w/ Waste"]) == pytest.approx(33.0)
         assert san["Sticks"] == "2" and san["Unit"] == "LF" and san["Existing"] == "No"
-        vent = next(r for r in records if r["Category"] == "pipe" and r["System"] == "VENT")
+        vent = next(r for r in records if r["Category"] == "Pipe" and r["System Code"] == "VENT")
+        assert vent["System"] == "Vent"
         assert vent["Sheets"] == "P1.0, P1.1"
-        existing = next(r for r in records if r["Existing"] == "Yes" and r["Category"] == "pipe")
+        existing = next(r for r in records if r["Existing"] == "Yes" and r["Category"] == "Pipe")
         assert existing["Description"].startswith("(E) ")
         tee = next(r for r in records if r["Item Type"] == "tee")
         assert tee["Size 2"] == '2"' and tee["Quantity"] == "1" and tee["Unit"] == "EA"
@@ -568,7 +571,7 @@ class TestXlsx:
         summary = wb["Summary"]
         values = {row[0]: row[1] for row in summary.iter_rows(min_col=1, max_col=2, values_only=True) if row[0]}
         assert values["Project"] == "Client TI"
-        assert values["Total pipe (LF)"] == pytest.approx(t.summary.total_pipe_ft)
+        assert values["Measured pipe (LF)"] == pytest.approx(t.summary.total_pipe_ft)
         assert values["Fittings (EA)"] == t.summary.fittings
         assert values["Total priced cost"] == pytest.approx(12.5)
         assert "Sanitary / Waste" in values and "Vent" in values  # LF by system table

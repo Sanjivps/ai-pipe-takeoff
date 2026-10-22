@@ -86,13 +86,15 @@ def _date_text(dt: datetime) -> str:
     return timefmt.stamp_text(dt)
 
 
+_CATEGORY_TITLES = {"pipe": "Pipe", "fitting": "Fitting", "fixture": "Fixture", "hanger": "Hanger"}
+
 # =============================================================================== CSV
 
 #: CSV header, in column order (with pricing; see :func:`csv_columns`).
 CSV_COLUMNS: tuple[str, ...] = (
     "Category",
     "System",
-    "System Name",
+    "System Code",
     "Description",
     "Item Type",
     "Tag",
@@ -145,9 +147,10 @@ def to_csv(t: Takeoff, *, pricing: bool = True, comment_lines: Sequence[str] = (
     writer.writerow(columns)
     for line in t.lines:
         row = {
-            "Category": line.category,
-            "System": _csv_text(line.system),
-            "System Name": _csv_text(line.system_name),
+            # Same words as the workbook: "Pipe", the system's name, then its code.
+            "Category": _CATEGORY_TITLES.get(line.category, line.category),
+            "System": _csv_text(line.system_name or line.system),
+            "System Code": _csv_text(line.system),
             "Description": _csv_text(line.description),
             "Item Type": _csv_text(line.item_type),
             "Tag": _csv_text(line.tag),
@@ -468,8 +471,8 @@ def _write_summary(
     if waste is not None:
         info.append(("Waste factor", waste / 100.0, _FMT_PCT))
     info += [
-        ("Total pipe (LF)", t.summary.total_pipe_ft, _FMT_FT),
-        ("Total pipe incl. waste (LF)", t.summary.total_pipe_ft_with_waste, _FMT_FT),
+        ("Measured pipe (LF)", t.summary.total_pipe_ft, _FMT_FT),
+        ("Measured pipe incl. waste (LF)", t.summary.total_pipe_ft_with_waste, _FMT_FT),
     ]
     if existing_ft > 0:
         info.append(("  of which existing (LF)", existing_ft, _FMT_FT))
@@ -541,8 +544,6 @@ def _write_summary(
     ws.print_title_rows = None
 
 
-_CATEGORY_TITLES = {"pipe": "Pipe", "fitting": "Fitting", "fixture": "Fixture", "hanger": "Hanger"}
-
 
 def _write_by_sheet(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], labels: Mapping[str, str]) -> None:
     """Quantities per sheet: one row per (sheet, takeoff line), from ``TakeoffLine.by_sheet``.
@@ -593,8 +594,24 @@ def _write_by_sheet(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], label
     _page_setup(ws, 1)
 
 
+#: Sheet types in words, as the app shows them (frontend ``lib/systems.ts`` SHEET_TYPE_LABELS).
+_SHEET_TYPE_TITLES = {
+    "plan": "Plan",
+    "enlarged_plan": "Enlarged plan",
+    "riser": "Riser diagram",
+    "detail": "Details",
+    "schedule": "Schedule",
+    "legend": "Legend",
+    "specs": "Specifications",
+    "cover": "Cover",
+    "other": "Other",
+}
+
+
 def _sheet_type_text(code: Optional[str]) -> str:
-    """``enlarged_plan`` -> ``Enlarged plan``: the sheet type in words, as the app shows it."""
+    """``riser`` -> ``Riser diagram``: the sheet type in words, as the app shows it."""
+    if code in _SHEET_TYPE_TITLES:
+        return _SHEET_TYPE_TITLES[code]
     return (code or "").replace("_", " ").strip().capitalize()
 
 
