@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 import { floatingMotion } from './motion-classes';
+import { holdTooltipFor, triggerOf } from './tooltip-context';
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -42,6 +43,8 @@ export function PopoverContent({
         sideOffset={sideOffset}
         collisionPadding={8}
         onOpenAutoFocus={onOpenAutoFocus}
+        // Focus goes back to the trigger: don't let that bring up the trigger's tooltip.
+        onCloseAutoFocus={(event) => holdTooltipFor(triggerOf(event.target))}
         aria-label={aria['aria-label']}
         className={cn(
           'z-popover w-72 origin-[var(--radix-popover-content-transform-origin)] rounded-md border border-line bg-surface p-3 text-ink shadow-popover focus:outline-none',

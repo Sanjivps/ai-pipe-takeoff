@@ -66,6 +66,7 @@ export function UsersPage() {
   const deactivate = useDeactivateUser();
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState<UserOut | null>(null);
+  const [deactivating, setDeactivating] = useState<UserOut | null>(null);
   const [shown, setShown] = useState<{ result: UserResult; reason: 'created' | 'reset' } | null>(
     null,
   );
@@ -121,14 +122,15 @@ export function UsersPage() {
     );
   };
 
-  // Reversible: do it, then offer Undo (DESIGN_SYSTEM.md §4.7).
-  const deactivateUser = (user: UserOut) =>
-    deactivate.mutate(user.id, {
-      onSuccess: () =>
-        toast.undo('User deactivated', () => reactivate(user, () => undefined), {
-          description: `${user.name} is signed out and can’t sign in.`,
-        }),
+  // It signs the person out at once, so it asks first; Undo (reactivate) stays in the toast.
+  const confirmDeactivate = async () => {
+    if (!deactivating) return;
+    const user = deactivating;
+    await deactivate.mutateAsync(user.id);
+    toast.undo('User deactivated', () => reactivate(user, () => undefined), {
+      description: `${user.name} is signed out and can’t sign in.`,
     });
+  };
 
   const confirmReset = async () => {
     if (!resetting) return;
@@ -197,7 +199,7 @@ export function UsersPage() {
                     isMe={user.id === me}
                     onRole={(role) => changeRole(user, role)}
                     onReset={() => setResetting(user)}
-                    onDeactivate={() => deactivateUser(user)}
+                    onDeactivate={() => setDeactivating(user)}
                     onReactivate={() => reactivate(user)}
                   />
                 ))
@@ -232,6 +234,17 @@ export function UsersPage() {
         }
         confirmLabel="Reset password"
         onConfirm={confirmReset}
+      />
+      <ConfirmDialog
+        open={deactivating !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeactivating(null);
+        }}
+        title={`Deactivate ${deactivating?.name ?? ''}?`}
+        description="They’re signed out everywhere and can’t sign in. Their work and history stay, and you can reactivate the account later."
+        confirmLabel="Deactivate"
+        tone="danger"
+        onConfirm={confirmDeactivate}
       />
     </PageContainer>
   );
@@ -421,7 +434,7 @@ function UserRow({
                 <DropdownMenuSeparator />
                 {user.active ? (
                   <DropdownMenuItem icon={<UserX />} danger onSelect={onDeactivate}>
-                    Deactivate
+                    Deactivate…
                   </DropdownMenuItem>
                 ) : (
                   <DropdownMenuItem icon={<UserCheck />} onSelect={onReactivate}>

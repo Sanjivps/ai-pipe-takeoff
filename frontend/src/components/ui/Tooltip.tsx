@@ -1,10 +1,10 @@
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
-import { useContext, type ReactNode } from 'react';
+import { useContext, useRef, useState, type ReactNode } from 'react';
 
 import { cn } from '@/lib/cn';
 
 import { tooltipMotion } from './motion-classes';
-import { TooltipProviderContext } from './tooltip-context';
+import { TooltipProviderContext, takeTooltipHold } from './tooltip-context';
 
 export interface TooltipProviderProps {
   children: ReactNode;
@@ -38,7 +38,15 @@ export interface TooltipProps {
  * Short hint on hover/focus: one line, plus its shortcut (`shortcut={<Kbd>P</Kbd>}`). Never put
  * essential information only in a tooltip; longer content goes in a Popover.
  */
-export function Tooltip({
+export function Tooltip(props: TooltipProps) {
+  const hasProvider = useContext(TooltipProviderContext);
+  const { content, children } = props;
+  if (content == null || content === '' || content === false) return <>{children}</>;
+  const tooltip = <TooltipRoot {...props} />;
+  return hasProvider ? tooltip : <TooltipPrimitive.Provider>{tooltip}</TooltipPrimitive.Provider>;
+}
+
+function TooltipRoot({
   content,
   children,
   side = 'top',
@@ -47,12 +55,28 @@ export function Tooltip({
   delayDuration,
   className,
 }: TooltipProps) {
-  const hasProvider = useContext(TooltipProviderContext);
-  if (content == null || content === '' || content === false) return <>{children}</>;
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // Set when focus came back from a closing menu (see `holdTooltips`): no tooltip until the
+  // pointer leaves the trigger or focus moves away from it.
+  const [held, setHeld] = useState(false);
+  const release = () => setHeld(false);
 
-  const tooltip = (
-    <TooltipPrimitive.Root delayDuration={delayDuration}>
-      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+  return (
+    <TooltipPrimitive.Root
+      delayDuration={delayDuration}
+      open={open}
+      onOpenChange={(next) => {
+        if (next && (held || takeTooltipHold(triggerRef.current))) {
+          setHeld(true);
+          return;
+        }
+        setOpen(next);
+      }}
+    >
+      <TooltipPrimitive.Trigger ref={triggerRef} asChild onBlur={release} onPointerLeave={release}>
+        {children}
+      </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           side={side}
@@ -75,6 +99,4 @@ export function Tooltip({
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>
   );
-
-  return hasProvider ? tooltip : <TooltipPrimitive.Provider>{tooltip}</TooltipPrimitive.Provider>;
 }

@@ -57,7 +57,7 @@ export { IconButton, type IconButtonProps } from './IconButton';
 export { Input, type InputProps } from './Input';
 export { controlClasses, type ControlSize } from './input-styles';
 export { Kbd, type KbdProps } from './Kbd';
-export { Measure, measureText } from './Measure';
+export { Measure } from './Measure';
 export { NumberInput, type NumberInputProps } from './NumberInput';
 export { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
 export { ProgressBar, type ProgressBarProps } from './ProgressBar';

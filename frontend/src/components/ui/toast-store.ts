@@ -5,8 +5,9 @@
  *
  * Rules (DESIGN_SYSTEM.md, Toasts): a toast confirms an action whose result is off-screen
  * (export, approval, a background job) or offers Undo. Title under ~4 words, same verb as the
- * button ("Project deleted"). Success and info leave after 4 s (6 s with an action), warnings
- * after 6 s, errors stay until dismissed. The timer pauses on hover and focus. At most 3 show.
+ * button ("Project deleted"). Success and info leave after 4 s, warnings after 6 s, a toast
+ * with an action (Undo) after 10 s, so there is time to reach it (F8 focuses it); errors stay
+ * until dismissed. The timer pauses on hover and focus. At most 3 show.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 
@@ -71,7 +72,9 @@ export function clearToasts(): void {
 
 function defaultDuration(tone: ToastTone, hasAction: boolean): number {
   if (tone === 'error') return Infinity;
-  if (tone === 'warning' || hasAction) return 6000;
+  // Time to reach the action from the keyboard (F8) after the menu that raised it closes.
+  if (hasAction) return 10000;
+  if (tone === 'warning') return 6000;
   return 4000;
 }
 

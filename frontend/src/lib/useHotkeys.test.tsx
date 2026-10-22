@@ -40,6 +40,7 @@ describe('parsing and matching', () => {
   it('renders platform labels', () => {
     expect(hotkeyParts('mod+z', true)).toEqual(['⌘', 'Z']);
     expect(hotkeyParts('shift+mod+z', false)).toEqual(['Ctrl', 'Shift', 'Z']);
+    expect(hotkeyParts('f8', true)).toEqual(['F8']);
     expect(hotkeyParts('escape', false)).toEqual(['Esc']);
   });
 

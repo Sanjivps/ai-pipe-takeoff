@@ -43,6 +43,26 @@ function moveFocusOffToast(card: HTMLElement | null) {
   else (document.activeElement as HTMLElement | null)?.blur();
 }
 
+/** "Undo" -> "undo", "Review next sheet" -> "review next sheet" (for "Press F8 to …"). */
+function actionPhrase(label: string): string {
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/**
+ * F8 (as in Radix Toast) moves focus to the newest toast's action, or its Dismiss button when
+ * it has none, so Undo is one key away from wherever focus is. Nothing happens without toasts.
+ */
+function focusNewestToast(region: HTMLElement | null): boolean {
+  const cards = region?.querySelectorAll<HTMLElement>('li[data-state=open]');
+  const newest = cards?.[cards.length - 1];
+  const target =
+    newest?.querySelector<HTMLElement>('button[data-toast-action]') ??
+    newest?.querySelector<HTMLElement>('button[data-toast-dismiss]');
+  if (!target) return false;
+  target.focus();
+  return true;
+}
+
 function ToastCard({ item }: { item: Rendered }) {
   const cardRef = useRef<HTMLLIElement>(null);
   const [paused, setPaused] = useState(false);
@@ -65,6 +85,26 @@ function ToastCard({ item }: { item: Rendered }) {
   }, [paused, item.id, item.createdAt, item.leaving]);
 
   const tone = toneStyles[item.tone];
+  const action = item.action ? (
+    <button
+      type="button"
+      data-toast-action=""
+      tabIndex={item.leaving ? -1 : undefined}
+      aria-keyshortcuts="F8"
+      className={cn(
+        'focus-ring shrink-0 rounded px-2 py-0.5 text-sm font-medium text-accent transition-colors duration-fast hover:bg-accent-subtle hover:text-accent-hover',
+        // Under a description it starts where the text starts; beside a title it is centred.
+        item.description ? '-ml-2 mt-1.5 self-start' : '-my-0.5',
+      )}
+      onClick={() => {
+        moveFocusOffToast(cardRef.current);
+        item.action?.onClick();
+        dismissToast(item.id);
+      }}
+    >
+      {item.action.label}
+    </button>
+  ) : null;
   return (
     <li
       ref={cardRef}
@@ -86,26 +126,19 @@ function ToastCard({ item }: { item: Rendered }) {
       <span className={cn('mt-0.5 flex [&_svg]:size-4', tone.iconClass)} aria-hidden="true">
         {tone.icon}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
         <p className="text-sm font-medium text-ink">{item.title}</p>
         {item.description ? (
           <p className="mt-0.5 break-words text-sm text-ink-muted">{item.description}</p>
         ) : null}
+        {item.action ? (
+          // Read with the toast, so keyboard and screen-reader users know how to reach it.
+          <span className="sr-only">{` Press F8 to ${actionPhrase(item.action.label)}.`}</span>
+        ) : null}
+        {/* With a description the action gets its own line (the text keeps the width). */}
+        {item.description ? action : null}
       </div>
-      {item.action ? (
-        <button
-          type="button"
-          tabIndex={item.leaving ? -1 : undefined}
-          className="focus-ring -my-0.5 shrink-0 rounded px-2 py-0.5 text-sm font-medium text-accent transition-colors duration-fast hover:bg-accent-subtle hover:text-accent-hover"
-          onClick={() => {
-            moveFocusOffToast(cardRef.current);
-            item.action?.onClick();
-            dismissToast(item.id);
-          }}
-        >
-          {item.action.label}
-        </button>
-      ) : null}
+      {item.description ? null : action}
       <button
         type="button"
         aria-label="Dismiss notification"
@@ -167,11 +200,22 @@ export function Toaster() {
   const rendered = useRenderedToasts(toasts, root);
   useFlip(listRef, rendered.map((t) => `${t.id}:${t.leaving ? 1 : 0}`).join());
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'F8' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      if (focusNewestToast(root)) event.preventDefault();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [root]);
+
   return (
     <section
       ref={setRoot}
-      // A labelled landmark (F6, focus) but not itself live: each toast's status / alert role
-      // announces it, and a live region around those would read it twice.
+      // A labelled landmark (F8 jumps to the newest toast) but not itself live: each toast's
+      // status / alert role announces it, and a live region around those would read it twice.
       aria-label="Notifications"
       onFocusCapture={(event) => {
         const from = event.relatedTarget;

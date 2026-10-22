@@ -11,7 +11,7 @@ const JOINING_HYPHEN = /(?<=\S)-/;
  * (`tnum`, on `.num`) also give the hyphen a full figure width, which reads as `1 - 1/2"`; the
  * digits keep their tabular width so a column of lengths still lines up.
  */
-export function measureText(text: string): ReactNode {
+function measureText(text: string): ReactNode {
   if (!JOINING_HYPHEN.test(text)) return text;
   const parts = text.split(/(?<=\S)-/);
   return parts.map((part, i) => (

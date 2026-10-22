@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 import { floatingMotion } from './motion-classes';
+import { holdTooltipFor, triggerOf } from './tooltip-context';
 
 export const DropdownMenu = Menu.Root;
 export const DropdownMenuTrigger = Menu.Trigger;
@@ -36,6 +37,8 @@ export function DropdownMenuContent({
         side={side}
         sideOffset={4}
         collisionPadding={8}
+        // Focus goes back to the trigger: don't let that bring up the trigger's tooltip.
+        onCloseAutoFocus={(event) => holdTooltipFor(triggerOf(event.target))}
         className={cn(
           'z-popover min-w-44 origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-md border border-line bg-surface p-1 text-ink shadow-popover',
           floatingMotion,

@@ -191,7 +191,9 @@ export function hotkeyParts(spec: string, isMac = isMacPlatform()): string[] {
   add(first.shift, 'shift', 'Shift');
   add(first.meta || (first.mod && isMac), 'meta', 'Win');
   const key =
-    KEY_LABELS[first.key] ?? (first.key.length === 1 ? first.key.toUpperCase() : first.key);
+    KEY_LABELS[first.key] ??
+    // Single characters and function keys in capitals: "K", "F8".
+    (first.key.length === 1 || /^f\d{1,2}$/.test(first.key) ? first.key.toUpperCase() : first.key);
   return [...mods, key];
 }
 

@@ -18,6 +18,7 @@ const EVERYWHERE: readonly Shortcut[] = [
   { combo: 'mod+k', label: 'Search or jump to anything' },
   { combo: '?', label: 'Show keyboard shortcuts' },
   { combo: 'escape', label: 'Close a dialog or menu' },
+  { combo: 'f8', label: 'Go to the latest notification (Undo)' },
 ];
 
 /**

@@ -355,6 +355,40 @@ describe('Dialog focus return', () => {
   });
 });
 
+describe('Tooltip after a menu', () => {
+  it('does not bring up the trigger’s tooltip when Escape returns focus to it', async () => {
+    const { user } = renderWithProviders(
+      <>
+        <button type="button">Before</button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton label="More actions" icon={<span />} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Rename…</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>,
+    );
+    const trigger = screen.getByRole('button', { name: 'More actions' });
+    // Keyboard focus shows the tooltip as usual.
+    await user.tab();
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('More actions');
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    // Leaving and coming back shows it again.
+    await user.tab({ shift: true });
+    await user.tab();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('More actions');
+  });
+});
+
 describe('Toasts', () => {
   it('shows and dismisses toasts', async () => {
     const { user } = renderWithProviders(<div />);
@@ -575,6 +609,35 @@ describe('foundation additions', () => {
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     expect(onUndo).toHaveBeenCalledOnce();
     expect(screen.queryByText('Pipe deleted')).not.toBeInTheDocument();
+  });
+
+  it('F8 focuses the newest toast’s action, which the toast names, and it waits 10 s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onUndo = vi.fn();
+      const { user } = renderWithProviders(<button type="button">Actions for Kim</button>);
+      screen.getByRole('button', { name: 'Actions for Kim' }).focus();
+      act(() => {
+        toast.success('Takeoff exported');
+        toast.undo('User deactivated', onUndo, { description: 'Kim is signed out.' });
+      });
+      const status = screen.getAllByRole('status').at(-1)!;
+      expect(status).toHaveTextContent('Press F8 to undo.');
+      // The action sits on its own line under the description (not squeezing the text).
+      const undo = screen.getByRole('button', { name: 'Undo' });
+      expect(undo).toHaveAttribute('aria-keyshortcuts', 'F8');
+      expect(undo.parentElement).toContainElement(screen.getByText('Kim is signed out.'));
+      act(() => {
+        vi.advanceTimersByTime(6500);
+      });
+      expect(screen.getByText('User deactivated')).toBeInTheDocument();
+      await user.keyboard('{F8}');
+      expect(undo).toHaveFocus();
+      await user.keyboard('{Enter}');
+      expect(onUndo).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps at most three toasts and keeps errors until dismissed', () => {
