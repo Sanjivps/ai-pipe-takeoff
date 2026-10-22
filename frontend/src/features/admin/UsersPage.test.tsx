@@ -113,6 +113,10 @@ describe('UsersPage', () => {
     // You can't change your own role or deactivate yourself from here.
     expect(within(rows[0]!).queryByRole('combobox')).not.toBeInTheDocument();
     expect(within(rows[0]!).queryByRole('button', { name: /Actions for/ })).not.toBeInTheDocument();
+    // Other users' ⋯ menus are always visible (not only on hover).
+    expect(
+      within(rows[1]!).getByRole('button', { name: 'Actions for Erin Estimator' }).parentElement,
+    ).toHaveClass('opacity-100');
     expect(
       within(rows[1]!).getByRole('combobox', { name: 'Role for Erin Estimator' }),
     ).toHaveTextContent('Estimator');

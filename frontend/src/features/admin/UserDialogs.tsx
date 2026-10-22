@@ -194,7 +194,9 @@ export function TemporaryPasswordDialog({
             <dd className="min-w-0 truncate text-ink">{result?.user.email}</dd>
           </dl>
           <p className="text-xs text-ink-muted">
-            This password isn’t shown again. If it’s lost, reset it from the user’s menu.
+            This password isn’t shown again. If it’s lost, reset it from the{' '}
+            <span aria-hidden="true">⋯</span>
+            <span className="sr-only">Actions</span> menu on their row.
           </p>
         </div>
       </DialogContent>

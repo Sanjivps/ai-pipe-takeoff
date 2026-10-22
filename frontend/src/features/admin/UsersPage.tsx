@@ -400,7 +400,9 @@ function UserRow({
       </TD>
       <TD align="right" className="px-2">
         {isMe ? null : (
-          <RowActions>
+          // Always shown here (not only on hover): a few rows, and the "User added" dialog
+          // points admins to this menu.
+          <RowActions className="opacity-100">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton
@@ -409,6 +411,7 @@ function UserRow({
                   icon={<MoreHorizontal />}
                   size="sm"
                   variant="ghost"
+                  className="text-ink-subtle hover:text-ink data-[state=open]:text-ink"
                 />
               </DropdownMenuTrigger>
               <DropdownMenuContent>
