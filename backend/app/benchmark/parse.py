@@ -134,15 +134,20 @@ def _trim(rows: list[list[Cell]]) -> list[list[Cell]]:
     return out
 
 
+#: The Excel manual takeoff could not be opened (damaged, encrypted, not really .xlsx).
+EXCEL_UNREADABLE = ("Couldn’t read this Excel file. It may be damaged or password-protected. Save a copy as "
+                    ".xlsx and upload it again.")
+
+
 def _read_xlsx(data: bytes) -> list[Grid]:
     from openpyxl import load_workbook
 
     try:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except (zipfile.BadZipFile, KeyError, OSError, ValueError, TypeError) as exc:
-        raise ParseError("The Excel file could not be read (it may be damaged or password-protected).") from exc
+        raise ParseError(EXCEL_UNREADABLE) from exc
     except Exception as exc:  # openpyxl raises a variety of errors on odd files
-        raise ParseError("The Excel file could not be read (it may be damaged or password-protected).") from exc
+        raise ParseError(EXCEL_UNREADABLE) from exc
     grids: list[Grid] = []
     try:
         for ws in wb.worksheets[:MAX_SHEETS]:
@@ -220,7 +225,7 @@ def _read_csv(data: bytes, filename: str) -> Grid:
                 break
             rows.append([_cell_value(v) for v in row[:MAX_COLS]])
     except csv.Error as exc:
-        raise ParseError("The CSV file could not be read. Check that it is a plain comma-separated file.") from exc
+        raise ParseError("Couldn’t read this CSV file. Check that it is a plain comma-separated file, then upload it again.") from exc
     stem = re.sub(r"\.[A-Za-z0-9]+$", "", (filename or "Sheet1").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]) or "Sheet1"
     return Grid(name=stem[:100], rows=_trim(rows), truncated=truncated)
 

@@ -102,7 +102,7 @@ def test_upload_with_a_name(client, project):
         (b"", "m.csv", 422, "empty"),
         (b"\xd0\xcf\x11\xe0", "m.xls", 415, ".xls"),
         (b"%PDF-1.7 drawing", "m.pdf", 415, "Excel"),
-        (b"PK\x03\x04garbage", "m.xlsx", 422, "could not be read"),
+        (b"PK\x03\x04garbage", "m.xlsx", 422, "Couldn’t read this Excel file"),
         (b"just text", "m.docx", 415, "Excel"),
     ],
 )

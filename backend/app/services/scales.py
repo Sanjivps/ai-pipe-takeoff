@@ -71,11 +71,11 @@ def coerce_scale(raw: Any) -> dict[str, Any]:
 def parse_preset(text: str) -> dict[str, Any]:
     """Parse a scale preset such as ``1/4" = 1'-0"`` or ``NTS`` into a ScaleOut dict."""
     if not text or not text.strip():
-        raise InvalidInput("Empty scale preset")
+        raise InvalidInput("Enter a scale, such as 1/4\" = 1'-0\".")
     info = scale_views.parse_scale_text(text)
     parsed = None if info is None else coerce_scale(vars(info))
     if parsed is None or (not parsed.get("nts") and not parsed.get("pts_per_ft")):
-        raise InvalidInput(f"Could not understand scale '{text}'")
+        raise InvalidInput(f"Couldn’t read the scale “{text.strip()}”. Enter it like 1/4\" = 1'-0\".")
     return parsed
 
 
@@ -152,7 +152,7 @@ MAX_PTS_PER_FT = 10_000.0
 
 def _sane_ppf(ppf: float) -> float:
     if not MIN_PTS_PER_FT <= ppf <= MAX_PTS_PER_FT:
-        raise InvalidInput("That scale is out of range — check the distance you entered")
+        raise InvalidInput("That scale is out of range. Check the distance you entered.")
     return ppf
 
 
@@ -176,12 +176,12 @@ def resolve_scale_request(req: ScaleSet) -> dict[str, Any]:
         raise InvalidInput("Calibration needs p1, p2 and distance_ft")
     dist_ft = _positive(req.distance_ft)
     if dist_ft is None:
-        raise InvalidInput("distance_ft must be positive")
+        raise InvalidInput("Enter a distance greater than zero.")
     if not all(math.isfinite(c) for c in (*req.p1, *req.p2)):
         raise InvalidInput("Calibration points must be finite")
     dist_pt = math.dist(req.p1, req.p2)
     if dist_pt < 1.0:
-        raise InvalidInput("Calibration points are too close together")
+        raise InvalidInput("Pick two points farther apart.")
     ppf = _sane_ppf(dist_pt / dist_ft)
     return scale_dict(pts_per_ft=ppf, text=describe_scale(ppf), source="calibrated", confidence=1.0)
 

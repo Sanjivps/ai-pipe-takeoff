@@ -410,7 +410,7 @@ def test_reads_csv_with_semicolons_and_cp1252():
         (b"", "t.csv", "empty"),
         (b"\xd0\xcf\x11\xe0 old excel", "t.xls", ".xls"),
         (b"%PDF-1.7", "t.pdf", "Excel"),
-        (b"PK\x03\x04 not really a zip", "t.xlsx", "could not be read"),
+        (b"PK\x03\x04 not really a zip", "t.xlsx", "Couldn’t read this Excel file"),
         (b"\n\n\n", "t.csv", "No rows"),
     ],
 )

@@ -16,18 +16,20 @@ from app.services.stats import project_stats
 router = APIRouter(tags=["projects"])
 
 
+#: How each field is named in an error ("Enter a project name.", "Use a shorter client name, …").
+_FIELD_WORDS = {"name": ("a project name", "a shorter project name"), "client": ("a client", "a shorter client name"),
+                "notes": ("notes", "shorter notes")}
+
+
 def _clean(value: str | None, field: str, *, required: bool = False, limit: int = 300) -> str | None:
-    if value is None:
-        if required:
-            raise InvalidInput(f"{field} is required")
-        return None
-    v = validation.clean_text(value).strip()
+    enter, shorter = _FIELD_WORDS.get(field, (f"a {field}", f"a shorter {field}"))
+    v = None if value is None else validation.clean_text(value).strip()
     if not v:
         if required:
-            raise InvalidInput(f"{field} cannot be empty")
+            raise InvalidInput(f"Enter {enter}.")
         return None
     if len(v) > limit:
-        raise InvalidInput(f"{field} is too long (max {limit} characters)")
+        raise InvalidInput(f"Use {shorter}, up to {limit:,} characters.")
     return v
 
 

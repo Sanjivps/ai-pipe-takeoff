@@ -146,7 +146,7 @@ def reanalyze(sheet_id: str, body: ReanalyzeRequest, session: DB) -> JobOut:
         .limit(1)
     )
     if busy:
-        raise Conflict("This sheet is already being analyzed — wait for that job to finish")
+        raise Conflict("This sheet is already being analyzed. Wait for it to finish.")
     job = jobs.create_job(
         session,
         "reanalyze_sheet",
