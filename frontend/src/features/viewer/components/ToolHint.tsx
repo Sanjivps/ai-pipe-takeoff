@@ -75,8 +75,7 @@ export function ToolHint() {
     <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-16">
       <div
         role="status"
-        key={tool}
-        className="pointer-events-auto flex border border-line bg-surface/95 shadow-popover max-w-3xl items-center gap-3 rounded-md py-1.5 pl-3 pr-1.5 text-sm duration-fast animate-in fade-in-0 slide-in-from-top-1"
+        className="pointer-events-auto flex border border-line bg-surface/95 shadow-popover max-w-3xl items-center gap-3 rounded-md py-1.5 pl-3 pr-1.5 text-sm"
       >
         <span className="shrink-0 font-semibold text-ink">{info.name}</span>
         {tool === 'fixture' && fixtureType ? (

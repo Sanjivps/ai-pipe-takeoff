@@ -380,7 +380,7 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col duration-fast animate-in fade-in-0">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="border-b border-line px-4 py-4">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">

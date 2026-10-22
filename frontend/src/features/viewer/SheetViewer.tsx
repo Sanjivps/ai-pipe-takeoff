@@ -115,7 +115,7 @@ export function SheetViewer({
     return (
       <div className="flex h-dvh flex-col bg-canvas">
         <BareHeader nav={nav} />
-        <div className="flex flex-1 justify-center overflow-y-auto px-6 pt-[8vh]">
+        <div className="flex flex-1 items-start justify-center overflow-y-auto px-6 pt-[8vh]">
           {notFound ? (
             <EmptyState
               icon={<FileQuestion />}
