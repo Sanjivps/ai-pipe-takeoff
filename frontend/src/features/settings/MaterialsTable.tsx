@@ -165,7 +165,7 @@ export function MaterialsTable({
                   invalid={Boolean(err?.material)}
                   value={rule.material}
                   disabled={readOnly}
-                  placeholder="e.g. Cast Iron No-Hub"
+                  placeholder="e.g. No-hub cast iron"
                   maxLength={120}
                   onChange={(e) => onChange(index, { material: e.target.value })}
                 />
