@@ -197,6 +197,36 @@ describe('UsersPage', () => {
     );
   });
 
+  it('asks before making someone an admin, and keeps the role until confirmed', async () => {
+    const api = usersServer([makeUser(), ERIN]);
+    const { user } = renderApp('/admin/users');
+    const role = await screen.findByRole('combobox', { name: 'Role for Erin Estimator' });
+
+    // Cancel: nothing sent, the select still says Estimator.
+    await user.click(role);
+    await user.click(await screen.findByRole('option', { name: /Admin/ }));
+    let ask = await screen.findByRole('dialog', { name: 'Make Erin Estimator an admin?' });
+    expect(api.calls.some((c) => c.method === 'PATCH')).toBe(false);
+    expect(role).toHaveTextContent('Estimator');
+    await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.calls.some((c) => c.method === 'PATCH')).toBe(false);
+    expect(screen.getByRole('combobox', { name: 'Role for Erin Estimator' })).toHaveTextContent(
+      'Estimator',
+    );
+
+    // Confirm: the change goes through, with Undo.
+    await user.click(screen.getByRole('combobox', { name: 'Role for Erin Estimator' }));
+    await user.click(await screen.findByRole('option', { name: /Admin/ }));
+    ask = await screen.findByRole('dialog', { name: 'Make Erin Estimator an admin?' });
+    await user.click(within(ask).getByRole('button', { name: 'Make admin' }));
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ role: 'admin' }),
+    );
+    expect(await screen.findByText('Erin Estimator is now an admin.')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Undo' }).length).toBeGreaterThan(0);
+  });
+
   it('lists account changes, newest first, with older ones on request', async () => {
     const account = (n: number, summary: string, overrides: Partial<AuditEventOut> = {}) =>
       makeEvent({

@@ -43,7 +43,11 @@ const TONES: Partial<Record<AuditAction, string>> = {
   reactivate: 'text-success',
 };
 
-export function AccountActivity() {
+/**
+ * `hidden`: fetched but not shown yet (the Users page keeps it out until its table has its
+ * rows, so the section doesn't move down when they land).
+ */
+export function AccountActivity({ hidden = false }: { hidden?: boolean }) {
   const query = useAccountHistory();
   const events = useMemo(() => query.data?.pages.flat() ?? [], [query.data]);
   const [limit, setLimit] = useState(FIRST);
@@ -56,6 +60,7 @@ export function AccountActivity() {
     if (next > events.length && query.hasNextPage) void query.fetchNextPage();
   };
 
+  if (hidden) return null;
   return (
     <section aria-labelledby="account-activity" className="flex flex-col gap-3">
       <SectionHeader
@@ -64,12 +69,13 @@ export function AccountActivity() {
       />
       <div className="rounded-md border border-line bg-surface">
         {query.isPending ? (
-          // The loaded list's rows (one line each), so nothing moves when it lands.
+          // The loaded list's first rows (one line each, as many as it shows at first), so
+          // nothing moves when it lands.
           <ul className="divide-y divide-line" aria-busy="true" aria-label="Loading">
-            {[0, 1, 2].map((i) => (
+            {Array.from({ length: FIRST }, (_, i) => (
               <li key={i} className="flex h-11 items-center gap-3 px-4" aria-hidden="true">
                 <Skeleton className="size-6 shrink-0 rounded-full" />
-                <Skeleton className={cn('h-3.5', i === 1 ? 'w-1/3' : 'w-1/2')} />
+                <Skeleton className={cn('h-3.5', i % 2 ? 'w-1/3' : 'w-1/2')} />
               </li>
             ))}
           </ul>

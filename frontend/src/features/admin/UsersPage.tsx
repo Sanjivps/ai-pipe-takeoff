@@ -7,8 +7,8 @@ import {
   UserPlus,
   UserX,
 } from 'lucide-react';
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 
 import { ErrorPanel, PageContainer, PageHeader, useBreadcrumbs } from '@/components/layout';
 import {
@@ -67,9 +67,25 @@ export function UsersPage() {
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState<UserOut | null>(null);
   const [deactivating, setDeactivating] = useState<UserOut | null>(null);
+  // Making someone an admin hands them every control on this page: it asks first.
+  const [promoting, setPromoting] = useState<UserOut | null>(null);
   const [shown, setShown] = useState<{ result: UserResult; reason: 'created' | 'reset' } | null>(
     null,
   );
+  // ⌘K "Add user…" links here with ?add=1: open the dialog, then drop the flag from the URL.
+  const [params, setParams] = useSearchParams();
+  const addRequested = params.get('add') === '1';
+  useEffect(() => {
+    if (!addRequested) return;
+    if (isAdmin) setAdding(true);
+    setParams(
+      (p) => {
+        p.delete('add');
+        return p;
+      },
+      { replace: true },
+    );
+  }, [addRequested, isAdmin, setParams]);
 
   if (!isAdmin) {
     return (
@@ -108,18 +124,28 @@ export function UsersPage() {
       },
     );
 
+  const roleChanged = (user: UserOut, role: Role, previous: Role) =>
+    toast.undo('Role changed', () => update.mutate({ id: user.id, role: previous }), {
+      description: `${user.name} is now ${roleAfterIsNow(role)}.`,
+    });
+
+  // Other changes apply at once, with Undo; granting admin asks first (the select keeps
+  // showing the current role until it is confirmed).
   const changeRole = (user: UserOut, role: Role) => {
     if (role === user.role) return;
+    if (role === 'admin') {
+      setPromoting(user);
+      return;
+    }
     const previous = user.role;
-    update.mutate(
-      { id: user.id, role },
-      {
-        onSuccess: () =>
-          toast.undo('Role changed', () => update.mutate({ id: user.id, role: previous }), {
-            description: `${user.name} is now ${roleAfterIsNow(role)}.`,
-          }),
-      },
-    );
+    update.mutate({ id: user.id, role }, { onSuccess: () => roleChanged(user, role, previous) });
+  };
+
+  const confirmPromote = async () => {
+    if (!promoting) return;
+    const user = promoting;
+    await update.mutateAsync({ id: user.id, role: 'admin' });
+    roleChanged(user, 'admin', user.role);
   };
 
   // It signs the person out at once, so it asks first; Undo (reactivate) stays in the toast.
@@ -209,7 +235,9 @@ export function UsersPage() {
         </TableContainer>
       )}
 
-      <AccountActivity />
+      {/* Below the table: loads alongside it, shown once the table has its rows so it
+          doesn't move down when they land. */}
+      <AccountActivity hidden={users.isPending} />
 
       <AddUserDialog
         open={adding}
@@ -234,6 +262,16 @@ export function UsersPage() {
         }
         confirmLabel="Reset password"
         onConfirm={confirmReset}
+      />
+      <ConfirmDialog
+        open={promoting !== null}
+        onOpenChange={(open) => {
+          if (!open) setPromoting(null);
+        }}
+        title={`Make ${promoting?.name ?? ''} an admin?`}
+        description="Admins can add and deactivate users, reset passwords and change anyone’s role. This applies right away."
+        confirmLabel="Make admin"
+        onConfirm={confirmPromote}
       />
       <ConfirmDialog
         open={deactivating !== null}
