@@ -760,7 +760,7 @@ class TestSourceReferencesApi:
         t = client.get(f"/api/projects/{pid}/takeoff").json()
         lf = sum(float(i["Quantity"]) for i in items if i["Category"] == "Pipe")
         assert lf == pytest.approx(t["summary"]["total_pipe_ft"], abs=0.05)
-        assert {i["Sheet"] for i in items} == {"Page 1"} or all(i["Sheet"] for i in items)
+        assert {i["Sheet"] for i in items} == {"Sheet 1 (unnumbered)"} or all(i["Sheet"] for i in items)
         assert all(len(i["Item ID"]) == 32 for i in items)
         assert client.get(f"/api/projects/{pid}/export.csv?detail=bogus").status_code == 422
 

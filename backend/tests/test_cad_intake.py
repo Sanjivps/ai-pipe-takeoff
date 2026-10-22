@@ -470,7 +470,7 @@ def test_dxf_upload_end_to_end_meets_pdf_thresholds(client, cad_dir, variant):
     assert run["upload"]["document"]["source_format"] == "dxf"
     assert run["upload"]["document"]["page_count"] == 1  # known at upload for a small DXF
     assert run["job"]["status"] == "done", run["job"]
-    assert run["job"]["message"].startswith("Done — 1 of 1 sheet analyzed")
+    assert run["job"]["message"].startswith("Analysis finished: 1 sheet, ")
     (sheet,) = run["sheets"]
     assert sheet["sheet_number"] == "P1.01" and sheet["title"] == "PLUMBING PLAN" and sheet["sheet_type"] == "plan"
     assert sheet["scale"]["pts_per_ft"] == 18.0 and sheet["scale"]["source"] == "text"

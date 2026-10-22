@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from app import systems
 from app.models import Fitting, Fixture, Pipe, Sheet
 from app.models_audit import AuditEvent, AuditEventItem
+from app.sheet_labels import unnumbered_sheet_label
 
 log = logging.getLogger(__name__)
 
@@ -100,7 +101,7 @@ def sheet_label(sheet: Optional[Sheet]) -> Optional[str]:
     if sheet is None:
         return None
     number = (sheet.sheet_number or "").strip()
-    return number or f"Page {int(sheet.page_index or 0) + 1}"
+    return number or unnumbered_sheet_label(sheet.page_index)
 
 
 #: database URL -> whether ``audit_events.project_id`` takes NULL (install-wide events).

@@ -18,6 +18,7 @@ from app import db
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
 from app.schemas import ProjectSettings
 from app.services import audit
+from app.sheet_labels import unnumbered_sheet_label
 
 log = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def record_sheet_update(session: Session, sheet: Sheet, before: Mapping[str, Any
     if not old:
         return
     number = (before.get("sheet_number") or "").strip()
-    label = number or f"Page {int(sheet.page_index or 0) + 1}"
+    label = number or unnumbered_sheet_label(sheet.page_index)
     order = ["included", "reviewed", "sheet_number", "title", "discipline", "sheet_type"]
     parts = [_sheet_clause(k, label, before, new) for k in order if k in new]
     summary = parts[0][0] if len(parts) == 1 else f"Updated {label}: {', '.join(p[1] for p in parts)}"

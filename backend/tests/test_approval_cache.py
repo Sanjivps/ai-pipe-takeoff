@@ -106,3 +106,41 @@ def test_cache_entries_expire(client, builds, monkeypatch):
     builds.clear()
     _listed(client)
     assert builds == [pid]
+
+
+def test_list_measured_pipe_is_cached_for_every_project(client, builds):
+    """Unapproved projects with sheets get their measured pipe from the takeoff too, built
+    once and reused until the project changes; a project with no sheets costs nothing."""
+    pid = client.post("/api/projects", json={"name": "Unapproved"}).json()["id"]
+    r = upload(client, pid, make_pdf(2))
+    assert wait_job(client, r.json()["job"]["id"])["status"] == "done"
+    empty = client.post("/api/projects", json={"name": "Empty"}).json()["id"]
+    builds.clear()
+    listed = {p["id"]: p["stats"] for p in client.get("/api/projects").json()}
+    assert builds == [pid]
+    takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
+    assert listed[pid]["measured_pipe_ft"] == takeoff["summary"]["total_pipe_ft"]
+    assert listed[empty]["measured_pipe_ft"] == 0 and listed[empty]["vertical_pipe_ft"] == 0
+    builds.clear()
+    client.get("/api/projects")
+    client.get(f"/api/projects/{pid}")
+    assert builds == []
+
+
+def test_analyzing_follows_the_job_table(client):
+    from app.db import new_session
+    from app.models import Job
+
+    pid = client.post("/api/projects", json={"name": "Queued"}).json()["id"]
+    assert client.get(f"/api/projects/{pid}").json()["stats"]["analyzing"] is False
+    with new_session() as s:
+        job = Job(project_id=pid, kind="analyze_document", status="queued")
+        s.add(job)
+        s.commit()
+        job_id = job.id
+    assert client.get(f"/api/projects/{pid}").json()["stats"]["analyzing"] is True
+    assert next(p for p in client.get("/api/projects").json() if p["id"] == pid)["stats"]["analyzing"] is True
+    with new_session() as s:
+        s.get(Job, job_id).status = "done"
+        s.commit()
+    assert client.get(f"/api/projects/{pid}").json()["stats"]["analyzing"] is False

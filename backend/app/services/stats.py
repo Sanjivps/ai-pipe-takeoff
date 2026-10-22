@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.models import Document, Fitting, Fixture, Pipe, Sheet
+from app.models import Document, Fitting, Fixture, Job, Pipe, Project, Sheet
 from app.schemas import ProjectStats
 from app.schemas_views import uncounted_pipe_view_ids
 
@@ -74,7 +74,8 @@ def pipe_footage(session: Session, sheet_ids: Iterable[str]) -> dict[str, PipeFo
 # ------------------------------------------------------------------ project stats
 
 
-def project_stats(session: Session, project_ids: Sequence[str]) -> dict[str, ProjectStats]:
+def project_stats(session: Session, project_ids: Sequence[str],
+                  facts: Optional[Mapping[str, Any]] = None) -> dict[str, ProjectStats]:
     """Stats per project.
 
     ``total_pipe_ft`` is the measured NEW plan pipe on *included* sheets that the takeoff
@@ -84,6 +85,12 @@ def project_stats(session: Session, project_ids: Sequence[str]) -> dict[str, Pro
     the vertical riser pipe the takeoff works out from riser marks, so the takeoff's measured
     total can be higher by that LF. ``existing_pipe_ft`` is the counted existing "(E)" pipe on
     those sheets.
+    ``measured_pipe_ft`` is the default takeoff's measured pipe (``summary.total_pipe_ft``:
+    plan + vertical, existing work as the project's setting says) and ``vertical_pipe_ft``
+    its vertical riser part; both come from the takeoff itself (cached per project data
+    version, :func:`app.services.approval.takeoff_totals`; ``facts`` passes them in when
+    the caller already has them). ``analyzing`` is true while an
+    analysis job of the project is queued or running.
     ``sheets_included`` counts the sheets in the takeoff and ``sheets_included_reviewed``
     those of them marked reviewed (the review progress); ``sheets_reviewed`` counts every
     reviewed sheet, included or not.
@@ -145,4 +152,18 @@ def project_stats(session: Session, project_ids: Sequence[str]) -> dict[str, Pro
             .group_by(Sheet.project_id)
         ):
             setattr(stats[pid], attr, int(n))
+
+    for pid in session.scalars(
+        select(Job.project_id).where(Job.project_id.in_(ids), Job.status.in_(("queued", "running"))).distinct()
+    ):
+        stats[pid].analyzing = True
+
+    if facts is None:
+        from app.services import approval  # approval -> takeoff service -> serializers -> this module
+
+        facts = approval.takeoff_totals(session, list(session.scalars(select(Project).where(Project.id.in_(ids)))))
+    for pid, f in facts.items():
+        if pid in stats:
+            stats[pid].measured_pipe_ft = f.measured_pipe_ft
+            stats[pid].vertical_pipe_ft = f.vertical_pipe_ft
     return stats

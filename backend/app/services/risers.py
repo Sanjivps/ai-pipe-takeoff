@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.models import Fitting, Project, Sheet
 from app.schemas_risers import LevelOut, RiserInfo, RiserReport
 from app.services import validation
+from app.sheet_labels import sheet_label
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +72,7 @@ def levels_out(sheet: Sheet) -> list[LevelOut]:
     for d in (sheet.meta or {}).get("levels") or [] if isinstance(sheet.meta, dict) else []:
         try:
             out.append(LevelOut(name=str(d["name"]), elevation_ft=float(d["elevation_ft"]), text=d.get("text"),
-                                sheet=sheet.sheet_number or f"Page {sheet.page_index + 1}"))
+                                sheet=sheet_label(sheet.sheet_number, sheet.page_index)))
         except (KeyError, TypeError, ValueError):
             continue
     return out

@@ -43,7 +43,8 @@ def _counts_phrase(detail: dict) -> str:
     def plural(n: int, word: str) -> str:
         return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
-    return (f"{plural(len(detail['pipes']), 'pipe run')}, {plural(len(detail['fittings']), 'fitting')}, "
+    lf = sum(p["length_ft"] or 0 for p in detail["pipes"] if not p["existing"])
+    return (f"{lf:,.0f} LF of pipe, {plural(len(detail['fittings']), 'fitting')} and "
             f"{plural(len(detail['fixtures']), 'fixture')}")
 
 
@@ -60,7 +61,7 @@ def test_reanalyze_message_reports_the_sheets_real_counts(client, keep_reviewed)
     assert job["status"] == "done", job
     after = client.get(f"/api/sheets/{sid}").json()
     assert len(after["pipes"]) >= 3 and len(after["fittings"]) == 2 and len(after["fixtures"]) == 1
-    assert job["message"] == f"Re-analyzed P1.0: {_counts_phrase(after)}"
+    assert job["message"] == f"Re-analyzed P1.0: {_counts_phrase(after)}."
 
 
 # ------------------------------------------------------------------ memory: one page at a time

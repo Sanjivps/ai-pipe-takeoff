@@ -21,6 +21,7 @@ from typing import Optional, Sequence, Union
 from app.benchmark.compare import CATEGORY_LABELS, STATUS_LABELS, fitting_name, fixture_name
 from app.pipeline.scale_views import describe_scale, parse_scale_text
 from app.schemas import DocumentOut, SheetOut, Takeoff
+from app.sheet_labels import sheet_label
 from app.schemas_benchmark import Comparison, ComparisonRow, ManualLine
 from app.systems import SYSTEMS, size_label
 
@@ -264,7 +265,7 @@ def _drawing_set(inp: ReportInput) -> list[Block]:
     file_names = {d.id: d.filename for d in docs}
     rows = []
     for s in sheets:
-        label = inp.labels.get(s.id) or (s.sheet_number or f"Page {s.page_index + 1}")
+        label = inp.labels.get(s.id) or sheet_label(s.sheet_number, s.page_index)
         if multi and s.id not in inp.labels:
             label = f"{label} ({file_names.get(s.document_id, 'file')})"
         rows.append([

@@ -32,16 +32,18 @@ def _clean(value: str | None, field: str, *, required: bool = False, limit: int 
 
 
 def _out(session, project: Project) -> ProjectOut:
-    out = project_out(project, project_stats(session, [project.id])[project.id])
-    out.approval = approval.info(session, project)
+    facts = approval.takeoff_totals(session, [project])  # one takeoff (cached) for stats and approval
+    out = project_out(project, project_stats(session, [project.id], facts)[project.id])
+    out.approval = approval.info(session, project, facts=facts.get(project.id))
     return out
 
 
 @router.get("/projects", response_model=list[ProjectOut])
 def list_projects(session: DB) -> list[ProjectOut]:
     projects = list(session.scalars(select(Project).order_by(Project.created_at.desc(), Project.id)))
-    stats = project_stats(session, [p.id for p in projects])
-    approvals = approval.infos(session, projects)
+    facts = approval.takeoff_totals(session, projects)  # one takeoff (cached) per project for both
+    stats = project_stats(session, [p.id for p in projects], facts)
+    approvals = approval.infos(session, projects, facts)
     out = [project_out(p, stats.get(p.id, ProjectStats())) for p in projects]
     for p in out:
         p.approval = approvals.get(p.id)

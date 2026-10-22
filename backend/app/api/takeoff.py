@@ -37,7 +37,9 @@ def get_takeoff(
     takeoff, _ = takeoff_service.build(session, project, include_existing, ids)
     # The approval covers the default takeoff: reuse this one's fingerprint when it is that one.
     same = approval.is_default_request(include_existing, ids, project)
-    takeoff.approval = approval.info(session, project, current_hash=approval.effective_hash(session, project, takeoff) if same else None)
+    takeoff.approval = approval.info(session, project,
+                                     current_hash=approval.effective_hash(session, project, takeoff) if same else None,
+                                     takeoff=takeoff if same else None)
     return takeoff
 
 

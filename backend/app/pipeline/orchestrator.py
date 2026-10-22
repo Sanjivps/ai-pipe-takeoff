@@ -36,7 +36,9 @@ from sqlalchemy import delete, func, select
 
 from app import db, storage
 from app.config import get_settings
+from app.sheet_labels import sheet_label as labels_sheet_label
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
+from app.schemas import ANALYZE_STEP_STARTS
 from app.pipeline import (
     components,
     dxf_extract,
@@ -69,6 +71,7 @@ from app.pipeline.types import (
 )
 from app.services import persistence, project_settings, spec_materials, validation
 from app.services import risers as riser_service
+from app.services import stats
 
 log = logging.getLogger(__name__)
 
@@ -95,10 +98,11 @@ NO_PAGES_MESSAGE = "No pages could be read from the PDF. Check the file opens in
 LLM_META_CONFIDENCE = 0.5
 
 # Progress budget (fractions of the whole job).
-_P_EXTRACT = (0.02, 0.35)
-_P_META = (0.35, 0.42)
-_P_LEGEND = (0.42, 0.47)
-_P_DETECT = (0.47, 0.99)
+# The three steps the UI shows ("Step 2 of 3") start at ANALYZE_STEP_STARTS.
+_P_EXTRACT = (0.02, ANALYZE_STEP_STARTS[1])
+_P_META = (ANALYZE_STEP_STARTS[1], 0.42)
+_P_LEGEND = (0.42, ANALYZE_STEP_STARTS[2])
+_P_DETECT = (ANALYZE_STEP_STARTS[2], 0.99)
 
 
 def _span(progress: Progress, start: float, end: float) -> Progress:
@@ -146,7 +150,7 @@ def llm_enabled(use_llm_setting: bool) -> bool:
 
 
 def sheet_label(meta: SheetMeta, page_index: int) -> str:
-    return meta.sheet_number or f"page {page_index + 1}"
+    return labels_sheet_label(meta.sheet_number, page_index)
 
 
 def _plural(n: int, word: str) -> str:
@@ -190,7 +194,7 @@ def analyze_page(
     report = progress or (lambda _f, _m=None: None)
     label = sheet_label(meta, page.index)
 
-    report(0.05, f"{label}: finding views and scale")
+    report(0.05, f"Finding the views and scale on {label}")
     views: list[View] = _guard(warnings, "finding the drawing views", lambda: list(scale_views.detect_views(page)), [])
     if getattr(page, "cad_views", None):  # CAD viewports: exact scales (DXF / DWG)
         views = _guard(warnings, "reading the CAD viewports", lambda: dxf_extract.with_cad_views(page.cad_views, views),
@@ -201,11 +205,11 @@ def analyze_page(
         scale = ScaleInfo()
     scale = _measured_fallback(page, views, scale, warnings)
 
-    report(0.2, f"{label}: reading pipe labels and tags")
+    report(0.2, f"Reading pipe labels and tags on {label}")
     found_labels = _guard(warnings, "reading the pipe labels", lambda: list(labels.find_pipe_labels(page, legend)), [])
     tags = _guard(warnings, "reading the fixture tags", lambda: list(fixtures.find_fixture_tags(page, legend)), [])
 
-    report(0.35, f"{label}: tracing pipes")
+    report(0.35, f"Tracing pipes on {label}")
     detection = _guard(
         warnings,
         "tracing the pipes",
@@ -216,7 +220,7 @@ def analyze_page(
         warnings.append(INVALID_PIPES_WARNING)
         detection = PipeDetectionResult()
 
-    report(0.85, f"{label}: counting fixtures")
+    report(0.85, f"Counting fixtures on {label}")
     found_fixtures = _guard(
         warnings,
         "counting the fixtures",
@@ -231,7 +235,7 @@ def analyze_page(
         warnings.append(flag)
 
     # valves / in-line components on the pipes (a valve fixture becomes one), riser marks, floor levels
-    report(0.92, f"{label}: finding valves and risers")
+    report(0.92, f"Finding valves and risers on {label}")
     extra_fittings: list[Any] = []
     found = _guard(warnings, "finding the valves on the pipes", lambda: components.detect_components(
         page, detection.pipes or [], found_fixtures, views, legend, symbol_library), None)
@@ -456,11 +460,11 @@ def _extract_progress(progress: Progress) -> Callable[[float, str], None]:
                     n = int(tok)
                     break
             state["n"] = n
-            sub(0.0, f"Opening the drawing set ({_plural(n, 'page')})" if n else "Opening the drawing set")
+            sub(0.0, f"Opening the drawing set ({_plural(n, 'sheet')})" if n else "Opening the drawing set")
             return
         n = state["n"]
         done = round(fraction * n) if n else 0
-        sub(fraction, f"Reading page {done} of {n}" if n else "Reading pages")
+        sub(fraction, f"Reading sheet {done} of {n}" if n else "Reading the sheets")
 
     return report
 
@@ -483,14 +487,14 @@ def _page_reader(pdf_path: Path, doc_dir: Path, progress: Progress) -> "ocr_text
 
     def started(index: int, n_pages: int, work: str) -> None:
         state["started"] += 1
-        what = "Tracing the scanned page" if work == ocr_text.WORK_SCAN else "Reading the text on page"
+        what = "Tracing scanned sheet" if work == ocr_text.WORK_SCAN else "Reading the text on sheet"
         sub(index / max(1, n_pages), f"{what} {index + 1} of {n_pages}")
         if callable(flush):
             flush()
 
     def done(index: int, n_pages: int, work: str) -> None:
         state["done"] += 1
-        sub(index / max(1, n_pages), f"Read {state['done']} of {state['started']} pages that needed reading")
+        sub(index / max(1, n_pages), f"Read the text on {state['done']} of {_plural(state['started'], 'sheet')}")
 
     workers = int(getattr(get_settings(), "OCR_WORKERS", 0) or 0) or None
     return ocr_text.PageReader(str(pdf_path), str(doc_dir), _read_options(doc_dir), workers=workers,
@@ -580,7 +584,7 @@ def _analyze_pages(
     meta_progress = _span(progress, *_P_META)
     for i, (stub, sheet_id) in enumerate(zip(stubs, sheet_ids)):
         ai = use_llm and stub.is_raster
-        meta_progress(i / n, f"Reading title blocks{' with AI' if ai else ''} (sheet {i + 1} of {n})")
+        meta_progress(i / n, f"Reading the title block on sheet {i + 1} of {n}{' with AI assist' if ai else ''}")
         warnings: list[str] = []
         page = _load_page_data(project_id, document_id, stub.index)
         meta = _detect_meta(page, doc_dir / stub.image, use_llm, warnings)
@@ -630,7 +634,7 @@ def _analyze_pages(
         step = _span(detect_progress, k / n_analyze, (k + 1) / n_analyze)
         if will_analyze:
             k += 1
-            step(0.0, f"Analyzing {label} (sheet {k} of {len(analyzable)})")
+            step(0.0, f"Analyzing {label} ({k} of {_plural(len(analyzable), 'sheet')})")
         try:
             page = _load_page_data(project_id, document_id, stub.index) if will_analyze else stub
             _analyze_one(sheet_id, page, meta, legend, library, base, step, totals)
@@ -648,6 +652,7 @@ def _analyze_pages(
         if doc is not None:
             doc.status = "ready"
             doc.error = None
+    totals["pipe_ft"] = _counted_pipe_ft(sheet_ids)
     progress(1.0, _summary_message(n, totals))
 
 
@@ -666,20 +671,40 @@ def _release_memory() -> None:
         log.debug("Memory release after analysis failed", exc_info=True)
 
 
-def _summary_message(n: int, totals: dict[str, int]) -> str:
-    parts = [f"Done — {totals['ready']} of {_plural(n, 'sheet')} analyzed"]
-    if totals["ready"]:
-        parts.append(
-            f": {_plural(totals['pipes'], 'pipe run')}, {_plural(totals['fittings'], 'fitting')}, "
-            f"{_plural(totals['fixtures'], 'fixture')}"
-        )
-    if totals.get("traced"):
-        traced = "sheet was" if totals["traced"] == 1 else "sheets were"
-        parts.append(f" ({totals['traced']} scanned {traced} traced from the image — check sizes and runs)")
-    if totals["raster"]:
-        scans = "scanned sheet needs" if totals["raster"] == 1 else "scanned sheets need"
-        parts.append(f" ({totals['raster']} {scans} manual takeoff)")
-    return "".join(parts)
+def _counted_pipe_ft(sheet_ids: Sequence[str]) -> float:
+    """New pipe the takeoff counts on these sheets (the project stats' rule); 0 when unknown."""
+    try:
+        with db.session_scope() as s:
+            return sum(f.new_ft for f in stats.pipe_footage(s, sheet_ids).values())
+    except Exception:  # noqa: BLE001 - the closing message must never fail the job
+        log.warning("Could not total the pipe for the job message", exc_info=True)
+        return 0.0
+
+
+def _items_text(pipe_ft: float, fittings: int, fixtures: int) -> str:
+    """"1,445 LF of pipe, 120 fittings and 34 fixtures"."""
+    return f"{pipe_ft:,.0f} LF of pipe, {_plural(fittings, 'fitting')} and {_plural(fixtures, 'fixture')}"
+
+
+def _summary_message(n: int, totals: dict[str, Any]) -> str:
+    """The job's closing message, shown as is under the "analyzed" toast: short sentences,
+    "Analysis finished: 7 sheets, 1,445 LF of pipe, 120 fittings and 34 fixtures."."""
+    ready = int(totals.get("ready") or 0)
+    sheets = _plural(n, "sheet") if ready == n else f"{ready} of {_plural(n, 'sheet')} analyzed"
+    if ready:
+        text = (f"Analysis finished: {sheets}, "
+                f"{_items_text(float(totals.get('pipe_ft') or 0.0), int(totals.get('fittings') or 0), int(totals.get('fixtures') or 0))}.")
+    else:
+        text = f"Analysis finished: none of the {_plural(n, 'sheet')} could be analyzed automatically." if n != 1 else \
+            "Analysis finished: the sheet could not be analyzed automatically."
+    traced = int(totals.get("traced") or 0)
+    if traced:
+        text += (f" {_plural(traced, 'scanned sheet')} {'was' if traced == 1 else 'were'} traced from the image. "
+                 "Check the pipe sizes and lengths.")
+    raster = int(totals.get("raster") or 0)
+    if raster:
+        text += f" {_plural(raster, 'scanned sheet')} {'needs' if raster == 1 else 'need'} a manual takeoff."
+    return text
 
 
 #: How a classifier label reads in a sentence (shown on the Sheets tab and in the Excel notes).
@@ -878,11 +903,7 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             name: s.scalar(select(func.count()).select_from(model).where(model.sheet_id == sheet_id)) or 0
             for name, model in (("pipes", Pipe), ("fittings", Fitting), ("fixtures", Fixture))
         }
-    progress(
-        1.0,
-        f"Re-analyzed {label}: {_plural(counts['pipes'], 'pipe run')}, {_plural(counts['fittings'], 'fitting')}, "
-        f"{_plural(counts['fixtures'], 'fixture')}",
-    )
+    progress(1.0, f"Re-analyzed {label}: {_items_text(_counted_pipe_ft([sheet_id]), counts['fittings'], counts['fixtures'])}.")
 
 
 __all__ = ["analyze_document", "reanalyze_sheet", "analyze_page", "build_project_legend", "RASTER_WARNING"]

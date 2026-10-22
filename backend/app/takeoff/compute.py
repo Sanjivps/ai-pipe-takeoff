@@ -91,6 +91,7 @@ from app.schemas import (
     TakeoffLine,
     TakeoffSummary,
 )
+from app.sheet_labels import unnumbered_sheet_label
 from app.schemas_views import fixture_repeats, reference_view_ids, uncounted_pipe_view_ids
 from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 from app.takeoff import vertical
@@ -152,7 +153,7 @@ def sorted_sheet_labels(labels: Iterable[str]) -> list[str]:
 def sheet_label(sheet: SheetOut) -> str:
     """Human label of a sheet: its sheet number, else its 1-based page number."""
     number = (sheet.sheet_number or "").strip()
-    return number if number else f"Page {sheet.page_index + 1}"
+    return number if number else unnumbered_sheet_label(sheet.page_index)
 
 
 def sheet_labels(sheets: Sequence[SheetOut], filenames: Mapping[str, str] | None = None) -> dict[str, str]:

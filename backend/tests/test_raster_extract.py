@@ -475,7 +475,7 @@ def test_orchestrator_reader_traces_scans_and_reports(tmp_path, data_dir):
         reader.finish([stub])
     finally:
         reader.close()
-    assert "Tracing the scanned page 1 of 1" in messages
+    assert "Tracing scanned sheet 1 of 1" in messages
     assert stub.is_raster and stub.has_vector and rx.WARN_RASTER_TRACED in stub.warnings
     cached = pdf_extract.load_page(str(tmp_path / "doc"), 0)
     assert rx.is_traced(cached) and len(cached.segments) >= 5

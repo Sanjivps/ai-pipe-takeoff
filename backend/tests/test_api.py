@@ -397,7 +397,7 @@ def test_upload_analyzes_document(client, analyzed, pipeline):
     pid, plan, raster = analyzed["pid"], analyzed["plan"], analyzed["raster"]
     job = analyzed["job"]
     assert job["kind"] == "analyze_document" and job["progress"] == 1.0 and job["finished_at"]
-    assert job["message"].startswith("Done — 1 of 2 sheets analyzed")
+    assert job["message"].startswith("Analysis finished: 1 of 2 sheets analyzed, ")
 
     docs = client.get(f"/api/projects/{pid}/documents").json()
     assert len(docs) == 1

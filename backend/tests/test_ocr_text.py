@@ -134,7 +134,7 @@ def test_extraction_hook_caches_the_recovered_text(pages, tmp_path, data_dir):
         reader.finish([stub])
     finally:
         reader.close()
-    assert "Reading the text on page 1 of 1" in messages
+    assert "Reading the text on sheet 1 of 1" in messages
     assert list((data_dir / "ocr_cache").rglob("*.json.gz")), "the reading is remembered for the next upload"
     assert ocr_text.WARN_OCR_USED in stub.warnings
     cached = pe.load_page(str(tmp_path / "o"), 0)

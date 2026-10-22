@@ -339,10 +339,10 @@ def test_sheet_edits_are_recorded(client, analyzed):
     pid, sid = analyzed["pid"], analyzed["raster"]["id"]
     client.patch(f"/api/sheets/{sid}", json={"included": False})
     ev = latest(client, pid)
-    assert (ev["entity_type"], ev["summary"]) == ("sheet", "Excluded Page 2 from the takeoff")
+    assert (ev["entity_type"], ev["summary"]) == ("sheet", "Excluded Sheet 2 (unnumbered) from the takeoff")
     assert ev["before"] == {"included": True} and ev["after"] == {"included": False}
     client.patch(f"/api/sheets/{sid}", json={"sheet_number": "P2.0", "title": "Second floor"})
-    assert latest(client, pid)["summary"] == 'Updated Page 2: number → P2.0, title → "Second floor"'
+    assert latest(client, pid)["summary"] == 'Updated Sheet 2 (unnumbered): number → P2.0, title → "Second floor"'
     client.patch(f"/api/sheets/{sid}", json={"reviewed": True})
     ev = latest(client, pid)
     assert (ev["action"], ev["summary"]) == ("verify", "Marked P2.0 as reviewed")

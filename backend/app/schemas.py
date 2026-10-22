@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas_audit import ApprovalInfo, ItemRef
 from app.schemas_exports import ExportTemplate
@@ -96,6 +96,12 @@ class ProjectStats(BaseModel):
     existing_pipe_ft: float = 0.0  # counted existing "(E)" pipe on included sheets
     # new auto pipe in reference-only / riser / detail views on included sheets (not counted)
     reference_pipe_ft: float = 0.0
+    # counted vertical (riser) pipe: the vertical part of the default takeoff's measured pipe
+    vertical_pipe_ft: float = 0.0
+    # the default takeoff's summary.total_pipe_ft (plan + vertical, the project's own
+    # "include existing" setting): what the project header and the Takeoff tab show
+    measured_pipe_ft: float = 0.0
+    analyzing: bool = False  # an analysis job of the project is queued or running
 
 
 class ProjectOut(ORM):
@@ -124,6 +130,12 @@ class DocumentOut(ORM):
     source_format: Literal["pdf", "dxf", "dwg"] = "pdf"
 
 
+#: Where each step of a drawing-set analysis starts in the job's progress (0..1): reading
+#: the sheets, then title blocks and legends, then finding the items sheet by sheet. The
+#: orchestrator's progress budget is built on these (app.pipeline.orchestrator).
+ANALYZE_STEP_STARTS: tuple[float, ...] = (0.0, 0.35, 0.47)
+
+
 class JobOut(ORM):
     id: str
     project_id: str
@@ -133,9 +145,19 @@ class JobOut(ORM):
     status: JobStatus
     progress: float = 0.0  # 0..1
     message: Optional[str] = None
+    step: Optional[int] = None  # current step of ``steps`` (1-based) while a set is analyzed ("Step 2 of 3")
+    steps: Optional[int] = None
     error: Optional[str] = None
     created_at: datetime
     finished_at: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def _derive_step(self) -> "JobOut":
+        """A running drawing-set analysis reports its step from its progress (no stored column)."""
+        if self.steps is None and self.kind == "analyze_document" and self.status == "running":
+            self.steps = len(ANALYZE_STEP_STARTS)
+            self.step = sum(1 for start in ANALYZE_STEP_STARTS if self.progress >= start) or 1
+        return self
 
 
 class UploadResult(BaseModel):

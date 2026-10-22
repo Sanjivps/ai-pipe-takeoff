@@ -84,7 +84,8 @@ def runs(client):
 def _check_job(run: DocRun) -> None:
     assert run.job["status"] == "done", run.job
     assert run.job["progress"] == 1.0
-    assert run.job["message"].startswith("Done — "), run.job["message"]
+    assert run.job["message"].startswith("Analysis finished: "), run.job["message"]
+    assert "pipe run" not in run.job["message"] and "Done" not in run.job["message"]
     for msg in run.messages:  # human-friendly progress: no internals leak to the UI
         assert "segments" not in msg and "Traceback" not in msg and "_" not in msg, msg
 
@@ -112,7 +113,8 @@ def test_set_basic_skips_non_plan_sheets_with_reason(runs):
         s = by_number[number]
         assert s["status"] == "skipped" and not s["included"]
         assert any(w.startswith("Not analyzed automatically") for w in s["warnings"])
-    assert run.job["message"].startswith("Done — 4 of 7 sheets analyzed")
+    assert run.job["message"].startswith("Analysis finished: 4 of 7 sheets analyzed, 1,4"), run.job["message"]
+    assert " LF of pipe, " in run.job["message"] and run.job["message"].endswith(" fixtures.")
 
 
 def test_set_basic_is_fast(runs):
@@ -152,7 +154,7 @@ def test_text_drawn_as_outlines_is_read_back(runs):
     with OCR and analyzed like its text-layer twin plan_halfsize; the sheet says so."""
     run = runs("plan_outlined")
     _check_job(run)
-    assert "Reading the text on page 1 of 1" in run.messages
+    assert "Reading the text on sheet 1 of 1" in run.messages
     sheet = run.sheets[0]
     assert WARN_OCR_USED in sheet["warnings"]
     twin = runs("plan_halfsize").sheets[0]
@@ -243,6 +245,19 @@ def test_project_stats_split_new_and_existing(client, runs):
     assert stats["total_pipe_ft"] == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], rel=1e-3)
     assert stats["existing_pipe_ft"] > 0
     assert stats["sheets"] == 7 and stats["sheets_analyzed"] == 4
+
+
+def test_project_measured_pipe_is_the_takeoff_total(client, runs):
+    """The project list and header show the Takeoff tab's measured pipe, to the hundredth."""
+    run = runs("set_basic")
+    takeoff = client.get(f"/api/projects/{run.project_id}/takeoff").json()
+    vertical = round(sum(ln["quantity"] for ln in takeoff["lines"] if ln["item_type"] == "riser"), 2)
+    detail = client.get(f"/api/projects/{run.project_id}").json()["stats"]
+    listed = next(p for p in client.get("/api/projects").json() if p["id"] == run.project_id)["stats"]
+    for stats in (detail, listed):
+        assert stats["measured_pipe_ft"] == takeoff["summary"]["total_pipe_ft"]
+        assert stats["vertical_pipe_ft"] == vertical
+        assert stats["analyzing"] is False
 
 
 def test_by_sheet_quantities_add_up(runs):

@@ -20,6 +20,7 @@ import json
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Any, Optional
 
 from sqlalchemy import func, select
@@ -138,20 +139,45 @@ def _info(row: TakeoffApproval, current_hash: str) -> ApprovalInfo:
     )
 
 
-# ------------------------------------------------------------- current-hash cache
+# ------------------------------------------------------------- default-takeoff cache
 #
 # Telling "approved" from "changed since approval" needs the hash of the project's current
-# takeoff, i.e. a full takeoff build per approved project: the project list paid that for
-# every approved project on every load. The hash is cached per project, keyed on what any
-# quantity change also changes: the newest history event (every edit, scale, sheet
-# include/exclude, settings change, upload and re-analysis records one), the newest sheet
-# update, the newest finished job, the project row and its settings. Entries also expire
-# after ``_HASH_TTL_S`` as a backstop for a change that records none of these.
+# takeoff, and the project list and header show the takeoff's measured pipe (plan + vertical):
+# both need a full takeoff build per project, which the project list paid for every project
+# on every load. One build per project gives both, and the result is cached per project,
+# keyed on what any quantity change also changes: the newest history event (every edit,
+# scale, sheet include/exclude, settings change, upload and re-analysis records one), the
+# newest sheet update, the newest finished job, the project row and its settings. Entries
+# also expire after ``_HASH_TTL_S`` as a backstop for a change that records none of these.
 
 _HASH_TTL_S = 300.0
 _HASH_CACHE_MAX = 1024
-_hash_cache: "OrderedDict[str, tuple[tuple, float, str]]" = OrderedDict()
+
+
+@dataclass(frozen=True)
+class TakeoffFacts:
+    """What the project list needs from the default takeoff."""
+
+    digest: str  # :func:`effective_hash` of the default takeoff
+    measured_pipe_ft: float  # summary.total_pipe_ft: plan + vertical pipe the takeoff counts
+    vertical_pipe_ft: float  # the vertical (riser) part of it
+
+
+_hash_cache: "OrderedDict[str, tuple[tuple, float, TakeoffFacts]]" = OrderedDict()
 _hash_lock = threading.Lock()
+
+
+def vertical_pipe_ft(t: Takeoff) -> float:
+    """The vertical riser pipe the takeoff counts (its ``item_type="riser"`` pipe lines)."""
+    return round(sum(line.quantity for line in t.lines if line.category == "pipe" and line.item_type == "riser"), 2)
+
+
+def _facts(session: Session, project: Project, t: Takeoff, digest: Optional[str] = None) -> TakeoffFacts:
+    return TakeoffFacts(
+        digest=digest if digest is not None else effective_hash(session, project, t),
+        measured_pipe_ft=round(t.summary.total_pipe_ft, 2),
+        vertical_pipe_ft=vertical_pipe_ft(t),
+    )
 
 
 def _version_keys(session: Session, projects: list[Project]) -> dict[str, tuple]:
@@ -182,29 +208,29 @@ def _version_keys(session: Session, projects: list[Project]) -> dict[str, tuple]
     return out
 
 
-def _cached_hash(project_id: str, key: tuple) -> Optional[str]:
+def _cached(project_id: str, key: tuple) -> Optional[TakeoffFacts]:
     with _hash_lock:
         hit = _hash_cache.get(project_id)
         if hit is None:
             return None
-        hit_key, stored_at, digest = hit
+        hit_key, stored_at, facts = hit
         if hit_key != key or time.monotonic() - stored_at > _HASH_TTL_S:
             _hash_cache.pop(project_id, None)
             return None
         _hash_cache.move_to_end(project_id)
-        return digest
+        return facts
 
 
-def _store_hash(project_id: str, key: tuple, digest: str) -> None:
+def _store(project_id: str, key: tuple, facts: TakeoffFacts) -> None:
     with _hash_lock:
-        _hash_cache[project_id] = (key, time.monotonic(), digest)
+        _hash_cache[project_id] = (key, time.monotonic(), facts)
         _hash_cache.move_to_end(project_id)
         while len(_hash_cache) > _HASH_CACHE_MAX:
             _hash_cache.popitem(last=False)
 
 
 def clear_cache() -> None:
-    """Forget every cached takeoff hash (tests; never needed for correctness)."""
+    """Forget every cached takeoff result (tests; never needed for correctness)."""
     with _hash_lock:
         _hash_cache.clear()
 
@@ -214,31 +240,48 @@ def cache_stats() -> dict[str, Any]:
         return {"entries": len(_hash_cache), "ttl_s": _HASH_TTL_S}
 
 
-def _current_hash(session: Session, project: Project, key: Optional[tuple]) -> str:
-    if key is not None and (digest := _cached_hash(project.id, key)) is not None:
-        return digest
-    digest = effective_hash(session, project, default_takeoff(session, project)[0])
+def _current_facts(session: Session, project: Project, key: Optional[tuple]) -> TakeoffFacts:
+    if key is not None and (facts := _cached(project.id, key)) is not None:
+        return facts
+    facts = _facts(session, project, default_takeoff(session, project)[0])
     if key is not None:
-        _store_hash(project.id, key, digest)
-    return digest
+        _store(project.id, key, facts)
+    return facts
 
 
-def info(session: Session, project: Project, *, current_hash: Optional[str] = None) -> Optional[ApprovalInfo]:
+def info(session: Session, project: Project, *, current_hash: Optional[str] = None,
+         takeoff: Optional[Takeoff] = None, facts: Optional[TakeoffFacts] = None) -> Optional[ApprovalInfo]:
     """The project's approval status, or ``None`` when the takeoff is not approved.
 
     ``current_hash`` (the hash of the default takeoff) saves rebuilding it when the caller
-    already has it; it also refreshes the cache. Otherwise the cached hash is used while
-    the project's data version is unchanged.
+    already has it; with ``takeoff`` (that default takeoff) it also refreshes the cache.
+    Otherwise ``facts`` (from :func:`takeoff_totals` in the same request), else the cached
+    hash is used while the project's data version is unchanged.
     """
     row = current(session, project.id)
+    if row is not None and current_hash is None and facts is not None:
+        return _info(row, facts.digest)
+    key = _version_keys(session, [project]).get(project.id)
+    if current_hash is not None and takeoff is not None and key is not None:
+        _store(project.id, key, _facts(session, project, takeoff, current_hash))
     if row is None:
         return None
-    key = _version_keys(session, [project]).get(project.id)
     if current_hash is None:
-        current_hash = _current_hash(session, project, key)
-    elif key is not None:
-        _store_hash(project.id, key, current_hash)
+        current_hash = _current_facts(session, project, key).digest
     return _info(row, current_hash)
+
+
+def takeoff_totals(session: Session, projects: list[Project]) -> dict[str, TakeoffFacts]:
+    """Measured and vertical pipe of each project's default takeoff (cached as above; a
+    project without sheets has none and costs nothing)."""
+    if not projects:
+        return {}
+    with_sheets = set(session.scalars(
+        select(Sheet.project_id).where(Sheet.project_id.in_([p.id for p in projects])).distinct()
+    ))
+    todo = [p for p in projects if p.id in with_sheets]
+    keys = _version_keys(session, todo)
+    return {p.id: _current_facts(session, p, keys.get(p.id)) for p in todo}
 
 
 def is_default_request(include_existing: Optional[bool], sheet_ids: Optional[list[str]], project: Project) -> bool:
@@ -338,11 +381,13 @@ def withdraw(session: Session, project: Project) -> bool:
     return True
 
 
-def infos(session: Session, projects: list[Project]) -> dict[str, ApprovalInfo]:
+def infos(session: Session, projects: list[Project],
+          facts: Optional[dict[str, TakeoffFacts]] = None) -> dict[str, ApprovalInfo]:
     """Approval status of several projects.
 
     The takeoff is rebuilt only for approved projects whose data changed since the last
     look (see the hash cache above); unchanged ones cost a few grouped queries in all.
+    ``facts`` (from :func:`takeoff_totals` in the same request) are used as they are.
     """
     if not projects:
         return {}
@@ -354,6 +399,10 @@ def infos(session: Session, projects: list[Project]) -> dict[str, ApprovalInfo]:
         .order_by(TakeoffApproval.approved_at.desc(), TakeoffApproval.id.desc())
     ):
         rows.setdefault(row.project_id, row)  # newest first: keep the first per project
+    known = facts or {}
     approved = [p for p in projects if p.id in rows]
-    keys = _version_keys(session, approved)
-    return {p.id: _info(rows[p.id], _current_hash(session, p, keys.get(p.id))) for p in approved}
+    keys = _version_keys(session, [p for p in approved if p.id not in known])
+    return {
+        p.id: _info(rows[p.id], (known.get(p.id) or _current_facts(session, p, keys.get(p.id))).digest)
+        for p in approved
+    }

@@ -46,6 +46,7 @@ from shapely.geometry import LineString
 from app.pipeline import risers as riser_rules
 from app.schemas import FittingOut, ItemRef, PipeOut, ProjectSettings, SheetOut, TakeoffLine
 from app.schemas_views import reference_view_ids
+from app.sheet_labels import sheet_label
 from app.schemas_risers import (
     CouplingRule,
     LevelOut,
@@ -91,7 +92,7 @@ def _clean_size(v: Any) -> Optional[float]:
 
 
 def _label(sheet: SheetOut) -> str:
-    return (sheet.sheet_number or "").strip() or f"Page {sheet.page_index + 1}"
+    return sheet_label(sheet.sheet_number, sheet.page_index)
 
 
 # ============================================================================ risers

@@ -301,10 +301,10 @@ class TestSheetsAndWarnings:
     def test_sheet_labels_are_natural_sorted_with_page_fallback(self):
         sheets = [sheet("P1.10"), sheet("P1.2"), sheet(None, page_index=2), sheet("P1.1")]
         t = build_takeoff("p", sheets, [pipe(s.id, 5.0) for s in sheets], [], [], settings())
-        assert _one(t, "pipe").sheets == ["P1.1", "P1.2", "P1.10", "Page 3"]
-        assert t.sheets_included == ["P1.10", "P1.2", "Page 3", "P1.1"]  # input (set) order
+        assert _one(t, "pipe").sheets == ["P1.1", "P1.2", "P1.10", "Sheet 3 (unnumbered)"]
+        assert t.sheets_included == ["P1.10", "P1.2", "Sheet 3 (unnumbered)", "P1.1"]  # input (set) order
         assert sorted(["P-101", "P-9", "P-10"], key=natural_sort_key) == ["P-9", "P-10", "P-101"]
-        assert sheet_label(sheet("  ", page_index=0)) == "Page 1"
+        assert sheet_label(sheet("  ", page_index=0)) == "Sheet 1 (unnumbered)"
 
 
 class TestHangers:

@@ -69,6 +69,20 @@ def _san_materials(t, sheet: str) -> set[str]:
             and ln["item_type"] != "riser"}
 
 
+# ------------------------------------------------------------------ project stats
+
+def test_project_measured_pipe_is_the_takeoff_total_with_risers(client, run):
+    """set_extended counts vertical riser pipe: the project's measured pipe is plan + vertical,
+    exactly the Takeoff tab's total, and the vertical part is reported on its own."""
+    t = _takeoff(client, run)
+    for stats in (client.get(f"/api/projects/{run.project_id}").json()["stats"],
+                  next(p for p in client.get("/api/projects").json() if p["id"] == run.project_id)["stats"]):
+        assert stats["measured_pipe_ft"] == t["summary"]["total_pipe_ft"]
+        assert stats["vertical_pipe_ft"] == _riser_lf(t) > 0
+        assert stats["measured_pipe_ft"] > stats["total_pipe_ft"]  # plan only, as before
+        assert stats["analyzing"] is False
+
+
 # ------------------------------------------------------------------ sheet-filtered takeoff
 
 def test_sheet_filtered_takeoff_keeps_the_projects_floor_elevations(client, run, ids):
