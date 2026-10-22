@@ -329,7 +329,10 @@ function ActivityRow({
         ) : null}
       </div>
       <div className="flex shrink-0 items-baseline gap-3 text-xs">
-        <span className="hidden max-w-40 truncate font-medium text-ink-muted sm:inline">
+        <span
+          title={actorLabel(event)}
+          className="hidden max-w-48 truncate font-medium text-ink-muted sm:inline"
+        >
           {actorLabel(event)}
         </span>
         <time

@@ -219,12 +219,12 @@ const UNKNOWN_ACTOR = 'Unknown user';
 
 /**
  * Who made a change, in plain words. Changes made before sign-in was turned on have no
- * account behind them: "Someone (before sign-in was on)" instead of "Unknown user".
+ * account behind them: "Someone (before sign-in)" instead of "Unknown user".
  */
 export function actorLabel(event: { actor_id?: string | null; actor_name: string }): string {
   const name = event.actor_name?.trim();
   if (!name || (event.actor_id == null && name === UNKNOWN_ACTOR)) {
-    return 'Someone (before sign-in was on)';
+    return 'Someone (before sign-in)';
   }
   return name;
 }

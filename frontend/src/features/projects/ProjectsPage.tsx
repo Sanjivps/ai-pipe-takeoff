@@ -156,7 +156,7 @@ function FirstRun({ onCreate }: { onCreate?: () => void }) {
         </h2>
         <p className="mt-2 max-w-md text-base text-ink-muted">
           Turn a piping drawing set into measured pipe by system and size, fitting and fixture
-          counts, and a material list. Create a project for the job, then:
+          counts, and a material list.
         </p>
       </div>
       <ol className="mx-auto mt-8 flex max-w-lg flex-col" aria-label="How a takeoff works">

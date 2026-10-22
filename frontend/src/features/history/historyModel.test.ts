@@ -242,7 +242,7 @@ describe('wording', () => {
 
   it('names changes made before sign-in was on in plain words', () => {
     expect(actorLabel({ actor_id: null, actor_name: 'Unknown user' })).toBe(
-      'Someone (before sign-in was on)',
+      'Someone (before sign-in)',
     );
     expect(actorLabel({ actor_id: null, actor_name: 'System' })).toBe('System');
     expect(actorLabel({ actor_id: 'u1', actor_name: 'Dana Estimator' })).toBe('Dana Estimator');
