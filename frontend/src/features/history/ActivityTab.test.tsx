@@ -112,7 +112,8 @@ describe('ActivityTab', () => {
     // The summary names the sheet: it isn't repeated after it.
     expect(gone).toHaveTextContent('Excluded P9.9 from the takeoff');
     expect(gone.textContent.match(/P9\.9/g)).toHaveLength(1);
-    expect(gone).toHaveTextContent('TakeoffIncluded→Excluded'); // before → after
+    // The headline already says the one change: no "Takeoff Included → Excluded" under it.
+    expect(gone).not.toHaveTextContent('TakeoffIncluded→Excluded');
 
     const yesterday = screen.getByRole('region', { name: 'Yesterday' });
     expect(yesterday).toHaveTextContent('System');

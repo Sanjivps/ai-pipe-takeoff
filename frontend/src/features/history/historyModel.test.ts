@@ -36,6 +36,41 @@ describe('changeRows', () => {
     ]);
   });
 
+  it('leaves out a single change the summary already says', () => {
+    const reviewed = makeEvent({
+      entity_type: 'sheet',
+      summary: 'Marked P1.1 as reviewed',
+      before: { reviewed: false },
+      after: { reviewed: true },
+    });
+    expect(changeRows(reviewed, names)).toEqual([]);
+    const uploaded = makeEvent({
+      entity_type: 'document',
+      action: 'create',
+      summary: 'Uploaded set_basic.pdf (7 sheets)',
+      before: null,
+      after: { filename: 'set_basic.pdf' },
+    });
+    expect(changeRows(uploaded, names)).toEqual([]);
+    // Kept: the old value the summary leaves out, and edits of several fields.
+    const renamed = makeEvent({
+      entity_type: 'sheet',
+      summary: 'Renamed P1.1 to Enlarged Plans',
+      before: { title: 'Plans' },
+      after: { title: 'Enlarged Plans' },
+    });
+    expect(changeRows(renamed, names)).toEqual([
+      { label: 'Title', before: 'Plans', after: 'Enlarged Plans' },
+    ]);
+    const both = makeEvent({
+      entity_type: 'sheet',
+      summary: 'Marked P1.1 as reviewed',
+      before: { reviewed: false, included: false },
+      after: { reviewed: true, included: true },
+    });
+    expect(changeRows(both, names)).toHaveLength(2);
+  });
+
   it('describes fitting and fixture types with their names', () => {
     const fitting = makeEvent({
       entity_type: 'fitting',
@@ -231,7 +266,9 @@ describe('template, manual takeoff and account entries', () => {
 
 describe('wording', () => {
   it('uses typographic quotes but keeps inch and foot marks', () => {
-    expect(smartQuotes('Created the project "Harbor Point"')).toBe('Created the project “Harbor Point”');
+    expect(smartQuotes('Created the project "Harbor Point"')).toBe(
+      'Created the project “Harbor Point”',
+    );
     expect(smartQuotes("Changed Dana's role")).toBe('Changed Dana’s role');
     expect(smartQuotes('Changed 2" Vent pipe to 3"')).toBe('Changed 2" Vent pipe to 3"');
     expect(smartQuotes(`Moved 4" x 2" tee 12'-8" east`)).toBe(`Moved 4" x 2" tee 12'-8" east`);

@@ -180,12 +180,15 @@ describe('UsersPage', () => {
     await user.click(within(shown).getByRole('button', { name: 'Done' }));
 
     await user.click(screen.getByRole('button', { name: 'Actions for Erin Estimator' }));
-    // Deactivating can be undone, so it happens right away with an Undo toast (no confirm).
-    await user.click(await screen.findByRole('menuitem', { name: 'Deactivate' }));
+    // Deactivating signs the person out at once, so it asks first; Undo stays in the toast.
+    await user.click(await screen.findByRole('menuitem', { name: 'Deactivate…' }));
+    const ask = await screen.findByRole('dialog', { name: 'Deactivate Erin Estimator?' });
+    expect(api.calls.some((c) => c.method === 'DELETE')).toBe(false);
+    await user.click(within(ask).getByRole('button', { name: 'Deactivate' }));
     await waitFor(() =>
       expect(api.calls.some((c) => c.method === 'DELETE' && c.path === '/api/users/u2')).toBe(true),
     );
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('Deactivated')).toBeInTheDocument();
     expect(screen.getByText('User deactivated')).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Undo' }).at(-1)!);
@@ -248,8 +251,11 @@ describe('UsersPage', () => {
     expect(entries).toHaveLength(5);
     expect(entries[0]).toHaveTextContent(/^Account: Deactivated Erin Estimator’s account/);
     expect(entries[0]).toHaveTextContent('Avery Admin');
-    expect(entries[0]).toHaveTextContent('AccessActive→Deactivated');
-    expect(entries[1]).toHaveTextContent('RoleEstimator→View only');
+    // The headlines say the one change each ("Deactivated …", "from Estimator to View
+    // only"): no before → after line repeats them.
+    expect(entries[0]).not.toHaveTextContent('AccessActive→Deactivated');
+    expect(entries[1]).toHaveTextContent('role from Estimator to View only');
+    expect(entries[1]).not.toHaveTextContent('RoleEstimator→View only');
 
     await user.click(screen.getByRole('button', { name: 'Show older changes' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(20));

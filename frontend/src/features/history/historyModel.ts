@@ -208,10 +208,47 @@ export function changeRows(
     rows.push({ label: field.label, before: b, after: a });
   }
   // Creation / deletion snapshots: keep them short and useful.
-  if (event.action === 'create' || event.action === 'delete' || event.action === 'restore') {
-    return rows.filter((r) => r.label !== 'Status' && r.label !== 'Note');
-  }
-  return rows;
+  const shown =
+    event.action === 'create' || event.action === 'delete' || event.action === 'restore'
+      ? rows.filter((r) => r.label !== 'Status' && r.label !== 'Note')
+      : rows;
+  return restatesSummary(shown, keys, event.summary) ? [] : shown;
+}
+
+/** Yes/no fields: the summary's word for the new value implies the old one. */
+const TOGGLES = new Set([
+  'existing',
+  'included',
+  'reviewed',
+  'include_existing',
+  'use_llm',
+  'show_pricing',
+  'add_items_sheet',
+  'active',
+  'password_reset',
+]);
+
+/**
+ * One change the headline already says ("Marked P1.1 as reviewed" over Review: Not reviewed →
+ * Reviewed; "Uploaded set_basic.pdf" over File name set_basic.pdf): the line under it would
+ * only repeat it. Kept when it adds the old value the summary leaves out (a rename's old
+ * title), and for edits of several fields.
+ */
+function restatesSummary(
+  rows: readonly ChangeRow[],
+  keys: readonly string[],
+  summary: string | null | undefined,
+): boolean {
+  if (rows.length !== 1 || !summary) return false;
+  const row = rows[0]!;
+  const said = summary.toLowerCase();
+  const after = row.after?.toLowerCase();
+  if (!after || !said.includes(after)) return false;
+  if (row.before == null) return true;
+  const key = keys.find((k) => FIELDS[k]?.label === row.label);
+  if (key != null && TOGGLES.has(key)) return true;
+  // The old value said elsewhere in the summary (not just inside the new one).
+  return said.replace(after, ' ').includes(row.before.toLowerCase());
 }
 
 // ------------------------------------------------------------------ wording
