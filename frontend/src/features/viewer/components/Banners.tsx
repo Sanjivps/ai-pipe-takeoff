@@ -138,7 +138,7 @@ export function SheetBanners({ sheet }: { sheet: SheetOut }) {
       {sheet.status === 'error' ? (
         <Bar tone="danger" role="alert" icon={<CircleAlert />}>
           <span className="font-medium">This sheet couldn’t be analyzed.</span> Take it off by hand,
-          or re-analyze it from the More menu.
+          or re-analyze it from More actions.
         </Bar>
       ) : null}
     </>

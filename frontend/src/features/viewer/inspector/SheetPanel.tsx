@@ -14,6 +14,7 @@ import { EditSheetDialog } from '@/features/projects/EditSheetDialog';
 import { formatInteger, pluralize } from '@/lib/format';
 import { sheetKindText, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
+import { sheetLabel } from '@/lib/sheetLabel';
 
 import { describeLineStyle, orderLineStyles } from '../lib/lineStyles';
 import { formatLengthFtIn } from '../lib/measure';
@@ -254,6 +255,7 @@ const LayersSection = memo(function LayersSection({
             label="Re-analyzing sheet"
           />
           <p className="text-xs text-ink-subtle" aria-live="polite">
+            {job.stepText ? <span className="num">{job.stepText} · </span> : null}
             {job.message ?? 'Re-analyzing with your changes…'}
           </p>
         </div>
@@ -369,9 +371,7 @@ export function SheetPanel() {
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             {kind ? <p className="text-xs text-ink-subtle">{kind}</p> : null}
-            <h2 className="num text-base font-semibold text-ink">
-              {sheet.sheet_number ?? `Page ${sheet.page_index + 1}`}
-            </h2>
+            <h2 className="num text-base font-semibold text-ink">{sheetLabel(sheet)}</h2>
             <p
               className={cn('text-sm', sheet.title ? 'text-ink-muted' : 'text-ink-subtle')}
               title={sheet.title ?? undefined}

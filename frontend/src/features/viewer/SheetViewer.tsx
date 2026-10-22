@@ -16,6 +16,7 @@ import { ErrorPanel } from '@/components/layout';
 import { buttonClasses, EmptyState, Skeleton, useToastPlacement } from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
 import { referenceRule } from '@/lib/referenceViews';
+import { sheetLabel } from '@/lib/sheetLabel';
 
 import { CalibrateDialog, ExampleDialog } from './components/ToolDialogs';
 import { FirstRunHints } from './components/FirstRunHints';
@@ -32,6 +33,7 @@ import { buildHitIndex, type ItemFilter } from './lib/hitTest';
 import { ItemLookup } from './lib/items';
 import { buildReviewQueue } from './lib/review';
 import { buildVertexIndex } from './lib/snapping';
+import { displayTitle } from './lib/text';
 import { ItemsTable } from './table/ItemsTable';
 import {
   useViewerModel,
@@ -103,7 +105,7 @@ export function SheetViewer({
     const s = query.data?.sheet;
     if (!s) return;
     const previous = document.title;
-    document.title = `${s.sheet_number ?? `Page ${s.page_index + 1}`}${s.title ? ` ${s.title}` : ''} – Estimator`;
+    document.title = `${sheetLabel(s)}${s.title ? ` ${displayTitle(s.title)}` : ''} – Estimator`;
     return () => {
       document.title = previous;
     };

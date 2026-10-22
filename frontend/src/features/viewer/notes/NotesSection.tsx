@@ -53,7 +53,8 @@ export function NotesSection({ sheetId }: { sheetId: string }) {
     >
       {!data.read ? (
         <p className="text-xs text-ink-subtle">
-          This sheet was analyzed before notes were read. Re-analyze it (More menu) to read them.
+          This sheet was analyzed before notes were read. Re-analyze it from More actions to read
+          them.
         </p>
       ) : null}
       <div className="flex flex-col gap-3">
@@ -145,7 +146,7 @@ function KeyedItem({
         {number}
         <span className="min-w-0">
           {item.text}
-          <span className="block text-ink-faint">Not found on the drawing</span>
+          <span className="block text-ink-subtle">Not found on the drawing</span>
         </span>
       </li>
     );

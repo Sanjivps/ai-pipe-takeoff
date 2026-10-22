@@ -4,7 +4,7 @@ import type { ViewOut } from '@/api/types';
 import { makePipe, makeSheet, makeSheetDetail } from '@/test/fixtures';
 import { referenceRule } from '@/lib/referenceViews';
 
-import { sheetChecks, systemRows } from './sheetSummary';
+import { SHEET_FAILED_CHECK, sheetChecks, systemRows } from './sheetSummary';
 
 const view = (id: number, over: Partial<ViewOut> = {}): ViewOut => ({
   id,
@@ -71,5 +71,24 @@ describe('sheetChecks', () => {
       '1 pipe run has no size.',
       'This area is drawn enlarged on sheet P1.1.',
     ]);
+  });
+
+  it('lists a failed analysis first, never filtered, in the viewer’s words', () => {
+    const sheet = makeSheet({
+      status: 'error',
+      scale: { ...makeSheet().scale, warning: 'Check the scale.' },
+      warnings: [
+        '1 pipe run has no size.',
+        'Automatic analysis failed on this sheet. You can still take it off manually or try Re-analyze.',
+      ],
+    });
+    expect(sheetChecks(sheet)).toEqual([
+      'Automatic analysis failed on this sheet. You can still take it off manually or re-analyze it from More actions.',
+      '1 pipe run has no size.',
+    ]);
+  });
+
+  it('says a failed sheet failed even when the analysis left no note', () => {
+    expect(sheetChecks(makeSheet({ status: 'error', warnings: [] }))).toEqual([SHEET_FAILED_CHECK]);
   });
 });

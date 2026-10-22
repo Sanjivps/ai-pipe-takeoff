@@ -20,6 +20,7 @@ import {
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
+import { resolveApiUrl } from '@/api/client';
 import { useReanalyzeSheet, useSheets, useUpdateSheet } from '@/api/hooks';
 import type { SheetOut } from '@/api/types';
 import {
@@ -46,6 +47,7 @@ import {
 } from '@/components/ui';
 import { formatInteger } from '@/lib/format';
 import { prefersReducedMotion } from '@/lib/motion';
+import { sheetLabel } from '@/lib/sheetLabel';
 import { cn } from '@/lib/cn';
 
 import { isNotToScaleSheet, scaleNeedsAttention, scaleShortText } from '../lib/measure';
@@ -65,8 +67,33 @@ export interface SheetNav {
   sheetHref: (sheetId: string) => string;
 }
 
-const sheetLabel = (s: Pick<SheetOut, 'sheet_number' | 'page_index'>) =>
-  s.sheet_number ?? `Page ${s.page_index + 1}`;
+/**
+ * A small picture of the sheet in the switcher: the Sheets grid's thumbnail (same URL, so it is
+ * usually cached already), loaded lazily as the list scrolls. A blank tile if it can't load.
+ */
+function SwitcherThumb({ sheet }: { sheet: SheetOut }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-8 w-12 shrink-0 items-center justify-center overflow-hidden rounded-sm border border-line bg-surface"
+    >
+      {failed ? null : (
+        <img
+          src={resolveApiUrl(sheet.thumb_url)}
+          alt=""
+          width={48}
+          height={32}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailed(true)}
+          className="size-full object-contain"
+        />
+      )}
+    </span>
+  );
+}
 
 function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
   const navigate = useNavigate();
@@ -111,6 +138,7 @@ function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
                 {list.map((s) => (
                   <DropdownMenuItem
                     key={s.id}
+                    className="h-11"
                     onSelect={() => navigate(nav.sheetHref(s.id))}
                     icon={
                       s.id === sheet.id ? (
@@ -129,11 +157,14 @@ function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
                       ) : undefined
                     }
                   >
-                    <span className="flex min-w-0 items-baseline gap-2">
-                      <span className="num shrink-0 font-medium">{sheetLabel(s)}</span>
-                      {s.title ? (
-                        <span className="truncate text-ink-muted">{displayTitle(s.title)}</span>
-                      ) : null}
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <SwitcherThumb sheet={s} />
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        <span className="num shrink-0 font-medium">{sheetLabel(s)}</span>
+                        {s.title ? (
+                          <span className="truncate text-ink-muted">{displayTitle(s.title)}</span>
+                        ) : null}
+                      </span>
                     </span>
                   </DropdownMenuItem>
                 ))}
@@ -266,12 +297,15 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
   );
 }
 
-/** "⋯": re-analysis (rare, and starting over is destructive) and the shortcuts sheet. */
+/**
+ * "⋯": re-analysis (rare, and starting over is destructive) and the shortcuts sheet. The
+ * re-analysis wording matches the sheet card's menu on the Sheets tab.
+ */
 function MoreMenu({ sheet, readOnly }: { sheet: SheetOut; readOnly: boolean }) {
   const { store } = useViewerServices();
   const reanalyze = useReanalyzeSheet(sheet.project_id);
   const job = useJobProgress();
-  const [confirmFresh, setConfirmFresh] = useState(false);
+  const [confirm, setConfirm] = useState<'keep' | 'fresh' | null>(null);
   const busy = job.active || reanalyze.isPending || sheet.status === 'analyzing';
   const canReanalyze = !readOnly && !(sheet.is_raster && !sheet.has_vector);
 
@@ -281,58 +315,59 @@ function MoreMenu({ sheet, readOnly }: { sheet: SheetOut; readOnly: boolean }) {
       { onSuccess: (j) => store.set({ jobId: j.id }) },
     );
 
+  const shortcuts = (
+    <DropdownMenuItem
+      icon={<Keyboard />}
+      shortcut={<Kbd>?</Kbd>}
+      onSelect={() => store.set({ helpOpen: true })}
+    >
+      Keyboard shortcuts
+    </DropdownMenuItem>
+  );
+
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <IconButton label="More actions" icon={<MoreHorizontal />} />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuContent align="end" className="w-60">
           {canReanalyze ? (
             <>
               <DropdownMenuItem
                 icon={<RefreshCw />}
                 disabled={busy}
-                onSelect={() => void run(true).catch(() => undefined)}
+                onSelect={() => setConfirm('keep')}
               >
-                <span className="flex flex-col">
-                  <span>{busy ? 'Re-analyzing…' : 'Re-analyze, keep my edits'}</span>
-                  <span className="text-xs text-ink-subtle">
-                    Verified, edited and drawn items stay.
-                  </span>
-                </span>
+                {busy ? 'Re-analyzing…' : 'Re-analyze sheet…'}
               </DropdownMenuItem>
-              <DropdownMenuItem
-                icon={<Keyboard />}
-                shortcut={<Kbd>?</Kbd>}
-                onSelect={() => store.set({ helpOpen: true })}
-              >
-                Keyboard shortcuts
-              </DropdownMenuItem>
+              {shortcuts}
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 icon={<RotateCcw />}
                 danger
                 disabled={busy}
-                onSelect={() => setConfirmFresh(true)}
+                onSelect={() => setConfirm('fresh')}
               >
                 Start over from detection…
               </DropdownMenuItem>
             </>
           ) : (
-            <DropdownMenuItem
-              icon={<Keyboard />}
-              shortcut={<Kbd>?</Kbd>}
-              onSelect={() => store.set({ helpOpen: true })}
-            >
-              Keyboard shortcuts
-            </DropdownMenuItem>
+            shortcuts
           )}
         </DropdownMenuContent>
       </DropdownMenu>
       <ConfirmDialog
-        open={confirmFresh}
-        onOpenChange={setConfirmFresh}
+        open={confirm === 'keep'}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={`Re-analyze ${sheetLabel(sheet)}?`}
+        description="Detection runs again on this sheet. Your corrections and items you marked verified are kept."
+        confirmLabel="Re-analyze sheet"
+        onConfirm={() => run(true)}
+      />
+      <ConfirmDialog
+        open={confirm === 'fresh'}
+        onOpenChange={(open) => !open && setConfirm(null)}
         title="Start over from detection?"
         description="Everything on this sheet is replaced by a fresh automatic detection, including items you verified, edited or drew by hand. This can’t be undone."
         confirmLabel="Start over"

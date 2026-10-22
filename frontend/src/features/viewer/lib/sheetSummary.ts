@@ -71,11 +71,26 @@ const isRasterNotice = (warning: string) =>
 /** The analysis's "too little linework" note, expected on riser diagrams and details. */
 const isLineworkNotice = (warning: string) => /too little drawn linework/i.test(warning);
 
+/** The analysis's notes that it failed or stopped on this sheet (backend `jobs`, orchestrator). */
+const isFailureNotice = (warning: string) =>
+  /analysis failed|was not analyzed|did not finish|couldn.t be analyzed/i.test(warning);
+
+/** Shown when a failed sheet carries no failure note of its own. */
+export const SHEET_FAILED_CHECK =
+  'Automatic analysis failed on this sheet. Take it off by hand, or re-analyze it from More actions.';
+
 /** The sheet's warnings in plain words, with the notices shown elsewhere left out. */
 export function sheetChecks(sheet: SheetDetail['sheet']): string[] {
   const notToScaleSheet = sheet.sheet_type === 'riser' || sheet.sheet_type === 'detail';
+  const failed: string[] = [];
   const out: string[] = [];
   for (const w of sheet.warnings) {
+    // A failed analysis is listed first and never filtered: it explains an empty sheet.
+    if (isFailureNotice(w)) {
+      const text = plainWarning(w);
+      if (!failed.includes(text)) failed.push(text);
+      continue;
+    }
     // The scale warning is in the Scale section; scanned-sheet notices in the banner.
     if (w === sheet.scale.warning || (sheet.is_raster && isRasterNotice(w))) continue;
     // Expected on riser diagrams and details; the Scale section explains how they count.
@@ -85,7 +100,8 @@ export function sheetChecks(sheet: SheetDetail['sheet']): string[] {
     const text = plainWarning(w);
     if (!out.includes(text)) out.push(text);
   }
+  if (sheet.status === 'error' && failed.length === 0) failed.push(SHEET_FAILED_CHECK);
   // Things to act on first; notes about reference-only areas (nothing to fix) last.
   const info = (t: string) => /for reference|drawn enlarged|counted on/i.test(t);
-  return [...out.filter((t) => !info(t)), ...out.filter(info)];
+  return [...failed, ...out.filter((t) => !info(t)), ...out.filter(info)];
 }
