@@ -115,7 +115,7 @@ function ScannedBanner({ sheet }: { sheet: SheetOut }) {
       {traced ? (
         <>
           <span className="font-medium">Scanned sheet.</span> Items were traced from the image, so
-          check sizes and runs.
+          check sizes and pipe.
         </>
       ) : (
         <>

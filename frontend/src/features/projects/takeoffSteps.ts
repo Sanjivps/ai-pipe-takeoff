@@ -15,7 +15,7 @@ export const TAKEOFF_STEPS: readonly TakeoffStep[] = [
   {
     icon: Upload,
     title: 'Add drawings',
-    text: 'Upload the plumbing and mechanical set as PDF, DXF or DWG. Each page becomes a sheet, and pipe, fittings and fixtures are found for you.',
+    text: 'Add the plumbing and mechanical set as PDF, DXF or DWG. Each page becomes a sheet, and pipe, fittings and fixtures are found for you.',
   },
   {
     icon: ScanSearch,
