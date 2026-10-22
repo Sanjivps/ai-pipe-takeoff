@@ -376,9 +376,9 @@ fixture types (`water_closet`, `lavatory`, `floor_drain`, `cleanout`, …), fitt
 
 `backend/tests/fixtures/synth/` generates vector plumbing sheets with exact ground truth
 (LF per system/size, fittings, fixtures, scale); variants cover rotation, CAD layers, exploded
-linework, one pen for all systems, half-size prints, SHX text (`plan_shx`, stroked letters read back with
-OCR), text drawn as glyph outlines
-(`plan_outlined`, read back with OCR) and a ~170 dpi scanned copy (`set_raster`).
+linework, one pen for all systems, half-size prints, SHX text (`plan_shx`, stroked letters read
+back with OCR), text drawn as glyph outlines (`plan_outlined`, read back with OCR) and a ~170 dpi
+scanned copy (`set_raster`).
 `set_extended` (with outlined-text and scanned copies) adds a two-level building: risers with
 UP / DN / VTR and floor elevations, in-line valves and components, materials in labels, a
 specification sheet, keyed notes, an enlarged-plan callout and one schedule mismatch; it backs

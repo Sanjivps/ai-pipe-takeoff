@@ -20,8 +20,8 @@ Full-stack results of the automatic takeoff on the synthetic test sets, generate
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 | plan_halfsize | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 0.3s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
-| plan_shx | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | 0.4s |
-|   P1.0A | 601.2 | no scale | 100.0% | 100.0% | 99.6% | 0.0% | 0/1 | 68/68 | – / 0.0% | – |
+| plan_shx | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 35.7s |
+|   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 | plan_outlined | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | 10.5s |
 |   P1.0A | 601.2 | +0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 1/1 | 68/68 | 100.0% / 100.0% | – |
 | set_raster | 1655.5 | +0.2% | 93.8% | 91.3% | 77.1% | 6.8% | 4/4 | 187/135 | 92.7% / 80.9% | 55.1s |
@@ -55,7 +55,7 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
 * **plan_exploded** — sloppy CAD: pipes exploded into short pieces. Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 524.5 LF vs truth 527.7 LF; job: “Analysis finished: 1 sheet, 524 LF of pipe, 68 fittings and 19 fixtures.”
 * **plan_samestyle** — every system drawn with the same pen. Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Analysis finished: 1 sheet, 528 LF of pipe, 68 fittings and 19 fixtures.”
 * **plan_halfsize** — half-size print: note says 1/4" but drawn at 1/8". Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Analysis finished: 1 sheet, 528 LF of pipe, 68 fittings and 19 fixtures.”
-* **plan_shx** — all text except pipe labels is stroked SHX linework (no text layer). Sheet info: 0/1 numbers, 0/1 titles, 0/1 types; takeoff new pipe 0.0 LF vs truth 527.7 LF; job: “Analysis finished: 1 sheet, 0 LF of pipe, 68 fittings and 0 fixtures.”
+* **plan_shx** — all text except pipe labels is stroked SHX linework, no text layer for it (read with OCR). Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Analysis finished: 1 sheet, 528 LF of pipe, 66 fittings and 19 fixtures.”
 * **plan_outlined** — half-size print with every glyph drawn as a filled outline, no text layer (read with OCR). Sheet info: 1/1 numbers, 1/1 titles, 1/1 types; takeoff new pipe 527.7 LF vs truth 527.7 LF; job: “Analysis finished: 1 sheet, 528 LF of pipe, 68 fittings and 19 fixtures.”
 * **set_raster** — the 7-sheet set as ~170 dpi scanned images (raster only), traced from the image. Sheet info: 7/7 numbers, 6/7 titles, 7/7 types; takeoff new pipe 1469.1 LF vs truth 1445.0 LF; job: “Analysis finished: 4 of 7 sheets analyzed, 1,469 LF of pipe, 248 fittings and 41 fixtures. 4 scanned sheets were traced from the image. Check the pipe sizes and lengths.”
 * **set_extended** — two-level 7-sheet set: risers, valves / in-line components, materials, keyed notes, enlarged-plan callouts (reference-only piping on the level plans). Sheet info: 7/7 numbers, 7/7 titles, 7/7 types; takeoff new pipe 529.1 LF vs truth 529.1 LF; job: “Analysis finished: 3 of 7 sheets analyzed, 641 LF of pipe, 129 fittings and 37 fixtures.”. Pipe drawn across a callout boundary is split on it (the part outside counts); items inside the callouts are reference-only and are not scored as detections.
@@ -66,10 +66,11 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
 * **set_extended_raster** risers, valves, couplings — valves / in-line components 5/17 found (2 right type, 5 right system, 2 right size, 4 false); riser marks 1/16; vertical pipe 28.0 LF vs truth 112.0 LF (differs); couplings 124 vs truth 96 (5/20 material / system / size rows equal)
 
 * **plan_shx**: the title block, scale notes, dimensions and fixture tags are stroked
-  linework with no text layer, so geometry alone cannot read them: pipes are still traced and
-  classified (recall / system / size above), the sheet asks the estimator to calibrate, and
-  after calibration the lengths are exact (asserted in `test_e2e.py`). With the vision LLM
-  enabled the sheet number and title are read from the image.
+  single-line (SHX) linework with no text layer. ``stroke_text`` groups the letter-sized strokes
+  into text lines, draws them (thickened) into a compact image and reads it with the local OCR;
+  the strokes read leave the linework. The sheet is then analyzed like its text-layer twin
+  plan_layers (same sheet number, title, scale from the scale note, counts); the sheet says the
+  text was read from the image.
 * **set_raster**: scanned sheets are traced from the image (``raster_extract``: lines, dashes and
   line weights, tag circles, local OCR of labels, tags and title blocks at 2x the scan resolution)
   and analyzed like vector sheets; every item is flagged for review (“Detected from a scanned
