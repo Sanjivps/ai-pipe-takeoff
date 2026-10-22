@@ -20,6 +20,9 @@ describe('displayTitle', () => {
     expect(displayTitle('ENLARGED RESTROOM PLAN OF THE WEST WING')).toBe(
       'Enlarged Restroom Plan of the West Wing',
     );
+    // Hyphenated words part by part; codes with digits stay as written.
+    expect(displayTitle('FACILITY NATURAL-GAS PIPING')).toBe('Facility Natural-Gas Piping');
+    expect(displayTitle('RISER WS-1')).toBe('Riser WS-1');
   });
 
   it('keeps codes, abbreviations and mixed-case titles', () => {

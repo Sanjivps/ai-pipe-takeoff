@@ -61,6 +61,13 @@ const SMALL = new Set([
 ]);
 
 function caseWord(word: string, first: boolean): string {
+  // Hyphenated words are cased part by part ("NATURAL-GAS" -> "Natural-Gas", "NON-POTABLE").
+  if (!/\d/.test(word) && /^[A-Z][A-Z']*(-[A-Z][A-Z']*)+$/.test(word)) {
+    return word
+      .split('-')
+      .map((part, i) => caseWord(part, first && i === 0))
+      .join('-');
+  }
   // Codes with digits or punctuation inside (P1.1, WS-1, 2ND) are kept as written.
   if (/\d/.test(word) || !/^[A-Z][A-Z']*$/.test(word)) return word;
   if (KEEP_UPPER.has(word)) return word;
