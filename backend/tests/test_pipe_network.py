@@ -880,12 +880,12 @@ def test_label_on_an_unclassified_pen_names_the_pen_in_the_warning():
     pb.add_line((100, 400), (700, 400), CW)
     res = _run(pb, [label(pb, '1/2" HWR', (250, 294.4)), label(pb, '1"CW', (300, 394.4))])
     assert [p.system for p in res.pipes] == ["CW"]
-    hint = [w for w in res.warnings if "Layers panel" in w]
-    assert hint == ["1 HWR label sits on a line style that was not recognized as pipe (0.50 pt dash-dot-dot). If "
-                    "it is piping, set it in the Layers panel."], res.warnings
+    hint = [w for w in res.warnings if "Line styles" in w]
+    assert hint == ["1 HWR label is on a line that wasn't read as pipe (a thin dash-dot-dot line). If it's "
+                    "pipe, set that line style in Line styles."], res.warnings
     # once the estimator marks the pen, the hint is gone
     res2 = _run(pb, [label(pb, '1/2" HWR', (250, 294.4))], settings=PipelineSettings(style_overrides={hwr: "HWR"}))
-    assert {p.system for p in res2.pipes} == {"HWR"} and not any("Layers panel" in w for w in res2.warnings)
+    assert {p.system for p in res2.pipes} == {"HWR"} and not any("Line styles" in w for w in res2.warnings)
 
 
 @pytest.mark.parametrize("poche", ["stroked", "fill-only"])
@@ -949,3 +949,11 @@ def test_pipe_crossing_near_a_vertex_of_another_polyline_stays_a_crossing():
     res = _run(pb, [label(pb, '3"V', (700, 774.4)), label(pb, '4"S', (585.6, 600), angle=90)],
                views=[plan_view((0, 0, 2400, 1200))])
     assert _types(res) == Counter({"cross": 1})
+
+
+def test_pen_hint_describes_the_line_in_plain_words():
+    """Warnings name a pen as estimators see it ("a thin grey dashed line"), never "0.50 pt #7a7a7a"."""
+    from app.pipeline.pipe_network import _color_name, _weight_name
+    assert [_weight_name(w) for w in (0.25, 0.5, 1.0, 2.0)] == ["thin", "thin", "medium", "heavy"]
+    assert [_color_name(c) for c in ("#7a7a7a", "#000000", "", "#ff0000", "#0000ff", "#00a000", "bad")] == [
+        "grey", "", "", "red", "blue", "green", ""]

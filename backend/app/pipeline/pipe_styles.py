@@ -2,7 +2,7 @@
 
 Every stroke style (``Style.key``) of a page is classified with this precedence:
 
-1. ``settings.style_overrides`` - the estimator's choice in the Layers panel;
+1. ``settings.style_overrides`` - the estimator's choice in the Line styles panel;
 2. the legend's line types (``LegendLineType.style``) - the pen of each system's
    legend sample (several systems sharing one pen -> pipe, system from labels);
 3. the CAD layer name (AIA/NCS conventions: ``P-SANR-PIPE`` -> SAN, ``A-WALL`` -> not

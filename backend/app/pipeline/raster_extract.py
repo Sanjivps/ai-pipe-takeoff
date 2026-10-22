@@ -1314,7 +1314,7 @@ TITLE_BLOCK_ZONE = (0.78, 0.97)
 #: Background filter (:func:`tag_background`); off, every traced stroke is a pipe candidate.
 BACKGROUND_FILTER = True
 #: Layer names given to background strokes. ``pipe_styles.classify_layer`` never takes them
-#: for pipe, and the estimator sees them (and can override them) in the Layers panel.
+#: for pipe, and the estimator sees them (and can override them) in the Line styles panel.
 LAYER_GRID, LAYER_WALL, LAYER_OUTLINE, LAYER_DUCT = "SCAN-GRID", "SCAN-WALL", "SCAN-FIXT-OUTLINE", "SCAN-DUCT"
 LAYER_SYMBOL, LAYER_ANNO = "SCAN-SYMB", "SCAN-ANNO"
 #: Grid bubbles: round closed shapes of this radius (pt) with a stroke leaving them along a

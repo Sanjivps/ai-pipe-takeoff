@@ -241,13 +241,13 @@ class _Detector:
         self.promoted = self._promote_dashed_runs(pipe_style)
         if not pipe_style.any() and not self.promoted.any():
             return PipeDetectionResult(style_stats=stats, warnings=[
-                "No pipe linework recognized on this sheet. Mark the pipe layers in the Layers panel "
-                "or draw pipes manually."])
+                "No pipe linework recognized on this sheet. Set the pipe line styles in Line styles, "
+                "or draw the pipes by hand."])
         self.graph = self._build_graph(pipe_style)
         if self.graph.n_edges == 0:
             return PipeDetectionResult(style_stats=stats, warnings=[
-                "No pipe linework recognized on this sheet. Mark the pipe layers in the Layers panel "
-                "or draw pipes manually."])
+                "No pipe linework recognized on this sheet. Set the pipe line styles in Line styles, "
+                "or draw the pipes by hand."])
         t = self.table
         self._deg = self.graph.degree()
         self.risers = find_risers(self.graph, self.page, self.tol, t.xy, t.path)
@@ -1798,8 +1798,8 @@ class _Detector:
     # ------------------------------------------------------------------ warnings
     def _final_warnings(self, pipes: list[DetectedPipe], attachments: list[_Attach]) -> None:
         if not pipes:
-            self.warnings.append("No pipe linework recognized on this sheet. Mark the pipe layers in the Layers "
-                                 "panel or draw pipes manually.")
+            self.warnings.append("No pipe linework recognized on this sheet. Set the pipe line styles in Line "
+                                 "styles, or draw the pipes by hand.")
             return
         if not self.labels:
             self.warnings.append("No pipe labels were found, so systems come from line styles only and sizes "
@@ -1825,7 +1825,8 @@ class _Detector:
 
     def _unclassified_pen_hints(self) -> None:
         """Unmatched labels sitting on a pen that is not classified as pipe (e.g. a dash-dot
-        HWR line labeled once, no legend): name the pen so the estimator can set it in Layers."""
+        HWR line labeled once, no legend): describe the pen in plain words so the estimator can
+        set it in Line styles."""
         by_pen: dict[int, Counter] = defaultdict(Counter)
         for i in self.unmatched_ids:
             si = getattr(self, "label_pen", {}).get(i)
@@ -1838,12 +1839,12 @@ class _Detector:
                 continue
             n = sum(systems.values())
             named = "/".join(s for s, _n in systems.most_common() if s)
-            kind = _linetype_name(st.dashes)
-            pen = f"{st.width:.2f} pt {kind}" + (f" {st.color}" if st.color not in ("#000000", "") else "") + (
+            color = _color_name(st.color)
+            pen = f"a {_weight_name(st.width)} {color + ' ' if color else ''}{_linetype_name(st.dashes)} line" + (
                 f" on layer {st.layer}" if st.layer else "")
             self.warnings.append(
-                f"{n} {named + ' ' if named else ''}label{'s' if n != 1 else ''} sit{'s' if n == 1 else ''} on a line "
-                f"style that was not recognized as pipe ({pen}). If it is piping, set it in the Layers panel.")
+                f"{n} {named + ' ' if named else ''}label{'s are' if n != 1 else ' is'} on a line that wasn't "
+                f"read as pipe ({pen}). If it's pipe, set that line style in Line styles.")
 
 
 # ============================================================================ gap judge
@@ -2004,6 +2005,36 @@ class _GapJudge:
 def _linetype_name(dashes: str) -> str:
     n = len([x for x in (dashes or "").split() if x.strip()])
     return "solid" if n == 0 else "dashed" if n <= 2 else "dash-dot" if n <= 4 else "dash-dot-dot"
+
+
+def _weight_name(width: float) -> str:
+    """Plain words for a pen width in points (warnings avoid "0.50 pt")."""
+    return "thin" if width <= 0.6 else "medium" if width <= 1.2 else "heavy"
+
+
+def _color_name(color: str) -> str:
+    """Plain color name for a pen color ("#7a7a7a" -> "grey"); "" for black or unknown."""
+    c = (color or "").lstrip("#")
+    if len(c) != 6:
+        return ""
+    try:
+        r, g, b = (int(c[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except ValueError:
+        return ""
+    hi, lo = max(r, g, b), min(r, g, b)
+    if hi - lo < 0.15:
+        return "" if hi < 0.2 else "grey" if hi < 0.85 else "light grey"
+    if hi == r:
+        hue = (60 * (g - b) / (hi - lo)) % 360
+    elif hi == g:
+        hue = 60 * (b - r) / (hi - lo) + 120
+    else:
+        hue = 60 * (r - g) / (hi - lo) + 240
+    for limit, name in ((15, "red"), (45, "orange"), (70, "yellow"), (170, "green"), (200, "cyan"),
+                        (260, "blue"), (300, "purple"), (340, "magenta"), (360, "red")):
+        if hue < limit:
+            return name
+    return ""
 
 
 def _tag_key(text: str) -> str:
