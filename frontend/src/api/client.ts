@@ -97,7 +97,11 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError;
 }
 
-const NETWORK_ERROR_DETAIL = 'Can’t reach the server. Check that the backend is running.';
+/** The one message for "the request never reached the server" (status 0), app-wide. */
+export const NETWORK_ERROR_DETAIL = 'Can’t reach the server. Check your connection, then try again.';
+
+/** 5xx with nothing useful in the body. */
+export const SERVER_ERROR_DETAIL = 'Something went wrong on the server. Try again in a moment.';
 
 /** Shown for any 401: the browser asks for the password again on reload. */
 export const SIGN_IN_DETAIL =
@@ -123,8 +127,11 @@ function isValidationItem(value: unknown): value is ValidationErrorItem {
   );
 }
 
-/** Turn a FastAPI error body into one readable sentence. */
-export function errorDetailFromBody(status: number, body: unknown, statusText = ''): string {
+/**
+ * Turn a FastAPI error body into one readable sentence. Never shows a status code or an HTML
+ * error page: the status is in "Copy error details" for support (DESIGN_SYSTEM.md §7).
+ */
+export function errorDetailFromBody(status: number, body: unknown, _statusText = ''): string {
   const detail = (body as ApiErrorBody | null | undefined)?.detail;
   if (typeof detail === 'string' && detail.trim()) return detail;
   if (Array.isArray(detail) && detail.length > 0) {
@@ -136,11 +143,16 @@ export function errorDetailFromBody(status: number, body: unknown, statusText = 
       })
       .join('; ');
   }
-  if (typeof body === 'string' && body.trim() && body.length < 300) return body.trim();
-  if (status === 413) return 'The file is too large for the server.';
-  if (status === 404) return 'Not found.';
-  if (status >= 500) return `The server hit an error (${status}). Try again in a moment.`;
-  return statusText ? `${statusText} (${status})` : `Request failed (${status}).`;
+  if (typeof body === 'string') {
+    const text = body.trim();
+    const markup = /^</.test(text);
+    const genericServer = status >= 500 && /^internal server error\.?$/i.test(text);
+    if (text && text.length < 300 && !markup && !genericServer) return text;
+  }
+  if (status === 413) return 'This file is too large. Upload a smaller copy.';
+  if (status === 404) return 'This no longer exists. Reload the page to see the latest.';
+  if (status >= 500) return SERVER_ERROR_DETAIL;
+  return 'Couldn’t complete that. Try again.';
 }
 
 function parseBody(text: string, contentType: string | null): unknown {

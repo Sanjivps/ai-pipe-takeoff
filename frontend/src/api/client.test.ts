@@ -20,6 +20,7 @@ import {
   listJobs,
   reanalyzeDocument,
   resolveApiUrl,
+  SERVER_ERROR_DETAIL,
   SIGN_IN_DETAIL,
   updatePipe,
   uploadDocument,
@@ -66,8 +67,22 @@ describe('error details', () => {
       }),
     ).toBe('points: List should have at least 2 items');
     expect(errorDetailFromBody(413, undefined)).toMatch(/too large/);
-    expect(errorDetailFromBody(502, undefined)).toMatch(/server hit an error/);
-    expect(errorDetailFromBody(418, undefined, "I'm a teapot")).toBe("I'm a teapot (418)");
+    expect(errorDetailFromBody(502, undefined)).toMatch(/Something went wrong on the server/);
+  });
+
+  it('never shows status codes, HTML error pages or bare "Internal Server Error"', () => {
+    const notFound = errorDetailFromBody(404, undefined, 'Not Found');
+    expect(notFound).toBe('This no longer exists. Reload the page to see the latest.');
+    expect(notFound).not.toMatch(/\d/);
+    const fallback = errorDetailFromBody(418, undefined, "I'm a teapot");
+    expect(fallback).toBe('Couldn’t complete that. Try again.');
+    expect(fallback).not.toMatch(/\d/);
+    expect(
+      errorDetailFromBody(502, '<html><title>502 Bad Gateway</title></html>', 'Bad Gateway'),
+    ).toBe(SERVER_ERROR_DETAIL);
+    expect(errorDetailFromBody(500, 'Internal Server Error')).toBe(SERVER_ERROR_DETAIL);
+    // A short plain-text reason from the server is still shown as is.
+    expect(errorDetailFromBody(409, 'Analysis already running')).toBe('Analysis already running');
   });
 });
 

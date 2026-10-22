@@ -2,7 +2,7 @@ import { Check, Copy, RotateCw, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { isApiError } from '@/api/client';
+import { isApiError, NETWORK_ERROR_DETAIL, SERVER_ERROR_DETAIL } from '@/api/client';
 import { Button } from '@/components/ui/Button';
 import { buttonClasses } from '@/components/ui/button-styles';
 
@@ -30,9 +30,8 @@ function rawMessage(error: unknown): string | null {
 /** A human cause for common failures; otherwise the server's own message. */
 function humanCause(error: unknown): string | null {
   if (isApiError(error)) {
-    if (error.isNetworkError)
-      return 'The server didn’t respond. Check the connection and try again.';
-    if (error.status >= 500 && /internal server error/i.test(error.detail)) {
+    if (error.isNetworkError) return NETWORK_ERROR_DETAIL;
+    if (error.status >= 500 && error.detail === SERVER_ERROR_DETAIL) {
       return 'Something went wrong on the server. Try again; if it keeps happening, copy the details for support.';
     }
     if (error.status === 403) return 'Your account doesn’t have access to this.';

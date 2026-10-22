@@ -14,6 +14,7 @@ import {
   apiUrl,
   downloadFile,
   errorDetailFromBody,
+  NETWORK_ERROR_DETAIL,
   SIGN_IN_DETAIL,
 } from '@/api/client';
 import { errorMessage, isAbortError } from '@/api/queryClient';
@@ -22,7 +23,6 @@ import { toast } from '@/components/ui';
 import type { BenchmarkDetail, BenchmarkOut, BenchmarkUpdate, Comparison } from './types';
 
 const enc = encodeURIComponent;
-const NETWORK_DETAIL = 'Can’t reach the server. Check that the backend is running.';
 
 /** Spreadsheet types the server reads. */
 export const ACCEPT = '.xlsx,.xlsm,.csv,.tsv,.txt';
@@ -90,7 +90,7 @@ async function send(url: string, init: RequestInit): Promise<Response> {
     return await fetch(url, init);
   } catch (error) {
     if (isAbortError(error)) throw error;
-    throw new ApiError(0, NETWORK_DETAIL, error);
+    throw new ApiError(0, NETWORK_ERROR_DETAIL, error);
   }
 }
 

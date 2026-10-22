@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { resetSignInRequired } from '@/api/auth';
-import { ApiError, apiUrl, errorDetailFromBody } from '@/api/client';
+import { ApiError, apiUrl, errorDetailFromBody, NETWORK_ERROR_DETAIL } from '@/api/client';
 
 export type Role = 'admin' | 'estimator' | 'viewer';
 export type AuthMode = 'open' | 'password' | 'setup' | 'accounts';
@@ -59,8 +59,6 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   viewer: 'Read and export only. Can’t make changes.',
 };
 
-const NETWORK_DETAIL = 'Can’t reach the server. Check your connection and try again.';
-
 async function authRequest<T>(path: string, method: 'GET' | 'POST', body?: unknown): Promise<T> {
   let response: Response;
   try {
@@ -74,7 +72,7 @@ async function authRequest<T>(path: string, method: 'GET' | 'POST', body?: unkno
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (error) {
-    throw new ApiError(0, NETWORK_DETAIL, error);
+    throw new ApiError(0, NETWORK_ERROR_DETAIL, error);
   }
   const text = response.status === 204 ? '' : await response.text();
   let parsed: unknown = undefined;

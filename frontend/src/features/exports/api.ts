@@ -12,6 +12,7 @@ import {
   apiUrl,
   downloadFile,
   errorDetailFromBody,
+  NETWORK_ERROR_DETAIL,
   SIGN_IN_DETAIL,
 } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
@@ -57,8 +58,8 @@ export async function uploadExportTemplate(
       body: form,
       headers: { Accept: 'application/json' },
     });
-  } catch {
-    throw new ApiError(0, 'The server could not be reached. Check your connection and try again.');
+  } catch (error) {
+    throw new ApiError(0, NETWORK_ERROR_DETAIL, error);
   }
   const text = await response.text();
   let body: unknown = text;
