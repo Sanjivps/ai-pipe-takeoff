@@ -101,7 +101,7 @@ export function TR({ className, selected = false, interactive = false, ...rest }
         'group/row',
         // Keyboard focus on a row (J/K or arrow navigation): inset accent outline.
         'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/60',
-        interactive && 'cursor-pointer hover:[&>td]:bg-subtle',
+        interactive && 'cursor-pointer [&:hover>td]:bg-subtle',
         selected &&
           '[&>td:first-child]:shadow-[inset_2px_0_0_rgb(var(--accent))] [&>td]:!bg-accent-subtle',
         className,
