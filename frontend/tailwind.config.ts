@@ -74,7 +74,8 @@ export default {
       },
       // UI type scale (px): 11 / 12 / 13 / 14 / 16 / 18 / 20 / 24 / 30. Body text is 14.
       // Roles: 3xl page title, xl section title, lg card title, base body, sm dense UI,
-      // xs labels and column headers, 2xs badges and key caps. 4xl is for auth screens only.
+      // xs labels and column headers, 2xs badges and key caps. 3xl is also the sign-in and
+      // setup title; 4xl is reserved (unused in the product).
       fontSize: {
         '2xs': ['11px', { lineHeight: '16px' }],
         xs: ['12px', { lineHeight: '16px' }],

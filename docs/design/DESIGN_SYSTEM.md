@@ -85,7 +85,7 @@ Each meaning has a base (icons, dots), a `-subtle` fill and an `-fg` text color.
 | Needs attention | `warning` (#B45309; text uses `warning-fg`) | Needs review, Changed since approval, scale not confirmed |
 | Error, destructive | `danger` (#B91C1C) | Analysis failed, Delete |
 | Informational, in progress | `info` (same hue as the accent) | Analyzing, tips |
-| Review ring on the drawing | `review` (#F59E0B) | The amber ring around an item that needs review. Viewer only |
+| Needs-review mark on the drawing | `review` (#F59E0B fill), `review-edge` (#92400E, 7.1:1 on white), `review-halo` (#FFFFFF) | The amber diamond on an item that needs review: amber fill, dark amber edge, white halo underneath so it reads over linework. Viewer only; SVG CSS uses `rgb(var(--review-edge))`, markup `stroke-review-edge` / `fill-review-halo`. Never hard-code the hex |
 
 A status is **always** an icon or dot plus a word. Color alone never carries meaning.
 
@@ -100,6 +100,13 @@ They are **data, not UI**:
 - In legends, also show the line style (solid, dashed) so color-blind users can tell systems
   apart.
 - Selection on the drawing is an accent and white halo, not a recolor of the pipe.
+- The palette lives in `backend/app/systems.py`; `frontend/src/lib/systems.ts` keeps a
+  fallback copy for an older server. Every system color is at least 3:1 on white, and hues
+  that sit near each other are pulled apart so they stay distinguishable on the drawing and
+  from each other (gas `#A16207`, vent `#15803D`; condensate drain, chilled water and
+  condenser water are three clearly different blue-greens).
+- Pipe with no system (code `UNKNOWN`) is called **No system** everywhere: the inspector,
+  filters, the takeoff, exports and Compare. Never "Unknown", "Unassigned" or "Other".
 
 ### 2.5 Typography
 
@@ -109,8 +116,8 @@ globally.
 
 | Class | Size / line | Weight | Tracking | Role |
 | --- | --- | --- | --- | --- |
-| `text-4xl` | 30/36 | 600 | -0.02em | Sign-in and setup titles only |
-| `text-3xl` | 24/32 | 600 | -0.015em | Page title (`PageHeader`) |
+| `text-4xl` | 30/36 | 600 | -0.02em | Reserved. Not used in the product (see below) |
+| `text-3xl` | 24/32 | 600 | -0.015em | Page title (`PageHeader`), the project name, sign-in and setup titles |
 | `text-xl` | 18/28 | 600 | -0.01em | Section title (`SectionHeader`) |
 | `text-lg` | 16/24 | 600 | -0.006em | Dialog title, empty-state title |
 | `text-base` | 14/20 | 400 (600 for card titles) | 0 | Body, card titles |
@@ -118,6 +125,8 @@ globally.
 | `text-xs` | 12/16 | 500 | 0 | Labels, column headers, help text |
 | `text-2xs` | 11/16 | 500 | 0 | Key caps, count chips |
 
+- Sign-in and first-run setup titles are 24px (`text-3xl`), the same as a page title. The
+  card around them already sets them apart; 30px read as a marketing page next to the app.
 - **Weights 400, 500 and 600 only.** No 700, no light weights.
 - **Sentence case** everywhere. No all-caps labels in our own UI.
 - Drawing titles arrive in capitals ("PLUMBING PLAN – LEVEL 1"). Show them as written but
@@ -265,7 +274,7 @@ disables the button and sets `aria-busy` (no double submits). `IconButton` is sq
 **requires** a `label`, shown as its tooltip; add `shortcut={<Kbd>P</Kbd>}` when one exists.
 Use `buttonClasses()` to style a router `Link` as a button.
 
-Labels are verbs that name the result: "Upload drawings", "Export to Excel", "Delete
+Labels are verbs that name the result: "Add drawings", "Export to Excel", "Delete
 project". Never "OK", "Submit", "Yes".
 
 ### 4.2 Form controls
@@ -320,9 +329,15 @@ project". Never "OK", "Submit", "Yes".
   padding), `CardFooter` (on `subtle`, buttons right).
 - `StatTile` is label over value: 12px label, 20px/600 tabular value, muted unit ("LF"),
   optional one-line `note` ("+94 LF existing") and an `info` tooltip that explains how the
-  figure is counted. Pass a number plus `format` and the tile counts to new values. A
-  changed value flashes briefly. `StatGroup` puts tiles in one bordered strip with hairline
-  dividers (the project header's KPI strip).
+  figure is counted (the info icon is `ink-subtle`, so it passes 3:1). `StatGroup` puts
+  tiles in one bordered strip with hairline dividers (the project header's KPI strip).
+- **Count-up rule:** pass a *number* plus `format` and the tile counts to a new value
+  (≤320 ms); pass a formatted *string* and it only flashes. Only number and string values
+  flash or count; a JSX value renders as is (it is a new object on every render, so keying a
+  flash on it would remount the value each time). `useChangeKey` accepts primitives only for
+  the same reason. The first render never animates, and reduced motion jumps to the value.
+- The unit or suffix follows a real space, so the tile reads "1,456 LF" and "3 of 18" when
+  copied or announced; the visual gap is the same.
 
 ### 4.5 Badges and status
 
@@ -403,6 +418,10 @@ Dialog rules:
 - Bottom-right on app pages. The viewer calls `useToastPlacement('bottom-center')` so toasts
   don't cover the inspector.
 - Failed mutations already toast their `meta.errorMessage`; don't add a second error toast.
+- When a toast that holds keyboard focus goes (Dismiss, Undo), focus moves to the next
+  toast's Dismiss button, else back to where it was before it entered the toasts.
+- Job toasts show the server's summary as is ("Analysis finished: 7 sheets, 1,445 LF of
+  pipe"); don't prefix or rewrite it.
 
 ### 4.9 Callouts and banners
 
@@ -421,8 +440,10 @@ and `onDismiss`. `variant="banner"` spans the page under the header.
   mirror the final layout. `Loaded` swaps a skeleton for content with a 120ms fade.
 - **Unknown shapes get a spinner after 250ms** (`DelayedSpinner`, `useDelayedFlag`). Known
   slow work (analysis, export) shows progress immediately.
-- Analysis progress is determinate and specific ("Analyzing sheets: 3 of 7") with
-  `ProgressBar`, always in the same place.
+- Analysis progress is determinate and specific with `ProgressBar`, always in the same place.
+  The text is the job's own `message`, a short full sentence ("Reading sheet 3 of 7",
+  "Tracing pipes on P1.1"). When the server reports `step` / `steps`, show "Step 2 of 3"
+  (`jobStepLabel` in `lib/projectStats.ts`) next to it.
 - Keep headers and tabs visible while their content loads: load inside a tab, never around
   the tabs.
 
@@ -440,6 +461,10 @@ data appears (under 14 words) and **one** action that matches the title.
 "No drawings yet." pairs with "Add drawings", never "Get started". Filtered-empty is
 different: "No sheets match these filters." with "Clear filters", never a create action.
 
+The title is an `h3` by default. When the empty state *is* the page (not found, a project or
+sheet that no longer exists) pass `headingLevel={1}` so the page still has one `h1`; a tab's
+own empty state under the project header can use 2. The look doesn't change.
+
 ### 4.12 Errors
 
 `ErrorPanel` (layout) for a failed section or page: "Couldn't load {thing}", the cause in
@@ -448,18 +473,31 @@ under "Copy error details"), **Try again**, and "Go to projects" when the whole 
 Scope errors to the section that failed and keep the rest of the page usable. Form errors
 sit next to their field (§4.2).
 
+- `secondaryAction` adds a second way out after Try again (usually "Back to sheets" as a
+  secondary link-button); "Go to projects" still comes last when `showHomeLink` is on.
+- The title is an `h2`; pass `headingLevel={1}` when the panel replaces the whole page (route
+  errors, the app-wide boundary, a project or sheet that failed to load).
+- Network and server failures use one wording app-wide, in panels and toasts alike:
+  "Can’t reach the server. Check your connection, then try again." and "Something went wrong
+  on the server. Try again in a moment." (`NETWORK_ERROR_DETAIL`, `SERVER_ERROR_DETAIL` in
+  `api/client.ts`). Never "backend", a status code or "Internal Server Error".
+- Mutation toasts name the thing in glossary words: "Couldn’t delete the drawing set", not
+  "document" or "file".
+
 ### 4.13 Command palette and shortcuts
 
 - **⌘K / Ctrl+K** opens the palette everywhere (also in the viewer, and while typing). The
   top bar's search field opens it too.
 - It lists, in order: Recent (projects and sheets opened in this browser), Actions for the
-  current project (Upload drawings, Open review queue, Export to Excel / CSV / marked-up PDF),
+  current project (Add drawings, Open review queue, Export to Excel / CSV / marked-up PDF),
   Go to (the project's tabs), Sheets (while searching: type "P1.1"), Projects, and General
   (New project, All projects, Manage users for admins, Keyboard shortcuts).
 - Pages add their own actions with `useRegisterCommands([...], deps)` from
   `@/components/layout`. Reusing a built-in id (`upload-drawings`, `export-xlsx`,
   `export-csv`, `export-pdf`, `review-queue`, `keyboard-shortcuts`, `new-project`) replaces
-  the default, so the page's own flow runs. The palette closes before a command runs.
+  the default, so the page's own flow runs. The palette closes before a command runs. An
+  export from the palette toasts "Takeoff exported" with the file name, like the export
+  menu.
 - `?` opens the shortcuts sheet (the viewer has its own on `?`). `/` focuses the page's
   search field (`data-page-search`). Esc closes the topmost layer.
 - Show shortcuts where people look: in tooltips (`shortcut={<Kbd>P</Kbd>}`) and in menus
@@ -498,7 +536,7 @@ What moves, and how:
 | Inline error, callout | Fade + 2px drop, 120ms | — |
 | Skeleton | Slow 1.6s low-contrast shimmer | Content fades in, 120ms |
 | Progress bar | Width, 300ms ease-out | — |
-| Totals (KPIs) | Count to the new value (≤320ms) after an edit, plus a brief highlight. First render shows the value as-is | — |
+| Totals (KPIs) | Numbers count to the new value (≤320ms) after an edit, numbers and strings get a brief highlight; nothing else animates (§4.4). First render shows the value as-is | — |
 | List reorder | Items glide to new positions (`useFlip`), 180ms | — |
 
 How to build it:
@@ -517,8 +555,10 @@ How to build it:
   shared-layout animation, discuss it first and lazy-load the library with that screen.
 
 **Reduced motion** (`prefers-reduced-motion: reduce`): fades stay, movement and scale go
-(the slide and zoom variables are zeroed globally), count-ups jump to the value, the
-shimmer becomes a static block. Spinners and indeterminate progress keep moving because they
+(the slide and zoom variables are zeroed globally; transform transitions such as the switch
+thumb and rotating chevrons use `motion-reduce:transition-none`), count-ups jump to the
+value, list reorders and the tab underline snap, toasts leave at once, and the shimmer
+becomes a static block. Spinners and indeterminate progress keep moving because they
 are status, not decoration.
 
 ---
@@ -542,7 +582,7 @@ are status, not decoration.
   | Done / approved | `CircleCheck`, `Check` |
   | Info | `Info` |
   | Scale | `Ruler` |
-  | Upload drawings | `Upload` |
+  | Add drawings | `Upload` |
   | Export | `FileSpreadsheet` (Excel, CSV), `FileDown` (PDF), `Download` (generic) |
   | Sheet | `FileText` |
   | Project | `FolderOpen` |
@@ -578,6 +618,9 @@ short.
   "No {things} match these filters." + "Clear filters".
 - **Settings:** describe what a switch does when it is on ("Count existing pipe and
   fittings in the totals").
+- **Progress messages** are short full sentences without a prefix: "Reading sheet 3 of 7",
+  "Tracing pipes on P1.1", "Analysis finished: 7 sheets, 1,445 LF of pipe". Not "Done —",
+  and say "pipe" / "pipes", never "pipe runs".
 - **Write for estimators, not engineers.** No `LLM`, API keys, env variable names, "OCR",
   "vector", "raster", "pt", hex colors or internal ids in the main UI. If a technical term
   matters, pair it with plain words ("Scanned page: text read automatically").
@@ -589,7 +632,7 @@ short.
 - Digits always, with thousands separators: "1,456 LF". Format with `lib/format`
   (`formatInteger`, `formatFeet`, `formatFeetInches`, `formatSize`, `formatFraction`); a
   missing value shows as an em dash (—).
-- A space before units. Units: **LF** for pipe length in tables and totals, **ft-in** as
+- A space before units, a real one in the text (not only a CSS gap). Units: **LF** for pipe length in tables and totals, **ft-in** as
   `12'-8"` on the drawing and in the inspector, **EA** for counts, `"` for pipe sizes
   (`1-1/2"`), **%** with no space.
 - Tables: decimal LF to one place where precision matters, integers in totals and KPIs. Say
@@ -614,7 +657,10 @@ short.
 | existing | (E), demo |
 | reference only | ref, NIC |
 | scale, set scale, calibrate | ratio, factor |
-| measured pipe | plan pipe |
+| measured pipe (plan + vertical pipe; "Measured pipe (LF)" in the projects list, the project header and the Takeoff tab all show the same figure) | plan pipe, total pipe |
+| No system (pipe with no system assigned; code `UNKNOWN`) | Unknown, Unassigned, Other |
+| Add drawings (the action, buttons and the palette) | Upload drawings, Upload PDF |
+| View only (the role, in labels) / view-only (in sentences: "a view-only account") | Viewer, read-only |
 | manual takeoff (for Compare) | benchmark |
 | AI assist | LLM, magic, smart |
 | line styles | Layers panel |
@@ -654,6 +700,10 @@ short.
 
 `@/lib/motion`: `duration`, `easing`, `animateEnter`, `useFlip`, `useCountUp`,
 `useDelayedFlag`, `useChangeKey`, `useReducedMotion`, `prefersReducedMotion`.
+
+`@/lib/sheetLabel`: `sheetLabel`, `unnumberedSheetLabel` ("Sheet 3 (unnumbered)", never
+"Page 3"). `@/lib/projectStats`: `measuredPipeFt` (measured pipe with the older-server
+fallback), `jobStepLabel` ("Step 2 of 3").
 
 ### Checklist for a screen
 
