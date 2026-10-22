@@ -40,6 +40,19 @@ export function CommandPalette() {
       returnFocus.discard();
       return;
     }
+    // The command put focus somewhere on the page itself (⌘K "Excel template" focuses that
+    // section's title): leave it there.
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active.isConnected &&
+      !active.closest('[role=dialog], [role=alertdialog], [cmdk-root]')
+    ) {
+      event.preventDefault();
+      returnFocus.discard();
+      return;
+    }
     returnFocus.restore(event);
   };
   return (

@@ -505,19 +505,31 @@ sit next to their field (§4.2).
 - **⌘K / Ctrl+K** opens the palette everywhere (also in the viewer, and while typing). The
   top bar's search field opens it too.
 - It lists, in order: Recent (projects and sheets opened in this browser), Actions for the
-  current project (Add drawings, Review next sheet, Export to Excel / CSV / marked-up PDF),
-  Go to (the project's tabs), Sheets (while searching: type "P1.1"), Projects, and General
-  (New project, All projects, Manage users for admins, Keyboard shortcuts).
+  current project (Add drawings, Review next sheet, Approve takeoff… / Re-approve takeoff…,
+  Export to Excel / CSV / marked-up PDF), Tools (in the viewer: Calibrate scale, Draw pipe,
+  … with their keys; view-only accounts get Select, Pan and Measure), Go to (the project's
+  tabs, and Excel template for editors), Sheets (while searching: type "P1.1"), Projects,
+  and General (New project, All projects, Manage users and Add user… for admins, Keyboard
+  shortcuts). Every step of the flow has a command, the decision included: off the Takeoff
+  tab "Approve takeoff…" opens the tab at the approval (`#takeoff-approval`); on it the
+  approval panel's own command opens the approve dialog, and once approved it offers
+  "Withdraw approval…" instead. A view-only account sees none of them. Links into a page
+  section use its id (`/settings#settings-template`, `/admin/users?add=1` opens Add user).
 - **While searching the palette ranks, it doesn't just filter.** Each row is scored on its
   label (a label match counts more), hint and keywords; scattered-letter matches (score
-  under 0.1, e.g. "Cedar" in "Export to Excel") are dropped; rows sort by score within their
+  under 0.1, e.g. "Cedar" in "Export to Excel"; under 0.2 for project rows, whose long
+  name and client hold a scattered "appro" in nearly every row) are dropped; rows sort by score within their
   group and groups by their best row. The first row is the best match, so Enter does what
   the user typed: "Northgate" opens the Northgate project, never an export. React owns the
   order (`shouldFilter={false}`), and the palette renders its own "No results for “…”." line.
 - Pages add their own actions with `useRegisterCommands([...], deps)` from
   `@/components/layout`. Reusing a built-in id (`upload-drawings`, `export-xlsx`,
-  `export-csv`, `export-pdf`, `review-queue`, `keyboard-shortcuts`, `new-project`) replaces
-  the default, so the page's own flow runs. The palette closes before a command runs. An
+  `export-csv`, `export-pdf`, `review-queue`, `approve-takeoff`, `keyboard-shortcuts`,
+  `new-project`) replaces the default, so the page's own flow runs; where the built-in is not
+  offered (`approve-takeoff` on an approved takeoff, or for view-only) the page's is hidden
+  too. Page-only ids: `withdraw-approval` (approval panel), `tool-<id>` (viewer tools, group
+  "Tools"). A command that puts focus on the page itself (Excel template focuses the
+  section title) keeps it: the palette doesn't pull focus back to its opener. The palette closes before a command runs. An
   export from the palette toasts "Takeoff exported" with the file name, like the export
   menu.
 - `F8` goes to the newest toast's action (Undo) from anywhere (§4.8).

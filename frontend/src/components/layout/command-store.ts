@@ -10,8 +10,14 @@
  *   );
  *
  * A registered command with the id of a built-in one (`upload-drawings`, `export-xlsx`,
- * `export-csv`, `export-pdf`, `review-queue`, `keyboard-shortcuts`, `new-project`) replaces
- * the built-in behaviour, so the page's own flow runs (its dialog, its options, its toasts).
+ * `export-csv`, `export-pdf`, `review-queue`, `approve-takeoff`, `keyboard-shortcuts`,
+ * `new-project`) replaces the built-in behaviour, so the page's own flow runs (its dialog, its
+ * options, its toasts). A built-in that is not offered in the current context (`approve-takeoff`
+ * once the takeoff is approved, or for a view-only account) hides the page's command too.
+ *
+ * Page commands in use: the approval panel's `approve-takeoff` (opens its dialog) and
+ * `withdraw-approval`; the viewer's tools (`tool-calibrate` "Calibrate scale", …, group
+ * "Tools"); the takeoff's export menu.
  */
 import { useEffect, useId, useSyncExternalStore, type ReactNode } from 'react';
 
@@ -31,6 +37,9 @@ export interface PaletteCommand {
   disabled?: boolean;
   run: () => void;
 }
+
+/** Search words for "Approve takeoff…" (the palette's built-in and the approval panel's). */
+export const APPROVE_KEYWORDS = ['approve', 'approval', 'sign off', 'finalize', 'takeoff'];
 
 type Listener = () => void;
 

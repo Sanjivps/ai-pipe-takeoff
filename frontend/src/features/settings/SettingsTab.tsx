@@ -10,7 +10,7 @@
  */
 import { Check, ChevronRight, Plus, RotateCcw } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useBlocker, useParams } from 'react-router-dom';
+import { useBlocker, useLocation, useParams } from 'react-router-dom';
 
 import { useMeta, useProjectSettings, useUpdateProjectSettings } from '@/api/hooks';
 import type { MaterialRule, ProjectSettings } from '@/api/types';
@@ -650,7 +650,7 @@ function SettingsNav({ dirty }: { dirty: ReadonlySet<SectionKey> }) {
     };
   }, []);
 
-  const go = (key: SectionKey) => {
+  const go = (key: SectionKey, instant = false) => {
     setActive(key);
     pendingKey.current = key;
     // Release the click if no scroll follows (the section is already in place).
@@ -659,10 +659,24 @@ function SettingsNav({ dirty }: { dirty: ReadonlySet<SectionKey> }) {
       pendingKey.current = null;
     }, SCROLL_SETTLE_MS * 2);
     document.getElementById(anchor(key))?.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      behavior: instant || prefersReducedMotion() ? 'auto' : 'smooth',
       block: 'start',
     });
   };
+
+  // A link to a section (⌘K "Excel template": #settings-template) opens the tab at it, with
+  // keyboard focus on its title.
+  const { hash } = useLocation();
+  useEffect(() => {
+    const key = SECTIONS.find((s) => hash === `#${anchor(s.key)}`)?.key;
+    if (!key) return;
+    go(key, true);
+    const title = document.getElementById(`${anchor(key)}-title`);
+    if (title) {
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    }
+  }, [hash]);
 
   return (
     <nav aria-label="Settings sections" className="hidden lg:block">

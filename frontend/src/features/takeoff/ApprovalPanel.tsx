@@ -3,11 +3,13 @@
  * by whom and when, and whether the quantities changed since; "Approve takeoff" records the
  * approval (with an optional note) after summarizing any open review work.
  */
+import { RotateCcw } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { errorMessage } from '@/api/queryClient';
 import type { ApprovalInfo } from '@/api/types';
+import { APPROVE_KEYWORDS, useRegisterCommands } from '@/components/layout';
 import {
   Button,
   Callout,
@@ -72,6 +74,46 @@ export function ApprovalPanel({
     event.preventDefault();
     headingRef.current?.focus({ preventScroll: true });
   };
+
+  const openApprove = () => {
+    approve.reset();
+    // Re-approving keeps the approval's note unless the estimator changes it.
+    setNote(stale ? (approval?.note ?? '') : '');
+    setConfirming(true);
+  };
+  // ⌘K: "Approve takeoff…" opens this dialog (overrides the palette's go-to-the-tab built-in).
+  const approveLabel = stale ? 'Re-approve takeoff…' : 'Approve takeoff…';
+  useRegisterCommands(
+    !canApprove
+      ? []
+      : [
+          ...(!approved || stale
+            ? [
+                {
+                  id: 'approve-takeoff',
+                  label: approveLabel,
+                  keywords: APPROVE_KEYWORDS,
+                  run: openApprove,
+                },
+              ]
+            : []),
+          ...(approved
+            ? [
+                {
+                  id: 'withdraw-approval',
+                  label: 'Withdraw approval…',
+                  icon: <RotateCcw />,
+                  keywords: ['withdraw', 'approval', 'unapprove', 'reopen', 'takeoff'],
+                  run: () => {
+                    withdraw.reset();
+                    setWithdrawing(true);
+                  },
+                },
+              ]
+            : []),
+        ],
+    [canApprove, approved, stale, approval?.note],
+  );
 
   const submit = async () => {
     const result = await approve.mutateAsync({ note: note.trim() || null });
@@ -153,15 +195,7 @@ export function ApprovalPanel({
             </Button>
           ) : null}
           {!approved || stale ? (
-            <Button
-              variant="primary"
-              onClick={() => {
-                approve.reset();
-                // Re-approving keeps the approval's note unless the estimator changes it.
-                setNote(stale ? (approval?.note ?? '') : '');
-                setConfirming(true);
-              }}
-            >
+            <Button variant="primary" onClick={openApprove}>
               {stale ? 'Re-approve takeoff' : 'Approve takeoff'}
             </Button>
           ) : null}

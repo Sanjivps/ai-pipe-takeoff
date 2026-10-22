@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { ReactNode, SVGProps } from 'react';
 
+import { useRegisterCommands } from '@/components/layout';
 import { IconButton, Kbd, Popover, PopoverAnchor, PopoverContent } from '@/components/ui';
 import { useVocabulary } from '@/lib/systems';
 
@@ -56,6 +57,18 @@ const ICONS: Record<Tool, ReactNode> = {
   example: <ScanSearch />,
   calibrate: <Ruler />,
   measure: <RulerDimensionLine />,
+};
+
+/** Extra ⌘K search words for each tool (its name is searched too). */
+const TOOL_KEYWORDS: Record<Tool, string[]> = {
+  select: ['select', 'pointer', 'arrow'],
+  pan: ['pan', 'hand', 'move', 'drag'],
+  pipe: ['draw', 'pipe', 'line', 'run', 'trace'],
+  fixture: ['count', 'fixture', 'symbol'],
+  fitting: ['fitting', 'elbow', 'tee', 'add'],
+  example: ['count', 'example', 'similar', 'symbol', 'find'],
+  calibrate: ['calibrate', 'scale', 'dimension', 'measure scale'],
+  measure: ['measure', 'distance', 'length', 'ruler'],
 };
 
 /** Rail buttons: 36px targets with 20px icons at a 1.5 stroke. */
@@ -115,6 +128,19 @@ export function Toolbar() {
   const tool = useViewer((s) => s.tool);
   const picker = useViewer((s) => s.toolPicker);
   const undo = useUndoSnapshot(editor.undoStack);
+  // ⌘K lists the tools this account can use ("Calibrate scale", "Draw pipe", …).
+  useRegisterCommands(
+    TOOLS.filter((t) => !readOnly || VIEW_ONLY_TOOLS.has(t.id)).map((t) => ({
+      id: `tool-${t.id}`,
+      label: t.name,
+      group: 'Tools',
+      icon: ICONS[t.id],
+      shortcut: t.key,
+      keywords: TOOL_KEYWORDS[t.id],
+      run: () => actions.setTool(t.id),
+    })),
+    [readOnly, actions],
+  );
 
   const button = (id: Tool) => {
     const info = TOOLS.find((t) => t.id === id)!;

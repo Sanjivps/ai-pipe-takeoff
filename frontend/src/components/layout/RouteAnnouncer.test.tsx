@@ -2,12 +2,7 @@ import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { setAccountSignIn } from '@/api/auth';
-import {
-  makeAuthStatus,
-  makeAuthUser,
-  mockAuthApi,
-  renderApp,
-} from '@/features/auth/testUtils';
+import { makeAuthStatus, makeAuthUser, mockAuthApi, renderApp } from '@/features/auth/testUtils';
 import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
 import { makeHealth, makeMeta, makeProject } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';

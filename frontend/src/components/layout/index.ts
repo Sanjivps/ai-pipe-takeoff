@@ -4,6 +4,7 @@ export { BreadcrumbsProvider } from './BreadcrumbsProvider';
 export { useBreadcrumbs, useCurrentBreadcrumbs, type Crumb } from './breadcrumbs-context';
 export { CommandPalette } from './CommandPalette';
 export {
+  APPROVE_KEYWORDS,
   openCommandPalette,
   setCommandPaletteOpen,
   useCommandPaletteOpen,

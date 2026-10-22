@@ -1,7 +1,8 @@
 /**
  * Contents of the ⌘K / Ctrl+K command palette (loaded on first open) (DESIGN_SYSTEM.md, Command palette): jump to a project, a sheet
- * ("P1.1") or a project tab, and run common actions (new project, add drawings, export,
- * review the next sheet, keyboard shortcuts). Recent projects and sheets come first.
+ * ("P1.1"), a project tab or the Excel template, and run common actions (new project, add
+ * drawings, review the next sheet, approve the takeoff, export, add a user, keyboard
+ * shortcuts). Recent projects and sheets come first.
  *
  * Pages add or override actions with `useRegisterCommands` (command-store.ts). The palette's
  * data hooks only run while it is open.
@@ -9,6 +10,7 @@
 import { Command, defaultFilter } from 'cmdk';
 import {
   ArrowRight,
+  CheckCircle2,
   Clock3,
   CornerDownLeft,
   FileSpreadsheet,
@@ -21,6 +23,7 @@ import {
   Search,
   Settings2,
   Upload,
+  UserPlus,
   Users,
   Activity,
   Scale,
@@ -40,7 +43,12 @@ import { needsReview } from '@/features/projects/sheetModel';
 import { cn } from '@/lib/cn';
 import { displayTitle, sheetLabel } from '@/lib/sheetLabel';
 
-import { setCommandPaletteOpen, useRegisteredCommands, type PaletteCommand } from './command-store';
+import {
+  APPROVE_KEYWORDS,
+  setCommandPaletteOpen,
+  useRegisteredCommands,
+  type PaletteCommand,
+} from './command-store';
 import { useRecentItems } from './recent-items';
 import { useRouteContext } from './route-context';
 import { openShortcutsDialog } from './shortcuts-store';
@@ -54,6 +62,11 @@ function itemValue(item: Pick<PaletteCommand, 'id' | 'label' | 'hint'>): string 
 
 /** Below this an item only matches as a scattered subsequence ("Cedar" in "Export to Excel"). */
 const MIN_SCORE = 0.1;
+/**
+ * Projects need a closer match: their name and client are long, so a short action word finds a
+ * scattered subsequence in nearly every row ("appro" in "Harbor Point … Fire Protection").
+ */
+const PROJECT_MIN_SCORE = 0.2;
 
 /**
  * How well `item` matches `search` (0–1), on the label, hint and keywords, never on ids. A match
@@ -69,7 +82,7 @@ function scoreItem(item: Pick<PaletteCommand, 'label' | 'hint' | 'keywords'>, se
   return Math.max(label, full * 0.9);
 }
 
-const GROUP_ORDER = ['Actions', 'Go to', 'Sheets', 'Projects', 'General'];
+const GROUP_ORDER = ['Actions', 'Tools', 'Go to', 'Sheets', 'Projects', 'General'];
 const groupRank = (group: string) =>
   GROUP_ORDER.includes(group) ? GROUP_ORDER.indexOf(group) : GROUP_ORDER.length;
 
@@ -84,7 +97,7 @@ function arrangeGroups(items: Item[], search: string): Array<[string, Item[]]> {
   const byGroup = new Map<string, Array<{ item: Item; score: number }>>();
   for (const item of items) {
     const score = query ? scoreItem(item, query) : 1;
-    if (score < MIN_SCORE) continue;
+    if (score < (item.group === 'Projects' ? PROJECT_MIN_SCORE : MIN_SCORE)) continue;
     const list = byGroup.get(item.group) ?? [];
     list.push({ item, score });
     byGroup.set(item.group, list);
@@ -167,6 +180,7 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
       'export-csv',
       'export-pdf',
       'review-queue',
+      'approve-takeoff',
       'keyboard-shortcuts',
     ]);
     for (const c of registered) {
@@ -210,6 +224,20 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
           if (first) go(`/projects/${projectId}/sheets/${first.id}?review=1`);
         },
       });
+      // The decision before the exports. Off the Takeoff tab this opens the tab at the approval;
+      // on it, the approval panel's own command opens its dialog (and, once approved, offers
+      // "Withdraw approval…" instead).
+      const approval = projects.data?.find((p) => p.id === projectId)?.approval;
+      if (canEdit && (!approval?.approved || approval.stale)) {
+        builtin({
+          id: 'approve-takeoff',
+          label: approval?.approved ? 'Re-approve takeoff…' : 'Approve takeoff…',
+          group: 'Actions',
+          icon: <CheckCircle2 />,
+          keywords: APPROVE_KEYWORDS,
+          run: () => go(`/projects/${projectId}/takeoff#takeoff-approval`),
+        });
+      }
       (['xlsx', 'csv', 'pdf'] as const).forEach((format) =>
         builtin({
           id: `export-${format}`,
@@ -239,6 +267,17 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
           icon,
           keywords: [label.toLowerCase(), 'tab'],
           run: () => go(`/projects/${projectId}/${path}`),
+        });
+      }
+      if (canEdit) {
+        out.push({
+          id: 'excel-template',
+          label: 'Excel template',
+          hint: 'Settings',
+          group: 'Go to',
+          icon: <FileSpreadsheet />,
+          keywords: ['template', 'excel', 'workbook', 'columns', 'export format'],
+          run: () => go(`/projects/${projectId}/settings#settings-template`),
         });
       }
 
@@ -304,8 +343,16 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
         label: 'Manage users',
         group: 'General',
         icon: <Users />,
-        keywords: ['accounts', 'team', 'admin', 'roles'],
+        keywords: ['user', 'users', 'people', 'accounts', 'team', 'admin', 'roles', 'invite'],
         run: () => go('/admin/users'),
+      });
+      out.push({
+        id: 'add-user',
+        label: 'Add user…',
+        group: 'General',
+        icon: <UserPlus />,
+        keywords: ['add user', 'invite', 'new account', 'team'],
+        run: () => go('/admin/users?add=1'),
       });
     }
     builtin({

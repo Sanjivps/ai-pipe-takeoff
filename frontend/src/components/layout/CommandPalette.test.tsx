@@ -1,8 +1,12 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { setAccountSignIn } from '@/api/auth';
+import type { ApprovalInfo } from '@/api/types';
+import type { AuthUser } from '@/features/auth/api';
+import { makeAuthStatus, makeAuthUser, mockAuthApi, renderApp } from '@/features/auth/testUtils';
 import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
-import { makeProject, makeSheet } from '@/test/fixtures';
+import { makeHealth, makeMeta, makeProject, makeSettings, makeSheet } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 import { resetCommandStore, useRegisterCommands } from './command-store';
@@ -25,6 +29,7 @@ afterEach(() => {
     setShortcutsDialogOpen(false);
   });
   window.localStorage.clear();
+  setAccountSignIn(false);
 });
 
 const SHEETS = [
@@ -211,5 +216,145 @@ describe('command palette', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(tab).toHaveFocus());
+  });
+});
+
+const APPROVED: ApprovalInfo = {
+  approved: true,
+  stale: false,
+  approved_by: 'Avery Admin',
+  approved_at: '2026-01-01T00:00:00Z',
+  note: null,
+  takeoff_hash: 'h',
+};
+
+/** Signed in as `user`, on project p1 (Harbor Point, client the client). */
+function signedInServer(user: Partial<AuthUser>, approval: ApprovalInfo | null = null) {
+  const project = makeProject({
+    id: PROJECT_ID,
+    name: 'Harbor Point Senior Living',
+    client: 'the client',
+    approval,
+  });
+  return mockAuthApi(makeAuthStatus({ user: makeAuthUser(user) }), {
+    'GET /api/health': makeHealth(),
+    'GET /api/meta': makeMeta(),
+    'GET /api/projects': [project],
+    'GET /api/projects/:pid': project,
+    'GET /api/projects/:pid/sheets': SHEETS,
+    'GET /api/projects/:pid/documents': [],
+    'GET /api/projects/:pid/jobs': [],
+    'GET /api/projects/:pid/settings': makeSettings(),
+    'GET /api/users': [],
+  });
+}
+
+async function openPalette(user: ReturnType<typeof renderApp>['user'], search: string) {
+  await user.keyboard('{Control>}k{/Control}');
+  const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+  await within(dialog).findByRole('option', { name: /All projects/ });
+  await user.type(within(dialog).getByRole('combobox'), search);
+  return dialog;
+}
+
+describe('command palette: approval, template and users', () => {
+  it('offers Approve takeoff… to an estimator and opens the Takeoff tab at the approval', async () => {
+    signedInServer({ role: 'estimator' });
+    const { user, router } = renderApp(`/projects/${PROJECT_ID}/sheets`);
+    await screen.findByRole('heading', { level: 1, name: 'Harbor Point Senior Living' });
+    const dialog = await openPalette(user, 'approve');
+    const option = await within(dialog).findByRole('option', { name: /Approve takeoff…/ });
+    expect(selectedOption(dialog)).toBe(option);
+    await user.click(option);
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/projects/${PROJECT_ID}/takeoff`),
+    );
+    expect(router.state.location.hash).toBe('#takeoff-approval');
+  });
+
+  it('runs the page’s own approve command when one is registered', async () => {
+    server();
+    const approve = vi.fn();
+    function Registers() {
+      useRegisterCommands([{ id: 'approve-takeoff', label: 'Approve takeoff…', run: approve }], []);
+      return null;
+    }
+    const { user } = renderRoute(`/projects/${PROJECT_ID}/takeoff`);
+    await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    render(<Registers />);
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+    await user.type(within(dialog).getByRole('combobox'), 'sign off');
+    await user.click(await within(dialog).findByRole('option', { name: /Approve takeoff…/ }));
+    expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it('offers no approval to a view-only account, and short words don’t scatter into projects', async () => {
+    signedInServer({ role: 'viewer' });
+    const { user } = renderApp(`/projects/${PROJECT_ID}/sheets`);
+    await screen.findByRole('heading', { level: 1, name: 'Harbor Point Senior Living' });
+    const dialog = await openPalette(user, 'appro');
+    // "appro" scatters across "Harbor Point … Fire Protection": not a match.
+    expect(await within(dialog).findByText('No results for “appro”.')).toBeVisible();
+    expect(within(dialog).queryByRole('option', { name: /Approve/ })).not.toBeInTheDocument();
+  });
+
+  it('hides Approve takeoff… once the takeoff is approved', async () => {
+    signedInServer({ role: 'estimator' }, APPROVED);
+    const { user } = renderApp(`/projects/${PROJECT_ID}/sheets`);
+    await screen.findByRole('heading', { level: 1, name: 'Harbor Point Senior Living' });
+    const dialog = await openPalette(user, 'approve');
+    await waitFor(() =>
+      expect(within(dialog).queryByRole('option', { name: /Approve takeoff/ })).toBeNull(),
+    );
+  });
+
+  it('offers Re-approve takeoff… when the quantities changed since', async () => {
+    signedInServer({ role: 'estimator' }, { ...APPROVED, stale: true });
+    const { user } = renderApp(`/projects/${PROJECT_ID}/sheets`);
+    await screen.findByRole('heading', { level: 1, name: 'Harbor Point Senior Living' });
+    const dialog = await openPalette(user, 'approve');
+    expect(
+      await within(dialog).findByRole('option', { name: /Re-approve takeoff…/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('finds the Excel template in the project’s settings', async () => {
+    signedInServer({ role: 'estimator' });
+    const { user, router } = renderApp(`/projects/${PROJECT_ID}/sheets`);
+    await screen.findByRole('heading', { level: 1, name: 'Harbor Point Senior Living' });
+    const dialog = await openPalette(user, 'template');
+    const option = await within(dialog).findByRole('option', { name: /Excel template/ });
+    expect(selectedOption(dialog)).toBe(option);
+    await user.click(option);
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/projects/${PROJECT_ID}/settings`),
+    );
+    expect(router.state.location.hash).toBe('#settings-template');
+  });
+
+  it('offers Add user… to admins only', async () => {
+    signedInServer({ role: 'admin' });
+    const { user, router } = renderApp('/');
+    await screen.findByRole('heading', { level: 1, name: 'Projects' });
+    const dialog = await openPalette(user, 'add user');
+    const option = await within(dialog).findByRole('option', { name: /Add user…/ });
+    expect(selectedOption(dialog)).toBe(option);
+    await user.click(option);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/users'));
+    // The Users page opens its Add user dialog and drops the flag from the address.
+    expect(await screen.findByRole('dialog', { name: 'Add user' })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('doesn’t offer Add user… to an estimator', async () => {
+    signedInServer({ role: 'estimator' });
+    const { user } = renderApp('/');
+    await screen.findByRole('heading', { level: 1, name: 'Projects' });
+    const dialog = await openPalette(user, 'add user');
+    await waitFor(() =>
+      expect(within(dialog).queryByRole('option', { name: /Add user/ })).toBeNull(),
+    );
+    expect(within(dialog).queryByRole('option', { name: /Manage users/ })).toBeNull();
   });
 });
