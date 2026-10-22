@@ -9,6 +9,7 @@ import {
   nextSort,
   reviewProgress,
   sortProjects,
+  stepName,
 } from './projectsModel';
 import {
   architecturalScale,
@@ -394,5 +395,15 @@ describe('sharedSheetNumbers', () => {
         names,
       ).size,
     ).toBe(0);
+  });
+});
+
+describe('stepName', () => {
+  it('keeps the step and drops its running count', () => {
+    expect(stepName('Reading the text, 3 of 7 sheets done')).toBe('Reading the text');
+    expect(stepName('Detecting pipes on P1.0A (7 of 18)')).toBe('Detecting pipes on P1.0A');
+    expect(stepName('Opening the drawing set…')).toBe('Opening the drawing set');
+    expect(stepName(null)).toBeNull();
+    expect(stepName('')).toBeNull();
   });
 });

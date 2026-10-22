@@ -7,7 +7,7 @@
  * keeps going when the estimator switches tabs, and raises a toast when analysis finishes.
  */
 import { Check, FolderX, TriangleAlert } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router-dom';
 
 import { isApiError } from '@/api/client';
@@ -50,6 +50,7 @@ import {
   measuredPipeNote,
   projectStatus,
   reviewProgress,
+  stepName,
 } from './projectsModel';
 import { needsReview } from './sheetModel';
 
@@ -400,24 +401,67 @@ function ProjectFigures({ project }: { project: ProjectOut }) {
 
 // ------------------------------------------------------------------ jobs
 
-/** One line per running analysis: what is being analyzed, the current step, progress. */
+/**
+ * One line per running analysis: what is being analyzed, the current step, progress. The
+ * percentage is each line's progress bar (read on demand, not announced); a live region that
+ * stays mounted says only when a step starts. The finished analysis is announced by its toast.
+ */
 function ActiveJobsStrip({ projectId, jobs }: { projectId: string; jobs: JobOut[] | undefined }) {
   const documents = useDocuments(projectId);
   const sheets = useSheets(projectId);
-  if (!jobs || jobs.length === 0) return null;
+  const announcement = useStepAnnouncement(jobs, documents.data, sheets.data);
 
   return (
-    <div
-      className="border-b border-line bg-surface duration-base animate-in fade-in-0 print:hidden"
-      aria-live="polite"
-    >
-      <PageContainer className="flex flex-col gap-3 py-3">
-        {jobs.map((job) => (
-          <JobLine key={job.id} job={job} documents={documents.data} sheets={sheets.data} />
-        ))}
-      </PageContainer>
-    </div>
+    <>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </p>
+      {jobs && jobs.length > 0 ? (
+        <div className="border-b border-line bg-surface duration-base animate-in fade-in-0 print:hidden">
+          <PageContainer className="flex flex-col gap-3 py-3">
+            {jobs.map((job) => (
+              <JobLine key={job.id} job={job} documents={documents.data} sheets={sheets.data} />
+            ))}
+          </PageContainer>
+        </div>
+      ) : null}
+    </>
   );
+}
+
+/**
+ * What the live region says: "Analyzing set.pdf: step 2 of 3, finding pipe", once when a job
+ * starts or moves to another step (each poll's new percentage or count is left out).
+ */
+function useStepAnnouncement(
+  jobs: JobOut[] | undefined,
+  documents: Parameters<typeof jobTitle>[1],
+  sheets: readonly SheetOut[] | undefined,
+): string {
+  const said = useRef(new Map<string, string>());
+  const [text, setText] = useState('');
+  useEffect(() => {
+    const now = new Set<string>();
+    for (const job of jobs ?? []) {
+      now.add(job.id);
+      const key = `${job.status}:${job.step ?? ''}`;
+      if (said.current.get(job.id) === key) continue;
+      said.current.set(job.id, key);
+      const title = jobTitle(job, documents, sheets);
+      if (job.status === 'queued') {
+        setText(`${title}: waiting to start.`);
+        continue;
+      }
+      const step = jobStepLabel(job);
+      const name = stepName(job.message);
+      const what = [step, name?.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase())]
+        .filter(Boolean)
+        .join(', ');
+      setText(`${title}${what ? `: ${what.replace(/^S/, 's')}` : ''}.`);
+    }
+    for (const id of [...said.current.keys()]) if (!now.has(id)) said.current.delete(id);
+  }, [jobs, documents, sheets]);
+  return text;
 }
 
 function JobLine({

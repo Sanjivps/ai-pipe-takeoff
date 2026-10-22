@@ -236,3 +236,12 @@ export function projectStatus(
   if (progress.reviewed > 0) return { status: 'in_review', label: 'In review' };
   return { status: 'to_review', label: 'To review' };
 }
+
+/** "Reading the text, 3 of 7 sheets done" → "Reading the text": the step, not its count. */
+export function stepName(message: string | null): string | null {
+  const name = message
+    ?.replace(/[,:;–—-]?\s*\(?\d[\d,]*\s+of\s+[\d,]+.*$/i, '')
+    .replace(/[.…\s]+$/, '')
+    .trim();
+  return name ? name : null;
+}

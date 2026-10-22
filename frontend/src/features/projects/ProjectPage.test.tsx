@@ -243,6 +243,54 @@ describe('ProjectPage analysis progress', () => {
     expect(screen.queryByText('Analyzing Client_Plans.pdf')).not.toBeInTheDocument();
   });
 
+  it('announces each step once, not every poll’s percentage', async () => {
+    const job = makeJob({
+      id: 'j1',
+      project_id: PROJECT_ID,
+      document_id: 'd1',
+      status: 'running',
+      progress: 0.3,
+      step: 2,
+      steps: 3,
+      message: 'Reading the text, 3 of 7 sheets done',
+    });
+    const { state } = mockProjectServer({
+      documents: [
+        makeDocument({
+          id: 'd1',
+          project_id: PROJECT_ID,
+          filename: 'Client_Plans.pdf',
+          status: 'processing',
+        }),
+      ],
+      sheets: [makeSheet({ status: 'analyzing' })],
+      jobs: [job],
+    });
+    const { queryClient } = renderRoute(URL);
+    expect(await screen.findByText('Analyzing Client_Plans.pdf')).toBeInTheDocument();
+    // Mounted before any job, and says the step without its count.
+    const live = screen.getByRole('status', { name: '' });
+    await waitFor(() =>
+      expect(live).toHaveTextContent('Analyzing Client_Plans.pdf: step 2 of 3, reading the text.'),
+    );
+    // The percentage is the progress bar's, outside the live region.
+    expect(live).not.toHaveTextContent('%');
+
+    // A new poll in the same step: nothing new to say.
+    state.jobs = [{ ...job, progress: 0.5, message: 'Reading the text, 5 of 7 sheets done' }];
+    await queryClient.invalidateQueries({ queryKey: queryKeys.activeJobs(PROJECT_ID) });
+    expect(await screen.findByText('Reading the text, 5 of 7 sheets done')).toBeInTheDocument();
+    expect(live).toHaveTextContent('Analyzing Client_Plans.pdf: step 2 of 3, reading the text.');
+
+    state.jobs = [{ ...job, progress: 0.7, step: 3, message: 'Finding pipe on P1.0A (1 of 7)' }];
+    await queryClient.invalidateQueries({ queryKey: queryKeys.activeJobs(PROJECT_ID) });
+    await waitFor(() =>
+      expect(live).toHaveTextContent(
+        'Analyzing Client_Plans.pdf: step 3 of 3, finding pipe on P1.0A.',
+      ),
+    );
+  });
+
   it('reports a failed analysis', async () => {
     const job = makeJob({ id: 'j2', project_id: PROJECT_ID, document_id: 'd1', status: 'queued' });
     const { state } = mockProjectServer(
