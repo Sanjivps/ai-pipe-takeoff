@@ -28,7 +28,7 @@ import { useViewerServices } from '../state/context';
 /** The scale's source in plain words; an estimate on a scan says what to do about it. */
 function sourceText(sheet: SheetOut): string {
   const s = sheet.scale;
-  if (s.source === 'inferred') return 'Estimated from the lettering size. Calibrate to confirm';
+  if (s.source === 'inferred') return 'Estimated from the lettering size. Calibrate to confirm.';
   return SCALE_SOURCE_LABEL[s.source];
 }
 

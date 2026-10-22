@@ -177,7 +177,8 @@ def test_reduced_print_without_dimensions_halves_the_noted_scale_with_a_warning(
     assert v.scale.pts_per_ft == pytest.approx(6.75)  # 3/16" note -> 3/32" = 1'-0"
     assert v.scale.source == "inferred" and v.scale.confidence <= 0.5
     w = v.scale.warning or ""
-    assert "half-size print" in w and "3/32\" = 1'-0\"" in w and "3/16\" = 1'-0\"" in w and "calibrating" in w
+    assert w.startswith("Looks like a half-size print (11 × 17), so lengths use 3/32\" = 1'-0\", half the printed 3/16\" = 1'-0\"")
+    assert "Calibrate a known dimension" in w and ".04\"" not in w
     assert sv.primary_scale([v]).pts_per_ft == pytest.approx(6.75)
 
 

@@ -364,10 +364,6 @@ STANDARD_CAP_PT = 6.75
 REDUCED_TEXT_RATIO = 0.65
 
 
-def _fmt_inches(pt: float) -> str:
-    return f'{pt / 72.0:.2f}"'.replace('0.', '.', 1)
-
-
 def _reduced_print(s: ScaleInfo, cap: Optional[float], fmt: str) -> Optional[ScaleInfo]:
     """The scale of a half-size print that has no dimensions to measure: the note's scale
     halved when the lettering is far below standard CAD text height (3/32"), with a plain
@@ -381,11 +377,11 @@ def _reduced_print(s: ScaleInfo, cap: Optional[float], fmt: str) -> Optional[Sca
         pts_per_ft=corrected,
         source="inferred",  # from the lettering height, not measured from dimensions
         confidence=0.45,
-        warning=(f"This {fmt} sheet looks like a half-size print: its lettering is only {_fmt_inches(cap)} tall, "
-                 f"well below the 3/32\" (.09\") lettering of a full-size drawing, and there are no dimensions to "
-                 f"measure. So lengths use "
-                 f"{describe_scale(corrected)} instead of the {stated} written on the sheet. Confirm the scale by "
-                 "calibrating a known dimension (a door, a grid spacing or a fixture)."),
+        # the decision and the action first; why (the lettering, no dimensions) last
+        warning=(f"Looks like a half-size print ({fmt.replace('x', ' × ')}), so lengths use "
+                 f"{describe_scale(corrected)}, half the printed {stated}. Calibrate a known dimension, such as a "
+                 "door, to confirm. The lettering is smaller than on a full-size drawing and there are no "
+                 "dimensions to measure."),
     )
 
 
