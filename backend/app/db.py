@@ -63,6 +63,9 @@ def get_engine() -> Engine:
             if url.get_backend_name() == "sqlite":
                 _configure_sqlite(engine)
             _session_factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+            from app import project_activity  # models -> db: import late
+
+            project_activity.install(_session_factory)  # a project's updated_at is its last activity
             _engine = engine
     return _engine
 
