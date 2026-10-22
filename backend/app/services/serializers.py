@@ -26,6 +26,7 @@ from app.schemas import (
 from app.services import risers as riser_store
 from app.services.scales import coerce_scale
 from app.services.stats import PipeFootage, pipe_footage, split_pipe, uncounted_views
+from app.takeoff.compute import needs_review
 
 
 def project_out(project: Project, stats: Optional[ProjectStats] = None) -> ProjectOut:
@@ -90,7 +91,28 @@ def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetC
             select(model.sheet_id, func.count(model.id)).where(model.sheet_id.in_(ids)).group_by(model.sheet_id)
         ):
             setattr(counts[sid], attr, int(n))
+    # Items the viewer flags for review: only the columns the review rule reads, one query per kind.
+    for kind, query in _REVIEW_QUERIES:
+        for row in session.execute(query.where(query.selected_columns[0].in_(ids))):
+            if needs_review(kind, row):
+                counts[row.sheet_id].needs_review += 1
     return counts
+
+
+#: The columns :func:`app.takeoff.compute.needs_review` reads, per kind (sheet id first).
+_REVIEW_QUERIES = (
+    ("pipe", select(Pipe.sheet_id, Pipe.status, Pipe.source, Pipe.confidence, Pipe.system, Pipe.size_in, Pipe.notes)),
+    ("fitting", select(Fitting.sheet_id, Fitting.status, Fitting.source, Fitting.confidence, Fitting.system)),
+    ("fixture", select(Fixture.sheet_id, Fixture.status, Fixture.source, Fixture.confidence, Fixture.type)),
+)
+
+
+def _needs_review_count(pipes: Iterable[Pipe], fittings: Iterable[Fitting], fixtures: Iterable[Fixture]) -> int:
+    return (
+        sum(1 for p in pipes if needs_review("pipe", p))
+        + sum(1 for f in fittings if needs_review("fitting", f))
+        + sum(1 for f in fixtures if needs_review("fixture", f))
+    )
 
 
 def sheet_out(sheet: Sheet, counts: Optional[SheetCounts] = None) -> SheetOut:
@@ -216,7 +238,12 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
     fixtures = list(
         session.scalars(select(Fixture).where(Fixture.sheet_id == sheet.id).order_by(Fixture.created_at, Fixture.id))
     )
-    counts = SheetCounts(pipes=len(pipes), fittings=len(fittings), fixtures=len(fixtures))
+    counts = SheetCounts(
+        pipes=len(pipes),
+        fittings=len(fittings),
+        fixtures=len(fixtures),
+        needs_review=_needs_review_count(pipes, fittings, fixtures),
+    )
     skip = uncounted_views(session, [sheet.id]).get(sheet.id, frozenset())
     footage = PipeFootage()
     for p in pipes:

@@ -177,7 +177,7 @@ def _doc_counts(session: Session, document_id: str) -> dict[str, int]:
 
 @_safe
 def record_upload(session: Session, doc: Document, *, duplicate: bool = False) -> None:
-    summary = f"Uploaded {doc.filename} ({audit.plural(int(doc.page_count or 0), 'page')})"
+    summary = f"Uploaded {doc.filename} ({audit.plural(int(doc.page_count or 0), 'sheet')})"
     if duplicate:
         summary += ", although the same file was already in the project"
     audit.record(

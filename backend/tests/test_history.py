@@ -113,7 +113,7 @@ def test_project_upload_and_analysis_are_recorded(client, analyzed):
     assert actions == [("document", "analyze"), ("document", "upload"), ("project", "create")]
     analyzed_ev, upload_ev, create_ev = events
     assert create_ev["summary"] == 'Created the project "Client Clinic"'
-    assert upload_ev["summary"] == "Uploaded Plumbing Set.pdf (2 pages)"
+    assert upload_ev["summary"] == "Uploaded Plumbing Set.pdf (2 sheets)"
     assert upload_ev["actor_name"] == "Unknown user" and upload_ev["actor_id"] is None
     assert analyzed_ev["actor_name"] == "System"
     assert analyzed_ev["summary"].startswith("Analyzed Plumbing Set.pdf: 2 sheets, 1 analyzed, found 4 pipes, 2 fittings and 1 fixture")

@@ -16,6 +16,7 @@ import csv
 import io
 import os
 from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,6 +26,7 @@ from app import jobs, systems
 from app.main import create_app
 from app.pipeline.ocr_text import WARN_OCR_USED
 from app.pipeline.orchestrator import NO_SCALE_WARNING, RASTER_WARNING
+from app.takeoff.compute import needs_review
 import pdf_testkit as kit
 from e2e_helpers import (
     GENERATED,
@@ -115,6 +117,24 @@ def test_set_basic_skips_non_plan_sheets_with_reason(runs):
         assert any(w.startswith("Not analyzed automatically") for w in s["warnings"])
     assert run.job["message"].startswith("Analysis finished: 4 of 7 sheets analyzed, 1,4"), run.job["message"]
     assert " LF of pipe, " in run.job["message"] and run.job["message"].endswith(" fixtures.")
+
+
+def test_sheet_needs_review_count_matches_the_viewer(runs):
+    """Each sheet's ``counts.needs_review`` is the viewer's "Needs review" count: every item on
+    the sheet the review rule flags, in the sheet list and the sheet detail alike."""
+    run = runs("set_basic")
+    by_number = {s["sheet_number"]: s for s in run.sheets}
+    assert by_number["P1.0A"]["counts"]["needs_review"] == 25
+    assert by_number["P1.0B"]["counts"]["needs_review"] == 0
+    assert by_number["M1.0"]["counts"]["needs_review"] == 0
+    for sheet in run.sheets:
+        detail = run.details[sheet["id"]]
+        flagged = sum(
+            needs_review(kind, SimpleNamespace(**item))
+            for kind, key in (("pipe", "pipes"), ("fitting", "fittings"), ("fixture", "fixtures"))
+            for item in detail[key]
+        )
+        assert sheet["counts"]["needs_review"] == detail["sheet"]["counts"]["needs_review"] == flagged
 
 
 def test_set_basic_is_fast(runs):

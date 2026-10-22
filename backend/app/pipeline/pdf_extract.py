@@ -175,10 +175,10 @@ _CACHE_GZ_LEVEL = 1
 _NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 # Page warnings (``PageData.warnings``) — shown to the estimator on the sheet.
-WARN_NO_LINEWORK = ("The linework on this page could not be read (the PDF content may be damaged). "
+WARN_NO_LINEWORK = ("The linework on this sheet couldn’t be read (the drawing set may be damaged). "
                     "Take it off with the manual tools.")
-WARN_NO_TEXT = "The text on this page could not be read (the PDF content may be damaged)."
-WARN_UNREADABLE_PAGE = "This page could not be read from the PDF, so it is shown blank."
+WARN_NO_TEXT = "The text on this sheet couldn’t be read (the drawing set may be damaged)."
+WARN_UNREADABLE_PAGE = "This sheet couldn’t be read from the drawing set, so it’s shown blank."
 WARN_RENDER_FAILED = "The sheet image could not be drawn, so a blank placeholder is shown."
 WARN_TOO_COMPLEX = ("This sheet has too much linework to analyze automatically. "
                     "Take it off with the manual tools.")
