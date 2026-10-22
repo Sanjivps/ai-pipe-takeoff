@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any, Optional
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import systems
@@ -25,6 +25,7 @@ from app.schemas import (
 )
 from app.services import risers as riser_store
 from app.services.scales import coerce_scale
+from app.services.stats import PipeFootage, pipe_footage, split_pipe, uncounted_views
 
 
 def project_out(project: Project, stats: Optional[ProjectStats] = None) -> ProjectOut:
@@ -61,29 +62,29 @@ def _views_out(raw: Any) -> list[ViewOut]:
     return out
 
 
-def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetCounts]:
-    """Item counts and measured pipe footage per sheet (3 grouped queries, no N+1).
+def _apply_footage(counts: SheetCounts, footage: PipeFootage) -> None:
+    counts.pipe_ft = round(footage.new_ft, 2)
+    counts.existing_pipe_ft = round(footage.existing_ft, 2)
+    counts.reference_pipe_ft = round(footage.reference_ft, 2)
 
-    ``pipe_ft`` is NEW pipe only; existing "(E)" pipe is in ``existing_pipe_ft``.
+
+def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetCounts]:
+    """Item counts and measured pipe footage per sheet (grouped queries, no N+1).
+
+    ``pipe_ft`` is the NEW pipe the takeoff counts; auto-detected pipe in reference-only,
+    riser and detail views is in ``reference_pipe_ft`` (:func:`app.services.stats.pipe_footage`,
+    the takeoff's rule); counted existing "(E)" pipe is in ``existing_pipe_ft``.
     """
     counts: dict[str, SheetCounts] = {sid: SheetCounts() for sid in sheet_ids}
     if not sheet_ids:
         return counts
     ids = list(sheet_ids)
-    existing = Pipe.existing.is_(True)
-    for sid, n, new_ft, existing_ft in session.execute(
-        select(
-            Pipe.sheet_id,
-            func.count(Pipe.id),
-            func.coalesce(func.sum(case((existing, 0.0), else_=Pipe.length_ft)), 0.0),
-            func.coalesce(func.sum(case((existing, Pipe.length_ft), else_=0.0)), 0.0),
-        )
-        .where(Pipe.sheet_id.in_(ids))
-        .group_by(Pipe.sheet_id)
+    for sid, n in session.execute(
+        select(Pipe.sheet_id, func.count(Pipe.id)).where(Pipe.sheet_id.in_(ids)).group_by(Pipe.sheet_id)
     ):
         counts[sid].pipes = int(n)
-        counts[sid].pipe_ft = round(float(new_ft or 0.0), 2)
-        counts[sid].existing_pipe_ft = round(float(existing_ft or 0.0), 2)
+    for sid, footage in pipe_footage(session, ids).items():
+        _apply_footage(counts[sid], footage)
     for model, attr in ((Fitting, "fittings"), (Fixture, "fixtures")):
         for sid, n in session.execute(
             select(model.sheet_id, func.count(model.id)).where(model.sheet_id.in_(ids)).group_by(model.sheet_id)
@@ -215,13 +216,12 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
     fixtures = list(
         session.scalars(select(Fixture).where(Fixture.sheet_id == sheet.id).order_by(Fixture.created_at, Fixture.id))
     )
-    counts = SheetCounts(
-        pipes=len(pipes),
-        fittings=len(fittings),
-        fixtures=len(fixtures),
-        pipe_ft=round(sum(p.length_ft or 0.0 for p in pipes if not p.existing), 2),
-        existing_pipe_ft=round(sum(p.length_ft or 0.0 for p in pipes if p.existing), 2),
-    )
+    counts = SheetCounts(pipes=len(pipes), fittings=len(fittings), fixtures=len(fixtures))
+    skip = uncounted_views(session, [sheet.id]).get(sheet.id, frozenset())
+    footage = PipeFootage()
+    for p in pipes:
+        split_pipe(footage, skip, p.view_id, p.source, p.existing, p.length_ft)
+    _apply_footage(counts, footage)
     return SheetDetail(
         sheet=sheet_out(sheet, counts),
         pipes=[pipe_out(p) for p in pipes],

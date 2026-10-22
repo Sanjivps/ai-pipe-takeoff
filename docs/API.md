@@ -257,13 +257,19 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   per-sheet quantities, never item ids or prices. `stale` is true when the current takeoff's
   fingerprint differs ("changed since approval"); changes that keep every quantity (verifying,
   marking a sheet reviewed, a re-analysis that finds the same quantities) keep it valid.
-* **Project stats** (`ProjectStats`): `total_pipe_ft` = measured NEW pipe on included sheets;
-  `existing_pipe_ft` = measured existing pipe on included sheets; `sheets_included` = sheets
+* **Project stats** (`ProjectStats`): `total_pipe_ft` = measured NEW plan pipe on included
+  sheets that the takeoff counts ("Plan pipe": auto pipe in reference-only views, riser
+  diagrams and details is left out, as in the takeoff, and summed in `reference_pipe_ft`; the
+  takeoff's measured total is higher by its computed vertical riser LF);
+  `existing_pipe_ft` = counted existing pipe on included sheets; `sheets_included` = sheets
   counted in the takeoff and `sheets_included_reviewed` = those of them marked reviewed (the
   review progress); `sheets_reviewed` = every reviewed sheet, included or not.
 * **Sheet counts** (`SheetOut.counts`, `SheetCounts`): `pipes`, `fittings`, `fixtures` count
-  every item on the sheet; `pipe_ft` is measured NEW pipe only and `existing_pipe_ft` the
-  measured existing "(E)" pipe.
+  every item on the sheet; `pipe_ft` is the measured NEW pipe the takeoff counts on the sheet
+  (`by_sheet`, without computed risers), `reference_pipe_ft` the new auto pipe it skips
+  (reference-only views whose rule applies, riser diagrams, details; one rule,
+  `app.schemas_views.uncounted_pipe_view_ids`) and `existing_pipe_ft` the counted existing
+  "(E)" pipe.
 * **AI status**: `Meta.llm_reason` is `null` while the assists are available, else why not:
   `no_key` (no `ANTHROPIC_API_KEY`), `disabled_by_server` (`LLM_DISABLED=1`) or
   `key_rejected` (the API answered 401/403 to this key since the server started). `/meta`

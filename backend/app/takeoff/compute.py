@@ -90,7 +90,7 @@ from app.schemas import (
     TakeoffLine,
     TakeoffSummary,
 )
-from app.schemas_views import fixture_repeats, reference_view_ids
+from app.schemas_views import fixture_repeats, reference_view_ids, uncounted_pipe_view_ids
 from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 from app.takeoff import vertical
 from app.takeoff.catalog import (
@@ -119,8 +119,6 @@ log = logging.getLogger(__name__)
 CATEGORY_ORDER: dict[str, int] = {"pipe": 0, "fitting": 1, "fixture": 2, "hanger": 3}
 HANGER_DESCRIPTION = "Pipe hanger / support"
 
-#: View kinds whose auto-detected fittings/fixtures repeat plan content.
-_REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 #: Sheet types on which a missing scale is worth a warning even with no pipe on it.
 _MEASURED_SHEET_TYPES = frozenset({"plan", "enlarged_plan"})
 #: Scanned sheets of these types are expected to carry takeoff items (not covers, specs, schedules...).
@@ -448,8 +446,8 @@ def build_takeoff(
         labels=sheet_labels(list(included.values()), filenames),
         filenames=dict(filenames or {}),
         repeat_views={
-            sid: frozenset(v.id for v in s.views if v.kind in _REPEAT_VIEW_KINDS) | ref[sid][0]
-            for sid, s in included.items()
+            # one rule with the sheet / project pipe footage (app.services.stats)
+            sid: uncounted_pipe_view_ids(s.views, s.sheet_number, numbers) for sid, s in included.items()
         },
         fixture_repeat_views={sid: ref[sid][1] for sid in included},
         rules=list(settings.materials) or default_materials(),

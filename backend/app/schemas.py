@@ -91,8 +91,11 @@ class ProjectStats(BaseModel):
     pipes: int = 0
     fittings: int = 0
     fixtures: int = 0
-    total_pipe_ft: float = 0.0  # measured NEW pipe on included sheets
-    existing_pipe_ft: float = 0.0  # measured existing "(E)" pipe on included sheets
+    # measured NEW plan pipe on included sheets that the takeoff counts (no computed risers)
+    total_pipe_ft: float = 0.0
+    existing_pipe_ft: float = 0.0  # counted existing "(E)" pipe on included sheets
+    # new auto pipe in reference-only / riser / detail views on included sheets (not counted)
+    reference_pipe_ft: float = 0.0
 
 
 class ProjectOut(ORM):
@@ -166,8 +169,10 @@ class SheetCounts(BaseModel):
     pipes: int = 0
     fittings: int = 0
     fixtures: int = 0
-    pipe_ft: float = 0.0  # measured NEW pipe (what the takeoff counts by default)
-    existing_pipe_ft: float = 0.0  # measured existing "(E)" pipe
+    pipe_ft: float = 0.0  # measured NEW pipe the takeoff counts (no computed risers)
+    existing_pipe_ft: float = 0.0  # counted existing "(E)" pipe
+    # new auto pipe in reference-only / riser / detail views: shown, counted elsewhere or not at all
+    reference_pipe_ft: float = 0.0
 
 
 class SheetOut(ORM):

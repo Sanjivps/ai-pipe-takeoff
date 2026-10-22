@@ -1,20 +1,89 @@
 """Project-level statistics (grouped queries — one round trip per table for any number of projects)."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Optional
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.models import Document, Fitting, Fixture, Pipe, Sheet
 from app.schemas import ProjectStats
+from app.schemas_views import uncounted_pipe_view_ids
+
+
+# ------------------------------------------------------------------ pipe footage
+
+@dataclass
+class PipeFootage:
+    """Measured pipe on one sheet, split by the takeoff's counting rule."""
+
+    new_ft: float = 0.0  # new pipe the takeoff counts
+    existing_ft: float = 0.0  # existing "(E)" pipe the takeoff counts when existing is included
+    reference_ft: float = 0.0  # new auto pipe in reference-only / riser / detail views: not counted here
+
+
+def uncounted_views(session: Session, sheet_ids: Iterable[str]) -> dict[str, frozenset[int]]:
+    """Sheet id -> view ids whose auto-detected pipe the takeoff skips
+    (:func:`app.schemas_views.uncounted_pipe_view_ids`, against the project's included sheets)."""
+    ids = list(sheet_ids)
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(Sheet.id, Sheet.project_id, Sheet.sheet_number, Sheet.views).where(Sheet.id.in_(ids))
+    ).all()
+    numbers: dict[str, list[str]] = defaultdict(list)
+    for pid, number in session.execute(
+        select(Sheet.project_id, Sheet.sheet_number).where(
+            Sheet.project_id.in_({r.project_id for r in rows}), Sheet.included.is_(True), Sheet.sheet_number.is_not(None)
+        )
+    ):
+        numbers[pid].append(number)
+    return {r.id: uncounted_pipe_view_ids(r.views or [], r.sheet_number, numbers[r.project_id]) for r in rows}
+
+
+def split_pipe(footage: PipeFootage, skip: frozenset[int], view_id: Optional[int], source: Any,
+               existing: Any, length_ft: Optional[float]) -> None:
+    """Add one pipe row to ``footage`` (same rule as ``_Context.in_repeat_view`` in the takeoff)."""
+    length = float(length_ft or 0.0)
+    if source != "manual" and view_id is not None and view_id in skip:
+        if not existing:
+            footage.reference_ft += length
+    elif existing:
+        footage.existing_ft += length
+    else:
+        footage.new_ft += length
+
+
+def pipe_footage(session: Session, sheet_ids: Iterable[str]) -> dict[str, PipeFootage]:
+    """Sheet id -> :class:`PipeFootage` (one pass over the pipe rows; no N+1)."""
+    ids = list(sheet_ids)
+    out = {sid: PipeFootage() for sid in ids}
+    if not ids:
+        return out
+    skip = uncounted_views(session, ids)
+    for sid, view_id, source, existing, length_ft in session.execute(
+        select(Pipe.sheet_id, Pipe.view_id, Pipe.source, Pipe.existing, Pipe.length_ft).where(Pipe.sheet_id.in_(ids))
+    ):
+        split_pipe(out[sid], skip.get(sid, frozenset()), view_id, source, existing, length_ft)
+    return out
+
+
+# ------------------------------------------------------------------ project stats
 
 
 def project_stats(session: Session, project_ids: Sequence[str]) -> dict[str, ProjectStats]:
     """Stats per project.
 
-    ``total_pipe_ft`` is measured NEW pipe on *included* sheets (what the takeoff buys by
-    default); ``existing_pipe_ft`` the measured existing "(E)" pipe on those sheets.
+    ``total_pipe_ft`` is the measured NEW plan pipe on *included* sheets that the takeoff
+    counts: auto-detected pipe in reference-only views (an enlarged-plan callout whose
+    enlarged plan is in the takeoff, a repeated partial plan) and in riser diagrams / details
+    is left out, as in the takeoff, and reported in ``reference_pipe_ft``. It does not include
+    the vertical riser pipe the takeoff works out from riser marks, so the takeoff's measured
+    total can be higher by that LF. ``existing_pipe_ft`` is the counted existing "(E)" pipe on
+    those sheets.
     ``sheets_included`` counts the sheets in the takeoff and ``sheets_included_reviewed``
     those of them marked reviewed (the review progress); ``sheets_reviewed`` counts every
     reviewed sheet, included or not.
@@ -49,20 +118,24 @@ def project_stats(session: Session, project_ids: Sequence[str]) -> dict[str, Pro
         stats[pid].sheets_included = int(n_included or 0)
         stats[pid].sheets_included_reviewed = int(included_reviewed or 0)
 
-    for pid, n, new_ft, existing_ft in session.execute(
-        select(
-            Sheet.project_id,
-            func.count(Pipe.id),
-            func.coalesce(func.sum(case((included & Pipe.existing.is_(False), Pipe.length_ft), else_=0.0)), 0.0),
-            func.coalesce(func.sum(case((included & Pipe.existing.is_(True), Pipe.length_ft), else_=0.0)), 0.0),
-        )
+    for pid, n in session.execute(
+        select(Sheet.project_id, func.count(Pipe.id))
         .join(Sheet, Pipe.sheet_id == Sheet.id)
         .where(Sheet.project_id.in_(ids))
         .group_by(Sheet.project_id)
     ):
         stats[pid].pipes = int(n)
-        stats[pid].total_pipe_ft = round(float(new_ft or 0.0), 2)
-        stats[pid].existing_pipe_ft = round(float(existing_ft or 0.0), 2)
+    owners = dict(session.execute(select(Sheet.id, Sheet.project_id).where(Sheet.project_id.in_(ids), included)).all())
+    totals = {pid: PipeFootage() for pid in ids}
+    for sid, footage in pipe_footage(session, owners).items():
+        t = totals[owners[sid]]
+        t.new_ft += footage.new_ft
+        t.existing_ft += footage.existing_ft
+        t.reference_ft += footage.reference_ft
+    for pid, t in totals.items():
+        stats[pid].total_pipe_ft = round(t.new_ft, 2)
+        stats[pid].existing_pipe_ft = round(t.existing_ft, 2)
+        stats[pid].reference_pipe_ft = round(t.reference_ft, 2)
 
     for model, attr in ((Fitting, "fittings"), (Fixture, "fixtures")):
         for pid, n in session.execute(

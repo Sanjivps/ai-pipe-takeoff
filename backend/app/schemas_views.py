@@ -24,7 +24,11 @@ from typing import Any, Iterable, Literal, Optional
 
 from pydantic import BaseModel
 
-__all__ = ["ViewReference", "fixture_repeats", "normalize_sheet_number", "reference_view_ids"]
+__all__ = ["REPEAT_VIEW_KINDS", "ViewReference", "fixture_repeats", "normalize_sheet_number", "reference_view_ids",
+           "uncounted_pipe_view_ids"]
+
+#: Riser diagrams and details repeat the plans: their auto-detected items never count.
+REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 
 
 class ViewReference(BaseModel):
@@ -76,6 +80,19 @@ def reference_view_ids(views: Iterable[Any], sheet_number: Optional[str], includ
         else:
             all_ids.add(vid)
     return frozenset(all_ids), fixture_ids
+
+
+def uncounted_pipe_view_ids(views: Iterable[Any], sheet_number: Optional[str], included_numbers: Iterable[str]
+                            ) -> frozenset[int]:
+    """The views of one sheet whose *auto-detected* pipe the takeoff skips: reference-only
+    views that repeat everything (:func:`reference_view_ids`) plus riser diagrams and details
+    (:data:`REPEAT_VIEW_KINDS`). A duplicate view with ``items="fixtures"`` still counts its
+    pipe. The one rule shared by the takeoff (:mod:`app.takeoff.compute`) and the sheet and
+    project pipe footage (:mod:`app.services.stats`), so the numbers agree.
+    """
+    views = list(views or [])
+    repeat = {vid for v in views if _get(v, "kind") in REPEAT_VIEW_KINDS and isinstance(vid := _get(v, "id"), int)}
+    return frozenset(repeat) | reference_view_ids(views, sheet_number, included_numbers)[0]
 
 
 def fixture_repeats(tags: Optional[frozenset[str]], tag: Optional[str]) -> bool:

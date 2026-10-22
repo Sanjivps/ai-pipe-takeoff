@@ -62,6 +62,7 @@ class DocRun:
     details: dict[str, dict]  # sheet id -> SheetDetail
     takeoff: dict
     takeoff_with_existing: dict
+    project: Optional[dict] = None  # GET /api/projects/{id} after the analysis (stats)
 
 
 def wait_job(client, job_id: str, timeout: float = 300.0, messages: Optional[list[str]] = None) -> dict:
@@ -93,7 +94,9 @@ def run_document(client, pdf: Path, name: Optional[str] = None, timeout: float =
     details = {s["id"]: client.get(f"/api/sheets/{s['id']}").json() for s in sheets}
     takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
     takeoff_all = client.get(f"/api/projects/{pid}/takeoff?include_existing=true").json()
-    return DocRun(name, pid, body["document"]["id"], job, seconds, messages, sheets, details, takeoff, takeoff_all)
+    project = client.get(f"/api/projects/{pid}").json()
+    return DocRun(name, pid, body["document"]["id"], job, seconds, messages, sheets, details, takeoff, takeoff_all,
+                  project)
 
 
 # ============================================================================ scoring

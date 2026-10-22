@@ -194,6 +194,37 @@ def test_set_extended_counts_the_level_plans_outside_the_callouts(extended_run):
                 if ln["category"] == "fitting" and ln.get("item_type") == "cleanout"]
 
 
+def test_sheet_and_project_pipe_ft_follow_the_takeoff_rule(extended_run):
+    """The project header / list ('Plan pipe') and the sheet cards report the plan pipe the
+    takeoff counts: reference-only enlarged-area pipe goes to ``reference_pipe_ft``."""
+    tk = extended_run.takeoff
+    plan = [ln for ln in tk["lines"] if ln["category"] == "pipe" and not ln["existing"] and not ln.get("basis")]
+    risers = [ln for ln in tk["lines"] if ln["category"] == "pipe" and not ln["existing"] and ln.get("basis")]
+    assert risers, "set_extended has computed riser pipe"
+    plan_ft = sum(ln["quantity"] for ln in plan)
+    stats = extended_run.project["stats"]
+    assert stats["total_pipe_ft"] == pytest.approx(plan_ft, abs=0.05)
+    assert stats["reference_pipe_ft"] > 100  # the enlarged-area pipe on P1.0 and P1.2
+    by_sheet: dict[str, float] = {}
+    for ln in tk["lines"]:
+        if ln["category"] == "pipe" and not ln["existing"]:
+            for label, lf in ln["by_sheet"].items():
+                by_sheet[label] = by_sheet.get(label, 0.0) + (0.0 if ln.get("basis") else lf)
+    refs = {}
+    for s in extended_run.sheets:
+        if not s["included"]:
+            continue
+        label = s["sheet_number"]
+        assert s["counts"]["pipe_ft"] == pytest.approx(by_sheet.get(label, 0.0), abs=0.05), label
+        # the sheet endpoint agrees with the list
+        detail = extended_run.details[s["id"]]["sheet"]["counts"]
+        assert detail["pipe_ft"] == pytest.approx(s["counts"]["pipe_ft"], abs=0.01), label
+        assert detail["reference_pipe_ft"] == pytest.approx(s["counts"]["reference_pipe_ft"], abs=0.01), label
+        refs[label] = s["counts"]["reference_pipe_ft"]
+    assert refs["P1.0"] > 0 and refs["P1.2"] > 0 and refs["P1.1"] == 0, refs
+    assert sum(refs.values()) == pytest.approx(stats["reference_pipe_ft"], abs=0.05)
+
+
 def test_callout_pieces_end_on_the_drawn_boundary(extended_run):
     """The pipe that leaves the restroom core on P1.0 is cut where the dashed callout is
     drawn (truth: x = 633.6 pt), not on the coarse grid box a couple of points inside."""
