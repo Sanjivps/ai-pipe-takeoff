@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from 'react';
 
 import { overlayMotion } from '@/components/ui/motion-classes';
 import { DelayedSpinner } from '@/components/ui/Skeleton';
+import { useReturnFocus } from '@/components/ui/use-return-focus';
 import { cn } from '@/lib/cn';
 
 import { setCommandPaletteOpen, useCommandPaletteOpen } from './command-store';
@@ -21,6 +22,7 @@ const NewProjectDialog = lazy(() =>
 export function CommandPalette() {
   const open = useCommandPaletteOpen();
   const [newProject, setNewProject] = useState(false);
+  const returnFocus = useReturnFocus();
   return (
     <>
       <DialogPrimitive.Root open={open} onOpenChange={setCommandPaletteOpen}>
@@ -30,6 +32,8 @@ export function CommandPalette() {
           />
           <DialogPrimitive.Content
             aria-describedby={undefined}
+            onOpenAutoFocus={returnFocus.capture}
+            onCloseAutoFocus={returnFocus.restore}
             className={cn(
               'fixed inset-x-0 top-[max(16px,14vh)] z-palette mx-auto w-[calc(100vw-32px)] max-w-[640px] overflow-hidden',
               'rounded-lg border border-line bg-surface shadow-dialog focus:outline-none',

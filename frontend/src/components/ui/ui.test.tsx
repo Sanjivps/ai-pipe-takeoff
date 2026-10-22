@@ -10,6 +10,10 @@ import {
   Callout,
   Dialog,
   DialogContent,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   SelectionBar,
   StatTile,
   StatusBadge,
@@ -219,6 +223,109 @@ describe('ConfirmDialog', () => {
       expect(screen.getByRole('button', { name: 'Re-analyze' })).not.toBeDisabled(),
     );
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+});
+
+describe('Dialog focus return', () => {
+  function DialogHarness() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>New project</Button>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent title="New project">
+            <Field label="Project name">
+              <Input />
+            </Field>
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  }
+
+  it('returns focus to the button that opened a controlled dialog', async () => {
+    const { user } = renderWithProviders(<DialogHarness />);
+    const opener = screen.getByRole('button', { name: 'New project' });
+    opener.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  function ConfirmHarness() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>Delete plan.pdf</Button>
+        <ConfirmDialog
+          open={open}
+          onOpenChange={setOpen}
+          title="Delete plan.pdf?"
+          confirmLabel="Delete file"
+          tone="danger"
+          onConfirm={() => {}}
+        />
+      </>
+    );
+  }
+
+  it('returns focus to the opener after a confirm closes with Escape', async () => {
+    const { user } = renderWithProviders(<ConfirmHarness />);
+    const opener = screen.getByRole('button', { name: 'Delete plan.pdf' });
+    opener.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('returns focus to the opener after a confirm is cancelled', async () => {
+    const { user } = renderWithProviders(<ConfirmHarness />);
+    const opener = screen.getByRole('button', { name: 'Delete plan.pdf' });
+    opener.focus();
+    await user.keyboard('{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('returns focus to the menu button when a menu item opened the dialog', async () => {
+    function MenuHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button>File actions</Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onSelect={() => setOpen(true)}>Rename…</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent title="Rename file">
+              <Field label="File name">
+                <Input />
+              </Field>
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    const { user } = renderWithProviders(<MenuHarness />);
+    const trigger = screen.getByRole('button', { name: 'File actions' });
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    const item = await screen.findByRole('menuitem', { name: 'Rename…' });
+    await waitFor(() => expect(item).toHaveFocus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByLabelText('File name')).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 });
 

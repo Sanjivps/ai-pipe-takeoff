@@ -1,10 +1,11 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import { useRef, type HTMLAttributes, type ReactNode } from 'react';
+import { useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 
 import { cn } from '@/lib/cn';
 
 import { dialogMotion, drawerMotion, overlayMotion } from './motion-classes';
+import { useReturnFocus } from './use-return-focus';
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -29,6 +30,11 @@ export interface DialogContentProps {
    * never the close button.
    */
   onOpenAutoFocus?: (event: Event) => void;
+  /**
+   * Runs before focus returns to the control that opened the dialog. Call
+   * `event.preventDefault()` to focus something else instead.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 const sizes = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-xl', xl: 'max-w-3xl' } as const;
@@ -58,6 +64,30 @@ function focusInitial(root: HTMLElement | null, event: Event) {
     null;
   event.preventDefault();
   (target ?? root).focus({ preventScroll: true });
+}
+
+/**
+ * Open: remember the opener, then focus the first field (or the caller's choice). Close:
+ * return focus to the opener, since controlled dialogs have no Radix trigger to go back to.
+ */
+function useAutoFocus(
+  ref: RefObject<HTMLDivElement | null>,
+  onOpenAutoFocus: ((event: Event) => void) | undefined,
+  onCloseAutoFocus: ((event: Event) => void) | undefined,
+) {
+  const returnFocus = useReturnFocus();
+  return {
+    onOpenAutoFocus: (event: Event) => {
+      returnFocus.capture();
+      if (onOpenAutoFocus) onOpenAutoFocus(event);
+      else focusInitial(ref.current, event);
+    },
+    onCloseAutoFocus: (event: Event) => {
+      onCloseAutoFocus?.(event);
+      if (event.defaultPrevented) return;
+      returnFocus.restore(event);
+    },
+  };
 }
 
 function CloseButton() {
@@ -111,8 +141,10 @@ export function DialogContent({
   preventOutsideClose = false,
   className,
   onOpenAutoFocus,
+  onCloseAutoFocus,
 }: DialogContentProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const autoFocus = useAutoFocus(ref, onOpenAutoFocus, onCloseAutoFocus);
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
@@ -120,7 +152,7 @@ export function DialogContent({
       />
       <DialogPrimitive.Content
         ref={ref}
-        onOpenAutoFocus={onOpenAutoFocus ?? ((event) => focusInitial(ref.current, event))}
+        {...autoFocus}
         onPointerDownOutside={preventOutsideClose ? (e) => e.preventDefault() : undefined}
         onInteractOutside={preventOutsideClose ? (e) => e.preventDefault() : undefined}
         className={cn(
@@ -189,8 +221,10 @@ export function DrawerContent({
   preventOutsideClose = false,
   className,
   onOpenAutoFocus,
+  onCloseAutoFocus,
 }: DrawerContentProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const autoFocus = useAutoFocus(ref, onOpenAutoFocus, onCloseAutoFocus);
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
@@ -198,7 +232,7 @@ export function DrawerContent({
       />
       <DialogPrimitive.Content
         ref={ref}
-        onOpenAutoFocus={onOpenAutoFocus ?? ((event) => focusInitial(ref.current, event))}
+        {...autoFocus}
         onPointerDownOutside={preventOutsideClose ? (e) => e.preventDefault() : undefined}
         onInteractOutside={preventOutsideClose ? (e) => e.preventDefault() : undefined}
         className={cn(

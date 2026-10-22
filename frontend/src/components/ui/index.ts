@@ -106,3 +106,4 @@ export {
   type ToastTone,
 } from './toast-store';
 export { Tooltip, TooltipProvider, type TooltipProps } from './Tooltip';
+export { useReturnFocus } from './use-return-focus';
