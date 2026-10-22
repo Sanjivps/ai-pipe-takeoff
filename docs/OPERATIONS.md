@@ -29,6 +29,8 @@ Scaling).
 | `GET /api/health` | liveness (container health check, load balancers) | `{"status":"ok","version":...,"llm_available":...}`, always 200 while the process serves |
 | `GET /api/health?deep=1` | **uptime monitor** and `deploy/ctl.sh status` | every check below; **503 when any check fails**, 200 for ok/warn |
 
+Both also answer `HEAD` with the same status code, for monitors and load balancers that use it.
+
 The deep report's sentences and numbers are shown to signed-in admins, to calls from the
 server itself (`deploy/ctl.sh status`) and to requests carrying the header
 `X-Health-Token: <HEALTH_TOKEN>`; anyone else gets only the statuses.
@@ -41,6 +43,7 @@ server itself (`deploy/ctl.sh status`) and to requests carrying the header
 | `jobs` | — | a job queued > `QUEUE_WAIT_WARN_MINUTES` (15) or running > `JOB_STUCK_MINUTES` (120) | — |
 | `backups` (when `BACKUP_DIR` is set, as in production) | newest archive ≤ `BACKUP_MAX_AGE_HOURS` (26 h) | older than that, last run failed, off-site copy failed, or none yet (first day) | older than 3× the limit, none after the first day, or the folder is missing |
 | `ai` | on (calls today / cap) or deliberately off | API key rejected, or daily cap reached | — |
+| `auth` | accounts (or a deliberate shared password / open install) | `AUTH_REQUIRED` and no account yet: the first-run setup page is open to anyone | — |
 
 `alerts` lists every non-ok check as one sentence. The app logs a line whenever the set of
 alerts changes (logger `app.services.health`).
@@ -143,7 +146,8 @@ delete it casually: re-issuing too often hits Let's Encrypt limits).
 * `deploy/ctl.sh backups` shows the archives and `last-run.json` (`ok`, `offsite`, `error`).
 * `deploy/ctl.sh logs backup` shows the run. Re-run now: `deploy/ctl.sh backup`.
 * **Off-site failed:** credentials expired/rotated, bucket policy, or network; fix the
-  `RCLONE_CONFIG_OFFSITE_*` values, `deploy/ctl.sh up`, `deploy/ctl.sh backup`.
+  `RCLONE_CONFIG_OFFSITE_*` values in `deploy/.env.backup`, `deploy/ctl.sh up`,
+  `deploy/ctl.sh backup`.
 * **No recent backup** but no failure recorded: the backup container is not running
   (`deploy/ctl.sh status`); `deploy/ctl.sh up` starts it.
 * **PostgreSQL:** `pg_dump` in the image is version 17 and dumps servers up to 17.
@@ -215,7 +219,7 @@ All secrets live in `deploy/.env` (mode 600, never in git). After editing, apply
 |---|---|---|
 | `ANTHROPIC_API_KEY` | Create a new key in the Anthropic console, replace it, `deploy/ctl.sh up`, then revoke the old key. | AI assists continue with the new key; cached AI answers stay valid. |
 | `HEALTH_TOKEN` | `openssl rand -hex 24`, replace, `deploy/ctl.sh up`, update the uptime monitor's header. | Old token stops unlocking details immediately. |
-| `RCLONE_CONFIG_OFFSITE_*` (bucket keys) | Create the new key, replace, `deploy/ctl.sh up && deploy/ctl.sh backup`, check `offsite: ok`, delete the old key. | — |
+| `RCLONE_CONFIG_OFFSITE_*` (bucket keys, `deploy/.env.backup`) | Create the new key, replace, `deploy/ctl.sh up && deploy/ctl.sh backup`, check `offsite: ok`, delete the old key. | — |
 | `SENTRY_DSN` | Replace (new client key in the Sentry project), `deploy/ctl.sh up`. | — |
 | `POSTGRES_PASSWORD` + `DATABASE_URL` | `deploy/ctl.sh compose exec db psql -U estimator -c "ALTER USER estimator PASSWORD '<new>'"`, update both values, `deploy/ctl.sh up`. | Brief reconnect. |
 | User passwords | Each user: account menu › Change password. Admin: Users › Reset password (signs that user out everywhere). | — |

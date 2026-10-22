@@ -58,7 +58,7 @@ def test_deep_health_reports_every_check(client, monkeypatch):
     r = client.get("/api/health", params={"deep": 1})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body["checks"]) == {"database", "disk", "ocr", "jobs", "backups", "ai"}
+    assert set(body["checks"]) == {"database", "disk", "ocr", "jobs", "backups", "ai", "auth"}
     assert body["checks"]["database"]["status"] == "ok"
     assert body["checks"]["database"]["data"]["backend"] == "sqlite"
     assert body["checks"]["disk"]["data"]["free_gb"] > 0
@@ -78,6 +78,57 @@ def test_anonymous_remote_callers_get_statuses_only(client, monkeypatch):
     assert wrong["checks"]["database"]["detail"] is None
     right = client.get("/api/health", params={"deep": 1}, headers={**remote, "X-Health-Token": "s3cret-token"}).json()
     assert right["checks"]["database"]["detail"].startswith("sqlite answered")
+
+
+def test_deep_health_warns_while_a_hosted_install_has_no_account(client, monkeypatch):
+    from app.auth import service as auth_service
+    from app.config import reset_settings
+
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    reset_settings()
+    auth_service.reset_cache()
+    try:
+        c = client.get("/api/health", params={"deep": 1}).json()["checks"]["auth"]
+        assert c["status"] == "warn" and "open to anyone" in c["detail"] and c["data"]["mode"] == "setup"
+        assert client.post("/api/auth/setup", json={"email": "a@example.com", "name": "A",
+                                                     "password": "admin password"}).status_code == 201
+        auth_service.reset_cache()
+        c = client.get("/api/health", params={"deep": 1}).json()["checks"]["auth"]
+        assert c["status"] == "ok" and c["data"]["mode"] == "accounts"
+    finally:
+        monkeypatch.delenv("AUTH_REQUIRED")
+        reset_settings()
+        auth_service.reset_cache()
+
+
+def test_health_answers_head_requests(client, monkeypatch):
+    assert client.head("/api/health").status_code == 200
+    assert client.head("/api/health", params={"deep": 1}).status_code == 200
+    monkeypatch.setattr(health.shutil, "disk_usage", lambda p: Usage(100 * 1024**3, 100 * 1024**3, 0))
+    assert client.head("/api/health", params={"deep": 1}).status_code == 503
+
+
+def test_signed_in_admin_gets_deep_health_details_behind_a_proxy(client, monkeypatch):
+    """The auth middleware lets /api/health through without a session, but still resolves one."""
+    from app.auth import service as auth_service
+
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    from app.config import reset_settings
+
+    reset_settings()
+    auth_service.reset_cache()
+    try:
+        remote = {"X-Forwarded-For": "203.0.113.9"}
+        r = client.post("/api/auth/setup", json={"email": "a@example.com", "name": "A", "password": "admin password"})
+        assert r.status_code == 201
+        body = client.get("/api/health", params={"deep": 1}, headers=remote).json()
+        assert body["checks"]["database"]["detail"].startswith("sqlite answered")
+        anon = TestClient(client.app).get("/api/health", params={"deep": 1}, headers=remote).json()
+        assert anon["checks"]["database"]["detail"] is None
+    finally:
+        monkeypatch.delenv("AUTH_REQUIRED")
+        reset_settings()
+        auth_service.reset_cache()
 
 
 def test_health_needs_no_session_even_with_accounts(client, monkeypatch):

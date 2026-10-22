@@ -10,10 +10,11 @@
 #      updates, and (unless --no-firewall) a ufw firewall allowing only SSH, 80 and 443;
 #   2. adds a 4 GB swap file when the server has less than 8 GB RAM and no swap (--no-swap skips);
 #   3. writes deploy/.env (domain, e-mail, first admin with a random password, a random
-#      health-check token), readable by root only. An existing deploy/.env is kept;
+#      health-check token) and deploy/.env.backup (off-site bucket keys, empty), readable by
+#      root only. Existing files are kept;
 #   4. builds the image and starts app + Caddy (HTTPS) + nightly backups;
-#   5. waits until the site answers over HTTPS, prints the admin password ONCE and removes
-#      it from deploy/.env.
+#   5. waits until the site answers over HTTPS, checks the admin account was created, prints
+#      its password ONCE and removes it from deploy/.env.
 # Re-running it is safe. Details and the manual route: deploy/README.md.
 set -euo pipefail
 
@@ -21,7 +22,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT/deploy/.env"
 DOMAIN="" EMAIL="" ADMIN="" ADMIN_NAME="Administrator" FIREWALL=1 SWAP=1
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die() { echo "error: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
@@ -44,7 +45,9 @@ if [ ! -f "$ENV_FILE" ]; then
     if [ -z "$DOMAIN" ] || [ -z "$EMAIL" ] || [ -z "$ADMIN" ]; then usage 2; fi
     [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "--domain must be a host name like takeoff.example.com"
     [[ "$EMAIL" == *@* ]] || die "--email must be an e-mail address"
-    [[ "$ADMIN" == *@* ]] || die "--admin must be an e-mail address"
+    # The app's own rule (app/auth/service.py): a bad address would stop the app at start-up.
+    [[ "$ADMIN" =~ ^[^@[:space:]]{1,64}@[^@[:space:]]+\.[^@[:space:]]+$ ]] \
+        || die "--admin must be an e-mail address like you@example.com"
 fi
 # shellcheck source=/dev/null
 . /etc/os-release
@@ -106,6 +109,10 @@ else
     echo "deploy/.env exists: keeping it"
     DOMAIN="$(sed -n 's/^DOMAIN=//p' "$ENV_FILE" | tail -n 1)"
 fi
+if [ ! -f "$ROOT/deploy/.env.backup" ]; then
+    # Off-site bucket keys and the heartbeat URL: loaded by the backup service only.
+    (umask 077 && cp "$ROOT/deploy/env.backup.example" "$ROOT/deploy/.env.backup")
+fi
 
 step "Checking DNS for $DOMAIN"
 public_ip="$(curl -fsS -4 --max-time 5 https://api.ipify.org 2>/dev/null || true)"
@@ -126,7 +133,13 @@ for _ in $(seq 1 36); do
 done
 
 if [ "$FIRST_RUN" -eq 1 ]; then
-    # The admin account exists now (created at start-up); don't leave its password on disk.
+    # Only once the admin account really exists: then don't leave its password on disk.
+    if ! "$ROOT/deploy/ctl.sh" compose exec -T app python -c \
+        "import sys; from app.auth.service import auth_mode; sys.exit(auth_mode() != 'accounts')"; then
+        echo "error: the admin account was not created; ADMIN_PASSWORD is still in deploy/.env." >&2
+        echo "       See why with: deploy/ctl.sh logs app" >&2
+        exit 1
+    fi
     sed -i "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=|" "$ENV_FILE"
 fi
 
@@ -145,7 +158,8 @@ if [ "$FIRST_RUN" -eq 1 ]; then
   Health token:    $(sed -n 's/^HEALTH_TOKEN=//p' "$ENV_FILE")  (in deploy/.env)
 
 Next steps (deploy/README.md):
-  * off-site backups: set RCLONE_REMOTE and RCLONE_CONFIG_OFFSITE_* in deploy/.env, then deploy/ctl.sh up
+  * off-site backups: set RCLONE_REMOTE in deploy/.env and the bucket keys (RCLONE_CONFIG_OFFSITE_*)
+                      in deploy/.env.backup, then deploy/ctl.sh up
   * uptime monitor:   https://$DOMAIN/api/health?deep=1  (alert on non-200)
   * status:           deploy/ctl.sh status
 EOF

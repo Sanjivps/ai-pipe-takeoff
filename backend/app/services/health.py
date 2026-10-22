@@ -9,7 +9,9 @@ Each check answers ``ok``, ``warn`` or ``fail`` with a sentence and a few number
   failures in the last 24 hours;
 * **backups**: age of the newest archive in ``BACKUP_DIR`` and the off-site copy status the
   backup container writes next to it (``last-run.json``);
-* **ai**: whether the vision-AI assists are on, and today's calls against the daily cap.
+* **ai**: whether the vision-AI assists are on, and today's calls against the daily cap;
+* **auth**: how people sign in; warns while a hosted install (``AUTH_REQUIRED``) has no
+  account yet, because its first-run setup page is then open to anyone.
 
 The overall status is the worst check; ``fail`` answers HTTP 503 so any external pinger
 (Uptime Kuma, UptimeRobot, Healthchecks, a load balancer) alerts on it. ``warn`` stays 200
@@ -196,6 +198,20 @@ def check_ai(_: OpsSettings) -> HealthCheck:
     return HealthCheck(status="ok", detail=f"AI assists off ({reason})", data={"available": False, "reason": reason})
 
 
+def check_auth(_: OpsSettings) -> HealthCheck:
+    from app.auth import service as auth_service
+
+    settings = get_settings()
+    mode = auth_service.auth_mode(settings)
+    data = {"mode": mode, "auth_required": bool(settings.AUTH_REQUIRED)}
+    if mode == "setup":
+        return HealthCheck(status="warn", detail="No account yet: the first-run setup page is open to anyone. Create "
+                                                 "the admin account now.", data=data)
+    words = {"accounts": "Sign-in with user accounts", "password": "Shared password (APP_PASSWORD)",
+             "open": "No sign-in (open install)"}
+    return HealthCheck(status="ok", detail=words.get(mode, mode), data=data)
+
+
 CHECKS: dict[str, Callable[[OpsSettings], HealthCheck]] = {
     "database": check_database,
     "disk": check_disk,
@@ -203,6 +219,7 @@ CHECKS: dict[str, Callable[[OpsSettings], HealthCheck]] = {
     "jobs": check_jobs,
     "backups": check_backups,
     "ai": check_ai,
+    "auth": check_auth,
 }
 
 

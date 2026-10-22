@@ -1,8 +1,9 @@
 """Authentication for every request (pure ASGI middleware).
 
 Sets ``request.state.user`` to an ``AuthUser`` (id, email, name, role) for a request made with
-a valid session cookie, and to ``None`` otherwise (health check, sign-in, setup, an install
-without accounts). It also enforces, in this order:
+a valid session cookie, and to ``None`` otherwise (sign-in, setup, an install without
+accounts). ``/api/health`` is never refused, but its session is still resolved so an admin
+gets the deep report's details. It also enforces, in this order:
 
 1. the legacy shared password (HTTP Basic) while no account exists and ``APP_PASSWORD`` is set;
 2. sign-in for every ``/api`` route except the public auth endpoints and ``/api/health``
@@ -118,6 +119,18 @@ def _basic_password_ok(headers: Headers, password: str) -> bool:
     return hmac.compare_digest(given.encode(), password.encode())
 
 
+def _health_user(token: str) -> "service.AuthUser | None":
+    try:
+        if service.auth_mode() != "accounts":
+            return None
+        resolved = service.resolve_session(token)
+    except Exception:  # noqa: BLE001 - the health check reports the database itself
+        return None
+    if resolved is None or resolved.user.must_change_password:
+        return None
+    return resolved.user
+
+
 class AuthMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -131,6 +144,11 @@ class AuthMiddleware:
         state["auth_session_id"] = None
         path: str = scope.get("path", "")
         if path == HEALTH_PATH:
+            # Never refused, but a signed-in admin gets the deep report's details: resolve the
+            # session without enforcing anything (a broken database must not fail the check).
+            token = cookie_parser(Headers(scope=scope).get("cookie", "")).get(SESSION_COOKIE, "")
+            if token:
+                state["user"] = await anyio.to_thread.run_sync(_health_user, token)
             await self.app(scope, receive, send)
             return
 

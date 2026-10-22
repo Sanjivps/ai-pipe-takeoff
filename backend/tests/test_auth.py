@@ -221,11 +221,41 @@ def test_admin_bootstrap_from_environment(monkeypatch):
             assert len(list(s.scalars(select(User)))) == 1
 
 
-def test_admin_bootstrap_with_a_weak_password_is_skipped(monkeypatch):
+def test_admin_bootstrap_with_a_weak_password_refuses_to_start(monkeypatch):
     monkeypatch.setenv("ADMIN_EMAIL", "ops@example.com")
     monkeypatch.setenv("ADMIN_PASSWORD", "short")
+    reset_settings()
+    with pytest.raises(RuntimeError, match="ADMIN_EMAIL / ADMIN_PASSWORD rejected"):
+        with TestClient(_app()):
+            pass
+
+
+@pytest.mark.parametrize("email, password, match", [
+    ("admin@scan_set", "AdminPass-12345", "rejected: Enter a valid email address"),  # passes a '*@*' check
+    ("ops@example.com", "", "Set both ADMIN_EMAIL and ADMIN_PASSWORD"),
+    ("", "AdminPass-12345", "Set both ADMIN_EMAIL and ADMIN_PASSWORD"),
+])
+def test_admin_bootstrap_fails_closed_with_auth_required(monkeypatch, email, password, match):
+    """A rejected bootstrap admin must not leave a hosted install in public first-run setup mode."""
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("ADMIN_EMAIL", email)
+    monkeypatch.setenv("ADMIN_PASSWORD", password)
+    reset_settings()
+    db.init_db()
+    with pytest.raises(RuntimeError, match=match):
+        service.bootstrap_admin_from_env()
+    with pytest.raises(RuntimeError):
+        with TestClient(_app()):
+            pass
+    assert service.auth_mode() == "setup"  # nothing was created; the server never came up
+
+    # Once an account exists the variables are ignored (bootstrap.sh blanks ADMIN_PASSWORD).
+    with db.new_session() as s:
+        service.setup_first_admin(s, email="owner@example.com", name="Owner", password="a long owner secret")
+    service.reset_cache()
+    assert service.bootstrap_admin_from_env() is None
     with TestClient(_app()) as c:
-        assert c.get("/api/auth/status").json()["mode"] == "open"
+        assert c.get("/api/auth/status").json()["mode"] == "accounts"
 
 
 # ------------------------------------------------------------------------ sign-in and sessions

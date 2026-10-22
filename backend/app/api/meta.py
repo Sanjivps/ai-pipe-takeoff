@@ -36,9 +36,10 @@ def llm_reason() -> str | None:
         return "disabled_by_server"
 
 
-@router.get("/health", response_model=None)
+@router.api_route("/health", methods=["GET", "HEAD"], response_model=None)
 def health(request: Request, deep: bool = False) -> Any:
     """Liveness (``status: ok``); ``?deep=1`` runs every operational check (503 on a failure).
+    ``HEAD`` answers the same status code, for uptime monitors and load balancers that use it.
 
     The deep report's details (sentences, numbers) go to admins, loopback callers and anyone
     sending ``X-Health-Token`` (``HEALTH_TOKEN``); others get the statuses only.

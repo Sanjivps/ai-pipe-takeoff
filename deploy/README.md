@@ -49,14 +49,22 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
    ```
 
    The first build takes 3–6 minutes. At the end it prints the admin sign-in **once** (the
-   password is then removed from `deploy/.env`) and the health-check token.
+   password is then removed from `deploy/.env`) and the health-check token. `--admin` must be
+   a full e-mail address (`you@company.com`); if the app rejects the admin (a bad address or a
+   weak password in the manual route) it refuses to start rather than open a public
+   first-run setup page, and bootstrap stops with the password still in `deploy/.env`
+   (`deploy/ctl.sh logs app` says why).
 4. **Sign in** at `https://takeoff.yourcompany.com`, change the password (account menu), and
    add the team under *Manage users* (admin, estimator or view-only).
 5. **Off-site backups** (strongly recommended: a backup on the same disk does not survive
-   losing the server). In `deploy/.env`:
+   losing the server). `RCLONE_REMOTE` goes in `deploy/.env`; the bucket's keys go in
+   `deploy/.env.backup` (from `deploy/env.backup.example`; bootstrap creates it, `chmod 600`),
+   which only the backup service loads, so the internet-facing app never holds them:
 
    ```ini
+   # deploy/.env
    RCLONE_REMOTE=offsite:your-bucket/estimator
+   # deploy/.env.backup
    RCLONE_CONFIG_OFFSITE_TYPE=s3
    RCLONE_CONFIG_OFFSITE_PROVIDER=AWS            # Backblaze: B2 type, or S3 provider "Other" + endpoint
    RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=...
@@ -70,8 +78,9 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
    versioning or object lock protects against a compromised server deleting backups.
 6. **Uptime monitor.** Point any external monitor (Uptime Kuma, UptimeRobot, Better Stack,
    Pingdom ...) at `https://takeoff.yourcompany.com/api/health?deep=1`, every 1–5 minutes,
-   alerting on any status other than 200. Optionally add a heartbeat check for the backups
-   (`BACKUP_HEARTBEAT_URL`, e.g. a Healthchecks.io check with a 1-day period and 2-hour grace).
+   alerting on any status other than 200 (GET or HEAD both work). Optionally add a heartbeat
+   check for the backups (`BACKUP_HEARTBEAT_URL` in `deploy/.env.backup`, e.g. a
+   Healthchecks.io check with a 1-day period and 2-hour grace).
    See [`docs/OPERATIONS.md`](../docs/OPERATIONS.md) › Monitoring.
 
 `deploy/ctl.sh status` shows the containers and every health check:
@@ -84,6 +93,7 @@ overall: OK  (version 0.1.0, up 0.4 h)
   jobs      ok    0 running, 0 queued, 0 failed in the last 24 h
   backups   ok    Newest backup 0.4 h old (1 kept, copied off-site)
   ai        ok    AI assists off (no_key)
+  auth      ok    Sign-in with user accounts
 ```
 
 ### Manual route (any Linux with Docker)
@@ -93,14 +103,21 @@ cp deploy/env.example deploy/.env && chmod 600 deploy/.env
 $EDITOR deploy/.env          # DOMAIN, ACME_EMAIL, ADMIN_EMAIL, ADMIN_PASSWORD, HEALTH_TOKEN (openssl rand -hex 24)
 deploy/ctl.sh up             # builds, starts, waits until healthy
 # after the first start: blank ADMIN_PASSWORD in deploy/.env (the account exists now)
+cp deploy/env.backup.example deploy/.env.backup && chmod 600 deploy/.env.backup   # off-site keys
 ```
+
+The app refuses to start when `ADMIN_EMAIL` / `ADMIN_PASSWORD` is half set or rejected (an
+address without a dot in the domain, a password under 8 characters) and no account exists
+yet: `deploy/ctl.sh up` then shows the logs. Leave both empty to create the admin on the
+first-run setup page instead (`deploy/ctl.sh status` warns until it exists).
 
 `deploy/ctl.sh compose <args>` runs any other `docker compose` command against the
 production file, e.g. `deploy/ctl.sh compose ps`.
 
 ### Settings worth knowing
 
-All in `deploy/.env` (documented in `deploy/env.example`); apply changes with
+All in `deploy/.env` (documented in `deploy/env.example`), except the backup service's
+secrets in `deploy/.env.backup` (`deploy/env.backup.example`); apply changes with
 `deploy/ctl.sh up`.
 
 | Setting | Default | |
@@ -157,8 +174,11 @@ deploy/ctl.sh backups                                    # list archives + last 
 deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 ```
 
-`restore` asks for confirmation, takes a safety backup of the current data, stops the app,
-verifies and restores the archive, and starts the app again. Everyone signs in again.
+`restore` asks for confirmation, takes a safety backup of the current data (without pruning,
+so the archive being restored is never deleted), stops the app, verifies the archive, checks
+there is room to unpack it next to the current data, restores it and starts the app again.
+Everyone signs in again. If the restore step fails the site is started again on the data it
+had (nothing is deleted before the archive is verified and unpacked).
 
 **From off-site** (the server's own copies are gone):
 

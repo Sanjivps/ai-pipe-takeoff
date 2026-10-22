@@ -117,7 +117,8 @@ people are working.
 
 **Production install.** Backups run by themselves: every night (`BACKUP_TIME`, 02:30 UTC by
 default), before every upgrade and restore, each one verified, the newest `BACKUP_KEEP` (14)
-kept, and copied off-site once the off-site bucket is configured in `deploy/.env`
+kept, and copied off-site once the off-site bucket is configured (`deploy/.env` and
+`deploy/.env.backup`)
 ([deploy/README.md](../deploy/README.md) › Install, step 5: do this, a backup on the same disk
 does not survive losing the server).
 

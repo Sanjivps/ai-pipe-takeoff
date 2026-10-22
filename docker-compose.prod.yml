@@ -7,6 +7,10 @@
 #
 # Only Caddy publishes ports (80, 443). The app answers on the internal network only, and
 # the backup service shares the data volume with it.
+#
+# Secrets are split by who needs them: the off-site bucket keys and the backup heartbeat URL
+# live in deploy/.env.backup (deploy/env.backup.example), loaded by the backup service only;
+# the internet-facing app never sees them, and the backup service never sees the AI key.
 
 name: estimator
 
@@ -37,6 +41,13 @@ services:
       # Only Caddy can reach the app (internal network): trust its X-Forwarded-For / -Proto,
       # so sign-in rate limits and logs see the real client address and HTTPS.
       FORWARDED_ALLOW_IPS: "*"
+      # Backup-only secrets, blanked in case an older deploy/.env still carries them.
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: ""
+      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: ""
+      RCLONE_CONFIG_OFFSITE_SESSION_TOKEN: ""
+      RCLONE_CONFIG_OFFSITE_ACCOUNT: ""
+      RCLONE_CONFIG_OFFSITE_KEY: ""
+      BACKUP_HEARTBEAT_URL: ""
     volumes:
       - data:/data
       - backups:/backups:ro
@@ -106,10 +117,13 @@ services:
     env_file:
       - path: deploy/.env
         required: true
+      - path: deploy/.env.backup  # off-site bucket keys, heartbeat URL (this service only)
+        required: false
     environment:
       DATA_DIR: /data
       BACKUP_DIR: /backups
       LOG_FORMAT: json
+      ANTHROPIC_API_KEY: ""  # the backups never call the AI
     volumes:
       - data:/data
       - backups:/backups

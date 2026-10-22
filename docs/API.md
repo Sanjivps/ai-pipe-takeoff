@@ -35,8 +35,8 @@ while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
 ## Meta
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/health` | | `{"status":"ok","llm_available":bool,"version":str}` |
-| GET | `/health?deep=1` | | `HealthReport` (`app/schemas_ops.py`): `status` ok/warn/fail, `version`, `uptime_s`, `checks` (`database`, `disk`, `ocr`, `jobs`, `backups`, `ai`, each `{status, detail, data}`) and `alerts`; **503 when any check fails**. `detail`/`data`/`alerts` only for admins, loopback callers and header `X-Health-Token: $HEALTH_TOKEN` (others get statuses only). See docs/OPERATIONS.md |
+| GET, HEAD | `/health` | | `{"status":"ok","llm_available":bool,"version":str}` (HEAD: same status, no body) |
+| GET, HEAD | `/health?deep=1` | | `HealthReport` (`app/schemas_ops.py`): `status` ok/warn/fail, `version`, `uptime_s`, `checks` (`database`, `disk`, `ocr`, `jobs`, `backups`, `ai`, `auth`, each `{status, detail, data}`) and `alerts`; **503 when any check fails**. `detail`/`data`/`alerts` only for signed-in admins (the session cookie is read, never required), loopback callers and header `X-Health-Token: $HEALTH_TOKEN` (others get statuses only). See docs/OPERATIONS.md |
 | GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "llm_reason": "no_key" \| "disabled_by_server" \| "key_rejected" \| null, "max_upload_mb": int, "max_pages": int}` |
 
 ## Accounts

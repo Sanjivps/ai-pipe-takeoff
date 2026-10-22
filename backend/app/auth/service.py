@@ -252,23 +252,32 @@ def setup_first_admin(session: Session, *, email: str, name: str, password: str)
 
 def bootstrap_admin_from_env(settings: Settings | None = None) -> Optional[User]:
     """Headless deploys: create ``ADMIN_EMAIL`` / ``ADMIN_PASSWORD`` as the first admin when no
-    account exists yet. Does nothing once any account exists (change passwords in the app)."""
+    account exists yet. Does nothing once any account exists (change passwords in the app), so
+    the blanked ``ADMIN_PASSWORD`` that ``deploy/bootstrap.sh`` leaves behind is harmless.
+
+    Fails closed: with no account yet, half the pair or a pair the account rules reject raises
+    ``RuntimeError``, so the server refuses to start instead of serving a first-run setup page
+    anyone could claim (``AUTH_REQUIRED``).
+    """
     settings = settings or get_settings()
-    if not (settings.ADMIN_EMAIL and settings.ADMIN_PASSWORD):
-        if settings.ADMIN_EMAIL or settings.ADMIN_PASSWORD:
-            log.warning("Set both ADMIN_EMAIL and ADMIN_PASSWORD to create the first admin; ignoring.")
+    if not (settings.ADMIN_EMAIL or settings.ADMIN_PASSWORD):
         return None
     with db.new_session() as session:
         if session.scalar(select(User.id).limit(1)) is not None:
             return None
+        if not (settings.ADMIN_EMAIL and settings.ADMIN_PASSWORD):
+            raise RuntimeError(
+                "Set both ADMIN_EMAIL and ADMIN_PASSWORD to create the first admin (or neither, and create it "
+                "on the first-run setup page)."
+            )
         try:
             user = setup_first_admin(
                 session, email=settings.ADMIN_EMAIL, name=settings.ADMIN_NAME or "Administrator",
                 password=settings.ADMIN_PASSWORD,
             )
         except ServiceError as exc:
-            log.error("ADMIN_EMAIL / ADMIN_PASSWORD not used: %s", exc.detail)
-            return None
+            log.error("ADMIN_EMAIL / ADMIN_PASSWORD rejected: %s", exc.detail)
+            raise RuntimeError(f"ADMIN_EMAIL / ADMIN_PASSWORD rejected: {exc.detail}") from exc
         return user
 
 
