@@ -236,7 +236,7 @@ export function useCompareDownload(id: string | undefined) {
       try {
         const [url, fallback] = downloadUrl(id, kind);
         const filename = await downloadFile(url, fallback);
-        toast.success('Download ready', filename);
+        toast.success('File downloaded', filename);
       } catch (error) {
         if (!isAbortError(error)) {
           toast.error(`Couldn’t download the ${DOWNLOAD_LABELS[kind]}`, errorMessage(error));

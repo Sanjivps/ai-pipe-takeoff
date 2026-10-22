@@ -3,7 +3,7 @@
  * estimator-completed manual takeoff (scope section 4, Phase 1).
  *
  * Upload the estimator's spreadsheet (.xlsx / .csv) → check how its columns were read →
- * see ours vs manual by system and size, fittings, valves and fixtures, with statuses,
+ * see the takeoff vs manual by system and size, fittings, valves and fixtures, with statuses,
  * filters and traceability → export the comparison workbook or the feasibility report.
  * The comparison is recomputed from the current takeoff, so corrections made on the
  * drawings show up here at once.
@@ -69,7 +69,8 @@ import {
   CATEGORY_LABELS,
   filterRows,
   groupRows,
-  reasonsSummary,
+  linesCompared,
+  notComparedSummary,
   STATUS_FILTERS,
   statusCount,
   type CategoryFilter,
@@ -112,7 +113,7 @@ export function CompareTab() {
       const { compared, not_compared } = detail.stats;
       toast.success(
         'Manual takeoff uploaded',
-        `${formatInteger(compared)} lines compared${not_compared ? `, ${formatInteger(not_compared)} not compared` : ''}.`,
+        `${linesCompared(compared)}${not_compared ? `, ${formatInteger(not_compared)} not compared` : ''}.`,
       );
     } catch {
       /* reported by the mutation's error toast */
@@ -230,7 +231,7 @@ function UploadFirst({ onFile, busy }: { onFile: (file: File) => void; busy: boo
             ? 'Finding the header row and the columns'
             : 'Excel (.xlsx) or CSV, up to 20 MB. Any layout works.'
         }
-        className="h-full min-h-60"
+        className="h-full min-h-60 justify-center"
       />
       <div className="flex h-full flex-col gap-3 rounded-md border border-line bg-surface p-5 text-sm text-ink-muted">
         <h3 className="text-base font-semibold text-ink">What gets compared</h3>
@@ -335,9 +336,9 @@ function BenchmarkCard({
             </p>
             <p className="num flex flex-wrap items-center gap-x-2 text-xs text-ink-muted">
               <span>
-                {formatInteger(stats.compared)} lines compared
+                {linesCompared(stats.compared)}
                 {stats.not_compared > 0
-                  ? ` · ${formatInteger(stats.not_compared)} not compared (${reasonsSummary(stats.not_compared_by_reason)})`
+                  ? ` · ${notComparedSummary(stats.not_compared, stats.not_compared_by_reason)}`
                   : ''}
               </span>
               <MetaDot />
@@ -385,8 +386,8 @@ function BenchmarkCard({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button variant="primary" leftIcon={<FileText />} onClick={() => setReportOpen(true)}>
-            Feasibility report
+          <Button leftIcon={<FileText />} onClick={() => setReportOpen(true)}>
+            Open feasibility report
           </Button>
           {canEdit ? (
             <DropdownMenu>

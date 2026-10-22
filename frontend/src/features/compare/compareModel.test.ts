@@ -8,6 +8,8 @@ import {
   formatPct,
   groupRows,
   mappingProblem,
+  linesCompared,
+  notComparedSummary,
   reasonsSummary,
   rolesByColumn,
   setColumnRole,
@@ -198,9 +200,23 @@ describe('tolerances', () => {
     expect(toleranceSummary(next)).toBe('Pipe ±10%, counts ±5%');
   });
 
-  it('summarizes reasons', () => {
+  it('summarizes reasons, count first', () => {
     expect(reasonsSummary({ subtotal: 9, insulation: 1, hangers: 2 })).toBe(
-      'subtotal rows 9, hangers and supports 2, insulation 1',
+      '9 subtotal rows, 2 hangers and supports, 1 insulation',
     );
+    expect(reasonsSummary({ pipe_in_pieces: 2 })).toBe('2 pipe in pieces (EA)');
+    expect(reasonsSummary({ subtotal: 1, formula: 1 })).toBe(
+      '1 subtotal row, 1 formula without a saved value',
+    );
+  });
+
+  it('counts compared and skipped lines in words', () => {
+    expect(linesCompared(1)).toBe('1 line compared');
+    expect(linesCompared(1204)).toBe('1,204 lines compared');
+    expect(notComparedSummary(4, { subtotal: 4 })).toBe('4 subtotal rows not compared');
+    expect(notComparedSummary(6, { subtotal: 4, labor_pricing: 2 })).toBe(
+      '6 not compared: 4 subtotal rows, 2 labor and pricing',
+    );
+    expect(notComparedSummary(3, {})).toBe('3 not compared');
   });
 });

@@ -1,6 +1,6 @@
 /**
- * The comparison, row by row: grouped by category and system, ours vs the manual takeoff,
- * the difference and a colored status. Each row traces back to the drawings (our sheets,
+ * The comparison, row by row: grouped by category and system, the takeoff vs the manual takeoff,
+ * the difference and a colored status. Each row traces back to the drawings (the takeoff's sheets,
  * "Show on drawing") and to the spreadsheet rows it came from.
  */
 import { ScanEye } from 'lucide-react';
@@ -75,7 +75,7 @@ export function ComparisonTable({
           <TR>
             <TH className="group-data-[dense]/table:pl-4">Item</TH>
             <TH numeric width={104}>
-              Ours
+              Takeoff
             </TH>
             <TH numeric width={104}>
               Manual
@@ -215,7 +215,7 @@ function Sources({ row }: { row: ComparisonRow }) {
     <span className="flex flex-col gap-2 py-1">
       {ours ? (
         <span className="flex flex-col">
-          <span className="font-medium">Our takeoff</span>
+          <span className="font-medium">Takeoff</span>
           {Object.entries(row.our_by_sheet).map(([sheet, qty]) => (
             <span key={sheet} className="num">
               {sheet}: {formatAmount(qty, row.unit)} {row.unit}
@@ -243,7 +243,7 @@ function Sources({ row }: { row: ComparisonRow }) {
   return (
     <Tooltip content={details}>
       <span className="block cursor-default truncate text-xs text-ink-muted" tabIndex={0}>
-        {ours ?? <span className="text-ink-faint">Not on our sheets</span>}
+        {ours ?? <span className="text-ink-subtle">Not on any sheet</span>}
         {manual ? (
           <span className="text-ink-subtle">
             {' · '}

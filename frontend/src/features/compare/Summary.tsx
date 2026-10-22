@@ -1,6 +1,6 @@
 /**
  * The comparison at a glance: rows within tolerance as the headline, then pipe, fittings,
- * valves and fixtures as ours vs manual (two bars and the difference), and pipe per system.
+ * valves and fixtures as takeoff vs manual (two bars and the difference), and pipe per system.
  */
 import { ProgressBar } from '@/components/ui';
 import { cn } from '@/lib/cn';
@@ -38,7 +38,7 @@ export function ComparisonSummary({ comparison }: { comparison: Comparison }) {
         </p>
       </div>
       <dl
-        aria-label="Ours compared with the manual takeoff"
+        aria-label="Takeoff compared with the manual takeoff"
         className="grid grid-cols-2 divide-line md:grid-cols-4 md:divide-x [&>div]:border-line max-md:[&>div:nth-child(-n+2)]:border-b"
       >
         {comparison.categories.map((t) => (
@@ -65,8 +65,8 @@ function TotalTile({ total }: { total: ComparisonTotal }) {
             {formatPct(total.difference_pct)}
           </span>
         </span>
-        <span className="grid grid-cols-[48px_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
-          <span className="text-ink-subtle">Ours</span>
+        <span className="grid grid-cols-[56px_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
+          <span className="text-ink-subtle">Takeoff</span>
           <Bar fraction={total.ours / max} className="bg-accent" />
           <span className="num text-right text-ink-muted">{formatAmount(total.ours, 'EA')}</span>
           <span className="text-ink-subtle">Manual</span>
@@ -95,13 +95,13 @@ function Bar({ fraction, className }: { fraction: number; className: string }) {
   );
 }
 
-/** Pipe LF per system, ours vs manual, with the difference. Full names, two columns. */
+/** Pipe LF per system, takeoff vs manual, with the difference. Full names, two columns. */
 export function SystemStrip({ totals }: { totals: ComparisonTotal[] }) {
   const vocab = useVocabulary();
   const header = (
     <div className="grid grid-cols-[minmax(0,1fr)_72px_72px_72px] gap-3 border-b border-line px-2 pb-1.5 text-xs font-medium text-ink-muted">
       <span>System</span>
-      <span className="text-right">Ours</span>
+      <span className="text-right">Takeoff</span>
       <span className="text-right">Manual</span>
       <span className="text-right">Difference</span>
     </div>

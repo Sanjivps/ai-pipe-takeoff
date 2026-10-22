@@ -17,17 +17,17 @@ export const STATUS_ORDER: readonly RowStatus[] = ['match', 'over', 'under', 'mi
 
 export const STATUS_META: Record<RowStatus, { label: string; tone: BadgeTone; hint: string }> = {
   match: { label: 'Match', tone: 'success', hint: 'Within tolerance' },
-  over: { label: 'Over', tone: 'warning', hint: 'Our takeoff has more than the manual takeoff' },
-  under: { label: 'Under', tone: 'warning', hint: 'Our takeoff has less than the manual takeoff' },
+  over: { label: 'Over', tone: 'warning', hint: 'The takeoff has more than the manual takeoff' },
+  under: { label: 'Under', tone: 'warning', hint: 'The takeoff has less than the manual takeoff' },
   missing: {
-    label: 'Missing in ours',
+    label: 'Only in manual',
     tone: 'danger',
-    hint: 'In the manual takeoff only: not detected, or a different size or system on the drawings',
+    hint: 'Only in the manual takeoff: not found on the drawings, or found with a different size or system',
   },
   extra: {
-    label: 'Not in manual',
+    label: 'Only in takeoff',
     tone: 'info',
-    hint: 'In our takeoff only: confirm it on the drawing (possible false positive or a manual miss)',
+    hint: 'Only in the takeoff. Check it on the drawing: it may be a detection error, or the manual takeoff missed it.',
   },
 };
 
@@ -50,8 +50,8 @@ export type StatusFilter = 'all' | 'differences' | 'missing' | 'extra';
 export const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'differences', label: 'Differences' },
-  { value: 'missing', label: 'Missing in ours' },
-  { value: 'extra', label: 'Not in manual' },
+  { value: 'missing', label: 'Only in manual' },
+  { value: 'extra', label: 'Only in takeoff' },
 ];
 
 export type CategoryFilter = 'all' | CompareCategory;
@@ -172,7 +172,7 @@ export function formatAmount(value: number, unit: 'LF' | 'EA'): string {
   return formatNumber(value, unit === 'LF' ? { digits: 1, minDigits: 1 } : { digits: 0 });
 }
 
-/** `+12.5`, `−3`, `0` (difference = ours − manual). */
+/** `+12.5`, `−3`, `0` (difference = takeoff − manual). */
 export function formatDifference(value: number, unit: 'LF' | 'EA'): string {
   const small = unit === 'LF' ? 0.05 : 0.5;
   if (Math.abs(value) < small) return '0';
@@ -186,7 +186,7 @@ export function formatPct(value: number | null | undefined): string {
   return `${value > 0 ? '+' : '−'}${formatNumber(Math.abs(value), { digits: 1 })}%`;
 }
 
-/** Where a row's numbers come from: our sheets and the manual takeoff's rows. */
+/** Where a row's numbers come from: the takeoff's sheets and the manual takeoff's rows. */
 export function sourcesText(row: ComparisonRow): string {
   const ours = row.our_sheets.length ? row.our_sheets.join(', ') : null;
   const manual = row.manual_refs.length
@@ -361,9 +361,42 @@ export const ATTENTION_REASONS = new Set([
   'count_in_lf',
 ]);
 
+/** Labels that are plural nouns, in the singular (for a count of 1). */
+const REASON_SINGULAR: Record<string, string> = {
+  subtotal: 'Subtotal row',
+  formula: 'Formula without a saved value',
+  count_in_lf: 'Counted item in LF',
+};
+
+/** A reason label after its count: "Subtotal rows" -> "subtotal rows"; "EA" keeps its case. */
+const reasonPhrase = (code: string, n: number) => {
+  const label = (n === 1 ? REASON_SINGULAR[code] : undefined) ?? REASON_LABELS[code] ?? code;
+  return /^[A-Z][a-z]/.test(label) ? label[0]!.toLowerCase() + label.slice(1) : label;
+};
+
+/** "3 subtotal rows, 2 labor and pricing": the count first, most frequent reason first. */
 export function reasonsSummary(byReason: Record<string, number>): string {
-  const parts = Object.entries(byReason)
+  return Object.entries(byReason)
+    .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1])
-    .map(([code, n]) => `${(REASON_LABELS[code] ?? code).toLowerCase()} ${n}`);
-  return parts.join(', ');
+    .map(([code, n]) => `${formatNumber(n, { digits: 0 })} ${reasonPhrase(code, n)}`)
+    .join(', ');
+}
+
+/** "1 line compared", "75 lines compared". */
+export function linesCompared(n: number): string {
+  return `${formatNumber(n, { digits: 0 })} ${n === 1 ? 'line' : 'lines'} compared`;
+}
+
+/**
+ * The manual-takeoff lines left out, in one phrase: "4 subtotal rows not compared" when they
+ * share one reason, else "6 not compared: 4 subtotal rows, 2 labor and pricing".
+ */
+export function notComparedSummary(total: number, byReason: Record<string, number>): string {
+  const reasons = reasonsSummary(byReason);
+  const kinds = Object.values(byReason).filter((n) => n > 0);
+  if (kinds.length === 1 && kinds[0] === total) return `${reasons} not compared`;
+  return reasons
+    ? `${formatNumber(total, { digits: 0 })} not compared: ${reasons}`
+    : `${formatNumber(total, { digits: 0 })} not compared`;
 }

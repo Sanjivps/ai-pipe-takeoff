@@ -66,7 +66,7 @@ export function TolerancesPopover({
           <div>
             <h3 className="text-sm font-semibold text-ink">When is it a match?</h3>
             <p className="mt-0.5 text-xs text-ink-subtle">
-              A row matches when our quantity is this close to the manual takeoff’s.
+              A row matches when the takeoff’s quantity is this close to the manual takeoff’s.
             </p>
           </div>
           <label className="flex items-center justify-between gap-4 text-sm">

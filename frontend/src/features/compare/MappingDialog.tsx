@@ -255,7 +255,7 @@ function WorksheetEditor({
                       key={col}
                       className={cn(
                         'max-w-64 truncate border-b border-l border-line px-2 py-1',
-                        roles.has(col) ? 'text-ink' : 'text-ink-faint',
+                        roles.has(col) ? 'text-ink' : 'text-ink-subtle',
                       )}
                       title={cells[col] ?? ''}
                     >

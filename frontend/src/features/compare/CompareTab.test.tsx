@@ -84,12 +84,12 @@ describe('CompareTab', () => {
 
     expect(await screen.findByText('Estimator A')).toBeInTheDocument();
     expect(
-      screen.getByText(/8 lines compared · 2 not compared \(subtotal rows 1, insulation 1\)/),
+      screen.getByText(/8 lines compared · 2 not compared: 1 subtotal row, 1 insulation/),
     ).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Comparison rows' });
     expect(within(table).getByText('Under')).toBeInTheDocument();
-    expect(within(table).getByText('Missing in ours')).toBeInTheDocument();
-    expect(within(table).getByText('Not in manual')).toBeInTheDocument();
+    expect(within(table).getByText('Only in manual')).toBeInTheDocument();
+    expect(within(table).getByText('Only in takeoff')).toBeInTheDocument();
     expect(within(table).getByText('−31.3%')).toBeInTheDocument();
     expect(within(table).getByText('Floor Drain')).toBeInTheDocument();
 
@@ -105,7 +105,7 @@ describe('CompareTab', () => {
     const { user } = renderRoute(URL);
     await screen.findByText('Floor Drain');
 
-    await user.click(screen.getByRole('radio', { name: 'Missing in ours (1)' }));
+    await user.click(screen.getByRole('radio', { name: 'Only in manual (1)' }));
     expect(screen.getByText('3/4" Valve')).toBeInTheDocument();
     expect(screen.queryByText('Floor Drain')).not.toBeInTheDocument();
 
@@ -227,7 +227,7 @@ describe('CompareTab', () => {
       },
     });
     const { user } = renderRoute(URL);
-    await user.click(await screen.findByRole('button', { name: 'Feasibility report' }));
+    await user.click(await screen.findByRole('button', { name: 'Open feasibility report' }));
     const frame = await screen.findByTitle('Feasibility report');
     await waitFor(() =>
       expect(frame.getAttribute('srcdoc')).toContain('Feasibility report — Riverside MOB'),

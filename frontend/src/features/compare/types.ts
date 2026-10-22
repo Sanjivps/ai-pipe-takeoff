@@ -22,7 +22,7 @@ export type ColumnRole =
 
 export type LineCategory = 'pipe' | 'fitting' | 'valve' | 'fixture' | 'other';
 export type CompareCategory = 'pipe' | 'fitting' | 'valve' | 'fixture';
-/** `missing` = only in the manual takeoff; `extra` = only in ours. */
+/** `missing` = only in the manual takeoff; `extra` = only in the takeoff. */
 export type RowStatus = 'match' | 'over' | 'under' | 'missing' | 'extra';
 
 export interface WorksheetMapping {
