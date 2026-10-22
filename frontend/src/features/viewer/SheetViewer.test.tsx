@@ -10,6 +10,7 @@ import type { PipeOut, SheetDetail } from '@/api/types';
 import {
   makeFitting,
   makeFixture,
+  makeJob,
   makeMeta,
   makePipe,
   makeSheet,
@@ -521,6 +522,51 @@ describe('SheetViewer', () => {
       expect(grid.querySelectorAll('tbody tr[aria-selected="true"]')).toHaveLength(2),
     );
     expect(screen.getByRole('complementary', { name: 'Selection' })).toHaveTextContent(/2 pipes/);
+  });
+
+  it('after deleting the focused row, focuses the next row (or the previous one at the end)', async () => {
+    const { user, state } = setup();
+    const table = await screen.findByRole('region', { name: 'Items' });
+    const grid = within(table).getByRole('grid', { name: 'Pipes' });
+    const rowAt = (i: number) => grid.querySelector<HTMLElement>(`tr[data-index="${i}"]`);
+    const keys = () => [...grid.querySelectorAll('tbody tr[data-index]')].map((r) => r.textContent);
+    const before = keys();
+    await user.click(rowAt(0)!);
+    expect(rowAt(0)).toHaveFocus();
+    await user.keyboard('{Delete}');
+    await waitFor(() => expect(state.detail.pipes).toHaveLength(2));
+    await waitFor(() => expect(keys()).toHaveLength(2));
+    // The row that was second is now first, focused and selected.
+    await waitFor(() => expect(rowAt(0)).toHaveFocus());
+    expect(rowAt(0)!.textContent).toBe(before[1]);
+    expect(rowAt(0)).toHaveAttribute('aria-selected', 'true');
+
+    // Deleting the last row moves up to the one before it.
+    await user.click(rowAt(1)!);
+    await user.keyboard('{Delete}');
+    await waitFor(() => expect(keys()).toHaveLength(1));
+    await waitFor(() => expect(rowAt(0)).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('re-analyzes the sheet from More actions after saying what is kept', async () => {
+    const posted: unknown[] = [];
+    const { user } = setup(detail(), {
+      [`POST /api/sheets/${SHEET_ID}/reanalyze`]: ({ body }) => {
+        posted.push(body);
+        return makeJob({ kind: 'reanalyze_sheet', sheet_id: SHEET_ID, status: 'queued' });
+      },
+    });
+    await screen.findByRole('region', { name: 'Items' });
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Re-analyze sheet…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Re-analyze P1.0A?' });
+    expect(dialog).toHaveTextContent(
+      'Detection runs again on this sheet. Your corrections and items you marked verified are kept.',
+    );
+    expect(posted).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: 'Re-analyze sheet' }));
+    await waitFor(() => expect(posted).toEqual([{ keep_reviewed: true }]));
   });
 
   it('switches item type with the arrow keys on the tabs', async () => {

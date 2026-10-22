@@ -285,7 +285,7 @@ const TABS: { kind: ItemKind; label: string }[] = [
 const BAR_H = 44;
 
 export function ItemsTable() {
-  const { store, actions } = useViewerServices();
+  const { store, actions, readOnly = false } = useViewerServices();
   const model = useViewerModel();
   const open = useViewer((s) => s.tableOpen);
   const tab = useViewer((s) => s.tableTab);
@@ -411,6 +411,36 @@ export function ItemsTable() {
     row.focus({ preventScroll: true });
   });
 
+  // Deleted from a focused row: focus (and select) the next row that is still there, or the
+  // previous one when the last row went; with no rows left, the item-type tab. Never the page.
+  const afterDelete = useRef<{ index: number; rows: readonly AnyItem[]; at: number } | null>(null);
+  useLayoutEffect(() => {
+    const pending = afterDelete.current;
+    if (!pending || pending.rows === rows) return;
+    // The delete failed or never happened: stop waiting for it.
+    if (Date.now() - pending.at > 5000) {
+      afterDelete.current = null;
+      return;
+    }
+    const keyOf = (e: AnyItem) => itemKey(e.kind, e.item.id);
+    const focused = pending.rows[pending.index];
+    const still = new Set(rows.map(keyOf));
+    // Rows refreshed for another reason: keep waiting until the row is gone.
+    if (!focused || still.has(keyOf(focused))) return;
+    afterDelete.current = null;
+    const next =
+      pending.rows.slice(pending.index + 1).find((e) => still.has(keyOf(e))) ??
+      [...pending.rows.slice(0, pending.index)].reverse().find((e) => still.has(keyOf(e)));
+    if (!next) {
+      tabRefs.current[tab]?.focus();
+      return;
+    }
+    moveTo(
+      rows.findIndex((e) => keyOf(e) === keyOf(next)),
+      false,
+    );
+  }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const onSort = (key: SortKey) =>
     setSort((s) =>
       !s || s.key !== key ? { key, dir: 'asc' } : s.dir === 'asc' ? { key, dir: 'desc' } : null,
@@ -481,6 +511,12 @@ export function ItemsTable() {
     if (target !== undefined && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       moveTo(target, e.shiftKey);
+      return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !readOnly && selection.has(key)) {
+      // The viewer's Delete shortcut removes the selection; once the row is gone, the focus
+      // moves to the next row (see below) instead of falling back to the page.
+      afterDelete.current = { index, rows, at: Date.now() };
       return;
     }
     if (e.key === 'Enter' || e.key === ' ') {
@@ -643,7 +679,7 @@ export function ItemsTable() {
               <Checkbox
                 checked={hideReference}
                 onCheckedChange={(v) => store.set({ hideReference: v })}
-                label={`Hide reference only (${formatInteger(referenceCount)})`}
+                label={`Hide reference-only items (${formatInteger(referenceCount)})`}
                 className="text-xs max-lg:hidden"
               />
             ) : null}

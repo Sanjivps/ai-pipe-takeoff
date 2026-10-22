@@ -3,7 +3,7 @@
  * Fields show the shared value, or "Mixed" when the selection disagrees.
  */
 import { CircleCheck, Crosshair, Trash2 } from 'lucide-react';
-import { useId } from 'react';
+import { Fragment, useId } from 'react';
 
 import { Button, Checkbox, Field, IconButton, Kbd } from '@/components/ui';
 import { formatInteger } from '@/lib/format';
@@ -58,11 +58,12 @@ export function MultiInspector({
   const unverified = entries.filter((e) => e.item.status !== 'verified').length;
   const totalFt = pipes.reduce((sum, p) => sum + (p.length_ft ?? 0), 0);
   const referenceCount = entries.filter((e) => itemReference(reference, e.kind, e.item)).length;
-  const summary = [
-    pipes.length > 0 ? `${formatLengthFtIn(totalFt)} of pipe` : null,
-    flagged > 0 ? `${formatInteger(flagged)} need review` : null,
-    referenceCount > 0 ? `${formatInteger(referenceCount)} reference only` : null,
-  ].filter(Boolean);
+  // Figures in tabular digits; the words stay in the text face ("reference-only").
+  const summary: [string, string][] = [];
+  if (pipes.length > 0) summary.push([formatLengthFtIn(totalFt), 'of pipe']);
+  if (flagged > 0)
+    summary.push([formatInteger(flagged), flagged === 1 ? 'needs review' : 'need review']);
+  if (referenceCount > 0) summary.push([formatInteger(referenceCount), 'reference-only']);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -71,7 +72,16 @@ export function MultiInspector({
           <p className="num text-xs text-ink-subtle">{formatInteger(entries.length)} selected</p>
           <h2 className="text-base font-semibold text-ink">{describeEntries(entries)}</h2>
           {summary.length > 0 ? (
-            <p className="num mt-1 text-xs text-ink-muted">{summary.join(' · ')}</p>
+            <p className="mt-1 text-xs text-ink-muted">
+              {summary.map(([figure, words], i) => (
+                <Fragment key={words}>
+                  {i > 0 ? ' · ' : null}
+                  <span className="whitespace-nowrap">
+                    <span className="num">{figure}</span> {words}
+                  </span>
+                </Fragment>
+              ))}
+            </p>
           ) : null}
         </div>
         <IconButton
