@@ -63,7 +63,14 @@ How (:func:`trace_image`)
    equipment / boxes, title bars under words; small closed shapes are symbols). At scan
    resolution these are drawn with pens that measure like thin pipe, so the pen classes
    alone take them for pipe (set_raster: +94 % LF before, about +0 % after). Strokes a pipe
-   label annotates, and their collinear continuation, are never tagged.
+   label annotates, and their collinear continuation, are never tagged: the nearest stroke
+   beside the label, or for a label on a leader the stroke the leader lands on. A wall's two
+   faces are each other's closest pen (a pipe along a wall is not its other face), a face
+   under a grid line still partners the other face, strokes drawn to a tag are leaders, and
+   scalloped revision-cloud edges are not dashed pens.
+10. **Fragments.** After detection (:func:`adjust_analysis`), short unlabelled solid runs
+   joined to nothing that is pipe (the pieces of a symbol, a letter, a leader) and stubs
+   shorter than a fixture connection are dropped (:func:`drop_fragments`).
 
 Confidence: everything traced from an image is less certain than vector geometry. The
 page gets :data:`WARN_RASTER_TRACED` and :func:`adjust_analysis` caps the confidence of
@@ -1608,7 +1615,15 @@ def tag_background(lines: list[_Line], shapes: Sequence[_Shape], texts: Sequence
       thickness apart, each running alongside the other for most of its length;
     * **closed outlines** (:data:`LAYER_OUTLINE`): strokes joined end to end into closed
       chains (fixtures, equipment, boxes, room outlines; a pipe run ends somewhere), and
-      strokes running from one background stroke to another (partitions inside them).
+      strokes running from one background stroke to another (partitions inside them);
+    * **leaders** (:data:`LAYER_ANNO`): short lone strokes ending on a tag (a small closed
+      shape with text inside).
+
+    Double lines pair by pen (:func:`_double_lines`): the faces of a wall are each other's
+    closest pen, so a pipe running along a wall, or a fixture edge on it, is not taken for
+    its other face; a solid stroke on a grid axis (a wall face the grid runs along) still
+    partners the other face, and thick walls of enlarged plans (up to :data:`WIDE_WALL_PT`)
+    pair when both strokes are long and drawn with one pen.
 
     A stroke a pipe label annotates (parallel to it, within :data:`LABEL_REACH_CAPS` cap
     heights, including the two sides of an inline label's gap) is never tagged, a closed
