@@ -51,9 +51,9 @@ import { useDeactivateUser, useUpdateUser, useUsers, type UserOut, type UserResu
 import { ROLE_OPTIONS } from './roles';
 import { AddUserDialog, TemporaryPasswordDialog } from './UserDialogs';
 
-/** "a viewer", "an admin", "an estimator". */
-const withArticle = (role: Role) =>
-  `${role === 'viewer' ? 'a' : 'an'} ${ROLE_LABELS[role].toLowerCase()}`;
+/** "view-only", "an admin", "an estimator": reads after "is now". */
+const roleAfterIsNow = (role: Role) =>
+  role === 'viewer' ? 'view-only' : `an ${ROLE_LABELS[role].toLowerCase()}`;
 
 /** Admins: who can sign in and what they can do. */
 export function UsersPage() {
@@ -114,7 +114,7 @@ export function UsersPage() {
       {
         onSuccess: () =>
           toast.undo('Role changed', () => update.mutate({ id: user.id, role: previous }), {
-            description: `${user.name} is now ${withArticle(role)}.`,
+            description: `${user.name} is now ${roleAfterIsNow(role)}.`,
           }),
       },
     );

@@ -205,7 +205,7 @@ describe('UserMenu', () => {
     server(makeAuthStatus({ user: makeAuthUser({ name: 'Vic Viewer', role: 'viewer' }) }));
     const { user } = renderApp('/');
     expect(await screen.findByText('View only')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Account: Vic Viewer (Viewer)' }));
+    await user.click(screen.getByRole('button', { name: 'Account: Vic Viewer (View only)' }));
     const menu = await screen.findByRole('menu');
     expect(within(menu).queryByRole('menuitem', { name: 'Manage users' })).not.toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Change password…' })).toBeInTheDocument();

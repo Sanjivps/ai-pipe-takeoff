@@ -125,6 +125,8 @@ describe('UsersPage', () => {
     expect(
       await screen.findByText('Upload drawings, review and edit takeoffs, approve, export.'),
     ).toBeInTheDocument();
+    // The role is named the way the badge names it.
+    expect(screen.getByText('View only', { selector: 'dt' })).toBeInTheDocument();
   });
 
   it('adds a user and shows the temporary password once', async () => {
@@ -138,7 +140,7 @@ describe('UsersPage', () => {
     await user.type(within(dialog).getByLabelText(/^Name/), 'Vic Viewer');
     await user.type(within(dialog).getByLabelText(/^Email/), 'vic@example.com');
     await user.click(within(dialog).getByRole('combobox'));
-    await user.click(await screen.findByRole('option', { name: /Viewer/ }));
+    await user.click(await screen.findByRole('option', { name: /View only/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Add user' }));
 
     const shown = await screen.findByRole('dialog', { name: 'User added' });
@@ -158,10 +160,12 @@ describe('UsersPage', () => {
     const { user } = renderApp('/admin/users');
 
     await user.click(await screen.findByRole('combobox', { name: 'Role for Erin Estimator' }));
-    await user.click(await screen.findByRole('option', { name: /Viewer/ }));
+    await user.click(await screen.findByRole('option', { name: /View only/ }));
     await waitFor(() =>
       expect(api.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ role: 'viewer' }),
     );
+    // Same wording as the View only badge, not "a viewer".
+    expect(await screen.findByText('Erin Estimator is now view-only.')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Actions for Erin Estimator' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Reset password…' }));

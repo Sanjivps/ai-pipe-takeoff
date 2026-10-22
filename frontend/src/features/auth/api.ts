@@ -50,7 +50,7 @@ export interface PasswordChangeBody {
 export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Admin',
   estimator: 'Estimator',
-  viewer: 'Viewer',
+  viewer: 'View only',
 };
 
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
