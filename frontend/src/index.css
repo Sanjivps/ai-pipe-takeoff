@@ -121,6 +121,17 @@
     outline-offset: 2px;
   }
 
+  /*
+   * Forced colors (Windows High Contrast) paint Tailwind's `outline-none` (2px transparent) in
+   * the system color, so every element carrying it would wear a permanent box. Keep it only
+   * while focused from the keyboard, where it stands in for the dropped ring.
+   */
+  @media (forced-colors: active) {
+    .outline-none:not(:focus-visible) {
+      outline-style: none;
+    }
+  }
+
   /* A page heading that took focus after navigation (RouteAnnouncer) is a starting point, not a control. */
   h1[tabindex='-1']:focus,
   [data-route-heading]:focus {

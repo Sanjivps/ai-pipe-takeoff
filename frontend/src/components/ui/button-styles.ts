@@ -11,22 +11,24 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 /** Heights: sm 28, md 32 (default), lg 40 px. */
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
+// Every variant has a 1px border (transparent where none shows), so Windows High Contrast
+// (forced colors) draws a ButtonBorder around each button instead of leaving bare text.
 const base =
-  'focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded font-medium ' +
+  'focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded border font-medium ' +
   'transition-[color,background-color,border-color,box-shadow,opacity] duration-fast ease-standard ' +
   'disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress [&_svg]:shrink-0';
 
 const variants: Record<ButtonVariant, string> = {
   primary:
-    'bg-accent text-ink-inverse shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(15_23_42/0.16)] ' +
+    'border-transparent bg-accent text-ink-inverse shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(15_23_42/0.16)] ' +
     'hover:bg-accent-hover active:bg-accent-active',
   secondary:
-    'border border-line-strong bg-surface text-ink shadow-xs ' +
+    'border-line-strong bg-surface text-ink shadow-xs ' +
     'hover:border-line-hover hover:bg-subtle active:bg-muted data-[state=open]:bg-muted',
   ghost:
-    'text-ink-muted hover:bg-muted hover:text-ink active:bg-line/70 data-[state=open]:bg-muted data-[state=open]:text-ink',
+    'border-transparent text-ink-muted hover:bg-muted hover:text-ink active:bg-line/70 data-[state=open]:bg-muted data-[state=open]:text-ink',
   danger:
-    'bg-danger text-ink-inverse shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(15_23_42/0.16)] ' +
+    'border-transparent bg-danger text-ink-inverse shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(15_23_42/0.16)] ' +
     'hover:bg-danger-hover active:bg-danger-hover',
 };
 

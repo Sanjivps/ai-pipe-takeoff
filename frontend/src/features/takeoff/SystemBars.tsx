@@ -60,7 +60,11 @@ export function SystemBars({
                     {name}
                   </span>
                 </span>
-                <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                {/* Keeps its colors under forced colors: the bar is the chart (fills meet 3:1). */}
+                <span
+                  className="h-2 overflow-hidden rounded-full bg-muted forced-color-adjust-none"
+                  aria-hidden="true"
+                >
                   <span
                     className="block h-full rounded-full transition-[width] duration-slow ease-out print:[print-color-adjust:exact]"
                     style={{

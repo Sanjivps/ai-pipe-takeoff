@@ -67,15 +67,20 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded font-medium [&_svg]:size-3.5 [&_svg]:shrink-0',
+        // A border on every variant (transparent on the tinted ones, whose edge is a ring) so
+        // forced colors (Windows High Contrast) still outlines the badge.
+        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border font-medium [&_svg]:size-3.5 [&_svg]:shrink-0',
         size === 'sm' ? 'h-5 px-1.5 text-xs' : 'h-6 px-2 text-sm',
-        outline ? cn('border bg-surface', t.outline) : t.fill,
+        outline ? cn('bg-surface', t.outline) : cn('border-transparent', t.fill),
         className,
       )}
       {...rest}
     >
       {dot ? (
-        <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', t.dot)} />
+        <span
+          aria-hidden="true"
+          className={cn('size-1.5 shrink-0 rounded-full forced-color-adjust-none', t.dot)}
+        />
       ) : null}
       {icon}
       {children}
@@ -126,7 +131,7 @@ export function CountBadge({
   return (
     <span
       className={cn(
-        'num inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-2xs font-medium',
+        'num inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-transparent px-1.5 text-2xs font-medium',
         tone === 'neutral' && 'bg-muted text-ink-muted',
         tone === 'accent' && 'bg-accent-subtle text-accent-fg',
         tone === 'warning' && 'bg-warning-subtle text-warning-fg',

@@ -20,7 +20,9 @@ export function ColorDot({ color, size = 'sm', label, square = false, className 
       aria-label={label}
       aria-hidden={label ? undefined : true}
       className={cn(
-        'inline-block shrink-0 ring-1 ring-inset ring-black/10',
+        // Keeps its color under forced colors: the swatch is the information (systems' colors
+        // meet 3:1), and a forced background would erase it.
+        'inline-block shrink-0 ring-1 ring-inset ring-black/10 forced-color-adjust-none',
         square ? 'rounded-sm' : 'rounded-full',
         sizes[size],
         className,

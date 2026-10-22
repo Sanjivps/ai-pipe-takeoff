@@ -29,7 +29,8 @@ export function ProgressBar({
       aria-valuemax={100}
       aria-valuenow={pct ?? undefined}
       className={cn(
-        'relative w-full overflow-hidden rounded-full bg-muted',
+        // Forced colors: an outlined track with a Highlight fill, instead of nothing.
+        'relative w-full overflow-hidden rounded-full bg-muted forced-colors:border forced-colors:border-[CanvasText]',
         size === 'sm' ? 'h-1' : 'h-1.5',
         className,
       )}
@@ -37,14 +38,14 @@ export function ProgressBar({
       {pct == null ? (
         <div
           className={cn(
-            'absolute inset-y-0 w-2/5 animate-indeterminate rounded-full',
+            'absolute inset-y-0 w-2/5 animate-indeterminate rounded-full forced-colors:bg-[Highlight] forced-colors:forced-color-adjust-none',
             toneClass[tone],
           )}
         />
       ) : (
         <div
           className={cn(
-            'h-full rounded-full transition-[width] duration-300 ease-out',
+            'h-full rounded-full transition-[width] duration-300 ease-out forced-colors:bg-[Highlight] forced-colors:forced-color-adjust-none',
             toneClass[tone],
           )}
           style={{ width: `${pct}%` }}
