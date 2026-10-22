@@ -330,6 +330,7 @@ def drop_fragments(analysis: Any) -> int:
     tree = shapely.STRtree([g if g is not None else shapely.Point(0, 0) for g in lines])
     n = len(pipes)
     loose = np.zeros(n, dtype=bool)  # no size, no label, solid
+    stub = np.zeros(n, dtype=bool)  # no label, solid
     length_ft = np.zeros(n)
     for k, p in enumerate(pipes):
         v = views.get(p.view_id)
@@ -337,7 +338,8 @@ def drop_fragments(analysis: Any) -> int:
         if lines[k] is None or not ppf:
             continue
         length_ft[k] = lines[k].length / ppf
-        loose[k] = p.size_in is None and not p.label_ids and not _dashed(p.style)
+        stub[k] = not p.label_ids and not _dashed(p.style)
+        loose[k] = stub[k] and p.size_in is None
     # runs joined end to anything; a group of loose runs joined only to each other (the
     # pieces of one symbol) is judged as a whole
     parent = list(range(n))
@@ -366,7 +368,9 @@ def drop_fragments(analysis: Any) -> int:
         if all(loose[members]) and length_ft[members].sum() < FRAGMENT_FT[0]:
             drop += members  # a group joined to nothing that is pipe
         else:
-            drop += [k for k in members if loose[k] and joined[k] == 1 and length_ft[k] < FRAGMENT_FT[1]
+            # a stub off the network shorter than a fixture connection, named by no label of
+            # its own (a size taken from the run it joins does not make it pipe)
+            drop += [k for k in members if stub[k] and joined[k] == 1 and length_ft[k] < FRAGMENT_FT[1]
                      and len(members) > 1]
     if not drop:
         return 0
