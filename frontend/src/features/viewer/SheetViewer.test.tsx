@@ -510,6 +510,13 @@ describe('SheetViewer', () => {
     // Reading order: the unknown-system pipe at the top of the sheet comes first.
     expect(within(inspector).getByText('Needs review')).toBeInTheDocument();
     expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument();
+    // Screen readers hear the step without focus moving (single-letter keys keep working).
+    await waitFor(() =>
+      expect(
+        screen.getByText('Pipe, 2 inch, no system. Needs review: system not identified. 2 left.'),
+      ).toHaveAttribute('role', 'status'),
+    );
+    expect(document.body).toHaveFocus();
 
     await user.keyboard('{Enter}');
     await waitFor(() =>
@@ -522,8 +529,13 @@ describe('SheetViewer', () => {
       ),
     );
     expect(state.detail.pipes.find((p) => p.id === 'p-unknown')?.status).toBe('verified');
-    // The loop moved on to the remaining flagged pipe.
+    // The loop moved on to the remaining flagged pipe, and says so.
     await waitFor(() => expect(within(inspector).getByText(/No size/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByText(/^Pipe, no size, Domestic Cold Water\. Needs review: no size\. 1 left\.$/),
+      ).toBeInTheDocument(),
+    );
     expect(screen.getByRole('button', { name: /needs review/i })).toHaveTextContent('1');
 
     await user.keyboard('{Control>}z{/Control}');
@@ -867,6 +879,37 @@ describe('SheetViewer', () => {
     expect(screen.getByRole('button', { name: /scale: not set/i })).toBeInTheDocument();
     // No items at all: no review counter.
     expect(screen.queryByRole('button', { name: /needs review/i })).not.toBeInTheDocument();
+  });
+
+  it('says a scanned sheet left out of the takeoff is just that, once, without the manual-takeoff advice', async () => {
+    window.localStorage.removeItem('estimator.viewer.hints.v1');
+    setup(
+      makeSheetDetail({
+        sheet: makeSheet({
+          id: SHEET_ID,
+          sheet_number: 'G0.0',
+          title: 'COVER SHEET AND SHEET INDEX',
+          sheet_type: 'cover',
+          is_raster: true,
+          has_vector: false,
+          included: false,
+          status: 'skipped',
+          counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0, existing_pipe_ft: 0 },
+          warnings: [
+            'Not analyzed automatically: this looks like a cover sheet. If it has piping to take off, list it under Plumbing or Mechanical on the Sheets tab.',
+            'Too little linework was found on this scanned sheet to trace it automatically. Take it off with the manual tools.',
+          ],
+        }),
+      }),
+    );
+    const banner = await screen.findByText('Not in the takeoff.');
+    expect(banner.closest('[role="note"]')).toHaveTextContent(/include it on the Sheets tab/);
+    expect(screen.queryByText(/take it off by hand/i)).toBeNull();
+    expect(screen.queryByText(/Take it off with the manual tools/)).toBeNull();
+    expect(screen.queryByText(/Not analyzed automatically/)).toBeNull();
+    // The first-run tour is the general one, not "Taking off a scanned sheet".
+    const hints = await screen.findByRole('complementary', { name: 'How to review this sheet' });
+    expect(hints).not.toHaveTextContent(/scanned sheet/i);
   });
 
   it('on a half-size 11x17 scan, leads with calibration and warns that the printed scale is 2x', async () => {

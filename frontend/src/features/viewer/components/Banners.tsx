@@ -1,11 +1,12 @@
 /**
- * One-line notices above the canvas: a scanned (image-only) sheet, analysis in progress, and
- * analysis failed. Each says what it means for the estimator and offers the next step; the
+ * One-line notices above the canvas: a scanned (image-only) sheet (or, when it is left out of
+ * the takeoff, just that), analysis in progress, and analysis failed. Each says what it means for the estimator and offers the next step; the
  * scanned notice keeps its longer explanation behind "Details" and can be dismissed per
  * sheet (remembered in this browser).
  */
-import { CircleAlert, ImageIcon, X } from 'lucide-react';
+import { CircleAlert, ImageIcon, Info, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 import type { SheetOut } from '@/api/types';
 import { Popover, PopoverContent, PopoverTrigger, Spinner } from '@/components/ui';
@@ -30,6 +31,7 @@ function writeDismissed(sheetId: string): void {
 }
 
 const TONES = {
+  neutral: 'border-line bg-subtle text-ink-muted [&_[data-icon]]:text-ink-subtle',
   warning: 'border-warning/25 bg-warning-subtle text-warning-fg [&_[data-icon]]:text-warning',
   info: 'border-info/20 bg-info-subtle text-info-fg [&_[data-icon]]:text-info',
   danger: 'border-danger/25 bg-danger-subtle text-danger-fg [&_[data-icon]]:text-danger',
@@ -125,10 +127,37 @@ function ScannedBanner({ sheet }: { sheet: SheetOut }) {
   );
 }
 
+/**
+ * A scanned sheet left out of the takeoff (a cover, index or legend): one neutral line, never
+ * "take it off by hand".
+ */
+function NotInTakeoffBanner({ sheet }: { sheet: SheetOut }) {
+  return (
+    <Bar
+      tone="neutral"
+      icon={<Info />}
+      actions={
+        <Link to={`/projects/${sheet.project_id}/sheets`} className={LINK}>
+          Sheets tab
+        </Link>
+      }
+    >
+      <span className="font-medium">Not in the takeoff.</span> If it has piping, include it on the
+      Sheets tab.
+    </Bar>
+  );
+}
+
 export function SheetBanners({ sheet }: { sheet: SheetOut }) {
   return (
     <>
-      {sheet.is_raster ? <ScannedBanner key={sheet.id} sheet={sheet} /> : null}
+      {sheet.is_raster ? (
+        sheet.included ? (
+          <ScannedBanner key={sheet.id} sheet={sheet} />
+        ) : (
+          <NotInTakeoffBanner sheet={sheet} />
+        )
+      ) : null}
       {sheet.status === 'analyzing' || sheet.status === 'pending' ? (
         <Bar tone="info" role="status" icon={<Spinner size="xs" />}>
           <span className="font-medium">Analyzing this sheet.</span> Detected items appear here when

@@ -6,6 +6,7 @@ import { useViewerModel } from '../state/context';
 import { useViewer } from '../state/store';
 import { ItemInspector } from './ItemInspector';
 import { MultiInspector } from './MultiInspector';
+import { ReviewAnnouncer } from './ReviewAnnouncer';
 import { SheetPanel } from './SheetPanel';
 
 export function Inspector() {
@@ -31,6 +32,7 @@ export function Inspector() {
       ) : (
         <MultiInspector entries={entries} keys={keys} />
       )}
+      <ReviewAnnouncer />
     </aside>
   );
 }

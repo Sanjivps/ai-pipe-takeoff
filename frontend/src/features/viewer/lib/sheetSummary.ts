@@ -64,9 +64,17 @@ export function systemRows(detail: SheetDetail, rule?: ReferenceRule): SystemRow
   return [...rows.values()];
 }
 
-/** Image-only sheets already explain themselves in the banner above the drawing. */
+/**
+ * Image-only sheets already explain themselves in the banner above the drawing: the
+ * orchestrator's image-only notice and raster_extract's "could not be traced" notes.
+ */
 const isRasterNotice = (warning: string) =>
-  /vector pdf|image-only|detected from a scanned image/i.test(warning);
+  /vector pdf|image-only|detected from a scanned image|scanned sheet to trace it automatically|scanned sheet could not be traced/i.test(
+    warning,
+  );
+
+/** The orchestrator's note on a sheet it ruled out (`skipped_warning`). */
+const isSkippedNotice = (warning: string) => /^Not analyzed automatically\b/i.test(warning);
 
 /** The analysis's "too little linework" note, expected on riser diagrams and details. */
 const isLineworkNotice = (warning: string) => /too little drawn linework/i.test(warning);
@@ -93,6 +101,8 @@ export function sheetChecks(sheet: SheetDetail['sheet']): string[] {
     }
     // The scale warning is in the Scale section; scanned-sheet notices in the banner.
     if (w === sheet.scale.warning || (sheet.is_raster && isRasterNotice(w))) continue;
+    // A scanned sheet left out of the takeoff says so in its banner (SheetBanners).
+    if (sheet.is_raster && !sheet.included && isSkippedNotice(w)) continue;
     // Expected on riser diagrams and details; the Scale section explains how they count.
     if (notToScaleSheet && isLineworkNotice(w)) continue;
     // A half-size or scale note repeats the scale warning shown in the Scale section.

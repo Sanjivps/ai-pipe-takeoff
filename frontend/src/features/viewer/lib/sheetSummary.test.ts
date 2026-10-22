@@ -63,6 +63,27 @@ describe('sheetChecks', () => {
     ]);
   });
 
+  it('leaves the scanned-sheet notices to the banner, once', () => {
+    const empty =
+      'Too little linework was found on this scanned sheet to trace it automatically. Take it off with the manual tools.';
+    const failed =
+      'This scanned sheet could not be traced automatically. Calibrate the scale and take it off with the manual tools.';
+    const imageOnly =
+      'This is an image-only (scanned) sheet, so it can’t be analyzed automatically. Calibrate the scale and take it off with the manual tools.';
+    const skipped =
+      'Not analyzed automatically: this looks like a cover sheet. If it has piping to take off, list it under Plumbing or Mechanical on the Sheets tab.';
+    const scan = makeSheet({
+      is_raster: true,
+      has_vector: false,
+      warnings: [empty, failed, imageOnly],
+    });
+    expect(sheetChecks(scan)).toEqual([]);
+    // Left out of the takeoff: the banner says so, the check would repeat it.
+    expect(sheetChecks({ ...scan, included: false, warnings: [skipped, empty] })).toEqual([]);
+    // A vector sheet keeps its notes: there is no banner to carry them.
+    expect(sheetChecks(makeSheet({ included: false, warnings: [skipped] }))).toHaveLength(1);
+  });
+
   it('lists notes about reference-only areas after the things to fix', () => {
     const sheet = makeSheet({
       warnings: ['This area is drawn enlarged on sheet P1.1.', '1 pipe run has no size.'],

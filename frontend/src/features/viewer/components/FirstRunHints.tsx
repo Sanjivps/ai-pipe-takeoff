@@ -141,7 +141,9 @@ export function FirstRunHints() {
     writeDismissed();
     setOpen(false);
   };
-  const manual = detail.sheet.is_raster && !detail.sheet.has_vector;
+  // The scanned-sheet tour ("Set the scale"…) only where the sheet is taken off by hand:
+  // never on a cover, legend or schedule left out of the takeoff.
+  const manual = detail.sheet.is_raster && !detail.sheet.has_vector && detail.sheet.included;
   const steps = readOnly ? VIEW_ONLY : manual ? MANUAL : DETECTED;
   const step = steps[Math.min(index, steps.length - 1)]!;
   const last = index >= steps.length - 1;
