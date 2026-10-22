@@ -109,7 +109,10 @@ export function SectionHeader({
         <Heading
           ref={headingRef}
           tabIndex={headingRef ? -1 : undefined}
-          className={cn('text-xl font-semibold text-ink', headingRef && 'focus-ring rounded-sm')}
+          className={cn(
+            'text-xl font-semibold text-ink',
+            headingRef && 'focus-ring -mx-1 rounded-sm px-1',
+          )}
         >
           {title}
         </Heading>

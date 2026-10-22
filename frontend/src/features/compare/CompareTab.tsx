@@ -355,7 +355,7 @@ function BenchmarkCard({
             <h3
               ref={nameRef}
               tabIndex={-1}
-              className="focus-ring truncate rounded-sm font-semibold text-ink"
+              className="focus-ring -mx-1 truncate rounded-sm px-1 font-semibold text-ink"
               title={benchmark.filename}
             >
               {benchmark.name}

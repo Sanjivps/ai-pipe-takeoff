@@ -475,7 +475,7 @@ function TemplateMapping({
           ref={columnsHeading}
           id="template-columns"
           tabIndex={-1}
-          className="focus-ring self-start rounded-sm text-sm font-semibold text-ink"
+          className="focus-ring -mx-1 self-start rounded-sm px-1 text-sm font-semibold text-ink"
         >
           Columns
         </h4>
