@@ -307,6 +307,11 @@ def test_project_measured_pipe_is_the_takeoff_total(client, runs):
         assert stats["measured_pipe_ft"] == takeoff["summary"]["total_pipe_ft"]
         assert stats["vertical_pipe_ft"] == vertical
         assert stats["analyzing"] is False
+        # the live open-item count the header and list read for "Approved, review open"
+        assert stats["items_to_review"] == takeoff["summary"]["items_to_review"]
+    flagged = [w for w in takeoff["warnings"] if "need review" in w or "needs review" in w]
+    if takeoff["summary"]["items_to_review"]:
+        assert flagged and flagged[0].startswith(f"{takeoff['summary']['items_to_review']:,} ")
 
 
 def test_by_sheet_quantities_add_up(runs):

@@ -87,7 +87,8 @@ def project_stats(session: Session, project_ids: Sequence[str],
     those sheets.
     ``measured_pipe_ft`` is the default takeoff's measured pipe (``summary.total_pipe_ft``:
     plan + vertical, existing work as the project's setting says) and ``vertical_pipe_ft``
-    its vertical riser part; both come from the takeoff itself (cached per project data
+    its vertical riser part, and ``items_to_review`` its count of counted items the viewer
+    still flags; all three come from the takeoff itself (cached per project data
     version, :func:`app.services.approval.takeoff_totals`; ``facts`` passes them in when
     the caller already has them). ``analyzing`` is true while an
     analysis job of the project is queued or running.
@@ -166,4 +167,5 @@ def project_stats(session: Session, project_ids: Sequence[str],
         if pid in stats:
             stats[pid].measured_pipe_ft = f.measured_pipe_ft
             stats[pid].vertical_pipe_ft = f.vertical_pipe_ft
+            stats[pid].items_to_review = f.items_to_review
     return stats

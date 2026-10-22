@@ -101,6 +101,9 @@ class ProjectStats(BaseModel):
     # the default takeoff's summary.total_pipe_ft (plan + vertical, the project's own
     # "include existing" setting): what the project header and the Takeoff tab show
     measured_pipe_ft: float = 0.0
+    # the default takeoff's summary.items_to_review: counted items the viewer still flags (with
+    # sheets_included_reviewed, what "Approved, review open" reads, kept live)
+    items_to_review: int = 0
     analyzing: bool = False  # an analysis job of the project is queued or running
 
 

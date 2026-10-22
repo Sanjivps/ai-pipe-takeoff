@@ -181,6 +181,7 @@ class TakeoffFacts:
     digest: str  # :func:`effective_hash` of the default takeoff
     measured_pipe_ft: float  # summary.total_pipe_ft: plan + vertical pipe the takeoff counts
     vertical_pipe_ft: float  # the vertical (riser) part of it
+    items_to_review: int = 0  # summary.items_to_review: counted items the viewer still flags
 
 
 _hash_cache: "OrderedDict[str, tuple[tuple, float, TakeoffFacts]]" = OrderedDict()
@@ -197,6 +198,7 @@ def _facts(session: Session, project: Project, t: Takeoff, digest: Optional[str]
         digest=digest if digest is not None else effective_hash(session, project, t),
         measured_pipe_ft=round(t.summary.total_pipe_ft, 2),
         vertical_pipe_ft=vertical_pipe_ft(t),
+        items_to_review=int(t.summary.items_to_review or 0),
     )
 
 

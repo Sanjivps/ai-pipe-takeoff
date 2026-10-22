@@ -120,7 +120,9 @@ def test_list_measured_pipe_is_cached_for_every_project(client, builds):
     assert builds == [pid]
     takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
     assert listed[pid]["measured_pipe_ft"] == takeoff["summary"]["total_pipe_ft"]
+    assert listed[pid]["items_to_review"] == takeoff["summary"]["items_to_review"]
     assert listed[empty]["measured_pipe_ft"] == 0 and listed[empty]["vertical_pipe_ft"] == 0
+    assert listed[empty]["items_to_review"] == 0
     builds.clear()
     client.get("/api/projects")
     client.get(f"/api/projects/{pid}")
