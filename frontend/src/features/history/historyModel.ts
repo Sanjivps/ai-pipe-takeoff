@@ -4,7 +4,7 @@
  */
 import type { ItemKind } from '@/api/types';
 import { ROLE_LABELS, type Role } from '@/features/auth/api';
-import { formatLength, formatNumber, formatSize, humanize, parseApiDate } from '@/lib/format';
+import { formatNumber, formatSize, humanize, parseApiDate } from '@/lib/format';
 import { disciplineLabel, ITEM_STATUS, sheetTypeLabel } from '@/lib/systems';
 
 import type { AuditEventOut, AuditEntityType } from './types';
@@ -24,7 +24,7 @@ export const TYPE_FILTERS: readonly TypeFilter[] = [
   { value: 'fitting', label: 'Fittings', types: 'fitting' },
   { value: 'fixture', label: 'Fixtures', types: 'fixture' },
   { value: 'sheet', label: 'Sheets and scales', types: 'sheet,scale' },
-  { value: 'document', label: 'Files and analysis', types: 'document,benchmark' },
+  { value: 'document', label: 'Drawing sets and analysis', types: 'document,benchmark' },
   { value: 'approval', label: 'Approvals', types: 'approval' },
   { value: 'project', label: 'Project and settings', types: 'project,settings' },
 ];
@@ -119,7 +119,9 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
   },
   length_ft: {
     label: 'Length',
-    format: (v) => (num(v) != null ? `${formatLength(num(v))}` : 'Not measured'),
+    // LF, as the entry's own headline says it ("Drew … pipe (39.2 LF)").
+    format: (v) =>
+      num(v) != null ? `${formatNumber(num(v), { digits: 1, minDigits: 1 })} LF` : 'Not measured',
   },
   included: { label: 'Takeoff', format: yesNo('Included', 'Excluded') },
   reviewed: { label: 'Review', format: yesNo('Reviewed', 'Not reviewed') },
@@ -143,7 +145,7 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
   pipes: { label: 'Pipes', format: (v) => formatNumber(num(v)) },
   fittings: { label: 'Fittings', format: (v) => formatNumber(num(v)) },
   fixtures: { label: 'Fixtures', format: (v) => formatNumber(num(v)) },
-  filename: { label: 'File', format: text },
+  filename: { label: 'File name', format: text },
   sheet: { label: 'Worksheet', format: text },
   header_row: { label: 'Header row', format: text },
   start_row: { label: 'First data row', format: text },
@@ -315,7 +317,7 @@ export function entityLabel(type: AuditEntityType): string {
     case 'settings':
       return 'Settings';
     case 'document':
-      return 'File';
+      return 'Drawing set';
     case 'approval':
       return 'Approval';
     case 'benchmark':

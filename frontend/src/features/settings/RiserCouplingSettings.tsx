@@ -75,7 +75,7 @@ export function VerticalPipeSettings({
 
       <div className="flex flex-col gap-2 p-4">
         <div>
-          <p className="text-sm font-semibold text-ink">Your floor elevations</p>
+          <p className="text-sm font-semibold text-ink">Floor elevations</p>
           <p className="text-xs text-ink-subtle">These override the elevations on the drawings.</p>
         </div>
         {levels.length === 0 ? (
@@ -342,17 +342,20 @@ function KeywordsInput({
       {words.map((w) => (
         <span
           key={w}
-          className="inline-flex h-5 items-center gap-0.5 rounded-sm bg-muted pl-1.5 pr-0.5 text-xs font-medium text-ink-muted"
+          className="inline-flex h-5 items-center rounded-sm bg-muted pl-1.5 text-xs font-medium text-ink-muted"
         >
           {w}
           {disabled ? null : (
+            // A 24px target (WCAG 2.5.8) that overhangs the 20px chip; the hover fill stays 16px.
             <button
               type="button"
               aria-label={`Remove ${w}`}
               onClick={() => onChange(words.filter((x) => x !== w))}
-              className="focus-ring flex size-4 items-center justify-center rounded-sm text-ink-subtle hover:bg-line hover:text-ink"
+              className="focus-ring group/remove -mr-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-ink-subtle hover:text-ink"
             >
-              <X className="size-3" aria-hidden="true" />
+              <span className="flex size-4 items-center justify-center rounded-sm group-hover/remove:bg-line">
+                <X className="size-3" aria-hidden="true" />
+              </span>
             </button>
           )}
         </span>
@@ -366,7 +369,7 @@ function KeywordsInput({
           onKeyDown={onKeyDown}
           onBlur={commit}
           placeholder={words.length === 0 ? 'Add a word' : ''}
-          className="h-5 w-0 min-w-2 flex-1 focus:min-w-16 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-subtle"
+          className="-my-0.5 h-6 w-16 min-w-16 flex-1 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-subtle"
         />
       )}
     </div>

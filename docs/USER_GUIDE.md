@@ -34,7 +34,7 @@ Open the address your administrator gave you and sign in with your email and pas
   it you are asked to choose your own (at least 8 characters). Until you do, nothing else in
   the app opens.
 
-  ![Choose your password](screenshots/guide/choose-password.png)
+  ![Choose a new password](screenshots/guide/choose-password.png)
 
 - **Forgot your password, or locked out?** After 5 wrong passwords the account locks for 15
   minutes. Ask an administrator to reset your password; you get a new temporary one.

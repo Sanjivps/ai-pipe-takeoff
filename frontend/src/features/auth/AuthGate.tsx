@@ -69,7 +69,7 @@ function ChooseOwnPassword() {
   const logout = useLogout();
   return (
     <AuthLayout
-      title="Choose your password"
+      title="Choose a new password"
       description="You signed in with a temporary password. Choose your own to continue."
       footer={
         <>

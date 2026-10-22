@@ -29,8 +29,8 @@ import {
   RowActions,
   Select,
   Table,
+  Skeleton,
   TableContainer,
-  TableSkeletonRows,
   TBody,
   TD,
   TH,
@@ -145,6 +145,9 @@ export function UsersPage() {
             <span className="num">
               {activeCount} active {activeCount === 1 ? 'user' : 'users'}
             </span>
+          ) : users.isPending ? (
+            // The meta line's height while loading, so the table doesn't move when it lands.
+            <Skeleton className="my-0.5 h-4 w-28" />
           ) : null
         }
         actions={
@@ -167,7 +170,8 @@ export function UsersPage() {
             <THead>
               <tr>
                 <TH>Name</TH>
-                <TH width={172}>
+                {/* Starts where the role select's text starts (cell + border + its padding). */}
+                <TH width={172} className="pl-[21px]">
                   <span className="inline-flex items-center gap-1">
                     Role
                     <RolesHelp />
@@ -184,7 +188,7 @@ export function UsersPage() {
             </THead>
             <TBody>
               {users.isPending ? (
-                <TableSkeletonRows rows={3} columns={5} />
+                <UserSkeletonRows rows={3} />
               ) : (
                 list.map((user) => (
                   <UserRow
@@ -301,6 +305,37 @@ function UserStatus({ user }: { user: UserOut }) {
   );
 }
 
+/** Loading rows the height of a user's row (avatar, name and email), so nothing moves on load. */
+function UserSkeletonRows({ rows }: { rows: number }) {
+  return (
+    <>
+      {Array.from({ length: rows }, (_, r) => (
+        <TR key={r} aria-hidden="true">
+          <TD className="py-2">
+            <div className="flex h-9 items-center gap-3">
+              <Skeleton className="size-8 shrink-0 rounded-full" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Skeleton className={cn('h-3.5', r % 2 ? 'w-28' : 'w-36')} />
+                <Skeleton className={cn('h-3', r % 2 ? 'w-40' : 'w-48')} />
+              </div>
+            </div>
+          </TD>
+          <TD>
+            <Skeleton className="ml-[9px] h-3.5 w-20" />
+          </TD>
+          <TD>
+            <Skeleton className="h-3.5 w-16" />
+          </TD>
+          <TD className="hidden md:table-cell">
+            <Skeleton className="h-3.5 w-20" />
+          </TD>
+          <TD />
+        </TR>
+      ))}
+    </>
+  );
+}
+
 function UserRow({
   user,
   isMe,
@@ -336,7 +371,7 @@ function UserRow({
       <TD>
         {isMe || !user.active ? (
           // Same inset as the select's text, so the column lines up.
-          <span className={cn('px-2', !user.active && 'text-ink-muted')}>
+          <span className={cn('px-[9px]', !user.active && 'text-ink-muted')}>
             {ROLE_LABELS[user.role]}
           </span>
         ) : (

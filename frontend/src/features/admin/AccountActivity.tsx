@@ -64,14 +64,15 @@ export function AccountActivity() {
       />
       <div className="rounded-md border border-line bg-surface">
         {query.isPending ? (
-          <div className="flex flex-col gap-3 px-4 py-4" aria-busy="true" aria-label="Loading">
+          // The loaded list's rows (one line each), so nothing moves when it lands.
+          <ul className="divide-y divide-line" aria-busy="true" aria-label="Loading">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="flex items-center gap-3">
-                <Skeleton className="size-6 rounded-full" />
+              <li key={i} className="flex h-11 items-center gap-3 px-4" aria-hidden="true">
+                <Skeleton className="size-6 shrink-0 rounded-full" />
                 <Skeleton className={cn('h-3.5', i === 1 ? 'w-1/3' : 'w-1/2')} />
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         ) : query.isError ? (
           <p className="px-4 py-4 text-sm text-ink-muted">
             Couldn’t load the account changes.{' '}

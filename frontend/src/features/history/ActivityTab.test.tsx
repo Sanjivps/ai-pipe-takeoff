@@ -109,11 +109,41 @@ describe('ActivityTab', () => {
     const gone = items[2]!;
     expect(within(gone).queryByRole('link', { name: 'P9.9' })).not.toBeInTheDocument();
     expect(within(gone).getByText('P9.9')).toBeInTheDocument();
+    // The summary names the sheet: it isn't repeated after it.
+    expect(gone).toHaveTextContent('Excluded P9.9 from the takeoff');
+    expect(gone.textContent.match(/P9\.9/g)).toHaveLength(1);
     expect(gone).toHaveTextContent('TakeoffIncluded→Excluded'); // before → after
 
     const yesterday = screen.getByRole('region', { name: 'Yesterday' });
     expect(yesterday).toHaveTextContent('System');
     expect(screen.getByText('That’s everything.')).toBeInTheDocument();
+  });
+
+  it('links the sheet where the summary names it, once', async () => {
+    mockProjectServer(
+      { sheets },
+      {
+        'GET /api/projects/:pid/history': () => [
+          makeEvent({
+            entity_type: 'sheet',
+            entity_id: 's1',
+            summary: 'Marked P1.0A as reviewed',
+            before: { reviewed: false },
+            after: { reviewed: true },
+            created_at: iso(0.1),
+          }),
+        ],
+        'GET /api/projects/:pid/history/people': [],
+      },
+    );
+    renderRoute(URL);
+    const row = (await screen.findAllByRole('listitem'))[0]!;
+    await waitFor(() => expect(row).toHaveTextContent('Marked P1.0A as reviewed'));
+    expect(row.textContent.match(/P1\.0A/g)).toHaveLength(1);
+    expect(within(row).getByRole('link', { name: 'P1.0A' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/s1`,
+    );
   });
 
   it('keeps long before → after values behind Details', async () => {

@@ -163,7 +163,7 @@ describe('AuthGate', () => {
     });
     const { user } = renderApp('/');
     expect(
-      await screen.findByRole('heading', { name: 'Choose your password' }),
+      await screen.findByRole('heading', { name: 'Choose a new password' }),
     ).toBeInTheDocument();
     await user.type(screen.getByLabelText('Temporary password'), 'Tmp4567abcdEF');
     await user.type(screen.getByLabelText('New password'), 'my own passphrase');

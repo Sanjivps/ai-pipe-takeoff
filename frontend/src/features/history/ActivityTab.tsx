@@ -235,6 +235,49 @@ function InlineChanges({ rows }: { rows: ChangeRow[] }) {
   );
 }
 
+/**
+ * The summary around the first whole-word mention of the sheet's label ("Marked ", " as
+ * reviewed"), or null when the summary doesn't name it.
+ */
+function splitAtLabel(summary: string, label: string): [string, string] | null {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`(^|[^\\w.])${escaped}(?![\\w])`).exec(summary);
+  if (!match) return null;
+  const start = match.index + match[1]!.length;
+  return [summary.slice(0, start), summary.slice(start + label.length)];
+}
+
+/** The entry's sheet: a link to it, or plain text once the sheet is gone from the project. */
+function SheetLink({
+  label,
+  href,
+  inline = false,
+}: {
+  label: string;
+  href: string | null;
+  /** Inside the summary sentence: the sentence's size, not the small trailing tag. */
+  inline?: boolean;
+}) {
+  return href ? (
+    <Link
+      to={href}
+      className={cn(
+        'focus-ring num rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline',
+        !inline && 'text-xs',
+      )}
+    >
+      {label}
+    </Link>
+  ) : (
+    <span
+      className={cn('num', inline ? 'text-ink' : 'text-xs text-ink-subtle')}
+      title="This sheet is no longer in the project"
+    >
+      {label}
+    </span>
+  );
+}
+
 /** One change on one line: icon, what happened (with its sheet), who and when. */
 function ActivityRow({
   event,
@@ -253,6 +296,8 @@ function ActivityRow({
   const count = event.item_count > 1 ? event.item_count : 0;
   const inline = rows.length > 0 && isShort(rows);
   const hasDetails = rows.length > 0 && !inline;
+  const summary = eventSummary(event);
+  const summaryParts = event.sheet_label ? splitAtLabel(summary, event.sheet_label) : null;
 
   return (
     <li className="group/row flex gap-3 px-4 py-2.5 transition-colors duration-fast hover:bg-subtle/60">
@@ -269,24 +314,19 @@ function ActivityRow({
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <p className="min-w-0 break-words text-sm text-ink">
             <span className="sr-only">{entityLabel(event.entity_type)}: </span>
-            {eventSummary(event)}
-          </p>
-          {event.sheet_label ? (
-            sheetHref ? (
-              <Link
-                to={sheetHref}
-                className="focus-ring num rounded-sm text-xs font-medium text-accent-fg underline-offset-2 hover:underline"
-              >
-                {event.sheet_label}
-              </Link>
+            {summaryParts ? (
+              // "Marked M1.0 as reviewed": the sheet named in the summary is the link to it.
+              <>
+                {summaryParts[0]}
+                <SheetLink label={event.sheet_label!} href={sheetHref} inline />
+                {summaryParts[1]}
+              </>
             ) : (
-              <span
-                className="num text-xs text-ink-subtle"
-                title="This sheet is no longer in the project"
-              >
-                {event.sheet_label}
-              </span>
-            )
+              summary
+            )}
+          </p>
+          {event.sheet_label && !summaryParts ? (
+            <SheetLink label={event.sheet_label} href={sheetHref} />
           ) : null}
           {count ? <span className="num text-xs text-ink-subtle">{count} items</span> : null}
         </div>
