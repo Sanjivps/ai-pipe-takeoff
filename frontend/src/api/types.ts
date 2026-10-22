@@ -259,6 +259,9 @@ export interface ApprovalInfo {
   approved_at: IsoDateTime | null;
   note: string | null;
   takeoff_hash: string | null;
+  /** Review work open when it was approved (sheets not reviewed, items to review); 0 before kept. */
+  open_sheets?: number;
+  open_items?: number;
 }
 
 // ------------------------------------------------------------- docs / jobs

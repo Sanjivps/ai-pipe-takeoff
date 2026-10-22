@@ -89,6 +89,19 @@ class TestApprovalStamp:
         assert stale.state == "changed"
         assert stale.text == "CHANGED SINCE APPROVAL — approved by Dana Ruiz on 2026-10-20"
 
+    def test_open_review_work_at_approval(self):
+        open_ = approval_stamp(_approval(open_sheets=3, open_items=38))
+        assert open_.text == (
+            "APPROVED by Dana Ruiz on 2026-10-20 — open at approval: 38 items to review, 3 sheets not reviewed"
+        )
+        assert open_.headline == "APPROVED by Dana Ruiz on 2026-10-20"
+        one = approval_stamp(_approval(open_sheets=1))
+        assert one.text.endswith("— open at approval: 1 sheet not reviewed")
+        # nothing open, or an approval recorded before the counts were kept: no qualifier
+        assert approval_stamp(_approval(open_sheets=0, open_items=0)).open_work is None
+        # a changed takeoff says so; the old open work is not the point any more
+        assert "open at approval" not in approval_stamp(_approval(stale=True, open_items=4)).text
+
     def test_dates_are_the_sites_day_not_utcs(self, monkeypatch):
         """7:32 PM CDT on Oct 21 is 00:32 UTC on Oct 22: every export dates it Oct 21."""
         from datetime import datetime, timezone

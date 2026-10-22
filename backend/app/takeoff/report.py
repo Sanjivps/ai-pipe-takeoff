@@ -3,7 +3,9 @@
 * :func:`approval_stamp` turns ``Takeoff.approval`` (``ApprovalInfo``: ``approved``, ``stale``,
   ``approved_by``, ``approved_at``, ``note``) into the line every export prints:
   ``APPROVED by Dana on 2026-10-21``, ``DRAFT — not approved`` or
-  ``CHANGED SINCE APPROVAL — approved by Dana on 2026-10-21``. The approval is read with
+  ``CHANGED SINCE APPROVAL — approved by Dana on 2026-10-21``. An approval given with review
+  work open says so: ``APPROVED by Dana on 2026-10-21 — open at approval: 38 items to review,
+  3 sheets not reviewed`` (``open_work``). The approval is read with
   ``getattr`` so a takeoff without the field (older server, tests) is simply a draft.
 * :func:`without_pricing` blanks every cost field. Pricing is outside the takeoff scope, so
   it is hidden unless the project turns it on (``ProjectSettings.show_pricing``).
@@ -31,10 +33,17 @@ class ApprovalStamp:
     approved_by: Optional[str] = None
     approved_at: Optional[datetime] = None
     note: Optional[str] = None
+    #: "open at approval: 38 items to review, 3 sheets not reviewed" (already in ``text``).
+    open_work: Optional[str] = None
 
     @property
     def date_text(self) -> Optional[str]:
         return _day(self.approved_at)
+
+    @property
+    def headline(self) -> str:
+        """``text`` without the open-work qualifier (for a short stamp with it on its own line)."""
+        return self.text.removesuffix(f" — {self.open_work}") if self.open_work else self.text
 
 
 def _get(obj: Any, name: str) -> Any:
@@ -75,7 +84,26 @@ def approval_stamp(approval: Any) -> ApprovalStamp:
     when = f" on {_day(at)}" if at else ""
     if bool(_get(approval, "stale")):
         return ApprovalStamp("changed", f"CHANGED SINCE APPROVAL — approved{who}{when}", by, at, note)
-    return ApprovalStamp("approved", f"APPROVED{who}{when}", by, at, note)
+    open_work = _open_work(approval)
+    text = f"APPROVED{who}{when}" + (f" — {open_work}" if open_work else "")
+    return ApprovalStamp("approved", text, by, at, note, open_work)
+
+
+def _count(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _open_work(approval: Any) -> Optional[str]:
+    items, sheets = _count(_get(approval, "open_items")), _count(_get(approval, "open_sheets"))
+    parts = []
+    if items:
+        parts.append(f"{items:,} {'item' if items == 1 else 'items'} to review")
+    if sheets:
+        parts.append(f"{sheets:,} {'sheet' if sheets == 1 else 'sheets'} not reviewed")
+    return f"open at approval: {', '.join(parts)}" if parts else None
 
 
 def takeoff_approval(t: Takeoff) -> Any:

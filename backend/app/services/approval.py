@@ -138,6 +138,14 @@ def counted_items(session: Session, project: Project, sheet_ids: Sequence[str]) 
     return compute.counted_on_sheets(takeoff, {labels[i] for i in sheet_ids if i in labels})
 
 
+def _open_count(row: TakeoffApproval, key: str) -> int:
+    totals = row.totals if isinstance(row.totals, dict) else {}
+    try:
+        return max(0, int(totals.get(key) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _info(row: TakeoffApproval, current_hash: str) -> ApprovalInfo:
     return ApprovalInfo(
         approved=True,
@@ -146,6 +154,8 @@ def _info(row: TakeoffApproval, current_hash: str) -> ApprovalInfo:
         approved_at=row.approved_at,
         note=row.note,
         takeoff_hash=row.takeoff_hash,
+        open_sheets=_open_count(row, "open_sheets"),
+        open_items=_open_count(row, "open_items"),
     )
 
 
@@ -345,6 +355,9 @@ def approve(session: Session, project: Project, note: Optional[str]) -> ApproveR
         "fixtures": takeoff.summary.fixtures,
         "lines": len(takeoff.lines),
     }
+    # Review work still open, kept with the approval for the export stamp ("open at approval").
+    open_sheets = sum(1 for s in items.sheets if s.included and not s.reviewed)
+    open_items = int(takeoff.summary.items_to_review or 0)
     row = TakeoffApproval(
         id=new_id(),
         project_id=project.id,
@@ -353,7 +366,8 @@ def approve(session: Session, project: Project, note: Optional[str]) -> ApproveR
         approved_at=now,
         note=clean_note,
         takeoff_hash=digest,
-        totals={**totals, "rows": takeoff_rows(takeoff)},  # rows: see effective_hash
+        # rows: see effective_hash
+        totals={**totals, "rows": takeoff_rows(takeoff), "open_sheets": open_sheets, "open_items": open_items},
     )
     session.add(row)
     warnings = open_issues(items, takeoff)
@@ -363,7 +377,7 @@ def approve(session: Session, project: Project, note: Optional[str]) -> ApproveR
         f"{audit.plural(takeoff.summary.fixtures, 'fixture')})"
     )
     if warnings:
-        summary += " with open review items"
+        summary += f" with {_open_work_text(open_items, open_sheets) or 'open review items'}"
     audit.record(
         session, project_id=project.id, entity_type="approval", entity_id=row.id, action="approve",
         summary=summary,
@@ -371,6 +385,16 @@ def approve(session: Session, project: Project, note: Optional[str]) -> ApproveR
         after={"takeoff_hash": digest, "note": clean_note, **totals, "open_issues": warnings},
     )
     return ApproveResult(approval=_info(row, digest), warnings=warnings)
+
+
+def _open_work_text(open_items: int, open_sheets: int) -> str:
+    """"38 items still needing review and 3 sheets not reviewed" (Activity)."""
+    parts = []
+    if open_items:
+        parts.append(f"{audit.plural(open_items, 'item')} still needing review")
+    if open_sheets:
+        parts.append(f"{audit.plural(open_sheets, 'sheet')} not reviewed")
+    return " and ".join(parts)
 
 
 def withdraw(session: Session, project: Project) -> bool:

@@ -1002,8 +1002,12 @@ class _SummaryWriter:
         # Approval stamp, top right: APPROVED by … / DRAFT — not approved / CHANGED SINCE APPROVAL.
         stamp = approval_stamp(getattr(self.t, "approval", None))
         tone = {"approved": (0.09, 0.40, 0.20), "changed": (0.57, 0.25, 0.05)}.get(stamp.state, _MUTED)
-        text = self.f.fit(stamp.text, 9, (self.W - 2 * self.M) / 2, True)
+        half = (self.W - 2 * self.M) / 2
+        text = self.f.fit(stamp.headline, 9, half, True)
         self._text(self.W - self.M, self.y + 16, text, 9, bold=True, color=tone, right=True)
+        if stamp.open_work:  # approved with review open: say what, under the stamp
+            work = stamp.open_work[0].upper() + stamp.open_work[1:]
+            self._text(self.W - self.M, self.y + 28, self.f.fit(work, 8, half), 8, color=tone, right=True)
         self.y += 62
 
     def _kpis(self) -> None:

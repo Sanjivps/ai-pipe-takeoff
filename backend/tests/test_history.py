@@ -499,7 +499,17 @@ def test_approve_then_change_makes_it_stale(client, analyzed):
     ev = latest(client, pid)
     assert (ev["entity_type"], ev["action"], ev["actor_name"]) == ("approval", "approve", "Dana Estimator")
     assert ev["summary"].startswith("Approved the takeoff (16 LF of pipe, 2 fittings, 1 fixture)")  # integers
-    assert ev["summary"].endswith("with open review items")
+    # the open work, counted: "… with 2 items still needing review and 1 sheet not reviewed"
+    assert a["open_sheets"] >= 1 and a["open_items"] >= 1
+    assert ev["summary"].endswith(
+        f"with {a['open_items']} item{'s' if a['open_items'] != 1 else ''} still needing review and "
+        f"{a['open_sheets']} sheet{'s' if a['open_sheets'] != 1 else ''} not reviewed"
+    )
+    # the exports' stamp keeps what was open at approval
+    from app.takeoff.report import approval_stamp
+    stamp = approval_stamp(a)
+    assert stamp.state == "approved" and stamp.open_work and stamp.open_work.startswith("open at approval: ")
+    assert stamp.text.endswith(stamp.open_work) and " — open at approval: " in stamp.text
 
     project = client.get(f"/api/projects/{pid}").json()
     assert project["approval"] == a

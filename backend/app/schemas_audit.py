@@ -55,6 +55,10 @@ class ApprovalInfo(BaseModel):
     approved_at: Optional[datetime] = None
     note: Optional[str] = None
     takeoff_hash: Optional[str] = None
+    #: Review work open when it was approved: included sheets not marked reviewed, and items
+    #: that still needed review (0 for approvals recorded before these were kept).
+    open_sheets: int = 0
+    open_items: int = 0
 
 
 class ApproveRequest(BaseModel):
