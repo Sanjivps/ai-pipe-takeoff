@@ -234,7 +234,8 @@ function DuplicateRow({ item, uploads }: { item: UploadItem; uploads: UploadQueu
           </span>
         </div>
         <p className="text-xs text-ink-muted">
-          {item.error ?? 'This file is already in the project. Uploading it again counts its sheets twice.'}
+          {item.error ??
+            'This file is already in the project. Uploading it again counts its sheets twice.'}
         </p>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1">

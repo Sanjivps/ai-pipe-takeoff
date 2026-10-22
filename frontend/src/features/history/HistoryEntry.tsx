@@ -2,60 +2,17 @@
  * One change-history entry: what happened (a plain sentence), who and when, the values
  * before → after, and a link to show the items on the drawing.
  */
-import {
-  BadgeCheck,
-  BadgeX,
-  CheckCircle2,
-  Cpu,
-  Layers,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Ruler,
-  UserCheck,
-  UserX,
-  ScanSearch,
-  Trash2,
-  Undo2,
-  Upload,
-  type LucideIcon,
-} from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeDate } from '@/lib/format';
 
+import { ACTION_ICONS as ICONS, ACTION_TONES as TONES } from './actionIcons';
 import { changeRows, entityLabel, type ChangeRow } from './historyModel';
-import type { AuditAction, AuditEventOut } from './types';
+import type { AuditEventOut } from './types';
 import { useNameLookups } from './useNameLookups';
-
-const ICONS: Record<AuditAction, LucideIcon> = {
-  create: Plus,
-  update: Pencil,
-  delete: Trash2,
-  restore: Undo2,
-  verify: CheckCircle2,
-  bulk: Layers,
-  find_similar: ScanSearch,
-  scale: Ruler,
-  reanalyze: RefreshCw,
-  analyze: Cpu,
-  upload: Upload,
-  approve: BadgeCheck,
-  unapprove: BadgeX,
-  deactivate: UserX,
-  reactivate: UserCheck,
-};
-
-const TONES: Partial<Record<AuditAction, string>> = {
-  delete: 'text-danger',
-  verify: 'text-success',
-  approve: 'text-success',
-  unapprove: 'text-warning',
-  deactivate: 'text-warning',
-  reactivate: 'text-success',
-};
 
 export function ChangeTable({ rows, className }: { rows: ChangeRow[]; className?: string }) {
   if (rows.length === 0) return null;

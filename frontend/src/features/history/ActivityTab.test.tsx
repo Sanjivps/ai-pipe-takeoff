@@ -116,6 +116,37 @@ describe('ActivityTab', () => {
     expect(screen.getByText('That’s everything.')).toBeInTheDocument();
   });
 
+  it('keeps long before → after values behind Details', async () => {
+    mockProjectServer(
+      { sheets },
+      {
+        'GET /api/projects/:pid/history': () => [
+          makeEvent({
+            id: 60,
+            action: 'delete',
+            summary: 'Deleted 3" Sanitary / Waste 90° Elbow',
+            entity_type: 'fitting',
+            before: { type: 'elbow_90', system: 'SAN', size_in: 3, existing: false },
+            after: null,
+            created_at: iso(0.1),
+          }),
+        ],
+        'GET /api/projects/:pid/history/people': [],
+      },
+    );
+    const { user } = renderRoute(URL);
+    const today = await screen.findByRole('region', { name: 'Today' });
+    const row = within(today).getByRole('listitem');
+    expect(row).toHaveTextContent('Deleted 3" Sanitary / Waste 90° Elbow');
+    expect(within(row).queryByText('Size')).not.toBeInTheDocument();
+    const details = within(row).getByRole('button', { name: 'Details' });
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    await user.click(details);
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(within(row).getByText('Size')).toBeInTheDocument();
+    expect(within(row).getByText('Work')).toBeInTheDocument();
+  });
+
   it('sends the filters to the server and keeps them in the URL', async () => {
     const { api } = mockProjectServer(
       { sheets },
