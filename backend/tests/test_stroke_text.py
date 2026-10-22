@@ -56,6 +56,8 @@ def _page() -> tuple[PageData, dict[str, list[int]]]:
     ids["title"] = shx(pb, "PLUMBING PLAN", (40, 185), size=11.0)
     ids["tag"] = shx(pb, "WC", (400, 303))
     ids["oval"] = list(pb.paths[_oval(pb, (405.4, 300.7), 11, 6)].seg_ids)
+    ids["co"] = shx(pb, "CO", (200, 503))  # a short tag the text detector boxes badly
+    _oval(pb, (205.4, 500.7), 11, 6)
     ids["vertical"] = shx(pb, "SANITARY RISER", (600, 400), size=8.0, angle=90.0)
     ids["pipe"] = [pb.paths[pb.add_polyline([(300, 330), (700, 330), (700, 500)], PIPE)].seg_ids[0]]
     pb.add_line((360, 330), (360, 340), PIPE)  # a short pipe stub: letter-sized, straight
@@ -148,7 +150,7 @@ def test_scale_note_title_and_tag_are_read(read_page):
     spans = _by_text(page)
     assert added >= 9
     assert SCALE in spans, sorted(spans)
-    assert "PLUMBING PLAN" in spans and "WC" in spans
+    assert "PLUMBING PLAN" in spans and "WC" in spans and "CO" in spans
     (scale,), (tag,) = spans[SCALE], spans["WC"]
     assert scale.angle == 0.0 and scale.size == pytest.approx(6.5, rel=0.15)
     assert tag.bbox[0] == pytest.approx(400, abs=2.0) and tag.bbox[1] < 303 - 0.72 * 6.5 < tag.bbox[3]
@@ -171,7 +173,7 @@ def test_notes_are_read(read_page):
 
 def test_read_strokes_leave_the_geometry_and_the_rest_stays(read_page):
     before, page, ids, _added = read_page
-    for role in ("notes", "scale", "title", "tag", "vertical"):
+    for role in ("notes", "scale", "title", "tag", "co", "vertical"):
         assert _kept(before, page, ids[role]) <= 0.02 * len(ids[role]), role
     for role in ("oval", "pipe", "symbol"):
         assert _kept(before, page, ids[role]) == len(ids[role]), role
@@ -247,6 +249,15 @@ def test_a_sheet_of_mostly_lettering_is_no_vector_drawing_once_read():
     page.has_vector = True
     stroke_text.recover_stroked_text(page)
     assert stroke_text.linework(page) < 150 and not page.has_vector
+
+
+@pytest.mark.parametrize("text, weak", [
+    ("WC", True), ("1", True), ("XXXX", True), ("II", True), ("88", True), ("- -", True),
+    ("128", False), ('3/4"CW', False), ("SCALE: 1/4\" = 1'-0\"", False), ("RTU-1", False),
+])
+def test_weak_reads(text, weak):
+    """Short reads and one character repeated (symbols in a row) need corroboration."""
+    assert stroke_text.weak_read(text) is weak
 
 
 def test_drop_segments_renumbers_and_shrinks_paths():

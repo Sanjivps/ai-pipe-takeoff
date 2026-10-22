@@ -41,8 +41,9 @@ How (:func:`read_stroked_text`)
    disturb the reading, and the mosaic is a small fraction of the page.
 4. **Read** the mosaic with ``ocr_text.read_page_image_cached`` (both orientations, the
    glyph-line pass for text the detector misses, the same cleanup and the same on-disk
-   cache), and map every span back to its region: box, size and angle like a span of
-   the vector text layer.
+   cache); a read with fewer letters than the letter-sized glyphs under it is recognized
+   again straight from those glyphs (the detector boxes short tags badly). Every span is
+   mapped back to its region: box, size and angle like a span of the vector text layer.
 5. **Consume**: the strokes a span covers (center inside the span box, no larger than
    :data:`CONSUME_SIZE_EM` of its cap height: tag ovals, boxes and symbols around the text
    stay) leave the page geometry (:func:`strip_text_strokes`), so letters no longer pass
@@ -50,7 +51,8 @@ How (:func:`read_stroked_text`)
    digits other than O / 0, no taller than :data:`LONE_SIZE_RANGE` allows) but their
    strokes are kept: a one-letter read of a symbol or a pipe tee must not erase it. So are
    the strokes under a short read at a lettering height no longer read on the sheet has
-   (:data:`COMMON_HEIGHT_CHARS`): symbols in a row can read as "88" or "TI".
+   (:data:`COMMON_HEIGHT_CHARS`) or drawn with pens no other read uses: symbols in a row
+   can read as "88", "TI" or "XXXX".
 """
 from __future__ import annotations
 
@@ -144,6 +146,7 @@ class StrokeGlyphs:
     lines: list[tuple[np.ndarray, bool]] = field(default_factory=list)  # (glyph indices, vertical)
     lone: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))  # lone glyph indices
     cap: float = 0.0  # typical lettering height (pt): median size of the glyphs in lines
+    rendered: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))  # glyphs drawn for OCR
 
     @property
     def line_glyphs(self) -> int:
@@ -355,13 +358,16 @@ def recover_page_strokes(page: PageData, glyphs: Optional[StrokeGlyphs] = None,
     added = ocr_text.merge_spans(page, spans)
     new = page.texts[before:]
     kept = {(s.text, s.bbox) for s, c in zip(spans, consumes) if c}
+    letters = {id(page.segments[i]) for i in _lettering_segments(glyphs).tolist()}  # after the reading
     removed = strip_text_strokes(page, glyphs, [t for t in new if (t.text, t.bbox) in kept])
     if removed and page.has_vector:
         # the letters counted as linework at extraction: a sheet with little else on it (a
-        # riser diagram, a cover) is no vector drawing once they are text
+        # riser diagram, a cover, a legend) is no vector drawing once they are text; the
+        # lettering left unread (single characters) is not linework either
         from . import pdf_extract
 
-        page.has_vector = linework(page) >= pdf_extract.VECTOR_MIN_LINEWORK
+        unread = sum(1 for sg in page.segments if id(sg) in letters)
+        page.has_vector = linework(page) - unread >= pdf_extract.VECTOR_MIN_LINEWORK
     if ocr_text.WARN_OCR_USED not in page.warnings:
         page.warnings.append(ocr_text.WARN_OCR_USED)
     log.info("page %d: read %d stroked text spans by OCR (%d strokes removed) in %.1f s", page.index, added,
@@ -515,6 +521,7 @@ def read_stroked_text(g: StrokeGlyphs, cache_dir: Optional[str] = None) -> tuple
         return [], []
     shape = _layout(regions)
     img = _render(g, regions, shape)
+    g.rendered = np.concatenate([r.glyphs for r in regions])
     # glyph boxes in mosaic px for the glyph-line pass (a lone glyph may be read alone)
     rows = []
     for r in regions:
@@ -525,6 +532,7 @@ def read_stroked_text(g: StrokeGlyphs, cache_dir: Optional[str] = None) -> tuple
             rows.append((x0, y0, x1, y1, ocr_text.SINGLE_GLYPH_MIN_SEGMENTS if r.lone else 0))
     glyph_px = np.asarray(rows, dtype=float).reshape(-1, 5)
     spans = ocr_text.read_page_image_cached(img, 1.0, glyph_px, cache_dir)
+    spans = _reread_short(img, glyph_px, spans, cache_dir)
     rects = shapely.box(*np.asarray([(r.origin[0], r.origin[1], r.origin[0] + r.shape[1], r.origin[1] + r.shape[0])
                                      for r in regions], dtype=float).T)
     tree = shapely.STRtree(rects)
@@ -543,16 +551,63 @@ def read_stroked_text(g: StrokeGlyphs, cache_dir: Optional[str] = None) -> tuple
             continue
         out.append(_to_page(s, r, len(out)))
         consumes.append(not single)  # a one-letter read is too weak to erase linework with
-    # ... and so is a short read at a height no longer text on the sheet is lettered at (a
-    # row of valve symbols read as "88"): drawings use a few lettering heights, symbols any
+    # ... and so is a weak read (short, or one character repeated) at a height no other
+    # text on the sheet is lettered at (a row of valve symbols read as "88" or "XXXX"):
+    # drawings use a few lettering heights, symbols come in any size
     chars = np.asarray([sum(ch.isalnum() for ch in t.text) for t in out])
     sizes = np.asarray([t.size for t in out], dtype=float)
-    long_ = chars >= SHORT_READ_CHARS
+    long_ = ~np.asarray([weak_read(t.text) for t in out], dtype=bool)
     for k in np.flatnonzero(~long_ & np.asarray(consumes, dtype=bool)):
         near = long_ & (sizes >= sizes[k] / COMMON_HEIGHT_RATIO) & (sizes <= sizes[k] * COMMON_HEIGHT_RATIO)
         if chars[near].sum() < COMMON_HEIGHT_CHARS:
             consumes[k] = False
     return out, consumes
+
+
+def weak_read(text: str) -> bool:
+    """A read too weak to take linework on its own: fewer than :data:`SHORT_READ_CHARS`
+    letters / digits, or one character repeated (a column of valve symbols reads "XXXX")."""
+    alnum = [ch for ch in text if ch.isalnum()]
+    return len(alnum) < SHORT_READ_CHARS or len(set(alnum)) == 1
+
+
+def _reread_short(img: np.ndarray, glyph_px: np.ndarray, spans: list[TextSpan],
+                  cache_dir: Optional[str]) -> list[TextSpan]:
+    """Read again, without the text detector, the reads that have fewer letters than the
+    letter-sized glyphs under them.
+
+    The detector boxes short words badly (``CO`` in a tag read as ``8``), while the glyphs
+    under a read are known from the geometry: such a read is replaced by a direct
+    recognition of its glyphs as a line (``ocr_text.read_glyph_lines``) when that one
+    has more letters.
+    """
+    if not spans or not len(glyph_px):
+        return spans
+    sizes = np.maximum(glyph_px[:, 2] - glyph_px[:, 0], glyph_px[:, 3] - glyph_px[:, 1])
+    tall = sizes >= 0.6 * TARGET_CAP_PX
+    centers = shapely.points((glyph_px[:, 0] + glyph_px[:, 2]) / 2.0, (glyph_px[:, 1] + glyph_px[:, 3]) / 2.0)
+    boxes = shapely.box(*np.asarray([s.bbox for s in spans], dtype=float).T)
+    gi, si = shapely.STRtree(boxes).query(centers, predicate="within")
+    keep = tall[gi]
+    gi, si = gi[keep], si[keep]
+    out, redo = list(spans), []
+    for k, s in enumerate(spans):
+        under = gi[si == k]
+        if 0 < sum(ch.isalnum() for ch in s.text) < len(under):
+            redo.append((k, under))
+    if not redo:
+        return spans
+    sel = np.unique(np.concatenate([u for _k, u in redo]))
+    again = ocr_text.read_glyph_lines(img, 1.0, glyph_px[sel, :4], cache_dir=cache_dir)
+    if not again:
+        return spans
+    abox = shapely.box(*np.asarray([a.bbox for a in again], dtype=float).T)
+    for k, under in redo:
+        hit = shapely.STRtree(abox).query(boxes[k], predicate="intersects")
+        best = max((again[int(h)] for h in hit), key=lambda a: sum(ch.isalnum() for ch in a.text), default=None)
+        if best is not None and sum(ch.isalnum() for ch in best.text) > sum(ch.isalnum() for ch in spans[k].text):
+            out[k] = best
+    return out
 
 
 def _to_page(s: TextSpan, r: _Region, index: int) -> TextSpan:
@@ -585,9 +640,8 @@ def _thickness(r: _Region) -> int:
 def strip_text_strokes(page: PageData, g: StrokeGlyphs, spans: Sequence[TextSpan]) -> int:
     """Remove the stroke chains that ``spans`` were read from (module docstring, 5).
 
-    A short read (fewer than :data:`SHORT_READ_CHARS` letters / digits: a tag, a room
-    number) takes its strokes only when they are drawn with the pens of the sheet's longer
-    reads: a sheet letters with a few pens, and a symbol misread as "IX" is drawn with its
+    A weak read (:func:`weak_read`: a tag, a room number) takes its strokes only when they
+    are drawn with the pens of the sheet's other reads: a sheet letters with a few pens, and a symbol misread as "IX" is drawn with its
     own. Returns the number of segments removed. Path and segment ids are renumbered (they
     stay list indices); a path keeps its other segments and its box shrinks to them."""
     if not spans or not len(g.chain_boxes):
@@ -609,7 +663,7 @@ def strip_text_strokes(page: PageData, g: StrokeGlyphs, spans: Sequence[TextSpan
     def pens(c: int) -> set[str]:
         return {page.segments[int(g.seg_ids[k])].style for k in order[starts[c]:starts[c + 1]]}
 
-    short = np.asarray([sum(ch.isalnum() for ch in t.text) < SHORT_READ_CHARS for t in spans], dtype=bool)
+    short = np.asarray([weak_read(t.text) for t in spans], dtype=bool)
     lettering: set[str] = set()
     for c in np.unique(chain_i[~short[span_i]]).tolist():
         lettering |= pens(c)
@@ -625,6 +679,14 @@ def strip_text_strokes(page: PageData, g: StrokeGlyphs, spans: Sequence[TextSpan
         return 0
     drop = set(g.seg_ids[np.isin(g.seg_chain, np.unique(drop_chains))].tolist())
     return drop_segments(page, drop)
+
+
+def _lettering_segments(g: StrokeGlyphs) -> np.ndarray:
+    """Page segment ids of the glyphs drawn for the OCR (the sheet's lettering)."""
+    letters = np.zeros(len(g.glyph_boxes), dtype=bool)
+    letters[g.rendered] = True
+    seg_glyph = g.chain_glyph[g.seg_chain]
+    return g.seg_ids[(seg_glyph >= 0) & letters[np.maximum(seg_glyph, 0)]]
 
 
 def linework(page: PageData) -> int:
