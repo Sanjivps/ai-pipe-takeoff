@@ -593,6 +593,11 @@ def _write_by_sheet(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], label
     _page_setup(ws, 1)
 
 
+def _sheet_type_text(code: Optional[str]) -> str:
+    """``enlarged_plan`` -> ``Enlarged plan``: the sheet type in words, as the app shows it."""
+    return (code or "").replace("_", " ").strip().capitalize()
+
+
 def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], labels: Mapping[str, str]) -> None:
     """Sheet index: the takeoff's own per-sheet quantities (they add up to the Summary tab),
     next to everything detected on the sheet (existing pipe, riser/detail views and unmeasured
@@ -626,7 +631,7 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
                 notes = "Scanned (raster) sheet" + (f"; {notes}" if notes else "")
             rows.append(
                 (
-                    label, s.title, s.sheet_type.replace("_", " "), _yes(s.included) or "No", _yes(s.reviewed),
+                    label, s.title, _sheet_type_text(s.sheet_type), _yes(s.included) or "No", _yes(s.reviewed),
                     scale, round(qty.get("pipe", 0.0), 2), int(round(qty.get("fitting", 0))),
                     int(round(qty.get("coupling", 0))), int(round(qty.get("fixture", 0))),
                     s.counts.pipes, s.counts.pipe_ft, s.counts.existing_pipe_ft, s.counts.fittings, s.counts.fixtures,

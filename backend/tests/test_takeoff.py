@@ -962,6 +962,7 @@ class TestXlsxText:
         t = build_takeoff("p", [s], [pipe(s.id, 10.0)], [], [fixture(s.id, "water_closet", "WC\x0b1")], settings())
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Proj\x02", [s])))
         assert wb["Sheets"]["B2"].value == "PLAN LEVEL 1" and wb["Summary"]["A2"].value == "Proj"
+        assert wb["Sheets"]["C2"].value == "Plan"  # the type in words, not its code
 
     def test_sheets_tab_shows_takeoff_quantities_next_to_detected_counts(self):
         s = sheet("P1.0", views=[view(1), view(2, "riser")], counts={"pipes": 3, "pipe_ft": 45.0,
