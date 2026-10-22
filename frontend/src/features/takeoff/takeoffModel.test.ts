@@ -656,7 +656,9 @@ describe('basisSummary', () => {
     ).toBe('3 for 28.0 LF of vertical pipe (1 per 10 LF) + 1 for a fitting end');
     expect(
       basisSummary(
-        coupling('7 for 62.40 LF of pipe at 1 per 10 LF, rounded up + 21 for fitting ends (No-hub cast iron rule)'),
+        coupling(
+          '7 for 62.40 LF of pipe at 1 per 10 LF, rounded up + 21 for fitting ends (No-hub cast iron rule)',
+        ),
       ),
     ).toBe('7 for 62.4 LF of pipe (1 per 10 LF) + 21 for fitting ends');
   });

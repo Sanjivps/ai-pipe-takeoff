@@ -181,7 +181,7 @@ describe('TakeoffTab', () => {
     ).toEqual([
       '3 items need reviewStart review',
       '1 sheet not reviewedShow sheets',
-      'Pipe without a lengthOpen P1.0B',
+      'Pipe with no lengthOpen P1.0B',
     ]);
   });
 
@@ -280,7 +280,7 @@ describe('TakeoffTab', () => {
     );
     const flagged = await expandCheck(user, /need review/);
     const unreviewed = await expandCheck(user, /sheet not reviewed/);
-    const unscaled = await expandCheck(user, /without a length/);
+    const unscaled = await expandCheck(user, /with no length/);
 
     // Flagged items open the sheet on its review list.
     expect(within(flagged).getByRole('link', { name: 'P1.0A' })).toHaveAttribute(

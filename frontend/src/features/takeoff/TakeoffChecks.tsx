@@ -1,7 +1,8 @@
 /**
  * "Before you export": the takeoff's warnings grouped by what to do about them (items that
  * need review, unreviewed sheets, missing scales, …), one row per group with its count and the fix.
- * Each row expands to the server's sentences, with every sheet they name linked to it.
+ * Each row expands to the server's sentences, with every sheet they name linked to it. A
+ * view-only account gets "Open <sheet>" instead of "Start review": it can look, not review.
  */
 import { ChevronRight, Info, TriangleAlert } from 'lucide-react';
 import { Fragment, useId, useMemo, useState } from 'react';
@@ -25,11 +26,14 @@ export function TakeoffChecks({
   projectId,
   warnings,
   sheetLinks,
+  canEdit = true,
 }: {
   projectId: string;
   warnings: string[];
   /** Takeoff sheet label -> sheet id. */
   sheetLinks: ReadonlyMap<string, string>;
+  /** False for a view-only account: no review actions. */
+  canEdit?: boolean;
 }) {
   const groups = useMemo(() => groupWarnings(warnings), [warnings]);
   if (groups.length === 0) return null;
@@ -49,7 +53,13 @@ export function TakeoffChecks({
       </div>
       <ul className="divide-y divide-line">
         {groups.map((group) => (
-          <CheckRow key={group.kind} group={group} projectId={projectId} sheetLinks={sheetLinks} />
+          <CheckRow
+            key={group.kind}
+            group={group}
+            projectId={projectId}
+            sheetLinks={sheetLinks}
+            canEdit={canEdit}
+          />
         ))}
       </ul>
     </section>
@@ -60,14 +70,16 @@ function CheckRow({
   group,
   projectId,
   sheetLinks,
+  canEdit,
 }: {
   group: WarningGroup;
   projectId: string;
   sheetLinks: ReadonlyMap<string, string>;
+  canEdit: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const action = quickAction(group, projectId, sheetLinks);
+  const action = quickAction(group, projectId, sheetLinks, canEdit);
   const Icon = group.tone === 'warning' ? TriangleAlert : Info;
   return (
     <li className="flex flex-col">
@@ -114,7 +126,12 @@ function CheckRow({
         <ul className="flex flex-col gap-1.5 pb-3 pl-[52px] pr-4 text-sm leading-5 text-ink-muted">
           {group.warnings.map((w) => (
             <li key={w} className="break-words">
-              <WarningText projectId={projectId} text={w} sheetLinks={sheetLinks} />
+              <WarningText
+                projectId={projectId}
+                text={w}
+                sheetLinks={sheetLinks}
+                canEdit={canEdit}
+              />
             </li>
           ))}
         </ul>
@@ -128,6 +145,7 @@ function quickAction(
   group: WarningGroup,
   projectId: string,
   sheetLinks: ReadonlyMap<string, string>,
+  canEdit: boolean,
 ): { to: string; label: string; title?: string } | null {
   const firstSheet = () => {
     for (const w of group.warnings) {
@@ -142,6 +160,9 @@ function quickAction(
   switch (group.kind) {
     case 'flagged': {
       const sheet = firstSheet();
+      if (sheet && !canEdit) {
+        return { to: `/projects/${projectId}/sheets/${sheet.id}`, label: `Open ${sheet.label}` };
+      }
       return sheet
         ? {
             to: `/projects/${projectId}/sheets/${sheet.id}?review=1`,
@@ -171,13 +192,15 @@ function WarningText({
   projectId,
   text,
   sheetLinks,
+  canEdit,
 }: {
   projectId: string;
   text: string;
   sheetLinks: ReadonlyMap<string, string>;
+  canEdit: boolean;
 }) {
   const parts = splitWarning(text, sheetLinks.keys());
-  const review = isFlaggedItemsWarning(text);
+  const review = canEdit && isFlaggedItemsWarning(text);
   return (
     <>
       {parts.map((part, i) => {

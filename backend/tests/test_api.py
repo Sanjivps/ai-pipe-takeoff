@@ -708,7 +708,7 @@ def test_fitting_existing_flag(client, analyzed):
 
     pid = analyzed["pid"]
     off = client.get(f"/api/projects/{pid}/takeoff").json()
-    assert "Existing fittings are not included: 1." in off["warnings"]
+    assert "1 existing fitting is not included." in off["warnings"]
     on = client.get(f"/api/projects/{pid}/takeoff?include_existing=true").json()
     assert any(ln["category"] == "fitting" and ln["existing"] for ln in on["lines"])
     assert on["summary"]["fittings"] == off["summary"]["fittings"] + 1

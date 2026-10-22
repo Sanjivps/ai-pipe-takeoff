@@ -265,6 +265,11 @@ def _listed(labels: Sequence[str], shown: int = _RASTER_LIST_SHOWN, more: str = 
     return head + (f" and {len(labels) - shown} {more}" if len(labels) > shown else "")
 
 
+def _sheet_list(labels: dict[str, None]) -> str:
+    """The sheets a warning is about, in order: 'P1.1' or 'P1.0, P1.1 and 2 more sheets'."""
+    return _listed(list(labels), more="more sheets" if len(labels) > _RASTER_LIST_SHOWN + 1 else "more sheet")
+
+
 # ------------------------------------------------------------ review rule
 
 #: Keep in sync with frontend/src/features/viewer/lib/review.ts (the viewer's review queue).
@@ -634,6 +639,8 @@ def _pipe_lines(
     existing_runs, existing_ft = 0, 0.0
     unknown_runs, unknown_ft = 0, 0.0
     unsized_runs, unsized_ft = 0, 0.0
+    unknown_sheets: dict[str, None] = {}  # sheet labels, in order, so the warning can link them
+    unsized_sheets: dict[str, None] = {}
     bad = 0
     resolved: dict[tuple[str, Optional[float], Optional[str]], tuple[Optional[str], float, Optional[float]]] = {}
 
@@ -687,26 +694,29 @@ def _pipe_lines(
             if system == "UNKNOWN":
                 unknown_runs += 1
                 unknown_ft += length
+                unknown_sheets.setdefault(ctx.labels[pipe.sheet_id], None)
             if size is None:
                 unsized_runs += 1
                 unsized_ft += length
+                unsized_sheets.setdefault(ctx.labels[pipe.sheet_id], None)
         except Exception:  # defensive: one bad row must not sink the takeoff
             log.exception("takeoff: skipping pipe %s", getattr(pipe, "id", "?"))
             bad += 1
 
     if existing_runs:
         warnings.add(
-            f"Existing pipe is not included: {_plural(existing_runs, 'pipe')}, {existing_ft:,.1f} LF."
+            f"{_plural(existing_runs, 'existing pipe')} ({existing_ft:,.1f} LF) "
+            f"{_verb(existing_runs, 'is', 'are')} not included."
         )
     if unknown_runs:
         warnings.add(
-            f"{_plural(unknown_runs, 'pipe')} ({unknown_ft:,.1f} LF) {_verb(unknown_runs, 'has', 'have')} "
-            "no system. Set the system before you export."
+            f"{_plural(unknown_runs, 'pipe')} ({unknown_ft:,.1f} LF) on {_sheet_list(unknown_sheets)} "
+            f"{_verb(unknown_runs, 'has', 'have')} no system. Set the system before you export."
         )
     if unsized_runs:
         warnings.add(
-            f"{_plural(unsized_runs, 'pipe')} ({unsized_ft:,.1f} LF) {_verb(unsized_runs, 'has', 'have')} "
-            "no size. Set the size before you export."
+            f"{_plural(unsized_runs, 'pipe')} ({unsized_ft:,.1f} LF) on {_sheet_list(unsized_sheets)} "
+            f"{_verb(unsized_runs, 'has', 'have')} no size. Set the size before you export."
         )
     if bad:
         warnings.add(
@@ -872,7 +882,9 @@ def _fitting_lines(
             log.exception("takeoff: skipping fitting %s", getattr(fitting, "id", "?"))
             bad += 1
     if existing_skipped:
-        warnings.add(f"Existing fittings are not included: {existing_skipped}.")
+        warnings.add(
+            f"{_plural(existing_skipped, 'existing fitting')} {_verb(existing_skipped, 'is', 'are')} not included."
+        )
     if suggestions:
         warnings.add(_suggestion_warning(suggestions, "fitting"))
     if bad:

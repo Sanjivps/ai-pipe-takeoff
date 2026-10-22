@@ -158,8 +158,8 @@ class TestPipeLines:
         unknown = _one(t, "pipe", system="UNKNOWN")
         assert unknown.description == "Unspecified, no size — No system"
         assert unknown.size_in is None and unknown.size_label is None
-        assert "1 pipe (7.0 LF) has no system. Set the system before you export." in t.warnings
-        assert "2 pipes (10.0 LF) have no size. Set the size before you export." in t.warnings
+        assert "1 pipe (7.0 LF) on P1.0 has no system. Set the system before you export." in t.warnings
+        assert "2 pipes (10.0 LF) on P1.0 have no size. Set the size before you export." in t.warnings
 
 
 class TestExistingPipe:
@@ -173,7 +173,7 @@ class TestExistingPipe:
         t = build_takeoff("p", [s], pipes, [], [], settings())
         assert [ln.existing for ln in _lines(t, "pipe")] == [False]
         assert t.summary.total_pipe_ft == pytest.approx(40.0)
-        assert "Existing pipe is not included: 1 pipe, 15.0 LF." in t.warnings
+        assert "1 existing pipe (15.0 LF) is not included." in t.warnings
 
     def test_included_as_separate_flagged_lines(self):
         s, pipes = self._data()
@@ -185,7 +185,7 @@ class TestExistingPipe:
         assert t.summary.total_pipe_ft == pytest.approx(55.0)
         assert t.summary.by_system_ft == {"CW": pytest.approx(55.0)}
         assert _one(t, "hanger", existing=True).quantity == 2
-        assert not any("Existing (E)" in w or "Existing pipe" in w for w in t.warnings)
+        assert not any("Existing (E)" in w or "existing pipe" in w.lower() for w in t.warnings)
 
     def test_argument_overrides_project_setting(self):
         s, pipes = self._data()
@@ -200,7 +200,7 @@ class TestExistingFittings:
         fits = [fitting(s.id, "tee", "SAN", 4.0), fitting(s.id, "tee", "SAN", 4.0, existing=True)]
         t = build_takeoff("p", [s], [], fits, [], settings())
         assert [ln.existing for ln in _lines(t, "fitting")] == [False] and t.summary.fittings == 1
-        assert "Existing fittings are not included: 1." in t.warnings
+        assert "1 existing fitting is not included." in t.warnings
         t = build_takeoff("p", [s], [], fits, [], settings(), include_existing=True)
         old = _one(t, "fitting", existing=True)
         assert old.description == '(E) 4" Tee — Sanitary / Waste' and old.quantity == 1
@@ -950,7 +950,7 @@ class TestRiserAndDetailPipe:
         assert t.summary.total_pipe_ft == pytest.approx(38.0)
         assert ("P1.1: 3 pipes (24.5 LF) in riser or detail views are not counted because those views repeat "
                 "the plans. Vertical pipe is counted from the riser marks on the plans.") in t.warnings
-        assert not any(w.startswith("Existing pipe") for w in t.warnings)
+        assert not any("existing pipe" in w.lower() for w in t.warnings)
 
 
 class TestReferenceOnlyPipe:

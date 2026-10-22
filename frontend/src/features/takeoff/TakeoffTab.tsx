@@ -202,6 +202,7 @@ function TakeoffBody({
   renderControls: (systemFilter: ReactNode) => ReactNode;
 }) {
   const vocab = useVocabulary();
+  const canEdit = useCanEdit();
   const [system, setSystem] = useState<string | null>(null);
   const shownLines = useMemo(
     () => (system ? takeoff.lines.filter((l) => l.system === system) : takeoff.lines),
@@ -211,7 +212,12 @@ function TakeoffBody({
   const priced = isPriced(takeoff);
   const analyzing = sheets?.some(isSheetBusy) ?? false;
   const checks = (
-    <TakeoffChecks projectId={projectId} warnings={takeoff.warnings} sheetLinks={sheetLinks} />
+    <TakeoffChecks
+      projectId={projectId}
+      warnings={takeoff.warnings}
+      sheetLinks={sheetLinks}
+      canEdit={canEdit}
+    />
   );
 
   if (takeoff.lines.length === 0) {

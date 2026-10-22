@@ -197,7 +197,7 @@ function SheetSwitcher({ sheet, nav }: { sheet: SheetOut; nav: SheetNav }) {
 }
 
 function ReviewButton() {
-  const { actions } = useViewerServices();
+  const { actions, readOnly = false } = useViewerServices();
   const { reviewQueue, detail } = useViewerModel();
   const n = reviewQueue.length;
   const empty = detail.pipes.length + detail.fittings.length + detail.fixtures.length === 0;
@@ -208,6 +208,17 @@ function ReviewButton() {
         <CircleCheck className="size-4 text-success" aria-hidden="true" />
         <span className="max-md:hidden">Nothing to review</span>
       </span>
+    );
+  }
+  if (readOnly) {
+    // A view-only account can't review: a plain count, not a call to action (N still steps).
+    return (
+      <Tooltip content="Press N to go to each one" shortcut={<Kbd>N</Kbd>}>
+        <span className="flex h-8 items-center gap-1.5 px-1 text-sm text-ink-muted">
+          <span aria-hidden="true" className="size-2 rounded-full bg-review" />
+          <span className="num">{n}</span> {n === 1 ? 'needs' : 'need'} review
+        </span>
+      </Tooltip>
     );
   }
   return (

@@ -121,7 +121,9 @@ describe('SheetViewer (view-only account)', () => {
 
   it('shows an item without editing controls, and the editing keys do nothing', async () => {
     const { user, api } = setup();
-    await screen.findByRole('button', { name: /needs review/i });
+    // The header's count is a plain status for a view-only account, not a review button.
+    expect(await screen.findByText(/needs? review$/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /needs review/i })).not.toBeInTheDocument();
 
     // N still steps through flagged items.
     await user.keyboard('n');

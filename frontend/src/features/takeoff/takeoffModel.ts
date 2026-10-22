@@ -491,7 +491,8 @@ export function basisSummary(line: Pick<TakeoffLine, 'item_type' | 'basis'>): st
   const vertical =
     /^[\d,]+ for [\d.,]+ LF of vertical pipe\b/.test(basis) ||
     /^ceil\([\d.,]+ LF \(0\.00 plan \+/.test(basis);
-  const stickFt = (/\bat 1 per ([\d.]+) (?:LF|ft)\b/.exec(basis) ?? /\/ ([\d.]+) ft\)/.exec(basis))?.[1];
+  const stickFt = (/\bat 1 per ([\d.]+) (?:LF|ft)\b/.exec(basis) ??
+    /\/ ([\d.]+) ft\)/.exec(basis))?.[1];
   const ends = count(/(?:^|\+ )([\d,]+) (?:for )?(?:a )?fitting ends?\b/.exec(basis)?.[1]);
   const parts: string[] = [];
   if (forLength !== null && forLength > 0) {
@@ -502,7 +503,9 @@ export function basisSummary(line: Pick<TakeoffLine, 'item_type' | 'basis'>): st
     );
   }
   if (ends !== null && ends > 0) {
-    parts.push(`${formatNumber(ends, { digits: 0 })} for ${ends === 1 ? 'a fitting end' : 'fitting ends'}`);
+    parts.push(
+      `${formatNumber(ends, { digits: 0 })} for ${ends === 1 ? 'a fitting end' : 'fitting ends'}`,
+    );
   }
   return parts.length > 0 ? parts.join(' + ') : null;
 }
