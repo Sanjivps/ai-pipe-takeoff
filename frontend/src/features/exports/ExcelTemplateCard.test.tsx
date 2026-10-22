@@ -83,7 +83,9 @@ describe('ExcelTemplateCard', () => {
     expect(screen.getByRole('combobox', { name: 'Column D is filled with' })).toHaveTextContent(
       'Leave empty',
     );
-    expect(screen.getByText('3 lines will be written to Material Takeoff, rows 8–10.')).toBeInTheDocument();
+    expect(
+      screen.getByText('3 lines will be written to Material Takeoff, rows 8–10.'),
+    ).toBeInTheDocument();
     const preview = screen.getByRole('table', { name: 'Preview of the first rows' });
     expect(within(preview).getByText('Qty')).toBeInTheDocument();
     expect(within(preview).getByText('120.5')).toBeInTheDocument();
