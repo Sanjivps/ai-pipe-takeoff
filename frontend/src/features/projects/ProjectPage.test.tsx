@@ -35,15 +35,15 @@ describe('ProjectPage header', () => {
     expect(screen.getByText('In review')).toHaveAttribute('data-status', 'in_review');
     const figures = screen.getByLabelText('Project figures');
     expect(figures).toHaveTextContent('Sheets18');
-    expect(figures).toHaveTextContent('Sheets reviewed3of 18');
+    expect(figures).toHaveTextContent('Sheets reviewed3 of 18');
     expect(figures).toHaveTextContent('15 to go');
     // Measured pipe is the Takeoff tab's figure (plan pipe plus vertical pipe), not the
     // plan-only sum of the sheets.
-    await waitFor(() => expect(figures).toHaveTextContent('Measured pipe2,950LF'));
-    expect(figures).toHaveTextContent('Fittings230EA');
+    await waitFor(() => expect(figures).toHaveTextContent('Measured pipe2,950 LF'));
+    expect(figures).toHaveTextContent('Fittings230 EA');
     // Couplings are a takeoff figure: shown once, on the Takeoff tab.
     expect(figures).not.toHaveTextContent('couplings');
-    expect(figures).toHaveTextContent('Fixtures64EA');
+    expect(figures).toHaveTextContent('Fixtures64 EA');
   });
 
   it('shows existing and reference-only pipe apart from measured pipe', async () => {

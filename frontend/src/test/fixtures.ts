@@ -45,6 +45,11 @@ export function makeProject(overrides: Partial<ProjectOut> = {}): ProjectOut {
       fixtures: 64,
       total_pipe_ft: 2875.5,
       existing_pipe_ft: 0,
+      // Pass-2 fields (a current server). No vertical pipe, so measured equals plan pipe;
+      // override `stats` to test the difference or an older server without them.
+      vertical_pipe_ft: 0,
+      measured_pipe_ft: 2875.5,
+      analyzing: false,
     },
     approval: null,
     ...overrides,

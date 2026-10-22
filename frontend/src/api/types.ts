@@ -230,7 +230,8 @@ export interface ProjectStats {
   /**
    * Measured pipe (plan + vertical) for the project's default takeoff filters: the takeoff
    * summary's `total_pipe_ft`, so it matches the project header and the Takeoff tab. Absent
-   * on older servers; fall back to `total_pipe_ft` (use `measuredPipeFt` in `lib/format`).
+   * on older servers; read it with `measuredPipeFt` (`lib/projectStats`), which falls back
+   * to `total_pipe_ft`.
    */
   measured_pipe_ft?: number;
   /** True while any analysis job for the project is queued or running. Absent on older servers. */
@@ -292,7 +293,10 @@ export interface JobOut {
    */
   message: string | null;
   error: string | null;
-  /** 1-based step of a multi-step job ("Step 2 of 3"), when the server reports it. */
+  /**
+   * 1-based step of a multi-step job, when the server reports it. `jobStepLabel`
+   * (`lib/projectStats`) turns `step` and `steps` into "Step 2 of 3".
+   */
   step?: number | null;
   /** Number of steps in a multi-step job, when the server reports it. */
   steps?: number | null;

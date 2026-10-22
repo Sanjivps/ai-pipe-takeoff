@@ -146,10 +146,10 @@ describe('TakeoffTab', () => {
 
     expect(await screen.findByRole('heading', { name: 'Takeoff' })).toBeInTheDocument();
     await screen.findByLabelText('Takeoff totals');
-    expect(tile('Measured pipe')).toHaveTextContent('190LFMeasured on the plans');
-    expect(tile('With waste')).toHaveTextContent('209LF+10% waste');
-    expect(tile('Fittings')).toHaveTextContent('12EA');
-    expect(tile('Fixtures')).toHaveTextContent('6EA');
+    expect(tile('Measured pipe')).toHaveTextContent('190 LFMeasured on the plans');
+    expect(tile('With waste')).toHaveTextContent('209 LF+10% waste');
+    expect(tile('Fittings')).toHaveTextContent('12 EA');
+    expect(tile('Fixtures')).toHaveTextContent('6 EA');
     // No couplings in this takeoff: no couplings figure.
     expect(within(screen.getByLabelText('Takeoff totals')).queryByText('Couplings')).toBeNull();
     expect(tile('Sheets reviewed')).toHaveTextContent(/^Sheets reviewed1\s*of 2Review the rest$/);
