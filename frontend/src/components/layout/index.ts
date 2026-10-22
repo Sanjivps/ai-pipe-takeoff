@@ -14,7 +14,7 @@ export { ComingSoon } from './ComingSoon';
 export { ErrorBoundary, type ErrorBoundaryProps } from './ErrorBoundary';
 export { ErrorPanel, type ErrorPanelProps } from './ErrorPanel';
 export { FullPageSpinner } from './FullPageSpinner';
-export { HealthIndicator } from './HealthIndicator';
+export { HealthIndicator, ServerStatusNote } from './HealthIndicator';
 export { useHealthState, type HealthState } from './health';
 export { Logo, LogoMark } from './Logo';
 export { NavTabs, type NavTabItem } from './NavTabs';

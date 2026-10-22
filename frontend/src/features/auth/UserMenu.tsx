@@ -11,6 +11,7 @@ import {
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { ServerStatusNote } from '@/components/layout/HealthIndicator';
 import { openShortcutsDialog } from '@/components/layout/shortcuts-store';
 import {
   Badge,
@@ -87,6 +88,8 @@ export function UserMenu({ className }: { className?: string }) {
             >
               Keyboard shortcuts
             </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <ServerStatusNote />
           </DropdownMenuContent>
         </DropdownMenu>
         <SetupDialog
@@ -151,6 +154,8 @@ export function UserMenu({ className }: { className?: string }) {
           <DropdownMenuItem icon={<LogOut />} onSelect={() => logout.mutate()}>
             Sign out
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <ServerStatusNote />
         </DropdownMenuContent>
       </DropdownMenu>
       <ChangePasswordDialog open={changing} onOpenChange={setChanging} />

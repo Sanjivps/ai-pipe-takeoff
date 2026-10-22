@@ -1,7 +1,7 @@
 /**
  * Contents of the ⌘K / Ctrl+K command palette (loaded on first open) (DESIGN_SYSTEM.md, Command palette): jump to a project, a sheet
  * ("P1.1") or a project tab, and run common actions (new project, add drawings, export,
- * open the review queue, keyboard shortcuts). Recent projects and sheets come first.
+ * review the next sheet, keyboard shortcuts). Recent projects and sheets come first.
  *
  * Pages add or override actions with `useRegisterCommands` (command-store.ts). The palette's
  * data hooks only run while it is open.
@@ -196,14 +196,14 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
       }
       builtin({
         id: 'review-queue',
-        label: toReview.length > 0 ? 'Open review queue' : 'Open review queue (all reviewed)',
+        label: toReview.length > 0 ? 'Review next sheet' : 'Review next sheet (all reviewed)',
         hint:
           toReview.length > 0
             ? `${toReview.length} ${toReview.length === 1 ? 'sheet' : 'sheets'} to review`
             : undefined,
         group: 'Actions',
         icon: <ListChecks />,
-        keywords: ['needs review', 'next', 'check'],
+        keywords: ['needs review', 'review queue', 'next', 'check'],
         disabled: toReview.length === 0,
         run: () => {
           const first = toReview[0];

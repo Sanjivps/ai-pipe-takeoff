@@ -259,6 +259,9 @@ describe('UserMenu', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).queryByRole('menuitem', { name: 'Manage users' })).not.toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Change password…' })).toBeInTheDocument();
+    // AI assist and the server version sit at the foot of the menu, not as a top-bar icon.
+    expect(within(menu).getByText(/^AI assist (on|off)/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Server status/ })).not.toBeInTheDocument();
   });
 
   it('changes the password from the menu', async () => {

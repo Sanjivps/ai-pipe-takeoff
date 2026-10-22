@@ -58,6 +58,7 @@ modifiers work (`bg-accent/10`). Feature code uses the Tailwind names, never hex
 | `line` | #E2E8F0 | Default 1px borders and dividers |
 | `line-strong` | #CBD5E1 | Input borders, emphasized dividers |
 | `line-hover` | #94A3B8 | Input and secondary-button border on hover |
+| `control-border` (`line-control`) | #7C8A9E | Unchecked checkbox border and off switch track: 3.5:1 on white, 3.35:1 on subtle (WCAG 1.4.11). Hover darkens to `ink-subtle` |
 | `scrim` | ink | Dialog overlay at 30% (`bg-scrim/30`) |
 
 Use three text colors: `ink`, `ink-muted`, `ink-subtle`. `ink-subtle` was darkened from
@@ -134,6 +135,11 @@ globally.
   never larger than 13px/500, so they don't shout.
 - **Numbers:** add `num` (tabular figures) to every quantity, KPI, count and the zoom level.
   Numeric table cells (`TD numeric`) and `NumberInput` already do.
+- **Measurements in `num`:** Inter's tabular figures also widen the hyphen, so `1-1/2"` and
+  `12'-8"` read as `1 - 1/2"`. In a column (`TD numeric`, inspector facts) the digits stay
+  tabular and `Measure` keeps the hyphens proportional (`TD numeric` applies it to its text).
+  A measurement that isn't in a column (a scale headline, a chip, "+94'-0" existing") is plain
+  text without `num`. Percentages and plain numbers stay on `num`.
 - Monospace only for ids and raw technical text.
 
 ### 2.6 Spacing
@@ -217,8 +223,10 @@ Estimator uses **a single 52px top bar, not a left sidebar.**
   including the viewer, with recent items first.
 
 Top bar, left to right: logo (links to Projects), divider, breadcrumb trail, the search
-field (opens ⌘K), server status (a quiet AI-assist icon; a red "Server offline" pill only when
-the server can't be reached), the account menu. A 2px progress line runs along its bottom
+field (opens ⌘K), a red "Server offline" pill only when the server can't be reached, the
+account menu. Nothing shows server status while all is well: AI assist on or off and the server
+version are one quiet line at the foot of the account menu (and project settings explain AI
+assist), so no top-bar icon reads as an AI feature that people in the browser can't turn on. A 2px progress line runs along its bottom
 while a page's code loads. When the server is offline, a slim warning banner sits under the
 bar: "Can't reach the server. Changes won't save until it's back."
 
@@ -387,6 +395,7 @@ Choose by the job:
 | Editing an item on the drawing | The viewer's inspector panel, never a modal |
 | An irreversible action (delete a project, delete a user, re-analyze and discard edits) | `ConfirmDialog tone="danger"` |
 | A reversible action (delete an item, a document, an override) | Do it, then `toast.undo(...)`. No confirm |
+| Reversible, but it affects someone else at once (deactivate a user: signed out everywhere) | `ConfirmDialog tone="danger"`, then still `toast.undo(...)` |
 | A few related controls next to their trigger (scale, tolerances, filters) | `Popover` (saves on close, one at a time, never a warning) |
 | A list of actions | `DropdownMenu` (destructive items last, `danger`, with a separator) |
 | A one-line hint and its shortcut | `Tooltip` (never essential information; longer content goes in a Popover) |
@@ -414,12 +423,17 @@ Dialog rules:
   jobs finishing, Undo for a delete. Don't toast what the screen already shows.
 - Title under about 4 words, the same verb as the button ("Project deleted", "Takeoff
   approved"). Optional one-line description.
-- Success and info leave after 4s (6s with an action), warnings after 6s, **errors stay until
-  dismissed**. The timer pauses on hover and focus. At most three are shown, newest at the
+- Success and info leave after 4s, warnings after 6s, a toast with an action (Undo) after
+  10s, **errors stay until dismissed**. The timer pauses on hover and focus. At most three are shown, newest at the
   bottom; the others glide into place.
 - Bottom-right on app pages. The viewer calls `useToastPlacement('bottom-center')` so toasts
   don't cover the inspector.
 - Failed mutations already toast their `meta.errorMessage`; don't add a second error toast.
+- An action sits beside a title-only toast; with a description it gets its own line under the
+  text, left-aligned with it, so the message keeps the width. Its label is the same as the
+  page's control for the same step ("Review next sheet" in the toast and in the viewer header).
+- **F8** focuses the newest toast's action (or its Dismiss button). A toast with an action says
+  so to screen readers ("Press F8 to undo."), and the shortcuts sheet lists it.
 - When a toast that holds keyboard focus goes (Dismiss, Undo), focus moves to the next
   toast's Dismiss button, else back to where it was before it entered the toasts.
 - Job toasts show the server's summary as is ("Analysis finished: 7 sheets, 1,445 LF of
@@ -491,7 +505,7 @@ sit next to their field (§4.2).
 - **⌘K / Ctrl+K** opens the palette everywhere (also in the viewer, and while typing). The
   top bar's search field opens it too.
 - It lists, in order: Recent (projects and sheets opened in this browser), Actions for the
-  current project (Add drawings, Open review queue, Export to Excel / CSV / marked-up PDF),
+  current project (Add drawings, Review next sheet, Export to Excel / CSV / marked-up PDF),
   Go to (the project's tabs), Sheets (while searching: type "P1.1"), Projects, and General
   (New project, All projects, Manage users for admins, Keyboard shortcuts).
 - **While searching the palette ranks, it doesn't just filter.** Each row is scored on its
@@ -506,6 +520,7 @@ sit next to their field (§4.2).
   the default, so the page's own flow runs. The palette closes before a command runs. An
   export from the palette toasts "Takeoff exported" with the file name, like the export
   menu.
+- `F8` goes to the newest toast's action (Undo) from anywhere (§4.8).
 - `?` opens the shortcuts sheet (the viewer has its own on `?`). `/` focuses the page's
   search field (`data-page-search`). Esc closes the topmost layer.
 - Show shortcuts where people look: in tooltips (`shortcut={<Kbd>P</Kbd>}`) and in menus
@@ -702,6 +717,19 @@ short.
   work from the drawing. A project's tab switches are one page: the focused tab link says
   where you are. Pages set their tab title with `useDocumentTitle` (null while loading),
   which never leaves a closed page's title behind.
+- Non-text contrast (WCAG 1.4.11): a control identified only by its border or track (an
+  unchecked checkbox, an off switch) uses `control-border` (3:1 or more on `surface` and
+  `subtle`). Text inputs and secondary buttons keep `line-strong`; their label and text carry
+  them.
+- **Focus after an upload:** when choosing a file replaces the dropzone (first drawing set,
+  first manual takeoff, the Excel template), the upload handler calls
+  `requestFocusWhenReady(key)` and the replacing content's heading (`tabIndex={-1}`, ring only
+  for keyboard focus) calls `useFocusWhenReady(key, ref)` (`SectionHeader headingRef` for a
+  section). It takes focus only if focus fell to `<body>` on the way, never from somewhere
+  the user moved to. A dropzone that is busy reading the file stays mounted and disabled, so
+  focus stays on it meanwhile.
+- A menu or popover that closes returns focus to its trigger without bringing up the
+  trigger's tooltip; the tooltip shows again once the pointer leaves or focus moves on.
 - Respect reduced motion (§5).
 
 ---

@@ -69,7 +69,9 @@ describe('app routes', () => {
   it('shows 404 for unknown paths and missing projects', async () => {
     mockServer();
     renderRoute('/nope/nothing');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Page not found' }),
+    ).toBeInTheDocument();
   });
 
   it('shows 404 for a project the server does not know', async () => {
@@ -78,12 +80,13 @@ describe('app routes', () => {
     expect(await screen.findByRole('heading', { name: 'Project not found' })).toBeInTheDocument();
   });
 
-  it('shows server and AI status in the top bar', async () => {
-    mockServer(makeHealth({ llm_available: true }));
+  it('keeps the top bar quiet while the server is reachable', async () => {
+    const api = mockServer(makeHealth({ llm_available: false }));
     renderRoute('/');
-    expect(
-      await screen.findByRole('button', { name: 'Server status: AI assist on' }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(api.calls.some((c) => c.path === '/api/health')).toBe(true));
+    await screen.findByRole('button', { name: /Search or jump to/ });
+    // No AI-assist icon for everyone: the status lives in the account menu and settings.
+    expect(screen.queryByRole('button', { name: /Server status/ })).not.toBeInTheDocument();
   });
 
   it('shows the server as offline when health fails', async () => {
