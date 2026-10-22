@@ -648,8 +648,11 @@ export interface ItemRef {
 export interface TakeoffSummary {
   total_pipe_ft: number;
   total_pipe_ft_with_waste: number;
+  /** Counted fittings and components; computed couplings are counted apart (`couplings`). */
   fittings: number;
   fixtures: number;
+  /** Couplings worked out per material rule (coupling lines with a basis). */
+  couplings: number;
   by_system_ft: Record<string, number>;
   total_cost: number | null;
 }

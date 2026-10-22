@@ -275,6 +275,7 @@ export function makeTakeoff(overrides: Partial<Takeoff> = {}): Takeoff {
       total_pipe_ft_with_waste: 132.55,
       fittings: 0,
       fixtures: 0,
+      couplings: 0,
       by_system_ft: { SAN: 120.5 },
       total_cost: null,
     },

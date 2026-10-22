@@ -90,6 +90,7 @@ function takeoff(overrides: Partial<Takeoff> = {}): Takeoff {
       total_pipe_ft_with_waste: 209,
       fittings: 12,
       fixtures: 6,
+      couplings: 0,
       by_system_ft: { SAN: 150, VENT: 40 },
       total_cost: null,
     },
