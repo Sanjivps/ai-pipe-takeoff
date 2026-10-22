@@ -30,3 +30,24 @@ export function announcementKey(pathname: string): string {
 
 /** Whether an `announcementKey` is a sheet in the viewer. */
 export const isViewerKey = (key: string): boolean => VIEWER.test(key);
+
+// ------------------------------------------------------------------ sign-in hand-off
+
+let authTransitionPending = false;
+
+/**
+ * Called by AuthGate (during render, before the app mounts) when it swaps a sign-in, setup or
+ * "choose a new password" screen for the app at the same URL. RouteAnnouncer then treats its
+ * first mount as a page change (announce the page, focus its heading) rather than as a browser
+ * page load, which the screen reader would announce on its own.
+ */
+export function markAuthTransition(): void {
+  authTransitionPending = true;
+}
+
+/** Whether the app was just shown in place of an auth screen; clears the signal. */
+export function consumeAuthTransition(): boolean {
+  const pending = authTransitionPending;
+  authTransitionPending = false;
+  return pending;
+}

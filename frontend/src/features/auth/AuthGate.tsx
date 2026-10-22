@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { setAccountSignIn, useSignInRequired } from '@/api/auth';
 import { isApiError } from '@/api/client';
 import { FullPageSpinner } from '@/components/layout/FullPageSpinner';
+import { markAuthTransition } from '@/components/layout/route-context';
 import { SignInRequired } from '@/components/layout/SignInRequired';
 
 import { temporaryPasswordFor, useAuthStatus, useLogout, type AuthStatus } from './api';
@@ -35,6 +36,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
   useEffect(() => () => setAccountSignIn(false), []);
 
   const value = useMemo<AuthContextValue | null>(() => (data ? contextFor(data) : null), [data]);
+  // An auth screen was shown: when the app replaces it at the same URL, the route announcer
+  // reads the page and focuses its heading (set during render, before the app's effects run).
+  const shownAuthScreen = useRef(false);
 
   if (status.isPending) return <FullPageSpinner label="Loading" />;
   if (status.isError) {
@@ -45,6 +49,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!data || !value) return <>{children}</>;
 
   if (data.mode === 'setup') {
+    shownAuthScreen.current = true;
     return (
       <AuthLayout
         title="Set up Estimator"
@@ -56,10 +61,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
   if (data.mode === 'accounts' && data.auth_required && (!data.user || sessionEnded)) {
+    shownAuthScreen.current = true;
     return <LoginPage expired={sessionEnded} email={sessionEnded ? data.user?.email : undefined} />;
   }
   if (data.user?.must_change_password && !sessionEnded) {
+    shownAuthScreen.current = true;
     return <ChooseOwnPassword userId={data.user.id} />;
+  }
+  if (shownAuthScreen.current) {
+    shownAuthScreen.current = false;
+    markAuthTransition();
   }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

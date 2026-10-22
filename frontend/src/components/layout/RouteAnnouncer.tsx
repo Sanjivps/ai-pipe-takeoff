@@ -3,7 +3,12 @@ import { useLocation } from 'react-router-dom';
 
 import { APP_NAME, TITLE_SEPARATOR } from '@/lib/useDocumentTitle';
 
-import { announcementKey, isViewerKey } from './route-context';
+import {
+  announcementKey,
+  consumeAuthTransition,
+  isViewerKey,
+  markAuthTransition,
+} from './route-context';
 
 /** How long to wait for the new page to name itself (its data may still be loading). */
 const SETTLE_MS = 3000;
@@ -66,17 +71,21 @@ export function RouteAnnouncer() {
   useEffect(() => {
     const from = previousKey.current;
     previousKey.current = key;
-    // First render: a full page load, which the browser announces itself.
-    if (from === null || from === key) return;
+    // First render: a full page load, which the browser announces itself, unless the app has
+    // just replaced the sign-in form at the same URL (AuthGate): nothing else names that page.
+    const afterSignIn = from === null && consumeAuthTransition();
+    if ((from === null && !afterSignIn) || from === key) return;
+    const previous = from ?? '';
 
     const stale = lastTitle.current;
     const deadline = Date.now() + SETTLE_MS;
     const observer = new MutationObserver(() => check());
     let retry: number | undefined;
     let frame = 0;
+    let announced = false;
 
     const tryFocus = () => {
-      if (focusHeading(from, key) === 'wait' && Date.now() < deadline) {
+      if (focusHeading(previous, key) === 'wait' && Date.now() < deadline) {
         retry = window.setTimeout(tryFocus, RETRY_MS);
       }
     };
@@ -85,7 +94,10 @@ export function RouteAnnouncer() {
       window.clearTimeout(timer);
       // Clear first, so the same words are read again (e.g. back to the same page).
       setMessage('');
-      frame = window.requestAnimationFrame(() => setMessage(pageName(title)));
+      frame = window.requestAnimationFrame(() => {
+        announced = true;
+        setMessage(pageName(title));
+      });
       tryFocus();
     };
     function check() {
@@ -104,6 +116,12 @@ export function RouteAnnouncer() {
       window.clearTimeout(timer);
       window.clearTimeout(retry);
       window.cancelAnimationFrame(frame);
+      // Cut short before reading the page after sign-in (StrictMode's mount check, or a change
+      // of page straight away): leave the signal for the next run.
+      if (afterSignIn && !announced) {
+        previousKey.current = null;
+        markAuthTransition();
+      }
     };
   }, [key]);
 

@@ -1,7 +1,15 @@
 import { act, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { setAccountSignIn } from '@/api/auth';
+import {
+  makeAuthStatus,
+  makeAuthUser,
+  mockAuthApi,
+  renderApp,
+} from '@/features/auth/testUtils';
 import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
+import { makeHealth, makeMeta, makeProject } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
 import { announcementKey } from './route-context';
@@ -43,6 +51,42 @@ describe('route announcer', () => {
     await waitFor(() => expect(document.title).toMatch(/^Takeoff – Riverside MOB/));
     expect(region()).toHaveTextContent('Sheets – Riverside MOB');
     expect(tab).toHaveFocus();
+  });
+
+  describe('after signing in', () => {
+    afterEach(() => setAccountSignIn(false));
+
+    const server = (signedIn: boolean) =>
+      mockAuthApi(makeAuthStatus(signedIn ? {} : { user: null }), {
+        'GET /api/health': makeHealth(),
+        'GET /api/meta': makeMeta(),
+        'GET /api/projects': [makeProject({ name: 'Client Clinic' })],
+        'POST /api/auth/login': makeAuthUser({ name: 'Erin Estimator', role: 'estimator' }),
+      });
+
+    it('reads the page the sign-in form gave way to and focuses its heading', async () => {
+      server(false);
+      const { user } = renderApp('/');
+      await user.type(await screen.findByLabelText('Email'), 'erin@example.com');
+      await user.type(screen.getByLabelText('Password'), 'right password{Enter}');
+
+      const heading = await screen.findByRole('heading', { level: 1, name: 'Projects' });
+      // Same URL, so no route change: the sign-in hand-off is what starts the announcement.
+      await waitFor(() => expect(region()).toHaveTextContent(/^Projects$/));
+      await waitFor(() => expect(heading).toHaveFocus());
+      expect(document.activeElement).toBe(heading);
+    });
+
+    it('still leaves a page load with a valid session to the browser', async () => {
+      server(true);
+      renderApp('/');
+      await screen.findByText('Client Clinic');
+      await waitFor(() => expect(document.title).toMatch(/^Projects/));
+      // Give a late announcement the chance to show up.
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+      expect(region()).toHaveTextContent('');
+      expect(document.activeElement).toBe(document.body);
+    });
   });
 
   it('gives each viewer sheet its own key and a project one key', () => {
