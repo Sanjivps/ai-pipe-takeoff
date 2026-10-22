@@ -51,8 +51,14 @@ Nothing on the server can tell you the server is down. Use an external pinger:
 
 * **URL** `https://<DOMAIN>/api/health?deep=1`, interval 1–5 min, alert when the status is
   not 200 or the request times out (≥ 2 consecutive failures to avoid flapping on restarts).
-  Optionally send the header `X-Health-Token` and alert when the body contains
-  `"status":"warn"` too (Uptime Kuma: *HTTP(s) – Keyword* monitor with keyword `"status":"ok"`).
+  Optionally also alert on warn-level problems (failed backup run or off-site copy, disk
+  filling up, AI key rejected, stuck job), which answer 200: in Uptime Kuma use an
+  *HTTP(s) – Keyword* monitor with keyword `"status":"warn"` and **Invert Keyword** ticked, or
+  an *HTTP(s) – Json Query* monitor with expression `status` and expected value `ok`. The
+  overall status is the worst check, so the body contains `"status":"warn"` exactly when the
+  report is warn (fail is already caught by the 503). Don't match `"status":"ok"` as a plain
+  keyword: every check carries its own status, so it matches whenever any one check is ok.
+  Statuses are shown to everyone, so `X-Health-Token` is only needed for the sentences.
 * **Backup heartbeat** (dead-man's switch): a Healthchecks.io check or Uptime Kuma *Push*
   monitor with a 1-day period and ~2 h grace; put its URL in `BACKUP_HEARTBEAT_URL`. The
   backup loop pings it after every good run and `<url>/fail` after a failed one, so you also
