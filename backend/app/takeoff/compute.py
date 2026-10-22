@@ -332,8 +332,22 @@ def report_note(note: str, *, review_at: Optional[str] = "at export") -> str:
     return text
 
 
+def blocking_review(kind: str, item: object) -> bool:
+    """The item is incomplete whatever its status: a pipe with no size, a pipe or fitting with
+    no system. "Verified" never covers these (the export still flags them), so they stay up
+    for review. Keep in sync with ``blockingReasons`` in the viewer's ``review.ts``."""
+    if kind in ("pipe", "fitting"):
+        system = getattr(item, "system", None)
+        if not system or str(system).upper() == "UNKNOWN":
+            return True
+    return kind == "pipe" and getattr(item, "size_in", None) is None
+
+
 def needs_review(kind: str, item: object) -> bool:
-    """True when the viewer still flags ``item`` (a pipe, fitting or fixture) for review."""
+    """True when the viewer still flags ``item`` (a pipe, fitting or fixture) for review. A
+    verified item is flagged only while incomplete (:func:`blocking_review`)."""
+    if blocking_review(kind, item):
+        return True
     if getattr(item, "status", "auto") == "verified":
         return False
     if is_suggestion(item):
@@ -349,13 +363,7 @@ def needs_review(kind: str, item: object) -> bool:
             return True
     elif getattr(item, "source", "auto") != "manual" and (getattr(item, "confidence", 1.0) or 0.0) < _LOW_CONFIDENCE:
         return True
-    if kind in ("pipe", "fitting"):
-        system = getattr(item, "system", None)
-        if not system or str(system).upper() == "UNKNOWN":
-            return True
     if kind == "pipe":
-        if getattr(item, "size_in", None) is None:
-            return True
         return (getattr(item, "status", "auto") == "auto" and getattr(item, "source", "auto") == "auto"
                 and bool(_INFERRED_SIZE.search(getattr(item, "notes", None) or "")))
     if kind == "fixture":

@@ -284,6 +284,39 @@ def prepare_takeoff(session: Session, project: Project, settings: ProjectSetting
         return settings, list(pipes)
 
 
+def sheet_pipe_materials(session: Session, sheet: Sheet, pipes: Sequence[PipeOut]) -> list[PipeOut]:
+    """The pipes of one sheet with the material the takeoff gives them, for the viewer: the
+    same resolution as :func:`prepare_takeoff` (estimator > label > specification > project
+    default, the project's sheets as context), done once per request. A pipe left to the
+    project default gets that default's name (``material_source`` "Default catalog"), so
+    every pipe the rules cover shows what the takeoff will order. ``material_label`` keeps
+    the raw label. Never raises: on any problem the pipes come back as stored."""
+    if not pipes:
+        return list(pipes)
+    try:
+        from app.services.serializers import sheet_out  # noqa: PLC0415 - serializers imports this lazily
+
+        project = session.get(Project, sheet.project_id)
+        if project is None:
+            return list(pipes)
+        settings = project_settings.load_effective(project)
+        context = [sheet_out(s) for s in session.scalars(select(Sheet).where(Sheet.project_id == project.id))]
+        own = [s for s in context if s.id == sheet.id] or [sheet_out(sheet)]
+        spec_rules = effective_rules(session, project, settings)
+        base_rules = list(settings.materials) or catalog.default_materials()
+        out: list[PipeOut] = []
+        for p in resolve_takeoff_pipes(pipes, own, spec_rules, settings, context):
+            if not p.material and p.material_source == "Default catalog":
+                default = catalog.material_for(p.system, p.size_in, base_rules)
+                p = p.model_copy(update={"material": default.material} if default is not None
+                                 else {"material_source": None})
+            out.append(p)
+        return out
+    except Exception:  # noqa: BLE001 - a material lookup must not sink the sheet
+        log.exception("Pipe materials failed for sheet %s", sheet.id)
+        return list(pipes)
+
+
 # ------------------------------------------------------------------ notes
 
 def sheet_notes(session: Session, sheet: Sheet) -> SheetNotesOut:

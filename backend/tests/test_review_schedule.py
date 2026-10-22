@@ -38,3 +38,17 @@ def test_fractional_drawn_sizes():
 def test_other_low_confidence_pipes_still_flagged():
     assert needs_review("pipe", _pipe(status="edited", size_in=4.0, notes=None))
     assert not needs_review("pipe", _pipe(status="verified"))
+
+
+def test_verified_but_incomplete_items_stay_flagged():
+    """'Verified' means complete: a verified pipe with no size, or a verified pipe or fitting
+    with no system, stays up for review (the export still flags it)."""
+    assert needs_review("pipe", _pipe(status="verified", size_in=None, notes=None))
+    assert needs_review("pipe", _pipe(status="verified", system="UNKNOWN", notes=None))
+    fitting = SimpleNamespace(status="verified", source="auto", system="UNKNOWN", confidence=0.9)
+    assert needs_review("fitting", fitting)
+    # Everything else a verify clears: low confidence, the schedule mismatch, an inferred size.
+    assert not needs_review("pipe", _pipe(status="verified", notes="size from an identical labeled branch"))
+    fixture = SimpleNamespace(status="verified", source="auto", type="other", confidence=0.3)
+    assert not needs_review("fixture", fixture)
+

@@ -284,8 +284,15 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
     _apply_footage(counts, footage)
     return SheetDetail(
         sheet=sheet_out(sheet, counts),
-        pipes=[pipe_out(p) for p in pipes],
+        # each pipe with the material the takeoff gives it (label, specification, default)
+        pipes=_with_materials(session, sheet, [pipe_out(p) for p in pipes]),
         fittings=[fitting_out(f) for f in fittings],
         fixtures=[fixture_out(f) for f in fixtures],
         style_stats=_style_stats_out(sheet.style_stats),
     )
+
+
+def _with_materials(session: Session, sheet: Sheet, pipes: list[PipeOut]) -> list[PipeOut]:
+    from app.services import spec_materials  # noqa: PLC0415 - spec_materials imports this module
+
+    return spec_materials.sheet_pipe_materials(session, sheet, pipes)
