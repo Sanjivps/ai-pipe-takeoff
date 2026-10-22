@@ -136,3 +136,19 @@ def test_skipped_sheet_warning_is_plain_english(discipline, sheet_type, expected
     w = orchestrator.skipped_warning(SheetMeta(discipline=discipline, sheet_type=sheet_type))
     assert w.startswith("Not analyzed automatically: ") and expected in w and w.endswith("list it under Plumbing or Mechanical on the Sheets tab.")
     assert "_" not in w and "—" not in w
+
+
+def test_scanned_sheet_ruled_out_says_why_not_take_it_off_by_hand():
+    """A scanned cover sheet carries the "not analyzed: looks like a cover sheet" note, not the
+    scanned-sheet advice to take it off by hand; a scanned plan still gets that advice."""
+    from types import SimpleNamespace
+
+    from app.pipeline import orchestrator
+    from app.pipeline.types import SheetMeta
+
+    scan = SimpleNamespace(is_raster=True, has_vector=False, warnings=[])
+    cover = SheetMeta(discipline="general", sheet_type="cover", analyze=False)
+    reason = orchestrator._skip_reason(scan, cover)
+    assert reason == orchestrator.skipped_warning(cover) and reason != orchestrator.RASTER_WARNING
+    plan = SheetMeta(discipline="plumbing", sheet_type="plan", analyze=True)
+    assert orchestrator._skip_reason(scan, plan) == orchestrator.RASTER_WARNING

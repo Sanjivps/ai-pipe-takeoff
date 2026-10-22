@@ -750,10 +750,12 @@ def skipped_warning(meta: SheetMeta) -> str:
 
 
 def _skip_reason(page: PageData, meta: SheetMeta) -> Optional[str]:
-    if page.is_raster and not raster_extract.is_traced(page):
-        return RASTER_WARNING
+    # A sheet ruled out (a cover, index or legend) says so first, scanned or not: "take it off
+    # by hand" is wrong advice there. (Re-analyzing a scanned sheet still says it's a scan.)
     if not meta.analyze:
         return skipped_warning(meta)
+    if page.is_raster and not raster_extract.is_traced(page):
+        return RASTER_WARNING
     if not page.has_vector:
         too_complex = getattr(pdf_extract, "WARN_TOO_COMPLEX", None)
         if too_complex and too_complex in (page.warnings or []):

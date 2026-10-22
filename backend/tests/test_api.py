@@ -620,7 +620,10 @@ def test_real_pipeline_never_crashes_on_raster_sample(data_dir, monkeypatch):
         assert all(s["status"] in ("skipped", "ready") for s in sheets)
         from app.pipeline.raster_extract import WARN_RASTER_TRACED
 
-        assert all(RASTER_WARNING in s["warnings"] or WARN_RASTER_TRACED in s["warnings"] for s in sheets)
+        # Scanned sheets ruled out (cover, index, legend) say so instead of "take it off by hand".
+        assert all(RASTER_WARNING in s["warnings"] or WARN_RASTER_TRACED in s["warnings"]
+                   or (not s["included"] and any(w.startswith("Not analyzed automatically") for w in s["warnings"]))
+                   for s in sheets)
         assert c.get(sheets[0]["image_url"]).status_code == 200
         assert c.delete(f"/api/projects/{pid}").status_code == 204  # never leave client renders behind
     jobs.shutdown(wait=True)
