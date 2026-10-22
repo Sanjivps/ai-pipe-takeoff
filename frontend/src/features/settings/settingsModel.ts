@@ -160,3 +160,13 @@ export function llmOffMessage(reason: string | null | undefined): string {
       return 'Either no Anthropic API key is set (ANTHROPIC_API_KEY) or AI assist is turned off (LLM_DISABLED). Check both on the server and restart it.';
   }
 }
+
+
+/**
+ * Headers over the controls start where the controls' text starts (cell padding + border +
+ * the small control's own padding), so a column reads with one left edge. Numeric headers
+ * end where the value ends: at the "ft" suffix, or the input's own padding.
+ */
+export const CONTROL_INSET = 'group-data-[dense]/table:pl-[17px]';
+export const SUFFIX_INSET_END = 'group-data-[dense]/table:pr-[19px]';
+export const CONTROL_INSET_END = 'group-data-[dense]/table:pr-[17px]';

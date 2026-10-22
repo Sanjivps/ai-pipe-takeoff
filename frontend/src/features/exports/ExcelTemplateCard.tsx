@@ -1,10 +1,10 @@
 /**
- * Settings card for the client's own Excel template: upload it once, check which of its
+ * Settings card for the client's own Excel template: upload it for a project, check which of its
  * columns get which takeoff field (matched automatically, editable), see the first rows as
  * they will be written, and remove it. Every change is saved right away.
  */
 import { Download, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 
 import type { ExportTemplate, TakeoffCategory } from '@/api/types';
 import {
@@ -30,6 +30,7 @@ import {
   toast,
   TR,
 } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import { formatBytes, formatInteger, formatRelativeDate } from '@/lib/format';
 
 import {
@@ -155,6 +156,70 @@ export function ExcelTemplateCard({
   );
 }
 
+/**
+ * A table that may be wider than the card: when it overflows, the scroller is a labelled,
+ * focusable region (arrow keys scroll it) and a fade on the cut-off edge says there is more.
+ */
+function ScrollTable({ label, children }: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ overflow: false, left: false, right: false });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      const next = { overflow: max > 1, left: el.scrollLeft > 1, right: el.scrollLeft < max - 1 };
+      setEdges((prev) =>
+        prev.overflow === next.overflow && prev.left === next.left && prev.right === next.right
+          ? prev
+          : next,
+      );
+    };
+    measure();
+    el.addEventListener('scroll', measure, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    if (el.firstElementChild) observer?.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, []);
+
+  const fade = 'pointer-events-none absolute inset-y-px w-8 transition-opacity duration-fast';
+  return (
+    <div className="relative">
+      {/* TableContainer's look, with a ref for measuring. */}
+      <div
+        ref={ref}
+        role={edges.overflow ? 'region' : undefined}
+        aria-label={edges.overflow ? label : undefined}
+        tabIndex={edges.overflow ? 0 : undefined}
+        className="focus-ring relative w-full overflow-auto rounded-md border border-line bg-surface"
+      >
+        {children}
+      </div>
+      <span
+        aria-hidden="true"
+        className={cn(
+          fade,
+          'left-px rounded-l-md bg-gradient-to-r from-surface to-transparent',
+          edges.left ? 'opacity-100' : 'opacity-0',
+        )}
+      />
+      <span
+        aria-hidden="true"
+        className={cn(
+          fade,
+          'right-px rounded-r-md bg-gradient-to-l from-surface to-transparent',
+          edges.right ? 'opacity-100' : 'opacity-0',
+        )}
+      />
+    </div>
+  );
+}
+
 function UploadProgress({ name }: { name: string | undefined }) {
   return (
     <p className="flex items-center gap-2 rounded-md border border-dashed border-line-strong px-4 py-6 text-sm text-ink-muted">
@@ -277,26 +342,30 @@ function TemplateMapping({
           />
         </Field>
         <Field label="Header row" hint="The row with the column names.">
-          <NumberInput
-            value={template.header_row}
-            onChange={(v) => v && v !== template.header_row && update.mutate({ header_row: v })}
-            min={1}
-            max={1000}
-            precision={0}
-            allowEmpty={false}
-            disabled={busy}
-          />
+          <div className="w-36">
+            <NumberInput
+              value={template.header_row}
+              onChange={(v) => v && v !== template.header_row && update.mutate({ header_row: v })}
+              min={1}
+              max={1000}
+              precision={0}
+              allowEmpty={false}
+              disabled={busy}
+            />
+          </div>
         </Field>
         <Field label="First data row" hint="Its style is used for every row written.">
-          <NumberInput
-            value={template.start_row}
-            onChange={(v) => v && v !== template.start_row && update.mutate({ start_row: v })}
-            min={template.header_row + 1}
-            max={1048576}
-            precision={0}
-            allowEmpty={false}
-            disabled={busy}
-          />
+          <div className="w-36">
+            <NumberInput
+              value={template.start_row}
+              onChange={(v) => v && v !== template.start_row && update.mutate({ start_row: v })}
+              min={template.header_row + 1}
+              max={1048576}
+              precision={0}
+              allowEmpty={false}
+              disabled={busy}
+            />
+          </div>
         </Field>
       </div>
 
@@ -370,7 +439,7 @@ function TemplateMapping({
           <h4 id="template-preview" className="text-sm font-semibold text-ink">
             Preview of the first rows
           </h4>
-          <TableContainer>
+          <ScrollTable label="Template preview">
             <Table dense aria-labelledby="template-preview">
               <THead sticky={false}>
                 <TR>
@@ -389,20 +458,27 @@ function TemplateMapping({
                     <TD numeric className="text-ink-subtle">
                       {template.start_row + i}
                     </TD>
-                    {preview.map((col) => (
-                      <TD
-                        key={col.column}
-                        numeric={typeof row[col.column] === 'number'}
-                        className="whitespace-nowrap"
-                      >
-                        {previewText(row[col.column])}
-                      </TD>
-                    ))}
+                    {preview.map((col) => {
+                      const text = previewText(row[col.column]);
+                      const numeric = typeof row[col.column] === 'number';
+                      return (
+                        <TD key={col.column} numeric={numeric} className="whitespace-nowrap">
+                          {numeric ? (
+                            text
+                          ) : (
+                            // Long descriptions and materials stop at a readable width.
+                            <span className="block max-w-56 truncate" title={text}>
+                              {text}
+                            </span>
+                          )}
+                        </TD>
+                      );
+                    })}
                   </TR>
                 ))}
               </TBody>
             </Table>
-          </TableContainer>
+          </ScrollTable>
         </section>
       ) : null}
 

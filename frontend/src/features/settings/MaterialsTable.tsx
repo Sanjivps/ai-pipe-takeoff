@@ -25,7 +25,13 @@ import {
 } from '@/components/ui';
 import { useVocabulary } from '@/lib/systems';
 
-import { sizeOptions, type MaterialRuleErrors } from './settingsModel';
+import {
+  CONTROL_INSET,
+  CONTROL_INSET_END,
+  sizeOptions,
+  SUFFIX_INSET_END,
+  type MaterialRuleErrors,
+} from './settingsModel';
 
 /**
  * Read-mode look for a table of inputs: no border or fill until the row is hovered or the
@@ -74,17 +80,21 @@ export function MaterialsTable({
     <Table dense>
       <THead sticky={false}>
         <TR>
-          <TH width={200} className="pl-4">
+          <TH width={200} className={CONTROL_INSET}>
             System
           </TH>
-          <TH width={112}>From size</TH>
-          <TH width={112}>To size</TH>
-          <TH>Material</TH>
-          <TH numeric width={104}>
+          <TH width={112} className={CONTROL_INSET}>
+            From size
+          </TH>
+          <TH width={112} className={CONTROL_INSET}>
+            To size
+          </TH>
+          <TH className={CONTROL_INSET}>Material</TH>
+          <TH numeric width={104} className={SUFFIX_INSET_END}>
             Stick length
           </TH>
           {showPricing ? (
-            <TH numeric width={104}>
+            <TH numeric width={104} className={CONTROL_INSET_END}>
               $ per ft
             </TH>
           ) : null}
@@ -101,7 +111,7 @@ export function MaterialsTable({
           const row = `Row ${index + 1}`;
           return (
             <TR key={index} className="align-top [&:hover>td]:bg-subtle">
-              <TD className="pl-3">
+              <TD>
                 <Select
                   size="sm"
                   className={quiet(false, readOnly)}

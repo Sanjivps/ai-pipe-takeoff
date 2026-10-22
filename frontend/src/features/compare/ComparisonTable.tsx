@@ -57,10 +57,13 @@ export function RowStatusBadge({ status }: { status: RowStatus }) {
   const meta = STATUS_META[status];
   return (
     <Tooltip content={meta.hint}>
-      <Badge tone={meta.tone} dot>
-        {meta.label}
-        <span className="sr-only">: {meta.hint}</span>
-      </Badge>
+      {/* A plain span takes the tooltip's ref (Badge doesn't forward one); not focusable. */}
+      <span className="inline-flex">
+        <Badge tone={meta.tone} dot>
+          {meta.label}
+          <span className="sr-only">: {meta.hint}</span>
+        </Badge>
+      </span>
     </Tooltip>
   );
 }
@@ -79,14 +82,14 @@ function StatusHelp() {
           className="-my-1.5 size-6 text-ink-subtle"
         />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80" aria-label="What the statuses mean">
-        <p className="mb-2 text-sm font-medium text-ink">What the statuses mean</p>
-        <dl className="flex flex-col gap-2 text-sm">
+      <PopoverContent align="start" className="w-[26rem]" aria-label="What the statuses mean">
+        <p className="mb-3 text-sm font-medium text-ink">What the statuses mean</p>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
           {STATUS_ORDER.map((status) => {
             const meta = STATUS_META[status];
             return (
-              <div key={status} className="flex flex-col items-start gap-1">
-                <dt>
+              <div key={status} className="contents">
+                <dt className="pt-px">
                   <Badge tone={meta.tone} dot>
                     {meta.label}
                   </Badge>

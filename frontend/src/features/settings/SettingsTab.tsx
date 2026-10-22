@@ -388,7 +388,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
         <Section
           id="template"
           title="Excel template"
-          description="Export straight into your company’s own Excel template. Upload it once; its columns are matched to the takeoff automatically."
+          description="Export straight into your company’s own Excel template. Upload it for this project; its columns are matched to the takeoff automatically. Each project keeps its own template."
           status={savesRightAway}
         >
           <ExcelTemplateCard

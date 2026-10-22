@@ -35,7 +35,10 @@ import {
   Tooltip,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
+import { pluralize } from '@/lib/format';
 import { useVocabulary } from '@/lib/systems';
+
+import { CONTROL_INSET, SUFFIX_INSET_END } from './settingsModel';
 
 /** Inputs look like text until the row is hovered or the input focused (as in Materials). */
 const QUIET =
@@ -75,7 +78,7 @@ export function SpecMaterialsBody({
           title="No specification rules"
           description={
             data.sections.length > 0
-              ? `${data.sections.length} specification sections were read, but none sets a pipe material by system.`
+              ? `${pluralize(data.sections.length, 'specification section was', 'specification sections were')} read, but none sets a pipe material by system.`
               : 'When a set includes specification sheets (sections such as 22 13 16), their pipe materials appear here.'
           }
         />
@@ -116,8 +119,8 @@ function RulesTable({
             System
           </TH>
           <TH width={128}>Sizes</TH>
-          <TH>Material</TH>
-          <TH numeric width={104}>
+          <TH className={readOnly ? undefined : CONTROL_INSET}>Material</TH>
+          <TH numeric width={104} className={readOnly ? undefined : SUFFIX_INSET_END}>
             Stick length
           </TH>
           <TH width={160}>Source</TH>
@@ -212,9 +215,9 @@ function RuleRow({
           <p className="mt-1 text-xs text-ink-subtle">Specification: {rule.derived_material}</p>
         ) : null}
       </TD>
-      <TD>
+      <TD numeric={readOnly}>
         {readOnly ? (
-          <span className="num">{rule.stick_length_ft} ft</span>
+          <span>{rule.stick_length_ft} ft</span>
         ) : (
           <NumberInput
             size="sm"

@@ -42,8 +42,12 @@ function rule(overrides: Partial<SpecMaterialRuleOut> = {}): SpecMaterialRuleOut
   };
 }
 
-function setup(rules: SpecMaterialRuleOut[] = [rule()], unstructured: string[] = []) {
-  const state: SpecMaterialRulesOut = { rules, sections: [], unstructured };
+function setup(
+  rules: SpecMaterialRuleOut[] = [rule()],
+  unstructured: string[] = [],
+  sections: SpecMaterialRulesOut['sections'] = [],
+) {
+  const state: SpecMaterialRulesOut = { rules, sections, unstructured };
   return mockProjectServer(
     {},
     {
@@ -129,6 +133,18 @@ describe('Materials from specifications', () => {
     expect(await within(section).findByText('No specification rules')).toBeInTheDocument();
     expect(within(section).getByText(/Section 22 10 00 names pipe materials/)).toBeInTheDocument();
     canEdit.value = true;
+  });
+
+  it('counts the sections read in the singular too', async () => {
+    canEdit.value = true;
+    setup([], [], [{} as SpecMaterialRulesOut['sections'][number]]);
+    renderRoute(URL);
+    const section = await screen.findByRole('region', { name: 'Materials from specifications' });
+    expect(
+      await within(section).findByText(
+        '1 specification section was read, but none sets a pipe material by system.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows the rule as text for view-only accounts', async () => {

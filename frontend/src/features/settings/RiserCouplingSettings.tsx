@@ -369,7 +369,7 @@ function KeywordsInput({
           onKeyDown={onKeyDown}
           onBlur={commit}
           placeholder={words.length === 0 ? 'Add a word' : ''}
-          className="-my-0.5 h-6 w-16 min-w-16 flex-1 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-subtle"
+          className="-my-0.5 h-6 w-6 min-w-6 flex-1 bg-transparent focus:min-w-16 px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-subtle"
         />
       )}
     </div>
