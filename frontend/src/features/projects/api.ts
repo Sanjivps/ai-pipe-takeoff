@@ -236,7 +236,9 @@ export function useJobNotifications(projectId: string, activeJobs: JobOut[] | un
           } else if (job.status === 'done') {
             const title =
               job.kind === 'reanalyze_sheet' ? `${subject} re-analyzed` : `${subject} analyzed`;
-            toast.success(title, job.message ?? undefined, { id: `job-${job.id}` });
+            // A bare "Done" would only repeat the title.
+            const summary = job.message && job.message !== 'Done' ? job.message : undefined;
+            toast.success(title, summary, { id: `job-${job.id}` });
           }
         })
         .catch(() => {

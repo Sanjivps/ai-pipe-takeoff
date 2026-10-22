@@ -11,6 +11,7 @@ export type Status =
   | 'verified'
   | 'unverified'
   | 'not_started'
+  | 'in_review'
   | 'queued'
   | 'analyzing'
   | 'ready'
@@ -32,6 +33,7 @@ export const STATUS_SPECS: Record<Status, StatusSpec> = {
   verified: { tone: 'success', label: 'Verified' },
   unverified: { tone: 'neutral', label: 'Unverified', mark: 'outline' },
   not_started: { tone: 'neutral', label: 'Not started' },
+  in_review: { tone: 'neutral', label: 'In review' },
   queued: { tone: 'neutral', label: 'Waiting to start' },
   analyzing: { tone: 'info', label: 'Analyzing', mark: 'spinner' },
   ready: { tone: 'accent', label: 'Ready to approve' },

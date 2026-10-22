@@ -1,7 +1,7 @@
 import { Pencil, Plus } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
-import { Button, IconButton, Input, Spinner } from '@/components/ui';
+import { Button, Input, Spinner, Tooltip } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
 export interface InlineEditProps {
@@ -10,7 +10,7 @@ export interface InlineEditProps {
   onSave: (next: string) => Promise<unknown> | void;
   /** Accessible name of the text box, e.g. "Project name". */
   label: string;
-  /** Name of the pencil button, e.g. "Rename project". */
+  /** Name of the button over the value that starts the edit, e.g. "Rename project". */
   editLabel: string;
   /** Renders the value in display mode (e.g. inside an `h1`). */
   renderValue: (value: string) => ReactNode;
@@ -140,19 +140,26 @@ export function InlineEdit({
     );
   }
 
+  // The value itself starts the edit: a transparent button laid over it (the text stays a real
+  // heading or span), so editable and view-only headers have the same layout and nothing
+  // moves on hover. Touch screens, with no hover, also get a small pencil after the text.
   return (
-    <div className={cn('group/inline flex min-w-0 items-center gap-0.5', className)}>
+    <div className={cn('group/inline relative flex min-w-0 items-center gap-1.5', className)}>
       {renderValue(shown)}
-      {pending !== null ? <Spinner size="xs" label="Saving" className="text-ink-subtle" /> : null}
-      <IconButton
-        ref={editButtonRef}
-        label={editLabel}
-        icon={<Pencil />}
-        size="sm"
-        onClick={begin}
-        tooltip={editLabel}
-        className="size-6 text-ink-subtle opacity-0 transition-opacity duration-fast hover:text-ink focus-visible:opacity-100 group-hover/inline:opacity-100 [@media(hover:none)]:opacity-100 print:hidden"
+      <Pencil
+        aria-hidden="true"
+        className="hidden size-3.5 shrink-0 text-ink-subtle print:hidden [@media(hover:none)]:inline-flex"
       />
+      {pending !== null ? <Spinner size="xs" label="Saving" className="text-ink-subtle" /> : null}
+      <Tooltip content={editLabel}>
+        <button
+          ref={editButtonRef}
+          type="button"
+          aria-label={editLabel}
+          onClick={begin}
+          className="absolute inset-y-0 -inset-x-1.5 cursor-text rounded-md transition-colors duration-fast hover:bg-ink/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 print:hidden"
+        />
+      </Tooltip>
     </div>
   );
 }

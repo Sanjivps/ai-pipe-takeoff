@@ -101,16 +101,12 @@ export function reviewProgress(stats: ProjectStats): ReviewProgress {
   };
 }
 
-// ------------------------------------------------------------------ plan pipe
+// ------------------------------------------------------------------ pipe notes
 
-/** What the "Plan pipe" figure is, and why the takeoff's measured total can differ. */
-export const PLAN_PIPE_TITLE =
-  'New pipe measured on the plans of the included sheets, as the takeoff counts it. ' +
-  'Pipe shown for reference (an enlarged area counted on another sheet, riser diagrams) is ' +
-  'left out. The takeoff also adds the vertical riser pipe it works out from riser marks, ' +
-  'so its measured total can be higher.';
-
-/** "+120 LF existing · +154 LF reference" next to the plan pipe figure. */
+/**
+ * "+120 LF existing · +154 LF reference": pipe beside the counted figure, in words. The one
+ * wording for the projects list and the project header (DESIGN_SYSTEM.md §7.2).
+ */
 export function planPipeNote(stats: {
   existing_pipe_ft?: number;
   reference_pipe_ft?: number;
@@ -154,30 +150,25 @@ export function matchesProjectFilter(
   return filter === 'approved' ? approved : !approved;
 }
 
-/** "+412 LF existing · +154 LF reference only": pipe beside the counted figure, in words. */
-export function pipeBreakdown(stats: {
-  existing_pipe_ft?: number;
-  reference_pipe_ft?: number;
-}): string | undefined {
-  const parts: string[] = [];
-  if ((stats.existing_pipe_ft || 0) >= 0.5)
-    parts.push(`+${formatInteger(stats.existing_pipe_ft || 0)} LF existing`);
-  if ((stats.reference_pipe_ft || 0) >= 0.5)
-    parts.push(`+${formatInteger(stats.reference_pipe_ft || 0)} LF reference only`);
-  return parts.length > 0 ? parts.join(' · ') : undefined;
-}
+/**
+ * The projects list's breakdown under its pipe figure. Same wording as `planPipeNote`; kept as
+ * its own name for the list page, which imports it.
+ */
+export const pipeBreakdown = planPipeNote;
 
-/** What the list's pipe figure counts (the column's info tooltip). */
+/** What the list's pipe figure counts (the column's info tooltip), and why the header's is higher. */
 export const LIST_PIPE_INFO =
-  'New pipe measured on the plans of the sheets in the takeoff. Existing and reference-only pipe ' +
-  'aren’t counted. The Takeoff tab adds vertical pipe and waste.';
+  'New pipe measured on the plans of the sheets in the takeoff. Existing pipe and pipe shown ' +
+  'for reference are left out. Measured pipe on the project page also adds vertical pipe ' +
+  'between floors, so it can be higher. Waste is added on the Takeoff tab.';
 
 // ------------------------------------------------------------------ measured pipe
 
 /** How the header's "Measured pipe" is counted: the same figure as the Takeoff tab. */
 export const MEASURED_PIPE_INFO =
   'New pipe measured on the sheets in the takeoff, plus vertical pipe between floors, before ' +
-  'waste. Existing pipe and pipe shown for reference (counted on another sheet) are left out.';
+  'waste. Existing pipe and pipe shown for reference (counted on another sheet) are left out. ' +
+  'The projects list shows pipe on plans only.';
 
 /**
  * "+120 LF existing · +154 LF reference" under the measured pipe figure. Existing pipe is
@@ -196,7 +187,7 @@ export function measuredPipeNote(
 // ------------------------------------------------------------------ status
 
 export interface ProjectStatusInfo {
-  status: 'changed' | 'approved' | 'analyzing' | 'ready' | 'needs_review' | 'not_started';
+  status: 'changed' | 'approved' | 'analyzing' | 'ready' | 'in_review' | 'not_started';
   label: string;
 }
 
@@ -216,6 +207,7 @@ export function projectStatus(
   const progress = reviewProgress(project.stats);
   if (progress.base === 0) return null;
   if (progress.complete) return { status: 'ready', label: 'Ready to approve' };
-  if (progress.reviewed > 0) return { status: 'needs_review', label: 'In review' };
+  // Ordinary progress, not a problem: neutral. Warning is kept for a changed approval.
+  if (progress.reviewed > 0) return { status: 'in_review', label: 'In review' };
   return { status: 'not_started', label: 'Not started' };
 }

@@ -32,15 +32,17 @@ describe('ProjectPage header', () => {
     renderRoute(URL);
     expect(await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' })).toBeVisible();
     expect(screen.getByText('Hartwell')).toBeInTheDocument();
-    expect(screen.getByText('In review')).toBeInTheDocument();
+    expect(screen.getByText('In review')).toHaveAttribute('data-status', 'in_review');
     const figures = screen.getByLabelText('Project figures');
     expect(figures).toHaveTextContent('Sheets18');
-    expect(figures).toHaveTextContent('Reviewed3of 18');
+    expect(figures).toHaveTextContent('Sheets reviewed3of 18');
     expect(figures).toHaveTextContent('15 to go');
     // Measured pipe is the Takeoff tab's figure (plan pipe plus vertical pipe), not the
     // plan-only sum of the sheets.
     await waitFor(() => expect(figures).toHaveTextContent('Measured pipe2,950LF'));
-    expect(figures).toHaveTextContent('Fittings230EA+95 couplings');
+    expect(figures).toHaveTextContent('Fittings230EA');
+    // Couplings are a takeoff figure: shown once, on the Takeoff tab.
+    expect(figures).not.toHaveTextContent('couplings');
     expect(figures).toHaveTextContent('Fixtures64EA');
   });
 
@@ -140,6 +142,24 @@ describe('ProjectPage header', () => {
     expect(screen.getByRole('button', { name: 'Rename project' })).toHaveFocus();
   });
 
+  it('starts the edit from the text itself, keeping the heading', async () => {
+    mockProjectServer();
+    const { user } = renderRoute(URL);
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+    // The edit button lies over the name (no pencil beside it), so the layout matches a
+    // view-only account's.
+    const rename = screen.getByRole('button', { name: 'Rename project' });
+    expect(rename).toBeEmptyDOMElement();
+    expect(rename.parentElement).toContainElement(heading);
+
+    await user.click(rename);
+    expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveValue('Riverside MOB');
+
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Edit client' }));
+    expect(screen.getByRole('textbox', { name: 'Client' })).toHaveValue('Hartwell');
+  });
+
   it('cancels with Escape and never saves an empty name', async () => {
     const { api } = mockProjectServer();
     const { user } = renderRoute(URL);
@@ -198,7 +218,7 @@ describe('ProjectPage analysis progress', () => {
           ...job,
           status: 'done',
           progress: 1,
-          message: 'Analyzed 12 of 18 sheets — 412 pipes, 230 fittings, 64 fixtures',
+          message: '12 of 18 sheets analyzed: 412 pipes, 230 fittings, 64 fixtures.',
         }),
       },
     );
@@ -217,7 +237,7 @@ describe('ProjectPage analysis progress', () => {
 
     expect(await screen.findByText('Client_Plans.pdf analyzed')).toBeInTheDocument();
     expect(
-      screen.getByText('Analyzed 12 of 18 sheets — 412 pipes, 230 fittings, 64 fixtures'),
+      screen.getByText('12 of 18 sheets analyzed: 412 pipes, 230 fittings, 64 fixtures.'),
     ).toBeInTheDocument();
     expect(screen.queryByText('Analyzing Client_Plans.pdf')).not.toBeInTheDocument();
   });

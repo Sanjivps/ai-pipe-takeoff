@@ -6,7 +6,7 @@
  * Owns the upload queue (shared with the Sheets tab through `UploadsContext`) so an upload
  * keeps going when the estimator switches tabs, and raises a toast when analysis finishes.
  */
-import { FolderX } from 'lucide-react';
+import { Check, FolderX, TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router-dom';
 
@@ -39,6 +39,7 @@ import {
   StatusBadge,
 } from '@/components/ui';
 import { useCanEdit } from '@/features/auth';
+import { cn } from '@/lib/cn';
 import { formatDateTime, formatFraction, formatInteger, formatRelativeDate } from '@/lib/format';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
@@ -125,7 +126,7 @@ export function ProjectPage() {
                 badge:
                   toReview > 0 ? (
                     <span title={`${toReview} ${toReview === 1 ? 'sheet' : 'sheets'} to review`}>
-                      <CountBadge count={toReview} tone="warning" />
+                      <CountBadge count={toReview} />
                       <span className="sr-only"> to review</span>
                     </span>
                   ) : undefined,
@@ -133,11 +134,7 @@ export function ProjectPage() {
               {
                 to: 'takeoff',
                 label: 'Takeoff',
-                badge: approval?.approved ? (
-                  <TabDot tone={approval.stale ? 'warning' : 'success'}>
-                    {approval.stale ? 'Changed since approval' : 'Approved'}
-                  </TabDot>
-                ) : undefined,
+                badge: approval?.approved ? <ApprovalMark stale={approval.stale} /> : undefined,
               },
               { to: 'compare', label: 'Compare' },
               { to: 'activity', label: 'Activity' },
@@ -156,16 +153,30 @@ export function ProjectPage() {
   );
 }
 
-/** A status dot after a tab label, named for screen readers. */
-function TabDot({ tone, children }: { tone: 'success' | 'warning'; children: string }) {
+/**
+ * The takeoff's approval after the Takeoff tab label: a green check when approved, an amber
+ * triangle and "Changed" when the takeoff moved on since. The full phrase is in the title and
+ * for screen readers, so the mark never relies on colour alone.
+ */
+function ApprovalMark({ stale }: { stale: boolean }) {
+  const phrase = stale ? 'Changed since approval' : 'Approved';
   return (
     <span
-      title={children}
-      className={
-        tone === 'success' ? 'size-1.5 rounded-full bg-success' : 'size-1.5 rounded-full bg-warning'
-      }
+      title={phrase}
+      className={cn(
+        'inline-flex items-center gap-1 text-2xs font-medium [&_svg]:size-3.5 [&_svg]:shrink-0',
+        stale ? 'text-warning-fg' : 'text-success',
+      )}
     >
-      <span className="sr-only">({children})</span>
+      {stale ? (
+        <>
+          <TriangleAlert aria-hidden="true" className="text-warning" />
+          <span aria-hidden="true">Changed</span>
+        </>
+      ) : (
+        <Check aria-hidden="true" strokeWidth={2.5} />
+      )}
+      <span className="sr-only">({phrase})</span>
     </span>
   );
 }
@@ -275,15 +286,15 @@ function ProjectFigures({ project }: { project: ProjectOut }) {
       />
       <StatTile
         size="sm"
-        label="Reviewed"
+        label="Sheets reviewed"
         value={progress.base > 0 ? progress.reviewed : '—'}
         format={formatInteger}
         unit={progress.base > 0 ? `of ${formatInteger(progress.base)}` : undefined}
         note={
           progress.base === 0 ? (
-            'No sheet in the takeoff'
+            'No sheets in the takeoff'
           ) : progress.complete ? (
-            'Every takeoff sheet'
+            'All reviewed'
           ) : (
             <span className="flex items-center gap-2">
               <ProgressBar
@@ -318,11 +329,6 @@ function ProjectFigures({ project }: { project: ProjectOut }) {
         value={summary ? summary.fittings : project.stats.fittings}
         format={formatInteger}
         unit="EA"
-        note={
-          summary && summary.couplings > 0
-            ? `+${formatInteger(summary.couplings)} couplings`
-            : undefined
-        }
       />
       <StatTile
         size="sm"
@@ -377,7 +383,7 @@ function JobLine({
         <p className="flex min-w-0 items-baseline gap-2 text-sm">
           <span className="truncate font-medium text-ink">{title}</span>
           <span className="truncate text-ink-muted">
-            {queued ? 'Waiting to start' : (job.message ?? 'Working')}
+            {queued ? 'Waiting to start' : (job.message ?? 'Analyzing…')}
           </span>
         </p>
         <ProgressBar value={queued ? null : job.progress} label={title} />
