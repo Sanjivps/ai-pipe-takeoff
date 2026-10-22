@@ -304,6 +304,7 @@ _INSTRUCTION = re.compile(
     r"^(?:Set|Open|Check|Turn off|Review|Delete|Calibrate|Draw|Redraw|Take|Re-analyze|Pick|Mark|List|Exclude|"
     r"Accept|Upload|Choose)\b")
 _STILL_TO_REVIEW = re.compile(r"^([\d,]+) items? still needs? review \((.+)\)\.$")
+_SHEETS_NOT_REVIEWED = re.compile(r"^([\d,]+) sheets? in the takeoff (?:is|are) not marked reviewed yet \((.+)\)\.$")
 
 
 def report_note(note: str, *, review_at: Optional[str] = "at export") -> str:
@@ -317,10 +318,17 @@ def report_note(note: str, *, review_at: Optional[str] = "at export") -> str:
     sentences = _SENTENCE.split(" ".join(str(note).split()))
     kept = sentences[:1] + [x for x in sentences[1:] if not _INSTRUCTION.match(x)]
     text = " ".join(kept)
-    review = _STILL_TO_REVIEW.match(text) if review_at else None
+    if not review_at:
+        return text
+    review = _STILL_TO_REVIEW.match(text)
     if review:
         n = int(review.group(1).replace(",", ""))
-        text = f"{_plural(n, 'item')} {_verb(n, 'was', 'were')} not reviewed {review_at} ({review.group(2)})."
+        return f"{_plural(n, 'item')} {_verb(n, 'was', 'were')} not reviewed {review_at} ({review.group(2)})."
+    sheets = _SHEETS_NOT_REVIEWED.match(text)
+    if sheets:
+        n = int(sheets.group(1).replace(",", ""))
+        return (f"{_plural(n, 'sheet')} in the takeoff {_verb(n, 'was', 'were')} not marked reviewed {review_at} "
+                f"({sheets.group(2)}).")
     return text
 
 

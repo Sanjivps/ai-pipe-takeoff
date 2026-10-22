@@ -985,6 +985,7 @@ class TestReviewNotesInExports:
         "Turn off In takeoff on the copy you don’t need on the Sheets tab.",
         "P1.1 has no scale, so 3 pipes have no length. Set the sheet scale to include them.",
         "1 existing pipe (40.0 LF) is not included.",
+        "4 sheets in the takeoff are not marked reviewed yet (P1.0, P1.1, P1.2, P2.1).",
     ]
     FACTS = [
         "38 items were not reviewed at export (P1.0A: 23, P1.1: 15).",
@@ -993,6 +994,7 @@ class TestReviewNotesInExports:
         "Sheet P1.0 is included 2 times, so its quantities are counted 2 times.",
         "P1.1 has no scale, so 3 pipes have no length.",
         "1 existing pipe (40.0 LF) is not included.",
+        "4 sheets in the takeoff were not marked reviewed at export (P1.0, P1.1, P1.2, P2.1).",
     ]
 
     def test_report_note_states_the_fact(self):
