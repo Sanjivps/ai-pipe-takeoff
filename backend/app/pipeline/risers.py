@@ -523,7 +523,9 @@ def resolve_levels(
     ``sheet_levels``: (sheet label, {name, elevation_ft, text}) read on the drawings.
     ``settings_levels``: the project's own list ({name, elevation_ft}); it wins over the
     drawings. ``typical_height_ft`` fills numbered levels neither gives (LEVEL n at
-    (n - 1) x height above LEVEL 1, ROOF one height above the top level) — with a warning.
+    (n - k) x height from LEVEL k, the nearest numbered level with an elevation; LEVEL 1 = 0
+    when none has one, or one height above a BASEMENT at or above 0; ROOF one height above
+    the top level) — with a warning.
     """
     warnings: list[str] = []
     seen: dict[str, Counter] = defaultdict(Counter)
@@ -573,11 +575,25 @@ def _with_typical(levels: Mapping[str, Level], wanted: Iterable[str]) -> dict[st
     if typ is None:
         return out
     h = typ.elevation_ft
-    base = out.get("LEVEL 1")
-    base_el = base.elevation_ft if base is not None else 0.0
+    # Anchor each missing numbered level on the nearest numbered level with an elevation
+    # (drawings or Settings), so a set drawn to another datum (LEVEL 2 at 114'-0") is not
+    # filled from LEVEL 1 = 0. With none known, LEVEL 1 sits one height above a known
+    # BASEMENT that is at or above 0, else at 0.
+    anchors = {n: lv.elevation_ft for k, lv in out.items() if (n := _numbered(k)) is not None}
+    base_el = 0.0
+    basement = out.get("BASEMENT")
+    if basement is not None and basement.elevation_ft >= 0.0:
+        base_el = basement.elevation_ft + h
     nums = [n for n in (_numbered(w) for w in [*wanted, *out]) if n is not None]
     for n in sorted(set(nums)):
-        out.setdefault(f"LEVEL {n}", Level(f"LEVEL {n}", round(base_el + (n - 1) * h, 3), "typical"))
+        if f"LEVEL {n}" in out:
+            continue
+        if anchors:
+            k = min(anchors, key=lambda a: (abs(a - n), a > n))  # nearest known level, the lower one on a tie
+            el = anchors[k] + (n - k) * h
+        else:
+            el = base_el + (n - 1) * h
+        out[f"LEVEL {n}"] = Level(f"LEVEL {n}", round(el, 3), "typical")
     if "ROOF" in set(wanted) and "ROOF" not in out and nums:
         top = max(nums)
         out["ROOF"] = Level("ROOF", round(out[f"LEVEL {top}"].elevation_ft + h, 3), "typical")

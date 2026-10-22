@@ -199,6 +199,36 @@ def test_settings_levels_win_and_the_typical_height_fills_gaps():
     assert runs[0].vertical_ft == 12.0 and (runs[0].bottom_level, runs[0].top_level) == ("LEVEL 2", "ROOF")
 
 
+def test_typical_height_fills_from_the_nearest_known_level_not_level_1_at_zero():
+    """A set drawn to a 100 ft datum (LEVEL 2 EL 114'-0", ROOF 128'-0") without LEVEL 1."""
+    datum = [("P2.1", {"name": "LEVEL 2", "elevation_ft": 114.0}), ("P2.1", {"name": "ROOF", "elevation_ft": 128.0})]
+    runs, _ = _runs([_mark(1, "LEVEL 1", "up", tag="WS-1"), _mark(2, "LEVEL 2", "down", tag="WS-1")],
+                    sheet_levels=datum, typical=14.0)
+    assert [r.vertical_ft for r in runs] == [14.0] and runs[0].bottom_elevation_ft == 100.0
+    upper = [("P2.1", {"name": "LEVEL 2", "elevation_ft": 114.0}), ("P2.1", {"name": "LEVEL 3", "elevation_ft": 128.0})]
+    runs, _ = _runs([_mark(1, "LEVEL 3", "up", tag="WS-2"), _mark(2, "LEVEL 4", "down", tag="WS-2")],
+                    sheet_levels=upper, typical=14.0)
+    assert [(r.vertical_ft, r.problem) for r in runs] == [(14.0, None)]
+    tall_first = [("P2.1", {"name": "LEVEL 1", "elevation_ft": 0.0}), ("P2.1", {"name": "LEVEL 2", "elevation_ft": 18.0})]
+    runs, _ = _runs([_mark(1, "LEVEL 2", "up", tag="WS-3"), _mark(2, "LEVEL 3", "down", tag="WS-3")],
+                    sheet_levels=tall_first, typical=13.0)
+    assert [r.vertical_ft for r in runs] == [13.0]
+
+
+def test_typical_height_with_no_numbered_level_keeps_level_1_at_zero_or_above_a_basement():
+    runs, _ = _runs([_mark(1, "LEVEL 1", "up", tag="WS-1"), _mark(2, "LEVEL 2", "down", tag="WS-1")],
+                    sheet_levels=[], typical=12.0)
+    assert runs[0].vertical_ft == 12.0 and runs[0].bottom_elevation_ft == 0.0
+    base = [("P2.0", {"name": "BASEMENT", "elevation_ft": 88.0})]
+    runs, _ = _runs([_mark(1, "BASEMENT", "up", tag="WS-4"), _mark(2, "LEVEL 1", "down", tag="WS-4")],
+                    sheet_levels=base, typical=12.0)
+    assert runs[0].vertical_ft == 12.0 and runs[0].top_elevation_ft == 100.0
+    below = [("P2.0", {"name": "BASEMENT", "elevation_ft": -10.0})]
+    runs, _ = _runs([_mark(1, "BASEMENT", "up", tag="WS-5"), _mark(2, "LEVEL 1", "down", tag="WS-5")],
+                    sheet_levels=below, typical=12.0)
+    assert runs[0].vertical_ft == 10.0  # LEVEL 1 stays at 0 above a basement printed below it
+
+
 def test_down_from_the_lowest_level_is_flagged_not_counted():
     runs, warnings = _runs([_mark(1, "LEVEL 1", "down", tag="WS-9")])
     assert runs[0].vertical_ft is None and runs[0].problem == "no bottom"
