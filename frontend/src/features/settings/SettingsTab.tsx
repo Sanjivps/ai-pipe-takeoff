@@ -526,7 +526,10 @@ function AiAssistOff({ isAdmin, reason }: { isAdmin: boolean; reason: string | n
           >
             <ChevronRight
               aria-hidden="true"
-              className={cn('size-3.5 transition-transform duration-base', open && 'rotate-90')}
+              className={cn(
+                'size-3.5 transition-transform duration-base motion-reduce:transition-none',
+                open && 'rotate-90',
+              )}
             />
             Details for whoever runs the server
           </button>

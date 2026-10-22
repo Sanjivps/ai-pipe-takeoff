@@ -817,7 +817,7 @@ function SheetGroup({
             <ChevronDown
               aria-hidden="true"
               className={cn(
-                'size-4 text-ink-subtle transition-transform duration-base ease-out',
+                'size-4 text-ink-subtle transition-transform duration-base motion-reduce:transition-none ease-out',
                 collapsed && '-rotate-90',
               )}
             />

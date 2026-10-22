@@ -81,7 +81,7 @@ function CheckRow({
           <ChevronRight
             aria-hidden="true"
             className={cn(
-              'size-4 shrink-0 text-ink-subtle transition-transform duration-base ease-out',
+              'size-4 shrink-0 text-ink-subtle transition-transform duration-base motion-reduce:transition-none ease-out',
               open && 'rotate-90',
             )}
           />

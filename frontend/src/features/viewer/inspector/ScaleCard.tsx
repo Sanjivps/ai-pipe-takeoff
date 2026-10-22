@@ -195,15 +195,17 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
       fullWidth
       leftIcon={<RulerDimensionLine />}
       onClick={() => startCalibration()}
+      aria-keyshortcuts="K"
     >
       Calibrate from a dimension…
       <Kbd
+        decorative
         className={cn(
           'ml-auto',
           scanned &&
+            matters &&
             '[&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none',
         )}
-            matters &&
       >
         K
       </Kbd>
@@ -280,13 +282,13 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
       ) : null}
 
       {warning ? <ScaleWarning text={warning} /> : null}
-
-      {same > 1 ? (
       {!matters && missing ? (
         <p className="text-xs text-ink-muted">
           Not in the takeoff, so no scale is needed. Set one to measure on this sheet.
         </p>
       ) : null}
+
+      {same > 1 ? (
         <p className="-mt-2 text-xs text-ink-subtle">
           {same === 2 ? 'Both drawing views' : `All ${same} drawing views`} use this scale.
         </p>
@@ -301,9 +303,9 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
                 key={v.id}
                 view={v}
                 sheetWarning={s.warning}
+                matters={matters}
                 onCalibrate={readOnly ? undefined : startCalibration}
               />
-                matters={matters}
             ))}
           </ul>
         </div>

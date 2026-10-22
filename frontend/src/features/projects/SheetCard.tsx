@@ -47,6 +47,7 @@ import {
 import { cn } from '@/lib/cn';
 import { formatInteger } from '@/lib/format';
 import { referencePipeReasons } from '@/lib/referenceViews';
+import { displayTitle } from '@/lib/sheetLabel';
 import { sheetTypeLabel } from '@/lib/systems';
 
 import {
@@ -438,7 +439,7 @@ function SheetCardImpl({
               sheet.title ? 'text-ink-muted' : 'text-ink-subtle',
             )}
           >
-            {sheet.title || 'Untitled sheet'}
+            {sheet.title ? displayTitle(sheet.title) : 'Untitled sheet'}
           </span>
         </Link>
         <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
