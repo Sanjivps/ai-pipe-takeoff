@@ -9,7 +9,7 @@
  *   the material, stick length, one per stick, plus one per fitting end).
  */
 import { Plus, Trash2, X } from 'lucide-react';
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 
 import type { CouplingRule, LevelSetting } from '@/api/types';
 import { DEFAULT_COUPLING_RULES } from '@/api/typesRisers';
@@ -215,7 +215,7 @@ export function CouplingSettings({
         <div className="overflow-x-auto border-t border-line duration-base animate-in fade-in-0">
           <table className="w-full text-sm" aria-label="Coupling rules">
             <thead>
-              <tr className="bg-subtle text-left text-xs text-ink-muted">
+              <tr className="whitespace-nowrap bg-subtle text-left text-xs text-ink-muted">
                 <th className="h-8 px-4 font-medium">Rule</th>
                 <th className="h-8 px-2 font-medium">Material contains</th>
                 <th className="h-8 px-2 font-medium">Stick length</th>
@@ -225,8 +225,10 @@ export function CouplingSettings({
             </thead>
             <tbody>
               {shown.map((r, i) => (
-                <tr key={i} className="border-t border-line align-middle">
-                  <td className="whitespace-nowrap px-4 py-2 font-medium text-ink">{r.name}</td>
+                <tr key={i} className="border-t border-line align-top">
+                  <td className="whitespace-nowrap px-4 pb-2 pt-3 font-medium leading-5 text-ink">
+                    {r.name}
+                  </td>
                   <td className="min-w-72 px-2 py-2">
                     <KeywordsInput
                       label={`${r.name}: words in the material`}
@@ -250,22 +252,26 @@ export function CouplingSettings({
                     />
                   </td>
                   <td className="px-2 py-2">
-                    <Switch
-                      size="sm"
-                      aria-label={`${r.name}: one per fitting end`}
-                      checked={Boolean(r.per_fitting_end)}
-                      disabled={readOnly}
-                      onCheckedChange={(v) => edit(i, { per_fitting_end: v })}
-                    />
+                    <div className="flex h-7 items-center">
+                      <Switch
+                        size="sm"
+                        aria-label={`${r.name}: one per fitting end`}
+                        checked={Boolean(r.per_fitting_end)}
+                        disabled={readOnly}
+                        onCheckedChange={(v) => edit(i, { per_fitting_end: v })}
+                      />
+                    </div>
                   </td>
                   <td className="px-4 py-2">
-                    <Switch
-                      size="sm"
-                      aria-label={`${r.name}: on`}
-                      checked={r.enabled !== false}
-                      disabled={readOnly}
-                      onCheckedChange={(v) => edit(i, { enabled: v })}
-                    />
+                    <div className="flex h-7 items-center">
+                      <Switch
+                        size="sm"
+                        aria-label={`${r.name}: on`}
+                        checked={r.enabled !== false}
+                        disabled={readOnly}
+                        onCheckedChange={(v) => edit(i, { enabled: v })}
+                      />
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -297,6 +303,7 @@ function KeywordsInput({
   onChange: (words: string[]) => void;
 }) {
   const [text, setText] = useState('');
+  const input = useRef<HTMLInputElement>(null);
   const commit = () => {
     const next = text
       .split(',')
@@ -315,10 +322,18 @@ function KeywordsInput({
   };
   return (
     <div
+      // A click on the field's empty space types into it: the input is narrow until focused
+      // (then it takes a new line if the chips leave no room), so no empty line is reserved.
+      onMouseDown={(e) => {
+        if (disabled || e.target !== e.currentTarget) return;
+        e.preventDefault();
+        input.current?.focus();
+      }}
       className={cn(
-        'flex min-h-8 flex-wrap items-center gap-1 rounded border border-line-strong bg-surface px-1.5 py-1 shadow-xs',
+        // One control tall (28px, like the stick length beside it); grows only when chips wrap.
+        'flex min-h-7 cursor-text flex-wrap items-center gap-1 rounded border border-line-strong bg-surface px-1.5 py-[3px] shadow-xs',
         'transition-[border-color,box-shadow] duration-fast focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15',
-        disabled && 'bg-subtle shadow-none',
+        disabled && 'cursor-default bg-subtle shadow-none',
       )}
     >
       {words.map((w) => (
@@ -341,13 +356,14 @@ function KeywordsInput({
       ))}
       {disabled ? null : (
         <input
+          ref={input}
           aria-label={label}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           onBlur={commit}
           placeholder={words.length === 0 ? 'Add a word' : ''}
-          className="h-5 min-w-12 flex-1 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-faint"
+          className="h-5 w-0 min-w-2 flex-1 focus:min-w-16 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-faint"
         />
       )}
     </div>

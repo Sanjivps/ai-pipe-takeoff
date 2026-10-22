@@ -386,7 +386,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
         <Section
           id="template"
           title="Excel template"
-          description="Export straight into your company’s own takeoff form. Upload it once; its columns are matched to the takeoff automatically."
+          description="Export straight into your company’s own Excel template. Upload it once; its columns are matched to the takeoff automatically."
           status={savesRightAway}
         >
           <ExcelTemplateCard
@@ -511,7 +511,7 @@ function AiAssistOff({ isAdmin, reason }: { isAdmin: boolean; reason: string | n
       <p>
         {isAdmin
           ? 'It needs to be turned on where the server runs. Everything else works without it.'
-          : 'An administrator can turn it on. Everything else works without it.'}
+          : 'Whoever runs the server can turn it on. Everything else works without it.'}
       </p>
       {isAdmin ? (
         <>
@@ -578,34 +578,81 @@ function Section({
   );
 }
 
+/**
+ * Where a section counts as "current": its top has scrolled above this line (px from the
+ * viewport top). The sticky top bar plus scroll-mt-20 put a clicked section at 80px; the
+ * extra 96px lets a section take over a little before it reaches the top.
+ */
+const SPY_LINE_PX = 80 + 96;
+/** No scroll events for this long means a click-started scroll has settled. */
+const SCROLL_SETTLE_MS = 150;
+
 /** Sticky list of sections; follows the scroll and jumps to a section on click. */
 function SettingsNav({ dirty }: { dirty: ReadonlySet<SectionKey> }) {
   const [active, setActive] = useState<SectionKey>('defaults');
+  // A key the user just clicked: kept highlighted until the scroll it started settles, so the
+  // last short sections (which can never reach the line) stay current after a click.
+  const pendingKey = useRef<SectionKey | null>(null);
+  const settleTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (typeof IntersectionObserver === 'undefined') return;
-    const visible = new Map<SectionKey, number>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          const key = (e.target as HTMLElement).dataset.settingsSection as SectionKey;
-          if (e.isIntersecting) visible.set(key, e.boundingClientRect.top);
-          else visible.delete(key);
-        }
-        const first = SECTIONS.find((s) => visible.has(s.key));
-        if (first) setActive(first.key);
-      },
-      { rootMargin: '-80px 0px -55% 0px' },
-    );
-    for (const s of SECTIONS) {
-      const el = document.getElementById(anchor(s.key));
-      if (el) observer.observe(el);
-    }
-    return () => observer.disconnect();
+    const compute = () => {
+      if (pendingKey.current) return;
+      const doc = document.documentElement;
+      if (window.scrollY > 0 && window.scrollY + window.innerHeight >= doc.scrollHeight - 2) {
+        setActive(SECTIONS[SECTIONS.length - 1]!.key);
+        return;
+      }
+      let current: SectionKey = SECTIONS[0]!.key;
+      for (const s of SECTIONS) {
+        const el = document.getElementById(anchor(s.key));
+        if (el && el.getBoundingClientRect().top <= SPY_LINE_PX) current = s.key;
+      }
+      setActive(current);
+    };
+
+    let frame = 0;
+    const onScroll = () => {
+      if (pendingKey.current) {
+        window.clearTimeout(settleTimer.current);
+        settleTimer.current = window.setTimeout(() => {
+          pendingKey.current = null;
+        }, SCROLL_SETTLE_MS);
+        return;
+      }
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        compute();
+      });
+    };
+    const onScrollEnd = () => {
+      if (!pendingKey.current) return;
+      window.clearTimeout(settleTimer.current);
+      pendingKey.current = null;
+    };
+
+    compute();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scrollend', onScrollEnd);
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scrollend', onScrollEnd);
+      window.removeEventListener('resize', onScroll);
+      if (frame) window.cancelAnimationFrame(frame);
+      window.clearTimeout(settleTimer.current);
+    };
   }, []);
 
   const go = (key: SectionKey) => {
     setActive(key);
+    pendingKey.current = key;
+    // Release the click if no scroll follows (the section is already in place).
+    window.clearTimeout(settleTimer.current);
+    settleTimer.current = window.setTimeout(() => {
+      pendingKey.current = null;
+    }, SCROLL_SETTLE_MS * 2);
     document.getElementById(anchor(key))?.scrollIntoView({
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
       block: 'start',

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProjectSettings } from '@/api/types';
@@ -225,5 +225,84 @@ describe('SettingsTab', () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/projects/${PROJECT_ID}/takeoff`),
     );
+  });
+  describe('section list follows the scroll', () => {
+    // Section tops in page coordinates (below the project header, KPIs and tabs at the top).
+    const PAGE_TOPS: Record<string, number> = {
+      defaults: 455,
+      ai: 760,
+      materials: 960,
+      specs: 1400,
+      vertical: 1700,
+      couplings: 2050,
+      template: 2500,
+      pricing: 2800,
+    };
+    const PAGE_HEIGHT = 3100;
+
+    function scrollTo(y: number) {
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: y });
+      fireEvent.scroll(window);
+    }
+
+    function current() {
+      const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+      return within(nav)
+        .getAllByRole('link')
+        .find((a) => a.getAttribute('aria-current') === 'location')?.textContent;
+    }
+
+    async function setup() {
+      const rect = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: Element) {
+          const key = (this as HTMLElement).dataset?.settingsSection;
+          const top = key ? (PAGE_TOPS[key] ?? 0) - window.scrollY : 0;
+          return DOMRect.fromRect({ x: 0, y: top, width: 800, height: 200 });
+        });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+      Object.defineProperty(document.documentElement, 'scrollHeight', {
+        configurable: true,
+        value: PAGE_HEIGHT,
+      });
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+      mockProjectServer();
+      const utils = renderRoute(URL);
+      await screen.findByRole('spinbutton', { name: 'Waste factor' });
+      return { ...utils, rect };
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+      // Back to jsdom's own (prototype) scrollHeight.
+      delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
+    });
+
+    it('highlights the first section again after scrolling back to the very top', async () => {
+      await setup();
+      scrollTo(PAGE_TOPS.couplings! - 100);
+      await waitFor(() => expect(current()).toBe('Couplings'));
+      scrollTo(0);
+      await waitFor(() => expect(current()).toBe('Takeoff defaults'));
+    });
+
+    it('highlights the last section at the bottom of the page', async () => {
+      await setup();
+      scrollTo(PAGE_HEIGHT - 900);
+      await waitFor(() => expect(current()).toBe('Pricing'));
+    });
+
+    it('keeps a clicked section highlighted while the scroll it started settles', async () => {
+      const { user } = await setup();
+      const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+      await user.click(within(nav).getByRole('link', { name: 'Pricing' }));
+      expect(current()).toBe('Pricing');
+      // Pricing is short and never reaches the line: on its own the scroll position would
+      // make Couplings current (its top is above the line at 2000).
+      for (const y of [600, 1200, 1800, 2000]) scrollTo(y);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(current()).toBe('Pricing');
+    });
   });
 });
