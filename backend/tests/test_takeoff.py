@@ -156,7 +156,7 @@ class TestPipeLines:
         s = sheet()
         t = build_takeoff("p", [s], [pipe(s.id, 7.0, "UNKNOWN", None), pipe(s.id, 3.0, "CW", None)], [], [], settings())
         unknown = _one(t, "pipe", system="UNKNOWN")
-        assert unknown.description == "Unspecified (unsized) — Unclassified Pipe"
+        assert unknown.description == "Unspecified (unsized) — No system"
         assert unknown.size_in is None and unknown.size_label is None
         assert "1 pipe run (7.0 LF) has no system. Set the system before you export." in t.warnings
         assert "2 pipe runs (10.0 LF) have no size. Set the size before you export." in t.warnings
@@ -464,7 +464,7 @@ class TestRobustness:
         assert _one(t, "pipe", system="UNKNOWN").quantity == pytest.approx(12.0)
         assert all(line.waste_pct == 0.0 for line in t.lines)
         assert _lines(t, "hanger") == []
-        assert _one(t, "fitting").description == "Other — Unclassified Pipe"
+        assert _one(t, "fitting").description == "Other — No system"
         assert _one(t, "fixture").description == "Other"
 
     def test_large_project_is_fast(self):

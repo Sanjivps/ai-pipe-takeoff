@@ -18,26 +18,28 @@ class System:
     aliases: tuple[str, ...] = field(default_factory=tuple)  # label tokens, upper-case
 
 
-# Order matters for UI listing.
+# Order matters for UI listing. Colors are each at least 3:1 on white; the teal/cyan group
+# (CD, CHW, CNDW) is kept apart in lightness so the three read as different lines.
+# The frontend mirrors these in frontend/src/lib/systems.ts (FALLBACK_SYSTEMS).
 SYSTEMS: dict[str, System] = {
     s.code: s
     for s in [
         System("SAN", "Sanitary / Waste", "drainage", "#B45309",
                ("S", "SAN", "SS", "W", "WASTE", "SANITARY", "SOIL", "SW", "IW", "INDIRECT WASTE", "GW", "GREASE WASTE", "AW")),
-        System("VENT", "Vent", "vent", "#16A34A", ("V", "VENT", "VTR", "SV")),
+        System("VENT", "Vent", "vent", "#15803D", ("V", "VENT", "VTR", "SV")),
         System("STORM", "Storm / Roof Drain", "drainage", "#4F46E5",
                ("ST", "STM", "SD", "RD", "STORM", "ORD", "OD", "OVERFLOW", "ROOF DRAIN")),
         System("CW", "Domestic Cold Water", "water", "#2563EB",
                ("CW", "DCW", "COLD WATER", "T", "TP", "TRAP PRIMER", "NPW", "PW")),
         System("HW", "Domestic Hot Water", "water", "#DC2626", ("HW", "DHW", "HOT WATER", "TW", "TEMPERED WATER", "TMW")),
         System("HWR", "Hot Water Return", "water", "#DB2777", ("HWR", "HWC", "RHW", "DHWR", "HOT WATER RETURN", "RECIRC")),
-        System("GAS", "Natural Gas", "gas", "#CA8A04", ("G", "NG", "GAS", "NATURAL GAS", "LPG", "MPG", "LP")),
-        System("CD", "Condensate Drain", "drainage", "#0D9488", ("CD", "COND", "CONDENSATE", "D")),
+        System("GAS", "Natural Gas", "gas", "#A16207", ("G", "NG", "GAS", "NATURAL GAS", "LPG", "MPG", "LP")),
+        System("CD", "Condensate Drain", "drainage", "#0F766E", ("CD", "COND", "CONDENSATE", "D")),
         System("HHW", "Heating Hot Water", "hydronic", "#EA580C", ("HHW", "HHWS", "HHWR", "HWS", "HWRH", "HTG")),
         System("CHW", "Chilled Water", "hydronic", "#0891B2", ("CHW", "CHWS", "CHWR")),
-        System("CNDW", "Condenser Water", "hydronic", "#0E7490", ("CWS", "CWR", "CNDW")),
+        System("CNDW", "Condenser Water", "hydronic", "#164E63", ("CWS", "CWR", "CNDW")),
         System("RL", "Refrigerant", "hydronic", "#9333EA", ("RL", "RS", "RG", "REF", "REFRIGERANT")),
-        System("UNKNOWN", "Unclassified Pipe", "other", "#6B7280", ()),
+        System("UNKNOWN", "No system", "other", "#6B7280", ()),
     ]
 }
 

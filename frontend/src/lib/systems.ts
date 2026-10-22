@@ -33,7 +33,7 @@ export const FALLBACK_SYSTEM_COLOR = '#6B7280';
  */
 export const FALLBACK_SYSTEMS: readonly SystemMeta[] = [
   { code: 'SAN', name: 'Sanitary / Waste', category: 'drainage', color: '#B45309', aliases: [] },
-  { code: 'VENT', name: 'Vent', category: 'vent', color: '#16A34A', aliases: [] },
+  { code: 'VENT', name: 'Vent', category: 'vent', color: '#15803D', aliases: [] },
   {
     code: 'STORM',
     name: 'Storm / Roof Drain',
@@ -44,15 +44,15 @@ export const FALLBACK_SYSTEMS: readonly SystemMeta[] = [
   { code: 'CW', name: 'Domestic Cold Water', category: 'water', color: '#2563EB', aliases: [] },
   { code: 'HW', name: 'Domestic Hot Water', category: 'water', color: '#DC2626', aliases: [] },
   { code: 'HWR', name: 'Hot Water Return', category: 'water', color: '#DB2777', aliases: [] },
-  { code: 'GAS', name: 'Natural Gas', category: 'gas', color: '#CA8A04', aliases: [] },
-  { code: 'CD', name: 'Condensate Drain', category: 'drainage', color: '#0D9488', aliases: [] },
+  { code: 'GAS', name: 'Natural Gas', category: 'gas', color: '#A16207', aliases: [] },
+  { code: 'CD', name: 'Condensate Drain', category: 'drainage', color: '#0F766E', aliases: [] },
   { code: 'HHW', name: 'Heating Hot Water', category: 'hydronic', color: '#EA580C', aliases: [] },
   { code: 'CHW', name: 'Chilled Water', category: 'hydronic', color: '#0891B2', aliases: [] },
-  { code: 'CNDW', name: 'Condenser Water', category: 'hydronic', color: '#0E7490', aliases: [] },
+  { code: 'CNDW', name: 'Condenser Water', category: 'hydronic', color: '#164E63', aliases: [] },
   { code: 'RL', name: 'Refrigerant', category: 'hydronic', color: '#9333EA', aliases: [] },
   {
     code: UNKNOWN_SYSTEM,
-    name: 'Unclassified Pipe',
+    name: 'No system',
     category: 'other',
     color: FALLBACK_SYSTEM_COLOR,
     aliases: [],
@@ -166,7 +166,7 @@ export function buildVocabulary(meta: Meta | undefined): Vocabulary {
     const unknown = systemByCode.get(UNKNOWN_SYSTEM);
     return {
       code: key,
-      name: code ? key : (unknown?.name ?? 'Unclassified Pipe'),
+      name: code ? key : (unknown?.name ?? 'No system'),
       category: 'other',
       color: unknown?.color ?? FALLBACK_SYSTEM_COLOR,
       aliases: [],

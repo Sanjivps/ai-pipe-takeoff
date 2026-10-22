@@ -6,6 +6,7 @@ import {
   buildVocabulary,
   disciplineLabel,
   FALLBACK_SYSTEM_COLOR,
+  FALLBACK_SYSTEMS,
   readableTextColor,
   sheetKindText,
   sheetTypeLabel,
@@ -37,10 +38,38 @@ describe('buildVocabulary', () => {
     const unknown = vocab.system('XYZ');
     expect(unknown.name).toBe('XYZ');
     expect(unknown.color).toBe(FALLBACK_SYSTEM_COLOR);
-    expect(vocab.systemName(null)).toBe('Unclassified Pipe');
+    expect(vocab.systemName(null)).toBe('No system');
     expect(vocab.fixtureTypeName('grease_trap')).toBe('Grease trap');
     expect(vocab.fittingTypeName(undefined)).toBe('—');
     expect(vocab.sizeLabel(3)).toBe('3"');
+  });
+});
+
+/** WCAG contrast of `hex` against white. */
+function contrastOnWhite(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+}
+
+describe('fallback systems', () => {
+  it('mirrors the backend names and colors', () => {
+    const byCode = Object.fromEntries(FALLBACK_SYSTEMS.map((s) => [s.code, s]));
+    expect(byCode.UNKNOWN?.name).toBe('No system');
+    expect(byCode.GAS?.color).toBe('#A16207');
+    expect(byCode.VENT?.color).toBe('#15803D');
+    expect(byCode.CD?.color).toBe('#0F766E');
+    expect(byCode.CHW?.color).toBe('#0891B2');
+    expect(byCode.CNDW?.color).toBe('#164E63');
+  });
+
+  it('keeps every system line at least 3:1 on a white sheet', () => {
+    for (const s of FALLBACK_SYSTEMS) {
+      expect(contrastOnWhite(s.color), s.code).toBeGreaterThanOrEqual(3);
+    }
+    expect(new Set(FALLBACK_SYSTEMS.map((s) => s.color)).size).toBe(FALLBACK_SYSTEMS.length);
   });
 });
 
