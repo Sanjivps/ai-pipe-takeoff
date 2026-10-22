@@ -8,7 +8,7 @@
  */
 import './takeoff-print.css';
 
-import { FileSpreadsheet, HelpCircle, Upload, X } from 'lucide-react';
+import { FileSpreadsheet, Info, Upload, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
@@ -412,15 +412,9 @@ function SummaryCard({
             <StatTile label="Fixtures" value={summary.fixtures} format={formatInteger} unit="EA" />
             <StatTile
               label="Sheets reviewed"
-              value={
-                <>
-                  {formatInteger(reviewed)}
-                  <span className="text-base font-medium text-ink-subtle">
-                    {' '}
-                    of {formatInteger(counted)}
-                  </span>
-                </>
-              }
+              value={reviewed}
+              format={formatInteger}
+              unit={`of ${formatInteger(counted)}`}
               note={
                 counted === 0 ? (
                   'No sheet is included'
@@ -466,9 +460,9 @@ function PipeHelp({ pipe }: { pipe: PipeBreakdown }) {
         <button
           type="button"
           aria-label="How measured pipe is counted"
-          className="focus-ring -m-0.5 rounded-full p-0.5 text-ink-faint transition-colors duration-fast hover:text-ink-muted print:hidden"
+          className="focus-ring -m-0.5 rounded-full p-0.5 text-ink-subtle transition-colors duration-fast hover:text-ink print:hidden"
         >
-          <HelpCircle className="size-3.5" aria-hidden="true" />
+          <Info className="size-3.5" aria-hidden="true" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80" aria-label="How measured pipe is counted">

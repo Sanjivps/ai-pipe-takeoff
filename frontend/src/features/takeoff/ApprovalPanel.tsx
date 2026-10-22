@@ -22,7 +22,7 @@ import { formatDateTime } from '@/lib/format';
 
 import { useApproveTakeoff, useWithdrawApproval } from '@/features/history/api';
 
-import { openReviewSummary } from './takeoffModel';
+import { openReviewSummary, plainWarning } from './takeoffModel';
 import { approvalHeadline } from './traceModel';
 
 const LINK = 'focus-ring rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline';
@@ -63,7 +63,10 @@ export function ApprovalPanel({
     const result = await approve.mutateAsync({ note: note.trim() || null });
     setNote('');
     if (result.warnings.length > 0) {
-      toast.warning('Takeoff approved with open review work', result.warnings.join(' '));
+      toast.warning(
+        'Takeoff approved with open review work',
+        result.warnings.map(plainWarning).join(' '),
+      );
     } else {
       toast.success('Takeoff approved');
     }
@@ -83,7 +86,7 @@ export function ApprovalPanel({
         <p>
           {!approved ? (
             canApprove ? (
-              'Approve once the quantities are checked. The approval records who signed off and when.'
+              'Approve once the quantities are checked. The approval records who approved it and when.'
             ) : (
               'An estimator or an admin approves the takeoff once the quantities are checked.'
             )

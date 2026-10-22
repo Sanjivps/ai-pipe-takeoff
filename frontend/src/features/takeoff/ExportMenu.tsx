@@ -28,7 +28,7 @@ import { useExport } from './api';
 export interface ExportMenuProps {
   projectId: string;
   query: TakeoffQuery;
-  /** The project's Excel form (`ProjectSettings.export_template`), offered when set. */
+  /** The project's Excel template (`ProjectSettings.export_template`), offered when set. */
   template: ExportTemplate | null | undefined;
   /** The main action of the page (the takeoff is approved, or the viewer can't approve). */
   primary: boolean;
@@ -79,7 +79,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
         ? [
             {
               id: 'export-template',
-              label: 'Export to the client template',
+              label: 'Export to your Excel template',
               hint: template.filename,
               icon: <FileSpreadsheet />,
               disabled: busy,
@@ -127,14 +127,14 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
         <DropdownMenuContent align="end" className="w-[22rem]">
           {template ? (
             <>
-              <DropdownMenuLabel>Your Excel form</DropdownMenuLabel>
+              <DropdownMenuLabel>Your Excel template</DropdownMenuLabel>
               <DropdownMenuItem
                 icon={<FileSpreadsheet />}
                 className={TWO_LINE}
                 disabled={busy}
                 onSelect={() => void extra.run('template')}
               >
-                <ItemText title="Export to client template" hint={template.filename} />
+                <ItemText title="Export to your Excel template" hint={template.filename} />
               </DropdownMenuItem>
               <DropdownMenuSeparator />
             </>
@@ -147,7 +147,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
             onSelect={() => void exporter.run('pdf')}
           >
             <ItemText
-              title="Marked-up PDF"
+              title="Export marked-up PDF"
               hint="Each included sheet with the takeoff drawn on it"
             />
           </DropdownMenuItem>
@@ -157,7 +157,10 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
             disabled={busy}
             onSelect={() => void exporter.run('csv')}
           >
-            <ItemText title="CSV: takeoff lines" hint="One row per line in the table below" />
+            <ItemText
+              title="Export takeoff lines (CSV)"
+              hint="One row per line in the table below"
+            />
           </DropdownMenuItem>
           <DropdownMenuItem
             icon={<ListTree />}
@@ -165,7 +168,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
             disabled={busy}
             onSelect={() => void extra.run('items')}
           >
-            <ItemText title="CSV: every counted item" hint="With its sheet and location" />
+            <ItemText title="Export every counted item (CSV)" hint="With its sheet and location" />
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem icon={<Printer />} onSelect={() => window.print()}>

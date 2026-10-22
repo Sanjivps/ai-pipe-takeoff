@@ -5,6 +5,7 @@ import { EMPTY } from '@/lib/format';
 import { makeSheet, makeTakeoff } from '@/test/fixtures';
 
 import {
+  basisSummary,
   basisText,
   groupWarnings,
   lineItemName,
@@ -366,6 +367,8 @@ describe('sheet labels in warnings', () => {
 
   it('recognizes the review warnings', () => {
     expect(isFlaggedItemsWarning('1 item is still flagged for review (P1: 1).')).toBe(true);
+    expect(isFlaggedItemsWarning('3 items still need review (P1: 3).')).toBe(true);
+    expect(isFlaggedItemsWarning('1 item still needs review (P1: 1).')).toBe(true);
     expect(
       isUnreviewedSheetsWarning('2 sheets with takeoff items are not marked reviewed yet'),
     ).toBe(true);
@@ -473,20 +476,81 @@ describe('lineItemName', () => {
 });
 
 describe('basisText', () => {
-  it('writes ceil() as words', () => {
+  it('writes ceil() as words, lengths at 1 decimal and a short rule name', () => {
     expect(
       basisText('ceil(6.50 LF / 10 ft) = 1 stick + 3 fitting ends (No-hub cast iron rule)'),
-    ).toBe('6.50 LF ÷ 10 ft, rounded up = 1 stick + 3 fitting ends (No-hub cast iron rule)');
+    ).toBe('6.5 LF ÷ 10 ft, rounded up = 1 stick + 3 fitting ends (no-hub cast iron rule)');
     expect(
       basisText('ceil(23.80 LF (9.80 plan + 14.00 vertical) / 10 ft) = 3 sticks + 14 fitting ends'),
-    ).toBe(
-      '23.80 LF (9.80 plan + 14.00 vertical) ÷ 10 ft, rounded up = 3 sticks + 14 fitting ends',
+    ).toBe('23.8 LF (9.8 plan + 14.0 vertical) ÷ 10 ft, rounded up = 3 sticks + 14 fitting ends');
+    expect(basisText('ceil(128.47 LF / 20 ft) = 7 sticks (Plastic (PVC / CPVC / ABS) rule)')).toBe(
+      '128.5 LF ÷ 20 ft, rounded up = 7 sticks (plastic rule)',
+    );
+    expect(basisText('ceil(1,234.56 LF / 21 ft) = 59 sticks (PVC rule)')).toBe(
+      '1,234.6 LF ÷ 21 ft, rounded up = 59 sticks (PVC rule)',
     );
     expect(basisText('Riser WS-1: LEVEL 1 0\'-0" to LEVEL 2 14\'-0" = 14 LF')).toBe(
       'Riser WS-1: LEVEL 1 0\'-0" to LEVEL 2 14\'-0" = 14 LF',
     );
     expect(basisText(null)).toBeNull();
     expect(basisText('  ')).toBeNull();
+  });
+
+  it('drops the plan part of an all-vertical length and zero fitting ends', () => {
+    expect(
+      basisText(
+        'ceil(28.00 LF (0.00 plan + 28.00 vertical) / 10 ft) = 3 sticks + 0 fitting ends (No-hub cast iron rule)',
+      ),
+    ).toBe('28.0 LF vertical ÷ 10 ft, rounded up = 3 sticks (no-hub cast iron rule)');
+    expect(
+      basisText(
+        'ceil(14.00 LF (0.00 plan + 14.00 vertical) / 10 ft) = 2 sticks + 6 fitting ends (No-hub cast iron rule)',
+      ),
+    ).toBe(
+      '14.0 LF vertical ÷ 10 ft, rounded up = 2 sticks + 6 fitting ends (no-hub cast iron rule)',
+    );
+  });
+});
+
+describe('basisSummary', () => {
+  const coupling = (basis: string | null) => ({ item_type: 'coupling', basis });
+
+  it('says how many sticks of what length (plastic)', () => {
+    expect(
+      basisSummary(
+        coupling('ceil(128.47 LF / 20 ft) = 7 sticks (Plastic (PVC / CPVC / ABS) rule)'),
+      ),
+    ).toBe('7 sticks of 20 ft');
+    expect(basisSummary(coupling('ceil(6.50 LF / 10 ft) = 1 stick (Copper rule)'))).toBe(
+      '1 stick of 10 ft',
+    );
+  });
+
+  it('adds fitting ends (cast iron)', () => {
+    expect(
+      basisSummary(
+        coupling('ceil(23.00 LF / 10 ft) = 3 sticks + 14 fitting ends (No-hub cast iron rule)'),
+      ),
+    ).toBe('3 sticks of 10 ft + 14 ends');
+    expect(basisSummary(coupling('6 fitting ends (No-hub cast iron rule)'))).toBe('6 fitting ends');
+  });
+
+  it('reads a plan + vertical split the same way', () => {
+    expect(
+      basisSummary(
+        coupling(
+          'ceil(23.80 LF (9.80 plan + 14.00 vertical) / 10 ft) = 3 sticks + 1 fitting end (No-hub cast iron rule)',
+        ),
+      ),
+    ).toBe('3 sticks of 10 ft + 1 end');
+  });
+
+  it('is null for other lines or a basis it cannot read', () => {
+    expect(basisSummary(coupling('Counted by hand'))).toBeNull();
+    expect(basisSummary(coupling(null))).toBeNull();
+    expect(
+      basisSummary({ item_type: 'riser', basis: 'Riser WS-1: LEVEL 1 to LEVEL 2 = 14 LF' }),
+    ).toBeNull();
   });
 });
 
@@ -518,18 +582,21 @@ describe('groupWarnings', () => {
       '3 sheets with takeoff items are not marked reviewed yet (P1.0, P1.1, P1.2).',
       'P1.0: 5 pipe runs (94.4 LF) are in reference-only areas (drawn enlarged on P1.1) and are counted there, not here.',
       'Existing (E) pipe is not included: 1 run, 1.3 LF.',
-      '1 pipe run (12.6 LF) has no size. Set the size before pricing.',
+      '1 pipe run (12.6 LF) has no size. Set the size before you export.',
       'P1.0B has no scale. Set the sheet scale before measuring pipe.',
     ]);
     expect(groups.map((g) => [g.kind, g.title, g.tone, g.warnings.length])).toEqual([
-      ['flagged', '30 items flagged for review', 'warning', 1],
+      ['flagged', '30 items need review', 'warning', 1],
       ['unreviewed', '3 sheets not marked reviewed', 'warning', 1],
       ['scale', 'A sheet needs its scale', 'warning', 1],
       ['fix', 'Pipe without a size', 'warning', 1],
       ['not_counted', 'Not counted in this takeoff', 'info', 2],
     ]);
-    // "(E)" is drawing vocabulary, not UI wording.
+    // "(E)" is drawing vocabulary, not UI wording; "flagged" is not the glossary's word.
     expect(groups[4]!.warnings[1]).toBe('Existing pipe is not included: 1 run, 1.3 LF.');
+    expect(groups[0]!.warnings[0]).toBe(
+      '30 items still need review (P1.0: 3, P1.1: 27). Open the sheet and check them before you export.',
+    );
   });
 
   it('merges sheets included more than once', () => {
@@ -547,12 +614,18 @@ describe('plainWarning and openReviewSummary', () => {
     expect(plainWarning('Existing (E) fittings are not included: 2.')).toBe(
       'Existing fittings are not included: 2.',
     );
+    expect(plainWarning('1 item is still flagged for review (P1.0: 1).')).toBe(
+      '1 item still needs review (P1.0: 1).',
+    );
+    expect(plainWarning('1,204 items are still flagged for review (P1.0: 1,204).')).toBe(
+      '1,204 items still need review (P1.0: 1,204).',
+    );
     expect(
       openReviewSummary([
         '1 item is still flagged for review (P1.0: 1). Open the sheet and check them before you export.',
         '2 sheets with takeoff items are not marked reviewed yet (P1.0, P1.1).',
       ]),
-    ).toBe('1 flagged item and 2 unreviewed sheets');
+    ).toBe('1 item that needs review and 2 unreviewed sheets');
     expect(openReviewSummary(['P1.0 has no scale.'])).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 /**
- * "Before you export": the takeoff's warnings grouped by what to do about them (flagged
- * items, unreviewed sheets, missing scales, …), one row per group with its count and the fix.
+ * "Before you export": the takeoff's warnings grouped by what to do about them (items that
+ * need review, unreviewed sheets, missing scales, …), one row per group with its count and the fix.
  * Each row expands to the server's sentences, with every sheet they name linked to it.
  */
 import { ChevronRight, Info, TriangleAlert } from 'lucide-react';
@@ -43,7 +43,9 @@ export function TakeoffChecks({
           Before you export
         </h3>
         <p className="num text-xs text-ink-subtle">
-          {toFix === 0 ? 'Nothing to fix' : `${toFix} to check`}
+          {toFix === 0
+            ? 'Nothing to check'
+            : `${toFix} ${toFix === 1 ? 'thing' : 'things'} to check`}
         </p>
       </div>
       <ul className="divide-y divide-line">
@@ -145,7 +147,7 @@ function quickAction(
         ? {
             to: `/projects/${projectId}/sheets/${sheet.id}?review=1`,
             label: 'Start review',
-            title: `Open ${sheet.label} at its first flagged item`,
+            title: `Open ${sheet.label} at the first item that needs review`,
           }
         : null;
     }
@@ -201,7 +203,9 @@ function WarningText({
             key={i}
             to={`/projects/${projectId}/sheets/${sheetId}${review ? '?review=1' : ''}`}
             className={LINK}
-            title={review ? `Review the flagged items on ${part.label}` : `Open ${part.label}`}
+            title={
+              review ? `Open ${part.label} at the items that need review` : `Open ${part.label}`
+            }
           >
             {part.label}
           </Link>

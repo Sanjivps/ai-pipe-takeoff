@@ -26,6 +26,7 @@ import { useVocabulary } from '@/lib/systems';
 
 import { ShowOnDrawing } from './ShowOnDrawing';
 import {
+  basisSummary,
   basisText,
   compactSheetLabels,
   formatQty,
@@ -63,7 +64,9 @@ export function TakeoffTable({ groups, priced, projectId }: TakeoffTableProps) {
       <THead sticky={false} className="sticky top-topbar z-10 print:static">
         <TR>
           <TH className="group-data-[dense]/table:pl-4">Item</TH>
-          <TH width={104}>Size</TH>
+          <TH numeric width={104}>
+            Size
+          </TH>
           <TH width="22%">Material</TH>
           <TH numeric width={88}>
             Qty
@@ -194,6 +197,7 @@ function LineRow({
   const breakdown = sheetBreakdown(line);
   const tag = lineTag(line);
   const basis = basisText(line.basis);
+  const summary = basisSummary(line) ?? basis;
   const counted = line.unit === 'EA';
   const sheetsText = (
     <span className="num" tabIndex={breakdown.length > 0 || shortened ? 0 : undefined}>
@@ -219,11 +223,21 @@ function LineRow({
           {line.existing ? <Badge outline>Existing</Badge> : null}
         </span>
         {basis ? (
-          // Derived quantities (couplings, vertical riser pipe): how the number was worked out.
-          <p className="mt-0.5 text-xs text-ink-subtle">{basis}</p>
+          // Derived quantities (couplings, vertical riser pipe): how the number was worked out,
+          // one short line; the full derivation is in the tooltip.
+          <Tooltip content={basis} align="start">
+            <p
+              tabIndex={0}
+              className="focus-ring mt-0.5 w-fit max-w-80 truncate rounded-sm text-xs text-ink-subtle"
+            >
+              {summary}
+            </p>
+          </Tooltip>
         ) : null}
       </TD>
-      <TD className="num whitespace-nowrap">{lineSize(line)}</TD>
+      <TD numeric className="whitespace-nowrap">
+        {lineSize(line)}
+      </TD>
       <TD muted truncate title={line.material ?? undefined}>
         {line.material ?? <Faint />}
       </TD>
@@ -295,14 +309,18 @@ function SubtotalRow({
   priced: boolean;
   strong?: boolean;
 }) {
-  const cell = cn(strong ? 'bg-subtle font-semibold text-ink' : 'font-medium text-ink-muted');
+  // Totals: bold on the subtle fill. System subtotals: a lighter tint with medium-weight figures
+  // and a muted label, so they never read as another item line.
+  const cell = cn(
+    strong ? 'bg-subtle font-semibold text-ink' : 'bg-subtle/60 font-medium text-ink',
+  );
   return (
     <TR>
       <TD
         colSpan={3}
         className={cn(
           cell,
-          strong ? 'group-data-[dense]/table:pl-4' : 'group-data-[dense]/table:pl-8',
+          strong ? 'group-data-[dense]/table:pl-4' : 'text-ink-muted group-data-[dense]/table:pl-8',
         )}
       >
         {label}

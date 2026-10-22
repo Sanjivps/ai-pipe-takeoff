@@ -152,7 +152,9 @@ describe('TakeoffTab', () => {
     expect(tile('Fixtures')).toHaveTextContent('6EA');
     // No couplings in this takeoff: no couplings figure.
     expect(within(screen.getByLabelText('Takeoff totals')).queryByText('Couplings')).toBeNull();
-    expect(tile('Sheets reviewed')).toHaveTextContent('1 of 2Review the rest');
+    expect(tile('Sheets reviewed')).toHaveTextContent(/^Sheets reviewed1\s*of 2Review the rest$/);
+    // Nothing changed since the tab opened: no figure is highlighted as changed.
+    expect(screen.getByLabelText('Takeoff totals').querySelector('.flash-change')).toBeNull();
     expect(screen.getByRole('region', { name: 'Not approved yet' })).toBeInTheDocument();
 
     const bars = screen.getByRole('region', { name: 'Measured pipe by system' });
@@ -169,7 +171,7 @@ describe('TakeoffTab', () => {
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual([
-      '3 items flagged for reviewStart review',
+      '3 items need reviewStart review',
       '1 sheet not marked reviewedShow sheets',
       'Pipe without a lengthOpen P1.0B',
     ]);
@@ -196,7 +198,7 @@ describe('TakeoffTab', () => {
     mockProjectServer({ sheets, takeoff: takeoff() });
     const { user } = renderRoute(URL);
     const checks = await screen.findByRole('region', { name: 'Before you export' });
-    // The quick fixes: the first flagged item's sheet, and the sheets still to review.
+    // The quick fixes: the sheet of the first item that needs review, and the sheets still to review.
     expect(within(checks).getByRole('link', { name: 'Start review' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets/s1?review=1`,
@@ -205,7 +207,7 @@ describe('TakeoffTab', () => {
       'href',
       `/projects/${PROJECT_ID}/sheets?review=1`,
     );
-    const flagged = await expandCheck(user, /flagged for review/);
+    const flagged = await expandCheck(user, /need review/);
     const unreviewed = await expandCheck(user, /not marked reviewed/);
     const unscaled = await expandCheck(user, /without a length/);
 
@@ -364,7 +366,7 @@ describe('TakeoffTab', () => {
     );
     // The last selected sheet can't be cleared (an empty filter would mean "all").
     expect(within(panel).getByRole('checkbox', { name: /P1.0A/ })).toBeDisabled();
-    expect(tile('Sheets reviewed')).toHaveTextContent('1 of 1All reviewed');
+    expect(tile('Sheets reviewed')).toHaveTextContent(/^Sheets reviewed1\s*of 1All reviewed$/);
   });
 
   it('downloads exports with the current filters', async () => {
@@ -384,14 +386,14 @@ describe('TakeoffTab', () => {
     await user.click(screen.getByRole('switch', { name: 'Include existing work' }));
 
     await user.click(screen.getByRole('button', { name: 'Export to Excel' }));
-    expect(await screen.findByText('Export downloaded')).toBeInTheDocument();
+    expect(await screen.findByText('Takeoff exported')).toBeInTheDocument();
     expect(screen.getByText('riverside-takeoff.xlsx')).toBeInTheDocument();
     const call = api.calls.find((c) => c.path.endsWith('/export.xlsx'));
     expect(call?.query.get('include_existing')).toBe('true');
     expect(anchorClick).toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'More export options' }));
-    await user.click(await screen.findByRole('menuitem', { name: /Marked-up PDF/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /Export marked-up PDF/ }));
     expect(await screen.findByText('Couldn’t export the marked-up PDF')).toBeInTheDocument();
     expect(screen.getByText('Renderer crashed')).toBeInTheDocument();
   });

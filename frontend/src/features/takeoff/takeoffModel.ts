@@ -313,7 +313,8 @@ export function splitWarning(text: string, labels: Iterable<string>): WarningPar
 
 /** Warnings about items the viewer still flags: their sheet links open its review list. */
 export function isFlaggedItemsWarning(text: string): boolean {
-  return /\bflagged for review\b/i.test(text);
+  // The server's wording, and the same sentence after `plainWarning`.
+  return /\bflagged for review\b|\bstill needs? review\b/i.test(text);
 }
 
 /** Warnings about sheets not marked reviewed: the Sheets tab can list just those. */
@@ -403,15 +404,60 @@ export function lineItemName(line: TakeoffLine): string {
   return capitalize(name.trim()) || text;
 }
 
+/** A server length (`128.47`, `1,234.50`) at the table's 1 decimal. */
+const basisFeet = (text: string) =>
+  formatNumber(Number(text.replace(/,/g, '')), { digits: 1, minDigits: 1 });
+
 /**
- * How a derived quantity was worked out, in words: the server writes `ceil(a / b)`.
+ * How a derived quantity was worked out, in words: the server writes `ceil(a / b)` with
+ * 2-decimal lengths and the full rule name. Lengths are shown at 1 decimal like the rest of
+ * the table, an all-vertical length drops its "0.00 plan" part and the rule loses its
+ * parenthetical (the Material column already says what it covers):
  *
- *   'ceil(6.50 LF / 10 ft) = 1 stick + 3 fitting ends (No-hub cast iron rule)'
- *     -> '6.50 LF ÷ 10 ft, rounded up = 1 stick + 3 fitting ends (No-hub cast iron rule)'
+ *   'ceil(128.47 LF / 20 ft) = 7 sticks (Plastic (PVC / CPVC / ABS) rule)'
+ *     -> '128.5 LF ÷ 20 ft, rounded up = 7 sticks (plastic rule)'
+ *   'ceil(14.00 LF (0.00 plan + 14.00 vertical) / 10 ft) = 2 sticks + 6 fitting ends (…)'
+ *     -> '14.0 LF vertical ÷ 10 ft, rounded up = 2 sticks + 6 fitting ends (…)'
  */
 export function basisText(basis: string | null | undefined): string | null {
   if (!basis?.trim()) return null;
-  return basis.replace(/ceil\((.+) \/ ([^()]+)\)(?= =)/g, '$1 ÷ $2, rounded up');
+  return basis
+    .replace(/ceil\((.+) \/ ([^()]+)\)(?= =)/g, '$1 ÷ $2, rounded up')
+    .replace(/\b(\d[\d,]*\.\d+)(?= (?:LF|plan|vertical)\b)/g, (n: string) => basisFeet(n))
+    .replace(/ \(0\.0 plan \+ [\d.,]+ vertical\)/g, ' vertical')
+    .replace(/ \+ 0 fitting ends\b/g, '')
+    .replace(/\(([^()]*(?:\([^()]*\)[^()]*)*) rule\)$/, (_, name: string) => {
+      const short = name.replace(/\s*\([^()]*\)/g, '').trim();
+      // "Plastic" -> "plastic"; an acronym or a name like "ACME steel" keeps its case.
+      const lead = /^[A-Z][a-z]/.test(short) ? short[0]!.toLowerCase() + short.slice(1) : short;
+      return `(${lead} rule)`;
+    });
+}
+
+/**
+ * The one-line summary under a coupling line, read from its basis (the full derivation goes
+ * in a tooltip): '7 sticks of 20 ft', '3 sticks of 10 ft + 14 ends', '6 fitting ends'.
+ * Null when the line is not a coupling or the basis has an unexpected shape.
+ */
+export function basisSummary(line: Pick<TakeoffLine, 'item_type' | 'basis'>): string | null {
+  if (line.item_type !== 'coupling' || !line.basis?.trim()) return null;
+  const basis = line.basis;
+  const count = (text: string | undefined) => (text ? Number(text.replace(/,/g, '')) : null);
+  const sticks = count(/= ([\d,]+) sticks?\b/.exec(basis)?.[1]);
+  const stickFt = /\/ ([\d.]+) ft\)/.exec(basis)?.[1];
+  const ends = count(/(?:^|\+ )([\d,]+) fitting ends?\b/.exec(basis)?.[1]);
+  const parts: string[] = [];
+  if (sticks !== null && sticks > 0) {
+    if (!stickFt) return null;
+    parts.push(
+      `${formatNumber(sticks, { digits: 0 })} ${sticks === 1 ? 'stick' : 'sticks'} of ${stickFt} ft`,
+    );
+  }
+  if (ends !== null && ends > 0) {
+    const noun = parts.length > 0 ? 'end' : 'fitting end';
+    parts.push(`${formatNumber(ends, { digits: 0 })} ${noun}${ends === 1 ? '' : 's'}`);
+  }
+  return parts.length > 0 ? parts.join(' + ') : null;
 }
 
 // ------------------------------------------------------------------ pipe breakdown
@@ -456,7 +502,7 @@ export type WarningKind = 'repeated' | 'flagged' | 'unreviewed' | 'scale' | 'fix
 
 export interface WarningGroup {
   kind: WarningKind;
-  /** Short summary with the count: "30 items flagged for review". */
+  /** Short summary with the count: "30 items need review". */
   title: string;
   /** `warning` needs action before export; `info` explains what isn't counted. */
   tone: 'warning' | 'info';
@@ -494,8 +540,8 @@ function groupTitle(kind: WarningKind, warnings: readonly string[]): string {
   switch (kind) {
     case 'flagged':
       return n !== null
-        ? `${plural(n, 'item', 'items')} flagged for review`
-        : 'Items flagged for review';
+        ? `${plural(n, 'item', 'items')} ${n === 1 ? 'needs' : 'need'} review`
+        : 'Items that need review';
     case 'unreviewed':
       return n !== null
         ? `${plural(n, 'sheet', 'sheets')} not marked reviewed`
@@ -505,15 +551,13 @@ function groupTitle(kind: WarningKind, warnings: readonly string[]): string {
     case 'scale':
       return warnings.length === 1 ? 'A sheet needs its scale' : 'Sheets need their scale';
     case 'fix':
-      return warnings.length === 1
-        ? fixTitle(warnings[0]!)
-        : `${warnings.length} things to correct`;
+      return warnings.length === 1 ? fixTitle(warnings[0]!) : `${warnings.length} things to check`;
     case 'not_counted':
       return 'Not counted in this takeoff';
   }
 }
 
-/** What a single "to correct" warning is about, as a short title. */
+/** What a single "to check" warning is about, as a short title. */
 function fixTitle(text: string): string {
   if (/has no size|have no size/.test(text)) return 'Pipe without a size';
   if (/not-to-scale/.test(text)) return 'Pipe without a length';
@@ -523,17 +567,27 @@ function fixTitle(text: string): string {
   if (/coupling rule/i.test(text)) return 'Material without a coupling rule';
   if (/left out because/.test(text)) return 'Items left out';
   if (/could not be worked out/.test(text)) return 'Vertical pipe couldn’t be worked out';
-  return 'Something to correct';
+  return 'Check this on the drawing';
 }
 
-/** Show "Existing" for "Existing (E)": the drawing's "(E)" is not UI vocabulary. */
+/**
+ * A server warning in the app's words: "Existing" for "Existing (E)" (the drawing's "(E)" is
+ * not UI vocabulary) and "3 items still need review" for "3 items are still flagged for review"
+ * (the glossary says "needs review"). Classify the raw text first (`warningKind`).
+ */
 export function plainWarning(text: string): string {
-  return text.replace(/\bExisting \(E\) /g, 'Existing ');
+  return text
+    .replace(/\bExisting \(E\) /g, 'Existing ')
+    .replace(
+      /\b(\d[\d,]*) (items?) (is|are) still flagged for review\b/g,
+      (_, n: string, noun: string, verb: string) =>
+        `${n} ${noun} still ${verb === 'is' ? 'needs' : 'need'} review`,
+    );
 }
 
 /**
  * The takeoff's warnings grouped by what to do about them, most important first: sheets
- * counted twice, flagged items, unreviewed sheets, missing scales, items to correct, then
+ * counted twice, items that need review, unreviewed sheets, missing scales, items to check, then
  * what isn't counted (reference-only areas, existing work). Repeated-sheet warnings are
  * merged first (`mergeRepeatedSheetWarnings`).
  */
@@ -554,7 +608,10 @@ export function groupWarnings(warnings: readonly string[]): WarningGroup[] {
   });
 }
 
-/** "30 flagged items and 3 unreviewed sheets": open review work in one line (approve dialog). */
+/**
+ * "30 items that need review and 3 unreviewed sheets": open review work in one line (approve
+ * dialog).
+ */
 export function openReviewSummary(warnings: readonly string[]): string | null {
   const parts: string[] = [];
   const flagged = warnings.filter(isFlaggedItemsWarning);
@@ -562,7 +619,11 @@ export function openReviewSummary(warnings: readonly string[]): string | null {
   const f = leadingCount(flagged);
   const u = leadingCount(unreviewed);
   if (flagged.length)
-    parts.push(f !== null ? plural(f, 'flagged item', 'flagged items') : 'flagged items');
+    parts.push(
+      f !== null
+        ? plural(f, 'item that needs review', 'items that need review')
+        : 'items that need review',
+    );
   if (unreviewed.length)
     parts.push(
       u !== null ? plural(u, 'unreviewed sheet', 'unreviewed sheets') : 'unreviewed sheets',

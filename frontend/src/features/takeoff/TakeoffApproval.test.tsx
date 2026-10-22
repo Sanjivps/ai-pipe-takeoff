@@ -86,7 +86,9 @@ describe('Takeoff approval', () => {
     const alert = within(dialog).getByRole('alert');
     // The open review work in one line, not the warnings again.
     expect(alert).toHaveTextContent('Review isn’t finished');
-    expect(alert).toHaveTextContent('3 flagged items and 1 unreviewed sheet are still open.');
+    expect(alert).toHaveTextContent(
+      '3 items that need review and 1 unreviewed sheet are still open.',
+    );
     await user.type(within(dialog).getByRole('textbox', { name: /note/i }), 'Bid set rev B');
     await user.click(within(dialog).getByRole('button', { name: 'Approve takeoff' }));
 

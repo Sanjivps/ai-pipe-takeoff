@@ -7,8 +7,8 @@ import type { TakeoffQuery } from '@/api/types';
 import { toast } from '@/components/ui';
 
 export const EXPORT_LABELS: Record<ExportFormat, string> = {
-  xlsx: 'Excel',
-  csv: 'CSV',
+  xlsx: 'Excel workbook',
+  csv: 'CSV file',
   pdf: 'marked-up PDF',
 };
 
@@ -26,7 +26,7 @@ export function useExport(projectId: string, query: TakeoffQuery) {
       setPending(format);
       try {
         const filename = await downloadExport(projectId, format, { includeExisting, sheetIds });
-        toast.success('Export downloaded', filename);
+        toast.success('Takeoff exported', filename);
       } catch (error) {
         if (!isAbortError(error)) {
           toast.error(`Couldn’t export the ${EXPORT_LABELS[format]}`, errorMessage(error));

@@ -30,18 +30,18 @@ afterEach(() => {
 });
 
 describe('Takeoff export menu', () => {
-  it('offers the client template export only when the project has a template', async () => {
+  it('offers the Excel template export only when the project has a template', async () => {
     mockProjectServer({ sheets, takeoff: makeTakeoff() });
     const { user } = renderRoute(URL);
     await screen.findByRole('button', { name: 'Export to Excel' });
     await user.click(screen.getByRole('button', { name: 'More export options' }));
-    await screen.findByRole('menuitem', { name: /Marked-up PDF/ });
+    await screen.findByRole('menuitem', { name: /Export marked-up PDF/ });
     expect(
-      screen.queryByRole('menuitem', { name: /Export to client template/ }),
+      screen.queryByRole('menuitem', { name: /Export to your Excel template/ }),
     ).not.toBeInTheDocument();
   });
 
-  it('fills the client template with the current filters', async () => {
+  it('fills the Excel template with the current filters', async () => {
     const { api } = mockProjectServer(
       {
         sheets,
@@ -54,7 +54,9 @@ describe('Takeoff export menu', () => {
     await user.click(await screen.findByRole('switch', { name: 'Include existing work' }));
     await user.click(screen.getByRole('button', { name: 'More export options' }));
     await user.click(
-      await screen.findByRole('menuitem', { name: /Export to client template.*ACME takeoff form/ }),
+      await screen.findByRole('menuitem', {
+        name: /Export to your Excel template.*ACME takeoff form/,
+      }),
     );
     expect(await screen.findByText('riverside-takeoff-template.xlsx')).toBeInTheDocument();
     const call = api.calls.find((c) => c.path.endsWith('/export.xlsx'));
@@ -76,11 +78,13 @@ describe('Takeoff export menu', () => {
     );
     const { user } = renderRoute(URL);
     await user.click(await screen.findByRole('button', { name: 'More export options' }));
-    await user.click(await screen.findByRole('menuitem', { name: /CSV: every counted item/ }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Export every counted item \(CSV\)/ }),
+    );
     expect(await screen.findByText('riverside-takeoff-items.csv')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'More export options' }));
-    await user.click(await screen.findByRole('menuitem', { name: /CSV: takeoff lines/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /Export takeoff lines \(CSV\)/ }));
     expect(await screen.findByText('riverside-takeoff.csv')).toBeInTheDocument();
     await waitFor(() => {
       const csv = api.calls.filter((c) => c.path.endsWith('/export.csv'));
