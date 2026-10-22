@@ -8,12 +8,15 @@
  * - `CouplingSettings`: couplings on / off and the rule per material (words to look for in
  *   the material, stick length, one per stick, plus one per fitting end).
  */
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
+import { useState, type KeyboardEvent } from 'react';
 
 import type { CouplingRule, LevelSetting } from '@/api/types';
 import { DEFAULT_COUPLING_RULES } from '@/api/typesRisers';
-import { Button, Field, IconButton, Input, NumberInput, Switch } from '@/components/ui';
+import { Button, Callout, Field, IconButton, Input, NumberInput, Switch } from '@/components/ui';
 import { useRiserReport } from '@/features/risers/api';
+import { cn } from '@/lib/cn';
+import { formatNumber } from '@/lib/format';
 
 function formatElevation(ft: number): string {
   const sign = ft < 0 ? '-' : '';
@@ -41,9 +44,9 @@ export function VerticalPipeSettings({
   const unmeasured = (report.data?.runs ?? []).filter((r) => r.vertical_ft == null);
   const counted = (report.data?.runs ?? []).filter((r) => r.counted);
   return (
-    <div className="flex flex-col gap-5 px-4 py-4">
-      <div>
-        <p className="text-sm font-medium text-ink">Read on the drawings</p>
+    <div className="flex flex-col divide-y divide-line">
+      <div className="p-4">
+        <p className="text-sm font-semibold text-ink">Read on the drawings</p>
         {printed.length === 0 ? (
           <p className="mt-1 text-sm text-ink-muted">
             No floor elevations were found on the drawings. Enter them below to count vertical pipe.
@@ -54,29 +57,29 @@ export function VerticalPipeSettings({
             aria-label="Elevations read on the drawings"
           >
             {printed.map((l) => (
-              <li key={l.name} className="flex gap-2">
-                <span className="w-28 font-medium text-ink">{l.name}</span>
-                <span className="num">{formatElevation(l.elevation_ft)}</span>
-                {l.sheet ? <span className="text-ink-subtle">({l.sheet})</span> : null}
+              <li key={l.name} className="grid grid-cols-[8rem_5rem_1fr] gap-2">
+                <span className="font-medium text-ink">{l.name}</span>
+                <span className="num text-right">{formatElevation(l.elevation_ft)}</span>
+                {l.sheet ? <span className="text-ink-subtle">on {l.sheet}</span> : <span />}
               </li>
             ))}
           </ul>
         )}
         {report.data ? (
-          <p className="mt-2 text-xs text-ink-subtle">
+          <p className="num mt-3 text-xs text-ink-subtle">
             {counted.length} riser{counted.length === 1 ? '' : 's'} counted,{' '}
-            {report.data.total_vertical_ft.toLocaleString(undefined, { maximumFractionDigits: 1 })}{' '}
-            LF of vertical pipe.
+            {formatNumber(report.data.total_vertical_ft, { digits: 1 })} LF of vertical pipe.
           </p>
         ) : null}
       </div>
 
-      <div className="flex flex-col gap-2">
-        <p className="text-sm font-medium text-ink">
-          Floor elevations entered here (they win over the drawings)
-        </p>
+      <div className="flex flex-col gap-2 p-4">
+        <div>
+          <p className="text-sm font-semibold text-ink">Your floor elevations</p>
+          <p className="text-xs text-ink-subtle">These override the elevations on the drawings.</p>
+        </div>
         {levels.length === 0 ? (
-          <p className="text-sm text-ink-muted">None.</p>
+          <p className="text-sm text-ink-muted">None entered.</p>
         ) : (
           <div className="flex flex-col gap-2">
             {levels.map((lv, i) => (
@@ -147,8 +150,9 @@ export function VerticalPipeSettings({
 
       <Field
         label="Typical floor-to-floor height"
-        hint="Used for numbered levels (and the roof) that have no elevation above. Leave empty to count only measured floors."
+        hint="Used for numbered levels (and the roof) with no elevation above. Leave empty to count only floors with an elevation."
         disabled={readOnly}
+        className="p-4"
       >
         <div className="w-36">
           <NumberInput
@@ -163,15 +167,17 @@ export function VerticalPipeSettings({
       </Field>
 
       {unmeasured.length > 0 ? (
-        <div className="rounded-md border border-warning/30 bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
-          <p className="font-medium">
-            {unmeasured.length} riser{unmeasured.length === 1 ? ' is' : 's are'} not counted yet
-          </p>
-          <ul className="mt-1 list-disc pl-4 text-xs">
-            {(report.data?.warnings ?? []).slice(0, 8).map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
+        <div className="p-4">
+          <Callout
+            tone="warning"
+            title={`${unmeasured.length} riser${unmeasured.length === 1 ? ' isn’t' : 's aren’t'} counted yet`}
+          >
+            <ul className="mt-1 flex list-disc flex-col gap-0.5 pl-4 text-xs">
+              {(report.data?.warnings ?? []).slice(0, 8).map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </Callout>
         </div>
       ) : null}
     </div>
@@ -195,50 +201,41 @@ export function CouplingSettings({
   const edit = (i: number, patch: Partial<CouplingRule>) =>
     onRules(shown.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   return (
-    <div className="flex flex-col gap-4 px-4 py-4">
-      <Switch
-        checked={enabled}
-        onCheckedChange={onEnabled}
-        disabled={readOnly}
-        label="Count couplings"
-        description="Per material: one coupling per stick (pipe length ÷ stick length, no waste), plus one per fitting end where the rule says so (no-hub cast iron bands). Each coupling line shows how it was worked out."
-      />
+    <div className="flex flex-col">
+      <div className="p-4">
+        <Switch
+          checked={enabled}
+          onCheckedChange={onEnabled}
+          disabled={readOnly}
+          label="Count couplings"
+          description="One coupling per stick of pipe (length ÷ stick length, before waste), plus one per fitting end where the rule says so, such as no-hub bands."
+        />
+      </div>
       {enabled ? (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto border-t border-line duration-base animate-in fade-in-0">
           <table className="w-full text-sm" aria-label="Coupling rules">
             <thead>
-              <tr className="text-left text-xs text-ink-subtle">
-                <th className="py-1 pr-2 font-medium">Rule</th>
-                <th className="py-1 pr-2 font-medium">Material contains</th>
-                <th className="py-1 pr-2 font-medium">Stick</th>
-                <th className="py-1 pr-2 font-medium">Per fitting end</th>
-                <th className="py-1 font-medium">On</th>
+              <tr className="bg-subtle text-left text-xs text-ink-muted">
+                <th className="h-8 px-4 font-medium">Rule</th>
+                <th className="h-8 px-2 font-medium">Material contains</th>
+                <th className="h-8 px-2 font-medium">Stick length</th>
+                <th className="h-8 px-2 font-medium">Per fitting end</th>
+                <th className="h-8 px-4 font-medium">On</th>
               </tr>
             </thead>
             <tbody>
               {shown.map((r, i) => (
                 <tr key={i} className="border-t border-line align-middle">
-                  <td className="py-1.5 pr-2 font-medium text-ink">{r.name}</td>
-                  <td className="py-1.5 pr-2">
-                    <Input
-                      size="sm"
-                      aria-label={`${r.name}: words in the material`}
+                  <td className="whitespace-nowrap px-4 py-2 font-medium text-ink">{r.name}</td>
+                  <td className="min-w-72 px-2 py-2">
+                    <KeywordsInput
+                      label={`${r.name}: words in the material`}
+                      words={r.match}
                       disabled={readOnly}
-                      value={r.match.join(', ')}
-                      onChange={(e) =>
-                        edit(i, {
-                          match: e.target.value
-                            .split(',')
-                            .map((w) => w.trimStart().toUpperCase())
-                            .slice(0, 20),
-                        })
-                      }
-                      onBlur={() =>
-                        edit(i, { match: r.match.map((w) => w.trim()).filter(Boolean) })
-                      }
+                      onChange={(match) => edit(i, { match })}
                     />
                   </td>
-                  <td className="w-28 py-1.5 pr-2">
+                  <td className="w-32 px-2 py-2">
                     <NumberInput
                       size="sm"
                       aria-label={`${r.name}: stick length`}
@@ -248,11 +245,11 @@ export function CouplingSettings({
                       max={100}
                       precision={1}
                       suffix="ft"
-                      placeholder="material"
+                      placeholder="—"
                       onChange={(v) => edit(i, { stick_length_ft: v })}
                     />
                   </td>
-                  <td className="py-1.5 pr-2">
+                  <td className="px-2 py-2">
                     <Switch
                       size="sm"
                       aria-label={`${r.name}: one per fitting end`}
@@ -261,7 +258,7 @@ export function CouplingSettings({
                       onCheckedChange={(v) => edit(i, { per_fitting_end: v })}
                     />
                   </td>
-                  <td className="py-1.5">
+                  <td className="px-4 py-2">
                     <Switch
                       size="sm"
                       aria-label={`${r.name}: on`}
@@ -274,12 +271,85 @@ export function CouplingSettings({
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-ink-subtle">
-            An empty stick length uses the material’s own stick length from the material rules. A
-            material no rule matches gets no couplings.
+          <p className="border-t border-line px-4 py-3 text-xs text-ink-subtle">
+            A rule applies to materials containing any of its words. An empty stick length (—) uses
+            the stick length from Materials. A material that no rule matches gets no couplings.
           </p>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Words to look for in a material, as removable chips. Enter, comma or Tab adds the word
+ * being typed; Backspace in an empty field removes the last one. Stored upper-case.
+ */
+function KeywordsInput({
+  label,
+  words,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  words: string[];
+  disabled: boolean;
+  onChange: (words: string[]) => void;
+}) {
+  const [text, setText] = useState('');
+  const commit = () => {
+    const next = text
+      .split(',')
+      .map((w) => w.trim().toUpperCase())
+      .filter((w) => w && !words.includes(w));
+    if (next.length > 0) onChange([...words, ...next].slice(0, 20));
+    setText('');
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if ((e.key === 'Enter' || e.key === ',') && text.trim()) {
+      e.preventDefault();
+      commit();
+    } else if (e.key === 'Backspace' && !text && words.length > 0) {
+      onChange(words.slice(0, -1));
+    }
+  };
+  return (
+    <div
+      className={cn(
+        'flex min-h-8 flex-wrap items-center gap-1 rounded border border-line-strong bg-surface px-1.5 py-1 shadow-xs',
+        'transition-[border-color,box-shadow] duration-fast focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15',
+        disabled && 'bg-subtle shadow-none',
+      )}
+    >
+      {words.map((w) => (
+        <span
+          key={w}
+          className="inline-flex h-5 items-center gap-0.5 rounded-sm bg-muted pl-1.5 pr-0.5 text-xs font-medium text-ink-muted"
+        >
+          {w}
+          {disabled ? null : (
+            <button
+              type="button"
+              aria-label={`Remove ${w}`}
+              onClick={() => onChange(words.filter((x) => x !== w))}
+              className="focus-ring flex size-4 items-center justify-center rounded-sm text-ink-subtle hover:bg-line hover:text-ink"
+            >
+              <X className="size-3" aria-hidden="true" />
+            </button>
+          )}
+        </span>
+      ))}
+      {disabled ? null : (
+        <input
+          aria-label={label}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={commit}
+          placeholder={words.length === 0 ? 'Add a word' : ''}
+          className="h-5 min-w-16 flex-1 bg-transparent px-1 text-xs uppercase text-ink outline-none placeholder:normal-case placeholder:text-ink-faint"
+        />
+      )}
     </div>
   );
 }

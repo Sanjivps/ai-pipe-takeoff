@@ -77,7 +77,9 @@ describe('SettingsTab', () => {
   it('explains that AI assist is off when the server has no API key', async () => {
     mockProjectServer({ llmAvailable: false });
     renderRoute(URL);
-    expect(await screen.findByText('AI assist is off on this server')).toBeInTheDocument();
+    expect(await screen.findByText('AI assist is off for this workspace')).toBeInTheDocument();
+    // Plain words first; the server detail waits behind "Details".
+    expect(screen.queryByText(/ANTHROPIC_API_KEY/)).not.toBeInTheDocument();
     await waitFor(() =>
       expect(
         screen.getByRole('switch', { name: 'Use AI assist when analyzing drawings' }),
@@ -92,7 +94,10 @@ describe('SettingsTab', () => {
         'GET /api/meta': () => makeMeta({ llm_available: false, llm_reason: 'disabled_by_server' }),
       },
     );
-    renderRoute(URL);
+    const { user } = renderRoute(URL);
+    await user.click(
+      await screen.findByRole('button', { name: 'Details for whoever runs the server' }),
+    );
     expect(
       await screen.findByText(/turned off on this server \(LLM_DISABLED\)/),
     ).toBeInTheDocument();
@@ -106,7 +111,10 @@ describe('SettingsTab', () => {
       { llmAvailable: false },
       { 'GET /api/meta': () => makeMeta({ llm_available: false, llm_reason: 'no_key' }) },
     );
-    renderRoute(URL);
+    const { user } = renderRoute(URL);
+    await user.click(
+      await screen.findByRole('button', { name: 'Details for whoever runs the server' }),
+    );
     expect(await screen.findByText(/No Anthropic API key is configured/)).toBeInTheDocument();
   });
 
@@ -116,7 +124,7 @@ describe('SettingsTab', () => {
     const ai = await screen.findByRole('switch', { name: 'Use AI assist when analyzing drawings' });
     await waitFor(() => expect(ai).toBeEnabled());
     expect(ai).toBeChecked();
-    expect(screen.queryByText('AI assist is off on this server')).not.toBeInTheDocument();
+    expect(screen.queryByText('AI assist is off for this workspace')).not.toBeInTheDocument();
     await user.click(ai);
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(lastPut(api)?.use_llm).toBe(false));

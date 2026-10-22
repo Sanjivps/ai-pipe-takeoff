@@ -10,6 +10,7 @@ import type { ExportTemplate, TakeoffCategory } from '@/api/types';
 import {
   Badge,
   Button,
+  Callout,
   Checkbox,
   ConfirmDialog,
   Field,
@@ -29,7 +30,6 @@ import {
   toast,
   TR,
 } from '@/components/ui';
-import { Callout } from '@/features/projects/Callout';
 import { formatBytes, formatRelativeDate } from '@/lib/format';
 
 import {
@@ -86,7 +86,7 @@ export function ExcelTemplateCard({
   if (template === null && !info.data && readOnly) {
     return (
       <p className="px-4 py-4 text-sm text-ink-muted">
-        No Excel template is set for this project. Exports use the standard workbook.
+        No Excel template is set for this project. Exports use the standard Excel workbook.
       </p>
     );
   }
@@ -105,7 +105,7 @@ export function ExcelTemplateCard({
               rejection && toast.warning('Choose an Excel workbook', rejection.reason)
             }
             title="Drop your Excel takeoff form here, or click to choose it"
-            hint={`.xlsx up to ${formatBytes(MAX_TEMPLATE_BYTES)}. Your logo, header block, formulas and totals stay as they are.`}
+            hint={`An .xlsx file up to ${formatBytes(MAX_TEMPLATE_BYTES)}. Your logo, header, formulas and totals stay as they are.`}
           />
         )}
       </div>
@@ -128,7 +128,7 @@ export function ExcelTemplateCard({
   if (!info.data) {
     return (
       <div className="flex flex-col gap-4 px-4 py-4">
-        <Callout tone="danger" title="The template file couldn’t be read">
+        <Callout tone="danger" title="Couldn’t read the template file">
           {readOnly
             ? 'An estimator or an admin needs to upload it again.'
             : 'Upload it again to keep exporting to your form.'}
@@ -212,7 +212,7 @@ function TemplateMapping({
     <div className="flex flex-col gap-6 px-4 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-success-subtle text-success [&_svg]:size-5">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-ink-subtle [&_svg]:size-[18px]">
             <FileSpreadsheet aria-hidden="true" />
           </span>
           <div className="min-w-0">
@@ -313,7 +313,7 @@ function TemplateMapping({
       ) : null}
 
       <section aria-labelledby="template-columns" className="flex flex-col gap-2">
-        <h4 id="template-columns" className="text-sm font-medium text-ink">
+        <h4 id="template-columns" className="text-sm font-semibold text-ink">
           Columns
         </h4>
         <TableContainer>
@@ -367,7 +367,7 @@ function TemplateMapping({
 
       {preview.length > 0 && info.preview.length > 0 ? (
         <section aria-labelledby="template-preview" className="flex flex-col gap-2">
-          <h4 id="template-preview" className="text-sm font-medium text-ink">
+          <h4 id="template-preview" className="text-sm font-semibold text-ink">
             Preview of the first rows
           </h4>
           <TableContainer>
@@ -383,7 +383,7 @@ function TemplateMapping({
                   ))}
                 </TR>
               </THead>
-              <TBody zebra>
+              <TBody>
                 {info.preview.map((row, i) => (
                   <TR key={i}>
                     <TD numeric className="text-ink-subtle">
@@ -408,7 +408,7 @@ function TemplateMapping({
 
       <div className="flex flex-col gap-4">
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-sm font-medium text-ink">Lines to write</legend>
+          <legend className="mb-2 text-sm font-semibold text-ink">Lines to write</legend>
           <div className="flex flex-wrap gap-x-6 gap-y-2">
             {CATEGORY_OPTIONS.map((o) => (
               <Checkbox
@@ -434,7 +434,7 @@ function TemplateMapping({
         open={confirmRemove}
         onOpenChange={setConfirmRemove}
         title="Remove the Excel template?"
-        description="Exports go back to the standard Excel workbook. The uploaded form is deleted from this project; your copy is not affected."
+        description="Exports go back to the standard Excel workbook. The form is deleted from this project; your own copy isn’t affected."
         confirmLabel="Remove template"
         tone="danger"
         onConfirm={async () => {

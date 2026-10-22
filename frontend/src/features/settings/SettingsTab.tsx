@@ -1,33 +1,43 @@
 /**
- * Route `/projects/:projectId/settings`: takeoff defaults, AI assist and material rules.
+ * Route `/projects/:projectId/settings`: takeoff defaults, AI assist, materials (own rules and
+ * the ones read from the specifications), vertical pipe, couplings, the Excel template and
+ * pricing, with a sticky section list on the left.
  *
- * Edits are kept in a local draft and saved together (the API replaces the whole settings
- * object). A bar at the bottom shows unsaved changes; leaving the page with unsaved changes
- * asks first.
+ * Two save models, each labelled: most sections edit a local draft that is saved together
+ * (the API replaces the whole settings object) from the bar that appears at the bottom
+ * (⌘S works too); "Materials from specifications" and "Excel template" save each change
+ * right away and say so. Leaving the page with unsaved changes asks first.
  */
-import { Plus, RotateCcw } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, ChevronRight, Plus, RotateCcw } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBlocker, useParams } from 'react-router-dom';
 
 import { useMeta, useProjectSettings, useUpdateProjectSettings } from '@/api/hooks';
 import type { MaterialRule, ProjectSettings } from '@/api/types';
-import { ErrorPanel } from '@/components/layout';
+import { ErrorPanel, SectionHeader } from '@/components/layout';
 import {
   Button,
+  Callout,
   ConfirmDialog,
   EmptyState,
   Field,
+  Kbd,
   NumberInput,
   Skeleton,
   Switch,
   toast,
 } from '@/components/ui';
-import { useCanEdit } from '@/features/auth';
+import { useAuth, useCanEdit } from '@/features/auth';
 import { ExcelTemplateCard } from '@/features/exports/ExcelTemplateCard';
-import { Callout } from '@/features/projects/Callout';
+import { cn } from '@/lib/cn';
+import { prefersReducedMotion } from '@/lib/motion';
+import { useHotkeys } from '@/lib/useHotkeys';
 import { useVocabulary } from '@/lib/systems';
 
+import { Collapse } from '@/features/takeoff/Collapse';
+
 import { MaterialsTable } from './MaterialsTable';
+import { CouplingSettings, VerticalPipeSettings } from './RiserCouplingSettings';
 import {
   deepEqual,
   errorCount,
@@ -37,37 +47,80 @@ import {
   newMaterialRule,
   validateSettings,
 } from './settingsModel';
-import { CouplingSettings, VerticalPipeSettings } from './RiserCouplingSettings';
-import { SpecMaterialsSection } from './SpecMaterials';
+import { SpecMaterialsBody } from './SpecMaterials';
 import { UnitPrices } from './UnitPrices';
+
+type SectionKey =
+  | 'defaults'
+  | 'ai'
+  | 'materials'
+  | 'specs'
+  | 'vertical'
+  | 'couplings'
+  | 'template'
+  | 'pricing';
+
+const SECTIONS: { key: SectionKey; title: string; nav: string }[] = [
+  { key: 'defaults', title: 'Takeoff defaults', nav: 'Takeoff defaults' },
+  { key: 'ai', title: 'AI assist', nav: 'AI assist' },
+  { key: 'materials', title: 'Materials', nav: 'Materials' },
+  { key: 'specs', title: 'Materials from specifications', nav: 'From specifications' },
+  { key: 'vertical', title: 'Vertical pipe', nav: 'Vertical pipe' },
+  { key: 'couplings', title: 'Couplings', nav: 'Couplings' },
+  { key: 'template', title: 'Excel template', nav: 'Excel template' },
+  { key: 'pricing', title: 'Pricing', nav: 'Pricing' },
+];
+
+const anchor = (key: SectionKey) => `settings-${key}`;
+
+/** The settings fields each draft-saved section edits (for its "Unsaved" mark). */
+const FIELDS: Partial<Record<SectionKey, (keyof ProjectSettings)[]>> = {
+  defaults: ['waste_factor_pct', 'hanger_spacing_ft', 'include_existing'],
+  ai: ['use_llm'],
+  materials: ['materials'],
+  vertical: ['levels', 'typical_floor_height_ft'],
+  couplings: ['couplings', 'coupling_rules'],
+  pricing: ['show_pricing', 'fitting_unit_cost', 'fixture_unit_cost'],
+};
 
 export function SettingsTab() {
   const { projectId = '' } = useParams();
   const settings = useProjectSettings(projectId);
 
-  if (settings.isPending) return <SettingsSkeleton />;
-  if (!settings.data) {
-    return (
-      <ErrorPanel
-        title="Couldn’t load the project settings"
-        error={settings.error}
-        onRetry={() => void settings.refetch()}
-        showHomeLink={false}
+  return (
+    <div className="flex flex-col gap-6">
+      <SectionHeader
+        title="Settings"
+        description="How this project’s quantities are measured, priced and exported."
       />
-    );
-  }
-  return <SettingsForm projectId={projectId} saved={settings.data} />;
+      {settings.isPending ? (
+        <SettingsSkeleton />
+      ) : !settings.data ? (
+        <ErrorPanel
+          title="Couldn’t load the project settings"
+          error={settings.error}
+          onRetry={() => void settings.refetch()}
+          showHomeLink={false}
+        />
+      ) : (
+        <SettingsForm projectId={projectId} saved={settings.data} />
+      )}
+    </div>
+  );
 }
 
 function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectSettings }) {
   const vocab = useVocabulary();
   const llmReason = useMeta().data?.llm_reason;
+  const auth = useAuth();
   const save = useUpdateProjectSettings(projectId);
   const [draft, setDraft] = useState<ProjectSettings>(saved);
   const [showErrors, setShowErrors] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   // View-only accounts see the settings with every control disabled.
   const readOnly = !useCanEdit();
+  // On an install without accounts, whoever uses the app runs the server.
+  const isAdmin = auth?.isAdmin ?? true;
 
   // The Excel template saves itself (its own card); only the form's fields count as edits.
   const dirty = !deepEqual(
@@ -75,6 +128,16 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
     { ...saved, export_template: null },
   );
   const errors = useMemo(() => validateSettings(draft), [draft]);
+  const dirtySections = useMemo(() => {
+    const out = new Set<SectionKey>();
+    for (const [key, fields] of Object.entries(FIELDS) as [
+      SectionKey,
+      (keyof ProjectSettings)[],
+    ][]) {
+      if (fields.some((f) => !deepEqual(draft[f], saved[f]))) out.add(key);
+    }
+    return out;
+  }, [draft, saved]);
 
   // Server data changed underneath (refetch, another tab): adopt it unless the user is
   // in the middle of editing.
@@ -123,238 +186,279 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
     setShowErrors(false);
   };
 
+  useHotkeys(
+    { 'mod+s': () => (dirty && !save.isPending && !readOnly ? onSave() : undefined) },
+    { allowInInputs: true },
+  );
+
   const llmUnavailable = vocab.loaded && !vocab.llmAvailable;
+  const savesRightAway = <SavesRightAway />;
+  const unsaved = (key: SectionKey) => (dirtySections.has(key) ? <UnsavedMark /> : null);
 
   return (
-    <div className="flex flex-col gap-8 pb-4">
-      <h2 className="sr-only">Settings</h2>
-      {readOnly ? (
-        <Callout title="View only">
-          Your account can see this project’s settings but not change them. Ask an estimator or an
-          admin to change them.
-        </Callout>
-      ) : null}
+    <div className="grid gap-8 lg:grid-cols-[176px_minmax(0,1fr)]">
+      <SettingsNav dirty={dirtySections} />
 
-      <Section
-        title="Takeoff defaults"
-        description="How measured quantities become material quantities."
-      >
-        <div className="flex flex-col gap-5 px-4 py-4">
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field
-              label="Waste factor"
-              hint="Added to measured pipe for cut-offs and scrap."
-              error={errors.waste}
-              disabled={readOnly}
-            >
-              <div className="w-36">
-                <NumberInput
-                  value={draft.waste_factor_pct}
-                  onChange={(v) => set('waste_factor_pct', v ?? 0)}
-                  min={0}
-                  max={100}
-                  precision={1}
-                  suffix="%"
-                  allowEmpty={false}
-                />
-              </div>
-            </Field>
-            <Field
-              label="Hanger spacing"
-              hint="One hanger per this many feet of pipe. Enter 0 to leave hangers out."
-              error={errors.hanger}
-              disabled={readOnly}
-            >
-              <div className="w-36">
-                <NumberInput
-                  value={draft.hanger_spacing_ft}
-                  onChange={(v) => set('hanger_spacing_ft', v ?? 0)}
-                  min={0}
-                  max={100}
-                  precision={2}
-                  suffix="ft"
-                  allowEmpty={false}
-                />
-              </div>
-            </Field>
-          </div>
-          <Switch
-            checked={draft.include_existing}
-            onCheckedChange={(v) => set('include_existing', v)}
-            disabled={readOnly}
-            label="Include existing work in totals"
-            description="Pipe and fittings marked (E) on the drawings. Leave off when bidding new work only. The Takeoff tab can still show it on demand."
-          />
-        </div>
-      </Section>
+      <div className="flex min-w-0 flex-col gap-10 pb-4">
+        {readOnly ? (
+          <Callout tone="neutral" title="View only">
+            Your account can see this project’s settings but not change them. An estimator or an
+            admin can change them.
+          </Callout>
+        ) : null}
 
-      <Section
-        title="AI assist"
-        description="Uses Claude to read what the drawing geometry alone can’t."
-      >
-        <div className="flex flex-col gap-4 px-4 py-4">
-          <Switch
-            checked={draft.use_llm && !llmUnavailable}
-            onCheckedChange={(v) => set('use_llm', v)}
-            disabled={llmUnavailable || readOnly}
-            label="Use AI assist when analyzing drawings"
-            description="Reads title blocks, legends and fixture schedules on unclear sheets and double-checks pipe labels. Applies the next time drawings are analyzed."
-          />
-          {llmUnavailable ? (
-            <Callout title="AI assist is off on this server">{llmOffMessage(llmReason)}</Callout>
-          ) : null}
-        </div>
-      </Section>
-
-      <Section
-        title="Materials"
-        description={`Material${draft.show_pricing ? ', stick length and price' : ' and stick length'} by system and size. Rules are checked top to bottom and the first match is used, so put specific rules above general ones.`}
-        actions={
-          readOnly ? undefined : (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                leftIcon={<RotateCcw />}
-                onClick={() => setConfirmReset(true)}
-              >
-                Reset to defaults
-              </Button>
-              <Button
-                size="sm"
-                leftIcon={<Plus />}
-                onClick={() => setMaterials((rules) => [...rules, newMaterialRule()])}
-              >
-                Add material
-              </Button>
-            </>
-          )
-        }
-      >
-        {draft.materials.length === 0 ? (
-          <EmptyState
-            compact
-            title="No material rules"
-            description="Saving with no rules uses the default materials."
-          />
-        ) : (
-          <div className="overflow-x-auto">
-            <MaterialsTable
-              rules={draft.materials}
-              errors={errors.materials}
-              showErrors={showErrors}
-              showPricing={draft.show_pricing}
-              readOnly={readOnly}
-              onChange={(index, patch) =>
-                setMaterials((rules) => rules.map((r, i) => (i === index ? { ...r, ...patch } : r)))
-              }
-              onMove={(index, to) => setMaterials((rules) => moveItem(rules, index, to))}
-              onDuplicate={(index) =>
-                setMaterials((rules) => {
-                  const copy = rules[index];
-                  return copy
-                    ? [...rules.slice(0, index + 1), { ...copy }, ...rules.slice(index + 1)]
-                    : rules;
-                })
-              }
-              onRemove={(index) => setMaterials((rules) => rules.filter((_, i) => i !== index))}
-            />
-          </div>
-        )}
-      </Section>
-
-      <SpecMaterialsSection projectId={projectId} readOnly={readOnly} />
-
-      <Section
-        title="Vertical pipe"
-        description="Risers are counted floor to floor from the riser marks on the plans (UP / DN / VTR notes) and these floor elevations."
-      >
-        <VerticalPipeSettings
-          projectId={projectId}
-          levels={draft.levels ?? []}
-          typicalHeight={draft.typical_floor_height_ft ?? null}
-          readOnly={readOnly}
-          onLevels={(levels) => set('levels', levels)}
-          onTypicalHeight={(v) => set('typical_floor_height_ft', v)}
-        />
-      </Section>
-
-      <Section
-        title="Couplings"
-        description="Couplings are worked out per material from the pipe length and the fittings, with the basis shown on each line."
-      >
-        <CouplingSettings
-          enabled={draft.couplings !== false}
-          rules={draft.coupling_rules ?? []}
-          readOnly={readOnly}
-          onEnabled={(v) => set('couplings', v)}
-          onRules={(rules) => set('coupling_rules', rules)}
-        />
-      </Section>
-
-      <Section
-        title="Excel template"
-        description="Export straight into your company’s own takeoff form. Upload it once: its columns are matched to the takeoff automatically, and changes here are saved right away."
-      >
-        <ExcelTemplateCard
-          projectId={projectId}
-          template={saved.export_template}
-          readOnly={readOnly}
-        />
-      </Section>
-
-      <Section
-        title="Pricing"
-        description="Optional. Material pricing is not part of the takeoff scope, so prices and cost columns stay out of the takeoff and its exports unless you turn them on."
-      >
-        <div className="flex flex-col gap-5 px-4 py-4">
-          <Switch
-            checked={draft.show_pricing}
-            onCheckedChange={(v) => set('show_pricing', v)}
-            disabled={readOnly}
-            label="Enable pricing columns (optional, not part of the takeoff scope)"
-            description="Adds $ per foot to the material rules, prices for fittings and fixtures, and cost columns to the takeoff and its exports."
-          />
-          {draft.show_pricing ? (
-            <UnitPrices
-              fittingCosts={draft.fitting_unit_cost}
-              fixtureCosts={draft.fixture_unit_cost}
-              onFittingChange={(costs) => set('fitting_unit_cost', costs)}
-              onFixtureChange={(costs) => set('fixture_unit_cost', costs)}
-              readOnly={readOnly}
-            />
-          ) : null}
-        </div>
-      </Section>
-
-      {dirty ? (
-        <div
-          role="region"
-          aria-label="Unsaved changes"
-          className="sticky bottom-4 z-20 flex items-center justify-between gap-4 rounded-md border border-line-strong bg-surface px-4 py-3 shadow-popover"
+        <Section
+          id="defaults"
+          title="Takeoff defaults"
+          description="How measured quantities become material quantities."
+          status={unsaved('defaults')}
         >
-          <p className="flex items-center gap-2 text-sm text-ink">
-            <span aria-hidden="true" className="size-2 rounded-full bg-warning" />
-            {showErrors && hasErrors(errors)
-              ? `Unsaved changes: ${errorCount(errors)} ${errorCount(errors) === 1 ? 'field needs' : 'fields need'} fixing`
-              : 'Unsaved changes'}
-          </p>
-          <div className="flex items-center gap-2">
-            <Button onClick={onDiscard} disabled={save.isPending}>
-              Discard
-            </Button>
-            <Button variant="primary" onClick={onSave} loading={save.isPending}>
-              Save changes
-            </Button>
+          <div className="flex flex-col gap-5 p-4">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Field
+                label="Waste factor"
+                hint="Added to measured pipe for cut-offs and scrap."
+                error={errors.waste}
+                disabled={readOnly}
+              >
+                <div className="w-36">
+                  <NumberInput
+                    value={draft.waste_factor_pct}
+                    onChange={(v) => set('waste_factor_pct', v ?? 0)}
+                    min={0}
+                    max={100}
+                    precision={1}
+                    suffix="%"
+                    allowEmpty={false}
+                  />
+                </div>
+              </Field>
+              <Field
+                label="Hanger spacing"
+                hint="One hanger per this many feet of pipe. Enter 0 to leave hangers out."
+                error={errors.hanger}
+                disabled={readOnly}
+              >
+                <div className="w-36">
+                  <NumberInput
+                    value={draft.hanger_spacing_ft}
+                    onChange={(v) => set('hanger_spacing_ft', v ?? 0)}
+                    min={0}
+                    max={100}
+                    precision={2}
+                    suffix="ft"
+                    allowEmpty={false}
+                  />
+                </div>
+              </Field>
+            </div>
+            <div className="border-t border-line pt-4">
+              <Switch
+                checked={draft.include_existing}
+                onCheckedChange={(v) => set('include_existing', v)}
+                disabled={readOnly}
+                label="Include existing work in totals"
+                description="Counts pipe and fittings marked existing on the drawings. Leave off when bidding new work only; the Takeoff tab can still show it."
+              />
+            </div>
           </div>
-        </div>
-      ) : null}
+        </Section>
+
+        <Section
+          id="ai"
+          title="AI assist"
+          description="Reads what the drawing lines alone don’t explain."
+          status={unsaved('ai')}
+        >
+          <div className="flex flex-col gap-4 p-4">
+            <Switch
+              checked={draft.use_llm && !llmUnavailable}
+              onCheckedChange={(v) => set('use_llm', v)}
+              disabled={llmUnavailable || readOnly}
+              label="Use AI assist when analyzing drawings"
+              description="Reads title blocks, legends and fixture schedules on unclear sheets, and double-checks pipe labels. Applies the next time drawings are analyzed."
+            />
+            {llmUnavailable ? <AiAssistOff isAdmin={isAdmin} reason={llmReason} /> : null}
+          </div>
+        </Section>
+
+        <Section
+          id="materials"
+          title="Materials"
+          description={`Material${draft.show_pricing ? ', stick length and price' : ' and stick length'} by system and size. The first rule that matches, from the top, is used, so put specific rules above general ones.`}
+          status={unsaved('materials')}
+          actions={
+            readOnly ? undefined : (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={<RotateCcw />}
+                  onClick={() => setConfirmReset(true)}
+                >
+                  Reset to defaults
+                </Button>
+                <Button
+                  size="sm"
+                  leftIcon={<Plus />}
+                  onClick={() => setMaterials((rules) => [...rules, newMaterialRule()])}
+                >
+                  Add material
+                </Button>
+              </>
+            )
+          }
+        >
+          {draft.materials.length === 0 ? (
+            <EmptyState
+              variant="inline"
+              title="No material rules"
+              description="Save with no rules to use the standard materials."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <MaterialsTable
+                rules={draft.materials}
+                errors={errors.materials}
+                showErrors={showErrors}
+                showPricing={draft.show_pricing}
+                readOnly={readOnly}
+                onChange={(index, patch) =>
+                  setMaterials((rules) =>
+                    rules.map((r, i) => (i === index ? { ...r, ...patch } : r)),
+                  )
+                }
+                onMove={(index, to) => setMaterials((rules) => moveItem(rules, index, to))}
+                onDuplicate={(index) =>
+                  setMaterials((rules) => {
+                    const copy = rules[index];
+                    return copy
+                      ? [...rules.slice(0, index + 1), { ...copy }, ...rules.slice(index + 1)]
+                      : rules;
+                  })
+                }
+                onRemove={(index) => setMaterials((rules) => rules.filter((_, i) => i !== index))}
+              />
+            </div>
+          )}
+        </Section>
+
+        <Section
+          id="specs"
+          title="Materials from specifications"
+          description="Read from the specification sheets in this project. A pipe’s own label (such as 4″ S PVC) wins over these rules, and these win over Materials."
+          status={savesRightAway}
+        >
+          <SpecMaterialsBody projectId={projectId} readOnly={readOnly} />
+        </Section>
+
+        <Section
+          id="vertical"
+          title="Vertical pipe"
+          description="Risers are counted floor to floor from the riser marks on the plans (UP, DN, VTR) and these floor elevations."
+          status={unsaved('vertical')}
+        >
+          <VerticalPipeSettings
+            projectId={projectId}
+            levels={draft.levels ?? []}
+            typicalHeight={draft.typical_floor_height_ft ?? null}
+            readOnly={readOnly}
+            onLevels={(levels) => set('levels', levels)}
+            onTypicalHeight={(v) => set('typical_floor_height_ft', v)}
+          />
+        </Section>
+
+        <Section
+          id="couplings"
+          title="Couplings"
+          description="Worked out per material from the pipe length and the fittings. Each coupling line in the takeoff shows how it was counted."
+          status={unsaved('couplings')}
+        >
+          <CouplingSettings
+            enabled={draft.couplings !== false}
+            rules={draft.coupling_rules ?? []}
+            readOnly={readOnly}
+            onEnabled={(v) => set('couplings', v)}
+            onRules={(rules) => set('coupling_rules', rules)}
+          />
+        </Section>
+
+        <Section
+          id="template"
+          title="Excel template"
+          description="Export straight into your company’s own takeoff form. Upload it once; its columns are matched to the takeoff automatically."
+          status={savesRightAway}
+        >
+          <ExcelTemplateCard
+            projectId={projectId}
+            template={saved.export_template}
+            readOnly={readOnly}
+          />
+        </Section>
+
+        <Section
+          id="pricing"
+          title="Pricing"
+          description="Optional. Prices aren’t part of the takeoff scope, so cost columns stay out of the takeoff and its exports unless you turn them on."
+          status={unsaved('pricing')}
+        >
+          <div className="flex flex-col gap-5 p-4">
+            <Switch
+              checked={draft.show_pricing}
+              onCheckedChange={(v) => set('show_pricing', v)}
+              disabled={readOnly}
+              label="Show prices and costs"
+              description="Adds $ per foot to Materials, prices for fittings and fixtures, and cost columns to the takeoff and its exports."
+            />
+            {draft.show_pricing ? (
+              <div className="duration-base animate-in fade-in-0">
+                <UnitPrices
+                  fittingCosts={draft.fitting_unit_cost}
+                  fixtureCosts={draft.fixture_unit_cost}
+                  onFittingChange={(costs) => set('fitting_unit_cost', costs)}
+                  onFixtureChange={(costs) => set('fixture_unit_cost', costs)}
+                  readOnly={readOnly}
+                />
+              </div>
+            ) : null}
+          </div>
+        </Section>
+
+        {dirty ? (
+          <div
+            role="region"
+            aria-label="Unsaved changes"
+            className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-4 rounded-md border border-line-strong bg-surface px-4 py-3 shadow-popover duration-base ease-out animate-in fade-in-0 slide-in-from-bottom-2"
+          >
+            <p className="flex items-center gap-2 text-sm text-ink">
+              <span aria-hidden="true" className="size-2 rounded-full bg-warning" />
+              {showErrors && hasErrors(errors)
+                ? `Unsaved changes: ${errorCount(errors)} ${errorCount(errors) === 1 ? 'field needs' : 'fields need'} fixing`
+                : 'Unsaved changes'}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button onClick={onDiscard} disabled={save.isPending}>
+                Discard
+              </Button>
+              <Button variant="primary" onClick={onSave} loading={save.isPending}>
+                Save changes
+                <span aria-hidden="true" className="ml-1 inline-flex">
+                  <Kbd
+                    combo="mod+s"
+                    className="opacity-80 [&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none"
+                  />
+                </span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
 
       <ConfirmDialog
         open={confirmReset}
         onOpenChange={setConfirmReset}
         title="Reset materials to the defaults?"
-        description="This project’s material rules, stick lengths and prices are replaced with the standard set, and saved right away."
+        description="This project’s material rules, stick lengths and prices are replaced with the standard set and saved right away."
         confirmLabel="Reset materials"
         tone="danger"
         onConfirm={async () => {
@@ -378,6 +482,173 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
   );
 }
 
+// ------------------------------------------------------------------ pieces
+
+function SavesRightAway() {
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-ink-subtle">
+      <Check className="size-3.5 text-success" aria-hidden="true" />
+      Saves automatically
+    </span>
+  );
+}
+
+function UnsavedMark() {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning-fg duration-fast animate-in fade-in-0">
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+      Unsaved
+    </span>
+  );
+}
+
+/** Why AI assist is off: plain words for everyone, the server detail for admins. */
+function AiAssistOff({ isAdmin, reason }: { isAdmin: boolean; reason: string | null | undefined }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <Callout tone="neutral" title="AI assist is off for this workspace">
+      <p>
+        {isAdmin
+          ? 'It needs to be turned on where the server runs. Everything else works without it.'
+          : 'An administrator can turn it on. Everything else works without it.'}
+      </p>
+      {isAdmin ? (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => setOpen((o) => !o)}
+            className="focus-ring -ml-1 mt-1 inline-flex items-center gap-1 rounded px-1 text-xs font-medium text-ink-muted hover:text-ink"
+          >
+            <ChevronRight
+              aria-hidden="true"
+              className={cn('size-3.5 transition-transform duration-base', open && 'rotate-90')}
+            />
+            Details for whoever runs the server
+          </button>
+          <Collapse open={open} id={id}>
+            <p className="pt-1 text-xs text-ink-subtle">{llmOffMessage(reason)}</p>
+          </Collapse>
+        </>
+      ) : null}
+    </Callout>
+  );
+}
+
+function Section({
+  id,
+  title,
+  description,
+  status,
+  actions,
+  children,
+}: {
+  id: SectionKey;
+  title: string;
+  description: string;
+  /** "Saves automatically", or "Unsaved" while the draft differs. */
+  status?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  const titleId = `${anchor(id)}-title`;
+  return (
+    <section
+      id={anchor(id)}
+      aria-labelledby={titleId}
+      data-settings-section={id}
+      className="flex scroll-mt-20 flex-col gap-3"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0 max-w-2xl">
+          <div className="flex items-center gap-3">
+            <h3 id={titleId} className="text-base font-semibold text-ink">
+              {title}
+            </h3>
+            {status}
+          </div>
+          <p className="mt-0.5 text-sm text-ink-muted">{description}</p>
+        </div>
+        {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      </div>
+      <div className="min-w-0 rounded-md border border-line bg-surface">{children}</div>
+    </section>
+  );
+}
+
+/** Sticky list of sections; follows the scroll and jumps to a section on click. */
+function SettingsNav({ dirty }: { dirty: ReadonlySet<SectionKey> }) {
+  const [active, setActive] = useState<SectionKey>('defaults');
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const visible = new Map<SectionKey, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const key = (e.target as HTMLElement).dataset.settingsSection as SectionKey;
+          if (e.isIntersecting) visible.set(key, e.boundingClientRect.top);
+          else visible.delete(key);
+        }
+        const first = SECTIONS.find((s) => visible.has(s.key));
+        if (first) setActive(first.key);
+      },
+      { rootMargin: '-80px 0px -55% 0px' },
+    );
+    for (const s of SECTIONS) {
+      const el = document.getElementById(anchor(s.key));
+      if (el) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, []);
+
+  const go = (key: SectionKey) => {
+    setActive(key);
+    document.getElementById(anchor(key))?.scrollIntoView({
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  };
+
+  return (
+    <nav aria-label="Settings sections" className="hidden lg:block">
+      <ul className="sticky top-[calc(theme(spacing.topbar)+24px)] flex flex-col gap-0.5 border-l border-line">
+        {SECTIONS.map((s) => {
+          const current = active === s.key;
+          return (
+            <li key={s.key}>
+              <a
+                href={`#${anchor(s.key)}`}
+                aria-current={current ? 'location' : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  go(s.key);
+                }}
+                className={cn(
+                  'focus-ring -ml-px flex items-center justify-between gap-2 border-l-2 py-1.5 pl-3 pr-2 text-sm transition-colors duration-fast',
+                  current
+                    ? 'border-accent font-medium text-ink'
+                    : 'border-transparent text-ink-muted hover:border-line-strong hover:text-ink',
+                )}
+              >
+                {s.nav}
+                {dirty.has(s.key) ? (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-warning"
+                    aria-label="Unsaved changes"
+                  />
+                ) : null}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
 /** Ask the browser to confirm closing or reloading the tab while there are unsaved edits. */
 function useUnsavedChangesPrompt(dirty: boolean) {
   useEffect(() => {
@@ -390,53 +661,29 @@ function useUnsavedChangesPrompt(dirty: boolean) {
   }, [dirty]);
 }
 
-function Section({
-  title,
-  description,
-  actions,
-  children,
-}: {
-  title: string;
-  description: string;
-  actions?: ReactNode;
-  children: ReactNode;
-}) {
-  const id = `settings-${title.toLowerCase().replace(/\W+/g, '-')}`;
-  return (
-    <section
-      aria-labelledby={id}
-      className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8"
-    >
-      <div>
-        <h3 id={id} className="text-lg font-semibold text-ink">
-          {title}
-        </h3>
-        <p className="mt-1 text-sm text-ink-muted">{description}</p>
-      </div>
-      <div className="min-w-0 rounded-md border border-line bg-surface">
-        {actions ? (
-          <div className="flex items-center justify-end gap-2 border-b border-line px-3 py-2">
-            {actions}
-          </div>
-        ) : null}
-        {children}
-      </div>
-    </section>
-  );
-}
-
 function SettingsSkeleton() {
   return (
-    <div className="flex flex-col gap-8" aria-busy="true" aria-label="Loading settings">
-      {[120, 96, 240].map((height, i) => (
-        <div key={i} className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8">
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-5 w-32" />
-            <Skeleton className="h-3.5 w-52" />
+    <div
+      className="grid gap-8 lg:grid-cols-[176px_minmax(0,1fr)]"
+      aria-busy="true"
+      aria-label="Loading settings"
+    >
+      <div className="hidden flex-col gap-3 border-l border-line pl-3 lg:flex">
+        {SECTIONS.map((s) => (
+          <Skeleton key={s.key} className="h-4 w-28" />
+        ))}
+      </div>
+      <div className="flex flex-col gap-10">
+        {[140, 96, 280].map((height, i) => (
+          <div key={i} className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Skeleton className="h-5 w-40" />
+              <Skeleton className="h-3.5 w-96 max-w-full" />
+            </div>
+            <Skeleton className="w-full rounded-md" style={{ height }} />
           </div>
-          <Skeleton className="w-full rounded-md" style={{ height }} />
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }

@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 const URL = `/projects/${PROJECT_ID}/settings`;
-const PRICING = 'Enable pricing columns (optional, not part of the takeoff scope)';
+const PRICING = 'Show prices and costs';
 
 function lastPut(api: ReturnType<typeof mockProjectServer>['api']): ProjectSettings | undefined {
   return api.calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/settings')).at(-1)

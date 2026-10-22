@@ -14,6 +14,7 @@ import {
   IconButton,
   Input,
   NumberInput,
+  RowActions,
   Select,
   Table,
   TBody,
@@ -25,6 +26,14 @@ import {
 import { useVocabulary } from '@/lib/systems';
 
 import { sizeOptions, type MaterialRuleErrors } from './settingsModel';
+
+/**
+ * Read-mode look for a table of inputs: no border or fill until the row is hovered or the
+ * control is focused, so 15 rows of rules read as a table rather than a wall of fields.
+ */
+const QUIET =
+  'border-transparent bg-transparent shadow-none group-hover/row:border-line-strong group-hover/row:bg-surface';
+const quiet = (invalid: boolean, readOnly: boolean) => (invalid || readOnly ? undefined : QUIET);
 
 export interface MaterialsTableProps {
   rules: MaterialRule[];
@@ -65,7 +74,9 @@ export function MaterialsTable({
     <Table dense>
       <THead sticky={false}>
         <TR>
-          <TH width={200}>System</TH>
+          <TH width={200} className="pl-4">
+            System
+          </TH>
           <TH width={112}>From size</TH>
           <TH width={112}>To size</TH>
           <TH>Material</TH>
@@ -89,10 +100,11 @@ export function MaterialsTable({
           const err = showErrors ? errors[index] : null;
           const row = `Row ${index + 1}`;
           return (
-            <TR key={index} className="align-top">
-              <TD>
+            <TR key={index} className="align-top hover:[&>td]:bg-subtle">
+              <TD className="pl-3">
                 <Select
                   size="sm"
+                  className={quiet(false, readOnly)}
                   aria-label={`${row} system`}
                   value={rule.system}
                   disabled={readOnly}
@@ -115,6 +127,7 @@ export function MaterialsTable({
                 <Select
                   size="sm"
                   aria-label={`${row} smallest size`}
+                  className={quiet(Boolean(err?.size), readOnly)}
                   invalid={Boolean(err?.size)}
                   value={String(rule.min_size_in)}
                   disabled={readOnly}
@@ -126,6 +139,7 @@ export function MaterialsTable({
                 <Select
                   size="sm"
                   aria-label={`${row} largest size`}
+                  className={quiet(Boolean(err?.size), readOnly)}
                   invalid={Boolean(err?.size)}
                   value={String(rule.max_size_in)}
                   disabled={readOnly}
@@ -137,6 +151,7 @@ export function MaterialsTable({
                 <Input
                   size="sm"
                   aria-label={`${row} material`}
+                  className={quiet(Boolean(err?.material), readOnly)}
                   invalid={Boolean(err?.material)}
                   value={rule.material}
                   disabled={readOnly}
@@ -145,7 +160,7 @@ export function MaterialsTable({
                   onChange={(e) => onChange(index, { material: e.target.value })}
                 />
                 {err ? (
-                  <p className="mt-1 text-xs text-danger-fg">
+                  <p className="mt-1 px-2 text-xs text-danger-fg duration-fast animate-in fade-in-0">
                     {[err.material, err.size, err.stick, showPricing ? err.cost : null]
                       .filter(Boolean)
                       .join(' ')}
@@ -156,6 +171,7 @@ export function MaterialsTable({
                 <NumberInput
                   size="sm"
                   aria-label={`${row} stick length in feet`}
+                  className={quiet(Boolean(err?.stick), readOnly)}
                   invalid={Boolean(err?.stick)}
                   value={rule.stick_length_ft}
                   disabled={readOnly}
@@ -172,10 +188,11 @@ export function MaterialsTable({
                   <NumberInput
                     size="sm"
                     aria-label={`${row} price per foot in dollars`}
+                    className={quiet(Boolean(err?.cost), readOnly)}
                     invalid={Boolean(err?.cost)}
                     value={rule.unit_cost_per_ft > 0 ? rule.unit_cost_per_ft : null}
                     disabled={readOnly}
-                    placeholder="Not priced"
+                    placeholder="—"
                     onChange={(v) => onChange(index, { unit_cost_per_ft: v ?? 0 })}
                     min={0}
                     step={0.25}
@@ -185,39 +202,41 @@ export function MaterialsTable({
               ) : null}
               {readOnly ? null : (
                 <TD className="px-1">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <IconButton
-                        size="sm"
-                        label={`${row} actions`}
-                        tooltip={false}
-                        icon={<MoreHorizontal />}
-                      />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent>
-                      <DropdownMenuItem
-                        icon={<ArrowUp />}
-                        disabled={index === 0}
-                        onSelect={() => onMove(index, index - 1)}
-                      >
-                        Move up
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        icon={<ArrowDown />}
-                        disabled={index === rules.length - 1}
-                        onSelect={() => onMove(index, index + 1)}
-                      >
-                        Move down
-                      </DropdownMenuItem>
-                      <DropdownMenuItem icon={<Copy />} onSelect={() => onDuplicate(index)}>
-                        Duplicate
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem icon={<Trash2 />} danger onSelect={() => onRemove(index)}>
-                        Remove
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <RowActions>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <IconButton
+                          size="sm"
+                          label={`${row} actions`}
+                          tooltip={false}
+                          icon={<MoreHorizontal />}
+                        />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent>
+                        <DropdownMenuItem
+                          icon={<ArrowUp />}
+                          disabled={index === 0}
+                          onSelect={() => onMove(index, index - 1)}
+                        >
+                          Move up
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          icon={<ArrowDown />}
+                          disabled={index === rules.length - 1}
+                          onSelect={() => onMove(index, index + 1)}
+                        >
+                          Move down
+                        </DropdownMenuItem>
+                        <DropdownMenuItem icon={<Copy />} onSelect={() => onDuplicate(index)}>
+                          Duplicate
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem icon={<Trash2 />} danger onSelect={() => onRemove(index)}>
+                          Remove
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </RowActions>
                 </TD>
               )}
             </TR>

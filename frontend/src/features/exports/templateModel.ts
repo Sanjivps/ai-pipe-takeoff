@@ -93,14 +93,15 @@ export function previewText(value: PreviewValue | undefined): string {
 /** "18 lines go to Material Takeoff, rows 8–25." / "... (rows are added above row 29)". */
 export function placementText(info: ExportTemplateInfo): string {
   const { template, line_count: n, rows_available: room, footer_row: footer } = info;
-  if (n === 0) return `Nothing to write yet: the takeoff has no lines of the kinds chosen below.`;
-  const lines = `${n} ${n === 1 ? 'line goes' : 'lines go'} to ${template.sheet}`;
+  if (n === 0) return 'Nothing to write yet: the takeoff has no lines of the kinds chosen below.';
+  const lines = `${n} ${n === 1 ? 'line' : 'lines'} will be written to ${template.sheet}`;
   const last = template.start_row + n - 1;
   const rows = n === 1 ? `row ${template.start_row}` : `rows ${template.start_row}–${last}`;
   if (room !== null && footer !== null && n > room) {
-    return `${lines}, ${rows}. The form has room for ${room}, so ${n - room} ${
-      n - room === 1 ? 'row is' : 'rows are'
-    } added above row ${footer} and its totals move down.`;
+    const extra = n - room;
+    return `${lines}. Your form has ${room} blank ${room === 1 ? 'row' : 'rows'}; ${extra} more ${
+      extra === 1 ? 'is' : 'are'
+    } inserted above the totals.`;
   }
   return `${lines}, ${rows}.`;
 }

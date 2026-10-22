@@ -8,18 +8,21 @@
  * The takeoff resolves a pipe's material in this order: the estimator's own material on the
  * pipe, a material named in the pipe's label, these rules, then the Materials table.
  */
-import { BookText, RotateCcw } from 'lucide-react';
+import { BookText, RotateCcw, Sparkles, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import type { SpecMaterialRuleOut } from '@/features/specs/types';
 import { useMaterialRules, useUpdateMaterialRule } from '@/features/specs/api';
 import { sizeRangeText, sourceText } from '@/features/specs/format';
 import {
-  Badge,
+  Button,
   EmptyState,
   IconButton,
   Input,
   NumberInput,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Skeleton,
   Switch,
   Table,
@@ -29,13 +32,15 @@ import {
   THead,
   TR,
   toast,
+  Tooltip,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { useVocabulary } from '@/lib/systems';
 
 const LOCATION_LABELS = { above_grade: 'Above grade', below_grade: 'Below grade' } as const;
 
-export function SpecMaterialsSection({
+/** The rules table (or why there are none), placed in the Settings section of that name. */
+export function SpecMaterialsBody({
   projectId,
   readOnly,
 }: {
@@ -44,57 +49,49 @@ export function SpecMaterialsSection({
 }) {
   const rules = useMaterialRules(projectId);
   const data = rules.data;
-  const id = 'settings-materials-from-specifications';
   return (
-    <section
-      aria-labelledby={id}
-      className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8"
-    >
-      <div>
-        <h3 id={id} className="text-lg font-semibold text-ink">
-          Materials from specifications
-        </h3>
-        <p className="mt-1 text-sm text-ink-muted">
-          Read from the specification sheets in this project. A pipe’s own label (for example 4"S
-          PVC) wins over these rules; these win over the Materials table. Changes are saved right
-          away.
+    <>
+      {rules.isPending ? (
+        <div className="flex flex-col gap-3 p-4" aria-busy="true" aria-label="Loading rules">
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-1/2" />
+          <Skeleton className="h-4 w-3/5" />
+        </div>
+      ) : !data ? (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-ink-muted">
+          Couldn’t load the specification rules.
+          <Button size="sm" onClick={() => void rules.refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : data.rules.length === 0 ? (
+        <EmptyState
+          variant="inline"
+          icon={<BookText />}
+          title="No specification rules"
+          description={
+            data.sections.length > 0
+              ? `${data.sections.length} specification sections were read, but none sets a pipe material by system.`
+              : 'When a set includes specification sheets (sections such as 22 13 16), their pipe materials appear here.'
+          }
+        />
+      ) : (
+        <div className="overflow-x-auto">
+          <RulesTable projectId={projectId} rules={data.rules} readOnly={readOnly} />
+        </div>
+      )}
+      {data && data.unstructured.length > 0 ? (
+        <p className="flex items-start gap-2 border-t border-line px-4 py-3 text-xs text-warning-fg">
+          <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            Section{data.unstructured.length === 1 ? '' : 's'} {data.unstructured.join(', ')}{' '}
+            {data.unstructured.length === 1 ? 'names' : 'name'} pipe materials that couldn’t be read
+            as rules. Check {data.unstructured.length === 1 ? 'it' : 'them'} and set the materials
+            under Materials.
+          </span>
         </p>
-      </div>
-      <div className="min-w-0 rounded-md border border-line bg-surface">
-        {rules.isPending ? (
-          <div className="flex flex-col gap-2 p-4" aria-busy="true">
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="h-4 w-1/2" />
-          </div>
-        ) : !data ? (
-          <p className="px-4 py-3 text-sm text-ink-subtle">
-            The specification rules could not be loaded.
-          </p>
-        ) : data.rules.length === 0 ? (
-          <EmptyState
-            compact
-            icon={<BookText />}
-            title="No specification rules"
-            description={
-              data.sections.length > 0
-                ? `${data.sections.length} specification sections were read, but none sets a pipe material by system.`
-                : 'When a set includes a specification sheet (CSI sections such as 22 13 16), its pipe materials appear here.'
-            }
-          />
-        ) : (
-          <div className="overflow-x-auto">
-            <RulesTable projectId={projectId} rules={data.rules} readOnly={readOnly} />
-          </div>
-        )}
-        {data && data.unstructured.length > 0 ? (
-          <p className="border-t border-line px-4 py-2 text-xs text-warning-fg">
-            Section{data.unstructured.length === 1 ? '' : 's'} {data.unstructured.join(', ')} name
-            pipe materials that could not be read as rules. Check them and set the materials in the
-            Materials table.
-          </p>
-        ) : null}
-      </div>
-    </section>
+      ) : null}
+    </>
   );
 }
 
@@ -111,14 +108,18 @@ function RulesTable({
     <Table dense>
       <THead sticky={false}>
         <TR>
-          <TH width={190}>System</TH>
-          <TH width={130}>Sizes</TH>
+          <TH width={176} className="pl-4">
+            System
+          </TH>
+          <TH width={128}>Sizes</TH>
           <TH>Material</TH>
           <TH numeric width={104}>
             Stick length
           </TH>
-          <TH width={150}>Source</TH>
-          <TH width={readOnly ? 56 : 92}>Use</TH>
+          <TH width={160}>Source</TH>
+          <TH width={readOnly ? 56 : 88} className="pr-4">
+            Use
+          </TH>
         </TR>
       </THead>
       <TBody>
@@ -167,8 +168,8 @@ function RuleRow({
   };
 
   return (
-    <TR className={cn('align-top', !rule.enabled && 'text-ink-faint')}>
-      <TD>
+    <TR className={cn('align-top', !rule.enabled && '[&>td]:text-ink-subtle')}>
+      <TD className="pl-4 pt-2">
         <div className="flex flex-col gap-0.5">
           <span className="flex items-center gap-1.5">
             <span
@@ -183,7 +184,7 @@ function RuleRow({
           ) : null}
         </div>
       </TD>
-      <TD className="text-sm">{sizeRangeText(rule.min_size_in, rule.max_size_in)}</TD>
+      <TD className="num pt-2 text-sm">{sizeRangeText(rule.min_size_in, rule.max_size_in)}</TD>
       <TD>
         {readOnly ? (
           <span>{rule.material}</span>
@@ -227,15 +228,43 @@ function RuleRow({
           />
         )}
       </TD>
-      <TD>
-        <span className="text-xs text-ink-muted" title={rule.source.text || undefined}>
-          {sourceText(rule)}
+      <TD className="pt-2">
+        <span className="flex items-center gap-1">
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="focus-ring num rounded-sm text-left text-xs font-medium text-accent-fg underline-offset-2 hover:underline"
+              >
+                {sourceText(rule)}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-96" aria-label="Where this rule comes from">
+              <div className="flex flex-col gap-2 text-sm">
+                <p className="font-medium text-ink">
+                  {rule.source.section_title ?? `Section ${rule.source.section}`}
+                </p>
+                <p className="num text-xs text-ink-subtle">{sourceText(rule)}</p>
+                {rule.source.text ? (
+                  <p className="rounded-md border border-line bg-subtle px-3 py-2 text-ink-muted">
+                    {rule.source.text}
+                  </p>
+                ) : null}
+              </div>
+            </PopoverContent>
+          </Popover>
+          {rule.source.read_by === 'ai' ? (
+            <Tooltip content="Read by AI assist">
+              <span
+                tabIndex={0}
+                className="focus-ring rounded-sm text-ink-subtle"
+                aria-label="Read by AI assist"
+              >
+                <Sparkles className="size-3.5" aria-hidden="true" />
+              </span>
+            </Tooltip>
+          ) : null}
         </span>
-        {rule.source.read_by === 'ai' ? (
-          <Badge tone="accent" className="ml-1">
-            AI
-          </Badge>
-        ) : null}
         {rule.source.section_title ? (
           <span
             className="block truncate text-xs text-ink-subtle"
@@ -245,7 +274,7 @@ function RuleRow({
           </span>
         ) : null}
       </TD>
-      <TD>
+      <TD className="pr-4 pt-1.5">
         <div className="flex items-center gap-1">
           <Switch
             size="sm"

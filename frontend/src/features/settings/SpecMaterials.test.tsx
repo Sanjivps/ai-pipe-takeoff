@@ -127,7 +127,7 @@ describe('Materials from specifications', () => {
     renderRoute(URL);
     const section = await screen.findByRole('region', { name: 'Materials from specifications' });
     expect(await within(section).findByText('No specification rules')).toBeInTheDocument();
-    expect(within(section).getByText(/Section 22 10 00 name pipe materials/)).toBeInTheDocument();
+    expect(within(section).getByText(/Section 22 10 00 names pipe materials/)).toBeInTheDocument();
     canEdit.value = true;
   });
 

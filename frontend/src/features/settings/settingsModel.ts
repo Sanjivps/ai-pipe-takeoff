@@ -144,19 +144,19 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): T[] 
 }
 
 /**
- * Why AI assist is off, in words that point at the right fix. An unknown or missing reason
- * (older server) names both settings rather than guessing.
+ * Why AI assist is off, for whoever runs the server (shown to admins behind "Details"). An
+ * unknown or missing reason (older server) names both settings rather than guessing.
  */
 export function llmOffMessage(reason: string | null | undefined): string {
   switch (reason) {
     case 'no_key':
-      return 'No Anthropic API key is configured. Ask whoever runs the server to set ANTHROPIC_API_KEY and restart it. Everything else works without it.';
+      return 'No Anthropic API key is configured. Set ANTHROPIC_API_KEY on the server and restart it.';
     case 'disabled_by_server':
       // LLM_DISABLED=1 (with or without a key), or the AI library isn't installed.
-      return 'AI assist is turned off on this server (LLM_DISABLED). If you want it, ask whoever runs the server to turn it on and restart it. Everything else works without it.';
+      return 'It is turned off on this server (LLM_DISABLED). Remove that setting and restart the server to turn it on.';
     case 'key_rejected':
-      return 'The server’s Anthropic API key was rejected. Ask whoever runs the server to check ANTHROPIC_API_KEY and restart it. Everything else works without it.';
+      return 'The server’s Anthropic API key was rejected. Check ANTHROPIC_API_KEY on the server and restart it.';
     default:
-      return 'Either no Anthropic API key is set (ANTHROPIC_API_KEY) or AI assist is turned off (LLM_DISABLED). Ask whoever runs the server to check both and restart it. Everything else works without it.';
+      return 'Either no Anthropic API key is set (ANTHROPIC_API_KEY) or AI assist is turned off (LLM_DISABLED). Check both on the server and restart it.';
   }
 }
