@@ -112,7 +112,7 @@ export function FileDropzone({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        'focus-ring flex cursor-pointer rounded-md border border-dashed text-center transition-colors duration-100',
+        'focus-ring flex cursor-pointer rounded-md border border-dashed text-center transition-colors duration-fast ease-standard',
         compact
           ? 'flex-row items-center gap-3 px-4 py-3 text-left'
           : 'flex-col items-center gap-2 px-6 py-10',

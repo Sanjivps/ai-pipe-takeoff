@@ -1,18 +1,33 @@
-import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'lucide-react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 import { cn } from '@/lib/cn';
+import { canAnimate, duration, prefersReducedMotion, useFlip } from '@/lib/motion';
 
-import { dismissToast, useToasts, type ToastItem, type ToastTone } from './toast-store';
+import {
+  dismissToast,
+  useToastPlacementValue,
+  useToasts,
+  type ToastItem,
+  type ToastTone,
+} from './toast-store';
 
 const toneStyles: Record<ToastTone, { icon: ReactNode; iconClass: string }> = {
   neutral: { icon: <Info />, iconClass: 'text-ink-subtle' },
-  success: { icon: <CheckCircle2 />, iconClass: 'text-success' },
-  warning: { icon: <AlertTriangle />, iconClass: 'text-warning' },
-  error: { icon: <XCircle />, iconClass: 'text-danger' },
+  success: { icon: <CircleCheck />, iconClass: 'text-success' },
+  warning: { icon: <TriangleAlert />, iconClass: 'text-warning' },
+  error: { icon: <CircleAlert />, iconClass: 'text-danger' },
 };
 
-function ToastCard({ item }: { item: ToastItem }) {
+type Rendered = ToastItem & { leaving?: boolean };
+
+function ToastCard({ item }: { item: Rendered }) {
   const [paused, setPaused] = useState(false);
   const remaining = useRef(item.duration);
   const startedAt = useRef(Date.now());
@@ -23,25 +38,32 @@ function ToastCard({ item }: { item: ToastItem }) {
   }, [item.createdAt, item.duration]);
 
   useEffect(() => {
-    if (paused || !Number.isFinite(remaining.current)) return;
+    if (item.leaving || paused || !Number.isFinite(remaining.current)) return;
     startedAt.current = Date.now();
     const timer = window.setTimeout(() => dismissToast(item.id), remaining.current);
     return () => {
       window.clearTimeout(timer);
       remaining.current -= Date.now() - startedAt.current;
     };
-  }, [paused, item.id, item.createdAt]);
+  }, [paused, item.id, item.createdAt, item.leaving]);
 
   const tone = toneStyles[item.tone];
   return (
     <li
-      role={item.tone === 'error' ? 'alert' : 'status'}
+      role={item.leaving ? undefined : item.tone === 'error' ? 'alert' : 'status'}
       aria-atomic="true"
+      aria-hidden={item.leaving || undefined}
+      data-flip-key={item.id}
+      data-state={item.leaving ? 'closed' : 'open'}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className="pointer-events-auto flex w-full items-start gap-3 rounded-md border border-line bg-surface p-3 shadow-popover animate-toast-in"
+      className={cn(
+        'pointer-events-auto flex w-full items-start gap-3 rounded-md border border-line bg-surface py-3 pl-3.5 pr-2 shadow-toast',
+        'data-[state=open]:duration-base data-[state=open]:ease-out data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-2',
+        'data-[state=closed]:pointer-events-none data-[state=closed]:duration-exit-base data-[state=closed]:ease-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.98] data-[state=closed]:fill-mode-forwards',
+      )}
     >
       <span className={cn('mt-0.5 flex [&_svg]:size-4', tone.iconClass)} aria-hidden="true">
         {tone.icon}
@@ -51,24 +73,26 @@ function ToastCard({ item }: { item: ToastItem }) {
         {item.description ? (
           <p className="mt-0.5 break-words text-sm text-ink-muted">{item.description}</p>
         ) : null}
-        {item.action ? (
-          <button
-            type="button"
-            className="focus-ring mt-2 rounded text-sm font-medium text-accent hover:text-accent-hover"
-            onClick={() => {
-              item.action?.onClick();
-              dismissToast(item.id);
-            }}
-          >
-            {item.action.label}
-          </button>
-        ) : null}
       </div>
+      {item.action ? (
+        <button
+          type="button"
+          tabIndex={item.leaving ? -1 : undefined}
+          className="focus-ring -my-0.5 shrink-0 rounded px-2 py-0.5 text-sm font-medium text-accent transition-colors duration-fast hover:bg-accent-subtle hover:text-accent-hover"
+          onClick={() => {
+            item.action?.onClick();
+            dismissToast(item.id);
+          }}
+        >
+          {item.action.label}
+        </button>
+      ) : null}
       <button
         type="button"
         aria-label="Dismiss notification"
+        tabIndex={item.leaving ? -1 : undefined}
         onClick={() => dismissToast(item.id)}
-        className="focus-ring -mr-1 -mt-1 flex size-6 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-muted hover:text-ink"
+        className="focus-ring -my-0.5 flex size-6 shrink-0 items-center justify-center rounded text-ink-subtle transition-colors duration-fast hover:bg-muted hover:text-ink"
       >
         <X className="size-3.5" aria-hidden="true" />
       </button>
@@ -76,17 +100,62 @@ function ToastCard({ item }: { item: ToastItem }) {
   );
 }
 
-/** Renders active toasts, bottom-right. Mounted once by `ToastProvider`. */
+/**
+ * Keeps dismissed toasts rendered for their exit animation (120 ms) where motion is possible;
+ * in tests and under reduced motion they disappear at once.
+ */
+function useRenderedToasts(toasts: ToastItem[], root: HTMLElement | null): Rendered[] {
+  const [rendered, setRendered] = useState<Rendered[]>(toasts);
+
+  useLayoutEffect(() => {
+    const animate = canAnimate(root) && !prefersReducedMotion();
+    setRendered((prev) => {
+      const ids = new Set(toasts.map((t) => t.id));
+      const next: Rendered[] = [...toasts];
+      if (animate) {
+        prev.forEach((item, index) => {
+          if (ids.has(item.id)) return;
+          next.splice(Math.min(index, next.length), 0, { ...item, leaving: true });
+        });
+      }
+      return next;
+    });
+  }, [toasts, root]);
+
+  const hasLeaving = rendered.some((t) => t.leaving);
+  useEffect(() => {
+    if (!hasLeaving) return;
+    const timer = window.setTimeout(
+      () => setRendered((prev) => prev.filter((t) => !t.leaving)),
+      duration.exitBase + 30,
+    );
+    return () => window.clearTimeout(timer);
+  }, [hasLeaving]);
+
+  return rendered;
+}
+
+/** Renders active toasts, bottom-right (or bottom-center in the viewer). Mounted once by `ToastProvider`. */
 export function Toaster() {
   const toasts = useToasts();
+  const placement = useToastPlacementValue();
+  const listRef = useRef<HTMLOListElement>(null);
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const rendered = useRenderedToasts(toasts, root);
+  useFlip(listRef, rendered.map((t) => `${t.id}:${t.leaving ? 1 : 0}`).join());
+
   return (
     <section
+      ref={setRoot}
       aria-label="Notifications"
       aria-live="polite"
-      className="pointer-events-none fixed bottom-4 right-4 z-toast w-[min(380px,calc(100vw-32px))]"
+      className={cn(
+        'pointer-events-none fixed bottom-4 z-toast w-[min(380px,calc(100vw-32px))]',
+        placement === 'bottom-center' ? 'left-1/2 -translate-x-1/2' : 'right-4',
+      )}
     >
-      <ol className="flex flex-col gap-2">
-        {toasts.map((item) => (
+      <ol ref={listRef} className="flex flex-col gap-2">
+        {rendered.map((item) => (
           <ToastCard key={item.id} item={item} />
         ))}
       </ol>

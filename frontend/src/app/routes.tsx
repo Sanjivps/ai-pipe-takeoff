@@ -8,13 +8,20 @@
  *     index                                  -> redirect to "sheets"
  *     sheets | takeoff | activity | settings SheetsTab | TakeoffTab | ActivityTab | SettingsTab
  *   /admin/users                             UsersPage (admins: accounts and roles)
+ *   /dev/ui                                  UI kit gallery (development builds only)
  *   /projects/:projectId/sheets/:sheetId     SheetViewerPage (full screen, no top bar)
  *   *                                        404
  */
 import type { ComponentType } from 'react';
-import { Navigate, Outlet, type RouteObject } from 'react-router-dom';
+import { Navigate, type RouteObject } from 'react-router-dom';
 
-import { AppLayout, FullPageSpinner, NotFoundPage, RouteErrorPage } from '@/components/layout';
+import {
+  AppLayout,
+  FullPageSpinner,
+  NotFoundPage,
+  RootLayout,
+  RouteErrorPage,
+} from '@/components/layout';
 import { devViewerRoutes } from '@/features/viewer/devRoutes';
 
 /** Lazy route module that renders the named export `name` of the imported module. */
@@ -24,7 +31,8 @@ function page<K extends string>(load: () => Promise<Record<K, ComponentType>>, n
 
 export const routes: RouteObject[] = [
   {
-    element: <Outlet />,
+    // Command palette, shortcut sheet and app-wide keys, for app pages and the viewer alike.
+    element: <RootLayout />,
     errorElement: <RouteErrorPage />,
     HydrateFallback: FullPageSpinner,
     children: [
@@ -69,7 +77,10 @@ export const routes: RouteObject[] = [
           },
           // Dev-only UI kit gallery; compiled out of production builds.
           ...(import.meta.env.DEV
-            ? [{ path: '__ui', lazy: page(() => import('@/dev/UiGallery'), 'UiGallery') }]
+            ? [
+                { path: 'dev/ui', lazy: page(() => import('@/dev/UiGallery'), 'UiGallery') },
+                { path: '__ui', element: <Navigate to="/dev/ui" replace /> },
+              ]
             : []),
           { path: '*', element: <NotFoundPage /> },
         ],

@@ -12,7 +12,7 @@ export function NotFoundPage() {
     <EmptyState
       icon={<FileQuestion />}
       title="Page not found"
-      description="The link may be out of date, or the project was deleted."
+      description="The link may be out of date, or what it pointed to was deleted."
       action={
         <Link to="/" className={buttonClasses({ variant: 'primary' })}>
           Go to projects

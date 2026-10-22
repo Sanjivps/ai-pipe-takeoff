@@ -1,8 +1,10 @@
+import { CircleAlert } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 
 import { cn } from '@/lib/cn';
 
 import { FieldContext } from './field-context';
+import { appearMotion } from './motion-classes';
 
 export interface FieldProps {
   label: ReactNode;
@@ -23,6 +25,9 @@ export interface FieldProps {
 }
 
 /**
+ * Label above, control, then help text or the error in its place (DESIGN_SYSTEM.md, Forms).
+ * Errors say how to fix the value ("Enter a waste factor from 0 to 50%").
+ *
  * Label + control + hint/error. Controls from this kit (`Input`, `NumberInput`, `Textarea`,
  * `Select`) pick up the id, aria-describedby and invalid state automatically.
  */
@@ -65,11 +70,12 @@ export function Field({
         </div>
         {children}
         {error ? (
-          <p id={errorId} className="text-xs text-danger-fg">
-            {error}
+          <p id={errorId} className={cn('flex items-start gap-1 text-xs text-danger-fg', appearMotion)}>
+            <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
           </p>
         ) : hint ? (
-          <p id={hintId} className="text-xs text-ink-subtle">
+          <p id={hintId} className="text-xs text-ink-muted">
             {hint}
           </p>
         ) : null}

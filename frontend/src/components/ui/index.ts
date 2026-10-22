@@ -1,8 +1,24 @@
 /** Design-system primitives. Import from '@/components/ui'. */
-export { Badge, type BadgeProps, type BadgeTone } from './Badge';
+export {
+  Badge,
+  CountBadge,
+  StatusBadge,
+  type BadgeProps,
+  type BadgeTone,
+  type StatusBadgeProps,
+} from './Badge';
+export { STATUS_SPECS, type Status, type StatusSpec } from './status';
 export { Button, type ButtonProps } from './Button';
 export { buttonClasses, type ButtonSize, type ButtonVariant } from './button-styles';
-export { Card, CardBody, CardFooter, CardHeader, type CardHeaderProps } from './Card';
+export { Callout, type CalloutProps, type CalloutTone } from './Callout';
+export {
+  Card,
+  CardBody,
+  CardFooter,
+  CardHeader,
+  type CardHeaderProps,
+  type CardProps,
+} from './Card';
 export { Checkbox, type CheckboxProps } from './Checkbox';
 export { ColorDot, type ColorDotProps } from './ColorDot';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
@@ -12,7 +28,12 @@ export {
   DialogContent,
   DialogFooter,
   DialogTrigger,
+  Drawer,
+  DrawerClose,
+  DrawerContent,
+  DrawerTrigger,
   type DialogContentProps,
+  type DrawerContentProps,
 } from './Dialog';
 export {
   DropdownMenu,
@@ -44,13 +65,17 @@ export {
   type SegmentedOption,
 } from './SegmentedControl';
 export { Select, type SelectOption, type SelectOptionGroup, type SelectProps } from './Select';
-export { Skeleton, SkeletonText } from './Skeleton';
+export { DelayedSpinner, Loaded, Skeleton, SkeletonText } from './Skeleton';
+export { AnimatedNumber, StatGroup, StatTile, type StatTileProps } from './StatTile';
 export { Spinner, type SpinnerProps } from './Spinner';
 export { Switch, type SwitchProps } from './Switch';
 export {
+  RowActions,
+  SelectionBar,
   Table,
   TableContainer,
   TableEmptyRow,
+  TableSkeletonRows,
   TBody,
   TD,
   TFoot,
@@ -60,6 +85,7 @@ export {
   type SortDirection,
 } from './Table';
 export {
+  TabIndicator,
   Tabs,
   TabsContent,
   TabsList,
@@ -70,5 +96,13 @@ export {
 } from './Tabs';
 export { Textarea, type TextareaProps } from './Textarea';
 export { ToastProvider, Toaster } from './Toast';
-export { toast, useToast, useToasts, type ToastOptions, type ToastTone } from './toast-store';
+export {
+  toast,
+  useToast,
+  useToastPlacement,
+  useToasts,
+  type ToastOptions,
+  type ToastPlacement,
+  type ToastTone,
+} from './toast-store';
 export { Tooltip, TooltipProvider, type TooltipProps } from './Tooltip';

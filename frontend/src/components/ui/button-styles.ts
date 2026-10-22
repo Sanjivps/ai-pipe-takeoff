@@ -1,18 +1,33 @@
 import { cn } from '@/lib/cn';
 
+/**
+ * Button hierarchy (DESIGN_SYSTEM.md, Buttons):
+ * - `primary`: the one main action of a view (filled accent).
+ * - `secondary`: every other action (bordered, the default).
+ * - `ghost`: toolbars, row actions and low-emphasis actions (no border until hover).
+ * - `danger`: the confirm button of a destructive dialog only.
+ */
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+/** Heights: sm 28, md 32 (default), lg 40 px. */
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const base =
   'focus-ring relative inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded font-medium ' +
-  'transition-colors duration-100 disabled:pointer-events-none disabled:opacity-50 [&_svg]:shrink-0';
+  'transition-[color,background-color,border-color,box-shadow,opacity] duration-fast ease-standard ' +
+  'disabled:pointer-events-none disabled:opacity-50 aria-busy:cursor-progress [&_svg]:shrink-0';
 
 const variants: Record<ButtonVariant, string> = {
-  primary: 'bg-accent text-ink-inverse shadow-xs hover:bg-accent-hover active:bg-accent-active',
+  primary:
+    'bg-accent text-ink-inverse shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(15_23_42/0.16)] ' +
+    'hover:bg-accent-hover active:bg-accent-active',
   secondary:
-    'border border-line-strong bg-surface text-ink shadow-xs hover:bg-subtle hover:border-ink-faint active:bg-muted',
-  ghost: 'text-ink-muted hover:bg-muted hover:text-ink active:bg-line',
-  danger: 'bg-danger text-ink-inverse shadow-xs hover:bg-danger-hover active:bg-danger-hover',
+    'border border-line-strong bg-surface text-ink shadow-xs ' +
+    'hover:border-line-hover hover:bg-subtle active:bg-muted data-[state=open]:bg-muted',
+  ghost:
+    'text-ink-muted hover:bg-muted hover:text-ink active:bg-line/70 data-[state=open]:bg-muted data-[state=open]:text-ink',
+  danger:
+    'bg-danger text-ink-inverse shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(15_23_42/0.16)] ' +
+    'hover:bg-danger-hover active:bg-danger-hover',
 };
 
 const sizes: Record<ButtonSize, string> = {

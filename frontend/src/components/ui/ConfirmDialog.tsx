@@ -21,7 +21,11 @@ export interface ConfirmDialogProps {
   onConfirm: () => void | Promise<unknown>;
 }
 
-/** Ask before an irreversible or significant action. */
+/**
+ * Ask before an irreversible action (delete a project, re-analyze and discard edits).
+ * Reversible actions don't confirm: do them and offer Undo in a toast. Title "Delete {thing}?",
+ * body states the consequence, confirm label is verb + noun ("Delete project").
+ */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -62,7 +66,13 @@ export function ConfirmDialog({
         preventOutsideClose={pending}
         footer={
           <>
-            <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>
+            <Button
+              variant="secondary"
+              onClick={() => onOpenChange(false)}
+              disabled={pending}
+              // A destructive confirm opens with focus on Cancel, so Enter never deletes.
+              data-autofocus={tone === 'danger' ? true : undefined}
+            >
               {cancelLabel}
             </Button>
             <Button

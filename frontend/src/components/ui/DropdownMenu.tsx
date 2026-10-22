@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/cn';
 
+import { floatingMotion } from './motion-classes';
+
 export const DropdownMenu = Menu.Root;
 export const DropdownMenuTrigger = Menu.Trigger;
 export const DropdownMenuGroup = Menu.Group;
@@ -12,6 +14,7 @@ export const DropdownMenuRadioGroup = Menu.RadioGroup;
 const itemBase =
   'relative flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none ' +
   'data-[highlighted]:bg-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0';
+// Highlight is instant (menus are used constantly); only the menu itself animates.
 
 export interface DropdownMenuContentProps {
   children: ReactNode;
@@ -34,7 +37,8 @@ export function DropdownMenuContent({
         sideOffset={4}
         collisionPadding={8}
         className={cn(
-          'z-popover min-w-44 rounded-md border border-line bg-surface p-1 text-ink shadow-popover data-[state=open]:animate-pop-in',
+          'z-popover min-w-44 origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-md border border-line bg-surface p-1 text-ink shadow-popover',
+          floatingMotion,
           className,
         )}
       >
@@ -79,7 +83,7 @@ export function DropdownMenuItem({
         <span className={cn('flex', danger ? 'text-danger' : 'text-ink-subtle')}>{icon}</span>
       ) : null}
       <span className="flex-1 truncate">{children}</span>
-      {shortcut ? <span className="ml-4 flex text-ink-subtle">{shortcut}</span> : null}
+      {shortcut ? <span className="ml-6 flex text-ink-subtle">{shortcut}</span> : null}
     </Menu.Item>
   );
 }

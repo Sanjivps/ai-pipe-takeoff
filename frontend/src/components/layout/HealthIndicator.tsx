@@ -1,53 +1,57 @@
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Sparkles } from 'lucide-react';
 
-import { useHealth } from '@/api/hooks';
 import { Button } from '@/components/ui/Button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Popover';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { cn } from '@/lib/cn';
 
-export type HealthState = 'checking' | 'offline' | 'ai-on' | 'ai-off';
+import { HEALTH_LABELS, useHealthState } from './health';
 
-const LABELS: Record<HealthState, { short: string; dot: string }> = {
-  checking: { short: 'Connecting', dot: 'bg-ink-faint' },
-  offline: { short: 'Server offline', dot: 'bg-danger' },
-  'ai-on': { short: 'AI assist on', dot: 'bg-success' },
-  'ai-off': { short: 'AI assist off', dot: 'bg-ink-faint' },
-};
-
-/** Server reachability + whether vision-LLM assists are available. */
+/**
+ * Server status in the top bar. Quiet when all is well (a small AI-assist icon with details
+ * on click); a red "Server offline" pill when the server can't be reached.
+ */
 export function HealthIndicator({ className }: { className?: string }) {
-  const health = useHealth();
-  const state: HealthState = health.isError
-    ? 'offline'
-    : !health.data
-      ? 'checking'
-      : health.data.llm_available
-        ? 'ai-on'
-        : 'ai-off';
-  const label = LABELS[state];
+  const { state, health } = useHealthState();
+  if (state === 'checking') return null;
+  const label = HEALTH_LABELS[state];
+  const offline = state === 'offline';
+
+  const trigger = (
+    <PopoverTrigger
+      className={cn(
+        'focus-ring inline-flex h-8 items-center gap-2 rounded text-sm transition-colors duration-fast',
+        offline
+          ? 'border border-danger/25 bg-danger-subtle px-2.5 font-medium text-danger-fg hover:bg-danger/10'
+          : 'w-8 justify-center text-ink-subtle hover:bg-muted hover:text-ink data-[state=open]:bg-muted',
+        className,
+      )}
+      aria-label={`Server status: ${label}`}
+    >
+      {offline ? (
+        <>
+          <span aria-hidden="true" className="size-2 rounded-full bg-danger" />
+          <span>{label}</span>
+        </>
+      ) : (
+        <Sparkles
+          aria-hidden="true"
+          className={cn('size-4', state === 'ai-off' && 'opacity-60')}
+        />
+      )}
+    </PopoverTrigger>
+  );
 
   return (
     <Popover>
-      <PopoverTrigger
-        className={cn(
-          'focus-ring inline-flex h-7 items-center gap-2 rounded px-2 text-sm text-ink-muted hover:bg-muted hover:text-ink',
-          className,
-        )}
-        aria-label={`Server status: ${label.short}`}
-      >
-        <span
-          aria-hidden="true"
-          className={cn('size-2 rounded-full', label.dot, state === 'checking' && 'animate-pulse')}
-        />
-        <span className="hidden sm:inline">{label.short}</span>
-      </PopoverTrigger>
+      {offline ? trigger : <Tooltip content={label}>{trigger}</Tooltip>}
       <PopoverContent align="end" className="w-80" aria-label="Server status">
-        {state === 'offline' ? (
+        {offline ? (
           <div className="flex flex-col gap-3">
             <div>
               <p className="text-sm font-medium text-ink">Can’t reach the server</p>
               <p className="mt-1 text-sm text-ink-muted">
-                Start the backend on port 8000. This page reconnects automatically.
+                Changes won’t save until it’s back. This page reconnects on its own.
               </p>
             </div>
             <Button
@@ -60,8 +64,6 @@ export function HealthIndicator({ className }: { className?: string }) {
               Retry now
             </Button>
           </div>
-        ) : state === 'checking' ? (
-          <p className="text-sm text-ink-muted">Checking the server…</p>
         ) : (
           <div className="flex flex-col gap-2">
             <p className="text-sm font-medium text-ink">
@@ -69,8 +71,8 @@ export function HealthIndicator({ className }: { className?: string }) {
             </p>
             <p className="text-sm text-ink-muted">
               {state === 'ai-on'
-                ? 'Legends, fixture schedules and unclear labels are also read by a vision model.'
-                : 'Detection from vector drawings works as usual. To also read legends and schedules with a vision model, set ANTHROPIC_API_KEY on the server.'}
+                ? 'Legends, fixture schedules and unclear labels are also read with AI.'
+                : 'Drawings are analyzed from their linework and text as usual. Reading legends and schedules with AI is turned off on this server; an administrator can turn it on.'}
             </p>
             <p className="num text-xs text-ink-subtle">
               Server version {health.data?.version ?? '—'}

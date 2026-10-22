@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 import { ColorDot } from './ColorDot';
+import { floatingMotion } from './motion-classes';
 import { useFieldControl } from './field-context';
 import { controlClasses, type ControlSize } from './input-styles';
 
@@ -120,6 +121,7 @@ export function Select<V extends string = string>({
           invalid: field.invalid,
           className: cn(
             'flex items-center justify-between gap-2 text-left data-[placeholder]:text-ink-faint',
+            'data-[state=open]:border-accent data-[state=open]:ring-[3px] data-[state=open]:ring-accent/15',
             className,
           ),
         })}
@@ -129,7 +131,10 @@ export function Select<V extends string = string>({
           <SelectPrimitive.Value placeholder={placeholder} />
         </span>
         <SelectPrimitive.Icon asChild>
-          <ChevronDown className="size-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+          <ChevronDown
+            className="size-4 shrink-0 text-ink-subtle transition-transform duration-fast [[data-state=open]>&]:rotate-180"
+            aria-hidden="true"
+          />
         </SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
@@ -140,7 +145,8 @@ export function Select<V extends string = string>({
           collisionPadding={8}
           className={cn(
             'z-popover max-h-[min(360px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden',
-            'rounded-md border border-line bg-surface shadow-popover data-[state=open]:animate-pop-in',
+            'origin-[var(--radix-select-content-transform-origin)] rounded-md border border-line bg-surface shadow-popover',
+            floatingMotion,
             contentClassName,
           )}
         >

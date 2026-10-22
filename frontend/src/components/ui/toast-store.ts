@@ -2,8 +2,13 @@
  * Toast notifications: a tiny external store so toasts can be raised from anywhere —
  * components (`useToast()`), query/mutation callbacks, or plain modules (`toast.error()`).
  * `<Toaster />` (mounted by `ToastProvider`) renders them.
+ *
+ * Rules (DESIGN_SYSTEM.md, Toasts): a toast confirms an action whose result is off-screen
+ * (export, approval, a background job) or offers Undo. Title under ~4 words, same verb as the
+ * button ("Project deleted"). Success and info leave after 4 s (6 s with an action), warnings
+ * after 6 s, errors stay until dismissed. The timer pauses on hover and focus. At most 3 show.
  */
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 export type ToastTone = 'neutral' | 'success' | 'warning' | 'error';
 
@@ -16,7 +21,7 @@ export interface ToastOptions {
   title: string;
   description?: string;
   tone?: ToastTone;
-  /** ms before auto-dismiss; `Infinity` keeps it until dismissed. Default 5 s (errors 8 s). */
+  /** ms before auto-dismiss; `Infinity` keeps it until dismissed. Defaults per tone (above). */
   duration?: number;
   action?: ToastAction;
   /** Reuse an id to replace an existing toast (e.g. progress → done). */
@@ -30,7 +35,7 @@ export interface ToastItem extends Required<Pick<ToastOptions, 'title' | 'tone' 
   createdAt: number;
 }
 
-const MAX_TOASTS = 4;
+const MAX_TOASTS = 3;
 
 let toasts: ToastItem[] = [];
 const listeners = new Set<() => void>();
@@ -59,7 +64,15 @@ export function dismissToast(id: string): void {
 
 export function clearToasts(): void {
   toasts = [];
+  placementStack = [];
   emit();
+  emitPlacement();
+}
+
+function defaultDuration(tone: ToastTone, hasAction: boolean): number {
+  if (tone === 'error') return Infinity;
+  if (tone === 'warning' || hasAction) return 6000;
+  return 4000;
 }
 
 function show(options: ToastOptions): string {
@@ -70,7 +83,7 @@ function show(options: ToastOptions): string {
     title: options.title,
     description: options.description,
     tone,
-    duration: options.duration ?? (tone === 'error' ? 8000 : 5000),
+    duration: options.duration ?? defaultDuration(tone, Boolean(options.action)),
     action: options.action,
     createdAt: Date.now(),
   };
@@ -96,6 +109,15 @@ export const toast = Object.assign(show, {
     show({ ...options, title, description, tone: 'warning' }),
   info: (title: string, description?: string, options?: ShortcutOptions) =>
     show({ ...options, title, description, tone: 'neutral' }),
+  /**
+   * A reversible action that already happened, with Undo: `toast.undo('Pipe deleted', restore)`.
+   * Use instead of a confirm dialog when the action can be undone.
+   */
+  undo: (
+    title: string,
+    onUndo: () => void,
+    options?: Omit<ShortcutOptions, 'action'> & { description?: string },
+  ) => show({ ...options, title, tone: 'neutral', action: { label: 'Undo', onClick: onUndo } }),
   dismiss: dismissToast,
   clear: clearToasts,
 });
@@ -110,4 +132,42 @@ export function useToast(): ToastApi {
 /** Current toasts (re-renders on change). */
 export function useToasts(): ToastItem[] {
   return useSyncExternalStore(subscribeToasts, getToasts, getToasts);
+}
+
+// ------------------------------------------------------------------ placement
+
+export type ToastPlacement = 'bottom-right' | 'bottom-center';
+
+let placementStack: ToastPlacement[] = [];
+const placementListeners = new Set<() => void>();
+function emitPlacement() {
+  for (const listener of placementListeners) listener();
+}
+function subscribePlacement(listener: () => void) {
+  placementListeners.add(listener);
+  return () => placementListeners.delete(listener);
+}
+function getPlacement(): ToastPlacement {
+  return placementStack[placementStack.length - 1] ?? 'bottom-right';
+}
+
+/** Where toasts appear (re-renders on change). */
+export function useToastPlacementValue(): ToastPlacement {
+  return useSyncExternalStore(subscribePlacement, getPlacement, getPlacement);
+}
+
+/**
+ * Move toasts while the calling component is mounted, e.g. the sheet viewer uses
+ * `useToastPlacement('bottom-center')` so toasts don't cover the inspector.
+ */
+export function useToastPlacement(placement: ToastPlacement): void {
+  useEffect(() => {
+    placementStack = [...placementStack, placement];
+    emitPlacement();
+    return () => {
+      const i = placementStack.lastIndexOf(placement);
+      placementStack = placementStack.filter((_, j) => j !== i);
+      emitPlacement();
+    };
+  }, [placement]);
 }

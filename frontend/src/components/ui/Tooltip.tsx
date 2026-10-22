@@ -3,6 +3,7 @@ import { useContext, type ReactNode } from 'react';
 
 import { cn } from '@/lib/cn';
 
+import { tooltipMotion } from './motion-classes';
 import { TooltipProviderContext } from './tooltip-context';
 
 export interface TooltipProviderProps {
@@ -33,7 +34,10 @@ export interface TooltipProps {
   className?: string;
 }
 
-/** Short hint on hover/focus. Never put essential information only in a tooltip. */
+/**
+ * Short hint on hover/focus: one line, plus its shortcut (`shortcut={<Kbd>P</Kbd>}`). Never put
+ * essential information only in a tooltip; longer content goes in a Popover.
+ */
 export function Tooltip({
   content,
   children,
@@ -56,13 +60,13 @@ export function Tooltip({
           sideOffset={6}
           collisionPadding={8}
           className={cn(
-            'z-popover flex max-w-xs items-center gap-2 rounded bg-ink px-2 py-1 text-xs text-ink-inverse',
-            'data-[state=delayed-open]:animate-fade-in',
+            'z-popover flex max-w-xs origin-[var(--radix-tooltip-content-transform-origin)] items-center gap-2 rounded bg-ink px-2 py-1 text-xs font-medium text-ink-inverse shadow-popover',
+            tooltipMotion,
             className,
           )}
         >
           <span>{content}</span>
-          {shortcut ? <span className="text-ink-faint">{shortcut}</span> : null}
+          {shortcut ? <span className="flex text-ink-faint [&_kbd]:border-ink-muted [&_kbd]:bg-ink-muted/40 [&_kbd]:text-ink-inverse [&_kbd]:shadow-none">{shortcut}</span> : null}
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>

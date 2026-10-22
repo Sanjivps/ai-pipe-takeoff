@@ -64,16 +64,19 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
       <span
         aria-hidden="true"
         className={cn(
-          'pointer-events-none flex size-4 items-center justify-center rounded-sm border transition-colors duration-100',
-          'peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40 peer-focus-visible:ring-offset-1',
+          'pointer-events-none flex size-4 items-center justify-center rounded-sm border shadow-xs',
+          'transition-[background-color,border-color,box-shadow] duration-fast ease-standard',
+          'peer-hover:border-line-hover peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50 peer-focus-visible:ring-offset-2',
           'peer-disabled:opacity-50',
-          on ? 'border-accent bg-accent text-ink-inverse' : 'border-line-strong bg-surface',
+          on
+            ? 'border-accent bg-accent text-ink-inverse peer-hover:border-accent-hover peer-hover:bg-accent-hover'
+            : 'border-line-strong bg-surface',
         )}
       >
         {indeterminate ? (
-          <Minus className="size-3" strokeWidth={3} />
+          <Minus className="size-3 duration-fast animate-in zoom-in-50" strokeWidth={3} />
         ) : checked ? (
-          <Check className="size-3" strokeWidth={3} />
+          <Check className="size-3 duration-fast animate-in zoom-in-50" strokeWidth={3} />
         ) : null}
       </span>
     </span>
@@ -94,7 +97,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
           {label}
         </label>
         {description ? (
-          <p id={descriptionId} className="text-xs text-ink-subtle">
+          <p id={descriptionId} className="text-xs text-ink-muted">
             {description}
           </p>
         ) : null}

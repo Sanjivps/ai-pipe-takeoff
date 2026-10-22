@@ -41,14 +41,16 @@ export function Switch({
       aria-label={aria['aria-label']}
       aria-describedby={descriptionId}
       className={cn(
-        'focus-ring peer relative inline-flex shrink-0 cursor-pointer items-center rounded-full transition-colors duration-100',
-        'bg-line-strong data-[state=checked]:bg-accent disabled:cursor-not-allowed disabled:opacity-50',
+        'focus-ring peer relative inline-flex shrink-0 cursor-pointer items-center rounded-full',
+        'shadow-[inset_0_1px_2px_rgb(15_23_42/0.12)] transition-colors duration-fast ease-standard',
+        'bg-line-strong hover:bg-line-hover data-[state=checked]:bg-accent data-[state=checked]:hover:bg-accent-hover',
+        'disabled:cursor-not-allowed disabled:opacity-50',
         size === 'sm' ? 'h-4 w-7' : 'h-5 w-9',
       )}
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          'pointer-events-none block rounded-full bg-surface shadow-sm transition-transform duration-100',
+          'pointer-events-none block rounded-full bg-surface shadow-sm transition-transform duration-fast ease-out',
           size === 'sm'
             ? 'size-3 translate-x-0.5 data-[state=checked]:translate-x-3.5'
             : 'size-4 translate-x-0.5 data-[state=checked]:translate-x-[18px]',
@@ -72,7 +74,7 @@ export function Switch({
           {label}
         </label>
         {description ? (
-          <p id={descriptionId} className="text-xs text-ink-subtle">
+          <p id={descriptionId} className="text-xs text-ink-muted">
             {description}
           </p>
         ) : null}

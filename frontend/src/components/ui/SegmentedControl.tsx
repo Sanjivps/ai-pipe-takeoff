@@ -3,6 +3,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 import { Tooltip } from './Tooltip';
+import { useIndicator } from './use-indicator';
 
 export interface SegmentedOption<V extends string> {
   value: V;
@@ -43,6 +44,8 @@ export function SegmentedControl<V extends string>({
   ...aria
 }: SegmentedControlProps<V>) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
+  const groupRef = useRef<HTMLDivElement>(null);
+  const thumb = useIndicator(groupRef, '[role=radio][aria-checked=true]', 'both');
   const enabled = options.filter((o) => !o.disabled);
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: V) => {
@@ -65,14 +68,24 @@ export function SegmentedControl<V extends string>({
 
   return (
     <div
+      ref={groupRef}
       role="radiogroup"
       aria-label={aria['aria-label']}
+      data-indicator={thumb.ready ? 'ready' : undefined}
       className={cn(
-        'inline-flex items-center gap-0.5 rounded border border-line bg-muted p-0.5',
+        'group/seg relative isolate inline-flex items-center gap-0.5 rounded border border-line bg-muted p-0.5',
         fullWidth && 'flex w-full',
         className,
       )}
     >
+      {thumb.style ? (
+        // The selected "thumb" slides between options (180 ms); it sits under the labels.
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-0 -z-10 rounded-sm bg-surface shadow-sm ring-1 ring-ink/[0.04] duration-base ease-out"
+          style={thumb.style}
+        />
+      ) : null}
       {options.map((option, i) => {
         const selected = option.value === value;
         const button = (
@@ -93,12 +106,14 @@ export function SegmentedControl<V extends string>({
             onClick={() => onValueChange(option.value)}
             onKeyDown={(e) => onKeyDown(e, value)}
             className={cn(
-              'focus-ring inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-sm font-medium transition-colors duration-100',
+              'focus-ring inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-sm font-medium transition-colors duration-fast ease-standard',
               'disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
               size === 'sm' ? 'h-6 px-2 text-xs' : 'h-7 px-2.5 text-sm',
               iconOnly && (size === 'sm' ? 'w-6 px-0' : 'w-7 px-0'),
               fullWidth && 'flex-1',
-              selected ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink',
+              selected
+                ? 'bg-surface text-ink shadow-sm group-data-[indicator=ready]/seg:bg-transparent group-data-[indicator=ready]/seg:shadow-none'
+                : 'text-ink-muted hover:text-ink',
             )}
           >
             {option.icon}
