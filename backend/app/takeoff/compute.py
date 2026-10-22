@@ -690,7 +690,7 @@ def _pipe_line(system: str, size: Optional[float], existing: bool, acc: _PipeAcc
     extended = round(lf_waste * acc.unit_cost, 2) if acc.unit_cost else None
     label = size_label(size)
     material_text = acc.material or "Pipe"
-    head = f"{label} {material_text}" if label else f"{material_text} (unsized)"
+    head = f"{label} {material_text}" if label else f"{material_text}, no size"
     if existing:
         head = f"(E) {head}"
     return TakeoffLine(
@@ -725,7 +725,7 @@ def _hanger_line(
     refs: Sequence[ItemRef] = (),
 ) -> TakeoffLine:
     label = size_label(size)
-    head = f"{label} {HANGER_DESCRIPTION}" if label else f"{HANGER_DESCRIPTION} (unsized pipe)"
+    head = f"{label} {HANGER_DESCRIPTION}" if label else f"{HANGER_DESCRIPTION}, no size"
     if existing:
         head = f"(E) {head}"
     return TakeoffLine(

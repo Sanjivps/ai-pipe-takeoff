@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -261,7 +262,7 @@ def riser_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[Fitting
         lf = round(g["lf"], 2)
         lf_waste = round(g["lf"] * (1.0 + waste_pct / 100.0), 2)
         label = size_label(size)
-        head = f"{label} {material or 'Pipe'}" if label else f"{material or 'Pipe'} (unsized)"
+        head = f"{label} {material or 'Pipe'}" if label else f"{material or 'Pipe'}, no size"
         if existing:
             head = f"(E) {head}"
         lines.append(TakeoffLine(
@@ -372,6 +373,14 @@ def _lf_text(total: float, plan: float, vertical: float) -> str:
     return f"{total:,.2f} LF of pipe ({plan:,.2f} plan + {vertical:,.2f} vertical)"
 
 
+def short_rule_name(name: str) -> str:
+    """A coupling rule's name without its parenthetical, for descriptions and bases that put it
+    in parentheses themselves: "Plastic (PVC / CPVC / ABS)" -> "Plastic" (no nested brackets in
+    '2" Coupling (Plastic) — Sanitary / Waste'). The full name when nothing else is left."""
+    short = re.sub(r"\s*\([^()]*\)", "", name or "").strip()
+    return short or (name or "").strip()
+
+
 def coupling_lines(ctx: Any, pipe_lines: Sequence[TakeoffLine], counted_fittings: Sequence[FittingOut],
                    pipes: Sequence[PipeOut], settings: ProjectSettings, resolve: Resolve
                    ) -> tuple[list[TakeoffLine], list[str]]:
@@ -451,12 +460,13 @@ def coupling_lines(ctx: Any, pipe_lines: Sequence[TakeoffLine], counted_fittings
             parts.append(f"{ends} for fitting ends")
         label = size_label(size)
         head = f"{label} Coupling" if label else "Coupling"
+        rule_name = short_rule_name(rule.name)
         lines.append(TakeoffLine(
             category="fitting", system=system, system_name=_system_name(system),
-            description=f"{head} ({rule.name}) — {_system_name(system)}", item_type=COUPLING, size_in=size,
+            description=f"{head} ({rule_name}) — {_system_name(system)}", item_type=COUPLING, size_in=size,
             size_label=label, material=material or None, quantity=float(n), unit="EA", quantity_with_waste=float(n),
             sheets=sorted(_apportion(n, a.weights)), by_sheet=_apportion(n, a.weights),
-            basis=f"{' + '.join(parts)} ({rule.name} rule)",
+            basis=f"{' + '.join(parts)} ({rule_name} rule)",
         ))
     warnings = []
     if unmatched:

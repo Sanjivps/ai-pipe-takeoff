@@ -16,7 +16,7 @@ from takeoff_helpers import fitting, pipe, settings, sheet
 from app.schemas import FittingOut, LevelSetting, PipeOut
 from app.schemas_risers import CouplingRule, LevelOut, RiserInfo
 from app.takeoff.compute import build_takeoff
-from app.takeoff.vertical import fitting_ends, stick_count
+from app.takeoff.vertical import fitting_ends, short_rule_name, stick_count
 
 GENERATED = Path(__file__).resolve().parent / "fixtures" / "generated"
 
@@ -127,6 +127,20 @@ def test_couplings_per_stick_and_per_fitting_end():
     t = build_takeoff("p", [a], pipes, fits, [], settings(couplings=True, coupling_rules=rules))
     assert [line.system for line in _lines(t, "coupling")] == ["CW"]
     assert any("No coupling rule matches" in w for w in t.warnings)
+
+
+def test_coupling_text_has_no_nested_parentheses():
+    """Exports print the description and basis as they are: '2" Coupling (Plastic) — …' and
+    '(Plastic rule)', not 'Coupling (Plastic (PVC / CPVC / ABS))'."""
+    assert short_rule_name("Plastic (PVC / CPVC / ABS)") == "Plastic"
+    assert short_rule_name("No-hub cast iron") == "No-hub cast iron"
+    assert short_rule_name("(PVC)") == "(PVC)"  # nothing else left: keep the name
+    a = sheet("P1.0")
+    t = build_takeoff("p", [a], [pipe(a.id, 41.0, "SAN", 2.0, material="PVC DWV Sch 40")], [], [],
+                      settings(couplings=True))
+    (cpl,) = _lines(t, "coupling")
+    assert cpl.description == '2" Coupling (Plastic) — Sanitary / Waste'
+    assert cpl.basis.endswith("(Plastic rule)") and "((" not in cpl.basis and "))" not in cpl.description
 
 
 def test_fitting_totals_agree_with_computed_couplings_reported_apart():
