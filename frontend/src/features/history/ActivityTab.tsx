@@ -84,7 +84,8 @@ export function ActivityTab() {
   ];
 
   const links = (event: AuditEventOut) => {
-    const live = event.sheet_id != null && sheetIds.has(event.sheet_id);
+    // Links only for sheets still in the project (known once the sheet list is in).
+    const live = event.sheet_id != null && sheets.data != null && sheetIds.has(event.sheet_id);
     const ids = live ? eventItemIds(event) : [];
     return {
       sheetHref: live ? `/projects/${projectId}/sheets/${event.sheet_id}` : null,
@@ -139,7 +140,9 @@ export function ActivityTab() {
         ) : null}
       </div>
 
-      {history.isPending ? (
+      {/* The rows' sheet links and "Show on drawing" lines depend on the sheet list: the
+          skeleton stays until it is in (or failed), so no row grows a line after it lands. */}
+      {history.isPending || sheets.isPending ? (
         <ActivitySkeleton />
       ) : history.isError ? (
         <ErrorPanel
@@ -336,8 +339,11 @@ function ActivityRow({
             {hasDetails ? (
               <button
                 type="button"
+                // Named after its entry ("Details: Changed 3 items on M1.0"), the visible word
+                // first, so a list of buttons doesn't read "Details" eight times.
+                aria-label={`Details: ${summary}`}
                 aria-expanded={open}
-                aria-controls={detailsId}
+                aria-controls={open ? detailsId : undefined}
                 onClick={() => setOpen((o) => !o)}
                 className="focus-ring -ml-0.5 inline-flex items-center gap-0.5 rounded-sm font-medium text-ink-muted hover:text-ink"
               >
@@ -354,6 +360,7 @@ function ActivityRow({
             {drawingHref ? (
               <Link
                 to={drawingHref}
+                aria-label={`Show on drawing: ${summary}`}
                 className="focus-ring inline-flex items-center gap-1 rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline [&_svg]:size-3.5"
               >
                 <Eye aria-hidden="true" />

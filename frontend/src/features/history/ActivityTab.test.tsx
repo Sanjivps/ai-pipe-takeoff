@@ -94,7 +94,10 @@ describe('ActivityTab', () => {
       'href',
       `/projects/${PROJECT_ID}/sheets/s1`,
     );
-    const show = within(first).getByRole('link', { name: 'Show on drawing' });
+    // Named after its entry, so several rows' links don't read alike.
+    const show = within(first).getByRole('link', {
+      name: 'Show on drawing: Changed 2" Vent pipe to 3"',
+    });
     expect(show.getAttribute('href')).toContain('highlight=pipe-1');
     expect(show.getAttribute('href')).toContain('from=activity');
 
@@ -102,7 +105,9 @@ describe('ActivityTab', () => {
     const bulk = items[1]!;
     expect(bulk).toHaveTextContent('4 items');
     expect(
-      within(bulk).getByRole('link', { name: 'Show on drawing' }).getAttribute('href'),
+      within(bulk)
+        .getByRole('link', { name: /^Show on drawing: / })
+        .getAttribute('href'),
     ).toContain('highlight=f1%2Cf2%2Cf3%2Cf4');
 
     // A sheet that is gone is named, not linked.
@@ -171,10 +176,16 @@ describe('ActivityTab', () => {
     const row = within(today).getByRole('listitem');
     expect(row).toHaveTextContent('Deleted 3" Sanitary / Waste 90° Elbow');
     expect(within(row).queryByText('Size')).not.toBeInTheDocument();
-    const details = within(row).getByRole('button', { name: 'Details' });
+    // Named after its entry, the visible word first.
+    const details = within(row).getByRole('button', {
+      name: 'Details: Deleted 3" Sanitary / Waste 90° Elbow',
+    });
     expect(details).toHaveAttribute('aria-expanded', 'false');
+    // It points at the change table only while that is shown.
+    expect(details).not.toHaveAttribute('aria-controls');
     await user.click(details);
     expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(details.getAttribute('aria-controls')!)).toBeInTheDocument();
     expect(within(row).getByText('Size')).toBeInTheDocument();
     expect(within(row).getByText('Work')).toBeInTheDocument();
   });
