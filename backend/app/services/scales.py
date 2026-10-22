@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Pipe, Sheet
 from app.pipeline import scale_views
+from app.pipeline.scale_views import scanned_half_size_warning
 from app.schemas import ScaleOut, ScaleSet
 from app.services.errors import InvalidInput
 from app.services.geometry import bbox_area, polyline_length
@@ -224,6 +225,11 @@ def apply_scale(session: Session, sheet: Sheet, req: ScaleSet) -> None:
     old_sheet_scale = coerce_scale(sheet.scale)
     old_scale, view_title = old_sheet_scale, None
 
+    # The estimator just verified the scale: the detector's doubts about it no longer apply
+    # (the sheet's, and the scanned-print warning of a traced half-size scan).
+    settled = {old_sheet_scale.get("warning")}
+    if sheet.is_raster:
+        settled.add(scanned_half_size_warning(float(sheet.width or 0), float(sheet.height or 0)))
     if req.view_id is not None:
         target = next((v for v in views if v.get("id") == req.view_id), None)
         if target is None:
@@ -235,14 +241,20 @@ def apply_scale(session: Session, sheet: Sheet, req: ScaleSet) -> None:
             sheet.scale = dict(primary)
         elif not _positive(old_sheet_scale["pts_per_ft"]) and not new["nts"]:
             sheet.scale = dict(new)
+        # Only once no measured view is left on a guessed scale (another view of a half-size
+        # print still has the doubt the sheet warning describes).
+        measured = [v for v in views if not v["scale"]["nts"] and _positive(v["scale"]["pts_per_ft"])]
+        if not all(v["scale"].get("source") == "calibrated" for v in measured):
+            settled = set()
+        else:
+            settled.add(old_scale.get("warning"))
     else:
         for v in _sheet_wide_targets(views, new, old_sheet_scale):
             v["scale"] = dict(new)
         sheet.scale = dict(new)
-        # The estimator just verified the scale: drop the detector's scale warning.
-        old_warning = old_sheet_scale.get("warning")
-        if old_warning:
-            sheet.warnings = [w for w in (sheet.warnings or []) if w != old_warning]
+    settled.discard(None)
+    if settled:
+        sheet.warnings = [w for w in (sheet.warnings or []) if w not in settled]
     sheet.views = views
     recompute_sheet_lengths(session, sheet)
     _record_scale(session, sheet, req, new, old_scale, view_title)

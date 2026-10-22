@@ -285,7 +285,9 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   ("Automatic analysis could not finish tracing the pipes on this sheet …"). Exception types
   and other technical detail go to the server log only. A scanned sheet of a half-size format
   (11x17, 12x18, 15x21) starts with `scale.warning` (also in `warnings`) asking for a
-  calibration; setting the scale clears it.
+  calibration; setting the sheet's scale clears it, and so does calibrating views one by one
+  once every measured view is calibrated. Until then the takeoff keeps one scale warning per
+  view still on a guessed scale ("P1.1 (LEVEL 2 PLAN): …").
 * **Scanned sheets** (`SheetOut.is_raster`; `DocumentOut.kind` `vector` / `raster` / `mixed`):
   with `SCAN_DETECTION` on, a scan is traced from the image and analyzed like a vector sheet
   (`has_vector` true once traced). Every item found on it has `confidence` capped at 0.55, below

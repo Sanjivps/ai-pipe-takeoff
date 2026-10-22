@@ -954,6 +954,61 @@ def test_sheet_scale_keeps_views_with_their_own_scale(client, analyzed):
     assert sheet["views"][0]["scale"]["pts_per_ft"] == pytest.approx(36.0)
 
 
+HALF = "Scale guessed from the half-size print: lengths may be off by 2x. Calibrate a known dimension."
+
+
+def _doubted_views(sid: str, *pts: float, raster_note: str | None = None) -> None:
+    """Views (all 'measured' with the half-size doubt) side by side, the sheet on the first's scale."""
+    width = 1224 / len(pts)
+    views = [{**_view(i + 1, (i * width, 0, (i + 1) * width, 792), pts_per_ft=ppf, warning=HALF, source="measured"),
+              "title": f"LEVEL {i + 1} PLAN"} for i, ppf in enumerate(pts)]
+    _set_views(sid, views, scales.coerce_scale({"pts_per_ft": pts[0], "warning": HALF, "source": "measured"}))
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        sheet.warnings = [*sheet.warnings, HALF, *([raster_note] if raster_note else [])]
+
+
+def _scale_notes(client, pid: str) -> list[str]:
+    return [w for w in client.get(f"/api/projects/{pid}/takeoff").json()["warnings"] if "half-size" in w]
+
+
+def test_calibrating_one_view_keeps_the_other_views_scale_warning(client, analyzed):
+    sid, pid = analyzed["plan"]["id"], analyzed["plan"]["project_id"]
+    _doubted_views(sid, 9.0, 9.0)
+    for x in (100, 900):
+        client.post(f"/api/sheets/{sid}/pipes", json={"points": [[x, 600], [x + 90, 600]], "system": "CW"})
+    assert len(_scale_notes(client, pid)) == 1
+
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/4" = 1\'-0"', "view_id": 1}).json()
+    assert [v["scale"]["source"] for v in sheet["views"]] == ["calibrated", "measured"]
+    assert HALF in sheet["warnings"]  # view 2 still uses the guess
+    notes = _scale_notes(client, pid)
+    assert len(notes) == 1 and "(LEVEL 2 PLAN)" in notes[0], notes
+
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/4" = 1\'-0"', "view_id": 2}).json()
+    assert HALF not in sheet["warnings"] and _scale_notes(client, pid) == []
+
+
+def test_whole_sheet_calibration_keeps_a_view_with_its_own_doubted_scale(client, analyzed):
+    sid, pid = analyzed["plan"]["id"], analyzed["plan"]["project_id"]
+    _doubted_views(sid, 9.0, 18.0)
+    client.post(f"/api/sheets/{sid}/pipes", json={"points": [[900, 600], [990, 600]], "system": "CW"})
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/8" = 1\'-0"'}).json()
+    assert [v["scale"]["source"] for v in sheet["views"]] == ["calibrated", "measured"]
+    notes = _scale_notes(client, pid)
+    assert len(notes) == 1 and "(LEVEL 2 PLAN)" in notes[0], notes
+
+
+def test_whole_sheet_calibration_of_a_traced_scan_drops_the_half_size_sentence(client, analyzed):
+    raster = analyzed["raster"]
+    half = ("This scanned sheet is 11x17, which is usually a half-size print. Calibrate from a known "
+            "dimension instead of using the printed scale.")
+    assert half in raster["warnings"]
+    _doubted_views(raster["id"], 9.0)  # traced: the views carry the measured scale's own doubt
+    sheet = client.post(f"/api/sheets/{raster['id']}/scale", json={"preset": '1/8" = 1\'-0"'}).json()
+    assert half not in sheet["warnings"] and HALF not in sheet["warnings"]
+
+
 def test_scale_out_of_range_is_rejected(client, analyzed):
     sid = analyzed["plan"]["id"]
     for body in ({"pts_per_ft": 1e-300}, {"pts_per_ft": 20000},

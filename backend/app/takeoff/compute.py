@@ -431,10 +431,14 @@ def build_takeoff(
     include_existing: bool | None = None,
     *,
     filenames: Mapping[str, str] | None = None,
+    context_sheets: Sequence[SheetOut] | None = None,
 ) -> Takeoff:
     """Compute the project takeoff (see module docstring for the rules).
 
     ``filenames`` (document id -> file name) tells apart sheets that share a number.
+    ``context_sheets``: every sheet of the project when ``sheets`` is a selection (a
+    sheet-filtered takeoff): the floor elevations and riser-diagram labels of the vertical
+    pipe come from the whole set, the riser marks from the selected sheets only.
     Never raises on bad item data: an item that cannot be interpreted is skipped
     and reported in ``Takeoff.warnings``.
     """
@@ -466,7 +470,8 @@ def build_takeoff(
     derived: list[TakeoffLine] = []
     try:
         resolve = lambda system, size, material: _resolve_material(ctx.rules, system, size, material)  # noqa: E731
-        derived, notes = vertical.riser_lines(ctx, sheets, fittings, pipes, settings, waste_pct, resolve)
+        derived, notes = vertical.riser_lines(ctx, context_sheets or sheets, fittings, pipes, settings, waste_pct,
+                                              resolve)
         couplings, more = vertical.coupling_lines(ctx, pipe_lines + derived, ctx.counted_fittings, pipes, settings,
                                                   resolve)
         derived += couplings
@@ -1000,9 +1005,26 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
                 f"{_verb(t.repeat_pipes, 'is', 'are')} not counted because those views repeat the plans. Draw "
                 "vertical runs by hand to include them."
             )
-        if has_scale and sheet.scale.warning and sheet.scale.source != "calibrated":
-            note = sheet.scale.warning.strip()
-            warnings.add(f"{label}: {note}" if note.endswith((".", "!", "?")) else f"{label}: {note}.")
+        for where, note in _scale_doubts(sheet, has_scale):
+            text = f"{label}{where}: {note}"
+            warnings.add(text if note.endswith((".", "!", "?")) else f"{text}.")
+
+
+def _scale_doubts(sheet: SheetOut, has_scale: bool) -> list[tuple[str, str]]:
+    """(" (view title)" or "", warning) for the detector's scale doubts the estimator has not
+    settled: the sheet's, then each measured view's that is not calibrated. Calibrating one
+    view of a half-size print leaves the warning of every other view that still uses the guess."""
+    out: dict[str, str] = {}
+    if has_scale and sheet.scale.warning and sheet.scale.source != "calibrated":
+        out.setdefault(sheet.scale.warning.strip(), "")
+    for v in sheet.views:
+        vs = v.scale
+        ppf = vs.pts_per_ft
+        if (vs.warning and vs.source != "calibrated" and not vs.nts and ppf is not None and math.isfinite(ppf)
+                and ppf > 0 and v.reference is None):
+            title = (v.title or "").strip()
+            out.setdefault(vs.warning.strip(), f" ({title})" if title and len(sheet.views) > 1 else "")
+    return [(where, note) for note, where in out.items() if note]
 
 
 # --------------------------------------------------------------- sort / summary
