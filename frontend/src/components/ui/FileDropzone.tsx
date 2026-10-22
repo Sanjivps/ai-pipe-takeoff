@@ -32,6 +32,9 @@ export interface FileDropzoneProps {
 /**
  * Drag-and-drop or click to choose files. Keyboard: focus and press Enter/Space.
  * Validation happens here; the caller receives only accepted files.
+ *
+ * Type is fixed (title 14px semibold, hint 13px muted; compact: 13px medium over 12px): pass
+ * plain text as `title` and `hint`, and set only the height or padding through `className`.
  */
 export function FileDropzone({
   onFiles,
@@ -138,12 +141,20 @@ export function FileDropzone({
         >
           <Upload />
         </span>
-        <span className="flex flex-col gap-0.5">
-          <span id={titleId} className="text-sm font-medium text-ink">
+        {/* One type scale wherever it sits (drawing set, manual takeoff, Excel template): only
+            the height changes with the context, through className. */}
+        <span className={cn('flex flex-col', compact ? 'gap-0.5' : 'max-w-xl gap-1')}>
+          <span
+            id={titleId}
+            className={cn('text-ink', compact ? 'text-sm font-medium' : 'text-base font-semibold')}
+          >
             {dragging ? 'Drop to upload' : title}
           </span>
           {hint ? (
-            <span id={hintId} className="text-xs text-ink-subtle">
+            <span
+              id={hintId}
+              className={cn(compact ? 'text-xs text-ink-subtle' : 'text-sm text-ink-muted')}
+            >
               {hint}
             </span>
           ) : null}

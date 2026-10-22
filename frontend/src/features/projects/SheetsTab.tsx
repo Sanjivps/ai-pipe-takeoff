@@ -226,18 +226,14 @@ function FirstUpload({
         maxSizeBytes={maxBytes}
         onFiles={onFiles}
         onReject={(rejections) => reportRejections(rewordRejections(rejections))}
-        title={
-          <span className="text-lg font-semibold text-ink">
-            Drop the drawing set here, or choose a file
-          </span>
-        }
+        title="Drop the drawing set here, or choose a file"
         hint={
-          <span className="mx-auto block max-w-xl text-sm">
+          <>
             {DRAWING_FORMATS} up to {formatBytes(maxBytes)}
             {maxPages ? ` and ${formatInteger(maxPages)} pages` : ''}. Drawings exported from CAD
             give the best results. Scanned sets work too: pipe is traced from the images, and you
             check every item.
-          </span>
+          </>
         }
         className="py-16"
       />
