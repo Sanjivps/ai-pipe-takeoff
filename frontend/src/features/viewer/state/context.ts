@@ -10,7 +10,8 @@ import type { SheetDetail } from '@/api/types';
 import type { ReferenceRule } from '@/lib/referenceViews';
 
 import type { HitIndex, ItemFilter } from '../lib/hitTest';
-import type { ItemKey, ItemLookup } from '../lib/items';
+import type { AnyItem, ItemKey, ItemLookup } from '../lib/items';
+import type { TakeoffScope } from '../lib/takeoffScope';
 import type { VertexIndex } from '../lib/snapping';
 import type { ViewerActions } from './useViewerActions';
 import type { ViewerStore } from './store';
@@ -45,6 +46,19 @@ export interface ViewerModel {
    * another sheet or plan; `lib/referenceViews.ts`). Absent until the project's sheets load.
    */
   reference?: ReferenceRule;
+  /** What of this sheet the takeoff counts (its repeat views, reference rule, existing work). */
+  scope: TakeoffScope;
+  /**
+   * Does the takeoff count this item (`countsInTakeoff`)? Only then is its review flag one of
+   * the sheet's items to review: the queue, the header count, the table's Needs review filter
+   * and every status label use it, so an item outside the count never reads "Needs review".
+   */
+  countsForReview: (entry: AnyItem) => boolean;
+  /**
+   * The scope is final: the project's sheets (the reference rule) and settings (existing
+   * work) have loaded. `?review=1` waits for it before picking the first item.
+   */
+  scopeReady: boolean;
 }
 
 export const ViewerServicesContext = createContext<ViewerServices | null>(null);

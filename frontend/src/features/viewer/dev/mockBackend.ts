@@ -236,6 +236,7 @@ function createPipe(detail: SheetDetail, body: PipeCreate): PipeOut | Response {
     size_label: body.size_in == null ? null : formatSize(body.size_in),
     existing: body.existing ?? false,
     material: body.material ?? null,
+    material_source: body.material ? 'Estimator' : null,
     length_ft: pipeLength(detail.sheet, body.points),
     view_id: null,
     style: null,

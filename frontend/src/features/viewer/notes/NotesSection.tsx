@@ -113,6 +113,15 @@ function NoteBlock({
   );
 }
 
+/**
+ * A keyed note as a screen reader should hear it: the drawing's capitals in title case (some
+ * readers spell out words in capitals), without its own closing period (the name goes on
+ * with ". Show 1 place on the drawing").
+ */
+function spokenNote(text: string): string {
+  return displayTitle(text.trim()).replace(/[.\s]+$/, '');
+}
+
 function KeyedItem({
   data,
   item,
@@ -165,7 +174,7 @@ function KeyedItem({
         type="button"
         onClick={locate}
         aria-pressed={active}
-        aria-label={`${label}: ${item.text}. Show ${pluralize(boxes.length, 'place')} on the drawing`}
+        aria-label={`${label}: ${spokenNote(item.text)}. Show ${pluralize(boxes.length, 'place')} on the drawing`}
         className={cn(
           'focus-ring group flex w-full gap-2 rounded px-1 py-0.5 text-left text-xs text-ink-muted hover:bg-muted',
           active && 'bg-muted text-ink',

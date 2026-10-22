@@ -37,7 +37,7 @@ export function MultiInspector({
   keys: readonly ItemKey[];
 }) {
   const { actions, editor, readOnly = false } = useViewerServices();
-  const { reference } = useViewerModel();
+  const { reference, countsForReview } = useViewerModel();
   const sizeId = useId();
   const typeId = useId();
 
@@ -54,7 +54,8 @@ export function MultiInspector({
   const onlyFixtures = fixtures.length > 0 && pipes.length === 0 && fittings.length === 0;
   const fittingType = shared(fittings.map((f) => f.type));
   const fixtureType = shared(fixtures.map((f) => f.type));
-  const flagged = entries.filter(needsReview).length;
+  // Flagged items the takeoff counts: the ones the header's Needs review count holds.
+  const flagged = entries.filter((e) => needsReview(e) && countsForReview(e)).length;
   const unverified = entries.filter(awaitingVerification).length;
   const totalFt = pipes.reduce((sum, p) => sum + (p.length_ft ?? 0), 0);
   const referenceCount = entries.filter((e) => itemReference(reference, e.kind, e.item)).length;

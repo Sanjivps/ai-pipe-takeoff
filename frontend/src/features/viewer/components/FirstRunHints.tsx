@@ -100,7 +100,8 @@ const DETECTED: readonly Step[] = [
     body: (
       <>
         Click <B>Needs review</B> at the top, or press <Kbd>N</Kbd>, to go to each item that needs a
-        look. Fix its system or size on the right, then press <Kbd>↵</Kbd> to verify it.
+        look. Fix its system or size on the right (<Kbd>I</Kbd> takes you there), then press{' '}
+        <Kbd>↵</Kbd> to verify it.
       </>
     ),
   },
@@ -190,12 +191,18 @@ function useTriggers(): Record<Trigger, string> {
   const { detail } = useViewerModel();
   const selection = useViewer((s) => s.selection);
   const reviewKey = useViewer((s) => s.reviewKey);
+  // The item `?review=1` opened on was picked for the person: it is not their first step.
+  const autoKey = useViewer((s) => s.autoReviewKey);
+  const auto = (key: string | null | undefined) => autoKey != null && key === autoKey;
   const manualPipes = detail.pipes.filter((p) => p.source === 'manual').length;
   const manualFixtures = detail.fixtures.filter((f) => f.source === 'manual').length;
   const manualFittings = detail.fittings.filter((f) => f.source === 'manual').length;
   return {
-    select: selection.size > 0 ? [...selection].join(',') : '',
-    review: reviewKey ?? '',
+    select:
+      selection.size === 0 || (selection.size === 1 && auto([...selection][0]))
+        ? ''
+        : [...selection].join(','),
+    review: auto(reviewKey) ? '' : (reviewKey ?? ''),
     add: String(manualPipes + manualFixtures + manualFittings),
     scale: `${detail.sheet.scale.pts_per_ft ?? ''}/${detail.sheet.scale.source}`,
     pipe: String(manualPipes),
@@ -207,9 +214,19 @@ export function FirstRunHints() {
   const { detail } = useViewerModel();
   const { readOnly = false, editor } = useViewerServices();
   const [open, setOpen] = useState(() => !readDismissed());
-  // The scanned-sheet tour ("Set the scale"…) only where the sheet is taken off by hand.
-  const manual = detail.sheet.is_raster && !detail.sheet.has_vector && detail.sheet.included;
+  // The scanned-sheet tour ("Set the scale"…) where the sheet is taken off by hand: a scan,
+  // or an analyzed sheet where nothing was found ("Check what was found" would point at
+  // nothing).
+  const sheet = detail.sheet;
+  const analyzed = sheet.status !== 'pending' && sheet.status !== 'analyzing';
+  const empty =
+    analyzed && detail.pipes.length + detail.fittings.length + detail.fixtures.length === 0;
+  const manual = (sheet.is_raster && !sheet.has_vector && sheet.included) || empty;
   const kind: TourKind = readOnly ? 'viewOnly' : manual ? 'manual' : 'detected';
+  // Riser diagrams and details repeat what the plans count: nothing to learn there. A
+  // view-only account on an empty sheet has nothing to follow either.
+  const noTour =
+    sheet.sheet_type === 'riser' || sheet.sheet_type === 'detail' || (readOnly && empty);
   const steps = kind === 'viewOnly' ? VIEW_ONLY : kind === 'manual' ? MANUAL : DETECTED;
   const [progress, setProgress] = useState(readProgress);
   const index = Math.min(Math.max(progress.step[kind] ?? 0, 0), steps.length - 1);
@@ -279,7 +296,7 @@ export function FirstRunHints() {
 
   // A sheet left out of the takeoff (cover, legend, schedule) is not where reviewing is
   // learned: the tour waits for the first sheet in the takeoff.
-  if (!open || !detail.sheet.included) return null;
+  if (!open || !detail.sheet.included || noTour) return null;
 
   const holdsFocus = () => rootRef.current?.contains(document.activeElement) ?? false;
   const dismiss = () => {

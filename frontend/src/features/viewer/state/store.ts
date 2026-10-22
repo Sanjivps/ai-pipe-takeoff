@@ -78,6 +78,8 @@ export interface ViewerState {
    * after an edit took it out of the queue (a size fixed in the inspector).
    */
   reviewKey: ItemKey | null;
+  /** The item `?review=1` opened on by itself (not picked by the person; the tips ignore it). */
+  autoReviewKey: ItemKey | null;
   /** Items opened from a takeoff line or the activity log ("Show on drawing"). */
   highlight: ReadonlySet<ItemKey>;
   highlightInfo: HighlightInfo | null;
@@ -126,6 +128,7 @@ export function initialViewerState(overrides: Partial<ViewerState> = {}): Viewer
     jobId: null,
     reviewIndex: -1,
     reviewKey: null,
+    autoReviewKey: null,
     highlight: EMPTY_SET,
     highlightInfo: null,
     calibrateViewId: null,

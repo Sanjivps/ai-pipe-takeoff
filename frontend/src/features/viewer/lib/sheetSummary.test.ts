@@ -4,7 +4,7 @@ import type { ViewOut } from '@/api/types';
 import { makePipe, makeSheet, makeSheetDetail } from '@/test/fixtures';
 import { referenceRule } from '@/lib/referenceViews';
 
-import { SHEET_FAILED_CHECK, sheetChecks, systemRows } from './sheetSummary';
+import { emptySheetNote, SHEET_FAILED_CHECK, sheetChecks, systemRows } from './sheetSummary';
 
 const view = (id: number, over: Partial<ViewOut> = {}): ViewOut => ({
   id,
@@ -112,5 +112,32 @@ describe('sheetChecks', () => {
 
   it('says a failed sheet failed even when the analysis left no note', () => {
     expect(sheetChecks(makeSheet({ status: 'error', warnings: [] }))).toEqual([SHEET_FAILED_CHECK]);
+  });
+});
+
+describe('sheetChecks with live pipe gaps', () => {
+  it('replaces the analysis tally with the pipe this sheet counts, and drops it at zero', () => {
+    const sheet = makeSheet({
+      warnings: [
+        '2 pipes have no size. Review them and set the size.',
+        '1 pipe has no system. Review it and set the system.',
+      ],
+    });
+    expect(sheetChecks(sheet, { noSize: 0, noSystem: 0 })).toEqual([]);
+    expect(sheetChecks(sheet, { noSize: 1, noSystem: 0 })).toEqual([
+      '1 pipe has no size. Review it and set the size.',
+    ]);
+    // Without live counts the analysis's lines stay.
+    expect(sheetChecks(sheet)).toHaveLength(2);
+  });
+});
+
+describe('emptySheetNote', () => {
+  it('says why a riser diagram or a sheet out of the takeoff stays empty', () => {
+    expect(emptySheetNote(makeSheet({ sheet_type: 'riser' }))?.detail).toBe(
+      'Nothing to draw here.',
+    );
+    expect(emptySheetNote(makeSheet({ included: false }))?.title).toBe('Not in the takeoff.');
+    expect(emptySheetNote(makeSheet())).toBeNull();
   });
 });

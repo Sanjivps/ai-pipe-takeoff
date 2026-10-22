@@ -115,7 +115,10 @@ describe('NotesSection', () => {
 
   it('rings a keyed note’s numbers on the drawing', async () => {
     const { user } = setup();
-    const note = await screen.findByRole('button', { name: /Keyed note 2: CW FROM RISER WR-1/ });
+    // The drawing's capitals in title case, and one period before "Show".
+    const note = await screen.findByRole('button', {
+      name: 'Keyed note 2: CW From Riser WR-1. Show 2 places on the drawing',
+    });
     expect(note).toHaveAccessibleName(/Show 2 places on the drawing/);
     expect(document.querySelector('[data-layer="note-markers"]')).toBeNull();
     await user.click(note);

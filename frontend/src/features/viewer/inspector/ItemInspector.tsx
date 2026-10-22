@@ -27,15 +27,19 @@ import { type AnyItem, itemKey } from '../lib/items';
 import { formatLengthFtIn, scaleAt } from '../lib/measure';
 import {
   awaitingVerification,
+  blockingReasons,
   displayStatus,
   isSuggestion,
   notesWithoutSchedule,
   resolvedScheduleFinding,
   needsReview,
+  notCountedLabel,
   reviewReasonLabels,
   reviewReasons,
   scheduleMismatch,
 } from '../lib/review';
+import { notCountedReason } from '../lib/takeoffScope';
+import { materialBasis } from '../lib/material';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { fittingName, fixtureName } from '../vocabulary';
 import {
@@ -45,7 +49,7 @@ import {
   SystemChips,
 } from '../components/fields';
 import { ComponentTagField, RiserFields } from '../risers/RiserFields';
-import { Facts } from './Facts';
+import { Facts, type Fact } from './Facts';
 import { InspectorSection } from './InspectorSection';
 
 /** End with a period unless the text already ends with punctuation. */
@@ -56,10 +60,28 @@ function sentence(text: string): string {
 
 const EXISTING_HELP = 'Existing work is left out of the takeoff unless you include it.';
 
-/** Why the item needs review, in plain words (the badge above already says it does). */
-function ReviewNotice({ entry }: { entry: AnyItem }) {
+/**
+ * Why the item needs review, in plain words (the badge above already says it does). For an
+ * item the takeoff leaves out (`counts` false) the same reasons are a quiet note under the
+ * reference or not-counted notice: nothing to fix on this sheet.
+ */
+function ReviewNotice({ entry, counts }: { entry: AnyItem; counts: boolean }) {
+  const { reference } = useViewerModel();
   const reasons = reviewReasonLabels(entry);
   if (reasons.length === 0) return null;
+  if (!counts) {
+    const ref = itemReference(reference, entry.kind, entry.item);
+    const where = ref
+      ? ref.kind === 'enlarged' && ref.sheet
+        ? `Fix it on ${ref.sheet}, where it is counted.`
+        : 'Fix it on the other plan, where it is counted.'
+      : 'It is not in the takeoff, so it doesn’t need review here.';
+    return (
+      <p className="pl-6 text-xs text-ink-subtle">
+        {sentence(reasons.join('. '))} {where}
+      </p>
+    );
+  }
   return (
     <p className="flex items-start gap-2 text-sm text-ink">
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
@@ -68,11 +90,25 @@ function ReviewNotice({ entry }: { entry: AnyItem }) {
   );
 }
 
-/** The item is drawn in a reference-only view: shown here, counted elsewhere. */
-function ReferenceNotice({ entry }: { entry: AnyItem }) {
-  const { reference } = useViewerModel();
+/**
+ * The item is drawn in a reference-only view (shown here, counted elsewhere), or the takeoff
+ * leaves it out for another reason (a riser or detail repeat, excluded existing work).
+ */
+function ReferenceNotice({ entry, counts }: { entry: AnyItem; counts: boolean }) {
+  const { reference, scope } = useViewerModel();
   const ref = itemReference(reference, entry.kind, entry.item);
-  if (!ref) return null;
+  if (!ref) {
+    const why = counts ? null : notCountedReason(entry, scope);
+    if (!why) return null;
+    return (
+      <p role="note" className="flex items-start gap-2 text-sm text-ink-muted">
+        <Info className="mt-0.5 size-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+        <span>
+          <span className="font-medium text-ink">Not counted here.</span> {why}
+        </span>
+      </p>
+    );
+  }
   const where =
     ref.kind === 'enlarged' && ref.sheet
       ? `Reference only, counted on ${ref.sheet}`
@@ -93,17 +129,17 @@ function ReferenceNotice({ entry }: { entry: AnyItem }) {
  * check sets an artificial confidence to flag a pipe, so such a pipe shows no figure: the
  * mismatch itself is the reason.
  */
-function SourceLine({ entry }: { entry: AnyItem }) {
+function SourceLine({ entry, counts }: { entry: AnyItem; counts: boolean }) {
   const { item } = entry;
   if (item.source === 'manual')
     // The "Added" badge already says it; verified or flagged, say where it came from.
-    return displayStatus(entry) === 'added' ? null : (
+    return displayStatus(entry, counts) === 'added' ? null : (
       <span className="text-xs text-ink-subtle">Added by hand</span>
     );
   const from = item.source === 'detector' ? 'Found by symbol match' : 'Detected automatically';
   if (entry.kind === 'pipe' && scheduleMismatch(entry.item))
     return <span className="text-xs text-ink-subtle">{from}</span>;
-  const low = reviewReasons(entry).includes('low-confidence');
+  const low = counts && reviewReasons(entry).includes('low-confidence');
   return (
     <span className="num text-xs text-ink-subtle">
       {from} ·{' '}
@@ -114,10 +150,18 @@ function SourceLine({ entry }: { entry: AnyItem }) {
   );
 }
 
-function ItemStatus({ entry }: { entry: AnyItem }) {
-  const status = displayStatus(entry);
+function ItemStatus({ entry, counts }: { entry: AnyItem; counts: boolean }) {
+  const { reference } = useViewerModel();
+  const status = displayStatus(entry, counts);
   if (status === 'edited') return <StatusBadge status="detected">Edited</StatusBadge>;
   if (status === 'added') return <StatusBadge status="detected">Added</StatusBadge>;
+  if (status === 'detected') return <StatusBadge status="unverified" />;
+  if (status === 'not_counted')
+    return (
+      <StatusBadge status="detected">
+        {notCountedLabel(itemReference(reference, entry.kind, entry.item) != null)}
+      </StatusBadge>
+    );
   return <StatusBadge status={status} />;
 }
 
@@ -129,10 +173,12 @@ function ItemStatus({ entry }: { entry: AnyItem }) {
 function ReadingNotes({ pipe, entry }: { pipe: PipeOut; entry: AnyItem }) {
   const notes = notesWithoutSchedule(pipe.notes);
   const finding = resolvedScheduleFinding(entry);
-  if (!notes && !finding) return null;
+  const label = pipe.material_label?.trim();
+  if (!notes && !finding && !label) return null;
   return (
     <InspectorSection title="How it was read">
       <div className="flex flex-col gap-1 text-xs text-ink-muted">
+        {label ? <p className="num">Label on the drawing: {label}</p> : null}
         {notes ? <p>{sentence(notes.charAt(0).toUpperCase() + notes.slice(1))}</p> : null}
         {finding ? <p className="num text-ink-subtle">Original reading: {finding}.</p> : null}
       </div>
@@ -162,15 +208,15 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
       : scale.nts
         ? 'Not to scale'
         : 'No scale set';
-  const material = pipe.material
-    ? { label: 'Material', value: pipe.material }
-    : pipe.material_label
-      ? {
-          label: 'Material',
-          value: pipe.material_label,
-          title: 'Named in the pipe’s label; the takeoff uses it',
-        }
-      : null;
+  // What the takeoff orders for this pipe (resolved on the server), with its basis in quiet
+  // text. The raw label is under "How it was read", never the material itself.
+  const basis = materialBasis(pipe, vocab);
+  const material: Fact | null = pipe.material ? { label: 'Material', value: pipe.material } : null;
+  // Under the figures, full width: a long basis wraps as a sentence, not a ragged column.
+  const basisNote =
+    pipe.material && basis ? (
+      <p className="mt-1.5 text-xs leading-5 text-ink-subtle">{sentence(basis)}</p>
+    ) : null;
 
   if (readOnly) {
     return (
@@ -188,6 +234,7 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
             material,
           ]}
         />
+        {basisNote}
       </InspectorSection>
     );
   }
@@ -205,16 +252,18 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
       </InspectorSection>
       <InspectorSection title="Pipe">
         <div className="flex flex-col gap-4">
-          <Field label="Size" id={sizeId}>
-            <SizeSelect
-              id={sizeId}
-              value={pipe.size_in}
-              onChange={(size_in) => {
-                if (size_in !== pipe.size_in)
-                  void editor.updateItem('pipe', pipe.id, { size_in }, 'Change size');
-              }}
-            />
-          </Field>
+          <div data-inspector-field="size">
+            <Field label="Size" id={sizeId}>
+              <SizeSelect
+                id={sizeId}
+                value={pipe.size_in}
+                onChange={(size_in) => {
+                  if (size_in !== pipe.size_in)
+                    void editor.updateItem('pipe', pipe.id, { size_in }, 'Change size');
+                }}
+              />
+            </Field>
+          </div>
           <Switch
             size="sm"
             checked={pipe.existing}
@@ -229,9 +278,12 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
             label="Existing"
             description={EXISTING_HELP}
           />
-          <Facts
-            facts={[{ label: 'Length', value: length, numeric: true, strong: true }, material]}
-          />
+          <div>
+            <Facts
+              facts={[{ label: 'Length', value: length, numeric: true, strong: true }, material]}
+            />
+            {basisNote}
+          </div>
         </div>
       </InspectorSection>
     </>
@@ -398,12 +450,14 @@ function kindLabel(entry: AnyItem): string {
  */
 export function ItemInspector({ entry }: { entry: AnyItem }) {
   const { actions, editor, readOnly = false } = useViewerServices();
-  const { reference } = useViewerModel();
+  const { reference, countsForReview } = useViewerModel();
   const vocab = useVocabulary();
   const key = itemKey(entry.kind, entry.item.id);
-  const verified = entry.item.status === 'verified';
+  // Verified and complete: a verified pipe with no size or system is back in the loop.
+  const verified = entry.item.status === 'verified' && blockingReasons(entry).length === 0;
   const awaiting = awaitingVerification(entry);
   const suggestion = isSuggestion(entry.item);
+  const counts = countsForReview(entry);
 
   let title: string;
   let color: string | null = null;
@@ -453,13 +507,20 @@ export function ItemInspector({ entry }: { entry: AnyItem }) {
           />
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <ItemStatus entry={entry} />
-          <SourceLine entry={entry} />
+          <ItemStatus entry={entry} counts={counts} />
+          <SourceLine entry={entry} counts={counts} />
         </div>
         {needsReview(entry) || itemReference(reference, entry.kind, entry.item) ? (
           <div className="mt-3 flex flex-col gap-2">
-            <ReviewNotice entry={entry} />
-            <ReferenceNotice entry={entry} />
+            {counts ? (
+              <ReviewNotice entry={entry} counts />
+            ) : (
+              <>
+                <ReferenceNotice entry={entry} counts={false} />
+                <ReviewNotice entry={entry} counts={false} />
+              </>
+            )}
+            {counts ? <ReferenceNotice entry={entry} counts /> : null}
           </div>
         ) : null}
       </div>

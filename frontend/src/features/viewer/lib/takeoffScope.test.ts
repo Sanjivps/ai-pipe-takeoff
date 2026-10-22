@@ -5,7 +5,7 @@ import { referenceRule } from '@/lib/referenceViews';
 import { makeFitting, makeFixture, makePipe, makeSheetDetail } from '@/test/fixtures';
 
 import { buildReviewQueue } from './review';
-import { countsInTakeoff, takeoffScope } from './takeoffScope';
+import { countsInTakeoff, notCountedReason, takeoffScope } from './takeoffScope';
 
 const view = (id: number, extra: Partial<ViewOut> = {}): ViewOut => ({
   id,
@@ -81,5 +81,18 @@ describe('countsInTakeoff', () => {
     expect(
       countsInTakeoff({ kind: 'fixture', item: makeFixture({ tag: 'LAV', view_id: 3 }) }, scope),
     ).toBe(true);
+  });
+});
+
+describe('notCountedReason', () => {
+  it('says why a non-reference item is left out', () => {
+    const scope = takeoffScope([], undefined, false);
+    expect(notCountedReason({ kind: 'pipe', item: makePipe({ existing: true }) }, scope)).toMatch(
+      /Existing work/,
+    );
+    expect(notCountedReason({ kind: 'pipe', item: makePipe({ length_ft: null }) }, scope)).toMatch(
+      /no measured length/,
+    );
+    expect(notCountedReason({ kind: 'pipe', item: makePipe() }, scope)).toBeNull();
   });
 });

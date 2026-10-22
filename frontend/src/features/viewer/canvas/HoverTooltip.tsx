@@ -7,17 +7,18 @@ import { forwardRef } from 'react';
 
 import { ColorDot, Measure } from '@/components/ui';
 import { formatPercent } from '@/lib/format';
-import { ITEM_STATUS, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
+import { itemReference } from '@/lib/referenceViews';
+import { UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 
 import { formatLengthFtIn } from '../lib/measure';
-import { reviewReasonLabels } from '../lib/review';
+import { displayStatus, displayStatusLabel, reviewReasonLabels } from '../lib/review';
 import { useViewerModel } from '../state/context';
 import { useViewer } from '../state/store';
 
 export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_props, ref) {
   const hovered = useViewer((s) => s.hovered);
-  const { lookup } = useViewerModel();
+  const { lookup, countsForReview, reference } = useViewerModel();
   const vocab = useVocabulary();
   const entry = lookup.get(hovered);
 
@@ -60,9 +61,18 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
     // Confidence only when it is low enough to matter.
     if (entry.item.source !== 'manual' && entry.item.confidence < 0.8)
       rows.push(['Confidence', formatPercent(entry.item.confidence * 100, 0)]);
-    rows.push(['Status', ITEM_STATUS[entry.item.status].label]);
   }
-  const reasons = entry ? reviewReasonLabels(entry) : [];
+  const counts = entry ? countsForReview(entry) : true;
+  if (entry)
+    rows.push([
+      'Status',
+      displayStatusLabel(
+        displayStatus(entry, counts),
+        itemReference(reference, entry.kind, entry.item) != null,
+      ),
+    ]);
+  // Only an item the takeoff counts is up for review here (the same rule as the queue).
+  const reasons = entry && counts ? reviewReasonLabels(entry) : [];
 
   return (
     <div

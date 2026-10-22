@@ -125,7 +125,7 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
   const src = resolveApiUrl(sheet.image_url);
   const imageState = image.src === src ? image.state : 'loading';
   const colorOf = vocab.systemColor;
-  const { detail, lookup, visible, hitIndex } = model;
+  const { detail, lookup, visible, hitIndex, countsForReview } = model;
   const cullBox = useCullBox(controller, sheet, hitIndex.count >= CULL_MIN_ITEMS);
   const inView = useMemo(
     () => (cullBox ? itemsInView(hitIndex, cullBox) : null),
@@ -135,8 +135,8 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
   const fittings = useMemo(() => cullList(detail.fittings, inView), [detail.fittings, inView]);
   const fixtures = useMemo(() => cullList(detail.fixtures, inView), [detail.fixtures, inView]);
   const flagged = useMemo(
-    () => flaggedEntries(pipes, fittings, fixtures, visible),
-    [pipes, fittings, fixtures, visible],
+    () => flaggedEntries(pipes, fittings, fixtures, visible, countsForReview),
+    [pipes, fittings, fixtures, visible, countsForReview],
   );
 
   return (

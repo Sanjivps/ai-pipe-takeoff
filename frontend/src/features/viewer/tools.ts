@@ -78,6 +78,7 @@ export const SHORTCUT_GROUPS: readonly { title: string; items: readonly Shortcut
     items: [
       { combo: 'n', label: 'Next item to review' },
       { combo: 'shift+n', label: 'Previous item to review' },
+      { combo: 'i', label: 'Edit the selection on the right (I again: back to the drawing)' },
       { combo: 'enter', label: 'Verify the selection and go to the next' },
       { combo: 'delete', label: 'Delete the selection' },
       { combo: 'mod+a', label: 'Select all visible items' },

@@ -2,7 +2,9 @@
  * The takeoff's counting rule on one sheet, for the review queue: the viewer's "Needs
  * review" count and N / Shift+N hold the flagged items the takeoff counts, the number on the
  * sheet card, in the takeoff and in the approval (backend `counts_for_review` in
- * `app/takeoff/compute.py`). Items it leaves out keep their mark on the drawing.
+ * `app/takeoff/compute.py`). Every status display uses the same rule (the model's
+ * `countsForReview`): an item it leaves out reads "Reference only" or "Not counted", never
+ * "Needs review", and gets no amber mark on the drawing.
  */
 import type { ViewOut } from '@/api/types';
 import { itemReference, type ReferenceRule } from '@/lib/referenceViews';
@@ -27,8 +29,7 @@ const MAX_RUN_FT = 100_000;
  * waits for that decision)? Only then is its review flag one of the sheet's items to review
  * (the card chip, the takeoff, the approval): the backend's `counts_for_review`. Left out:
  * auto items in riser, detail and reference-only views, existing work the project leaves
- * out, riser marks (their vertical pipe is derived) and pipe with no measured length. They
- * keep their mark on the drawing.
+ * out, riser marks (their vertical pipe is derived) and pipe with no measured length.
  */
 export function countsInTakeoff(entry: AnyItem, scope: TakeoffScope): boolean {
   const { item } = entry;
@@ -54,4 +55,22 @@ export function takeoffScope(
   const repeatViews = new Set<number>(reference ? reference.all.keys() : []);
   for (const v of views) if (v.kind === 'riser' || v.kind === 'detail') repeatViews.add(v.id);
   return { repeatViews, reference, includeExisting };
+}
+
+/**
+ * Why the takeoff leaves out an item that is not reference-only (`ReferenceNotice` covers
+ * those), in one sentence; null when it counts or the reason is the reference rule.
+ */
+export function notCountedReason(entry: AnyItem, scope: TakeoffScope): string | null {
+  if (countsInTakeoff(entry, scope)) return null;
+  const { item } = entry;
+  if (item.source !== 'manual' && item.view_id != null && scope.repeatViews.has(item.view_id))
+    return scope.reference?.all.has(item.view_id)
+      ? null
+      : 'It is drawn in a riser diagram or detail, which repeat what the plans count.';
+  if (entry.kind === 'fixture') return null;
+  if (entry.item.existing && !scope.includeExisting)
+    return 'Existing work is left out of the takeoff unless you include it.';
+  if (entry.kind === 'fitting') return 'A riser mark: its vertical pipe is counted on its own.';
+  return 'It has no measured length yet, so the takeoff can’t count it.';
 }

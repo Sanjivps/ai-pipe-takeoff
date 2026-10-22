@@ -81,6 +81,7 @@ export function Inspector() {
     <aside
       ref={asideRef}
       aria-label={entries.length === 0 ? 'Sheet details' : 'Selection'}
+      data-viewer-inspector=""
       className="flex w-[320px] shrink-0 flex-col border-l border-line bg-surface max-lg:w-[280px]"
     >
       {entries.length === 0 ? (

@@ -14,8 +14,11 @@
  *  - a fixture of type "other", or
  *  - a symbol-detector suggestion (source `detector`) not yet accepted: it is not counted in
  *    the takeoff until the estimator verifies (or edits) it; deleting it dismisses it.
- * Verified items never need review. Edited items still do if the problem remains (e.g. the
- * system was fixed but the size is still missing).
+ * Verifying clears every reason except the ones that make the item incomplete
+ * (`blockingReasons`): a pipe with no size, a pipe or fitting with no system. Those keep it in
+ * the review loop until fixed, because the takeoff and its exports still flag them, and the
+ * viewer refuses to verify such an item. Edited items still need review while the problem
+ * remains (e.g. the system was fixed but the size is still missing).
  */
 import type { FittingOut, FixtureOut, PipeOut, SheetDetail } from '@/api/types';
 import { UNKNOWN_SYSTEM } from '@/lib/systems';
@@ -153,9 +156,43 @@ const INFERRED_SIZE = /\bsize from\b/i;
 export const hasInferredSize = (pipe: Pick<PipeOut, 'source' | 'size_in' | 'notes'>): boolean =>
   pipe.source === 'auto' && pipe.size_in != null && INFERRED_SIZE.test(pipe.notes ?? '');
 
+/**
+ * What makes the item incomplete whatever its status: a pipe with no size, a pipe or fitting
+ * with no system. The takeoff flags these on export, so "verified" never covers them.
+ * (Backend `needs_review` checks them before the verified status too.)
+ */
+export function blockingReasons(entry: AnyItem): ReviewReason[] {
+  const reasons: ReviewReason[] = [];
+  if (entry.kind === 'fixture') return reasons;
+  if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
+  if (entry.kind === 'pipe' && entry.item.size_in == null) reasons.push('no-size');
+  return reasons;
+}
+
+/**
+ * Why "Mark verified" left some items alone (they have a blocking reason), as a toast title:
+ * 'Set a size before you verify this pipe.', or for several '2 pipes need a size first.
+ * Verified the other 5.'
+ */
+export function blockedVerifyMessage(blocked: readonly AnyItem[], verified: number): string {
+  const reasons = new Set(blocked.flatMap(blockingReasons));
+  const what = reasons.size > 1 ? 'system and size' : reasons.has('no-size') ? 'size' : 'system';
+  const kinds = new Set(blocked.map((e) => e.kind));
+  const noun = kinds.size === 1 ? blocked[0]!.kind : 'item';
+  if (blocked.length === 1 && verified === 0) {
+    const only = blockingReasons(blocked[0]!);
+    const one =
+      only.length > 1 ? 'a system and a size' : only[0] === 'no-size' ? 'a size' : 'a system';
+    return `Set ${one} before you verify this ${noun}.`;
+  }
+  const need = reasons.size > 1 ? 'a system or size' : `a ${what}`;
+  const head = `${blocked.length} ${blocked.length === 1 ? noun : `${noun}s`} ${blocked.length === 1 ? 'needs' : 'need'} ${need} first.`;
+  return verified > 0 ? `${head} Verified the other ${verified}.` : head;
+}
+
 export function reviewReasons(entry: AnyItem): ReviewReason[] {
   const { item } = entry;
-  if (item.status === 'verified') return [];
+  if (item.status === 'verified') return blockingReasons(entry);
   const reasons: ReviewReason[] = [];
   switch (entry.kind) {
     case 'pipe': {
@@ -203,19 +240,32 @@ export function needsReview(entry: AnyItem): boolean {
  * (a pipe drawn without a size).
  */
 export function awaitingVerification(entry: AnyItem): boolean {
-  if (entry.item.status === 'verified') return false;
+  // Verified while incomplete (older data): it is back in the loop until fixed.
+  if (entry.item.status === 'verified') return blockingReasons(entry).length > 0;
   return entry.item.source !== 'manual' || needsReview(entry);
 }
 
-export type DisplayStatus = 'verified' | 'needs_review' | 'added' | 'edited' | 'detected';
+export type DisplayStatus =
+  | 'verified'
+  | 'needs_review'
+  | 'not_counted'
+  | 'added'
+  | 'edited'
+  | 'detected';
 
 /**
- * The one status shown for an item, wherever it is shown (table, inspector): verified wins,
- * then needs review, then added by hand (counts as reviewed), then edited, then detected.
+ * The one status shown for an item, wherever it is shown (table, inspector): needs review
+ * wins (a verified item is only flagged while incomplete, `blockingReasons`), then verified,
+ * then added by hand (counts as reviewed), then edited, then detected.
+ *
+ * `counts` is whether the takeoff counts the item (`countsInTakeoff`, the model's
+ * `countsForReview`). A flagged item it leaves out (a reference-only or riser repeat,
+ * excluded existing work) is not one of the sheet's items to review: it reads
+ * `not_counted` ("Reference only" / "Not counted"), never "Needs review".
  */
-export function displayStatus(entry: AnyItem): DisplayStatus {
+export function displayStatus(entry: AnyItem, counts = true): DisplayStatus {
+  if (needsReview(entry)) return counts ? 'needs_review' : 'not_counted';
   if (entry.item.status === 'verified') return 'verified';
-  if (needsReview(entry)) return 'needs_review';
   if (entry.item.source === 'manual') return 'added';
   return entry.item.status === 'edited' ? 'edited' : 'detected';
 }
@@ -224,10 +274,36 @@ export function displayStatus(entry: AnyItem): DisplayStatus {
 export const DISPLAY_STATUS_ORDER: Record<DisplayStatus, number> = {
   needs_review: 0,
   detected: 1,
-  edited: 2,
-  added: 3,
-  verified: 4,
+  not_counted: 2,
+  edited: 3,
+  added: 4,
+  verified: 5,
 };
+
+/**
+ * "Reference only" when the item is drawn for reference (counted on another sheet), else
+ * "Not counted" (a riser or detail repeat, existing work the project leaves out).
+ */
+export const notCountedLabel = (reference: boolean): string =>
+  reference ? 'Reference only' : 'Not counted';
+
+/** `displayStatus` in words, as the table and the hover card show it. */
+export function displayStatusLabel(status: DisplayStatus, reference: boolean): string {
+  switch (status) {
+    case 'verified':
+      return 'Verified';
+    case 'needs_review':
+      return 'Needs review';
+    case 'not_counted':
+      return notCountedLabel(reference);
+    case 'added':
+      return 'Added';
+    case 'edited':
+      return 'Edited';
+    case 'detected':
+      return 'Unverified';
+  }
+}
 
 /**
  * Flagged items in reading order: horizontal bands top to bottom, left to right within a

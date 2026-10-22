@@ -3,7 +3,7 @@
  * at fetch level. Canvas geometry is covered by the lib/ unit tests; here we check the review
  * workflow, inspector edits, undo, and the empty/raster/error states.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PipeOut, SheetDetail } from '@/api/types';
@@ -62,19 +62,59 @@ function detail(overrides: Partial<SheetDetail> = {}): SheetDetail {
 }
 
 /**
- * jsdom treats every focus as :focus-visible; a control focused after a mouse pick is not.
- * Restore with the returned spy.
+ * Flagged items that can be verified: a pipe unclear on the drawing (top of the sheet, first
+ * in reading order) and one with no size, which has to be set first.
  */
-function mouseFocusOnly() {
-  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'matches')!.value as (
-    this: Element,
-    selector: string,
-  ) => boolean;
-  return vi.spyOn(Element.prototype, 'matches').mockImplementation(function (
-    this: Element,
-    selector: string,
-  ) {
-    return selector === ':focus-visible' ? false : original.call(this, selector);
+function verifiable(overrides: Partial<SheetDetail> = {}): SheetDetail {
+  return detail({
+    pipes: [
+      makePipe({
+        id: 'p-low',
+        system: 'SAN',
+        size_in: 2,
+        confidence: 0.4,
+        points: [
+          [500, 50],
+          [700, 50],
+        ],
+      }),
+      makePipe({
+        id: 'p-nosize',
+        system: 'CW',
+        size_in: null,
+        size_label: null,
+        points: [
+          [100, 400],
+          [300, 400],
+        ],
+      }),
+    ],
+    ...overrides,
+  });
+}
+
+/** A sheet whose top-left area is drawn enlarged on P1.1 (reference only there). */
+function referenceSheet() {
+  return makeSheet({
+    id: SHEET_ID,
+    sheet_number: 'P1.2',
+    views: [
+      {
+        id: 2,
+        bbox: [0, 0, 400, 400],
+        title: 'Enlarged plan area (see P1.1)',
+        number: null,
+        kind: 'plan',
+        scale: makeSheet().scale,
+        reference: {
+          kind: 'enlarged',
+          sheet: 'P1.1',
+          view: null,
+          items: 'all',
+          note: 'This area is drawn enlarged on sheet P1.1.',
+        },
+      },
+    ],
   });
 }
 
@@ -396,6 +436,114 @@ describe('SheetViewer', () => {
     );
   });
 
+  it('calls a flagged pipe drawn for reference "Reference only", never "Needs review"', async () => {
+    const sheet = {
+      ...referenceSheet(),
+      warnings: ['2 pipes have no size. Review them and set the size.'],
+    };
+    const { user } = setup(
+      detail({
+        sheet,
+        pipes: [
+          makePipe({
+            id: 'p-ref',
+            system: 'SAN',
+            size_in: null,
+            size_label: null,
+            confidence: 0.61,
+            view_id: 2,
+          }),
+          makePipe({
+            id: 'p-own',
+            system: 'CW',
+            size_in: 1,
+            view_id: null,
+            points: [
+              [600, 600],
+              [800, 600],
+            ],
+          }),
+        ],
+        fittings: [],
+        fixtures: [],
+      }),
+      {
+        'GET /api/projects/proj/sheets': () => [
+          sheet,
+          makeSheet({ id: 'p11', sheet_number: 'P1.1', included: true }),
+        ],
+      },
+    );
+    const table = await screen.findByRole('region', { name: 'Items' });
+    await waitFor(() => expect(table.querySelectorAll('tr[data-reference="true"]').length).toBe(1));
+    const row = table.querySelector<HTMLElement>('tr[data-reference="true"]')!;
+    expect(row).toHaveTextContent('Reference only');
+    expect(row).not.toHaveTextContent('Needs review');
+    // Nothing to review on this sheet, and the sheet's checks don't count the reference pipe.
+    expect(await screen.findByText('Nothing to review')).toBeInTheDocument();
+    const panel = screen.getByRole('complementary', { name: 'Sheet details' });
+    expect(panel).not.toHaveTextContent(/no size/);
+    await user.click(row);
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).queryByText('Needs review')).toBeNull();
+    expect(within(inspector).getByText('Reference only')).toBeInTheDocument();
+    expect(inspector).toHaveTextContent('No size. Fix it on P1.1, where it is counted.');
+  });
+
+  it('opens ?review=1 only once the sheet list is in, never on a reference-only item', async () => {
+    const sheet = referenceSheet();
+    let release: () => void = () => undefined;
+    const sheetsLoaded = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setup(
+      detail({
+        sheet,
+        pipes: [
+          makePipe({
+            id: 'p-ref',
+            system: 'VENT',
+            size_in: null,
+            size_label: null,
+            view_id: 2,
+            points: [
+              [50, 50],
+              [200, 50],
+            ],
+          }),
+          makePipe({
+            id: 'p-own',
+            system: 'CW',
+            size_in: null,
+            size_label: null,
+            points: [
+              [600, 600],
+              [800, 600],
+            ],
+          }),
+        ],
+        fittings: [],
+        fixtures: [],
+      }),
+      {
+        'GET /api/projects/proj/sheets': async () => {
+          await sheetsLoaded;
+          return [sheet, makeSheet({ id: 'p11', sheet_number: 'P1.1', included: true })];
+        },
+      },
+      `${PATH}?review=1`,
+    );
+    await screen.findByRole('heading', { name: 'P1.2' });
+    await new Promise((r) => setTimeout(r, 300));
+    // Nothing picked while the takeoff scope is unknown.
+    expect(screen.queryByRole('complementary', { name: 'Selection' })).toBeNull();
+    release();
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    await waitFor(() =>
+      expect(within(inspector).getByRole('heading', { level: 2 })).toHaveTextContent('Cold Water'),
+    );
+  });
+
   it('shows symbol-detector suggestions in the review loop and accepts them', async () => {
     const suggestion = makeFixture({
       id: 'x-sugg',
@@ -458,28 +606,24 @@ describe('SheetViewer', () => {
     );
     const size = within(inspector).getByRole('combobox', { name: 'Size' });
     await waitFor(() => expect(size).toHaveAttribute('aria-expanded', 'false'));
-    // Radix leaves focus on the trigger, not :focus-visible after a mouse pick.
-    const spy = mouseFocusOnly();
-    try {
-      size.focus();
-      await user.keyboard('{Enter}');
-      await waitFor(() =>
-        expect(api.calls).toContainEqual(
-          expect.objectContaining({
-            method: 'PATCH',
-            path: '/api/pipes/p-nosize',
-            body: { status: 'verified' },
-          }),
-        ),
-      );
-      expect(screen.queryAllByRole('option')).toHaveLength(0);
-      // The loop moved on to the remaining flagged pipe.
-      await waitFor(() =>
-        expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument(),
-      );
-    } finally {
-      spy.mockRestore();
-    }
+    // Radix gives focus back to the trigger after the mouse pick: the pointer's focus, so
+    // Enter verifies (useViewerHotkeys tracks how focus arrived, not :focus-visible).
+    expect(size).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/pipes/p-nosize',
+          body: { status: 'verified' },
+        }),
+      ),
+    );
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    // The loop moved on to the remaining flagged pipe.
+    await waitFor(() =>
+      expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument(),
+    );
   });
 
   it('Enter on a closed Size list focused by the mouse verifies the item without opening it', async () => {
@@ -489,39 +633,209 @@ describe('SheetViewer', () => {
     await user.click(within(table).getByRole('row', { name: /Sanitary/ }));
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
     const size = within(inspector).getByRole('combobox', { name: 'Size' });
-    const spy = mouseFocusOnly();
-    try {
-      size.focus();
-      await user.keyboard('{Enter}');
-      await waitFor(() =>
-        expect(api.calls).toContainEqual(
-          expect.objectContaining({
-            method: 'PATCH',
-            path: '/api/pipes/p-ok',
-            body: { status: 'verified' },
+    // Focus that follows a pointer press is the mouse's.
+    fireEvent.pointerDown(inspector);
+    size.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/api/pipes/p-ok',
+          body: { status: 'verified' },
+        }),
+      ),
+    );
+    expect(size).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+  });
+
+  it('letter shortcuts on a closed Size or Type list never change the value', async () => {
+    const { user, api } = setup(
+      verifiable({ fittings: [makeFitting({ id: 'f1', type: 'elbow_45', x: 900, y: 900 })] }),
+    );
+    const table = await screen.findByRole('region', { name: 'Items' });
+    await user.click(within(table).getByRole('row', { name: /Sanitary/ }));
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    const heading = () => within(inspector).getByRole('heading', { level: 2 });
+    let size = within(inspector).getByRole('combobox', { name: 'Size' });
+    await user.click(size);
+    await user.click(await screen.findByRole('option', { name: '1-1/2"' }));
+    await waitFor(() => expect(size).toHaveAttribute('aria-expanded', 'false'));
+    const patches = () => api.calls.filter((c) => c.method === 'PATCH');
+    const before = patches().length;
+    size.focus();
+    // N: the next item to review, not the "Not set" option.
+    await user.keyboard('n');
+    await waitFor(() => expect(heading()).toHaveTextContent('Cold Water'));
+    expect(patches()).toHaveLength(before);
+    size = within(inspector).getByRole('combobox', { name: 'Size' });
+    size.focus();
+    await user.keyboard('{Shift>}N{/Shift}');
+    await waitFor(() => expect(heading()).not.toHaveTextContent('Cold Water'));
+    expect(patches()).toHaveLength(before);
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+
+    // T on a fitting's Type list hides the table and leaves the elbow an elbow.
+    await user.click(within(table).getByRole('tab', { name: /Fittings/ }));
+    await user.click(within(table).getAllByRole('row')[1]!);
+    const type = await within(inspector).findByRole('combobox', { name: 'Type' });
+    const typeText = type.textContent;
+    type.focus();
+    await user.keyboard('t');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Show table' })).toBeInTheDocument(),
+    );
+    expect(type).toHaveTextContent(typeText ?? '');
+    expect(patches()).toHaveLength(before);
+  });
+
+  it('Enter after clicking a system chip verifies; on a chip reached by keyboard it picks it', async () => {
+    const { user, api } = setup(verifiable());
+    await screen.findByRole('button', { name: /needs review/i });
+    await user.keyboard('n');
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    const systemPatches = () =>
+      api.calls.filter((c) => c.method === 'PATCH' && 'system' in (c.body as object));
+    await user.click(within(inspector).getByRole('radio', { name: /^CW,/ }));
+    await waitFor(() => expect(systemPatches()).toHaveLength(1));
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ path: '/api/pipes/p-low', body: { status: 'verified' } }),
+      ),
+    );
+    // The chip was not picked again.
+    expect(systemPatches()).toHaveLength(1);
+
+    // The loop is on the pipe with no size: a chip reached with the arrow keys takes Enter.
+    await waitFor(() =>
+      expect(within(inspector).getByRole('heading', { level: 2 })).toHaveTextContent('Cold Water'),
+    );
+    within(inspector).getByRole('radio', { checked: true }).focus();
+    await user.keyboard('{ArrowRight}{Enter}');
+    await waitFor(() => expect(systemPatches()).toHaveLength(2));
+    expect(screen.queryByText('Set a size before you verify this pipe.')).toBeNull();
+  });
+
+  it('N from a header control moves focus to the drawing, so Enter verifies there', async () => {
+    const three = verifiable();
+    three.pipes.push(
+      makePipe({
+        id: 'p-low2',
+        system: 'VENT',
+        size_in: 2,
+        confidence: 0.3,
+        points: [
+          [500, 800],
+          [700, 800],
+        ],
+      }),
+    );
+    const { user, api, router } = setup(three);
+    await screen.findByRole('button', { name: /needs review/i });
+    screen.getAllByRole('link', { name: 'Back to sheets' })[0]!.focus();
+    await user.keyboard('n');
+    expect(document.activeElement).toHaveAttribute('data-viewer-drawing');
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ path: '/api/pipes/p-low', body: { status: 'verified' } }),
+      ),
+    );
+    expect(router.state.location.pathname).toBe(PATH);
+
+    // The same from Mark sheet reviewed: it is not toggled.
+    const mark = screen.getByRole('button', { name: 'Mark sheet reviewed' });
+    mark.focus();
+    await user.keyboard('n');
+    expect(document.activeElement).toHaveAttribute('data-viewer-drawing');
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(
+        api.calls.filter((c) => c.body && (c.body as { status?: string }).status === 'verified'),
+      ).toHaveLength(2),
+    );
+    expect(mark).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      api.calls.filter((c) => c.method === 'PATCH' && c.path === `/api/sheets/${SHEET_ID}`),
+    ).toHaveLength(0);
+  });
+
+  it('I moves focus to the selection’s first field, and I again back to the drawing', async () => {
+    const { user } = setup(verifiable());
+    await screen.findByRole('button', { name: /needs review/i });
+    await user.keyboard('n');
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    await user.keyboard('i');
+    expect(within(inspector).getByRole('radio', { name: /^SAN,/ })).toHaveFocus();
+    await user.keyboard('i');
+    expect(document.activeElement).toHaveAttribute('data-viewer-drawing');
+  });
+
+  it('shows the material the takeoff orders with its basis, and the raw label as how it was read', async () => {
+    const { user } = setup(
+      detail({
+        pipes: [
+          makePipe({
+            id: 'p-mat',
+            system: 'SAN',
+            size_in: 4,
+            material: 'PVC DWV Sch 40',
+            material_source: 'Label "4"S PVC" + Spec 22 13 16 2.2 (P3.0)',
+            material_label: '4"S PVC',
           }),
-        ),
-      );
-      expect(size).toHaveAttribute('aria-expanded', 'false');
-      expect(screen.queryAllByRole('option')).toHaveLength(0);
-    } finally {
-      spy.mockRestore();
-    }
+        ],
+        fittings: [],
+        fixtures: [],
+      }),
+    );
+    const table = await screen.findByRole('region', { name: 'Items' });
+    await user.click(within(table).getByRole('row', { name: /Sanitary/ }));
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    expect(within(inspector).getByText('PVC DWV Sch 40')).toBeInTheDocument();
+    expect(
+      within(inspector).getByText(
+        'From the drawing’s label (4"S PVC) and the specification, 22 13 16 2.2 (P3.0).',
+      ),
+    ).toBeInTheDocument();
+    expect(within(inspector).getByText('Label on the drawing: 4"S PVC')).toBeInTheDocument();
+  });
+
+  it('keeps the analysis notes neutral once the sheet is reviewed', async () => {
+    const warning = 'This area is drawn enlarged on sheet P1.1.';
+    setup(
+      detail({
+        sheet: makeSheet({
+          id: SHEET_ID,
+          sheet_number: 'P1.0A',
+          reviewed: true,
+          warnings: [warning],
+        }),
+      }),
+    );
+    const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
+    expect(within(panel).getByText('Notes from the analysis')).toBeInTheDocument();
+    expect(within(panel).queryByText(/things? to check/)).toBeNull();
+    // The live count of pipe with no size replaces the analysis's own tally.
+    expect(panel).toHaveTextContent('1 pipe has no size.');
   });
 
   it('steps through flagged items with N and verifies with Enter, then undoes', async () => {
-    const { user, api, state } = setup();
+    const { user, api, state } = setup(verifiable());
     await screen.findByRole('button', { name: /needs review/i });
 
     await user.keyboard('n');
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
-    // Reading order: the unknown-system pipe at the top of the sheet comes first.
+    // Reading order: the unclear pipe at the top of the sheet comes first.
     expect(within(inspector).getByText('Needs review')).toBeInTheDocument();
-    expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument();
+    expect(within(inspector).getByText(/Unclear on the drawing/)).toBeInTheDocument();
     // Screen readers hear the step without focus moving (single-letter keys keep working).
     await waitFor(() =>
       expect(
-        screen.getByText('Pipe, 2 inch, no system. Needs review: system not identified. 2 left.'),
+        screen.getByText(
+          'Pipe, 2 inch, Sanitary / Waste. Needs review: unclear on the drawing. 2 left.',
+        ),
       ).toHaveAttribute('role', 'status'),
     );
     expect(document.body).toHaveFocus();
@@ -531,12 +845,12 @@ describe('SheetViewer', () => {
       expect(api.calls).toContainEqual(
         expect.objectContaining({
           method: 'PATCH',
-          path: '/api/pipes/p-unknown',
+          path: '/api/pipes/p-low',
           body: { status: 'verified' },
         }),
       ),
     );
-    expect(state.detail.pipes.find((p) => p.id === 'p-unknown')?.status).toBe('verified');
+    expect(state.detail.pipes.find((p) => p.id === 'p-low')?.status).toBe('verified');
     // The loop moved on to the remaining flagged pipe, and says so.
     await waitFor(() => expect(within(inspector).getByText(/No size/)).toBeInTheDocument());
     await waitFor(() =>
@@ -548,15 +862,35 @@ describe('SheetViewer', () => {
 
     await user.keyboard('{Control>}z{/Control}');
     await waitFor(() =>
-      expect(state.detail.pipes.find((p) => p.id === 'p-unknown')?.status).toBe('auto'),
+      expect(state.detail.pipes.find((p) => p.id === 'p-low')?.status).toBe('auto'),
     );
     // A past-tense title only (no "Mark verified" line that reads like an instruction), and
     // the item is selected again.
     const toast = (await screen.findByText('Verification undone')).closest('li')!;
     expect(toast).not.toHaveTextContent('Mark verified');
     await waitFor(() =>
-      expect(within(inspector).getByText(/System not identified/)).toBeInTheDocument(),
+      expect(within(inspector).getByText(/Unclear on the drawing/)).toBeInTheDocument(),
     );
+  });
+
+  it('will not verify a pipe with no size: it says to set the size and focuses it', async () => {
+    const { user, api, state } = setup(verifiable());
+    await screen.findByRole('button', { name: /needs review/i });
+    await user.keyboard('nn'); // the pipe with no size
+    const inspector = await screen.findByRole('complementary', { name: 'Selection' });
+    await waitFor(() =>
+      expect(within(inspector).getByRole('heading', { level: 2 })).toHaveTextContent('Cold Water'),
+    );
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('Set a size before you verify this pipe.')).toBeInTheDocument();
+    // Nothing saved, the loop waits here, and the Size list has the focus.
+    expect(api.calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
+    expect(state.detail.pipes.find((p) => p.id === 'p-nosize')?.status).toBe('auto');
+    expect(within(inspector).getByRole('heading', { level: 2 })).toHaveTextContent('Cold Water');
+    expect(within(inspector).getByRole('combobox', { name: 'Size' })).toHaveFocus();
+    // Mark verified says the same (the button stays, so Enter explains rather than nothing).
+    await user.click(within(inspector).getByRole('button', { name: /Mark verified/ }));
+    expect(api.calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
   });
 
   it('deleting one item says so, with Undo that restores it', async () => {
@@ -702,7 +1036,7 @@ describe('SheetViewer', () => {
       detail({
         pipes: [
           makePipe({ id: 'p-ok', system: 'SAN', size_in: 4 }),
-          makePipe({ id: 'p-done', system: 'CW', size_in: null, status: 'verified' }),
+          makePipe({ id: 'p-done', system: 'CW', size_in: 1, status: 'verified' }),
           makePipe({ id: 'p-nosize', system: 'VENT', size_in: null }),
         ],
       }),
@@ -717,7 +1051,9 @@ describe('SheetViewer', () => {
     await within(table).findByRole('row', { name: /Vent/ });
     expect(statusOf(/Vent/)).toHaveTextContent('Needs review');
     expect(statusOf(/Cold Water/)).toHaveTextContent('Verified');
-    expect(statusOf(/Sanitary/)).toHaveTextContent('Detected');
+    // The filter beside it says "Unverified" too.
+    expect(statusOf(/Sanitary/)).toHaveTextContent('Unverified');
+    expect(within(table).getByRole('radio', { name: 'Unverified' })).toBeInTheDocument();
     // Sorting by status brings what needs review to the top.
     await user.click(within(table).getByRole('button', { name: 'Status' }));
     const rows = within(table).getAllByRole('row').slice(1);
@@ -791,7 +1127,7 @@ describe('SheetViewer', () => {
   });
 
   it('keeps keyboard focus in the inspector after Mark verified and Delete', async () => {
-    const { user } = setup();
+    const { user } = setup(verifiable());
     await screen.findByRole('button', { name: /needs review/i });
     await user.keyboard('n');
     const inspector = await screen.findByRole('complementary', { name: 'Selection' });
@@ -1062,8 +1398,14 @@ describe('SheetViewer', () => {
         }),
       }),
     );
-    const banner = await screen.findByText('Not in the takeoff.');
-    expect(banner.closest('[role="note"]')).toHaveTextContent(/include it on the Sheets tab/);
+    const banner = (await screen.findAllByText('Not in the takeoff.'))
+      .map((el) => el.closest('[role="note"]'))
+      .find(Boolean);
+    expect(banner).toHaveTextContent(/include it on the Sheets tab/);
+    // The empty table says nothing was traced, never "Draw it with Draw pipe".
+    const table = screen.getByRole('region', { name: 'Items' });
+    expect(table).toHaveTextContent('Nothing was traced on this sheet.');
+    expect(table).not.toHaveTextContent(/Draw pipe|yet/);
     expect(screen.queryByText(/take it off by hand/i)).toBeNull();
     expect(screen.queryByText(/Take it off with the manual tools/)).toBeNull();
     expect(screen.queryByText(/Not analyzed automatically/)).toBeNull();
@@ -1319,6 +1661,15 @@ describe('SheetViewer', () => {
     await user.click(pill);
     const again = screen.getByRole('complementary', { name: 'How to review this sheet' });
     expect(within(again).getByRole('button', { name: 'Next' })).toHaveFocus();
+  });
+
+  it('starts the tips at step 1 when ?review=1 opens on an item', async () => {
+    resetHints();
+    setup(detail(), {}, `${PATH}?review=1`);
+    await screen.findByRole('complementary', { name: 'Selection' });
+    await new Promise((r) => setTimeout(r, 200));
+    const hints = screen.getByRole('complementary', { name: 'How to review this sheet' });
+    expect(hints).toHaveTextContent('Step 1 of 4');
   });
 
   it('opens the shortcuts dialog with ?', async () => {

@@ -68,6 +68,16 @@ interface PenStyle {
   system: string | null;
 }
 
+/** Project-default material per system (the server's catalog, abridged). */
+const DEFAULT_MATERIAL: Partial<Record<string, string>> = {
+  SAN: 'PVC DWV Sch 40',
+  VENT: 'PVC DWV Sch 40',
+  STORM: 'PVC DWV Sch 40',
+  CW: 'Copper Type L',
+  HW: 'Copper Type L',
+  HWR: 'Copper Type L',
+};
+
 const PEN: Record<string, PenStyle> = {
   SAN: {
     key: 'w1.40|#000000||P-SANR-PIPE',
@@ -219,7 +229,9 @@ class PlanBuilder {
       size_in: size,
       size_label: size == null ? null : formatSize(size),
       existing: Boolean(opts.existing),
-      material: null,
+      // As the server sends it: the material the takeoff orders and its basis.
+      material: pen.system ? (DEFAULT_MATERIAL[pen.system] ?? null) : null,
+      material_source: pen.system && DEFAULT_MATERIAL[pen.system] ? 'Default catalog' : null,
       length_ft: len / PTS_PER_FT,
       view_id: opts.view ?? 1,
       style: pen.key,

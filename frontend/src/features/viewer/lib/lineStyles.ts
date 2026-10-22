@@ -27,6 +27,7 @@ export function colorName(hex: string): string | null {
   const d = max - min;
   if (d < 0.12) {
     if (l < 0.2) return null; // black: the default, not worth naming
+    if (l < 0.35) return 'dark gray';
     return l > 0.8 ? 'light gray' : 'gray';
   }
   let h: number;
@@ -49,6 +50,86 @@ export function describeLineStyle(style: Pick<StyleStatOut, 'width' | 'dashes' |
   const dashed = style.dashes.trim() !== '';
   const color = colorName(style.color);
   return `${weightName(style.width)} ${dashed ? 'dashed' : 'solid'}${color ? ` ${color}` : ''} line`;
+}
+
+/**
+ * A distinct name per listed style: `describeLineStyle`, and where two styles still read the
+ * same, what tells them apart: the weight ("thinner" / "thicker"), else the shade ("darker" /
+ * "lighter"), else the dash pattern or CAD layer, else "style 2 of 3". The panel asks the
+ * estimator to reclassify a style by its name, so two rows never share one.
+ */
+export function lineStyleNames(styles: readonly StyleStatOut[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const groups = new Map<string, StyleStatOut[]>();
+  for (const s of styles) {
+    const name = describeLineStyle(s);
+    out.set(s.style, name);
+    groups.set(name, [...(groups.get(name) ?? []), s]);
+  }
+  for (const [name, group] of groups) {
+    if (group.length < 2) continue;
+    const base = name.replace(/ line$/, '');
+    const notes = distinguish(group);
+    group.forEach((s, i) => {
+      const note = notes?.get(s.style) ?? `style ${i + 1} of ${group.length}`;
+      out.set(s.style, `${base} line · ${note}`);
+    });
+  }
+  return out;
+}
+
+/** Relative words for 2 (or more) values: thinner / thicker, thinnest … thickest. */
+function ranked(
+  group: readonly StyleStatOut[],
+  value: (s: StyleStatOut) => number,
+  [less, more, least, most]: readonly [string, string, string, string],
+): Map<string, string> | null {
+  const values = group.map(value);
+  if (new Set(values).size !== group.length) return null;
+  const order = [...group].sort((a, b) => value(a) - value(b));
+  const words = new Map<string, string>();
+  order.forEach((s, i) => {
+    const word =
+      order.length === 2
+        ? i === 0
+          ? less
+          : more
+        : i === 0
+          ? least
+          : i === order.length - 1
+            ? most
+            : order.length === 3
+              ? `middle ${less === 'thinner' ? 'weight' : 'shade'}`
+              : `${i + 1} of ${order.length} by ${less === 'thinner' ? 'weight' : 'shade'}`;
+    words.set(s.style, word);
+  });
+  return words;
+}
+
+function lightness(hex: string): number {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return 0;
+  const n = parseInt(m[1]!, 16);
+  const r = (n >> 16) / 255;
+  const g = ((n >> 8) & 0xff) / 255;
+  const b = (n & 0xff) / 255;
+  return (Math.max(r, g, b) + Math.min(r, g, b)) / 2;
+}
+
+function distinguish(group: readonly StyleStatOut[]): Map<string, string> | null {
+  const byWeight = ranked(group, (s) => s.width, ['thinner', 'thicker', 'thinnest', 'thickest']);
+  if (byWeight) return byWeight;
+  const byShade = ranked(group, (s) => -lightness(s.color), [
+    'lighter',
+    'darker',
+    'lightest',
+    'darkest',
+  ]);
+  if (byShade) return byShade;
+  const layers = group.map((s) => s.layer?.trim() ?? '');
+  if (layers.every(Boolean) && new Set(layers).size === group.length)
+    return new Map(group.map((s, i) => [s.style, `layer ${layers[i]}`]));
+  return null;
 }
 
 /**

@@ -23,7 +23,12 @@ const spokenSize = (vocab: Vocabulary, size: number | null): string | null =>
 const systemWords = (vocab: Vocabulary, code: string): string =>
   code.toUpperCase() === UNKNOWN_SYSTEM ? 'no system' : vocab.systemName(code);
 
-function reviewAnnouncement(vocab: Vocabulary, entry: AnyItem, left: number): string {
+function reviewAnnouncement(
+  vocab: Vocabulary,
+  entry: AnyItem,
+  left: number,
+  counts: boolean,
+): string {
   let what: string[];
   switch (entry.kind) {
     case 'pipe':
@@ -45,30 +50,31 @@ function reviewAnnouncement(vocab: Vocabulary, entry: AnyItem, left: number): st
       break;
   }
   const reasons = reviewReasonLabels(entry);
-  const why = needsReview(entry)
-    ? ` Needs review: ${reasons.map((r) => r.charAt(0).toLowerCase() + r.slice(1)).join('; ')}.`
-    : '';
+  const why =
+    counts && needsReview(entry)
+      ? ` Needs review: ${reasons.map((r) => r.charAt(0).toLowerCase() + r.slice(1)).join('; ')}.`
+      : '';
   return `${what.join(', ')}.${why} ${left} left.`;
 }
 
 export function ReviewAnnouncer() {
-  const { lookup, reviewQueue } = useViewerModel();
+  const { lookup, reviewQueue, countsForReview } = useViewerModel();
   const vocab = useVocabulary();
   const reviewKey = useViewer((s) => s.reviewKey);
   const reviewIndex = useViewer((s) => s.reviewIndex);
   const [text, setText] = useState('');
   // The latest model, read when announcing: after Enter the verify lands a moment after the
   // step, and the count must not include the item just verified.
-  const latest = useRef({ lookup, reviewQueue, vocab });
-  latest.current = { lookup, reviewQueue, vocab };
+  const latest = useRef({ lookup, reviewQueue, vocab, countsForReview });
+  latest.current = { lookup, reviewQueue, vocab, countsForReview };
 
   // Only on a step of the review loop (reviewKey / reviewIndex change), not on every edit.
   useEffect(() => {
     if (!reviewKey) return;
     const timer = window.setTimeout(() => {
-      const { lookup: l, reviewQueue: q, vocab: v } = latest.current;
+      const { lookup: l, reviewQueue: q, vocab: v, countsForReview: c } = latest.current;
       const entry = l.get(reviewKey);
-      if (entry) setText(reviewAnnouncement(v, entry, q.length));
+      if (entry) setText(reviewAnnouncement(v, entry, q.length, c(entry)));
     }, ANNOUNCE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [reviewKey, reviewIndex]);

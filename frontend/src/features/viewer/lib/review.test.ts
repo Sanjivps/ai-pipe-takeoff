@@ -4,10 +4,14 @@ import { makeFitting, makeFixture, makePipe } from '@/test/fixtures';
 
 import {
   awaitingVerification,
+  blockedVerifyMessage,
+  blockingReasons,
   buildReviewQueue,
   DISPLAY_STATUS_ORDER,
   displayStatus,
+  displayStatusLabel,
   isSuggestion,
+  needsReview,
   notesWithoutSchedule,
   parseSizeInches,
   resolvedScheduleFinding,
@@ -138,9 +142,66 @@ describe('reviewReasons', () => {
     expect(parseSizeInches('large')).toBeNull();
   });
 
-  it('never flags verified items', () => {
-    const item = makePipe({ size_in: null, system: 'UNKNOWN', status: 'verified' });
-    expect(reviewReasons({ kind: 'pipe', item })).toEqual([]);
+  it('verifying clears every reason except a missing size or system', () => {
+    // Verified while incomplete (older data): still in the queue, for what is missing only.
+    const item = makePipe({
+      size_in: null,
+      system: 'UNKNOWN',
+      status: 'verified',
+      confidence: 0.3,
+    });
+    expect(reviewReasons({ kind: 'pipe', item })).toEqual(['unknown-system', 'no-size']);
+    expect(blockingReasons({ kind: 'pipe', item })).toEqual(['unknown-system', 'no-size']);
+    const noSize = makePipe({ id: 'b', size_in: null, status: 'verified' });
+    expect(reviewReasons({ kind: 'pipe', item: noSize })).toEqual(['no-size']);
+    expect(needsReview({ kind: 'pipe', item: noSize })).toBe(true);
+    expect(buildReviewQueue({ pipes: [noSize], fittings: [], fixtures: [] }, 1000)).toEqual([
+      'pipe:b',
+    ]);
+    // A verified pipe or fitting with no system stays flagged; a fixture has no system.
+    expect(
+      reviewReasons({
+        kind: 'fitting',
+        item: makeFitting({ system: 'UNKNOWN', status: 'verified' }),
+      }),
+    ).toEqual(['unknown-system']);
+    // The rest is cleared by a verify: inferred size, low confidence, suggestion, type.
+    const inferred = makePipe({ notes: 'size from an identical labeled branch', confidence: 0.3 });
+    expect(reviewReasons({ kind: 'pipe', item: { ...inferred, status: 'verified' } })).toEqual([]);
+    expect(
+      reviewReasons({ kind: 'fixture', item: makeFixture({ type: 'other', status: 'verified' }) }),
+    ).toEqual([]);
+  });
+
+  it('says what to set before verifying', () => {
+    const pipe = (over: Parameters<typeof makePipe>[0]) => ({
+      kind: 'pipe' as const,
+      item: makePipe(over),
+    });
+    expect(blockedVerifyMessage([pipe({ size_in: null })], 0)).toBe(
+      'Set a size before you verify this pipe.',
+    );
+    expect(blockedVerifyMessage([pipe({ system: 'UNKNOWN' })], 0)).toBe(
+      'Set a system before you verify this pipe.',
+    );
+    expect(blockedVerifyMessage([pipe({ system: 'UNKNOWN', size_in: null })], 0)).toBe(
+      'Set a system and a size before you verify this pipe.',
+    );
+    expect(
+      blockedVerifyMessage([{ kind: 'fitting', item: makeFitting({ system: 'UNKNOWN' }) }], 0),
+    ).toBe('Set a system before you verify this fitting.');
+    expect(blockedVerifyMessage([pipe({ size_in: null }), pipe({ size_in: null })], 5)).toBe(
+      '2 pipes need a size first. Verified the other 5.',
+    );
+    expect(blockedVerifyMessage([pipe({ size_in: null })], 3)).toBe(
+      '1 pipe needs a size first. Verified the other 3.',
+    );
+    expect(
+      blockedVerifyMessage(
+        [pipe({ size_in: null }), { kind: 'fitting', item: makeFitting({ system: 'UNKNOWN' }) }],
+        0,
+      ),
+    ).toBe('2 items need a system or size first.');
   });
 
   it('does not flag manual items for confidence', () => {
@@ -236,12 +297,16 @@ describe('review queue', () => {
 });
 
 describe('displayStatus', () => {
-  it('puts verified first, then needs review, then edited, then detected', () => {
+  it('puts needs review first, then verified, then edited, then detected', () => {
     const pipe = (over: Parameters<typeof makePipe>[0]) => ({
       kind: 'pipe' as const,
       item: makePipe(over),
     });
-    expect(displayStatus(pipe({ size_in: null, status: 'verified' }))).toBe('verified');
+    // Verified but incomplete: back in the loop ("Needs review" wins).
+    expect(displayStatus(pipe({ size_in: null, status: 'verified' }))).toBe('needs_review');
+    expect(displayStatus(pipe({ size_in: 2, status: 'verified', confidence: 0.2 }))).toBe(
+      'verified',
+    );
     expect(displayStatus(pipe({ size_in: null, status: 'edited' }))).toBe('needs_review');
     expect(displayStatus(pipe({ size_in: null }))).toBe('needs_review');
     expect(displayStatus(pipe({ size_in: 2, status: 'edited' }))).toBe('edited');
@@ -251,10 +316,24 @@ describe('displayStatus', () => {
     expect(order.map(([k]) => k)).toEqual([
       'needs_review',
       'detected',
+      'not_counted',
       'edited',
       'added',
       'verified',
     ]);
+  });
+
+  it('calls a flagged item the takeoff leaves out "Reference only" or "Not counted"', () => {
+    // A sizeless pipe drawn for reference (counted on P1.1): never "Needs review".
+    const ref = { kind: 'pipe' as const, item: makePipe({ size_in: null, confidence: 0.61 }) };
+    expect(displayStatus(ref, false)).toBe('not_counted');
+    expect(displayStatusLabel(displayStatus(ref, false), true)).toBe('Reference only');
+    expect(displayStatusLabel(displayStatus(ref, false), false)).toBe('Not counted');
+    expect(displayStatus(ref)).toBe('needs_review');
+    // Not flagged: its usual status, counted or not.
+    const ok = { kind: 'pipe' as const, item: makePipe({ size_in: 2 }) };
+    expect(displayStatus(ok, false)).toBe('detected');
+    expect(displayStatusLabel('detected', false)).toBe('Unverified');
   });
 
   it('shows items added by hand as added: reviewed, nothing to verify, unless one needs a look', () => {
@@ -275,5 +354,12 @@ describe('displayStatus', () => {
     expect(awaitingVerification({ kind: 'pipe', item: makePipe({ status: 'verified' }) })).toBe(
       false,
     );
+    // Verified while incomplete: it waits for its fix and a verify again.
+    expect(
+      awaitingVerification({
+        kind: 'pipe',
+        item: makePipe({ status: 'verified', size_in: null }),
+      }),
+    ).toBe(true);
   });
 });

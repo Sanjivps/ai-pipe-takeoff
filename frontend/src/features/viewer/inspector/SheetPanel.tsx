@@ -3,7 +3,7 @@
  * things to check on it, scale, a per-system legend (visibility and counted footage), layer
  * toggles, notes, and the line styles where the estimator corrects how each pen was read.
  */
-import { ChevronDown, Eye, EyeOff, PencilLine, TriangleAlert } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, Info, PencilLine, TriangleAlert } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 
 import { useReanalyzeSheet } from '@/api/hooks';
@@ -16,9 +16,16 @@ import { sheetKindText, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 import { sheetLabel } from '@/lib/sheetLabel';
 
-import { describeLineStyle, orderLineStyles } from '../lib/lineStyles';
+import { describeLineStyle, lineStyleNames, orderLineStyles } from '../lib/lineStyles';
 import { formatLengthFtIn } from '../lib/measure';
-import { sheetChecks, systemRows, type SystemRow } from '../lib/sheetSummary';
+import { reviewReasons } from '../lib/review';
+import {
+  emptySheetNote,
+  sheetChecks,
+  systemRows,
+  type PipeGaps,
+  type SystemRow,
+} from '../lib/sheetSummary';
 import { displayTitle } from '../lib/text';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
@@ -63,7 +70,12 @@ function SystemLegend({ detail }: { detail: SheetDetail }) {
     });
 
   if (rows.length === 0) {
-    return <p className="text-sm text-ink-subtle">No pipe on this sheet yet.</p>;
+    const note = emptySheetNote(detail.sheet);
+    return (
+      <p className="text-sm text-ink-subtle">
+        {note ? `${note.title} ${note.detail}` : 'No pipe on this sheet yet.'}
+      </p>
+    );
   }
   return (
     <ul className="-mx-2 flex flex-col" aria-label="Systems on this sheet">
@@ -207,7 +219,8 @@ const LayersSection = memo(function LayersSection({
   const pipeCount = ordered.filter((s) => s.classification != null).length;
   const collapsedCount = Math.min(ordered.length, pipeCount + COLLAPSED_OTHER_STYLES);
   const styles = showAll ? ordered : ordered.slice(0, collapsedCount);
-  const selectLabels = useMemo(() => lineStyleSelectLabels(ordered), [ordered]);
+  const names = useMemo(() => lineStyleNames(ordered), [ordered]);
+  const selectLabels = useMemo(() => lineStyleSelectLabels(ordered, names), [ordered, names]);
   if (ordered.length === 0) return null;
 
   const options = [
@@ -268,7 +281,7 @@ const LayersSection = memo(function LayersSection({
                 className="min-w-0 flex-1 truncate text-ink-muted"
                 title={style.layer ? `CAD layer ${style.layer}` : undefined}
               >
-                {describeLineStyle(style)}
+                {names.get(style.style) ?? describeLineStyle(style)}
               </span>
               <span className="num shrink-0 text-ink-subtle">
                 {pluralize(style.n_segments, 'line')}
@@ -313,13 +326,23 @@ const LayersSection = memo(function LayersSection({
   );
 });
 
+/** "Thin solid gray line · thinner" → "thin solid gray line, thinner," (inside a sentence). */
+const spokenStyleName = (name: string) => {
+  const lower = name.toLowerCase();
+  return lower.includes(' · ') ? `${lower.replace(' · ', ', ')},` : lower;
+};
+
 /**
  * A distinct accessible name per line-style select: what the row shows (weight, pattern,
  * colour, line count), plus "style 2 of 3" when two rows still read the same.
  */
-function lineStyleSelectLabels(styles: readonly StyleStatOut[]): Map<string, string> {
+function lineStyleSelectLabels(
+  styles: readonly StyleStatOut[],
+  names: ReadonlyMap<string, string>,
+): Map<string, string> {
   const base = styles.map(
-    (s) => `What the ${describeLineStyle(s).toLowerCase()} is (${pluralize(s.n_segments, 'line')})`,
+    (s) =>
+      `What the ${spokenStyleName(names.get(s.style) ?? describeLineStyle(s))} is (${pluralize(s.n_segments, 'line')})`,
   );
   const totals = new Map<string, number>();
   for (const b of base) totals.set(b, (totals.get(b) ?? 0) + 1);
@@ -335,21 +358,41 @@ function lineStyleSelectLabels(styles: readonly StyleStatOut[]): Map<string, str
   return out;
 }
 
-/** "3 things to check": the first one shown, the rest on request. */
-function SheetChecks({ checks }: { checks: readonly string[] }) {
+/**
+ * "3 things to check": the first one shown, the rest on request. Amber while the sheet is
+ * not reviewed; once it is, the same list is kept as neutral "Notes from the analysis".
+ */
+function SheetChecks({ checks, reviewed }: { checks: readonly string[]; reviewed: boolean }) {
   const [open, setOpen] = useState(false);
   if (checks.length === 0) return null;
   const shown = open ? checks : checks.slice(0, 1);
   const rest = checks.length - 1;
+  const heading = reviewed
+    ? 'Notes from the analysis'
+    : checks.length === 1
+      ? '1 thing to check'
+      : `${formatInteger(checks.length)} things to check`;
   return (
-    <div className="mt-3 rounded-md border border-warning/25 bg-warning-subtle/60 px-3 py-2.5">
-      <p className="flex items-center gap-1.5 text-xs font-medium text-warning-fg">
-        <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-        {checks.length === 1
-          ? '1 thing to check'
-          : `${formatInteger(checks.length)} things to check`}
+    <div
+      className={cn(
+        'mt-3 rounded-md border px-3 py-2.5',
+        reviewed ? 'border-line bg-subtle' : 'border-warning/25 bg-warning-subtle/60',
+      )}
+    >
+      <p
+        className={cn(
+          'flex items-center gap-1.5 text-xs font-medium',
+          reviewed ? 'text-ink-muted' : 'text-warning-fg',
+        )}
+      >
+        {reviewed ? (
+          <Info className="size-3.5 shrink-0 text-ink-subtle" aria-hidden="true" />
+        ) : (
+          <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+        )}
+        {heading}
       </p>
-      <ul className="mt-1.5 flex flex-col gap-1.5 pl-5" aria-label="Things to check on this sheet">
+      <ul className="mt-1.5 flex flex-col gap-1.5 pl-5" aria-label={heading}>
         {shown.map((w) => (
           <li key={w} className="text-xs text-ink-muted">
             {w}
@@ -377,6 +420,22 @@ function SheetChecks({ checks }: { checks: readonly string[] }) {
   );
 }
 
+/** Pipe the takeoff counts here with no size or no system, as of now. */
+function usePipeGaps(): PipeGaps {
+  const { detail, countsForReview } = useViewerModel();
+  return useMemo(() => {
+    const gaps = { noSize: 0, noSystem: 0 };
+    for (const item of detail.pipes) {
+      const entry = { kind: 'pipe', item } as const;
+      if (!countsForReview(entry)) continue;
+      const reasons = reviewReasons(entry);
+      if (reasons.includes('no-size')) gaps.noSize += 1;
+      if (reasons.includes('unknown-system')) gaps.noSystem += 1;
+    }
+    return gaps;
+  }, [detail.pipes, countsForReview]);
+}
+
 export function SheetPanel() {
   const { detail } = useViewerModel();
   const { readOnly = false } = useViewerServices();
@@ -388,7 +447,8 @@ export function SheetPanel() {
     kindText && !(sheet.title ?? '').toLowerCase().includes(kindText.toLowerCase())
       ? kindText
       : null;
-  const checks = useMemo(() => sheetChecks(sheet), [sheet]);
+  const gaps = usePipeGaps();
+  const checks = useMemo(() => sheetChecks(sheet, gaps), [sheet, gaps]);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="border-b border-line px-4 py-4">
@@ -425,7 +485,7 @@ export function SheetPanel() {
             onClose={() => setEditing(false)}
           />
         )}
-        <SheetChecks checks={checks} />
+        <SheetChecks checks={checks} reviewed={sheet.reviewed} />
       </div>
 
       <InspectorSection title="Scale" id={SCALE_SECTION_ID}>

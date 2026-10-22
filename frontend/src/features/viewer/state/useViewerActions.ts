@@ -9,7 +9,8 @@ import { bboxesUnion, distance } from '@/lib/geometry';
 import { UNKNOWN_SYSTEM } from '@/lib/systems';
 
 import { anyItemBBox, itemKey, type AnyItem, type ItemKey } from '../lib/items';
-import { stepReviewQueue } from '../lib/review';
+import { focusInspectorField } from '../lib/focus';
+import { awaitingVerification, blockingReasons, stepReviewQueue } from '../lib/review';
 import { VIEW_ONLY_TOOLS } from '../tools';
 import type { ViewerModel } from './context';
 import { EMPTY_DRAFT, type Tool, type ViewerStore } from './store';
@@ -26,11 +27,15 @@ export interface ViewerActions {
   removeLastPoint(): boolean;
   /** Select an item (optionally adding to the selection) and bring it into view. */
   focusItem(key: ItemKey, options?: { additive?: boolean; frame?: boolean }): void;
-  /** Go to the next/previous item needing review. */
-  stepReview(direction: 1 | -1): void;
+  /** Go to the next/previous item needing review. True when it selected one. */
+  stepReview(direction: 1 | -1): boolean;
   selectAll(): void;
   deleteSelection(): void;
-  /** Verify the selection; when it was a flagged item, move on to the next flagged one. */
+  /**
+   * Verify the selection; when it was a flagged item, move on to the next flagged one. A
+   * single item that can't be verified yet (no size or no system) stays selected: a toast
+   * says what to set and the field takes focus.
+   */
   verifySelection(): void;
   zoomToSelection(): void;
 }
@@ -144,14 +149,15 @@ export function useViewerActions(
 
       stepReview(direction) {
         const m = modelRef.current;
-        if (!m) return;
+        if (!m) return false;
         const s = store.get();
         const current = s.selection.size === 1 ? [...s.selection][0]! : null;
         const step = stepReviewQueue(m.reviewQueue, current, direction, s.reviewIndex);
-        if (!step) return;
+        if (!step) return false;
         if (s.tool !== 'select') actions.setTool('select');
         store.set({ reviewIndex: step.index, reviewKey: step.key });
         actions.focusItem(step.key);
+        return true;
       },
 
       selectAll() {
@@ -184,6 +190,14 @@ export function useViewerActions(
         // taken it out of the queue): continue the loop with the next flagged item.
         if (keys.length === 1) {
           const key = keys[0]!;
+          const entry = m.lookup.get(key);
+          const blocked = entry && awaitingVerification(entry) ? blockingReasons(entry) : [];
+          if (blocked.length > 0) {
+            // The editor says what to set; the loop waits here, on the field to fix.
+            void editor.verify(keys);
+            focusInspectorField(blocked.includes('unknown-system') ? 'system' : 'size');
+            return;
+          }
           const at = m.reviewQueue.indexOf(key);
           if (at >= 0 || key === s.reviewKey) {
             void editor.verify(keys);

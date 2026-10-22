@@ -6,7 +6,7 @@
  * and the derived model (indexes, review queue).
  */
 import { ArrowLeft, FileQuestion } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 
 import { isApiError } from '@/api/client';
@@ -31,7 +31,7 @@ import { SheetCanvas } from './canvas/SheetCanvas';
 import { Inspector } from './inspector/Inspector';
 import type { HighlightRequest } from './lib/highlight';
 import { buildHitIndex, type ItemFilter } from './lib/hitTest';
-import { ItemLookup } from './lib/items';
+import { ItemLookup, type AnyItem } from './lib/items';
 import { buildReviewQueue } from './lib/review';
 import { countsInTakeoff, takeoffScope } from './lib/takeoffScope';
 import { buildVertexIndex } from './lib/snapping';
@@ -311,7 +311,8 @@ function ViewerWorkspace({
   );
   // The takeoff's reference-only rule needs the sheet numbers in the takeoff (a string key,
   // so a sheet list refetch with the same numbers keeps the model).
-  const { data: projectSheets } = useSheets(projectId);
+  const sheetsQuery = useSheets(projectId);
+  const projectSheets = sheetsQuery.data;
   const includedKey = projectSheets
     ? projectSheets
         .filter((s) => s.included)
@@ -323,26 +324,38 @@ function ViewerWorkspace({
     [detail.sheet, includedKey],
   );
   // The review queue (and the header's Needs review count) holds the flagged items the
-  // takeoff counts, the sheet card's number: riser and reference-only repeats, excluded
-  // existing work and suggestions keep their mark on the drawing but are not in it.
-  const includeExisting = useProjectSettings(projectId).data?.include_existing ?? false;
+  // takeoff counts, the sheet card's number. Riser and reference-only repeats and excluded
+  // existing work are not in it, and every status display says so (`countsForReview`).
+  const settings = useProjectSettings(projectId);
+  const includeExisting = settings.data?.include_existing ?? false;
+  // Settings that failed to load fall back to the default (existing work left out).
+  const scopeReady = (reference !== undefined || sheetsQuery.isError) && !settings.isPending;
   const scope = useMemo(
     () => takeoffScope(detail.sheet.views ?? [], reference, includeExisting),
     [detail.sheet.views, reference, includeExisting],
   );
+  const countsForReview = useCallback((e: AnyItem) => countsInTakeoff(e, scope), [scope]);
   const reviewQueue = useMemo(
     () =>
       buildReviewQueue(
         detail,
         detail.sheet.height,
-        (e) =>
-          countsInTakeoff(e, scope) && visible(e.kind, e.kind === 'fixture' ? null : e.item.system),
+        (e) => countsForReview(e) && visible(e.kind, e.kind === 'fixture' ? null : e.item.system),
       ),
-    [detail, visible, scope],
+    [detail, visible, countsForReview],
   );
   const model = useMemo<ViewerModel>(
-    () => ({ detail, ...indexes, reviewQueue, visible, reference }),
-    [detail, indexes, reviewQueue, visible, reference],
+    () => ({
+      detail,
+      ...indexes,
+      reviewQueue,
+      visible,
+      reference,
+      scope,
+      countsForReview,
+      scopeReady,
+    }),
+    [detail, indexes, reviewQueue, visible, reference, scope, countsForReview, scopeReady],
   );
 
   const readOnly = !useCanEdit();
@@ -368,12 +381,16 @@ function ViewerWorkspace({
   );
 }
 
-/** Go to the first flagged item once the drawing is fitted on screen (`?review=1`). */
-function useStartReview(enabled: boolean, services: ViewerServices) {
+/**
+ * Go to the first flagged item once the drawing is fitted on screen (`?review=1`), and only
+ * once the takeoff scope is final (`scopeReady`): before the sheet list loads, a
+ * reference-only item would still look like one to review.
+ */
+function useStartReview(enabled: boolean, scopeReady: boolean, services: ViewerServices) {
   const started = useRef(false);
-  const { actions, controller } = services;
+  const { actions, controller, store } = services;
   useEffect(() => {
-    if (!enabled || started.current) return;
+    if (!enabled || !scopeReady || started.current) return;
     let frame = 0;
     let tries = 0;
     const tick = () => {
@@ -384,10 +401,12 @@ function useStartReview(enabled: boolean, services: ViewerServices) {
       }
       started.current = true;
       actions.stepReview(1);
+      // Picked for the person, not by them: the tips don't count it as their first step.
+      store.set({ autoReviewKey: store.get().reviewKey });
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [enabled, actions, controller]);
+  }, [enabled, scopeReady, actions, controller, store]);
 }
 
 function WorkspaceLayout({
@@ -406,7 +425,7 @@ function WorkspaceLayout({
   const { detail } = model;
   useViewerHotkeys(services, nav);
   useJobWatcher();
-  useStartReview(startReview && !highlight, services);
+  useStartReview(startReview && !highlight, model.scopeReady, services);
   useApplyHighlight(highlight, services, model);
   const tool = useViewer((s) => s.tool);
   const sheet = detail.sheet;

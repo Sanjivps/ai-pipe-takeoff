@@ -48,7 +48,7 @@ import {
   type ItemKey,
   type ItemKind,
 } from '../lib/items';
-import { awaitingVerification } from '../lib/review';
+import { awaitingVerification, blockedVerifyMessage, blockingReasons } from '../lib/review';
 import { scaleSnapshot, scaleUndoRequests } from '../lib/scaleUndo';
 import { IdAliases, UndoStack, type Command, type UndoSnapshot } from '../lib/undo';
 import type { ViewerStore } from './store';
@@ -267,7 +267,15 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
 
       async verify(keys) {
         // Items added by hand count as reviewed already (unless one still needs a look).
-        const entries = entriesFor(keys).filter(awaitingVerification);
+        const awaiting = entriesFor(keys).filter(awaitingVerification);
+        // "Verified" means complete: a pipe with no size, or anything with no system, waits
+        // until it is set (the takeoff would still flag it).
+        const blocked = awaiting.filter((e) => blockingReasons(e).length > 0);
+        const entries = awaiting.filter((e) => blockingReasons(e).length === 0);
+        if (blocked.length > 0)
+          toast.warning(blockedVerifyMessage(blocked, entries.length), undefined, {
+            id: VERIFY_BLOCKED_TOAST,
+          });
         if (entries.length === 0) return;
         if (entries.length === 1) {
           const only = entries[0]!;
@@ -409,6 +417,8 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
 const FIND_SIMILAR_PROGRESS_TOAST = 'find-similar-progress';
 /** One toast for delete / undo / redo: each replaces the last instead of stacking. */
 const UNDO_TOAST = 'viewer-undo';
+/** "Set a size before you verify this pipe." replaces itself on a repeated Enter. */
+const VERIFY_BLOCKED_TOAST = 'viewer-verify-blocked';
 
 /** Progress of a project-wide count-by-example (a server job): one toast, updated in place. */
 function showFindSimilarProgress({ progress, message }: FindSimilarProgress): void {

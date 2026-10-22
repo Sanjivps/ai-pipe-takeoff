@@ -37,14 +37,16 @@ import {
 import { formatInteger, formatPercent } from '@/lib/format';
 import { UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
-import { itemReference, referenceLabel } from '@/lib/referenceViews';
+import { itemReference, referenceLabel, type ReferenceRule } from '@/lib/referenceViews';
 
 import { itemKey, type AnyItem, type ItemKey } from '../lib/items';
 import { formatLengthFtIn } from '../lib/measure';
+import { emptySheetNote } from '../lib/sheetSummary';
 import {
   awaitingVerification,
   DISPLAY_STATUS_ORDER,
   displayStatus,
+  displayStatusLabel,
   needsReview,
   reviewReasonLabels,
   reviewReasons,
@@ -74,9 +76,18 @@ interface Column {
   value: (entry: AnyItem) => string | number | null;
 }
 
-function useColumns(kind: ItemKind): Column[] {
+/**
+ * Columns of the `kind` tab. `counts` is the model's `countsForReview`: an item the takeoff
+ * leaves out (reference only, a riser repeat) shows what is missing in muted ink, not amber.
+ */
+function useColumns(
+  kind: ItemKind,
+  counts: (entry: AnyItem) => boolean,
+  reference: ReferenceRule | undefined,
+): Column[] {
   const vocab = useVocabulary();
   return useMemo(() => {
+    const missing = (e: AnyItem) => (counts(e) ? 'text-warning-fg' : 'text-ink-subtle');
     const systemCol = (width?: number): Column => ({
       key: 'system',
       label: 'System',
@@ -86,7 +97,7 @@ function useColumns(kind: ItemKind): Column[] {
         return (
           <span className="flex min-w-0 items-center gap-2">
             <ColorDot color={vocab.systemColor(code)} />
-            <span className={cn('truncate', isUnknown(code) && 'text-warning-fg')}>
+            <span className={cn('truncate', isUnknown(code) && missing(e))}>
               {isUnknown(code) ? 'No system' : vocab.systemName(code)}
             </span>
           </span>
@@ -101,7 +112,7 @@ function useColumns(kind: ItemKind): Column[] {
       width: 80,
       render: (e) => {
         const s = (e.item as PipeOut | FittingOut).size_in;
-        return s == null ? <span className="text-warning-fg">Not set</span> : vocab.sizeLabel(s);
+        return s == null ? <span className={missing(e)}>Not set</span> : vocab.sizeLabel(s);
       },
       value: (e) => (e.item as PipeOut | FittingOut).size_in,
     };
@@ -110,7 +121,7 @@ function useColumns(kind: ItemKind): Column[] {
       label: 'Confidence',
       numeric: true,
       width: 120,
-      render: (e) => <ConfidenceCell entry={e} />,
+      render: (e) => <ConfidenceCell entry={e} counts={counts(e)} />,
       value: (e) => (e.item.source === 'manual' ? 2 : e.item.confidence),
     };
     // Last column, no width: it takes the remaining space, so the figures sit close to the
@@ -118,9 +129,15 @@ function useColumns(kind: ItemKind): Column[] {
     const statusCol: Column = {
       key: 'status',
       label: 'Status',
-      render: (e) => <StatusText entry={e} />,
+      render: (e) => (
+        <StatusText
+          entry={e}
+          counts={counts(e)}
+          reference={itemReference(reference, e.kind, e.item) != null}
+        />
+      ),
       // Sorting by status brings what needs review together, first.
-      value: (e) => DISPLAY_STATUS_ORDER[displayStatus(e)],
+      value: (e) => DISPLAY_STATUS_ORDER[displayStatus(e, counts(e))],
     };
     switch (kind) {
       case 'pipe':
@@ -188,7 +205,7 @@ function useColumns(kind: ItemKind): Column[] {
           statusCol,
         ];
     }
-  }, [kind, vocab]);
+  }, [kind, vocab, counts, reference]);
 }
 
 const isUnknown = (code: string | null | undefined) =>
@@ -212,22 +229,31 @@ function ExistingMark({ after = false }: { after?: boolean }) {
  * verified). The schedule check's confidence only flags a pipe (the mismatch is the
  * reason), so such a pipe shows no figure.
  */
-function ConfidenceCell({ entry }: { entry: AnyItem }) {
+function ConfidenceCell({ entry, counts }: { entry: AnyItem; counts: boolean }) {
   const { item } = entry;
   if (item.source === 'manual') return <span className="text-ink-subtle">By hand</span>;
   if (entry.kind === 'pipe' && scheduleMismatch(entry.item)) return null;
   const figure = formatPercent(item.confidence * 100, 0);
   if (item.confidence >= SHOW_CONFIDENCE_BELOW) return <span className="sr-only">{figure}</span>;
-  const low = reviewReasons(entry).includes('low-confidence');
+  const low = counts && reviewReasons(entry).includes('low-confidence');
   return <span className={low ? 'text-warning-fg' : 'text-ink-muted'}>{figure}</span>;
 }
 
 /**
  * Status in words, the same one the inspector shows (`displayStatus`): verified and needs
- * review stand out, edited and detected stay out of the way.
+ * review stand out; edited, unverified and items the takeoff leaves out ("Reference only",
+ * "Not counted") stay out of the way.
  */
-function StatusText({ entry }: { entry: AnyItem }) {
-  const status = displayStatus(entry);
+function StatusText({
+  entry,
+  counts,
+  reference,
+}: {
+  entry: AnyItem;
+  counts: boolean;
+  reference: boolean;
+}) {
+  const status = displayStatus(entry, counts);
   if (status === 'verified')
     return (
       <span className="inline-flex items-center gap-1 text-success-fg">
@@ -245,11 +271,7 @@ function StatusText({ entry }: { entry: AnyItem }) {
         Needs review
       </span>
     );
-  return (
-    <span className="text-ink-subtle">
-      {status === 'added' ? 'Added' : status === 'edited' ? 'Edited' : 'Detected'}
-    </span>
-  );
+  return <span className="text-ink-subtle">{displayStatusLabel(status, reference)}</span>;
 }
 
 function compare(a: string | number | null, b: string | number | null): number {
@@ -304,7 +326,7 @@ export function ItemsTable() {
   const selection = useViewer((s) => s.selection);
   const hideReference = useViewer((s) => s.hideReference);
   const tableHeight = useViewer((s) => s.tableHeight);
-  const columns = useColumns(tab);
+  const columns = useColumns(tab, model.countsForReview, model.reference);
   const [sort, setSort] = useState<{ key: SortKey; dir: Exclude<SortDirection, false> } | null>(
     null,
   );
@@ -336,7 +358,8 @@ export function ItemsTable() {
   const rows = useMemo(() => {
     let list = entriesOf(tab, model);
     if (hideReference) list = list.filter((e) => !itemReference(model.reference, e.kind, e.item));
-    if (filter === 'review') list = list.filter(needsReview);
+    // The items the header counts: flagged and counted in the takeoff.
+    if (filter === 'review') list = list.filter((e) => needsReview(e) && model.countsForReview(e));
     if (filter === 'unverified') list = list.filter(awaitingVerification);
     if (sort) {
       const col = columns.find((c) => c.key === sort.key);
@@ -355,6 +378,7 @@ export function ItemsTable() {
     return list;
   }, [tab, model, filter, sort, columns, hideReference]);
   const filtered = filter !== 'all' || (hideReference && referenceCount > 0);
+  const nothingToDraw = emptySheetNote(model.detail.sheet);
 
   // Keep the selected row in view when the selection changes elsewhere (canvas, review).
   const selectedIndex = useMemo(() => {
@@ -753,12 +777,17 @@ export function ItemsTable() {
                     : filter === 'unverified'
                       ? 'Everything here is verified.'
                       : 'No items match these filters.'
-                  : tab === 'pipe'
-                    ? 'No pipe on this sheet yet.'
-                    : tab === 'fitting'
-                      ? 'No fittings on this sheet yet.'
-                      : 'No fixtures on this sheet yet.'}
+                  : nothingToDraw
+                    ? nothingToDraw.title
+                    : tab === 'pipe'
+                      ? 'No pipe on this sheet yet.'
+                      : tab === 'fitting'
+                        ? 'No fittings on this sheet yet.'
+                        : 'No fixtures on this sheet yet.'}
               </p>
+              {filtered && total > 0 ? null : nothingToDraw ? (
+                <p className="text-xs text-ink-subtle">{nothingToDraw.detail}</p>
+              ) : null}
               {filtered && total > 0 ? (
                 <Button
                   size="sm"
@@ -767,7 +796,7 @@ export function ItemsTable() {
                 >
                   Show all {tab === 'pipe' ? 'pipe' : tab === 'fitting' ? 'fittings' : 'fixtures'}
                 </Button>
-              ) : (
+              ) : nothingToDraw ? null : (
                 <p className="text-xs text-ink-subtle">
                   {tab === 'pipe' ? (
                     <>
