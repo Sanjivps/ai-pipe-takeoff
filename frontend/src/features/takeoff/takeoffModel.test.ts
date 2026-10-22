@@ -5,6 +5,12 @@ import { EMPTY } from '@/lib/format';
 import { makeSheet, makeTakeoff } from '@/test/fixtures';
 
 import {
+  basisText,
+  groupWarnings,
+  lineItemName,
+  openReviewSummary,
+  pipeBreakdown,
+  plainWarning,
   baseSheetLabel,
   categoryLabel,
   compactSheetLabels,
@@ -412,5 +418,141 @@ describe('mergeRepeatedSheetWarnings', () => {
     expect(mergeRepeatedSheetWarnings([sameFile, sameFile.replace('P3', 'P4')])[0]).toBe(
       '2 sheets are included 2 times (P3, P4), so their quantities are counted 2 times. Exclude the copies you don’t need on the Sheets tab.',
     );
+  });
+});
+
+describe('lineItemName', () => {
+  it('names the item without the size, material and system shown in other columns', () => {
+    expect(lineItemName(line())).toBe('Pipe');
+    expect(lineItemName(line({ size_label: null }))).toBe('Pipe, no size');
+    expect(
+      lineItemName(
+        line({
+          item_type: 'riser',
+          description: '2" Cast Iron No-Hub (CISPI 301) — Vent — vertical (risers)',
+          system_name: 'Vent',
+        }),
+      ),
+    ).toBe('Vertical pipe (risers)');
+    expect(
+      lineItemName(
+        line({
+          category: 'fitting',
+          description: '4" x 2" Tee — Sanitary / Waste',
+          size2_label: '2"',
+          material: null,
+        }),
+      ),
+    ).toBe('Tee');
+    expect(
+      lineItemName(
+        line({
+          category: 'fitting',
+          item_type: 'coupling',
+          description: '3" Coupling (Plastic (PVC / CPVC / ABS)) — Sanitary / Waste',
+          size_label: '3"',
+        }),
+      ),
+    ).toBe('Coupling');
+    expect(
+      lineItemName(
+        line({
+          category: 'fixture',
+          system: null,
+          system_name: null,
+          description: 'Water Closet (WC)',
+          size_label: null,
+        }),
+      ),
+    ).toBe('Water Closet (WC)');
+  });
+
+  it('keeps the description of a pipe line without a material', () => {
+    expect(lineItemName(line({ material: null }))).toBe('4" PVC DWV Sch 40');
+  });
+});
+
+describe('basisText', () => {
+  it('writes ceil() as words', () => {
+    expect(
+      basisText('ceil(6.50 LF / 10 ft) = 1 stick + 3 fitting ends (No-hub cast iron rule)'),
+    ).toBe('6.50 LF ÷ 10 ft, rounded up = 1 stick + 3 fitting ends (No-hub cast iron rule)');
+    expect(
+      basisText('ceil(23.80 LF (9.80 plan + 14.00 vertical) / 10 ft) = 3 sticks + 14 fitting ends'),
+    ).toBe(
+      '23.80 LF (9.80 plan + 14.00 vertical) ÷ 10 ft, rounded up = 3 sticks + 14 fitting ends',
+    );
+    expect(basisText('Riser WS-1: LEVEL 1 0\'-0" to LEVEL 2 14\'-0" = 14 LF')).toBe(
+      'Riser WS-1: LEVEL 1 0\'-0" to LEVEL 2 14\'-0" = 14 LF',
+    );
+    expect(basisText(null)).toBeNull();
+    expect(basisText('  ')).toBeNull();
+  });
+});
+
+describe('pipeBreakdown', () => {
+  it('splits measured pipe into plan, vertical and existing', () => {
+    const takeoff = makeTakeoff({
+      lines: [
+        line({ quantity: 100, quantity_with_waste: 110 }),
+        line({ item_type: 'riser', quantity: 28, quantity_with_waste: 30.8 }),
+        line({ existing: true, quantity: 2, quantity_with_waste: 2.2 }),
+      ],
+    });
+    takeoff.summary = { ...takeoff.summary, total_pipe_ft: 130, total_pipe_ft_with_waste: 143 };
+    expect(pipeBreakdown(takeoff)).toEqual({
+      plan: 100,
+      vertical: 28,
+      existing: 2,
+      measured: 130,
+      withWaste: 143,
+      wastePct: 10,
+    });
+  });
+});
+
+describe('groupWarnings', () => {
+  it('groups by what to do, most important first, with a count in the title', () => {
+    const groups = groupWarnings([
+      '30 items are still flagged for review (P1.0: 3, P1.1: 27). Open the sheet and check them before you export.',
+      '3 sheets with takeoff items are not marked reviewed yet (P1.0, P1.1, P1.2).',
+      'P1.0: 5 pipe runs (94.4 LF) are in reference-only areas (drawn enlarged on P1.1) and are counted there, not here.',
+      'Existing (E) pipe is not included: 1 run, 1.3 LF.',
+      '1 pipe run (12.6 LF) has no size. Set the size before pricing.',
+      'P1.0B has no scale. Set the sheet scale before measuring pipe.',
+    ]);
+    expect(groups.map((g) => [g.kind, g.title, g.tone, g.warnings.length])).toEqual([
+      ['flagged', '30 items flagged for review', 'warning', 1],
+      ['unreviewed', '3 sheets not marked reviewed', 'warning', 1],
+      ['scale', 'A sheet needs its scale', 'warning', 1],
+      ['fix', 'Pipe without a size', 'warning', 1],
+      ['not_counted', 'Not counted in this takeoff', 'info', 2],
+    ]);
+    // "(E)" is drawing vocabulary, not UI wording.
+    expect(groups[4]!.warnings[1]).toBe('Existing pipe is not included: 1 run, 1.3 LF.');
+  });
+
+  it('merges sheets included more than once', () => {
+    const [group] = groupWarnings([
+      'Sheet P1.0A is included 2 times (in A.pdf, B.pdf), so its quantities are counted 2 times. Exclude the copy you don’t need on the Sheets tab.',
+      'Sheet P1.0B is included 2 times (in A.pdf, B.pdf), so its quantities are counted 2 times. Exclude the copy you don’t need on the Sheets tab.',
+    ]);
+    expect(group).toMatchObject({ kind: 'repeated', title: 'Sheets counted more than once' });
+    expect(group!.warnings).toHaveLength(1);
+  });
+});
+
+describe('plainWarning and openReviewSummary', () => {
+  it('rewrites "(E)" and sums up open review work', () => {
+    expect(plainWarning('Existing (E) fittings are not included: 2.')).toBe(
+      'Existing fittings are not included: 2.',
+    );
+    expect(
+      openReviewSummary([
+        '1 item is still flagged for review (P1.0: 1). Open the sheet and check them before you export.',
+        '2 sheets with takeoff items are not marked reviewed yet (P1.0, P1.1).',
+      ]),
+    ).toBe('1 flagged item and 2 unreviewed sheets');
+    expect(openReviewSummary(['P1.0 has no scale.'])).toBeNull();
   });
 });

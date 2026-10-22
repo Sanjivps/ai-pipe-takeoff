@@ -365,3 +365,207 @@ export function mergeRepeatedSheetWarnings(warnings: readonly string[]): string[
   }
   return out;
 }
+
+// ------------------------------------------------------------------ item names and basis
+
+const capitalize = (text: string) => (text ? text[0]!.toUpperCase() + text.slice(1) : text);
+
+/**
+ * What the line is, without what other columns already show (size, material, system):
+ *
+ *   pipe  '2" Cast Iron No-Hub (CISPI 301)'                      -> 'Pipe'
+ *   riser '2" Cast Iron No-Hub (CISPI 301) — Vent — vertical …'  -> 'Vertical pipe (risers)'
+ *   fitting '4" x 2" Tee'                                         -> 'Tee'
+ *   coupling '2" Coupling (No-hub cast iron)'                     -> 'Coupling'
+ *   hanger '2" Pipe hanger / support'                             -> 'Pipe hanger / support'
+ *
+ * A pipe line without a material keeps its description (the material column would be empty).
+ */
+export function lineItemName(line: TakeoffLine): string {
+  const text = lineDescription(line);
+  if (line.category === 'pipe') {
+    if (line.item_type === 'riser') return 'Vertical pipe (risers)';
+    if (!line.material) return text;
+    return line.size_label ? 'Pipe' : 'Pipe, no size';
+  }
+  let name = text;
+  const sizes = [
+    line.size_label && line.size2_label ? `${line.size_label} x ${line.size2_label}` : null,
+    line.size_label,
+  ].filter((s): s is string => Boolean(s));
+  for (const size of sizes) {
+    if (name.startsWith(`${size} `)) {
+      name = name.slice(size.length).trimStart();
+      break;
+    }
+  }
+  if (line.item_type === 'coupling') name = name.replace(/\s*\([^()]*(?:\([^()]*\)[^()]*)*\)$/, '');
+  return capitalize(name.trim()) || text;
+}
+
+/**
+ * How a derived quantity was worked out, in words: the server writes `ceil(a / b)`.
+ *
+ *   'ceil(6.50 LF / 10 ft) = 1 stick + 3 fitting ends (No-hub cast iron rule)'
+ *     -> '6.50 LF ÷ 10 ft, rounded up = 1 stick + 3 fitting ends (No-hub cast iron rule)'
+ */
+export function basisText(basis: string | null | undefined): string | null {
+  if (!basis?.trim()) return null;
+  return basis.replace(/ceil\((.+) \/ ([^()]+)\)(?= =)/g, '$1 ÷ $2, rounded up');
+}
+
+// ------------------------------------------------------------------ pipe breakdown
+
+export interface PipeBreakdown {
+  /** New pipe measured on the plans. */
+  plan: number;
+  /** Vertical riser pipe worked out from riser marks and floor elevations. */
+  vertical: number;
+  /** Existing pipe, when the takeoff includes it. */
+  existing: number;
+  /** Everything counted (the takeoff's measured total). */
+  measured: number;
+  withWaste: number;
+  /** Waste factor of the pipe lines (they share one). */
+  wastePct: number;
+}
+
+/** How the measured pipe total is made up, from the takeoff's pipe lines. */
+export function pipeBreakdown(takeoff: Pick<Takeoff, 'lines' | 'summary'>): PipeBreakdown {
+  let vertical = 0;
+  let existing = 0;
+  for (const line of takeoff.lines) {
+    if (line.category !== 'pipe' || !finite(line.quantity)) continue;
+    if (line.existing) existing += line.quantity;
+    else if (line.item_type === 'riser') vertical += line.quantity;
+  }
+  const measured = takeoff.summary.total_pipe_ft;
+  return {
+    plan: round2(Math.max(0, measured - vertical - existing)),
+    vertical: round2(vertical),
+    existing: round2(existing),
+    measured,
+    withWaste: takeoff.summary.total_pipe_ft_with_waste,
+    wastePct: takeoff.lines.find((l) => l.category === 'pipe')?.waste_pct ?? 0,
+  };
+}
+
+// ------------------------------------------------------------------ warnings by kind
+
+export type WarningKind = 'repeated' | 'flagged' | 'unreviewed' | 'scale' | 'fix' | 'not_counted';
+
+export interface WarningGroup {
+  kind: WarningKind;
+  /** Short summary with the count: "30 items flagged for review". */
+  title: string;
+  /** `warning` needs action before export; `info` explains what isn't counted. */
+  tone: 'warning' | 'info';
+  warnings: string[];
+}
+
+const KIND_ORDER: readonly WarningKind[] = [
+  'repeated',
+  'flagged',
+  'unreviewed',
+  'scale',
+  'fix',
+  'not_counted',
+];
+
+export function warningKind(text: string): WarningKind {
+  if (isFlaggedItemsWarning(text)) return 'flagged';
+  if (isUnreviewedSheetsWarning(text)) return 'unreviewed';
+  if (/\bis included \d+ times\b|\bare included \d+ times\b/.test(text)) return 'repeated';
+  if (/reference-only|^Existing|not counted because|counted there, not here/i.test(text))
+    return 'not_counted';
+  if (/\bno scale\b|scanned sheet/i.test(text)) return 'scale';
+  return 'fix';
+}
+
+const leadingCount = (warnings: readonly string[]) => {
+  const n = /^(\d[\d,]*)\b/.exec(warnings[0] ?? '')?.[1];
+  return n ? Number(n.replace(/,/g, '')) : null;
+};
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function groupTitle(kind: WarningKind, warnings: readonly string[]): string {
+  const n = leadingCount(warnings);
+  switch (kind) {
+    case 'flagged':
+      return n !== null
+        ? `${plural(n, 'item', 'items')} flagged for review`
+        : 'Items flagged for review';
+    case 'unreviewed':
+      return n !== null
+        ? `${plural(n, 'sheet', 'sheets')} not marked reviewed`
+        : 'Sheets not marked reviewed';
+    case 'repeated':
+      return 'Sheets counted more than once';
+    case 'scale':
+      return warnings.length === 1 ? 'A sheet needs its scale' : 'Sheets need their scale';
+    case 'fix':
+      return warnings.length === 1
+        ? fixTitle(warnings[0]!)
+        : `${warnings.length} things to correct`;
+    case 'not_counted':
+      return 'Not counted in this takeoff';
+  }
+}
+
+/** What a single "to correct" warning is about, as a short title. */
+function fixTitle(text: string): string {
+  if (/has no size|have no size/.test(text)) return 'Pipe without a size';
+  if (/not-to-scale/.test(text)) return 'Pipe without a length';
+  if (/has no system|have no system/.test(text)) return 'Pipe without a system';
+  if (/does not match|do not match/.test(text)) return 'Fittings that don’t match their pipe';
+  if (/no longer on any pipe/.test(text)) return 'Fittings off their pipe';
+  if (/coupling rule/i.test(text)) return 'Material without a coupling rule';
+  if (/left out because/.test(text)) return 'Items left out';
+  if (/could not be worked out/.test(text)) return 'Vertical pipe couldn’t be worked out';
+  return 'Something to correct';
+}
+
+/** Show "Existing" for "Existing (E)": the drawing's "(E)" is not UI vocabulary. */
+export function plainWarning(text: string): string {
+  return text.replace(/\bExisting \(E\) /g, 'Existing ');
+}
+
+/**
+ * The takeoff's warnings grouped by what to do about them, most important first: sheets
+ * counted twice, flagged items, unreviewed sheets, missing scales, items to correct, then
+ * what isn't counted (reference-only areas, existing work). Repeated-sheet warnings are
+ * merged first (`mergeRepeatedSheetWarnings`).
+ */
+export function groupWarnings(warnings: readonly string[]): WarningGroup[] {
+  const by = new Map<WarningKind, string[]>();
+  for (const w of mergeRepeatedSheetWarnings(warnings)) {
+    const kind = warningKind(w);
+    by.set(kind, [...(by.get(kind) ?? []), plainWarning(w)]);
+  }
+  return KIND_ORDER.filter((k) => by.has(k)).map((kind) => {
+    const list = by.get(kind)!;
+    return {
+      kind,
+      title: groupTitle(kind, list),
+      tone: kind === 'not_counted' ? 'info' : 'warning',
+      warnings: list,
+    };
+  });
+}
+
+/** "30 flagged items and 3 unreviewed sheets": open review work in one line (approve dialog). */
+export function openReviewSummary(warnings: readonly string[]): string | null {
+  const parts: string[] = [];
+  const flagged = warnings.filter(isFlaggedItemsWarning);
+  const unreviewed = warnings.filter(isUnreviewedSheetsWarning);
+  const f = leadingCount(flagged);
+  const u = leadingCount(unreviewed);
+  if (flagged.length)
+    parts.push(f !== null ? plural(f, 'flagged item', 'flagged items') : 'flagged items');
+  if (unreviewed.length)
+    parts.push(
+      u !== null ? plural(u, 'unreviewed sheet', 'unreviewed sheets') : 'unreviewed sheets',
+    );
+  return parts.length ? parts.join(' and ') : null;
+}

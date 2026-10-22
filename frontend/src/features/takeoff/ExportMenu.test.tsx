@@ -5,7 +5,7 @@ import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
 import { makeSettings, makeSheet, makeTakeoff } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
-import { makeTemplate } from './testData';
+import { makeTemplate } from '@/features/exports/testData';
 
 const URL = `/projects/${PROJECT_ID}/takeoff`;
 const sheets = [makeSheet({ id: 's1', sheet_number: 'P1.0A', reviewed: true })];
@@ -29,13 +29,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Takeoff exports', () => {
+describe('Takeoff export menu', () => {
   it('offers the client template export only when the project has a template', async () => {
     mockProjectServer({ sheets, takeoff: makeTakeoff() });
-    renderRoute(URL);
+    const { user } = renderRoute(URL);
     await screen.findByRole('button', { name: 'Export to Excel' });
+    await user.click(screen.getByRole('button', { name: 'More export options' }));
+    await screen.findByRole('menuitem', { name: /Marked-up PDF/ });
     expect(
-      screen.queryByRole('button', { name: 'Export to client template' }),
+      screen.queryByRole('menuitem', { name: /Export to client template/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -49,16 +51,18 @@ describe('Takeoff exports', () => {
       { 'GET /api/projects/:pid/export.xlsx': download('riverside-takeoff-template.xlsx') },
     );
     const { user } = renderRoute(URL);
-    const button = await screen.findByRole('button', { name: 'Export to client template' });
-    await user.click(screen.getByRole('switch', { name: 'Include existing work' }));
-    await user.click(button);
+    await user.click(await screen.findByRole('switch', { name: 'Include existing work' }));
+    await user.click(screen.getByRole('button', { name: 'More export options' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Export to client template.*ACME takeoff form/ }),
+    );
     expect(await screen.findByText('riverside-takeoff-template.xlsx')).toBeInTheDocument();
     const call = api.calls.find((c) => c.path.endsWith('/export.xlsx'));
     expect(call?.query.get('template')).toBe('1');
     expect(call?.query.get('include_existing')).toBe('true');
   });
 
-  it('downloads takeoff lines or every counted item from the CSV menu', async () => {
+  it('downloads takeoff lines or every counted item as CSV', async () => {
     const { api } = mockProjectServer(
       { sheets, takeoff: makeTakeoff() },
       {
@@ -71,12 +75,12 @@ describe('Takeoff exports', () => {
       },
     );
     const { user } = renderRoute(URL);
-    await user.click(await screen.findByRole('button', { name: 'CSV' }));
-    await user.click(await screen.findByRole('menuitem', { name: /Every counted item/ }));
+    await user.click(await screen.findByRole('button', { name: 'More export options' }));
+    await user.click(await screen.findByRole('menuitem', { name: /CSV: every counted item/ }));
     expect(await screen.findByText('riverside-takeoff-items.csv')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'CSV' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Takeoff lines' }));
+    await user.click(screen.getByRole('button', { name: 'More export options' }));
+    await user.click(await screen.findByRole('menuitem', { name: /CSV: takeoff lines/ }));
     expect(await screen.findByText('riverside-takeoff.csv')).toBeInTheDocument();
     await waitFor(() => {
       const csv = api.calls.filter((c) => c.path.endsWith('/export.csv'));

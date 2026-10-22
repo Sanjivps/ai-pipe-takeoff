@@ -1,0 +1,212 @@
+/**
+ * "Before you export": the takeoff's warnings grouped by what to do about them (flagged
+ * items, unreviewed sheets, missing scales, …), one row per group with its count and the fix.
+ * Each row expands to the server's sentences, with every sheet they name linked to it.
+ */
+import { ChevronRight, Info, TriangleAlert } from 'lucide-react';
+import { Fragment, useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+
+import { cn } from '@/lib/cn';
+
+import { Collapse } from './Collapse';
+import {
+  groupWarnings,
+  isFlaggedItemsWarning,
+  splitWarning,
+  type WarningGroup,
+} from './takeoffModel';
+
+const LINK = 'focus-ring rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline';
+const SHEETS_TAB = /the Sheets tab/;
+
+export function TakeoffChecks({
+  projectId,
+  warnings,
+  sheetLinks,
+}: {
+  projectId: string;
+  warnings: string[];
+  /** Takeoff sheet label -> sheet id. */
+  sheetLinks: ReadonlyMap<string, string>;
+}) {
+  const groups = useMemo(() => groupWarnings(warnings), [warnings]);
+  if (groups.length === 0) return null;
+  const toFix = groups.filter((g) => g.tone === 'warning').length;
+  return (
+    <section
+      aria-labelledby="takeoff-checks"
+      className="flex flex-col rounded-md border border-line bg-surface"
+    >
+      <div className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-3">
+        <h3 id="takeoff-checks" className="text-base font-semibold text-ink">
+          Before you export
+        </h3>
+        <p className="num text-xs text-ink-subtle">
+          {toFix === 0 ? 'Nothing to fix' : `${toFix} to check`}
+        </p>
+      </div>
+      <ul className="divide-y divide-line">
+        {groups.map((group) => (
+          <CheckRow key={group.kind} group={group} projectId={projectId} sheetLinks={sheetLinks} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CheckRow({
+  group,
+  projectId,
+  sheetLinks,
+}: {
+  group: WarningGroup;
+  projectId: string;
+  sheetLinks: ReadonlyMap<string, string>;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const action = quickAction(group, projectId, sheetLinks);
+  const Icon = group.tone === 'warning' ? TriangleAlert : Info;
+  return (
+    <li className="flex flex-col">
+      <div className="flex min-h-11 items-center gap-2 px-2 py-1.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((o) => !o)}
+          className="focus-ring group flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors duration-fast hover:bg-subtle"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              'size-4 shrink-0 text-ink-subtle transition-transform duration-base ease-out',
+              open && 'rotate-90',
+            )}
+          />
+          <Icon
+            aria-hidden="true"
+            className={cn(
+              'size-4 shrink-0',
+              group.tone === 'warning' ? 'text-warning' : 'text-ink-subtle',
+            )}
+          />
+          <span className="num truncate font-medium text-ink">{group.title}</span>
+          {group.warnings.length > 1 && group.kind !== 'fix' ? (
+            <span className="num shrink-0 text-xs text-ink-subtle">
+              {group.warnings.length} notes
+            </span>
+          ) : null}
+        </button>
+        {action ? (
+          <Link
+            to={action.to}
+            className={cn(LINK, 'mr-2 shrink-0 text-sm print:hidden')}
+            title={action.title}
+          >
+            {action.label}
+          </Link>
+        ) : null}
+      </div>
+      <Collapse open={open} id={id}>
+        <ul className="flex flex-col gap-1.5 pb-3 pl-[52px] pr-4 text-sm leading-5 text-ink-muted">
+          {group.warnings.map((w) => (
+            <li key={w} className="break-words">
+              <WarningText projectId={projectId} text={w} sheetLinks={sheetLinks} />
+            </li>
+          ))}
+        </ul>
+      </Collapse>
+    </li>
+  );
+}
+
+/** The one-click fix for a group, when there is an obvious one. */
+function quickAction(
+  group: WarningGroup,
+  projectId: string,
+  sheetLinks: ReadonlyMap<string, string>,
+): { to: string; label: string; title?: string } | null {
+  const firstSheet = () => {
+    for (const w of group.warnings) {
+      for (const part of splitWarning(w, sheetLinks.keys())) {
+        if (typeof part !== 'string' && sheetLinks.has(part.label)) {
+          return { id: sheetLinks.get(part.label)!, label: part.label };
+        }
+      }
+    }
+    return null;
+  };
+  switch (group.kind) {
+    case 'flagged': {
+      const sheet = firstSheet();
+      return sheet
+        ? {
+            to: `/projects/${projectId}/sheets/${sheet.id}?review=1`,
+            label: 'Start review',
+            title: `Open ${sheet.label} at its first flagged item`,
+          }
+        : null;
+    }
+    case 'unreviewed':
+      return { to: `/projects/${projectId}/sheets?review=1`, label: 'Show sheets' };
+    case 'repeated':
+      return { to: `/projects/${projectId}/sheets`, label: 'Go to sheets' };
+    case 'scale':
+    case 'fix': {
+      const sheet = firstSheet();
+      return sheet
+        ? { to: `/projects/${projectId}/sheets/${sheet.id}`, label: `Open ${sheet.label}` }
+        : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** One warning sentence with the sheets it names linked to the viewer. */
+function WarningText({
+  projectId,
+  text,
+  sheetLinks,
+}: {
+  projectId: string;
+  text: string;
+  sheetLinks: ReadonlyMap<string, string>;
+}) {
+  const parts = splitWarning(text, sheetLinks.keys());
+  const review = isFlaggedItemsWarning(text);
+  return (
+    <>
+      {parts.map((part, i) => {
+        if (typeof part === 'string') {
+          // "Exclude the copy you don't need on the Sheets tab": link the tab.
+          const [before, after] = part.split(SHEETS_TAB);
+          if (after === undefined) return part;
+          return (
+            <Fragment key={i}>
+              {before}
+              <Link to={`/projects/${projectId}/sheets`} className={LINK}>
+                the Sheets tab
+              </Link>
+              {after}
+            </Fragment>
+          );
+        }
+        const sheetId = sheetLinks.get(part.label);
+        if (!sheetId) return part.label;
+        return (
+          <Link
+            key={i}
+            to={`/projects/${projectId}/sheets/${sheetId}${review ? '?review=1' : ''}`}
+            className={LINK}
+            title={review ? `Review the flagged items on ${part.label}` : `Open ${part.label}`}
+          >
+            {part.label}
+          </Link>
+        );
+      })}
+    </>
+  );
+}

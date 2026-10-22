@@ -84,9 +84,9 @@ describe('Takeoff approval', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Approve the takeoff' });
     const alert = within(dialog).getByRole('alert');
-    expect(alert).toHaveTextContent('Review work is still open');
-    expect(alert).toHaveTextContent(FLAGGED);
-    expect(alert).toHaveTextContent(UNREVIEWED);
+    // The open review work in one line, not the warnings again.
+    expect(alert).toHaveTextContent('Review isn’t finished');
+    expect(alert).toHaveTextContent('3 flagged items and 1 unreviewed sheet are still open.');
     await user.type(within(dialog).getByRole('textbox', { name: /note/i }), 'Bid set rev B');
     await user.click(within(dialog).getByRole('button', { name: 'Approve takeoff' }));
 
@@ -108,7 +108,7 @@ describe('Takeoff approval', () => {
     );
     const { user } = renderRoute(URL);
     const panel = await screen.findByRole('region', {
-      name: 'Changed since approval — re-approve',
+      name: 'Changed since approval',
     });
     expect(panel).toHaveTextContent('The quantities have changed since.');
     expect(within(panel).getByRole('link', { name: 'See what changed' })).toHaveAttribute(

@@ -35,7 +35,7 @@ describe('approval', () => {
   it('headlines the approval state', () => {
     expect(approvalHeadline(null)).toBe('Not approved yet');
     expect(approvalHeadline(approval())).toBe('Approved');
-    expect(approvalHeadline(approval({ stale: true }))).toBe('Changed since approval — re-approve');
+    expect(approvalHeadline(approval({ stale: true }))).toBe('Changed since approval');
   });
 
   it('picks the open review work out of the takeoff warnings', () => {

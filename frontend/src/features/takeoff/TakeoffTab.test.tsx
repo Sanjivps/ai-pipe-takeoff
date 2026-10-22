@@ -127,67 +127,108 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** A headline figure of the summary card, by its label. */
+const tile = (label: string) =>
+  within(screen.getByLabelText('Takeoff totals')).getByText(label).closest('dt')!.parentElement!;
+
+/** Expand a "Before you export" row and return what it reveals. */
+async function expandCheck(user: { click: (el: Element) => Promise<void> }, name: RegExp) {
+  const checks = screen.getByRole('region', { name: 'Before you export' });
+  const button = within(checks).getByRole('button', { name });
+  await user.click(button);
+  return document.getElementById(button.getAttribute('aria-controls')!)!;
+}
+
 describe('TakeoffTab', () => {
   it('summarizes the takeoff', async () => {
     mockProjectServer({ sheets, takeoff: takeoff() });
     renderRoute(URL);
 
     expect(await screen.findByRole('heading', { name: 'Takeoff' })).toBeInTheDocument();
-    const pipe = (await screen.findByText('Pipe, with waste')).parentElement!;
-    expect(pipe).toHaveTextContent('209 LF');
-    expect(pipe).toHaveTextContent('190 LF measured + 10% waste');
-    expect(screen.getByText('Fittings', { selector: 'p' }).parentElement).toHaveTextContent('12');
-    expect(screen.getByText('Fixtures', { selector: 'p' }).parentElement).toHaveTextContent('6');
-    expect(screen.getByText('Sheets included').parentElement).toHaveTextContent('21 of 2 reviewed');
+    await screen.findByLabelText('Takeoff totals');
+    expect(tile('Measured pipe')).toHaveTextContent('190LFMeasured on the plans');
+    expect(tile('With waste')).toHaveTextContent('209LF+10% waste');
+    expect(tile('Fittings')).toHaveTextContent('12EA');
+    expect(tile('Fixtures')).toHaveTextContent('6EA');
+    // No couplings in this takeoff: no couplings figure.
+    expect(within(screen.getByLabelText('Takeoff totals')).queryByText('Couplings')).toBeNull();
+    expect(tile('Sheets reviewed')).toHaveTextContent('1 of 2Review the rest');
+    expect(screen.getByRole('region', { name: 'Not approved yet' })).toBeInTheDocument();
 
     const bars = screen.getByRole('region', { name: 'Measured pipe by system' });
     expect(
       within(bars)
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual(['Sanitary / Waste150 LF', 'Vent40 LF']);
+    ).toEqual(['Sanitary / Waste150LF', 'Vent40LF']);
 
-    const warnings = screen.getByRole('region', { name: '3 things to check before exporting' });
+    // Warnings are grouped by what to do, each with its fix.
+    const checks = screen.getByRole('region', { name: 'Before you export' });
     expect(
-      within(warnings)
+      within(checks)
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual([
-      '3 items are still flagged for review (P1.0A: 2, P1.0B: 1). Open the sheet and check them before you export.',
-      '1 sheet with takeoff items is not marked reviewed yet (P1.0B). Show sheets to review',
-      'P1.0B: 21 pipe runs are in not-to-scale views (risers, details) and have no length.',
+      '3 items flagged for reviewStart review',
+      '1 sheet not marked reviewedShow sheets',
+      'Pipe without a lengthOpen P1.0B',
     ]);
+  });
+
+  it('narrows the table to one system from the bars', async () => {
+    mockProjectServer({ sheets, takeoff: takeoff() });
+    const { user } = renderRoute(URL);
+    const bars = await screen.findByRole('region', { name: 'Measured pipe by system' });
+    await user.click(within(bars).getByRole('button', { name: /Vent/ }));
+    expect(within(bars).getByRole('button', { name: /Vent/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    const rowgroups = within(screen.getByRole('table'))
+      .getAllByRole('rowheader')
+      .map((h) => h.textContent);
+    expect(rowgroups).toEqual(['Pipe1 line', 'Vent']);
+    await user.click(screen.getByRole('button', { name: 'Clear the system filter (Vent)' }));
+    expect(within(screen.getByRole('table')).getAllByRole('rowheader')).toHaveLength(6);
   });
 
   it('links the sheets its warnings name', async () => {
     mockProjectServer({ sheets, takeoff: takeoff() });
-    renderRoute(URL);
-    const warnings = await screen.findByRole('region', { name: /things to check/ });
-    const [flagged, unreviewed, unscaled] = within(warnings).getAllByRole('listitem');
-
-    // Flagged items open the sheet on its review list.
-    expect(within(flagged!).getByRole('link', { name: 'P1.0A' })).toHaveAttribute(
+    const { user } = renderRoute(URL);
+    const checks = await screen.findByRole('region', { name: 'Before you export' });
+    // The quick fixes: the first flagged item's sheet, and the sheets still to review.
+    expect(within(checks).getByRole('link', { name: 'Start review' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets/s1?review=1`,
     );
-    expect(within(flagged!).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
+    expect(within(checks).getByRole('link', { name: 'Show sheets' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets?review=1`,
+    );
+    const flagged = await expandCheck(user, /flagged for review/);
+    const unreviewed = await expandCheck(user, /not marked reviewed/);
+    const unscaled = await expandCheck(user, /without a length/);
+
+    // Flagged items open the sheet on its review list.
+    expect(within(flagged).getByRole('link', { name: 'P1.0A' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/sheets/s1?review=1`,
+    );
+    expect(within(flagged).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets/s2?review=1`,
     );
     // Unreviewed sheets: the sheet, and the Sheets tab filtered to what needs review.
-    expect(within(unreviewed!).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
+    expect(within(unreviewed).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets/s2`,
     );
-    expect(
-      within(unreviewed!).getByRole('link', { name: 'Show sheets to review' }),
-    ).toHaveAttribute('href', `/projects/${PROJECT_ID}/sheets?review=1`);
-    expect(within(unscaled!).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
+    expect(within(unscaled).getByRole('link', { name: 'P1.0B' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets/s2`,
     );
     // Numbers inside other words aren't links ("P1.0A: 2" links P1.0A only).
-    expect(within(flagged!).getAllByRole('link')).toHaveLength(2);
+    expect(within(flagged).getAllByRole('link')).toHaveLength(2);
   });
 
   it('tells apart sheets that share a number by their file', async () => {
@@ -215,19 +256,21 @@ describe('TakeoffTab', () => {
       }),
     });
     const { user } = renderRoute(URL);
-    const warnings = await screen.findByRole('region', { name: /things to check/ });
-    expect(within(warnings).getByRole('link', { name: 'P1.0A (Set rev B.pdf)' })).toHaveAttribute(
+    await screen.findByRole('region', { name: 'Before you export' });
+    const repeated = await expandCheck(user, /counted more than once/);
+    const unscaled = await expandCheck(user, /needs its scale/);
+    expect(within(unscaled).getByRole('link', { name: 'P1.0A (Set rev B.pdf)' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets/sb`,
     );
-    expect(within(warnings).getByRole('link', { name: 'the Sheets tab' })).toHaveAttribute(
+    expect(within(repeated).getByRole('link', { name: 'the Sheets tab' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets`,
     );
     // The table's narrow Sheets column lists the number once (the tooltip names both files).
     const row = within(screen.getByRole('table'))
       .getAllByRole('row')
-      .find((r) => r.textContent?.startsWith('4" PVC DWV Sch 40'));
+      .find((r) => r.textContent?.startsWith('Pipe4"'));
     expect(row?.textContent).toMatch(/P1\.0A$/);
 
     await user.click(screen.getByRole('button', { name: 'Sheets: All included sheets (2)' }));
@@ -238,7 +281,7 @@ describe('TakeoffTab', () => {
 
   it('groups lines by category and system with subtotals', async () => {
     mockProjectServer({ sheets, takeoff: takeoff() });
-    renderRoute(URL);
+    const { user } = renderRoute(URL);
     const table = await screen.findByRole('table');
 
     const rowgroups = within(table)
@@ -256,10 +299,10 @@ describe('TakeoffTab', () => {
     const rows = within(table)
       .getAllByRole('row')
       .map((r) => r.textContent ?? '');
-    // Description without the system suffix, size, material, qty, unit, with waste, sticks.
-    expect(rows).toContainEqual(
-      expect.stringMatching(/^4" PVC DWV Sch 404"PVC DWV Sch 40100\.0LF110\.06/),
-    );
+    // The item (size, material and system have their own columns), size, material, qty,
+    // unit, with waste, sticks; counted items leave waste and sticks blank.
+    expect(rows).toContainEqual(expect.stringMatching(/^Pipe4"PVC DWV Sch 40100\.0LF110\.06/));
+    expect(rows).toContainEqual(expect.stringMatching(/^90° Elbow4"—12EAP1\.0A$/));
     expect(rows).toContainEqual(expect.stringContaining('Sanitary / Waste subtotal150.0LF165.09'));
     expect(rows).toContainEqual(expect.stringContaining('Total pipe190.0LF209.012'));
     expect(rows).toContainEqual(expect.stringContaining('Total fixtures6EA'));
@@ -267,6 +310,14 @@ describe('TakeoffTab', () => {
     expect(rows).toContainEqual(expect.stringContaining('P1.0A, P1.0B, P1.1 +1'));
     // No price columns without prices.
     expect(within(table).queryByRole('columnheader', { name: 'Extended' })).not.toBeInTheDocument();
+
+    // A category collapses to its total.
+    await user.click(within(table).getByRole('button', { name: /^Pipe 3 lines/ }));
+    const collapsed = within(table)
+      .getAllByRole('row')
+      .map((r) => r.textContent ?? '');
+    expect(collapsed).not.toContainEqual(expect.stringContaining('Sanitary / Waste subtotal150'));
+    expect(collapsed).toContainEqual(expect.stringContaining('Total pipe190.0LF209.012'));
   });
 
   it('shows price columns when the takeoff is priced', async () => {
@@ -279,7 +330,7 @@ describe('TakeoffTab', () => {
     renderRoute(URL);
     const table = await screen.findByRole('table');
     expect(within(table).getByRole('columnheader', { name: 'Extended' })).toBeInTheDocument();
-    expect(screen.getByText('Priced material').parentElement).toHaveTextContent('$138');
+    expect(tile('Priced material')).toHaveTextContent('$138');
     expect(within(table).getAllByText('$137.50').length).toBeGreaterThan(0);
   });
 
@@ -313,7 +364,7 @@ describe('TakeoffTab', () => {
     );
     // The last selected sheet can't be cleared (an empty filter would mean "all").
     expect(within(panel).getByRole('checkbox', { name: /P1.0A/ })).toBeDisabled();
-    expect(screen.getByText('Sheets included').parentElement).toHaveTextContent('11 of 1 reviewed');
+    expect(tile('Sheets reviewed')).toHaveTextContent('1 of 1All reviewed');
   });
 
   it('downloads exports with the current filters', async () => {
@@ -339,7 +390,8 @@ describe('TakeoffTab', () => {
     expect(call?.query.get('include_existing')).toBe('true');
     expect(anchorClick).toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: 'Marked-up PDF' }));
+    await user.click(screen.getByRole('button', { name: 'More export options' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Marked-up PDF/ }));
     expect(await screen.findByText('Couldn’t export the marked-up PDF')).toBeInTheDocument();
     expect(screen.getByText('Renderer crashed')).toBeInTheDocument();
   });
@@ -351,6 +403,8 @@ describe('TakeoffTab', () => {
     });
     renderRoute(URL);
     expect(await screen.findByText('No drawings yet')).toBeInTheDocument();
+    // Nothing to export yet.
+    expect(screen.queryByRole('button', { name: 'Export to Excel' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Upload drawings' })).toHaveAttribute(
       'href',
       `/projects/${PROJECT_ID}/sheets`,

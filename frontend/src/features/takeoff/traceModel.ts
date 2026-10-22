@@ -10,7 +10,7 @@ export function openReviewWarnings(warnings: readonly string[]): string[] {
 
 export function approvalHeadline(approval: ApprovalInfo | null): string {
   if (!approval?.approved) return 'Not approved yet';
-  if (approval.stale) return 'Changed since approval — re-approve';
+  if (approval.stale) return 'Changed since approval';
   return 'Approved';
 }
 

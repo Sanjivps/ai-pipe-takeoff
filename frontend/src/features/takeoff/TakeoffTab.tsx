@@ -1,30 +1,35 @@
 /**
  * Route `/projects/:projectId/takeoff`: the material takeoff.
  *
- * Summary figures, LF by system, warnings to resolve before export, filters (existing pipe,
- * sheets) and the grouped table. Exports (Excel, CSV, marked-up PDF) use the same filters.
- * The page prints cleanly (landscape, chrome hidden).
+ * One summary card (approval status, then the headline quantities), measured pipe by system
+ * beside what to check before exporting, then the grouped table with its filters (existing
+ * work, sheets, one system). Exports use the same filters, except the system filter, which
+ * only narrows the table. The page prints cleanly (landscape, chrome hidden).
  */
 import './takeoff-print.css';
 
-import { AlertTriangle, FileSpreadsheet, FileText, Printer, Upload } from 'lucide-react';
-import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { FileSpreadsheet, HelpCircle, Upload, X } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { isSheetBusy, useDocuments, useProjectSettings, useSheets, useTakeoff } from '@/api/hooks';
 import type { SheetOut, Takeoff } from '@/api/types';
-import { ErrorPanel } from '@/components/layout';
+import { ErrorPanel, MetaDot, SectionHeader } from '@/components/layout';
 import {
-  Button,
   buttonClasses,
-  ColorDot,
+  Callout,
   EmptyState,
-  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Skeleton,
   Spinner,
+  StatGroup,
+  StatTile,
   Switch,
   Tooltip,
 } from '@/components/ui';
+import { useCanEdit } from '@/features/auth';
 import { cn } from '@/lib/cn';
 import {
   formatCurrency,
@@ -33,38 +38,40 @@ import {
   formatNumber,
   formatRelativeDate,
 } from '@/lib/format';
+import { useDelayedFlag } from '@/lib/motion';
 import { useVocabulary } from '@/lib/systems';
 
-import { CsvExportMenu, TemplateExportButton } from '@/features/exports/TakeoffExports';
 import { fileNamesOf, sharedSheetNumbers } from '@/features/projects/sheetModel';
 
-import { useExport } from './api';
 import { ApprovalPanel } from './ApprovalPanel';
+import { ExportMenu } from './ExportMenu';
 import { SheetFilter } from './SheetFilter';
+import { SystemBars } from './SystemBars';
+import { TakeoffChecks } from './TakeoffChecks';
 import { TakeoffTable } from './TakeoffTable';
 import {
-  formatLF,
   groupTakeoffLines,
-  isFlaggedItemsWarning,
   isPriced,
-  isUnreviewedSheetsWarning,
-  mergeRepeatedSheetWarnings,
-  splitWarning,
-  systemBars,
+  pipeBreakdown,
   takeoffSheetIds,
+  type PipeBreakdown,
 } from './takeoffModel';
+
+const plural = (n: number, one: string, many = `${one}s`) =>
+  `${formatInteger(n)} ${n === 1 ? one : many}`;
+const lf = (n: number) => formatNumber(n, { digits: 0 });
 
 export function TakeoffTab() {
   const { projectId = '' } = useParams();
   const settings = useProjectSettings(projectId);
   const sheets = useSheets(projectId);
   const documents = useDocuments(projectId);
+  const canApprove = useCanEdit();
   const [includeExisting, setIncludeExisting] = useState<boolean | undefined>(undefined);
   const [sheetIds, setSheetIds] = useState<string[] | null>(null);
 
   const query = { includeExisting, sheetIds: sheetIds ?? undefined };
   const takeoff = useTakeoff(projectId, query);
-  const exporter = useExport(projectId, query);
 
   const includedSheets = useMemo(
     () => (sheets.data ?? []).filter((s) => s.included),
@@ -89,82 +96,55 @@ export function TakeoffTab() {
   const sheetCount = sheets.data
     ? countedSheets.length
     : (takeoff.data?.sheets_included.length ?? 0);
-  const existingOn = includeExisting ?? settings.data?.include_existing ?? false;
-  const updating = takeoff.isFetching && takeoff.isPlaceholderData;
+  const defaultExisting = settings.data?.include_existing ?? false;
+  const existingOn = includeExisting ?? defaultExisting;
+  const filtered = sheetIds !== null || existingOn !== defaultExisting;
+  const updating = useDelayedFlag(takeoff.isFetching && takeoff.isPlaceholderData, 150);
+  const data = takeoff.data;
+  const hasTakeoff = Boolean(data && (data.lines.length > 0 || data.approval));
+  const approved = Boolean(data?.approval?.approved && !data.approval.stale);
 
   return (
     <section aria-labelledby="takeoff-title" className="flex flex-col gap-6" data-takeoff-print>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 id="takeoff-title" className="text-2xl font-semibold text-ink">
-            Takeoff
-          </h2>
-          {takeoff.data ? (
-            <p className="mt-0.5 text-sm text-ink-muted">
-              From {sheetCount} {sheetCount === 1 ? 'sheet' : 'sheets'}, calculated{' '}
-              <time
-                dateTime={takeoff.data.generated_at}
-                title={formatDateTime(takeoff.data.generated_at)}
-              >
-                {formatRelativeDate(takeoff.data.generated_at)}
-              </time>
-              {existingOn ? ', existing work included' : ''}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 print:hidden">
-          <IconButton
-            label="Print takeoff"
-            icon={<Printer />}
-            onClick={() => window.print()}
-            disabled={!takeoff.data}
-          />
-          <Tooltip content="Every included sheet with the takeoff drawn on it, plus a summary page">
-            <Button
-              leftIcon={<FileText />}
-              loading={exporter.pending === 'pdf'}
-              disabled={exporter.pending !== null && exporter.pending !== 'pdf'}
-              onClick={() => void exporter.run('pdf')}
-            >
-              Marked-up PDF
-            </Button>
-          </Tooltip>
-          <CsvExportMenu
-            projectId={projectId}
-            query={query}
-            linesPending={exporter.pending === 'csv'}
-            disabled={exporter.pending !== null && exporter.pending !== 'csv'}
-            onLines={() => void exporter.run('csv')}
-          />
-          <TemplateExportButton
-            projectId={projectId}
-            query={query}
-            template={settings.data?.export_template}
-            disabled={exporter.pending !== null}
-          />
-          <Button
-            variant="primary"
-            leftIcon={<FileSpreadsheet />}
-            loading={exporter.pending === 'xlsx'}
-            disabled={exporter.pending !== null && exporter.pending !== 'xlsx'}
-            onClick={() => void exporter.run('xlsx')}
-          >
-            Export to Excel
-          </Button>
-        </div>
-      </div>
-
-      {takeoff.data && (takeoff.data.lines.length > 0 || takeoff.data.approval) ? (
-        <ApprovalPanel
-          projectId={projectId}
-          approval={takeoff.data.approval}
-          warnings={takeoff.data.warnings}
-        />
-      ) : null}
+      <SectionHeader
+        title={<span id="takeoff-title">Takeoff</span>}
+        description={
+          data && hasTakeoff ? (
+            <span className="num inline-flex flex-wrap items-center gap-x-2">
+              <span>{plural(sheetCount, 'sheet')}</span>
+              <MetaDot />
+              <span>
+                Updated{' '}
+                <time dateTime={data.generated_at} title={formatDateTime(data.generated_at)}>
+                  {formatRelativeDate(data.generated_at)}
+                </time>
+              </span>
+              {existingOn ? (
+                <>
+                  <MetaDot />
+                  <span>Existing work included</span>
+                </>
+              ) : null}
+            </span>
+          ) : (
+            'Pipe, fittings and fixtures from the included sheets, ready to export.'
+          )
+        }
+        actions={
+          data && data.lines.length > 0 ? (
+            <ExportMenu
+              projectId={projectId}
+              query={query}
+              template={settings.data?.export_template}
+              primary={approved || !canApprove}
+            />
+          ) : undefined
+        }
+      />
 
       {takeoff.isPending ? (
         <TakeoffSkeleton />
-      ) : !takeoff.data ? (
+      ) : !data ? (
         <ErrorPanel
           title="Couldn’t calculate the takeoff"
           error={takeoff.error}
@@ -174,32 +154,42 @@ export function TakeoffTab() {
       ) : (
         <TakeoffBody
           projectId={projectId}
-          takeoff={takeoff.data}
+          takeoff={data}
           sheets={sheets.data}
           countedSheets={countedSheets}
           sheetLinks={sheetLinks}
           hasIncludedSheets={includedSheets.length > 0}
-          controls={
-            <div className="flex flex-wrap items-center gap-4 print:hidden">
-              <Switch
-                checked={existingOn}
-                onCheckedChange={setIncludeExisting}
-                label="Include existing work"
-                description="Pipe and fittings marked (E). Listed on separate lines."
-              />
+          filtered={filtered}
+          renderControls={(systemFilter) => (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 print:hidden">
               <SheetFilter
                 sheets={includedSheets}
                 sources={sources}
                 value={sheetIds}
                 onChange={setSheetIds}
               />
-              {updating ? (
-                <span className="inline-flex items-center gap-2 text-sm text-ink-subtle">
-                  <Spinner size="xs" /> Updating
-                </span>
-              ) : null}
+              <Switch
+                checked={existingOn}
+                onCheckedChange={setIncludeExisting}
+                label="Include existing work"
+                size="sm"
+              />
+              {systemFilter}
+              <span
+                aria-live="polite"
+                className={cn(
+                  'inline-flex items-center gap-2 text-xs text-ink-subtle transition-opacity duration-fast',
+                  updating ? 'opacity-100' : 'opacity-0',
+                )}
+              >
+                {updating ? (
+                  <>
+                    <Spinner size="xs" /> Updating
+                  </>
+                ) : null}
+              </span>
             </div>
-          }
+          )}
         />
       )}
     </section>
@@ -215,7 +205,8 @@ function TakeoffBody({
   countedSheets,
   sheetLinks,
   hasIncludedSheets,
-  controls,
+  filtered,
+  renderControls,
 }: {
   projectId: string;
   takeoff: Takeoff;
@@ -225,23 +216,38 @@ function TakeoffBody({
   /** Takeoff sheet label -> sheet id. */
   sheetLinks: ReadonlyMap<string, string>;
   hasIncludedSheets: boolean;
-  controls: ReactNode;
+  filtered: boolean;
+  renderControls: (systemFilter: ReactNode) => ReactNode;
 }) {
-  const warnings = (
-    <Warnings projectId={projectId} warnings={takeoff.warnings} sheetLinks={sheetLinks} />
+  const vocab = useVocabulary();
+  const [system, setSystem] = useState<string | null>(null);
+  const shownLines = useMemo(
+    () => (system ? takeoff.lines.filter((l) => l.system === system) : takeoff.lines),
+    [takeoff.lines, system],
   );
-  const groups = useMemo(() => groupTakeoffLines(takeoff.lines), [takeoff.lines]);
+  const groups = useMemo(() => groupTakeoffLines(shownLines), [shownLines]);
   const priced = isPriced(takeoff);
-  const { summary } = takeoff;
+  const analyzing = sheets?.some(isSheetBusy) ?? false;
+  const checks = (
+    <TakeoffChecks projectId={projectId} warnings={takeoff.warnings} sheetLinks={sheetLinks} />
+  );
 
   if (takeoff.lines.length === 0) {
-    const analyzing = sheets?.some(isSheetBusy) ?? false;
     const noSheets = (sheets?.length ?? 0) === 0;
     return (
       <div className="flex flex-col gap-6">
-        {warnings}
-        {hasIncludedSheets ? controls : null}
+        {takeoff.approval ? (
+          <SummaryCard
+            projectId={projectId}
+            takeoff={takeoff}
+            countedSheets={countedSheets}
+            filtered={filtered}
+          />
+        ) : null}
+        {hasIncludedSheets ? renderControls(null) : null}
+        {checks}
         <EmptyState
+          variant="section"
           icon={analyzing ? <Spinner size="md" /> : <FileSpreadsheet />}
           title={
             noSheets
@@ -252,10 +258,10 @@ function TakeoffBody({
           }
           description={
             noSheets
-              ? 'Upload the drawing set and the takeoff is built from the plumbing and mechanical sheets.'
+              ? 'Upload a drawing set. The takeoff is built from its plumbing and mechanical sheets.'
               : analyzing
                 ? 'Pipe, fittings and fixtures appear here as each sheet finishes.'
-                : 'Include sheets in the takeoff on the Sheets tab, or open a sheet to trace pipe and count fixtures by hand.'
+                : 'Include sheets on the Sheets tab, or trace pipe on a sheet by hand.'
           }
           action={
             analyzing ? undefined : (
@@ -268,265 +274,263 @@ function TakeoffBody({
               </Link>
             )
           }
-          className="rounded-md border border-dashed border-line-strong bg-surface"
         />
       </div>
     );
   }
 
-  const counted = countedSheets.length;
-  const reviewed = countedSheets.filter((s) => s.reviewed).length;
-  const wastePct = takeoff.lines.find((l) => l.category === 'pipe')?.waste_pct ?? 0;
+  const systemFilter = system ? (
+    <Tooltip content="Only the table is filtered. Exports include every system.">
+      <button
+        type="button"
+        onClick={() => setSystem(null)}
+        aria-label={`Clear the system filter (${vocab.systemName(system)})`}
+        className="focus-ring inline-flex h-7 items-center gap-1.5 rounded-full border border-accent-muted bg-accent-subtle pl-2.5 pr-1.5 text-xs font-medium text-accent-fg transition-colors duration-fast hover:bg-accent-muted/60 animate-in fade-in-0"
+      >
+        {vocab.systemName(system)}
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+    </Tooltip>
+  ) : null;
 
   return (
     <div className="flex flex-col gap-6">
+      {analyzing ? (
+        <Callout tone="info" title="Analysis is running">
+          Quantities update as each sheet finishes.
+        </Callout>
+      ) : null}
+
+      <SummaryCard
+        projectId={projectId}
+        takeoff={takeoff}
+        countedSheets={countedSheets}
+        filtered={filtered}
+      />
+
       <div
         className={cn(
-          'grid gap-4 sm:grid-cols-2',
-          priced ? 'xl:grid-cols-5' : 'lg:grid-cols-4',
-          'print:grid-cols-5',
+          'grid items-start gap-6',
+          takeoff.warnings.length > 0 && 'lg:grid-cols-2 print:grid-cols-1',
         )}
       >
-        <StatCard
-          label="Pipe, with waste"
-          value={formatLF(summary.total_pipe_ft_with_waste)}
-          detail={`${formatLF(summary.total_pipe_ft)} measured + ${formatNumber(wastePct)}% waste`}
+        <SystemBars
+          bySystem={takeoff.summary.by_system_ft}
+          selected={system}
+          onSelect={setSystem}
         />
-        <StatCard
-          label="Fittings"
-          value={formatInteger(summary.fittings)}
-          detail={`${groups.find((g) => g.category === 'fitting')?.subtotal.lineCount ?? 0} line items`}
-        />
-        <StatCard
-          label="Fixtures"
-          value={formatInteger(summary.fixtures)}
-          detail={`${groups.find((g) => g.category === 'fixture')?.subtotal.lineCount ?? 0} types`}
-        />
-        <StatCard
-          label="Sheets included"
-          value={formatInteger(counted)}
-          detail={counted > 0 ? `${reviewed} of ${counted} reviewed` : 'No sheet is included'}
-          tone={counted > 0 && reviewed < counted ? 'warning' : 'neutral'}
-        />
-        {priced ? (
-          <StatCard
-            label="Priced material"
-            value={formatCurrency(summary.total_cost, { cents: false })}
-            detail="Lines without a price are not included"
-          />
-        ) : null}
+        {checks}
       </div>
 
-      <div
-        className={cn('grid items-start gap-4', takeoff.warnings.length > 0 && 'lg:grid-cols-2')}
+      <section
+        aria-labelledby="takeoff-lines"
+        className="rounded-md border border-line bg-surface overflow-clip print:border-0"
       >
-        <SystemBars bySystem={summary.by_system_ft} />
-        {warnings}
-      </div>
-
-      {controls}
-      <TakeoffTable groups={groups} priced={priced} projectId={projectId} />
-    </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  detail,
-  tone = 'neutral',
-}: {
-  label: string;
-  value: string;
-  detail?: string;
-  tone?: 'neutral' | 'warning';
-}) {
-  return (
-    <div className="flex flex-col gap-1 rounded-md border border-line bg-surface px-4 py-3">
-      <p className="text-sm text-ink-muted">{label}</p>
-      <p className="num text-3xl font-semibold text-ink">{value}</p>
-      {detail ? (
-        <p
-          className={cn('num text-xs', tone === 'warning' ? 'text-warning-fg' : 'text-ink-subtle')}
-        >
-          {detail}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-/** Horizontal bars of measured LF per system, in the system colors used on the drawings. */
-function SystemBars({ bySystem }: { bySystem: Record<string, number> }) {
-  const vocab = useVocabulary();
-  const bars = systemBars(bySystem);
-  if (bars.length === 0) return null;
-  return (
-    <section
-      aria-labelledby="lf-by-system"
-      className="rounded-md border border-line bg-surface px-4 py-3"
-    >
-      <h3 id="lf-by-system" className="text-sm font-medium text-ink">
-        Measured pipe by system
-      </h3>
-      <ul className="mt-3 flex flex-col gap-2">
-        {bars.map((bar) => (
-          <li
-            key={bar.code}
-            className="grid grid-cols-[minmax(120px,180px)_1fr_80px] items-center gap-3 text-sm"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <ColorDot color={vocab.systemColor(bar.code)} size="md" />
-              <span className="truncate text-ink">{vocab.systemName(bar.code)}</span>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3">
+          <h3 id="takeoff-lines" className="text-base font-semibold text-ink">
+            Lines{' '}
+            <span className="num ml-1 text-sm font-normal text-ink-subtle">
+              {formatInteger(shownLines.length)}
             </span>
-            <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-              <span
-                className="block h-full rounded-full print:[print-color-adjust:exact]"
-                style={{
-                  width: `${Math.max(2, bar.fraction * 100)}%`,
-                  backgroundColor: vocab.systemColor(bar.code),
-                }}
+          </h3>
+          {renderControls(systemFilter)}
+        </div>
+        <TakeoffTable groups={groups} priced={priced} projectId={projectId} />
+      </section>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ summary
+
+function SummaryCard({
+  projectId,
+  takeoff,
+  countedSheets,
+  filtered,
+}: {
+  projectId: string;
+  takeoff: Takeoff;
+  countedSheets: SheetOut[];
+  filtered: boolean;
+}) {
+  const { summary } = takeoff;
+  const pipe = pipeBreakdown(takeoff);
+  const counted = countedSheets.length;
+  const reviewed = countedSheets.filter((s) => s.reviewed).length;
+  const couplings = summary.couplings ?? 0;
+  const priced = isPriced(takeoff);
+  const hasLines = takeoff.lines.length > 0;
+
+  return (
+    <div className="rounded-md border border-line bg-surface">
+      <ApprovalPanel
+        projectId={projectId}
+        approval={takeoff.approval}
+        warnings={takeoff.warnings}
+        filtered={filtered}
+      />
+      {hasLines ? (
+        <div className="overflow-x-auto border-t border-line">
+          <StatGroup
+            aria-label="Takeoff totals"
+            className="min-w-[720px] rounded-none border-0 bg-transparent [&>*]:py-4"
+          >
+            <StatTile
+              label={
+                <span className="inline-flex items-center gap-1">
+                  Measured pipe
+                  <PipeHelp pipe={pipe} />
+                </span>
+              }
+              value={pipe.measured}
+              format={lf}
+              unit="LF"
+              note={
+                pipe.vertical > 0
+                  ? `${lf(pipe.plan)} plan + ${lf(pipe.vertical)} vertical`
+                  : 'Measured on the plans'
+              }
+            />
+            <StatTile
+              label="With waste"
+              value={pipe.withWaste}
+              format={lf}
+              unit="LF"
+              note={`+${formatNumber(pipe.wastePct)}% waste`}
+            />
+            <StatTile label="Fittings" value={summary.fittings} format={formatInteger} unit="EA" />
+            {couplings > 0 ? (
+              <StatTile
+                label="Couplings"
+                value={couplings}
+                format={formatInteger}
+                unit="EA"
+                note="Worked out per material"
               />
-            </span>
-            <span className="num text-right text-ink-muted">{formatLF(bar.feet)}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
+            ) : null}
+            <StatTile label="Fixtures" value={summary.fixtures} format={formatInteger} unit="EA" />
+            <StatTile
+              label="Sheets reviewed"
+              value={
+                <>
+                  {formatInteger(reviewed)}
+                  <span className="text-base font-medium text-ink-subtle">
+                    {' '}
+                    of {formatInteger(counted)}
+                  </span>
+                </>
+              }
+              note={
+                counted === 0 ? (
+                  'No sheet is included'
+                ) : reviewed < counted ? (
+                  <Link
+                    to={`/projects/${projectId}/sheets?review=1`}
+                    className="focus-ring rounded-sm font-medium text-accent-fg hover:underline print:hidden"
+                  >
+                    Review the rest
+                  </Link>
+                ) : (
+                  'All reviewed'
+                )
+              }
+            />
+            {priced ? (
+              <StatTile
+                label="Priced material"
+                value={formatCurrency(summary.total_cost, { cents: false })}
+                note="Lines without a price aren’t included"
+              />
+            ) : null}
+          </StatGroup>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
-const WARNINGS_SHOWN = 4;
-
-/**
- * What to check before exporting, most important first (the server's order): sheets counted
- * twice, items still flagged for review, sheets not marked reviewed, then per-sheet notes.
- * Each sheet a warning names links to it; flagged items open the sheet's review list.
- */
-function Warnings({
-  projectId,
-  warnings,
-  sheetLinks,
-}: {
-  projectId: string;
-  warnings: string[];
-  sheetLinks: ReadonlyMap<string, string>;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const all = useMemo(() => mergeRepeatedSheetWarnings(warnings), [warnings]);
-  if (all.length === 0) return null;
-  const shown = expanded ? all : all.slice(0, WARNINGS_SHOWN);
-  return (
-    <section
-      aria-labelledby="takeoff-warnings"
-      className="rounded-md border border-warning/25 bg-warning-subtle px-4 py-3"
+/** "How this is counted": the measured pipe total broken into its parts. */
+function PipeHelp({ pipe }: { pipe: PipeBreakdown }) {
+  const row = (label: string, value: string, strong = false) => (
+    <div
+      className={cn('flex items-baseline justify-between gap-6', strong && 'font-medium text-ink')}
     >
-      <h3 id="takeoff-warnings" className="flex items-center gap-2 text-sm font-medium text-ink">
-        <AlertTriangle className="size-4 text-warning" aria-hidden="true" />
-        {all.length === 1
-          ? 'Check before exporting'
-          : `${all.length} things to check before exporting`}
-      </h3>
-      <ul className="mt-2 flex list-disc flex-col gap-1.5 break-words pl-10 text-sm leading-5 text-ink-muted">
-        {shown.map((w) => (
-          <li key={w}>
-            <WarningText projectId={projectId} text={w} sheetLinks={sheetLinks} />
-          </li>
-        ))}
-      </ul>
-      {all.length > WARNINGS_SHOWN ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-4 mt-1 print:hidden"
-          onClick={() => setExpanded((e) => !e)}
-        >
-          {expanded ? 'Show fewer' : `Show all ${all.length}`}
-        </Button>
-      ) : null}
-    </section>
+      <dt>{label}</dt>
+      <dd className="num">{value}</dd>
+    </div>
   );
-}
-
-const LINK = 'focus-ring rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline';
-const SHEETS_TAB = /the Sheets tab/;
-
-/** One warning sentence with the sheets it names linked to the viewer. */
-function WarningText({
-  projectId,
-  text,
-  sheetLinks,
-}: {
-  projectId: string;
-  text: string;
-  sheetLinks: ReadonlyMap<string, string>;
-}) {
-  const parts = splitWarning(text, sheetLinks.keys());
-  const review = isFlaggedItemsWarning(text);
   return (
-    <>
-      {parts.map((part, i) => {
-        if (typeof part === 'string') {
-          // "Exclude the copy you don't need on the Sheets tab": link the tab.
-          const [before, after] = part.split(SHEETS_TAB);
-          if (after === undefined) return part;
-          return (
-            <Fragment key={i}>
-              {before}
-              <Link to={`/projects/${projectId}/sheets`} className={LINK}>
-                the Sheets tab
-              </Link>
-              {after}
-            </Fragment>
-          );
-        }
-        const sheetId = sheetLinks.get(part.label);
-        if (!sheetId) return part.label;
-        return (
-          <Link
-            key={i}
-            to={`/projects/${projectId}/sheets/${sheetId}${review ? '?review=1' : ''}`}
-            className={LINK}
-            title={review ? `Review the flagged items on ${part.label}` : `Open ${part.label}`}
-          >
-            {part.label}
-          </Link>
-        );
-      })}
-      {isUnreviewedSheetsWarning(text) ? (
-        <>
-          {' '}
-          <Link to={`/projects/${projectId}/sheets?review=1`} className={cn(LINK, 'print:hidden')}>
-            Show sheets to review
-          </Link>
-        </>
-      ) : null}
-    </>
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="How measured pipe is counted"
+          className="focus-ring -m-0.5 rounded-full p-0.5 text-ink-faint transition-colors duration-fast hover:text-ink-muted print:hidden"
+        >
+          <HelpCircle className="size-3.5" aria-hidden="true" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80" aria-label="How measured pipe is counted">
+        <div className="flex flex-col gap-3 text-sm text-ink-muted">
+          <p className="font-medium text-ink">How measured pipe is counted</p>
+          <dl className="flex flex-col gap-1">
+            {row('Pipe measured on the plans', `${lf(pipe.plan)} LF`)}
+            {pipe.vertical > 0 ? row('Vertical riser pipe', `${lf(pipe.vertical)} LF`) : null}
+            {pipe.existing > 0 ? row('Existing pipe (included)', `${lf(pipe.existing)} LF`) : null}
+            <div className="my-0.5 border-t border-line" />
+            {row('Measured pipe', `${lf(pipe.measured)} LF`, true)}
+            {row(
+              `Waste, ${formatNumber(pipe.wastePct)}%`,
+              `+${lf(pipe.withWaste - pipe.measured)} LF`,
+            )}
+            {row('With waste', `${lf(pipe.withWaste)} LF`, true)}
+          </dl>
+          <p className="text-xs text-ink-subtle">
+            Pipe drawn for reference only (an area enlarged on another sheet) is counted once, where
+            it’s drawn at full size. Existing work is left out unless you include it.
+          </p>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
+
+// ------------------------------------------------------------------ loading
 
 function TakeoffSkeleton() {
   return (
     <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading takeoff">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 4 }, (_, i) => (
-          <div
-            key={i}
-            className="flex flex-col gap-2 rounded-md border border-line bg-surface px-4 py-3"
-          >
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-8 w-32" />
-            <Skeleton className="h-3 w-40" />
-          </div>
-        ))}
+      <div className="rounded-md border border-line bg-surface">
+        <div className="flex items-center gap-4 px-4 py-3">
+          <Skeleton className="h-6 w-28 rounded" />
+          <Skeleton className="h-4 w-80" />
+        </div>
+        <div className="grid grid-cols-5 divide-x divide-line border-t border-line">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="flex flex-col gap-2 px-4 py-4">
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className="h-6 w-24" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+          ))}
+        </div>
       </div>
-      <Skeleton className="h-32 w-full" />
-      <div className="flex flex-col gap-px overflow-hidden rounded-md border border-line bg-surface">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Skeleton className="h-56 w-full rounded-md" />
+        <Skeleton className="h-56 w-full rounded-md" />
+      </div>
+      <div className="flex flex-col overflow-hidden rounded-md border border-line bg-surface">
+        <div className="flex items-center justify-between px-4 py-3">
+          <Skeleton className="h-5 w-24" />
+          <Skeleton className="h-7 w-72" />
+        </div>
         {Array.from({ length: 8 }, (_, i) => (
-          <div key={i} className="flex items-center gap-6 px-3 py-3">
+          <div key={i} className="flex items-center gap-6 border-t border-line px-4 py-2.5">
             <Skeleton className="h-4 flex-1" />
             <Skeleton className="h-4 w-16" />
-            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-4 w-16" />
             <Skeleton className="h-4 w-20" />
           </div>
         ))}
