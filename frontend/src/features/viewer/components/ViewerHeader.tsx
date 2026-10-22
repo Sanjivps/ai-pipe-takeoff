@@ -217,10 +217,14 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
   const showSection = () => {
     const section = document.getElementById(SCALE_SECTION_ID);
     if (!section) return false;
-    section.scrollIntoView?.({
-      block: 'start',
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-    });
+    // Scroll only the inspector's own list (scrollIntoView would also move the full-screen
+    // workspace, which must stay put).
+    const list = section.parentElement;
+    if (list) {
+      const top =
+        list.scrollTop + section.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      list.scrollTo?.({ top, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    }
     section.focus({ preventScroll: true });
     return true;
   };
