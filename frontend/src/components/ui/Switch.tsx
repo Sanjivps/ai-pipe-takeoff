@@ -50,7 +50,7 @@ export function Switch({
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          'pointer-events-none block rounded-full bg-surface shadow-sm transition-transform duration-fast ease-out',
+          'pointer-events-none block rounded-full bg-surface shadow-sm transition-transform duration-fast ease-out motion-reduce:transition-none',
           size === 'sm'
             ? 'size-3 translate-x-0.5 data-[state=checked]:translate-x-3.5'
             : 'size-4 translate-x-0.5 data-[state=checked]:translate-x-[18px]',

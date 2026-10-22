@@ -21,7 +21,30 @@ const toneStyles: Record<ToastTone, { icon: ReactNode; iconClass: string }> = {
 
 type Rendered = ToastItem & { leaving?: boolean };
 
+/** Where keyboard focus was before it moved into the toast region (to go back to). */
+let focusBeforeToasts: HTMLElement | null = null;
+
+/**
+ * A toast that holds keyboard focus is about to go (Dismiss, Undo): hand focus to the next
+ * toast's Dismiss button (or the previous one), else back to where it was before it entered
+ * the toasts, so it never drops to <body> or stays on a leaving, hidden toast.
+ */
+function moveFocusOffToast(card: HTMLElement | null) {
+  if (!card?.contains(document.activeElement)) return;
+  const open = Array.from(
+    card.parentElement?.querySelectorAll<HTMLElement>(':scope > li[data-state=open]') ?? [],
+  );
+  const index = open.indexOf(card);
+  const neighbour = open[index + 1] ?? open[index - 1];
+  const target =
+    neighbour?.querySelector<HTMLElement>('button[data-toast-dismiss]') ??
+    (focusBeforeToasts?.isConnected ? focusBeforeToasts : null);
+  if (target) target.focus({ preventScroll: true });
+  else (document.activeElement as HTMLElement | null)?.blur();
+}
+
 function ToastCard({ item }: { item: Rendered }) {
+  const cardRef = useRef<HTMLLIElement>(null);
   const [paused, setPaused] = useState(false);
   const remaining = useRef(item.duration);
   const startedAt = useRef(Date.now());
@@ -44,6 +67,7 @@ function ToastCard({ item }: { item: Rendered }) {
   const tone = toneStyles[item.tone];
   return (
     <li
+      ref={cardRef}
       role={item.leaving ? undefined : item.tone === 'error' ? 'alert' : 'status'}
       aria-atomic="true"
       aria-hidden={item.leaving || undefined}
@@ -74,6 +98,7 @@ function ToastCard({ item }: { item: Rendered }) {
           tabIndex={item.leaving ? -1 : undefined}
           className="focus-ring -my-0.5 shrink-0 rounded px-2 py-0.5 text-sm font-medium text-accent transition-colors duration-fast hover:bg-accent-subtle hover:text-accent-hover"
           onClick={() => {
+            moveFocusOffToast(cardRef.current);
             item.action?.onClick();
             dismissToast(item.id);
           }}
@@ -84,8 +109,12 @@ function ToastCard({ item }: { item: Rendered }) {
       <button
         type="button"
         aria-label="Dismiss notification"
+        data-toast-dismiss=""
         tabIndex={item.leaving ? -1 : undefined}
-        onClick={() => dismissToast(item.id)}
+        onClick={() => {
+          moveFocusOffToast(cardRef.current);
+          dismissToast(item.id);
+        }}
         className="focus-ring -my-0.5 flex size-6 shrink-0 items-center justify-center rounded text-ink-subtle transition-colors duration-fast hover:bg-muted hover:text-ink"
       >
         <X className="size-3.5" aria-hidden="true" />
@@ -143,6 +172,12 @@ export function Toaster() {
       ref={setRoot}
       aria-label="Notifications"
       aria-live="polite"
+      onFocusCapture={(event) => {
+        const from = event.relatedTarget;
+        if (from instanceof HTMLElement && !event.currentTarget.contains(from)) {
+          focusBeforeToasts = from;
+        }
+      }}
       className={cn(
         'pointer-events-none fixed bottom-4 z-toast w-[min(380px,calc(100vw-32px))]',
         placement === 'bottom-center' ? 'left-1/2 -translate-x-1/2' : 'right-4',

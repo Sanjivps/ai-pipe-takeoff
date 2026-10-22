@@ -141,7 +141,7 @@ export function ShortcutsDialog() {
             <ChevronDown
               aria-hidden="true"
               className={cn(
-                'size-4 text-ink-subtle transition-transform duration-fast ease-standard',
+                'size-4 text-ink-subtle transition-transform duration-fast ease-standard motion-reduce:transition-none',
                 showViewer && 'rotate-180',
               )}
             />

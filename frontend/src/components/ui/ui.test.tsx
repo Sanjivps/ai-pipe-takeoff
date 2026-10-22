@@ -359,13 +359,31 @@ describe('Toasts', () => {
   it('shows and dismisses toasts', async () => {
     const { user } = renderWithProviders(<div />);
     act(() => {
-      toast.success('Export ready', 'takeoff.xlsx was downloaded.');
-      toast.error('Upload failed', 'File is not a PDF');
+      toast.success('Takeoff exported', 'takeoff.xlsx');
+      toast.error('Couldn’t add the drawing set', 'This file isn’t a PDF.');
     });
-    expect(screen.getByText('Export ready')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('Upload failed');
+    expect(screen.getByText('Takeoff exported')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t add the drawing set');
     await user.click(screen.getAllByRole('button', { name: 'Dismiss notification' })[0]!);
-    expect(screen.queryByText('Export ready')).not.toBeInTheDocument();
+    expect(screen.queryByText('Takeoff exported')).not.toBeInTheDocument();
+  });
+
+  it('moves focus to the next toast, then back to where it was, when a focused toast goes', async () => {
+    const { user } = renderWithProviders(<button type="button">Export to Excel</button>);
+    const opener = screen.getByRole('button', { name: 'Export to Excel' });
+    act(() => {
+      toast.error('Couldn’t export the takeoff');
+      toast.error('Couldn’t save the pipe');
+    });
+    opener.focus();
+    await user.tab();
+    const [first, second] = screen.getAllByRole('button', { name: 'Dismiss notification' });
+    expect(first).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(second).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(opener).toHaveFocus();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('auto-dismisses after the duration', () => {

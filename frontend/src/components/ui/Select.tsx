@@ -132,7 +132,7 @@ export function Select<V extends string = string>({
         </span>
         <SelectPrimitive.Icon asChild>
           <ChevronDown
-            className="size-4 shrink-0 text-ink-subtle transition-transform duration-fast [[data-state=open]>&]:rotate-180"
+            className="size-4 shrink-0 text-ink-subtle transition-transform duration-fast motion-reduce:transition-none [[data-state=open]>&]:rotate-180"
             aria-hidden="true"
           />
         </SelectPrimitive.Icon>
