@@ -1,6 +1,12 @@
+import { CircleAlert } from 'lucide-react';
 import { useEffect, type ReactNode } from 'react';
 
-/** Centered card used by the sign-in, first-run setup and new-password screens. */
+import { Logo } from '@/components/layout/Logo';
+
+/**
+ * Sign-in, first-run setup and choose-password screens: the product lockup and one card,
+ * anchored near the top so validation messages push content down instead of re-centering it.
+ */
 export function AuthLayout({
   title,
   description,
@@ -13,6 +19,7 @@ export function AuthLayout({
   /** Browser tab title (defaults to `title`). */
   documentTitle?: string;
   children: ReactNode;
+  /** Small line under the card ("Forgot your password? …"). */
   footer?: ReactNode;
 }) {
   useEffect(() => {
@@ -24,37 +31,42 @@ export function AuthLayout({
   }, [documentTitle, title]);
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-4 py-12">
-      <div className="mb-6 flex flex-col items-center gap-1 text-center">
-        <span className="text-xl font-semibold tracking-[-0.01em] text-ink">Estimator</span>
-        <span className="text-sm text-ink-subtle">Pipe takeoff for plumbing &amp; mechanical</span>
+    <main className="flex min-h-dvh flex-col items-center bg-canvas px-4 pb-8 pt-[max(40px,11vh)]">
+      <div className="flex w-full max-w-[400px] flex-1 flex-col duration-slow ease-out animate-in fade-in-0 slide-in-from-bottom-1">
+        <div className="mb-8 flex justify-center">
+          <Logo size="lg" />
+        </div>
+        <section
+          aria-labelledby="auth-title"
+          className="rounded-lg border border-line bg-surface px-6 py-7 shadow-sm sm:px-8"
+        >
+          <h1 id="auth-title" className="text-3xl font-semibold text-ink">
+            {title}
+          </h1>
+          {description ? (
+            <div className="mt-1.5 text-sm leading-5 text-ink-muted">{description}</div>
+          ) : null}
+          <div className="mt-6">{children}</div>
+        </section>
+        {footer ? <div className="mt-5 text-center text-sm text-ink-muted">{footer}</div> : null}
       </div>
-      <section
-        aria-labelledby="auth-title"
-        className="w-full max-w-sm rounded-md border border-line bg-surface p-6 shadow-xs"
-      >
-        <h1 id="auth-title" className="text-lg font-semibold text-ink">
-          {title}
-        </h1>
-        {description ? <div className="mt-1 text-sm text-ink-muted">{description}</div> : null}
-        <div className="mt-5">{children}</div>
-      </section>
-      {footer ? (
-        <div className="mt-4 max-w-sm text-center text-xs text-ink-subtle">{footer}</div>
-      ) : null}
+      <p className="mt-10 text-xs text-ink-subtle">
+        Pipe takeoff for plumbing and mechanical drawings
+      </p>
     </main>
   );
 }
 
-/** Error line under a form (role=alert so screen readers announce it). */
+/** Form-level error (a wrong password, a server refusal), announced to screen readers. */
 export function FormError({ children }: { children: ReactNode }) {
   if (!children) return null;
   return (
     <p
       role="alert"
-      className="rounded border border-danger/25 bg-danger-subtle px-3 py-2 text-sm text-danger-fg"
+      className="flex items-start gap-2 rounded border border-danger/25 bg-danger-subtle px-3 py-2 text-sm text-danger-fg duration-fast animate-in fade-in-0 slide-in-from-top-0.5"
     >
-      {children}
+      <CircleAlert className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
+      <span>{children}</span>
     </p>
   );
 }

@@ -54,7 +54,7 @@ export function NewProjectDialog({ open, onOpenChange }: NewProjectDialogProps) 
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent
         title="New project"
-        description="Name it after the job. You’ll upload the drawings next."
+        description="Name it after the job. You’ll add the drawing set next."
         preventOutsideClose={create.isPending}
         footer={
           <>
@@ -88,7 +88,7 @@ export function NewProjectDialog({ open, onOpenChange }: NewProjectDialogProps) 
               autoComplete="off"
             />
           </Field>
-          <Field label="Client" hint="Optional: the general contractor or owner.">
+          <Field label="Client" hint="Optional. The general contractor or owner.">
             <Input
               value={client}
               onChange={(e) => setClient(e.target.value)}

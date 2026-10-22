@@ -1,42 +1,80 @@
 /**
  * "Account changes" on the Users page: who added, changed, reset or deactivated which
- * account, and when (`GET /api/users/history`, admins only). Newest first; older entries on
- * request. Passwords are never part of the history.
+ * account, and when (`GET /api/users/history`, admins only). A compact timeline, newest
+ * first: one line per change with the before → after values behind "Details", the latest
+ * few shown and more on request. Passwords are never part of the history.
  */
-import { History } from 'lucide-react';
-import { useMemo } from 'react';
+import {
+  ChevronRight,
+  History,
+  Pencil,
+  UserCheck,
+  UserPlus,
+  UserX,
+  type LucideIcon,
+} from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
 
+import { SectionHeader } from '@/components/layout';
 import { Button, Skeleton } from '@/components/ui';
-import { HistoryEntry } from '@/features/history/HistoryEntry';
+import { ChangeTable } from '@/features/history/HistoryEntry';
+import { changeRows, entityLabel } from '@/features/history/historyModel';
+import type { AuditAction, AuditEventOut } from '@/features/history/types';
+import { useNameLookups } from '@/features/history/useNameLookups';
+import { cn } from '@/lib/cn';
+import { formatDateTime, formatRelativeDate } from '@/lib/format';
 
 import { useAccountHistory } from './api';
+
+/** Changes shown before "Show more". */
+const FIRST = 5;
+/** Changes added by each "Show more". */
+const STEP = 15;
+
+const ICONS: Partial<Record<AuditAction, LucideIcon>> = {
+  create: UserPlus,
+  deactivate: UserX,
+  reactivate: UserCheck,
+};
+
+const TONES: Partial<Record<AuditAction, string>> = {
+  create: 'text-accent',
+  deactivate: 'text-warning',
+  reactivate: 'text-success',
+};
 
 export function AccountActivity() {
   const query = useAccountHistory();
   const events = useMemo(() => query.data?.pages.flat() ?? [], [query.data]);
+  const [limit, setLimit] = useState(FIRST);
+  const visible = events.slice(0, limit);
+  const more = events.length > limit || query.hasNextPage;
+
+  const showMore = () => {
+    const next = limit === FIRST ? FIRST + STEP : limit + STEP;
+    setLimit(next);
+    if (next > events.length && query.hasNextPage) void query.fetchNextPage();
+  };
 
   return (
-    <section
-      aria-labelledby="account-activity"
-      className="rounded-md border border-line bg-surface"
-    >
-      <div className="border-b border-line px-4 py-3">
-        <h2 id="account-activity" className="text-base font-semibold text-ink">
-          Account changes
-        </h2>
-        <p className="text-sm text-ink-muted">
-          Accounts added, roles changed, passwords reset, and accounts deactivated or reactivated.
-        </p>
-      </div>
-      <div className="px-4">
+    <section aria-labelledby="account-activity" className="flex flex-col gap-3">
+      <SectionHeader
+        title={<span id="account-activity">Account changes</span>}
+        description="Accounts added, roles changed, passwords reset, and accounts deactivated."
+      />
+      <div className="rounded-md border border-line bg-surface">
         {query.isPending ? (
-          <div className="flex flex-col gap-2 py-4" aria-busy="true" aria-label="Loading">
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="h-4 w-1/2" />
+          <div className="flex flex-col gap-3 px-4 py-4" aria-busy="true" aria-label="Loading">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex items-center gap-3">
+                <Skeleton className="size-6 rounded-full" />
+                <Skeleton className={cn('h-3.5', i === 1 ? 'w-1/3' : 'w-1/2')} />
+              </div>
+            ))}
           </div>
         ) : query.isError ? (
-          <p className="py-4 text-sm text-ink-subtle">
-            The account changes couldn’t be loaded.{' '}
+          <p className="px-4 py-4 text-sm text-ink-muted">
+            Couldn’t load the account changes.{' '}
             <button
               type="button"
               className="focus-ring rounded-sm font-medium text-accent-fg hover:underline"
@@ -46,29 +84,95 @@ export function AccountActivity() {
             </button>
           </p>
         ) : events.length === 0 ? (
-          <p className="flex items-center gap-2 py-4 text-sm text-ink-subtle">
-            <History className="size-4" aria-hidden="true" />
+          <p className="flex items-center gap-2 px-4 py-4 text-sm text-ink-muted">
+            <History className="size-4 text-ink-subtle" aria-hidden="true" />
             No account changes yet.
           </p>
         ) : (
-          <ol className="divide-y divide-line" aria-label="Account changes">
-            {events.map((event) => (
-              <HistoryEntry key={event.id} event={event} />
-            ))}
-          </ol>
+          <>
+            <ol className="divide-y divide-line" aria-label="Account changes">
+              {visible.map((event) => (
+                <AccountChange key={event.id} event={event} />
+              ))}
+            </ol>
+            {more ? (
+              <div className="border-t border-line px-2 py-1.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  loading={query.isFetchingNextPage}
+                  onClick={showMore}
+                >
+                  Show older changes
+                </Button>
+              </div>
+            ) : null}
+          </>
         )}
-        {query.hasNextPage ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ml-2 mb-3"
-            loading={query.isFetchingNextPage}
-            onClick={() => void query.fetchNextPage()}
-          >
-            Show older changes
-          </Button>
-        ) : null}
       </div>
     </section>
+  );
+}
+
+function AccountChange({ event }: { event: AuditEventOut }) {
+  const names = useNameLookups();
+  const rows = useMemo(() => changeRows(event, names), [event, names]);
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const Icon = ICONS[event.action] ?? Pencil;
+
+  return (
+    <li className="px-4 py-2.5">
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-surface',
+            TONES[event.action] ?? 'text-ink-subtle',
+          )}
+        >
+          <Icon className="size-3.5" />
+        </span>
+        <p className="min-w-0 flex-1 text-sm text-ink">
+          <span className="sr-only">{entityLabel(event.entity_type)}: </span>
+          {event.summary}
+        </p>
+        <p className="hidden shrink-0 items-center gap-1.5 text-xs text-ink-muted sm:flex">
+          <span className="font-medium">{event.actor_name}</span>
+          <span aria-hidden="true" className="text-ink-faint">
+            ·
+          </span>
+          <time dateTime={event.created_at} title={formatDateTime(event.created_at)}>
+            {formatRelativeDate(event.created_at)}
+          </time>
+        </p>
+        {rows.length > 0 ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={detailsId}
+            onClick={() => setOpen((v) => !v)}
+            className="focus-ring -mr-1.5 inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-xs font-medium text-ink-muted transition-colors duration-fast hover:bg-muted hover:text-ink"
+          >
+            Details
+            <ChevronRight
+              className={cn('size-3.5 transition-transform duration-fast', open && 'rotate-90')}
+              aria-hidden="true"
+            />
+          </button>
+        ) : (
+          <span className="w-[58px] shrink-0" aria-hidden="true" />
+        )}
+      </div>
+      {rows.length > 0 ? (
+        <div
+          id={detailsId}
+          hidden={!open}
+          className="ml-9 mt-2 max-w-xl duration-fast animate-in fade-in-0"
+        >
+          <ChangeTable rows={rows} />
+        </div>
+      ) : null}
+    </li>
   );
 }

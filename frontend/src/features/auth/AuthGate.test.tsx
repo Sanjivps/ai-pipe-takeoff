@@ -35,7 +35,8 @@ describe('AuthGate', () => {
     );
     renderApp('/');
     expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Set up sign-in/ })).toBeInTheDocument();
+    // Sign-in setup is an admin task: it sits in the account menu, not in the bar itself.
+    expect(screen.getByRole('button', { name: 'Workspace: sign-in is off' })).toBeInTheDocument();
   });
 
   it('falls back to the app when the server has no sign-in endpoint', async () => {
@@ -207,7 +208,7 @@ describe('UserMenu', () => {
     await user.click(screen.getByRole('button', { name: 'Account: Vic Viewer (Viewer)' }));
     const menu = await screen.findByRole('menu');
     expect(within(menu).queryByRole('menuitem', { name: 'Manage users' })).not.toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: 'Change password' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Change password…' })).toBeInTheDocument();
   });
 
   it('changes the password from the menu', async () => {
@@ -219,20 +220,22 @@ describe('UserMenu', () => {
     });
     const { user } = renderApp('/');
     await user.click(await screen.findByRole('button', { name: 'Account: Avery Admin (Admin)' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Change password' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Change password…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Change password' });
+    // Focus starts in the first field, not on the close button.
+    expect(within(dialog).getByLabelText('Current password')).toHaveFocus();
 
     await user.type(within(dialog).getByLabelText('Current password'), 'not it');
     await user.type(within(dialog).getByLabelText('New password'), 'a new passphrase');
     await user.type(within(dialog).getByLabelText('Confirm new password'), 'a new passphrase');
-    await user.click(within(dialog).getByRole('button', { name: 'Save new password' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Change password' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'Your current password is incorrect.',
     );
 
     await user.clear(within(dialog).getByLabelText('Current password'));
     await user.type(within(dialog).getByLabelText('Current password'), 'old password');
-    await user.click(within(dialog).getByRole('button', { name: 'Save new password' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Change password' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('Password changed')).toBeInTheDocument();
     expect(api.calls.filter((c) => c.path === '/api/auth/password')).toHaveLength(2);
@@ -250,7 +253,8 @@ describe('UserMenu', () => {
       },
     );
     const { user } = renderApp('/');
-    await user.click(await screen.findByRole('button', { name: /Set up sign-in/ }));
+    await user.click(await screen.findByRole('button', { name: 'Workspace: sign-in is off' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Set up sign-in…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Set up sign-in' });
     await user.type(within(dialog).getByLabelText('Your name'), 'Pat Admin');
     await user.type(within(dialog).getByLabelText('Email'), 'pat@example.com');

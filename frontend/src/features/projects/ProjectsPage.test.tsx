@@ -104,6 +104,7 @@ describe('ProjectsPage', () => {
     expect(scan_set).toHaveTextContent('18');
     expect(scan_set).toHaveTextContent('3 of 12 reviewed');
     expect(scan_set).toHaveTextContent('2,876 LF');
+    expect(scan_set).toHaveTextContent('In review');
     expect(scan_set).toHaveTextContent('+412 LF existing');
     const lakeview = screen.getByRole('link', { name: 'Lakeview Addition' }).closest('tr')!;
     expect(lakeview).toHaveTextContent('No client');
@@ -120,9 +121,15 @@ describe('ProjectsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(screen.getByRole('link', { name: 'Lakeview Addition' })).toBeInTheDocument();
 
+    // Filter by status: nothing is approved yet.
+    await user.click(screen.getByRole('radio', { name: /Approved/ }));
+    expect(screen.getByText('No approved projects yet')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show all projects' }));
+    expect(screen.getByRole('link', { name: 'Lakeview Addition' })).toBeInTheDocument();
+
     // Clicking a row (not the link) opens the project.
     const row = screen.getByRole('link', { name: 'Client Elementary' }).closest('tr')!;
-    await user.click(within(row).getByText('2,876 LF'));
+    await user.click(within(row).getByText('2,876'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/projects/a/sheets'));
   });
 
@@ -164,7 +171,7 @@ describe('ProjectsPage', () => {
     const { user } = renderRoute('/');
 
     await user.click(await screen.findByRole('button', { name: 'Actions for Client Elementary' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Delete project' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete project…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Client Elementary?' });
     await user.click(within(dialog).getByRole('button', { name: 'Delete project' }));
 

@@ -49,14 +49,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <AuthLayout
         title="Set up Estimator"
         documentTitle="Set up"
-        description="Create the first admin account. You can add your team after signing in."
+        description="Create the first admin account. You’ll add your team after you sign in."
       >
         <SetupForm />
       </AuthLayout>
     );
   }
   if (data.mode === 'accounts' && data.auth_required && (!data.user || sessionEnded)) {
-    return <LoginPage expired={sessionEnded} />;
+    return <LoginPage expired={sessionEnded} email={sessionEnded ? data.user?.email : undefined} />;
   }
   if (data.user?.must_change_password && !sessionEnded) {
     return <ChooseOwnPassword />;
@@ -72,13 +72,16 @@ function ChooseOwnPassword() {
       title="Choose your password"
       description="You signed in with a temporary password. Choose your own to continue."
       footer={
-        <button
-          type="button"
-          className="focus-ring rounded text-ink-muted underline-offset-2 hover:text-ink hover:underline"
-          onClick={() => logout.mutate()}
-        >
-          Sign out
-        </button>
+        <>
+          Not you?{' '}
+          <button
+            type="button"
+            className="focus-ring rounded-sm font-medium text-accent-fg underline-offset-2 hover:underline"
+            onClick={() => logout.mutate()}
+          >
+            Sign out
+          </button>
+        </>
       }
     >
       <ChangePasswordForm currentLabel="Temporary password" submitLabel="Save and continue" />

@@ -1,29 +1,48 @@
-import { KeyRound, MoreHorizontal, ShieldAlert, UserCheck, UserPlus, UserX } from 'lucide-react';
+import {
+  Info,
+  KeyRound,
+  MoreHorizontal,
+  ShieldAlert,
+  UserCheck,
+  UserPlus,
+  UserX,
+} from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { ErrorPanel, PageContainer, PageHeader, useBreadcrumbs } from '@/components/layout';
 import {
   Badge,
   Button,
+  buttonClasses,
   ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  RowActions,
   Select,
-  Skeleton,
   Table,
   TableContainer,
+  TableSkeletonRows,
   TBody,
   TD,
   TH,
   THead,
+  Tooltip,
   TR,
 } from '@/components/ui';
 import { toast } from '@/components/ui/toast-store';
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, type Role } from '@/features/auth/api';
 import { useAuth } from '@/features/auth/auth-context';
+import { Avatar } from '@/features/auth/Avatar';
+import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeDate } from '@/lib/format';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
@@ -32,7 +51,9 @@ import { useDeactivateUser, useUpdateUser, useUsers, type UserOut, type UserResu
 import { ROLE_OPTIONS } from './roles';
 import { AddUserDialog, TemporaryPasswordDialog } from './UserDialogs';
 
-type Pending = { kind: 'reset' | 'deactivate'; user: UserOut } | null;
+/** "a viewer", "an admin", "an estimator". */
+const withArticle = (role: Role) =>
+  `${role === 'viewer' ? 'a' : 'an'} ${ROLE_LABELS[role].toLowerCase()}`;
 
 /** Admins: who can sign in and what they can do. */
 export function UsersPage() {
@@ -44,7 +65,7 @@ export function UsersPage() {
   const update = useUpdateUser();
   const deactivate = useDeactivateUser();
   const [adding, setAdding] = useState(false);
-  const [pending, setPending] = useState<Pending>(null);
+  const [resetting, setResetting] = useState<UserOut | null>(null);
   const [shown, setShown] = useState<{ result: UserResult; reason: 'created' | 'reset' } | null>(
     null,
   );
@@ -57,8 +78,13 @@ export function UsersPage() {
           title="Only admins can manage users"
           description={
             auth?.user
-              ? 'Ask an admin if you need to add someone or change a role.'
-              : 'Set up sign-in first: use “Set up sign-in” in the top bar to create the admin account.'
+              ? 'Ask an admin to add someone or change a role.'
+              : 'Set up sign-in first, from the menu at the top right.'
+          }
+          action={
+            <Link to="/" className={buttonClasses({ variant: 'secondary' })}>
+              Go to projects
+            </Link>
           }
         />
       </PageContainer>
@@ -69,34 +95,53 @@ export function UsersPage() {
   const list = users.data ?? [];
   const activeCount = list.filter((u) => u.active).length;
 
+  const reactivate = (user: UserOut, onDone?: () => void) =>
+    update.mutate(
+      { id: user.id, active: true },
+      {
+        onSuccess: () => {
+          if (onDone) onDone();
+          else toast.success('User reactivated', `${user.name} can sign in again.`);
+        },
+      },
+    );
+
   const changeRole = (user: UserOut, role: Role) => {
     if (role === user.role) return;
+    const previous = user.role;
     update.mutate(
       { id: user.id, role },
-      { onSuccess: () => toast.success(`${user.name} is now ${ROLE_LABELS[role].toLowerCase()}`) },
+      {
+        onSuccess: () =>
+          toast.undo('Role changed', () => update.mutate({ id: user.id, role: previous }), {
+            description: `${user.name} is now ${withArticle(role)}.`,
+          }),
+      },
     );
   };
 
-  const confirmPending = async () => {
-    if (!pending) return;
-    const { kind, user } = pending;
-    if (kind === 'reset') {
-      const result = await update.mutateAsync({ id: user.id, reset_password: true });
-      setShown({ result, reason: 'reset' });
-    } else {
-      await deactivate.mutateAsync(user.id);
-      toast.success(`${user.name} can no longer sign in`);
-    }
+  // Reversible: do it, then offer Undo (DESIGN_SYSTEM.md §4.7).
+  const deactivateUser = (user: UserOut) =>
+    deactivate.mutate(user.id, {
+      onSuccess: () =>
+        toast.undo('User deactivated', () => reactivate(user, () => undefined), {
+          description: `${user.name} is signed out and can’t sign in.`,
+        }),
+    });
+
+  const confirmReset = async () => {
+    if (!resetting) return;
+    const result = await update.mutateAsync({ id: resetting.id, reset_password: true });
+    setShown({ result, reason: 'reset' });
   };
 
   return (
-    <PageContainer className="flex flex-col gap-5">
+    <PageContainer className="flex flex-col gap-6">
       <PageHeader
         title="Users"
-        description="Everyone who can sign in to this workspace, and what they can do."
         meta={
           users.data ? (
-            <span>
+            <span className="num">
               {activeCount} active {activeCount === 1 ? 'user' : 'users'}
             </span>
           ) : null
@@ -108,58 +153,50 @@ export function UsersPage() {
         }
       />
 
-      <dl className="grid gap-3 text-sm sm:grid-cols-3">
-        {(['admin', 'estimator', 'viewer'] as const).map((role) => (
-          <div key={role} className="rounded-md border border-line bg-surface px-3 py-2">
-            <dt className="font-medium text-ink">{ROLE_LABELS[role]}</dt>
-            <dd className="text-ink-muted">{ROLE_DESCRIPTIONS[role]}</dd>
-          </div>
-        ))}
-      </dl>
-
       {users.isError ? (
-        <ErrorPanel error={users.error} onRetry={() => void users.refetch()} />
+        <ErrorPanel
+          title="Couldn’t load users"
+          error={users.error}
+          onRetry={() => void users.refetch()}
+          showHomeLink={false}
+        />
       ) : (
         <TableContainer>
-          <Table aria-label="Users">
+          <Table aria-label="Users" aria-busy={users.isPending || undefined}>
             <THead>
               <tr>
                 <TH>Name</TH>
-                <TH width={170}>Role</TH>
-                <TH width={170}>Status</TH>
-                <TH width={150} className="hidden md:table-cell">
+                <TH width={172}>
+                  <span className="inline-flex items-center gap-1">
+                    Role
+                    <RolesHelp />
+                  </span>
+                </TH>
+                <TH width={168}>Status</TH>
+                <TH width={140} className="hidden md:table-cell">
                   Last sign-in
                 </TH>
-                <TH width={56}>
+                <TH width={52}>
                   <span className="sr-only">Actions</span>
                 </TH>
               </tr>
             </THead>
             <TBody>
-              {users.isPending
-                ? [0, 1, 2].map((i) => (
-                    <TR key={i}>
-                      <TD colSpan={5}>
-                        <Skeleton className="h-4 w-1/2" />
-                      </TD>
-                    </TR>
-                  ))
-                : list.map((user) => (
-                    <UserRow
-                      key={user.id}
-                      user={user}
-                      isMe={user.id === me}
-                      onRole={(role) => changeRole(user, role)}
-                      onReset={() => setPending({ kind: 'reset', user })}
-                      onDeactivate={() => setPending({ kind: 'deactivate', user })}
-                      onReactivate={() =>
-                        update.mutate(
-                          { id: user.id, active: true },
-                          { onSuccess: () => toast.success(`${user.name} can sign in again`) },
-                        )
-                      }
-                    />
-                  ))}
+              {users.isPending ? (
+                <TableSkeletonRows rows={3} columns={5} />
+              ) : (
+                list.map((user) => (
+                  <UserRow
+                    key={user.id}
+                    user={user}
+                    isMe={user.id === me}
+                    onRole={(role) => changeRole(user, role)}
+                    onReset={() => setResetting(user)}
+                    onDeactivate={() => deactivateUser(user)}
+                    onReactivate={() => reactivate(user)}
+                  />
+                ))
+              )}
             </TBody>
           </Table>
         </TableContainer>
@@ -178,25 +215,82 @@ export function UsersPage() {
         onClose={() => setShown(null)}
       />
       <ConfirmDialog
-        open={pending !== null}
+        open={resetting !== null}
         onOpenChange={(open) => {
-          if (!open) setPending(null);
+          if (!open) setResetting(null);
         }}
-        title={
-          pending?.kind === 'reset'
-            ? `Reset ${pending.user.name}’s password?`
-            : `Deactivate ${pending?.user.name ?? ''}?`
-        }
+        title={`Reset ${resetting?.name ?? ''}’s password?`}
         description={
-          pending?.kind === 'reset'
-            ? 'They’ll be signed out and get a new temporary password to sign in with. This also unlocks the account.'
-            : 'They’ll be signed out and can’t sign in. Their name stays on their past work. You can reactivate them later.'
+          resetting?.locked_until
+            ? 'This unlocks the account. Their current password stops working, and you’ll get a temporary one to give them.'
+            : 'Their current password stops working and they’re signed out. You’ll get a temporary one to give them.'
         }
-        confirmLabel={pending?.kind === 'reset' ? 'Reset password' : 'Deactivate'}
-        tone={pending?.kind === 'deactivate' ? 'danger' : 'default'}
-        onConfirm={confirmPending}
+        confirmLabel="Reset password"
+        onConfirm={confirmReset}
       />
     </PageContainer>
+  );
+}
+
+/** "What can each role do?" next to the Role column header. */
+function RolesHelp() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <IconButton
+          label="What each role can do"
+          icon={<Info />}
+          size="sm"
+          variant="ghost"
+          className="-my-1 size-6 text-ink-subtle"
+        />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 p-0">
+        <dl className="divide-y divide-line">
+          {(['admin', 'estimator', 'viewer'] as const).map((role) => (
+            <div key={role} className="px-4 py-3">
+              <dt className="text-sm font-medium text-ink">{ROLE_LABELS[role]}</dt>
+              <dd className="mt-0.5 text-sm font-normal text-ink-muted">
+                {ROLE_DESCRIPTIONS[role]}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function UserStatus({ user }: { user: UserOut }) {
+  if (!user.active) return <Badge outline>Deactivated</Badge>;
+  if (user.locked_until) {
+    return (
+      <Tooltip
+        content={`Too many failed sign-ins. Locked until ${formatDateTime(user.locked_until)}.`}
+      >
+        <span tabIndex={0} className="focus-ring inline-flex rounded">
+          <Badge tone="danger" dot>
+            Locked
+          </Badge>
+        </span>
+      </Tooltip>
+    );
+  }
+  if (user.must_change_password) {
+    return (
+      <Tooltip content="They choose their own password the next time they sign in.">
+        <span tabIndex={0} className="focus-ring inline-flex rounded">
+          <Badge tone="info" dot>
+            Temporary password
+          </Badge>
+        </span>
+      </Tooltip>
+    );
+  }
+  return (
+    <Badge tone="success" dot>
+      Active
+    </Badge>
   );
 }
 
@@ -217,21 +311,27 @@ function UserRow({
 }) {
   const locked = user.locked_until !== null;
   return (
-    <TR className={user.active ? undefined : '[&_td]:text-ink-subtle'}>
-      <TD>
-        <div className="flex min-w-0 flex-col">
-          <span className="truncate font-medium">
-            {user.name}
-            {isMe ? (
-              <span className="ml-1.5 text-xs font-normal text-ink-subtle">(you)</span>
-            ) : null}
-          </span>
-          <span className="truncate text-xs text-ink-subtle">{user.email}</span>
+    <TR>
+      <TD className="py-2">
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar name={user.name} size="md" muted={!user.active} />
+          <div className="flex min-w-0 flex-col">
+            <span className={cn('truncate font-medium', !user.active && 'text-ink-muted')}>
+              {user.name}
+              {isMe ? (
+                <span className="ml-1.5 text-xs font-normal text-ink-subtle">(you)</span>
+              ) : null}
+            </span>
+            <span className="truncate text-xs text-ink-muted">{user.email}</span>
+          </div>
         </div>
       </TD>
       <TD>
         {isMe || !user.active ? (
-          <span>{ROLE_LABELS[user.role]}</span>
+          // Same inset as the select's text, so the column lines up.
+          <span className={cn('px-2', !user.active && 'text-ink-muted')}>
+            {ROLE_LABELS[user.role]}
+          </span>
         ) : (
           <Select<Role>
             size="sm"
@@ -239,53 +339,53 @@ function UserRow({
             value={user.role}
             onValueChange={onRole}
             options={ROLE_OPTIONS}
+            contentClassName="w-72"
+            className="w-auto min-w-[8.5rem] border-transparent bg-transparent shadow-none hover:border-line-strong hover:bg-surface data-[state=open]:border-line-strong data-[state=open]:bg-surface"
           />
         )}
       </TD>
       <TD>
-        {!user.active ? (
-          <Badge>Deactivated</Badge>
-        ) : locked ? (
-          <Badge tone="danger" title={`Locked until ${formatDateTime(user.locked_until)}`}>
-            Locked
-          </Badge>
-        ) : user.must_change_password ? (
-          <Badge tone="warning" title="Signs in with a temporary password next time">
-            Temporary password
-          </Badge>
+        <UserStatus user={user} />
+      </TD>
+      <TD muted className="hidden md:table-cell">
+        {user.last_login_at ? (
+          <time dateTime={user.last_login_at} title={formatDateTime(user.last_login_at)}>
+            {formatRelativeDate(user.last_login_at)}
+          </time>
         ) : (
-          <Badge tone="success" dot>
-            Active
-          </Badge>
+          'Never'
         )}
       </TD>
-      <TD muted className="hidden md:table-cell" title={formatDateTime(user.last_login_at)}>
-        {user.last_login_at ? formatRelativeDate(user.last_login_at) : 'Never'}
-      </TD>
-      <TD align="right">
+      <TD align="right" className="px-2">
         {isMe ? null : (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              className="focus-ring inline-flex size-7 items-center justify-center rounded text-ink-subtle hover:bg-muted hover:text-ink"
-              aria-label={`Actions for ${user.name}`}
-            >
-              <MoreHorizontal className="size-4" aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem icon={<KeyRound />} onSelect={onReset}>
-                {locked ? 'Unlock and reset password' : 'Reset password'}
-              </DropdownMenuItem>
-              {user.active ? (
-                <DropdownMenuItem icon={<UserX />} danger onSelect={onDeactivate}>
-                  Deactivate
+          <RowActions>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  label={`Actions for ${user.name}`}
+                  tooltip={false}
+                  icon={<MoreHorizontal />}
+                  size="sm"
+                  variant="ghost"
+                />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem icon={<KeyRound />} onSelect={onReset}>
+                  {locked ? 'Unlock and reset password…' : 'Reset password…'}
                 </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem icon={<UserCheck />} onSelect={onReactivate}>
-                  Reactivate
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuSeparator />
+                {user.active ? (
+                  <DropdownMenuItem icon={<UserX />} danger onSelect={onDeactivate}>
+                    Deactivate
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem icon={<UserCheck />} onSelect={onReactivate}>
+                    Reactivate
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </RowActions>
         )}
       </TD>
     </TR>

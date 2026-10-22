@@ -10,14 +10,22 @@ import { PasswordInput } from './PasswordInput';
 export interface LoginPageProps {
   /** The previous session ended (expired, signed out elsewhere, password reset). */
   expired?: boolean;
+  /** Prefill the email (the account whose session just ended). */
+  email?: string;
 }
 
 /** Sign-in form. After signing in the app shows the page that was open (or asked for). */
-export function LoginPage({ expired = false }: LoginPageProps) {
+export function LoginPage({ expired = false, email: knownEmail = '' }: LoginPageProps) {
   const login = useLogin();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(knownEmail);
   const [password, setPassword] = useState('');
   const [missing, setMissing] = useState(false);
+
+  // A new attempt clears the last refusal, so the message never describes stale input.
+  const edit = (set: (value: string) => void) => (value: string) => {
+    set(value);
+    if (login.isError) login.reset();
+  };
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -42,21 +50,30 @@ export function LoginPage({ expired = false }: LoginPageProps) {
         <Field label="Email" error={missing && !email.trim() ? 'Enter your email.' : undefined}>
           <Input
             type="email"
+            size="lg"
             autoComplete="username"
-            autoFocus
+            autoFocus={!knownEmail}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => edit(setEmail)(e.target.value)}
           />
         </Field>
         <Field label="Password" error={missing && !password ? 'Enter your password.' : undefined}>
           <PasswordInput
+            size="lg"
             autoComplete="current-password"
+            autoFocus={Boolean(knownEmail)}
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => edit(setPassword)(e.target.value)}
           />
         </Field>
         <FormError>{login.isError ? errorMessage(login.error) : null}</FormError>
-        <Button type="submit" variant="primary" size="lg" loading={login.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          loading={login.isPending}
+          className="mt-1"
+        >
           Sign in
         </Button>
       </form>

@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide-react';
+import { Check, ClipboardList, Copy } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
 import { errorMessage } from '@/api/queryClient';
@@ -67,7 +67,7 @@ export function AddUserDialog({
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent
         title="Add user"
-        description="They’ll get a temporary password to sign in with, then choose their own."
+        description="They get a temporary password and choose their own the first time they sign in."
         preventOutsideClose={create.isPending}
         footer={
           <>
@@ -80,12 +80,7 @@ export function AddUserDialog({
           </>
         }
       >
-        <form
-          id="add-user-form"
-          onSubmit={onSubmit}
-          noValidate
-          className="flex flex-col gap-4 pb-2"
-        >
+        <form id="add-user-form" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
           <Field label="Name" required error={showErrors ? errors.name : undefined}>
             <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
@@ -107,7 +102,7 @@ export function AddUserDialog({
   );
 }
 
-/** Shows a temporary password once, with a copy button. */
+/** Shows a temporary password once, with copy buttons for it and for full sign-in details. */
 export function TemporaryPasswordDialog({
   result,
   onClose,
@@ -117,70 +112,89 @@ export function TemporaryPasswordDialog({
   onClose: () => void;
   reason: 'created' | 'reset';
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'password' | 'details' | null>(null);
   const password = result?.temporary_password ?? '';
+  const address = window.location.origin;
 
-  const copy = async () => {
+  const copy = async (what: 'password' | 'details') => {
+    const text =
+      what === 'password'
+        ? password
+        : [
+            `Sign in to Estimator at ${address}`,
+            `Email: ${result?.user.email ?? ''}`,
+            `Temporary password: ${password}`,
+            'You’ll choose your own password after signing in.',
+          ].join('\n');
     try {
-      await navigator.clipboard.writeText(password);
-      setCopied(true);
+      await navigator.clipboard.writeText(text);
+      setCopied(what);
     } catch {
-      setCopied(false);
+      setCopied(null);
     }
+  };
+
+  const close = () => {
+    setCopied(null);
+    onClose();
   };
 
   return (
     <Dialog
       open={Boolean(result?.temporary_password)}
       onOpenChange={(open) => {
-        if (!open) {
-          setCopied(false);
-          onClose();
-        }
+        if (!open) close();
       }}
     >
       <DialogContent
         title={reason === 'created' ? 'User added' : 'Password reset'}
-        size="sm"
         description={
           result ? (
             <>
               Give <span className="font-medium text-ink">{result.user.name}</span> this temporary
-              password. They’ll choose their own when they sign in at {window.location.origin}.
+              password. They choose their own the first time they sign in.
             </>
           ) : null
         }
         footer={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setCopied(false);
-              onClose();
-            }}
-          >
-            Done
-          </Button>
+          <>
+            <Button
+              leftIcon={copied === 'details' ? <Check /> : <ClipboardList />}
+              onClick={() => void copy('details')}
+            >
+              {copied === 'details' ? 'Copied' : 'Copy sign-in details'}
+            </Button>
+            <Button variant="primary" onClick={close} data-autofocus>
+              Done
+            </Button>
+          </>
         }
       >
-        <div className="flex flex-col gap-3 pb-2">
+        <div className="flex flex-col gap-4">
           <div className="flex items-center gap-2">
             <code
               aria-label="Temporary password"
-              className="num flex-1 select-all rounded border border-line bg-subtle px-3 py-2 font-mono text-base tracking-wide text-ink"
+              className="num flex h-10 flex-1 select-all items-center rounded border border-line bg-subtle px-3 font-mono text-base tracking-wide text-ink"
             >
               {password}
             </code>
             <Button
-              leftIcon={copied ? <Check /> : <Copy />}
-              onClick={() => void copy()}
+              size="lg"
+              leftIcon={copied === 'password' ? <Check /> : <Copy />}
+              onClick={() => void copy('password')}
               aria-label="Copy temporary password"
             >
-              {copied ? 'Copied' : 'Copy'}
+              {copied === 'password' ? 'Copied' : 'Copy'}
             </Button>
           </div>
-          <p className="text-xs text-ink-subtle">
-            Sign-in email: {result?.user.email}. This password isn’t shown again; reset it if it’s
-            lost.
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt className="text-ink-muted">Sign-in address</dt>
+            <dd className="min-w-0 truncate text-ink">{address}</dd>
+            <dt className="text-ink-muted">Email</dt>
+            <dd className="min-w-0 truncate text-ink">{result?.user.email}</dd>
+          </dl>
+          <p className="text-xs text-ink-muted">
+            This password isn’t shown again. If it’s lost, reset it from the user’s menu.
           </p>
         </div>
       </DialogContent>

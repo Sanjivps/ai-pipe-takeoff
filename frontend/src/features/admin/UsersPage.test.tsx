@@ -103,7 +103,7 @@ describe('UsersPage', () => {
         active: false,
       }),
     ]);
-    renderApp('/admin/users');
+    const { user } = renderApp('/admin/users');
     expect(await screen.findByRole('heading', { name: 'Users' })).toBeInTheDocument();
     expect(await screen.findByText('Dee Gone')).toBeInTheDocument();
     const table = screen.getByRole('table', { name: 'Users' });
@@ -119,9 +119,11 @@ describe('UsersPage', () => {
     expect(within(rows[2]!).getByText('Locked')).toBeInTheDocument();
     expect(within(rows[3]!).getByText('Deactivated')).toBeInTheDocument();
     expect(screen.getByText('3 active users')).toBeInTheDocument();
-    // Role cards match the permissions (and docs/ADMIN_GUIDE.md): estimators can approve.
+    // What each role can do (matches docs/ADMIN_GUIDE.md: estimators can approve) is one click
+    // away from the Role column.
+    await user.click(screen.getByRole('button', { name: 'What each role can do' }));
     expect(
-      screen.getByText('Upload drawings, review and edit takeoffs, approve, export.'),
+      await screen.findByText('Upload drawings, review and edit takeoffs, approve, export.'),
     ).toBeInTheDocument();
   });
 
@@ -162,7 +164,7 @@ describe('UsersPage', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Actions for Erin Estimator' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Reset password' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Reset password…' }));
     const confirm = await screen.findByRole('dialog', { name: /Reset Erin/ });
     await user.click(within(confirm).getByRole('button', { name: 'Reset password' }));
     const shown = await screen.findByRole('dialog', { name: 'Password reset' });
@@ -170,13 +172,18 @@ describe('UsersPage', () => {
     await user.click(within(shown).getByRole('button', { name: 'Done' }));
 
     await user.click(screen.getByRole('button', { name: 'Actions for Erin Estimator' }));
+    // Deactivating can be undone, so it happens right away with an Undo toast (no confirm).
     await user.click(await screen.findByRole('menuitem', { name: 'Deactivate' }));
-    const confirmDeactivate = await screen.findByRole('dialog', { name: /Deactivate Erin/ });
-    await user.click(within(confirmDeactivate).getByRole('button', { name: 'Deactivate' }));
     await waitFor(() =>
       expect(api.calls.some((c) => c.method === 'DELETE' && c.path === '/api/users/u2')).toBe(true),
     );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(await screen.findByText('Deactivated')).toBeInTheDocument();
+    expect(screen.getByText('User deactivated')).toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: 'Undo' }).at(-1)!);
+    await waitFor(() =>
+      expect(api.calls.filter((c) => c.method === 'PATCH').at(-1)?.body).toEqual({ active: true }),
+    );
   });
 
   it('lists account changes, newest first, with older ones on request', async () => {
@@ -229,12 +236,15 @@ describe('UsersPage', () => {
 
     const list = await screen.findByRole('list', { name: 'Account changes' });
     const entries = within(list).getAllByRole('listitem');
-    expect(entries).toHaveLength(20);
+    // The latest few, compact; the rest on request.
+    expect(entries).toHaveLength(5);
     expect(entries[0]).toHaveTextContent(/^Account: Deactivated Erin Estimator’s account/);
     expect(entries[0]).toHaveTextContent('Avery Admin');
     expect(entries[0]).toHaveTextContent('AccessActive→Deactivated');
     expect(entries[1]).toHaveTextContent('RoleEstimator→Viewer');
 
+    await user.click(screen.getByRole('button', { name: 'Show older changes' }));
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(20));
     await user.click(screen.getByRole('button', { name: 'Show older changes' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(22));
     expect(within(list).getByText(/^Added Erin Estimator/)).toBeInTheDocument();
