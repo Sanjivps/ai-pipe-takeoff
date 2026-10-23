@@ -1196,8 +1196,14 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
         inv = cv2.invertAffineTransform(mat)
     k = max(3, int(round(min_len)))
     opened = cv2.morphologyEx(img, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (k, 1)))
-    if not opened.any():
+    rows_on = np.flatnonzero(opened.any(axis=1))
+    if not len(rows_on):
         return []
+    # work on the box holding what passed the filter (little, for the diagonal directions
+    # of an orthogonal drawing); (c0, r0) takes its coordinates back to the turned image
+    cols_on = np.flatnonzero(opened[rows_on[0]:rows_on[-1] + 1].any(axis=0))
+    r0, c0 = int(rows_on[0]), int(cols_on[0])
+    opened = opened[r0:int(rows_on[-1]) + 1, c0:int(cols_on[-1]) + 1]
     # thin to the centre line column by column: one pixel per vertical run of ink
     col_major = np.ascontiguousarray(opened.T)
     pad = np.zeros((col_major.shape[0], col_major.shape[1] + 2), np.int8)
@@ -1213,7 +1219,7 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
     if not len(sc):
         return []
     cmask = np.zeros(opened.shape, np.uint8)
-    rows = np.round(center).astype(np.int64)
+    rows = (np.round(center + r0) - r0).astype(np.int64)  # rounded as in the whole turned image
     cmask[rows, sc] = 1
     tmap = np.zeros(opened.shape, np.float32)
     tmap[rows, sc] = thick
@@ -1224,15 +1230,17 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
         return []
     ys, xs = np.nonzero(cmask)
     lab = labels[ys, xs]
-    yc = cmap[ys, xs].astype(np.float64)
+    tks = tmap[ys, xs]
+    yc = cmap[ys, xs].astype(np.float64) + r0
+    xs = xs.astype(np.float64) + c0
     cnt = np.bincount(lab, minlength=n).astype(np.float64)
     sx_ = np.bincount(lab, xs, n)
     sy_ = np.bincount(lab, yc, n)
-    sxx = np.bincount(lab, xs.astype(np.float64) ** 2, n)
+    sxx = np.bincount(lab, xs ** 2, n)
     sxy = np.bincount(lab, xs * yc, n)
     syy = np.bincount(lab, yc * yc, n)
-    st_ = np.bincount(lab, tmap[ys, xs], n)
-    x0 = st[:, cv2.CC_STAT_LEFT].astype(np.float64)
+    st_ = np.bincount(lab, tks, n)
+    x0 = st[:, cv2.CC_STAT_LEFT].astype(np.float64) + c0
     x1 = x0 + st[:, cv2.CC_STAT_WIDTH] - 1
     span = st[:, cv2.CC_STAT_WIDTH].astype(np.float64)
     good = (np.arange(n) > 0) & (span >= min_len) & (cnt >= 0.6 * span)
@@ -1272,7 +1280,7 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
         bounds = np.searchsorted(lab[order], np.arange(n + 1))
         for k in idx[cut].tolist():
             mem = order[bounds[k]:bounds[k + 1]]
-            ext += _split_bowed(xs[mem], yc[mem], tmap[ys[mem], xs[mem]], min_len, s)
+            ext += _split_bowed(xs[mem], yc[mem], tks[mem], min_len, s)
     slope, mx, my, xa, xb, tk = slope[keep], mx[keep], my[keep], xa[keep], xb[keep], tk[keep]
     if ext:
         es, ex, ey, ea, eb, et = (np.array(v, dtype=np.float64) for v in zip(*ext))
