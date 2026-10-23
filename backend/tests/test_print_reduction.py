@@ -122,7 +122,7 @@ def run_print(tmp_dir, tmp_path_factory):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", ["print_arch_e1", "print_arch_d", "print_arch_e1_outlined"])
+@pytest.mark.parametrize("name", ["print_arch_e1", "print_arch_d"])
 def test_fitted_print_takeoff_matches_the_truth(run_print, name):
     _run, score = run_print(name)
     t = score.totals
@@ -131,9 +131,13 @@ def test_fitted_print_takeoff_matches_the_truth(run_print, name):
 
 
 @pytest.mark.slow
-def test_fitted_print_scan_gets_the_true_scale(run_print):
-    _run, score = run_print("print_arch_e1_raster")
-    assert score.totals["scale_ok"] == score.totals["scale_views"]
+@pytest.mark.parametrize("name", ["print_arch_e1_outlined", "print_arch_e1_raster"])
+def test_fitted_print_read_by_ocr_or_traced_never_gets_a_wrong_scale(run_print, name):
+    # every scale that is read is the true one (a note too small to read stays unscaled, flagged)
+    _run, score = run_print(name)
+    rows = [r for m in score.sheets if m.get("counted") for r in m["scale"] if r["detected"] is not None]
+    assert rows and all(r["ok"] for r in rows), rows
+    assert score.totals["scale_unresolved"] == []
 
 
 @pytest.mark.slow

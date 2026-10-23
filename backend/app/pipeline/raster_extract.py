@@ -1675,7 +1675,7 @@ def _drop_sheet_border(lines: list[_Line], w: int, h: int) -> list[_Line]:
 
 #: A paper outline: two rules running edge to edge (share of the page side; a border keeps a
 #: margin) placed symmetrically (within this share of the page side) about the page centre.
-OUTLINE_SPAN, OUTLINE_SYMMETRY = 0.98, 0.01
+OUTLINE_SPAN, OUTLINE_SYMMETRY = 0.995, 0.01
 
 
 def _paper_outline(lines: Sequence[_Line], w: int, h: int) -> list[_Line]:
@@ -2491,7 +2491,8 @@ def _assemble(lines: Sequence[_Line], shapes: Sequence[_Shape], sx: float,
     paths: list[VPath] = []
     segments: list[Segment] = []
 
-    pens = PenClasses([ln.ink for ln in lines], [math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1) for ln in lines])
+    drawn = [ln for ln in lines if ln.layer != LAYER_FRAME]  # the paper outline does not weigh in the pens
+    pens = PenClasses([ln.ink for ln in drawn], [math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1) for ln in drawn])
 
     def style_of(ink: float, tone: float, dash: str, layer: str = "") -> str:
         w, col = pens.width(ink), tone_color(tone)
