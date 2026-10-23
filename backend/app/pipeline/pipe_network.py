@@ -20,7 +20,9 @@ How it works
    other curves of a pipe pen (door swings, symbol arcs) are dropped.
 3. **Labels -> pipes.** Each label is attached to the graph edge it annotates (same
    evidence as above, preferring edges whose pen agrees with the label's system). A riser
-   note (``4"S UP``, ``2"V VTR``) next to a riser circle labels the pipe turning there.
+   note (``4"S UP``, ``2"V VTR``) next to a riser circle labels the pipe of its system
+   turning there (none when two circles are equally likely); its own leader, if drawn in a
+   piping pen, is not pipe.
 4. **Lines.** Edges are chained into *lines*: through every degree-2 node (elbows,
    joints) and straight through tees and crosses - exactly the extent a pipe of one size
    can have on a drawing. Labels split a line where their sizes / systems / new-vs-
@@ -85,6 +87,12 @@ PARALLEL_SIN = math.sin(math.radians(12.0))
 #: A riser note ('4"S UP', '3"V UP TO ROOF', '2"V VTR') within this many text heights of a
 #: riser circle is about the pipe turning vertical there, not the pipe it happens to sit on.
 RISER_NOTE_REACH_EM = 6.0
+#: Two riser circles whose distances to a note differ by less than this many text heights are
+#: equally plausible for it (notes stacked over a pair of stacks).
+RISER_NOTE_AMBIGUOUS_EM = 1.0
+#: A leader starts at its note: its free end lies within this many text heights of the text box
+#: (a line of a stacked note, e.g. the riser tag 'SR-1' above '4"ST UP TO ROOF').
+LEADER_START_EM = 2.0
 TEXT_BOX_ASCENT = 1.075  # span box above the baseline / font size (Helvetica, see pdf_engine)
 TEXT_BOX_DESCENT = 0.299
 
@@ -255,6 +263,7 @@ class _Detector:
         t = self.table
         self._deg = self.graph.degree()
         self.risers = find_risers(self.graph, self.page, self.tol, t.xy, t.path)
+        self.note_leaders: set[int] = set()  # edges of riser notes' leaders drawn in a piping pen
         attachments = self._associate()
         self._mark_noise(attachments)
         self._trace_lines()
@@ -809,6 +818,8 @@ class _Detector:
             riser = self._riser_note_edge(lb)
             if riser is not None:
                 e, c = riser
+                if e < 0:  # about a pipe turning at a circle where none is traced: labels nothing
+                    continue
                 out.append(_Attach(lb.idx, e, _project(c, a[e], b[e]), self._label_system_for(lb, edge_sys[e], 0),
                                    lb.lab.size_in, bool(lb.lab.existing), "leader"))
                 continue
@@ -859,22 +870,80 @@ class _Detector:
         """(edge, riser centre) of the pipe a riser note is about: the note names a direction
         (UP / DN) or VTR and a riser circle at a pipe end lies within reach. Such a note sits
         beside the circle, often right on another pipe (a branch tee-ing into the stack next
-        to the riser), which it does not label."""
+        to the riser), which it does not label.
+
+        Only a pipe the note can be about is a candidate: one whose pen can carry the note's
+        system (see :meth:`_pen_allows`; a waste stack beside a vent stack), and not
+        the note's own leader (a leader drawn in the piping pen, arrow on the circle, ends there
+        like a pipe; it says which circle the note means). When two circles remain about equally
+        close (notes stacked over two stacks of one pen) the note is ambiguous and labels the
+        pipe it sits on, like any label. Edge -1: the note's leader points at a circle with no
+        other pipe traced to it; the note labels nothing (not its own leader)."""
         ex = lb.lab.extra if isinstance(lb.lab.extra, dict) else {}
         if not (ex.get("direction") or ex.get("vtr")) or not self.risers:
             return None
         reach = RISER_NOTE_REACH_EM * lb.size
-        best: Optional[tuple[float, int]] = None
+        adj = self.graph.adjacency()
+        cands: list[tuple[float, int, tuple[float, float]]] = []  # (distance, edge, circle centre)
+        leader_at: set[tuple[float, float]] = set()
         for nd, c in self.risers.items():
             d = lb.rect_distance(np.asarray(c, dtype=float))
-            if d <= reach and (best is None or d < best[0]):
-                best = (d, nd)
-        if best is None:
+            if d > reach or not adj[nd]:
+                continue
+            e = int(adj[nd][0])
+            if self._is_own_leader(lb, nd, e):
+                leader_at.add(c)
+                continue
+            if not self._pen_allows(e, lb.systems):
+                continue
+            cands.append((d, e, c))
+        if leader_at:  # the leader points at its circle: only the pipe turning there
+            cands = [x for x in cands if x[2] in leader_at]
+            if not cands:  # (none traced here, e.g. a stack passing through): not its leader either
+                c = next(iter(leader_at))
+                return -1, np.asarray(c, dtype=float)
+        if not cands:
             return None
-        edges = self.graph.adjacency()[best[1]]
-        if not edges:
+        cands.sort(key=lambda x: x[0])
+        d0, e0, c0 = cands[0]
+        if not leader_at and any(c != c0 and d - d0 < RISER_NOTE_AMBIGUOUS_EM * lb.size for d, _e, c in cands[1:]):
             return None
-        return int(edges[0]), np.asarray(self.risers[best[1]], dtype=float)
+        return e0, np.asarray(c0, dtype=float)
+
+    def _pen_allows(self, e: int, systems: tuple[str, ...]) -> bool:
+        """Edge ``e``'s pen can be of one of ``systems``: its system is unknown, or it is stated
+        (override, legend, layer) and among them, or labels on that pen name one of them. A pen
+        that labels voted mostly one way may still carry other systems (one heavy pen for waste
+        and storm), so for it any label of the system counts."""
+        if not systems:
+            return True
+        v = self.verdicts[int(self.graph.edge_group[e])]
+        if v.source in ("override", "legend", "layer") and v.system:
+            return v.system in systems
+        if v.label_systems and sum(v.label_systems.values()) > 0:
+            return any(v.label_systems.get(s, 0) > 0 for s in systems)
+        return not v.system or v.system in systems
+
+    def _is_own_leader(self, lb: _Label, node: int, e: int) -> bool:
+        """The chain of edges leaving riser ``node`` through ``e`` (through plain joints) dead-ends
+        at the note's text box: it is the note's leader, not a pipe (its edges are remembered in
+        ``note_leaders`` and dropped as noise unless a label lands on them)."""
+        g = self.graph
+        deg = self._deg
+        cur, chain = node, [e]
+        while len(chain) <= 8:
+            nxt = g.other(e, cur)
+            if deg[nxt] == 1:
+                if lb.rect_distance(g.nodes[nxt]) <= LEADER_START_EM * lb.size:
+                    self.note_leaders.update(chain)
+                    return True
+                return False
+            if deg[nxt] != 2:
+                return False
+            e = next(x for x in g.adjacency()[nxt] if x != e)
+            cur = nxt
+            chain.append(e)
+        return False
 
     def _pick_edges(self, lb: _Label, best: list[tuple[float, int, float]], a: np.ndarray, b: np.ndarray,
                     edge_sys: np.ndarray, how: str) -> list[tuple[int, np.ndarray, str]]:
@@ -915,7 +984,8 @@ class _Detector:
     def _mark_noise(self, attachments: list[_Attach]) -> None:
         """Flag connected fragments that are probably not piping: no label reaches them,
         they are short, and their pen has no system of its own (one pen shared by all
-        piping, which on real sets also draws fixture details and notes)."""
+        piping, which on real sets also draws fixture details and notes). Riser notes'
+        leaders drawn in a piping pen (see :meth:`_is_own_leader`) are not piping either."""
         g = self.graph
         k = g.n_nodes
         mat = coo_matrix((np.ones(g.n_edges), (g.edges[:, 0], g.edges[:, 1])), shape=(k, k))
@@ -929,6 +999,10 @@ class _Detector:
         comp_strong = np.bincount(edge_comp, strong[g.edge_group].astype(float), comp.max() + 1) > 0
         noise = ~labeled & ~comp_strong & (comp_len < 12.0 * self.tol.text)
         self.edge_noise = noise[edge_comp]
+        if self.note_leaders:  # a riser note's own leader, drawn in a piping pen
+            hit = {a.edge for a in attachments}
+            for e in self.note_leaders - hit:
+                self.edge_noise[e] = True
 
     def _equipment_loops(self, g: PipeGraph) -> np.ndarray:
         """Per edge of ``g``: part of an equipment outline drawn with the piping pen (a
