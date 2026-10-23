@@ -837,3 +837,14 @@ def test_text_inside_a_wall_names_neither_face():
     bundle = [_pen(100, 300, 400, 300), _pen(100, 307.5, 400, 307.5)]  # a wall's spacing, one pen
     beside = TextSpan(id=2, text='3/4"HW', bbox=(200, 300.3, 212, 305.1), size=4.8, angle=0.0)
     assert _tags(bundle, texts=[beside])[0] == ""
+
+
+def test_a_pipe_drawn_on_a_grid_line_is_not_the_grid():
+    """Storm leaders run down column lines: a heavy solid run on a grid axis is pipe, while the
+    grid line's own dashes (and a face drawn with its pen) stay grid."""
+    bubble = rx._Shape(np.array([[(50 + 6 * math.cos(a)) * S, (40 + 6 * math.sin(a)) * S]
+                                 for a in np.linspace(0, 2 * math.pi, 24, endpoint=False)]), True, 0.2, 1.0)
+    grid = [_ln(50, y, 50, y + 14, ink=0.15) for y in [*range(46, 290, 20), *range(430, 590, 20)]]  # its dashes
+    storm = [_ln(50, 300, 50, 420, ink=0.6)]  # a storm leader drawn on the axis
+    tags = _tags(grid + storm, shapes=[bubble])
+    assert tags[:-1] == [rx.LAYER_GRID] * len(grid) and tags[-1] == ""

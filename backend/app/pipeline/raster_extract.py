@@ -1129,13 +1129,19 @@ def _trace_strokes(mask: np.ndarray, s: float, skew: float, anchors: Optional[np
 #: exceeds DRIFT_SLOPE and that drifts at least DRIFT_PT (pt; never under DRIFT_MIN_PX, the
 #: centre line's own quantization) across its length runs in another direction (dropped).
 #: One that bows away from its fit (RMS residual of half that) is a stretch of a curve when
-#: it is at most DRIFT_SPLIT_PT long (dropped); a longer one is cut into parts of about that
-#: length, each judged with its neighbours (:func:`_split_bowed`: a straight line on a wavy
-#: or bowed scan survives, a fixture rim or door swing does not).
+#: it is at most DRIFT_SPLIT_PT long (dropped); a longer one is kept whole when it bends
+#: gently, else cut into parts of about that length, each judged with its neighbours
+#: (:func:`_split_bowed`: a straight line on a wavy or bowed scan survives, a fixture rim or
+#: door swing does not).
 DRIFT_SLOPE = 0.03
 DRIFT_PT = 0.7
 DRIFT_MIN_PX = 1.5
 DRIFT_SPLIT_PT = 12.0
+#: A long piece bending no tighter than DRIFT_MIN_RADIUS_PT (paper waves bend over thousands
+#: of points; drawn curves over tens) that stays within DRIFT_WHOLE_PT of one straight line
+#: is kept as that line.
+DRIFT_MIN_RADIUS_PT = 1500.0
+DRIFT_WHOLE_PT = 1.0
 #: ... but a straight piece off its family by less than half the spacing of the traced
 #: directions (7.5 degrees) that starts at a pipe label is that label's leader (kept).
 DRIFT_LEADER_SLOPE = math.tan(math.radians(7.5))
@@ -1312,7 +1318,8 @@ def _drift(slope: np.ndarray, rms: np.ndarray, span: np.ndarray,
 
 def _split_bowed(xs: np.ndarray, yc: np.ndarray, tk: np.ndarray, min_len: float,
                  s: float) -> list[tuple[float, float, float, float, float, float]]:
-    """A long bowed centre line cut into parts of about :data:`DRIFT_SPLIT_PT` along x.
+    """A long bowed centre line: one straight stroke when it bends gently and stays close to
+    it (:data:`DRIFT_MIN_RADIUS_PT`), else cut into parts of about :data:`DRIFT_SPLIT_PT`.
 
     A part is kept when it is straight (:func:`_drift`) and so is the stretch it makes with
     its neighbours: a line on a wavy scan bends over thousands of points, so three parts of
@@ -1320,10 +1327,18 @@ def _split_bowed(xs: np.ndarray, yc: np.ndarray, tk: np.ndarray, min_len: float,
     swing) do not, even where one of them (at the curve's apex) is level on its own. Parts
     come back as (slope, centroid x, centroid y, xa, xb, thick)."""
     lo, hi = float(xs.min()), float(xs.max()) + 1.0
+    x, y = xs.astype(np.float64), yc.astype(np.float64)
+    mx, my = float(x.mean()), float(y.mean())
+    slope = float(np.polyfit(x - mx, y - my, 1)[0])
+    bend = abs(float(np.polyfit(x - mx, y, 2)[0]))  # y'' / 2
+    dev = float(np.abs(y - my - slope * (x - mx)).max())
+    if (bend <= 0 or 1.0 / (2.0 * bend) >= DRIFT_MIN_RADIUS_PT * s) and dev <= DRIFT_WHOLE_PT * s \
+            and abs(slope) <= DRIFT_SLOPE:
+        # a gentle bend (paper wave): one straight stroke stays within a pen's width of it
+        return [(slope, mx, my, lo - 0.5, hi - 0.5, float(tk.mean()))]
     parts = max(2, int(math.ceil((hi - lo) / (DRIFT_SPLIT_PT * s))))
     edges = np.linspace(lo, hi, parts + 1)
     which = np.clip(np.searchsorted(edges, xs, side="right") - 1, 0, parts - 1)
-    x, y = xs.astype(np.float64), yc.astype(np.float64)
     # per-part pixel sums: count, x, y, xx, xy, yy
     sums = np.stack([np.bincount(which, w, parts) for w in (np.ones_like(x), x, y, x * x, x * y, y * y)], 1)
 
@@ -1607,11 +1622,13 @@ def _drop_sheet_border(lines: list[_Line], w: int, h: int) -> list[_Line]:
     column / strip cut off by one (a scan has no layers to tell them from pipe)."""
     out = []
     cut_x, cut_y = float(w), float(h)
-    for ln in lines:
+    joined = _border_spans(lines, w, h)
+    for ln, edge_span in zip(lines, joined):
         horizontal = abs(ln.y2 - ln.y1) <= abs(ln.x2 - ln.x1)
         span = abs(ln.x2 - ln.x1) / w if horizontal else abs(ln.y2 - ln.y1) / h
         pos = ((ln.y1 + ln.y2) / 2.0 / h) if horizontal else ((ln.x1 + ln.x2) / 2.0 / w)
-        if span >= SHEET_SPAN or (span >= BORDER_MIN_SPAN and min(pos, 1.0 - pos) <= BORDER_EDGE):
+        # along the edge, the pieces of a border line broken by a wavy scan count together
+        if span >= SHEET_SPAN or (max(span, edge_span) >= BORDER_MIN_SPAN and min(pos, 1.0 - pos) <= BORDER_EDGE):
             if span >= SHEET_SPAN and TITLE_BLOCK_ZONE[0] <= pos <= TITLE_BLOCK_ZONE[1]:
                 if horizontal:
                     cut_y = min(cut_y, pos * h)
@@ -1626,6 +1643,36 @@ def _drop_sheet_border(lines: list[_Line], w: int, h: int) -> list[_Line]:
 #: A sheet-spanning separator this far across the page (share of the side) cuts off a
 #: title block column (right) or strip (bottom).
 TITLE_BLOCK_ZONE = (0.78, 0.97)
+#: Pieces of one border line broken where a wavy scan bends it lie this close across (share
+#: of the page side): their spans add up (:func:`_border_spans`).
+BORDER_JOIN = 0.004
+
+
+def _border_spans(lines: Sequence[_Line], w: int, h: int) -> list[float]:
+    """Per stroke, the share of the page side covered by the axis line it lies on: the union
+    of the horizontal (vertical) strokes at about its height (position) on the sheet."""
+    out = [0.0] * len(lines)
+    for horizontal in (True, False):
+        side, across = (w, h) if horizontal else (h, w)
+        rows = []
+        for k, ln in enumerate(lines):
+            if (abs(ln.y2 - ln.y1) <= abs(ln.x2 - ln.x1)) != horizontal:
+                continue
+            a, b = (ln.x1, ln.x2) if horizontal else (ln.y1, ln.y2)
+            pos = ((ln.y1 + ln.y2) if horizontal else (ln.x1 + ln.x2)) / 2.0 / across
+            rows.append((pos, min(a, b), max(a, b), k))
+        rows.sort()
+        i = 0
+        while i < len(rows):
+            j = i + 1
+            while j < len(rows) and rows[j][0] - rows[j - 1][0] <= BORDER_JOIN:
+                j += 1
+            group = rows[i:j]
+            covered = _union_length([(a, b) for _p, a, b, _k in group]) / side
+            for _p, _a, _b, k in group:
+                out[k] = covered
+            i = j
+    return out
 
 
 # ----------------------------------------------------------------- background linework
@@ -1643,6 +1690,9 @@ GRID_BUBBLE_PT = (3.0, 14.0)
 GRID_BUBBLE_MIN_VERTICES = 10
 GRID_AXIS_PT = 0.7
 GRID_MIN_SPAN = 0.25
+#: ... except solid strokes on the axis with this many times the grid pen's ink width (a
+#: pipe or wall drawn along the grid line).
+GRID_PEN_RATIO = 1.8
 #: Double lines (walls, duct sides): parallel strokes DOUBLE_GAP_PT apart, each covered by
 #: the other(s) along DOUBLE_COVER of its length, of similar weight (ink ratio at most
 #: DOUBLE_INK_RATIO).
@@ -2100,6 +2150,8 @@ def _grid_axes(lines: Sequence[_Line], geo: _Geo, shapes: Sequence[_Shape], s: f
     thick = np.array([ln.thick for ln in lines])
     p1 = np.array([[ln.x1, ln.y1] for ln in lines])
     p2 = np.array([[ln.x2, ln.y2] for ln in lines])
+    ink = np.array([ln.ink for ln in lines])
+    solid = np.array([not ln.dash for ln in lines])
     done: set[tuple[float, int]] = set()
     for sh in shapes:
         # a small circle at scan resolution may not pass the curve test; its outline still has
@@ -2126,7 +2178,13 @@ def _grid_axes(lines: Sequence[_Line], geo: _Geo, shapes: Sequence[_Shape], s: f
             on = (fams == fam) & (np.abs(geo.off - o) <= GRID_AXIS_PT * s + thick / 2.0)
             side = abs(geo.u[i, 0]) * w + abs(geo.u[i, 1]) * h
             if geo.length[on].sum() >= GRID_MIN_SPAN * side:
-                out |= on
+                # a clearly heavier solid line drawn on the axis is a pipe or wall running
+                # along the grid line (a storm leader down a column line), not the grid line
+                # (the grid's pen: the length-weighted median ink on the axis)
+                order = np.flatnonzero(on)[np.argsort(ink[on])]
+                cum = np.cumsum(geo.length[order])
+                pen = float(ink[order[int(np.searchsorted(cum, cum[-1] / 2.0))]])
+                out |= on & ~(solid & (ink > GRID_PEN_RATIO * pen))
     return out
 
 
