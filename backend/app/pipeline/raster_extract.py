@@ -45,7 +45,9 @@ How (:func:`trace_image`)
    opened with a horizontal line kernel (morphological orientation filter), thinned to
    its centre line column by column, and each 8-connected centre line becomes one
    straight stroke (least-squares fit); a piece that slopes or bows across its own length
-   (a stretch of a fixture bowl, a door swing, a shallow leader) is not one. Every
+   (a stretch of a fixture bowl, a door swing, a shallow leader) is not one, judged in sheet
+   units: a long piece bent gently by a wavy scan is kept, and a slanted piece starting at a
+   pipe label is that label's leader (annotation). Every
    direction runs on the full mask (crossings
    and tees need both); the short horizontal / vertical steps of a thin diagonal's
    staircase are then dropped. The sheet border is dropped too.
@@ -68,8 +70,10 @@ How (:func:`trace_image`)
    label annotates, and their collinear continuation, are never tagged: the nearest stroke
    beside the label, or for a label on a leader the stroke the leader lands on. A wall's two
    faces are each other's closest pen (a pipe along a wall is not its other face), a face
-   under a grid line still partners the other face, strokes drawn to a tag are leaders, and
-   scalloped revision-cloud edges are not dashed pens.
+   under a grid line still partners the other face, strokes drawn to a tag are leaders,
+   scalloped revision-cloud edges are not dashed pens (nor, unless labelled, dashed lines
+   crowded by other linework), text centred inside a double line names neither face, and a
+   heavy solid run on a grid axis is not the grid.
 10. **Fragments.** After detection (:func:`adjust_analysis`), short unlabelled solid runs
    joined to nothing that is pipe (the pieces of a symbol, a letter, a leader) and stubs
    shorter than a fixture connection are dropped (:func:`drop_fragments`).
