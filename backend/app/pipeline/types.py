@@ -155,6 +155,9 @@ class View:
     #: ``{"kind": "enlarged"|"duplicate", "sheet", "view", "items": "all"|"fixtures", "note"}``,
     #: see ``app.schemas_views`` (set by ``scale_views.detect_views``).
     reference: Optional[dict] = None
+    #: The view's own annotation on the sheet: title, scale note, view bubble and title
+    #: underline (``scale_views``); not persisted. Linework there is never pipe.
+    annotation: Optional[BBox] = None
 
 
 # ----------------------------------------------------------------- legend / labels

@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
@@ -64,8 +65,8 @@ from app.systems import SYSTEMS, TAG_TO_FIXTURE, size_label
 
 from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bend_chains, bridge_dash_runs, bridge_gaps, \
     build_graph, cluster_lines, find_risers, merge_collinear, subgraph
-from .pipe_styles import SegmentTable, StyleVerdict, classify_layer, classify_styles, color_lightness, duct_segments, \
-    style_stats
+from .pipe_styles import SegmentTable, StyleVerdict, classify_layer, classify_styles, color_lightness, \
+    dash_dot_pattern, duct_segments, grid_lines, style_stats
 from .types import (
     DetectedFitting,
     DetectedPipe,
@@ -96,6 +97,16 @@ RISER_NOTE_AMBIGUOUS_EM = 1.0
 LEADER_START_EM = 2.0
 TEXT_BOX_ASCENT = 1.075  # span box above the baseline / font size (Helvetica, see pdf_engine)
 TEXT_BOX_DESCENT = 0.299
+
+#: View titles of electrical drawings (never piping).
+_ELECTRICAL_TITLE_RE = re.compile(r"\b(?:ELECTRICAL|ONE[- ]?LINE|SINGLE[- ]?LINE|POWER\s+(?:PLAN|RISER)|LIGHTING|"
+                                  r"PANEL\s*SCHEDULES?|PANELBOARD)\b")
+#: Words of an electrical one-line diagram / panel schedule: ratings (50A, 225AF, 30 kVA,
+#: 65kAIC, 208V, 208Y/120V, 3P, 3PH, #4 AWG) and equipment (panel, breaker, switchboard...).
+_ELECTRICAL_TOKEN_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?(?:A|AF|AT|AMPS?|KVA|KW|KAIC|AIC|V|VAC|MCM|KCMIL|AWG)|\d+P|\d+PH|\d+(?:Y)?/\d+V?(?:AC)?|"
+    r"#\d+|PANEL|PANELBOARD|PNL|BKR|BREAKER|SWITCHBOARD|SWBD|MDP|XFMR|TRANSFORMER|DISCONNECT|MCB|MLO|GFCI|"
+    r"KVA|KAIC|AIC|AWG|KCMIL)$")
 
 # Systems that can physically connect (a branch of one tees into a main of the other).
 _FAMILY = {"CW": "water", "HW": "water", "HWR": "water", "SAN": "dwv", "VENT": "dwv", "STORM": "dwv", "CD": "dwv",
@@ -243,24 +254,29 @@ class _Detector:
         self.tol = Tolerances.build(self.text_size, self.settings.snap_tol_pt, self.settings.gap_bridge_pt,
                                     self.settings.min_pipe_len_pt)
         self._mark_inside_and_symbols()
+        self._skip_electrical_views()
         # HVAC ductwork (out of scope) is never pipe: its strokes are taken out up front.
         self.duct = duct_segments(self.page, self.table, self.tol.text)
         self.table.inside &= ~self.duct
+        # Column-grid lines (a grid bubble, a long straight line out of it) are never pipe,
+        # and a pipe label beside one never votes for it.
+        self.grid = grid_lines(self.page, self.table, self.tol.text)
+        self.table.inside &= ~self.grid.rows
         votes = self._vote_labels()
         self.verdicts: list[StyleVerdict] = classify_styles(
-            self.page, self.table, votes, self.tol.text, self.legend, self.settings, bool(self.views), self.duct)
+            self.page, self.table, votes, self.tol.text, self.legend, self.settings, bool(self.views), self.duct,
+            self.grid.rows)
         stats = style_stats(self.verdicts, self.tol.text)
         pipe_style = np.array([v.is_pipe for v in self.verdicts], dtype=bool)
         self.promoted = self._promote_dashed_runs(pipe_style)
+        none = self.warnings or [  # (an electrical drawing says so instead)
+            "No pipe linework recognized on this sheet. Set the pipe line styles in Line styles, "
+            "or draw the pipes by hand."]
         if not pipe_style.any() and not self.promoted.any():
-            return PipeDetectionResult(style_stats=stats, warnings=[
-                "No pipe linework recognized on this sheet. Set the pipe line styles in Line styles, "
-                "or draw the pipes by hand."])
+            return PipeDetectionResult(style_stats=stats, warnings=list(none))
         self.graph = self._build_graph(pipe_style)
         if self.graph.n_edges == 0:
-            return PipeDetectionResult(style_stats=stats, warnings=[
-                "No pipe linework recognized on this sheet. Set the pipe line styles in Line styles, "
-                "or draw the pipes by hand."])
+            return PipeDetectionResult(style_stats=stats, warnings=list(none))
         t = self.table
         self._deg = self.graph.degree()
         self.risers = find_risers(self.graph, self.page, self.tol, t.xy, t.path)
@@ -397,6 +413,39 @@ class _Detector:
         self.arrow_kd = cKDTree(np.array(verts)) if verts else None
         self.arrow_verts = np.array(verts) if verts else np.zeros((0, 2))
         self.arrow_owner = np.array(owner, dtype=np.int64)
+
+    def _skip_electrical_views(self) -> None:
+        """A view whose text is an electrical drawing's (a one-line diagram, panel
+        schedules: ratings like 50A, 3P, 208Y/120V and words like PANEL, BREAKER) and that
+        carries no pipe label is not traced for piping: its linework is wiring and gear."""
+        t = self.table
+        if not self.views or not len(t):
+            return
+        label_c = np.array([lb.c for lb in self.labels]) if self.labels else np.zeros((0, 2))
+        mid = (t.xy[:, :2] + t.xy[:, 2:]) / 2.0
+        skip = np.zeros(len(t), dtype=bool)
+        keep = np.zeros(len(t), dtype=bool)
+        for v in self.views:
+            x0, y0, x1, y1 = v.bbox
+            in_v = (mid[:, 0] >= x0) & (mid[:, 0] <= x1) & (mid[:, 1] >= y0) & (mid[:, 1] <= y1)
+            if len(label_c) and np.any((label_c[:, 0] >= x0) & (label_c[:, 0] <= x1) & (label_c[:, 1] >= y0)
+                                       & (label_c[:, 1] <= y1)):
+                keep |= in_v
+                continue
+            n_elec = 0
+            for tx in self.page.texts:
+                cx, cy = (tx.bbox[0] + tx.bbox[2]) / 2.0, (tx.bbox[1] + tx.bbox[3]) / 2.0
+                if x0 <= cx <= x1 and y0 <= cy <= y1:
+                    n_elec += sum(1 for w in (tx.text or "").upper().replace(",", " ").split()
+                                  if _ELECTRICAL_TOKEN_RE.match(w))
+            title = bool(v.title and _ELECTRICAL_TITLE_RE.search(v.title.upper()))
+            if n_elec >= 12 or (title and n_elec >= 3):
+                skip |= in_v
+                name = f"“{v.title}”" if v.title else f"view {v.id + 1}"
+                self.warnings.append(f"{name} looks like an electrical drawing, so it was not traced for piping.")
+            else:
+                keep |= in_v
+        t.inside &= ~(skip & ~keep)
 
     def _arrow_point(self, tip: np.ndarray, prev: np.ndarray, h: float) -> np.ndarray:
         """The point of the arrowhead drawn at a leader's ``tip`` (the leader stroke often
@@ -633,9 +682,18 @@ class _Detector:
             gaps = lo[i0 + 1:i1 + 1] - np.maximum.accumulate(hi[i0:i1])
             dashed = len(gaps) and float(np.mean((gaps > 0.4) & (gaps <= gap_max))) >= 0.75
             if (len(run) >= 4 and dashed and reach - lo[i0] >= 8.0 * h
-                    and float(self.seg_len[run].max()) <= 12.0 * h):
+                    and float(self.seg_len[run].max()) <= 12.0 * h and not self._grid_pattern(int(pen0), run)):
                 out[run] = True  # (a grid line cut at every crossing has no gaps: not a dashed run)
         return out
+
+    def _grid_pattern(self, pen: int, run: np.ndarray) -> bool:
+        """Is this broken run drawn like the page's column-grid lines: the grid pen with the
+        grid's dash-dot pattern (a grid line whose bubble lies outside the views)?"""
+        pat = self.grid.pens.get(pen)
+        if pat is None or pat[1] <= 0.0:
+            return False
+        dash, dot = dash_dot_pattern(self.seg_len[run])
+        return dot > 0.0 and abs(dash - pat[0]) <= 0.2 * pat[0] and abs(dot - pat[1]) <= 0.3 * pat[1] + 0.2
 
     def _small_shape_size(self, p: np.ndarray, h: float) -> float:
         """Diagonal of the tiny closed shape (connection circle, dot) touching ``p``, else 0."""
@@ -669,10 +727,11 @@ class _Detector:
         self.leader_rows = np.zeros(len(t), dtype=bool)
         self.landing_tips: dict[int, tuple[np.ndarray, bool]] = {}
         self.label_pen: dict[int, int] = {}  # label idx -> style index it voted for
+        self.label_row: dict[int, int] = {}  # label idx -> table row it named
         if not self.labels or not len(t):
             return []
         a, b = t.xy[:, :2], t.xy[:, 2:]
-        usable = ~t.curve & ~t.small_closed & (self.seg_len >= 0.3 * self.tol.text) & ~self.duct
+        usable = ~t.curve & ~t.small_closed & (self.seg_len >= 0.3 * self.tol.text) & ~self.duct & ~self.grid.rows
         # a stroke whose layer says it is not pipe (a wall, a leader, a note) is never what a
         # pipe label names: the label names the pipe beside it or where its leader points
         layer_off = np.array([classify_layer(getattr(self.page.styles.get(k), "layer", "") or "")[0] is False
@@ -690,6 +749,7 @@ class _Detector:
                 self.landing_tips[lb.idx] = (ml[0], ml[2])
                 votes.append((int(t.style[ml[1]]), lb.lab.system, lb.systems))
                 self.label_pen[lb.idx] = int(t.style[ml[1]])
+                self.label_row[lb.idx] = int(ml[1])
                 continue
             best = self._parallel_best(lb, a, b, cand)
             leader = self._tip_target_raw(lb, usable)
@@ -705,6 +765,7 @@ class _Detector:
             if chosen is not None:
                 votes.append((int(t.style[chosen]), lb.lab.system, lb.systems))
                 self.label_pen[lb.idx] = int(t.style[chosen])
+                self.label_row[lb.idx] = int(chosen)
         return votes
 
     def _tip_target_raw(self, lb: _Label, usable: np.ndarray) -> Optional[tuple[int, bool]]:
@@ -769,7 +830,8 @@ class _Detector:
             self.bends: list[list[int]] = []
             return graph
         keep, _b = bend_chains(graph, line_curve[graph.edge_line])
-        keep &= ~self._equipment_loops(graph)
+        with np.errstate(invalid="ignore", divide="ignore"):  # degenerate faces in shapely's envelope
+            keep &= ~self._equipment_loops(graph)
         if not keep.all():
             graph = subgraph(graph, keep)
         _k, self.bends = bend_chains(graph, line_curve[graph.edge_line])
@@ -994,77 +1056,254 @@ class _Detector:
         return None if best is None else best[1]
 
     def _mark_noise(self, attachments: list[_Attach]) -> None:
-        """Flag connected fragments that are probably not piping: no label reaches them,
-        they are short, and their pen has no system of its own (one pen shared by all
-        piping, which on real sets also draws fixture details and notes). Riser notes'
-        leaders drawn in a piping pen (see :meth:`_is_own_leader`) are not piping either."""
+        """Flag connected fragments that are not piping (no label reaches any of them):
+
+        * short ones whose pen has no system of its own (one pen shared by all piping,
+          which on real sets also draws fixture details and notes); a system that comes
+          only from label votes, or from a legend whose line types collapse onto one or two
+          pens, is not the pen's own (see :meth:`_strong_pens`);
+        * closed figures: piping is a tree, so a fragment with two or more closed loops, or
+          with most of its length on closed loops, is a symbol or an outline (north arrow,
+          electrical panel, equipment, hatch) unless it ends at a riser circle;
+        * a view's own title annotation and what is drawn beside it (title underline,
+          north arrow, scale bar): most of the fragment within the band around the
+          annotation ``scale_views`` found.
+
+        Riser notes' leaders drawn in a piping pen (see :meth:`_is_own_leader`) are not
+        piping either."""
         g = self.graph
         k = g.n_nodes
+        h = self.tol.text
         mat = coo_matrix((np.ones(g.n_edges), (g.edges[:, 0], g.edges[:, 1])), shape=(k, k))
         _n, comp = connected_components(mat, directed=False)
+        n_comp = int(comp.max()) + 1
         edge_comp = comp[g.edges[:, 0]]
-        labeled = np.zeros(comp.max() + 1, dtype=bool)
+        labeled = np.zeros(n_comp, dtype=bool)
         labeled[edge_comp[[a.edge for a in attachments]]] = True
-        strong = np.array([v.system is not None or v.source in ("override", "legend", "layer")
-                           for v in self.verdicts], dtype=bool)
-        comp_len = np.bincount(edge_comp, g.edge_length(), comp.max() + 1)
-        comp_strong = np.bincount(edge_comp, strong[g.edge_group].astype(float), comp.max() + 1) > 0
-        noise = ~labeled & ~comp_strong & (comp_len < 12.0 * self.tol.text)
+        labeled[edge_comp[self._voted_edges(g)]] = True  # a label named one of its strokes
+        strong = self._strong_pens()
+        elen = g.edge_length()
+        comp_len = np.bincount(edge_comp, elen, n_comp)
+        comp_strong = np.bincount(edge_comp, strong[g.edge_group].astype(float), n_comp) > 0
+        noise = ~labeled & ~comp_strong & (comp_len < 12.0 * h)
+        # closed figures
+        n_nodes_c = np.bincount(comp, minlength=n_comp)
+        n_edges_c = np.bincount(edge_comp, minlength=n_comp)
+        loops = n_edges_c - n_nodes_c + 1
+        on_loop = self._loop_edges(g)
+        loop_len = np.bincount(edge_comp, elen * on_loop, n_comp)
+        riser = np.zeros(n_comp, dtype=bool)
+        if self.risers:
+            riser[comp[list(self.risers)]] = True
+        closed = (loops >= 2) | ((loops >= 1) & (loop_len >= 0.5 * comp_len))
+        self.closed_figures = int(np.sum(~labeled & ~riser & closed & ~noise))
+        noise |= ~labeled & ~riser & closed
+        # view title annotation bands
+        bands = [(x0 - 6.0 * h, y0 - 2.0 * h, x1 + 6.0 * h, y1 + 2.0 * h)
+                 for x0, y0, x1, y1 in (v.annotation for v in self.views if getattr(v, "annotation", None))]
+        if bands:
+            a, b = g.nodes[g.edges[:, 0]], g.nodes[g.edges[:, 1]]
+            mid = (a + b) / 2.0
+            in_band = np.zeros(g.n_edges, dtype=bool)
+            for x0, y0, x1, y1 in bands:
+                in_band |= (mid[:, 0] >= x0) & (mid[:, 0] <= x1) & (mid[:, 1] >= y0) & (mid[:, 1] <= y1)
+            band_len = np.bincount(edge_comp, elen * in_band, n_comp)
+            noise |= ~labeled & (band_len >= 0.5 * comp_len) & (comp_len > 0)
         self.edge_noise = noise[edge_comp]
         if self.note_leaders:  # a riser note's own leader, drawn in a piping pen
             hit = {a.edge for a in attachments}
             for e in self.note_leaders - hit:
                 self.edge_noise[e] = True
 
+    def _legend_collapsed(self) -> bool:
+        """The legend's line types for 4 or more systems collapse onto 2 pens or fewer (a
+        print where every linetype became plain solid segments of one or two widths): a
+        pen is then not a given system's pipe pen by the legend alone."""
+        lts = [lt for lt in (self.legend.line_types if self.legend else []) or [] if lt.style]
+        return len({lt.system for lt in lts}) >= 4 and len({lt.style for lt in lts}) <= 2
+
+    def _strong_pens(self) -> np.ndarray:
+        """Per style: the pen is a piping pen on its own evidence - the estimator's
+        override, a CAD layer, or a legend line type that names it (not a collapsed
+        legend). A system that comes only from label votes is weak: a few labels must not
+        make every stroke of a shared pen pipe."""
+        collapsed = self._legend_collapsed()
+        return np.array([v.source in ("override", "layer") or (v.source == "legend" and not collapsed)
+                         for v in self.verdicts], dtype=bool)
+
+    @staticmethod
+    def _loop_edges(g: PipeGraph) -> np.ndarray:
+        """Per edge: on a closed loop, approximated by the 2-core (what is left after
+        repeatedly removing dead-end edges)."""
+        alive = np.ones(g.n_edges, dtype=bool)
+        deg = g.degree().copy()
+        while True:
+            leaf = deg == 1
+            kill = alive & (leaf[g.edges[:, 0]] | leaf[g.edges[:, 1]])
+            if not kill.any():
+                return alive
+            alive &= ~kill
+            np.subtract.at(deg, g.edges[kill].ravel(), 1)
+
     def _equipment_loops(self, g: PipeGraph) -> np.ndarray:
         """Per edge of ``g``: part of an equipment outline drawn with the piping pen (a
-        rooftop unit's box with an X and fans, a water heater casing) that gas / condensate
-        piping runs into. Piping is a tree, so closed figures are symbols: the small faces
-        of the drawn network are grouped, and a group that fills a rectangle 4-40 text
-        heights a side, with no pipe label in or on it and no pen of its own system, is
-        dropped (outline and contents) before lines are traced. Pipes that only touch it
-        keep their length."""
+        rooftop unit's box with an X and fans, a duct opening's crossed box, an electrical
+        panel, a pump or heater circle) that gas / condensate piping runs into. Piping is a
+        tree, so closed figures are symbols. The faces of the drawn network (crossings
+        without a node don't split them) are grown into figures, and a figure that is a
+        box (a rectangle at least a text height across, at most 40 a side) or a circle,
+        with no pipe label in it or on its outline, no pen of its own system, and not two
+        corners where the outline runs straight on (two pipes crossing make a box of their
+        own), is dropped - outline and contents - before lines are traced. Pipes that only
+        touch it keep their length."""
         out = np.zeros(g.n_edges, dtype=bool)
-        strong = np.array([v.system is not None or v.source in ("override", "legend", "layer")
-                           for v in self.verdicts], dtype=bool)
         if g.n_edges < 4:
             return out
         h = self.tol.text
+        strong = self._strong_pens()
+        bad_pen = strong[np.clip(g.edge_group, 0, len(strong) - 1)] if len(strong) else np.zeros(g.n_edges, bool)
         a, b = g.nodes[g.edges[:, 0]], g.nodes[g.edges[:, 1]]
-        faces = [f for f in shapely.get_parts(shapely.polygonize(shapely.linestrings(np.stack([a, b], axis=1))))
-                 if not f.is_empty]
-        small = []
-        for f in faces:
-            x0, y0, x1, y1 = f.bounds
-            if max(x1 - x0, y1 - y0) <= 40.0 * h and f.area > 0:
-                small.append(f)
-        if not small:
-            return out
-        tree = shapely.STRtree(small)
-        pi, pj = tree.query(small, predicate="touches")
-        mat = coo_matrix((np.ones(len(pi)), (pi, pj)), shape=(len(small), len(small)))
-        _n, grp = connected_components(mat, directed=False)
-        group = g.edge_group
-        bad_pen = strong[np.clip(group, 0, len(strong) - 1)] if len(strong) else np.zeros(g.n_edges, bool)
+        edge_lines = shapely.linestrings(np.stack([a, b], axis=1))
+        edge_tree = shapely.STRtree(edge_lines)
         label_pts = shapely.points(np.array([lb.c for lb in self.labels])) if self.labels else None
-        edge_tree = shapely.STRtree(shapely.linestrings(np.stack([a, b], axis=1)))
-        for k in range(int(grp.max()) + 1):
-            region = shapely.union_all([small[i] for i in np.flatnonzero(grp == k)])
-            if region.geom_type != "Polygon":
-                continue
-            x0, y0, x1, y1 = region.bounds
-            w_, h_ = x1 - x0, y1 - y0
-            if not (4.0 * h <= min(w_, h_) and max(w_, h_) <= 40.0 * h):
-                continue
-            if region.area < 0.85 * w_ * h_:
-                continue  # not a box: a loop of pipe, a room
+        # strokes the pipe labels named (their votes): an outline carrying one is labelled pipe
+        labelled = np.zeros(g.n_edges, dtype=bool)
+        labelled[self._voted_edges(g, edge_tree)] = True
+        # drawn junctions: tees / crosses, and elbows (a straight joint is no corner)
+        deg = g.degree()
+        junction = deg >= 3
+        if (deg == 2).any():  # (vectorized: the two half-edges leaving each node, side by side)
+            node = g.edges.ravel()
+            vec = g.nodes[g.edges[:, ::-1].ravel()] - g.nodes[node]
+            vec /= np.maximum(np.hypot(vec[:, 0], vec[:, 1]), 1e-12)[:, None]
+            order = np.argsort(node, kind="stable")
+            first = np.searchsorted(node[order], np.arange(g.n_nodes))
+            two = np.flatnonzero(deg == 2)
+            d0, d1 = vec[order[first[two]]], vec[order[first[two] + 1]]
+            junction[two] = np.einsum("ij,ij->i", d0, d1) > -math.cos(math.radians(30.0))
+        if not junction.any():
+            return out
+        node_kd = cKDTree(g.nodes[junction])
+        # faces of the drawing as seen (crossings split them too); figures are grown from them
+        noded = shapely.get_parts(shapely.node(shapely.multilinestrings(edge_lines)))
+        polys = [f for f in shapely.get_parts(shapely.polygonize(noded)) if not f.is_empty and f.area > 0]
+        polys = [f for f in polys if max(f.bounds[2] - f.bounds[0], f.bounds[3] - f.bounds[1]) <= 40.0 * h]
+        if polys:  # a face touching no drawn junction is a cell between crossing lines: never a figure
+            verts = shapely.get_coordinates(shapely.get_exterior_ring(polys))
+            owner = np.repeat(np.arange(len(polys)), shapely.get_num_coordinates(shapely.get_exterior_ring(polys)))
+            near = node_kd.query(verts, distance_upper_bound=0.1 * h)[0] <= 0.1 * h
+            touch = np.bincount(owner[near], minlength=len(polys)) > 0
+            polys = [f for f, ok in zip(polys, touch) if ok]
+        nbr: dict[int, set[int]] = defaultdict(set)
+        if polys:
+            ftree = shapely.STRtree(polys)
+            fa, fb = ftree.query(polys, predicate="intersects")
+            for i, j in zip(fa.tolist(), fb.tolist()):
+                if i < j and shapely.intersection(polys[i].boundary, polys[j].boundary).length > 1e-6:
+                    nbr[i].add(j)
+                    nbr[j].add(i)
+        used: set[int] = set()
+        order = sorted(range(len(polys)), key=lambda i: -polys[i].area)
+
+        def figure_edges(region) -> Optional[np.ndarray]:
+            """The edges of a box-like region if it is a figure (else None)."""
+            if not self._box_like(region, h):
+                return None
             if label_pts is not None and shapely.dwithin(label_pts, region, 0.3 * h).any():
-                continue  # a pipe label inside it: piping
+                return None  # a pipe label inside it: piping
             inside = edge_tree.query(region.buffer(0.05 * h), predicate="contains")
-            if not len(inside) or bad_pen[inside].any():
+            if not len(inside) or bad_pen[inside].any() or labelled[inside].any():
+                return None
+            if self._through_corners(region, edge_tree, edge_lines, h) >= 2:
+                return None  # a box formed where pipes cross or meet, not a drawn figure
+            return inside
+
+        for seed in order:
+            if seed in used:
                 continue
-            out[inside] = True
+            best = None
+            region_faces = [seed]
+            region = polys[seed]
+            frontier = set(nbr[seed])
+            for _step in range(40):
+                inside = figure_edges(region)
+                if inside is not None:
+                    best = (list(region_faces), inside)
+                cand = None
+                for f in frontier - set(region_faces):
+                    if f in used:
+                        continue
+                    u = shapely.union(region, polys[f])
+                    x0, y0, x1, y1 = u.bounds
+                    if max(x1 - x0, y1 - y0) > 40.0 * h:
+                        continue
+                    score = u.area / max(shapely.minimum_rotated_rectangle(u).area, 1e-9)
+                    if cand is None or score > cand[0]:
+                        cand = (score, f, u)
+                if cand is None:
+                    break
+                region_faces.append(cand[1])
+                region = cand[2]
+                frontier |= nbr[cand[1]]
+            if best is not None:
+                used.update(best[0])
+                out[best[1]] = True
         return out
+
+    def _voted_edges(self, g: PipeGraph, edge_tree: Optional[shapely.STRtree] = None) -> np.ndarray:
+        """Edges of ``g`` on the strokes the pipe labels named (their votes)."""
+        t = self.table
+        voted = sorted(set(getattr(self, "label_row", {}).values()))
+        if not voted or g.n_edges == 0:
+            return np.zeros(0, dtype=np.int64)
+        if edge_tree is None:
+            edge_tree = shapely.STRtree(shapely.linestrings(np.stack([g.nodes[g.edges[:, 0]], g.nodes[g.edges[:, 1]]],
+                                                                     axis=1)))
+        mid = (t.xy[voted, :2] + t.xy[voted, 2:]) / 2.0
+        _pi, ei = edge_tree.query(shapely.points(mid), predicate="dwithin", distance=0.5)
+        return np.unique(ei)
+
+    @staticmethod
+    def _box_like(region, h: float) -> bool:
+        """A rectangle at least a text height across (equipment, a panel, a crossed duct
+        opening) or a circle (fan, pump, tank), at most 40 text heights a side."""
+        if region is None or region.geom_type != "Polygon" or len(region.interiors):
+            return False
+        rect = shapely.minimum_rotated_rectangle(region)
+        c = np.asarray(rect.exterior.coords)[:4]
+        sides = sorted([float(np.hypot(*(c[1] - c[0]))), float(np.hypot(*(c[2] - c[1])))])
+        if sides[0] < 1.0 * h or sides[1] > 40.0 * h:
+            return False
+        fill = region.area / max(rect.area, 1e-9)
+        if fill >= 0.85:
+            return True
+        hull = region.area / max(region.convex_hull.area, 1e-9)
+        return sides[1] <= 1.2 * sides[0] and 0.72 <= fill <= 0.85 and hull >= 0.95
+
+    @staticmethod
+    def _through_corners(region, edge_tree: shapely.STRtree, edge_lines: np.ndarray, h: float) -> int:
+        """Corners of a figure's outline where drawn linework runs on past the corner, out
+        of the figure, in line with one of its sides: the box is made by pipes crossing or
+        teeing into each other, not drawn as a symbol (whose sides stop at its corners)."""
+        ring = np.asarray(shapely.simplify(region.exterior, 0.05 * h).coords)[:-1]
+        if len(ring) < 3:
+            return 0
+        prev, nxt = np.roll(ring, 1, axis=0), np.roll(ring, -1, axis=0)
+        a, b = ring - prev, nxt - ring
+        na, nb = np.hypot(a[:, 0], a[:, 1]), np.hypot(b[:, 0], b[:, 1])
+        ok = (na > 1e-9) & (nb > 1e-9)
+        cos = np.einsum("ij,ij->i", a, b) / np.maximum(na * nb, 1e-12)
+        corner = np.flatnonzero(ok & (cos <= math.cos(math.radians(30.0))))
+        if not len(corner):
+            return 0
+        ua, ub = a[corner] / na[corner, None], b[corner] / nb[corner, None]
+        probes = np.vstack([ring[corner] + h * ua, ring[corner] - h * ub])  # each side, one text height on
+        outside = ~shapely.contains(region.buffer(0.05 * h), shapely.points(probes))
+        pi, _ei = edge_tree.query(shapely.points(probes), predicate="dwithin", distance=0.3 * h)
+        on_line = np.zeros(len(probes), dtype=bool)
+        on_line[pi] = True
+        hit = outside & on_line
+        return int(np.sum(hit[:len(corner)] | hit[len(corner):]))
 
     # ------------------------------------------------------------------ lines
     def _trace_lines(self) -> None:

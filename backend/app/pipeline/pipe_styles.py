@@ -28,13 +28,14 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from app.systems import SYSTEMS
 
 from .types import BBox, Legend, PageData, PipelineSettings, StyleStat
 
 __all__ = ["StyleVerdict", "SegmentTable", "classify_layer", "classify_styles", "style_stats", "color_lightness",
-           "duct_segments", "duct_size_texts", "DUCT_SIZE_RE"]
+           "duct_segments", "duct_size_texts", "DUCT_SIZE_RE", "GridLines", "grid_lines", "dash_dot_pattern"]
 
 # ----------------------------------------------------------------------------- layers
 
@@ -371,6 +372,138 @@ def _paired_rows(xy: np.ndarray, style: np.ndarray, rows: np.ndarray, length: np
     return out
 
 
+# ----------------------------------------------------------------------------- grid lines
+
+#: A column-grid bubble holds a short grid name: "B", "3", "C.5", "A1".
+GRID_NAME_RE = re.compile(r"^[A-Z]{1,2}(?:\.\d)?$|^\d{1,2}(?:\.\d)?$|^[A-Z]\d$")
+
+
+@dataclass
+class GridLines:
+    """Column-grid lines found on a page (see :func:`grid_lines`)."""
+
+    rows: np.ndarray  # (n,) bool per SegmentTable row: part of a grid line
+    #: per pen (style index) that draws grid lines: (dash length, dot length) of its
+    #: broken linetype, (0, 0) when the grid lines are solid
+    pens: dict[int, tuple[float, float]] = field(default_factory=dict)
+    bubbles: int = 0
+
+
+def dash_dot_pattern(lengths: np.ndarray) -> tuple[float, float]:
+    """(dash, dot) of a broken line's pieces when it alternates long dashes and short dots
+    (centre / grid linetype), else (dash, 0); (0, 0) for fewer than 4 pieces."""
+    if len(lengths) < 4:
+        return 0.0, 0.0
+    hi = float(np.percentile(lengths, 75))
+    dots = lengths[lengths < 0.5 * hi]
+    dashes = lengths[lengths >= 0.5 * hi]
+    if len(dots) >= 0.25 * len(lengths) and len(dashes):
+        return float(np.median(dashes)), float(np.median(dots))
+    return float(np.median(lengths)), 0.0
+
+
+def grid_lines(page: PageData, table: SegmentTable, text: float) -> GridLines:
+    """Per table row: is the stroke part of a column-grid line (never pipe)?
+
+    Drafting convention: a structural / column grid line starts at a grid bubble - a
+    circle holding the grid name ("B", "3", "C.5") - and runs straight across the plan,
+    radially out of the bubble, usually in a thin background pen with a centre (dash-dot)
+    linetype. A pipe label that happens to sit beside a grid line must never make it
+    pipe. A grid line is: the collinear chain of strokes of one pen leaving a named bubble
+    radially at its edge, joined across short gaps (the linetype's breaks), at least 15
+    text heights long; and a page needs two such bubbles of about the same size (grids
+    come in families) before any line counts. The pens of the grid lines found, with
+    their dash-dot pattern, are reported so other broken runs of the same pen and pattern
+    (grid lines whose bubble lies outside the sheet's views) can be told apart too."""
+    from .pipe_graph import find_circles  # local: pipe_graph is the heavier module
+
+    n = len(table)
+    out = GridLines(np.zeros(n, dtype=bool))
+    if n == 0 or not page.texts:
+        return out
+    circles = find_circles(page, 0.8 * text, 4.0 * text)
+    if len(circles) < 2:
+        return out
+    names = []
+    for t in page.texts:
+        s = (t.text or "").strip().upper()
+        if s and len(s) <= 4 and GRID_NAME_RE.match(s):
+            x0, y0, x1, y1 = t.bbox
+            names.append(((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+    if not names:
+        return out
+    name_kd = cKDTree(np.array(names))
+    xy = table.xy
+    d = xy[:, 2:] - xy[:, :2]
+    length = np.hypot(d[:, 0], d[:, 1])
+    ok = ~table.curve & (length > 1e-6)
+    u = np.zeros_like(d)
+    np.divide(d, length[:, None], out=u, where=length[:, None] > 0)
+    ends = np.vstack([xy[:, :2], xy[:, 2:]])
+    end_kd = cKDTree(ends)
+    gap_max = max(3.0, 1.2 * text)
+    found: list[tuple[float, np.ndarray, int]] = []  # (bubble radius, rows, pen)
+    for c in circles:
+        ctr = np.array([c.cx, c.cy])
+        if not name_kd.query_ball_point(ctr, 0.6 * c.r):
+            continue  # an empty circle (riser, symbol): not a grid bubble
+        for k in end_kd.query_ball_point(ctr, 1.6 * c.r):
+            row = k % n
+            if not ok[row]:
+                continue
+            p = ends[k]
+            dist = float(np.hypot(*(p - ctr)))
+            if dist < 0.8 * c.r:
+                continue  # inside the bubble: its own lettering
+            out_dir = (p - ctr) / dist
+            uu = u[row] if k < n else -u[row]  # direction from this end into the stroke
+            if float(uu @ out_dir) < math.cos(math.radians(4.0)):
+                continue  # not radial
+            rows = _collinear_chain(xy, table.style, ok, length, row, p, out_dir, gap_max)
+            span = float(max(np.max((xy[rows, :2] - p) @ out_dir), np.max((xy[rows, 2:] - p) @ out_dir)))
+            if span >= 15.0 * text:
+                found.append((c.r, rows, int(table.style[row])))
+    if not found:
+        return out
+    radii = np.array([r for r, _rows, _p in found])
+    for r, rows, pen in found:
+        if int(np.sum(np.abs(radii - r) <= 0.15 * r)) < 2:
+            continue  # a lone bubble: a keynote or tag, not a grid
+        out.rows[rows] = True
+        out.bubbles += 1
+        if pen not in out.pens:
+            out.pens[pen] = dash_dot_pattern(length[rows])
+    return out
+
+
+def _collinear_chain(xy: np.ndarray, style: np.ndarray, ok: np.ndarray, length: np.ndarray, row: int,
+                     origin: np.ndarray, u0: np.ndarray, gap_max: float) -> np.ndarray:
+    """Rows of the pen of ``row`` lying on the ray from ``origin`` along ``u0`` (within
+    0.35 pt), chained from ``row`` outward across gaps of at most ``gap_max``."""
+    n0 = np.array([-u0[1], u0[0]])
+    rho = float(origin @ n0)
+    same = np.flatnonzero((style == style[row]) & ok & (np.abs(xy[:, :2] @ n0 - rho) <= 0.35)
+                          & (np.abs(xy[:, 2:] @ n0 - rho) <= 0.35))
+    ta, tb = (xy[same, :2] - origin) @ u0, (xy[same, 2:] - origin) @ u0
+    lo, hi = np.minimum(ta, tb), np.maximum(ta, tb)
+    keep = hi > -0.5
+    same, lo, hi = same[keep], lo[keep], hi[keep]
+    order = np.argsort(lo)
+    same, lo, hi = same[order], lo[order], hi[order]
+    chain = [row]
+    reach = float(max((xy[row, :2] - origin) @ u0, (xy[row, 2:] - origin) @ u0))
+    for s, a, b in zip(same.tolist(), lo.tolist(), hi.tolist()):
+        if s == row or b <= reach:
+            if s != row and a >= -0.5:
+                chain.append(s)
+            continue
+        if a - reach > gap_max:
+            break
+        chain.append(s)
+        reach = b
+    return np.array(sorted(set(chain)), dtype=np.int64)
+
+
 # ----------------------------------------------------------------------------- classify
 
 def classify_styles(
@@ -382,12 +515,14 @@ def classify_styles(
     settings: PipelineSettings,
     has_views: bool,
     duct: Optional[np.ndarray] = None,
+    grid: Optional[np.ndarray] = None,
 ) -> list[StyleVerdict]:
     """Classify every style of ``table.keys``.
 
     ``label_votes``: one ``(style index, system, alt systems)`` per pipe label whose
     annotated stroke was found. ``duct``: per row, stroke recognized as ductwork
-    (:func:`duct_segments`); those strokes are left out of every pen's statistics.
+    (:func:`duct_segments`); those strokes are left out of every pen's statistics, and so
+    are ``grid`` rows (column-grid lines, :func:`grid_lines`).
     """
     k = len(table.keys)
     length = table.length
@@ -399,6 +534,9 @@ def classify_styles(
         f_duct = _frac(np.bincount(table.style, length * duct, k), np.bincount(table.style, length, k))
         length = np.where(duct, 0.0, length)
         straight = straight & ~duct
+    if grid is not None and len(grid) == len(length) and grid.any():
+        length = np.where(grid, 0.0, length)
+        straight = straight & ~grid
     tot = np.bincount(table.style, length, k)
     nseg = np.bincount(table.style, minlength=k)
     d = table.xy[:, 2:] - table.xy[:, :2]
