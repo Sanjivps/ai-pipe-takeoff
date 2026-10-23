@@ -46,13 +46,19 @@ Full stack through the API, scored like `docs/ACCURACY.md` (counted plan views o
 
 | Set | Recall | System | Size | Scale | Fixtures P / R | LF err | Fittings det / truth | Sheet info (number / title / type) |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| `set_raster` (11x17 half size, ~170 dpi JPEG) | 93.8% | 91.3% | 77.1% | 4/4 | 92.7% / 80.9% | +0.2% | 187 / 135 | 7/7, 6/7, 7/7 |
+| `set_raster` (11x17 half size, ~170 dpi JPEG) | 97.9% | 96.8% | 81.9% | 4/4 | 100% / 87.2% | +0.7% | 174 / 135 | 7/7, 6/7, 7/7 |
+| same, first pass of 2026-10-22 | 97.8% | 96.6% | 81.7% | 4/4 | 100% / 85.1% | +0.6% | 177 / 135 | 7/7, 6/7, 7/7 |
+| same, 2026-10-21 (first background step) | 93.8% | 91.3% | 77.1% | 4/4 | 92.7% / 80.9% | +0.2% | 187 / 135 | 7/7, 6/7, 7/7 |
 | same, before the background step | 95.9% | 93.4% | 77.6% | 4/4 | 92.7% / 80.9% | +93.8% | 386 / 135 | 7/7, 6/7, 7/7 |
-| `set_basic` rasterized at 300 dpi, full size (scratch only) | 96.6% | 96.5% | 92.2% | 4/4 | 100% / 100% | −0.7% | 166 / 135 | 7/7, 5/7, 6/7 |
+| `set_extended_raster` (two levels, half size, ~200 dpi) | 94.4% | 92.3% | 72.1% | 3/3 | 100% / 77.3% | +2.7% | 91 / 78 | 7/7, 5/7, 7/7 |
+| same, first pass of 2026-10-22 | 94.4% | 92.3% | 72.1% | 3/3 | 100% / 77.3% | +2.5% | 90 / 78 | 7/7, 5/7, 7/7 |
+| same, 2026-10-21 | 77.4% | 65.3% | 61.0% | 3/3 | 51.5% / 77.3% | +110.0% | 130 / 78 | 7/7, 5/7, 7/7 |
+| `set_basic` rasterized at 300 dpi, full size (scratch only) | 97.2% | 97.1% | 93.0% | 4/4 | 100% / 100% | −1.4% | 147 / 135 | 7/7, 5/7, 6/7 |
+| same, 2026-10-21 | 96.6% | 96.5% | 92.2% | 4/4 | 100% / 100% | −0.7% | 166 / 135 | 7/7, 5/7, 6/7 |
 | same, before the background step | 96.3% | 95.9% | 92.0% | 4/4 | 97.9% / 97.9% | +7.2% | 354 / 135 | 7/7, 5/7, 6/7 |
 
-False pipe (detected LF on no truth pipe, share of the truth LF): `set_raster` 98.5 % → 6.8 %,
-300 dpi 11.3 % → 3.1 %. Per sheet on `set_raster`: P1.0A −4.0 % LF / 90.2 % found, P1.0B
+False pipe (detected LF on no truth pipe, share of the truth LF): `set_raster` 98.5 % → 6.8 % → 2.9 %,
+`set_extended_raster` 133.7 % → 8.7 %, 300 dpi 11.3 % → 3.1 % → 1.4 %. Per sheet on `set_raster`: P1.0A −4.0 % LF / 90.2 % found, P1.0B
 −0.4 % / 97.2 %, P1.1 (enlarged restroom plan) +12.7 % / 87.6 %, M1.0 (ductwork) +6.4 % / 99.8 %.
 
 Read: on a scan most pipe is found and most of it gets the right system, and the sizes follow
@@ -63,6 +69,129 @@ from thin pipe by line weight. Setting them aside by shape brings the total LF t
 percent of the truth for a 2 point loss of recall: short hot / cold branch pairs dropping to a
 fixture look like wall stubs, and curved fixture outlines on the enlarged plan (bowls, basins)
 that do not close still pass for pipe. At 300 dpi the same set is within 1 % LF, sizes 92 %.
+
+### Why the half-size extended set was weak, and what changed (2026-10-22)
+
+`set_extended_raster` (two level plans with risers, valves and an enlarged-plan callout,
+specifications, printed half size and scanned at ~200 dpi) measured +110 % LF and 133.7 % false
+pipe while `set_raster` was within 1 %. Sheet by sheet, the false linework was:
+
+* **P1.0 (level 1, 506 LF false on 242 LF of pipe)**: the enlarged-plan callout was not
+  recognized, so the restroom piping drawn inside it for reference counted (206 LF, the dashed
+  callout boundary itself 44 LF): its bottom edge runs under the word CORRIDOR and was set
+  aside as a title bar, which split the outline's pen. The exterior wall's inner face (184 LF):
+  the outer face lies on the grid lines, the grid tagging took it, and the inner face had no
+  partner left; a gas label written beside the wall, with a leader down to its pipe, also
+  protected the face. A dimension line (84 LF) protected by a riser note written under it.
+  Partitions ending on that face (≈35 LF) were exempt as "branches" of a labelled run.
+* **P1.2 (level 2)**: 106 of its 115 false LF were the same unrecognized callout.
+* **P1.1 (enlarged restroom plans)**: pipe was lost rather than added (66 % found): the small
+  cells between closely spaced pipes are holes in the ink and were taken for symbols, and their
+  rings were erased from the stroke image with the pipe around them; pipes running 4–6 pt from
+  a partition face were taken for its other face; the grid line along each exterior wall
+  (bubble too small to pass the curve test) and fixture outline pieces added 70 LF.
+* Everywhere: tag and note leaders, scalloped revision clouds and short pieces of symbols.
+
+Why the background step did not carry over: at half size and 200 dpi every bubble, riser
+circle and tag is a few pixels across (too few for the curve test), plans are dense enough that
+pipes run within a wall thickness of walls and of each other, grid lines sit on wall faces, and
+labels with leaders sit next to walls. Line weight was never the separator (walls measure 0.19 pt,
+water pipes 0.27 pt, inside the old 2x double-line ratio).
+
+What the tracer does now (`raster_extract`): wall faces pair by pen — the two faces are each
+other's closest pen (ink width and darkness), a stroke on a grid axis still partners the other
+face, thick walls of enlarged plans pair when long and drawn with one pen; a label protects its
+nearest stroke, or the stroke its leader lands on; strokes drawn to a tag are leaders; scalloped
+edges are revision clouds, not dashed pens; a ring with more than two strokes leaving it is a cell
+of linework, not a symbol; a small round hole is a circle (riser marks: 1 → 9 of 16, vertical
+pipe 28 → 112 LF, exact); a dashed line broken by a symbol sitting on it is joined (callouts
+close); a traced piece that slopes or bows across its length is part of a curve; each stroke
+sits at its length-weighted offset; and after detection, short unlabelled solid runs joined to
+no pipe (pieces of a symbol) and stubs under a foot are dropped with their fittings.
+
+#### Review pass (2026-10-22): what the first pass broke, and what changed
+
+The review measured the client scan (below) for the first time, a fresh mildly noisy scan and
+a wavy one, and found four rules that were fitted to clean synthetic JPEGs:
+
+* **Drift was judged in pixels and dropped long pieces whole.** A 760 pt pipe bowed 0.4 mm by a
+  paper wave was dropped entirely at 200 and 300 dpi. Now a drift must exceed both 2 px (a
+  thinned centre line steps by whole pixels) and 0.6 pt on the sheet; only a piece under 12 pt
+  is dropped for bowing; a longer one is kept whole when it bends gently (radius over 1500 pt,
+  within 1 pt of one line) and otherwise cut into 12 pt parts, each kept when it and its two
+  neighbours on each side lie on one line (a door swing's apex is level on its own, five parts
+  of it are not). A straight piece a few degrees off the traced directions that starts at a
+  pipe label is that label's leader: it is kept on the annotation layer, and a pipe label never
+  names a stroke whose layer says it is not pipe, nor a scrap shorter than the text at its
+  leader's tip (`pipe_network`), so the label follows the leader to its pipe.
+* **Rings with more than two strokes leaving them were cells of linework.** On the client's
+  enlarged plan a fixture tag sits among fixture outlines, walls and its leader (3-13 strokes
+  leave it), so the water heaters, humidifiers, trap primer, backflow preventers, a lavatory and
+  a water closet were lost (29 → 19 tags). A hole with text written in it the way a tag's is
+  (centred, at least 0.4 of its height, inside it, at most 6 cap heights long) is a tag
+  whatever leaves it: 31 tags now (reference 37).
+* **A dashed line with ink beside its breaks was a revision cloud**, so a dashed vent 1-2 pt off
+  a wall face became `SCAN-REVS`. A cloud also has clean paper beside the tops of its arcs; a
+  line drawn alongside has ink beside its dashes too. Those crowded dashed lines are set aside
+  only when no pipe label names them.
+* **Noisy scans**: on a fresh scan with mild noise (225 dpi, sigma 2.5, JPEG q68) the exterior
+  wall of P1.0 was traced as 2 x 760 pt of pipe because an OCR'd note written inside the wall
+  (`(E)1"G`, its pipe starting at the inner face) protected both faces. Text centred between two
+  strokes that it nearly fills (the band at most 1.5 x its height) is written in the wall, not
+  beside a pipe. On wavy scans the sheet border broke into pieces that no longer spanned the
+  sheet (pieces along an edge now count together), and storm leaders drawn down column lines
+  were taken for the grid (a solid run on a grid axis with 1.8 x the grid pen's ink is pipe).
+
+Each direction now also thins only the box of ink its filter passed: identical strokes, and
+tracing `set_extended_raster` costs 7.3-7.9 s of CPU (one thread, OCR cached) against 10.7-11.0 s
+on main and 12.1-13.4 s after the first pass (the cells no longer erased as symbols had made the
+diagonal passes work on schedule tables).
+
+The client scan subset (legend + P1.0A / P1.0B / P1.1, same input for every row, numbers only):
+
+| Sheet | Main: LF / covered / system / size | First pass | Now |
+|---|---|---|---|
+| P1.0A | 1.31x / 44 / 26 / 16 % | 1.43x / 48 / 31 / 20 % | 1.30x / 48 / 31 / 20 % |
+| P1.0B | 1.61x / 64 / 50 / 24 % | 0.59x / 54 / 39 / 23 % | 0.66x / 61 / 47 / 24 % |
+| P1.1 | 1.34x / 56 / 29 / 23 %, 29 tags | 1.30x / 54 / 35 / 26 %, 19 tags | 1.25x / 54 / 37 / 28 %, 31 tags |
+
+(LF is scan / vector reference; the reference has 37 fixture tags on P1.1.) P1.0B still covers 3
+points less of the reference than main: main's extra coverage came with 1.6x the reference LF.
+
+Scans not used for any of this (generated after the fixes, scratch only; main → first pass →
+now, LF error / found / system / false pipe / fittings against truth):
+
+| Variant | Main | First pass | Now |
+|---|---|---|---|
+| `set_extended` half size, wave 0.3 mm + noise, 210 dpi | +2.4 / 83.9 / 62.0 / 19.9 % / 158 of 78 | −13.3 / 83.7 / 63.8 / 4.1 % / 83 | same as first pass |
+| `set_extended` full size, 300 dpi, noise 1.5 | +33.0 / 88.6 / 81.9 / 44.9 % / 213 | +7.3 / 93.5 / 87.7 / 14.0 % / 132 | +8.2 / 93.9 / 88.1 / 14.5 % / 135 |
+| hold-out H1, 250 dpi, noise 2 | +21.8 / 97.9 / 58.8 / 24.6 % / 55 of 20 | −0.1 / 97.8 / 59.1 / 2.4 % / 27 | same as first pass |
+| hold-out H2, 250 dpi, noise 2 | −6.8 / 90.4 / 43.7 / 2.9 % / 33 of 13 | −9.2 / 90.2 / 43.5 / 0.7 % / 15 | −9.1 / 90.0 / 43.5 / 1.0 % / 22 |
+| `set_basic` half size, 240 dpi, noise 3, q62 (*) | −0.6 / 94.5 / 94.0 / 14.3 % / 172 of 135 | +6.6 / 98.9 / 98.5 / 17.5 % / 184 | +6.4 / 98.9 / 98.5 / 17.3 % / 179 |
+
+(*) used afterwards to find why a looser drift tolerance hurt it (the 2 px floor above), so no
+longer unseen. The review's own variants, now: the noisy 225 dpi scan LF +85.3 % (main) → +44.4 %
+(first pass) → +14.2 %, false pipe 102.8 → 48.8 → 18.6 % (P1.0 +14.0 %, 16.8 %; this scan was
+used to find the wall-note rule); the 0.4 mm wave at 300 dpi +2.9 → +3.3 → +1.8 %, false pipe
+10.5 → 8.7 → 7.0 %, fittings 409 → 267 → 215 of 135 (P1.1 +49.5 → +32.4 → −1.5 %); mono pens
+at 180 dpi, `set_basic` at 220 dpi and the hold-out sheets at 200 dpi are unchanged from the
+first pass. Still open: on the 0.4 mm wave at 200 dpi P1.0 finds 47.9 % of its pipe (main 61.8 %):
+the wave puts the two halves of a pipe more than the collinear tolerance apart, and the lower
+half closes a loop with a cleanout box drawn on it, so it is set aside as an outline.
+
+Generalization of the first pass (these variants were re-run many times while tuning it, so they
+are partly tuning data; numbers are unchanged by the review pass unless given): `set_extended` scanned at 250 dpi:
+LF +111.6 % → +3.0 %, found 86.1 → 95.7 %, system 83.7 → 92.1 %, size 68.0 → 76.6 %, false pipe
+126.1 → 7.5 %, fittings 125 → 86 / 78. The hold-out sheets (a different generator) rasterized at
+150 dpi: H1 LF +30.0 → −12.8 %, found 76.5 → 85.4 %, system 39.4 → 48.8 %, false pipe 54.6 →
+2.8 %, fixtures recall 71.4 → 57.1 % (one water closet lost); H2 (metric) scale 0/1 → 1/1, LF
++23.4 → −0.2 %, false pipe 2.2 → 0.7 %; H3 has no readable scale either way. `set_basic` half
+size at 200 dpi with added noise and uneven lighting: false pipe 59.0 → 39.9 %, LF +19.0 →
++1.3 %, fittings 203 → 136 / 135 (still weak: the faint gray walls break up and grid bubbles do
+not close, so the walls and grid lines of P1.0B / M1.0 remain). The same extended set at 170 dpi
+with that noise is beyond the tracer before and after (no scale read on any sheet, about half
+the pipe found); there the fixture tags fall from 56 / 41 % to 24 / 23 % precision / recall and
+system from 43 to 43 % (33 % after the first pass), while false pipe drops from 28 to 12 %.
 
 ## The client's scan against the vector copy of the same sheets
 
@@ -78,7 +207,10 @@ with each set's own project legend. Both read the same scale note on each sheet.
 | P1.1 | same number and title | 3/8" read, same | 56 / 107 | 61% (64%) | 30% (33%) | 29% (33%) | 0.9x (1.0x) | 33 / 37 (22) |
 
 In brackets: before the background step. Pipe LF is given as scan / reference (the reference
-being the vector copy read by the same code, itself not a manual takeoff).
+being the vector copy read by the same code, itself not a manual takeoff). This table is the
+whole 18-sheet set analyzed before the 2026-10-22 work and was not re-run since (an hour per
+run); the subset comparison in the review pass above (legend and these three sheets, main and
+branch on the same input) is the current measurement.
 
 All 18 sheets were traced; every sheet number and title read on these three sheets matches
 the vector copy. Fixtures on the enlarged plan (P1.1) come from the tags and nearly match

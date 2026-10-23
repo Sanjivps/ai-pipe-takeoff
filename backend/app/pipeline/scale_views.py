@@ -1016,7 +1016,7 @@ class _ViewDetector:
         n_loops = 0
         by_pen: dict[str, list[tuple[float, float, float, float]]] = {}
         for x_1, y_1, x_2, y_2, st in rows:
-            by_pen.setdefault(st, []).append((x_1, y_1, x_2, y_2))
+            by_pen.setdefault(_pen_of(st), []).append((x_1, y_1, x_2, y_2))
         for st, segs in by_pen.items():
             xy = np.asarray(segs, dtype=float)
             xy = xy[np.isfinite(xy).all(axis=1)]
@@ -1830,6 +1830,17 @@ def _row_bands(mask: np.ndarray, min_rows: float, tol: float = 2.0) -> list[tupl
 
 
 _CALLOUT_TEXT_RE = re.compile(r"\bENLARGED\b|\bSEE\b|\bREFER\b")
+
+
+def _pen_of(style: str) -> str:
+    """The pen of a style key for outline grouping: a scanned sheet's tracer guesses a
+    background layer per stroke (``SCAN-WALL``, ``SCAN-ANNO`` ...), so one drawn pen can
+    carry several of them; a CAD layer stays part of the pen."""
+    pieces = style.endswith("#pieces")
+    parts = (style[:-len("#pieces")] if pieces else style).split("|")
+    if len(parts) >= 4 and parts[3].startswith("SCAN-"):
+        parts[3] = ""
+    return "|".join(parts) + ("#pieces" if pieces else "")
 
 
 def _norm_sheet(number: Optional[str]) -> str:

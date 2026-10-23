@@ -1026,3 +1026,26 @@ def test_pen_hint_describes_the_line_in_plain_words():
                                                      "magenta", "red"]
     assert describe_pen(0.5, "", "#7a7a7a") == "thin solid gray line"
     assert describe_pen(1.0, "8 3 0 3", "#0000ff") == "medium dashed blue line"
+
+
+def test_a_label_never_names_a_stroke_whose_layer_says_it_is_not_pipe():
+    """A leader or a wall face drawn next to a pipe label (a scan's SCAN-ANNO leader, a CAD
+    A-WALL line) is not what the label names: its vote goes to the pipe beside it."""
+    for layer in ("A-WALL", "SCAN-ANNO"):
+        pb = PageBuilder()
+        pb.add_line((100, 300), (700, 300), PEN)
+        pb.add_line((100, 291), (700, 291), style_key(0.35, "#000000", "", layer))
+        res = _run(pb, [label(pb, '1"CW', (400, 294.5))])
+        assert _pipe_near(res, (600, 300)).system == "CW", layer
+        assert all(abs(p.points[0][1] - 291) > 1 for p in res.pipes)
+
+
+def test_a_leader_points_past_a_scrap_at_its_tip():
+    """A scrap shorter than the text at a leader's tip (an arrowhead piece, a traced leg of a
+    bent leader) is not what the label names; the pipe the tip lands on is."""
+    pb = PageBuilder()
+    pb.add_line((100, 300), (700, 300), PEN)
+    pb.add_line((420, 256), (420, 297), style_key(0.25))  # the leader, down from the label
+    pb.add_line((418, 297), (421, 297.5), style_key(0.5, "#7a7a7a"))  # a scrap at its tip
+    res = _run(pb, [label(pb, '1"CW', (420, 251))])
+    assert _pipe_near(res, (600, 300)).system == "CW"

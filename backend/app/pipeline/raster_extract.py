@@ -44,7 +44,11 @@ How (:func:`trace_image`)
 6. **Strokes.** For every direction the mask is turned so that direction is horizontal,
    opened with a horizontal line kernel (morphological orientation filter), thinned to
    its centre line column by column, and each 8-connected centre line becomes one
-   straight stroke (least-squares fit). Every direction runs on the full mask (crossings
+   straight stroke (least-squares fit); a piece that slopes or bows across its own length
+   (a stretch of a fixture bowl, a door swing, a shallow leader) is not one, judged in sheet
+   units: a long piece bent gently by a wavy scan is kept, and a slanted piece starting at a
+   pipe label is that label's leader (annotation). Every
+   direction runs on the full mask (crossings
    and tees need both); the short horizontal / vertical steps of a thin diagonal's
    staircase are then dropped. The sheet border is dropped too.
 7. **Merge + dashes.** Collinear pieces are merged across small breaks; regular chains of
@@ -63,7 +67,16 @@ How (:func:`trace_image`)
    equipment / boxes, title bars under words; small closed shapes are symbols). At scan
    resolution these are drawn with pens that measure like thin pipe, so the pen classes
    alone take them for pipe (set_raster: +94 % LF before, about +0 % after). Strokes a pipe
-   label annotates, and their collinear continuation, are never tagged.
+   label annotates, and their collinear continuation, are never tagged: the nearest stroke
+   beside the label, or for a label on a leader the stroke the leader lands on. A wall's two
+   faces are each other's closest pen (a pipe along a wall is not its other face), a face
+   under a grid line still partners the other face, strokes drawn to a tag are leaders,
+   scalloped revision-cloud edges are not dashed pens (nor, unless labelled, dashed lines
+   crowded by other linework), text centred inside a double line names neither face, and a
+   heavy solid run on a grid axis is not the grid.
+10. **Fragments.** After detection (:func:`adjust_analysis`), short unlabelled solid runs
+   joined to nothing that is pipe (the pieces of a symbol, a letter, a leader) and stubs
+   shorter than a fixture connection are dropped (:func:`drop_fragments`).
 
 Confidence: everything traced from an image is less certain than vector geometry. The
 page gets :data:`WARN_RASTER_TRACED` and :func:`adjust_analysis` caps the confidence of
@@ -154,8 +167,13 @@ PEN_VALLEY = 0.5
 #: Closed shapes (symbol size): sides between these (pt) ...
 SHAPE_MIN_PT = 2.0
 SHAPE_MAX_PT = 40.0
-#: ... and at least this convex (area / hull area).
+#: ... and at least this convex (area / hull area) ...
 SHAPE_MIN_SOLIDITY = 0.88
+#: ... with at most this many strokes leaving the ring (measured this far, pt, outside it).
+SHAPE_MAX_EXITS = 2
+#: Holes at most this many cap heights across and about as wide as high are circles.
+SMALL_ROUND_CAPS = 1.6
+SHAPE_EXIT_PT = 0.8
 #: OCR span boxes are grown by this many font sizes when erasing their letters.
 TEXT_ERASE_EM = 0.25
 #: Detections on traced pages: confidence = min(cap, confidence x factor) (below the
@@ -281,7 +299,12 @@ def _warn(page: PageData, message: str) -> None:
 
 
 def adjust_analysis(analysis: Any) -> Any:
-    """Lower the confidence of every detection on a traced sheet (in place; returns it)."""
+    """Drop traced fragments (:func:`drop_fragments`) and lower the confidence of every
+    detection on a traced sheet (in place; returns it)."""
+    try:
+        drop_fragments(analysis)
+    except Exception:  # noqa: BLE001 - a cleanup step must not fail the sheet
+        log.warning("dropping traced fragments failed", exc_info=True)
     for item in [*getattr(analysis, "pipes", []), *getattr(analysis, "fittings", []),
                  *getattr(analysis, "fixtures", [])]:
         try:
@@ -292,6 +315,107 @@ def adjust_analysis(analysis: Any) -> Any:
     if isinstance(warnings, list) and WARN_RASTER_TRACED not in warnings:
         warnings.insert(0, WARN_RASTER_TRACED)
     return analysis
+
+
+#: Fragments (:func:`drop_fragments`): an unlabelled solid run shorter than this (ft) with
+#: neither end on another pipe, or shorter than the second value with one end on one.
+FRAGMENT_FT = (3.0, 1.0)
+#: An end within this distance (pt) of another pipe is joined to it.
+FRAGMENT_JOIN_PT = 1.5
+
+
+def drop_fragments(analysis: Any) -> int:
+    """Remove the short pieces of traced linework that are not part of the piping (in place).
+
+    On a scan, symbols, letters, leaders and fixture outlines leave short straight strokes
+    behind that pass every pen test. A real pipe run is named by a label (or takes its size
+    from the run it joins) and joins the piping network; a short solid run that has no size,
+    joins nothing (or joins at one end and is shorter than a fixture connection), is such a
+    fragment. Dashed runs are left alone (vent pieces between their labels). The fittings
+    found at a removed run's points go with it. Returns the number of runs removed.
+    """
+    pipes = list(getattr(analysis, "pipes", None) or [])
+    if len(pipes) < 2:
+        return 0
+    views = {v.id: v for v in getattr(analysis, "views", None) or []}
+    default_ppf = getattr(getattr(analysis, "scale", None), "pts_per_ft", None)
+    lines = [shapely.LineString(p.points) if len(p.points) >= 2 else None for p in pipes]
+    tree = shapely.STRtree([g if g is not None else shapely.Point(0, 0) for g in lines])
+    n = len(pipes)
+    loose = np.zeros(n, dtype=bool)  # no size, no label, solid
+    stub = np.zeros(n, dtype=bool)  # no label, solid
+    length_ft = np.zeros(n)
+    for k, p in enumerate(pipes):
+        v = views.get(p.view_id)
+        ppf = (v.scale.pts_per_ft if v is not None and v.scale.pts_per_ft else None) or default_ppf
+        if lines[k] is None or not ppf:
+            continue
+        length_ft[k] = lines[k].length / ppf
+        stub[k] = not p.label_ids and not _dashed(p.style)
+        loose[k] = stub[k] and p.size_in is None
+    # runs joined end to anything; a group of loose runs joined only to each other (the
+    # pieces of one symbol) is judged as a whole
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    fixtures = [shapely.box(*f.bbox).buffer(2.0 * FRAGMENT_JOIN_PT) for f in getattr(analysis, "fixtures", None) or []
+                if getattr(f, "bbox", None) and len(f.bbox) == 4]
+    joined = np.zeros(n, dtype=int)
+    for k, p in enumerate(pipes):
+        if lines[k] is None:
+            continue
+        for end in (p.points[0], p.points[-1]):
+            near = [j for j in tree.query(shapely.Point(end), predicate="dwithin", distance=FRAGMENT_JOIN_PT).tolist()
+                    if j != k and lines[j] is not None]
+            joined[k] += bool(near)
+            for j in near:
+                parent[find(k)] = find(j)
+            if not near and p.size_in is not None and any(fx.contains(shapely.Point(end)) for fx in fixtures):
+                stub[k] = False  # a sized branch ending at a fixture is its connection
+        if p.size_in is not None and _orthogonal(p.points):
+            stub[k] = False  # a sized square branch is a fixture connection (its fixture may be unread)
+    groups: dict[int, list[int]] = {}
+    for k in range(n):
+        groups.setdefault(find(k), []).append(k)
+    drop: list[int] = []
+    for members in groups.values():
+        if all(loose[members]) and length_ft[members].sum() < FRAGMENT_FT[0]:
+            drop += members  # a group joined to nothing that is pipe
+        else:
+            # a stub off the network shorter than a fixture connection, named by no label of
+            # its own (a size taken from the run it joins does not make it pipe)
+            drop += [k for k in members if stub[k] and joined[k] == 1 and length_ft[k] < FRAGMENT_FT[1]
+                     and len(members) > 1]
+    if not drop:
+        return 0
+    from app.systems import COMPONENT_TYPES, RISER_TYPE
+
+    gone = shapely.MultiPoint([pt for k in drop for pt in pipes[k].points])
+    keep_types = {*COMPONENT_TYPES, RISER_TYPE}
+    analysis.fittings = [f for f in analysis.fittings if f.type in keep_types
+                         or shapely.distance(gone, shapely.Point(f.x, f.y)) > FRAGMENT_JOIN_PT]
+    dropped = set(drop)
+    analysis.pipes = [p for k, p in enumerate(pipes) if k not in dropped]
+    return len(drop)
+
+
+def _orthogonal(points: Sequence[Sequence[float]]) -> bool:
+    """Every leg of the polyline is horizontal or vertical (within 2 degrees)."""
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        a = math.degrees(math.atan2(abs(y2 - y1), abs(x2 - x1)))
+        if 2.0 < a < 88.0:
+            return False
+    return True
+
+
+def _dashed(style: Optional[str]) -> bool:
+    parts = (style or "").split("|")
+    return len(parts) > 2 and bool(parts[2])
 
 
 # ------------------------------------------------------------------- symbol detector
@@ -517,13 +641,16 @@ def trace_image(
     _erase_text(strokes, texts, s)
     clock("text")
 
-    shapes = _closed_shapes(strokes, dark, s)
+    shapes = _closed_shapes(strokes, dark, s, cap, texts)
     stats.shapes = len(shapes)
     clock("shapes")
 
     skew = estimate_skew(strokes)
     stats.skew_deg = round(skew, 3)
-    pieces = _trace_strokes(strokes, s, skew)
+    # pipe labels: a stroke drawn from one is its leader, whatever its direction
+    anchors = [_grow_box([v * s for v in tx.bbox], LEADER_START_CAPS * cap * s) for tx in texts
+               if tx.text and len(tx.text) <= 40 and _is_pipe_label(tx.text)]
+    pieces = _trace_strokes(strokes, s, skew, np.array(anchors, dtype=float).reshape(-1, 4))
     del strokes
     clock("strokes")
 
@@ -538,7 +665,11 @@ def trace_image(
         clock("gaps")
 
     lines = _drop_sheet_border(lines, w, h)
-    stats.background = tag_background(lines, shapes, texts, s, cap, w, h)
+    lines = _join_along_shapes(lines, shapes, s)
+    scalloped, crowded = _dirty_breaks(lines, ink, s)
+    for i in np.flatnonzero(scalloped):
+        lines[i].layer = LAYER_CLOUD
+    stats.background = tag_background(lines, shapes, texts, s, cap, w, h, crowded=crowded)
     clock("background")
     styles, paths, segments = _assemble(lines, shapes, sx, sy)
     stats.segments = sum(1 for p in paths if not p.closed)
@@ -709,16 +840,31 @@ def repair_label_text(text: str) -> str:
     """Restore what a low-resolution scan loses in a pipe label; other text is returned as is.
 
     ``3W`` -> ``3"W``, ``4'S`` -> ``4"S``, ``1 1/4"°CW`` -> ``1 1/4"CW``, ``2"V.`` -> ``2"V``,
-    ``34"CW`` -> ``3/4"CW`` (and ``12"CW`` -> ``1/2"CW`` on small-pipe systems only). Only
+    ``34"CW`` -> ``3/4"CW`` (and ``12"CW`` -> ``1/2"CW`` on small-pipe systems only),
+    ``2VCl`` -> ``2"V CI`` (an I read as l, the space before a material lost). Only
     applied when the system token is a known abbreviation and the result parses as a label.
     """
     from app.systems import ALIAS_TO_SYSTEM
 
     raw = text.strip().rstrip(".,").replace('"°', '"').replace('°"', '"')
+    if "l" in raw and not re.search(r"[a-km-z]", raw):
+        raw = raw.replace("l", "I")  # a lowercase l in capitals is an I misread ('CI', cast iron)
     m = _SCAN_LABEL_RE.match(raw)
-    if m is None or m.group("sys") not in ALIAS_TO_SYSTEM:
+    if m is None:
         return text
-    size, mark, system = m.group("size"), m.group("mark"), ALIAS_TO_SYSTEM[m.group("sys")]
+    sys_tok, post = m.group("sys"), m.group("post") or ""
+    if sys_tok not in ALIAS_TO_SYSTEM:
+        # the space before a material was lost ('2VCI' is 2"V CI): a system, then a material
+        cut = next((k for k in range(len(sys_tok) - 1, 0, -1) if sys_tok[:k] in ALIAS_TO_SYSTEM), 0)
+        if not cut or m.group("sys2"):
+            return text
+        sys_tok, post = sys_tok[:cut], " " + sys_tok[cut:] + post
+        from .labels import parse_pipe_label
+
+        probe = parse_pipe_label(f'1"{sys_tok}{post}')
+        if probe is None or not (probe.extra or {}).get("material"):
+            return text
+    size, mark, system = m.group("size"), m.group("mark"), ALIAS_TO_SYSTEM[sys_tok]
     if mark not in ('"', "''", '""', "'", "°", ""):
         return text
     if size in _LOST_SLASH and (size != "12" or system in _SMALL_PIPE_SYSTEMS):
@@ -726,7 +872,7 @@ def repair_label_text(text: str) -> str:
     mixed = re.fullmatch(r"(\d)(\d)/(\d{1,2})", size)  # 11/2 -> 1 1/2 (the space lost)
     if mixed and int(mixed.group(2)) < int(mixed.group(3)) and mixed.group(3) in ("2", "4", "8"):
         size = f"{mixed.group(1)} {mixed.group(2)}/{mixed.group(3)}"
-    out = (m.group("pre") or "") + size + '"' + m.group("sys") + (m.group("sys2") or "") + (m.group("post") or "")
+    out = (m.group("pre") or "") + size + '"' + sys_tok + (m.group("sys2") or "") + post
     return out if _is_pipe_label(out) else text
 
 
@@ -769,13 +915,17 @@ class _Shape:
     tone: float
 
 
-def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float) -> list[_Shape]:
+def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float, cap: float = 0.0,
+                   texts: Sequence[TextSpan] = ()) -> list[_Shape]:
     """Small convex closed shapes (ovals, circles, hexagons) found as holes in the ink.
 
     Their rings are erased from ``mask`` (in place). Axis-aligned rectangles are left
-    alone: their sides are ordinary strokes.
+    alone: their sides are ordinary strokes. A hole with more than :data:`SHAPE_MAX_EXITS`
+    strokes leaving it is a cell of linework, unless it is a tag (:func:`_tag_text`: on a
+    real sheet a tag sits among fixture outlines, walls and leaders).
     """
     m8 = mask.astype(np.uint8)
+    tags = _tag_text(texts, s)
     contours, hier = cv2.findContours(m8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
     if hier is None:
         return []
@@ -816,6 +966,16 @@ def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float) -> list[_Shape]
         thick = float(near.sum()) / perim
         if thick <= 0.3:
             continue
+        # a cell of linework (the space between pipes of a dense run, a rectangle formed by
+        # crossing lines) is a hole too, but its sides go on past its corners: a symbol is a
+        # ring on its own, or with a leader / pipe or two attached, or a tag (text inside it,
+        # smaller than it: a tag is often drawn against other linework)
+        tag = cap > 0 and max(w, h) <= TAG_MAX_CAPS * cap * s and tags(x, y, w, h)
+        out_lo = thick + 2.5
+        annulus = (d > out_lo) & (d <= out_lo + max(2.0, SHAPE_EXIT_PT * s)) & (m8[y0:y1, x0:x1] > 0)
+        if not tag and annulus.any() and \
+                cv2.connectedComponents(annulus.astype(np.uint8), connectivity=8)[0] - 1 > SHAPE_MAX_EXITS:
+            continue
         r = max(0.5, 0.5 + thick / 2.0)  # the eroded hole lies 1 px inside the ring
         grown = (d <= r).astype(np.uint8)
         cs, _ = cv2.findContours(grown, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -827,6 +987,9 @@ def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float) -> list[_Shape]
             continue
         poly += np.array([x0, y0], dtype=float)
         curved = len(cv2.approxPolyDP(c, max(0.8, 0.04 * min(w, h)), True)) > 9  # hexagon: 6-8
+        # a small round hole (a riser circle at scan resolution) has too few pixels for the
+        # vertex count to tell a circle from a polygon; symbol tags are larger than this
+        curved = curved or (0 < max(w, h) <= SMALL_ROUND_CAPS * cap * s and max(w, h) <= 1.25 * min(w, h))
         dd = dark[y0:y1, x0:x1][near]
         tone = float(np.percentile(dd, 90)) if dd.size else 1.0
         ink_w = float(dark[y0:y1, x0:x1][near].sum()) / perim / s
@@ -835,6 +998,37 @@ def _closed_shapes(mask: np.ndarray, dark: np.ndarray, s: float) -> list[_Shape]
     if out:
         mask[erase > 0] = False
     return out
+
+
+#: A tag's text is centred in it (within this share of the tag's size) and at least this
+#: tall for the tag (the hole's extent across the text line).
+TAG_CENTRED = 0.15
+TAG_TEXT_MIN_FILL = 0.4
+
+
+def _tag_text(texts: Sequence[TextSpan], s: float) -> Callable[[float, float, float, float], bool]:
+    """``inside(x, y, w, h)`` (px): text is written in that box the way a tag's is: centred,
+    filling most of its height and fitting inside it (a room number or pipe label that happens
+    to sit in a cell of linework is off centre, or small for it)."""
+    rows = []
+    for tx in texts:
+        if not tx.text or not re.search(r"[A-Za-z0-9]", tx.text):
+            continue
+        x0, y0, x1, y1 = (v * s for v in tx.bbox)
+        upright = abs(math.sin(math.radians(float(tx.angle or 0.0)))) > 0.7  # written along y
+        rows.append(((x0 + x1) / 2.0, (y0 + y1) / 2.0, x1 - x0, y1 - y0, upright))
+    if not rows:
+        return lambda x, y, w, h: False
+    a = np.array(rows, dtype=float)
+    cx, cy, tw, th, up = a[:, 0], a[:, 1], a[:, 2], a[:, 3], a[:, 4] > 0
+
+    def inside(x: float, y: float, w: float, h: float) -> bool:
+        centred = (np.abs(cx - (x + w / 2.0)) <= TAG_CENTRED * w) & (np.abs(cy - (y + h / 2.0)) <= TAG_CENTRED * h)
+        tall, across = np.where(up, tw, th), np.where(up, w, h)  # text height, tag extent across it
+        fits = (tw <= w) & (th <= h) & (tall >= TAG_TEXT_MIN_FILL * across)
+        return bool((centred & fits).any())
+
+    return inside
 
 
 def _axis_aligned(poly: np.ndarray) -> bool:
@@ -894,6 +1088,7 @@ class _Piece:
     y2: float
     angle: float  # family angle (deg, screen ccw)
     thick: float  # binary thickness (px)
+    leader: bool = False  # a slanted piece kept as a pipe label's leader (annotation, never pipe)
 
 
 def _rotation(angle: float, shape: tuple[int, int]) -> tuple[np.ndarray, tuple[int, int]]:
@@ -907,7 +1102,11 @@ def _rotation(angle: float, shape: tuple[int, int]) -> tuple[np.ndarray, tuple[i
     return m, (nh, nw)
 
 
-def _trace_strokes(mask: np.ndarray, s: float, skew: float) -> list[_Piece]:
+def _grow_box(b: Sequence[float], m: float) -> tuple[float, float, float, float]:
+    return (b[0] - m, b[1] - m, b[2] + m, b[3] + m)
+
+
+def _trace_strokes(mask: np.ndarray, s: float, skew: float, anchors: Optional[np.ndarray] = None) -> list[_Piece]:
     """Straight pieces in every traced direction (see module docstring, step 6).
 
     Horizontal / vertical pieces and the diagonal families are traced on the whole mask
@@ -920,17 +1119,40 @@ def _trace_strokes(mask: np.ndarray, s: float, skew: float) -> list[_Piece]:
     m8 = mask.astype(np.uint8)
     axis: list[_Piece] = []
     for angle in AXIS_ANGLES:
-        axis += _trace_direction(m8, angle + skew, angle, MIN_STROKE_PT * s, s)
+        axis += _trace_direction(m8, angle + skew, angle, MIN_STROKE_PT * s, s, anchors)
     rest = m8.copy()
     diagonal: list[_Piece] = []
     for angle in DIAGONAL_ANGLES:
-        found = _trace_direction(rest, angle + skew, angle, MIN_DIAGONAL_PT * s, s)
+        found = _trace_direction(rest, angle + skew, angle, MIN_DIAGONAL_PT * s, s, anchors)
         diagonal += found
         if found and angle in (135.0, 150.0):  # after each diagonal family, clear its ink
             _erase_pieces(rest, diagonal)
     return _drop_staircase(axis, diagonal, s) + diagonal
 
 
+#: Drift (:func:`_drift`): a traced piece whose fitted slope (in its family's frame)
+#: exceeds DRIFT_SLOPE and that drifts at least DRIFT_PT on the sheet across its length runs
+#: in another direction (dropped); below DRIFT_MIN_PX a drift is not measured (a thinned
+#: centre line steps by whole pixels), so up to about 240 dpi that floor decides.
+#: One that bows away from its fit (RMS residual of half that) is a stretch of a curve when
+#: it is at most DRIFT_SPLIT_PT long (dropped); a longer one is kept whole when it bends
+#: gently, else cut into parts of about that length, each judged with its neighbours
+#: (:func:`_split_bowed`: a straight line on a wavy or bowed scan survives, a fixture rim or
+#: door swing does not).
+DRIFT_SLOPE = 0.03
+DRIFT_PT = 0.6
+DRIFT_MIN_PX = 2.0
+DRIFT_SPLIT_PT = 12.0
+#: A long piece bending no tighter than DRIFT_MIN_RADIUS_PT (paper waves bend over thousands
+#: of points; drawn curves over tens) that stays within DRIFT_WHOLE_PT of one straight line
+#: is kept as that line.
+DRIFT_MIN_RADIUS_PT = 1500.0
+DRIFT_WHOLE_PT = 1.0
+#: ... a part of a cut piece is judged together with this many parts on each side.
+DRIFT_NEIGHBOURS = 2
+#: ... but a straight piece off its family by less than half the spacing of the traced
+#: directions (7.5 degrees) that starts at a pipe label is that label's leader (kept).
+DRIFT_LEADER_SLOPE = math.tan(math.radians(7.5))
 #: An axis piece is a step of a diagonal stroke's staircase when it is at most this long
 #: (pt) and both its ends lie within the diagonal stroke (half its thickness + this, px).
 STAIRCASE_MAX_PT = 6.0
@@ -965,8 +1187,12 @@ def _erase_pieces(mask: np.ndarray, pieces: Sequence[_Piece]) -> None:
         cv2.line(mask, (int(round(p.x1)), int(round(p.y1))), (int(round(p.x2)), int(round(p.y2))), 0, t)
 
 
-def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, s: float) -> list[_Piece]:
-    """Pieces running at ``rot`` degrees: turn them horizontal, open, thin, fit."""
+def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, s: float,
+                     anchors: Optional[np.ndarray] = None) -> list[_Piece]:
+    """Pieces running at ``rot`` degrees: turn them horizontal, open, thin, fit.
+
+    ``anchors``: boxes (px) of pipe labels; a straight piece a few degrees off this direction
+    (:data:`DRIFT_LEADER_SLOPE`) with an end in one is a leader and is kept."""
     if abs(rot) < 1e-6:
         img, inv = m8, None
     elif abs(rot - 90.0) < 1e-6:
@@ -978,8 +1204,14 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
         inv = cv2.invertAffineTransform(mat)
     k = max(3, int(round(min_len)))
     opened = cv2.morphologyEx(img, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (k, 1)))
-    if not opened.any():
+    rows_on = np.flatnonzero(opened.any(axis=1))
+    if not len(rows_on):
         return []
+    # work on the box holding what passed the filter (little, for the diagonal directions
+    # of an orthogonal drawing); (c0, r0) takes its coordinates back to the turned image
+    cols_on = np.flatnonzero(opened[rows_on[0]:rows_on[-1] + 1].any(axis=0))
+    r0, c0 = int(rows_on[0]), int(cols_on[0])
+    opened = opened[r0:int(rows_on[-1]) + 1, c0:int(cols_on[-1]) + 1]
     # thin to the centre line column by column: one pixel per vertical run of ink
     col_major = np.ascontiguousarray(opened.T)
     pad = np.zeros((col_major.shape[0], col_major.shape[1] + 2), np.int8)
@@ -995,7 +1227,7 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
     if not len(sc):
         return []
     cmask = np.zeros(opened.shape, np.uint8)
-    rows = np.round(center).astype(np.int64)
+    rows = (np.round(center + r0) - r0).astype(np.int64)  # rounded as in the whole turned image
     cmask[rows, sc] = 1
     tmap = np.zeros(opened.shape, np.float32)
     tmap[rows, sc] = thick
@@ -1006,14 +1238,17 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
         return []
     ys, xs = np.nonzero(cmask)
     lab = labels[ys, xs]
-    yc = cmap[ys, xs].astype(np.float64)
+    tks = tmap[ys, xs]
+    yc = cmap[ys, xs].astype(np.float64) + r0
+    xs = xs.astype(np.float64) + c0
     cnt = np.bincount(lab, minlength=n).astype(np.float64)
     sx_ = np.bincount(lab, xs, n)
     sy_ = np.bincount(lab, yc, n)
-    sxx = np.bincount(lab, xs.astype(np.float64) ** 2, n)
+    sxx = np.bincount(lab, xs ** 2, n)
     sxy = np.bincount(lab, xs * yc, n)
-    st_ = np.bincount(lab, tmap[ys, xs], n)
-    x0 = st[:, cv2.CC_STAT_LEFT].astype(np.float64)
+    syy = np.bincount(lab, yc * yc, n)
+    st_ = np.bincount(lab, tks, n)
+    x0 = st[:, cv2.CC_STAT_LEFT].astype(np.float64) + c0
     x1 = x0 + st[:, cv2.CC_STAT_WIDTH] - 1
     span = st[:, cv2.CC_STAT_WIDTH].astype(np.float64)
     good = (np.arange(n) > 0) & (span >= min_len) & (cnt >= 0.6 * span)
@@ -1021,25 +1256,137 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
     if not len(idx):
         return []
     c = cnt[idx]
-    var = sxx[idx] - sx_[idx] ** 2 / c
-    slope = np.where(var > 1e-9, (sxy[idx] - sx_[idx] * sy_[idx] / c) / np.maximum(var, 1e-9), 0.0)
-    slope = np.clip(slope, -0.06, 0.06)  # a piece of this family is near-horizontal here
-    icpt = sy_[idx] / c - slope * sx_[idx] / c
+    slope, rms = _line_fit(c, sx_[idx], sy_[idx], sxx[idx], sxy[idx], syy[idx])
+    mx, my = sx_[idx] / c, sy_[idx] / c  # the fitted line passes through the centroid
     xa, xb = x0[idx] - 0.5, x1[idx] + 0.5  # pixel edges (pixel-centre coordinates)
-    ya, yb = icpt + slope * xa, icpt + slope * xb
     tk = st_[idx] / c
+    keep, cut, slant = _drift(slope, rms, span[idx], s)
+
+    def to_image(pts: np.ndarray) -> np.ndarray:  # (k, 2, 2) rotated frame -> image
+        if inv is None:
+            return pts
+        if isinstance(inv, str):
+            return pts[..., ::-1]
+        return (pts.reshape(-1, 2) @ inv[:, :2].T + inv[:, 2]).reshape(-1, 2, 2)
+
+    lead = slant & (np.abs(slope) <= DRIFT_LEADER_SLOPE)
+    leader = np.zeros(len(keep), dtype=bool)
+    if anchors is not None and len(anchors) and lead.any():
+        # a leader runs from a pipe label to its pipe at whatever angle the drafter drew it;
+        # the label needs it to find the pipe it names
+        li = np.flatnonzero(lead)
+        ends = to_image(np.stack([np.stack([xa[li], my[li] + slope[li] * (xa[li] - mx[li])], 1),
+                                  np.stack([xb[li], my[li] + slope[li] * (xb[li] - mx[li])], 1)], 1))
+        ex, ey = ends[:, :, 0][:, :, None], ends[:, :, 1][:, :, None]
+        a = anchors[None, None, :, :]
+        inside = (ex >= a[..., 0]) & (ex <= a[..., 2]) & (ey >= a[..., 1]) & (ey <= a[..., 3])
+        leader[li[inside.any(axis=(1, 2))]] = True
+        keep |= leader
+    ext: list[tuple[float, float, float, float, float, float]] = []
+    if cut.any():
+        # a long piece that bows (a line on a wavy scan, or one running into a curve): its
+        # parts are judged on their own
+        order = np.argsort(lab, kind="stable")
+        bounds = np.searchsorted(lab[order], np.arange(n + 1))
+        for k in idx[cut].tolist():
+            mem = order[bounds[k]:bounds[k + 1]]
+            ext += _split_bowed(xs[mem], yc[mem], tks[mem], min_len, s)
+    slope, mx, my, xa, xb, tk = slope[keep], mx[keep], my[keep], xa[keep], xb[keep], tk[keep]
+    leader = leader[keep]
+    if ext:
+        es, ex, ey, ea, eb, et = (np.array(v, dtype=np.float64) for v in zip(*ext))
+        slope, mx, my = np.r_[slope, es], np.r_[mx, ex], np.r_[my, ey]
+        xa, xb, tk = np.r_[xa, ea], np.r_[xb, eb], np.r_[tk, et]
+        leader = np.r_[leader, np.zeros(len(es), dtype=bool)]
+    if not len(slope):
+        return []
+    slope = np.clip(slope, -0.06, 0.06)  # a piece of this family is near-horizontal here
+    ya, yb = my + slope * (xa - mx), my + slope * (xb - mx)
     # back to unrotated image coordinates (pixel centres: +0.5 later when converting to pt)
-    pts = np.stack([np.stack([xa, ya], 1), np.stack([xb, yb], 1)], 1)  # (k, 2, 2)
-    if inv is None:
-        pass
-    elif isinstance(inv, str):
-        pts = pts[..., ::-1]
-    else:
-        flat = pts.reshape(-1, 2)
-        flat = flat @ inv[:, :2].T + inv[:, 2]
-        pts = flat.reshape(-1, 2, 2)
-    return [_Piece(float(p[0, 0]), float(p[0, 1]), float(p[1, 0]), float(p[1, 1]), family, float(t))
-            for p, t in zip(pts, tk)]
+    pts = to_image(np.stack([np.stack([xa, ya], 1), np.stack([xb, yb], 1)], 1))  # (k, 2, 2)
+    return [_Piece(float(p[0, 0]), float(p[0, 1]), float(p[1, 0]), float(p[1, 1]), family, float(t), bool(ld))
+            for p, t, ld in zip(pts, tk, leader)]
+
+
+def _line_fit(c: np.ndarray, sx: np.ndarray, sy: np.ndarray, sxx: np.ndarray, sxy: np.ndarray,
+              syy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Least-squares slope (through the centroid) from pixel sums, and the RMS residual (px)."""
+    var = sxx - sx ** 2 / c
+    cov = sxy - sx * sy / c
+    slope = np.where(var > 1e-9, cov / np.maximum(var, 1e-9), 0.0)
+    rms = np.sqrt(np.maximum(syy - sy ** 2 / c - slope * cov, 0.0) / c)
+    return slope, rms
+
+
+def _drift(slope: np.ndarray, rms: np.ndarray, span: np.ndarray,
+           s: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(keep, cut, slant) for traced pieces (see :data:`DRIFT_SLOPE`).
+
+    A piece that drifts across its own length is not a stroke in this direction: part of a
+    line in another direction (a shallow leader, a heavy bar seen through a diagonal filter)
+    or of a curve (a fixture bowl, a door swing; a symmetric stretch of a curve fits a level
+    line but bows away from it). The tolerances are distances on the sheet, so a given bow
+    is judged alike at every resolution. Only a short piece is dropped for bowing: a long one
+    is ``cut`` and its parts judged on their own (:func:`_split_bowed`). ``slant``: dropped
+    for its slope alone (a straight line in another direction)."""
+    tol = max(DRIFT_MIN_PX, DRIFT_PT * s)
+    slanted = (np.abs(slope) > DRIFT_SLOPE) & (np.abs(slope) * span >= tol)
+    bowed = rms >= tol / 2.0
+    long_ = span > DRIFT_SPLIT_PT * s
+    return ~slanted & ~bowed, ~slanted & bowed & long_, slanted & ~bowed
+
+
+def _split_bowed(xs: np.ndarray, yc: np.ndarray, tk: np.ndarray, min_len: float,
+                 s: float) -> list[tuple[float, float, float, float, float, float]]:
+    """A long bowed centre line: one straight stroke when it bends gently and stays close to
+    it (:data:`DRIFT_MIN_RADIUS_PT`), else cut into parts of about :data:`DRIFT_SPLIT_PT`.
+
+    A part is kept when it is straight (:func:`_drift`) and so is the stretch it makes with
+    its neighbours (:data:`DRIFT_NEIGHBOURS`): a line on a wavy scan bends over thousands of
+    points, so a few parts of it still lie on one line, while a few parts of a drawn curve (a
+    fixture rim, a door swing) do not, even where one of them (at the curve's apex) is level
+    on its own. Parts
+    come back as (slope, centroid x, centroid y, xa, xb, thick)."""
+    lo, hi = float(xs.min()), float(xs.max()) + 1.0
+    x, y = xs.astype(np.float64), yc.astype(np.float64)
+    mx, my = float(x.mean()), float(y.mean())
+    slope = float(np.polyfit(x - mx, y - my, 1)[0])
+    bend = abs(float(np.polyfit(x - mx, y, 2)[0]))  # y'' / 2
+    dev = float(np.abs(y - my - slope * (x - mx)).max())
+    if (bend <= 0 or 1.0 / (2.0 * bend) >= DRIFT_MIN_RADIUS_PT * s) and dev <= DRIFT_WHOLE_PT * s \
+            and abs(slope) <= DRIFT_SLOPE:
+        # a gentle bend (paper wave): one straight stroke stays within a pen's width of it
+        return [(slope, mx, my, lo - 0.5, hi - 0.5, float(tk.mean()))]
+    parts = max(2, int(math.ceil((hi - lo) / (DRIFT_SPLIT_PT * s))))
+    edges = np.linspace(lo, hi, parts + 1)
+    which = np.clip(np.searchsorted(edges, xs, side="right") - 1, 0, parts - 1)
+    # per-part pixel sums: count, x, y, xx, xy, yy
+    sums = np.stack([np.bincount(which, w, parts) for w in (np.ones_like(x), x, y, x * x, x * y, y * y)], 1)
+
+    def straight(rows: np.ndarray, span: float) -> bool:
+        tot = rows.sum(axis=0)
+        if tot[0] < 2:
+            return False
+        slope, rms = _line_fit(tot[0:1], tot[1:2], tot[2:3], tot[3:4], tot[4:5], tot[5:6])
+        return bool(_drift(slope, rms, np.array([span]), s)[0][0])
+
+    out: list[tuple[float, float, float, float, float, float]] = []
+    for k in range(parts):
+        m = which == k
+        cnt = float(sums[k, 0])
+        if cnt < 2:
+            continue
+        a, b = float(x[m].min()), float(x[m].max())
+        span = b - a + 1.0
+        if span < min_len or cnt < 0.6 * span or not straight(sums[k:k + 1], span):
+            continue
+        lo_k, hi_k = max(0, k - DRIFT_NEIGHBOURS), min(parts, k + DRIFT_NEIGHBOURS + 1)
+        if not straight(sums[lo_k:hi_k], float(edges[hi_k] - edges[lo_k])):
+            continue
+        slope, _rms = _line_fit(sums[k, 0:1], sums[k, 1:2], sums[k, 2:3], sums[k, 3:4], sums[k, 4:5], sums[k, 5:6])
+        out.append((float(slope[0]), float(sums[k, 1] / cnt), float(sums[k, 2] / cnt), a - 0.5, b + 0.5,
+                    float(tk[m].mean())))
+    return out
 
 
 # ----------------------------------------------------------------------- merge + dash
@@ -1060,7 +1407,15 @@ class _Line:
 
 
 def _merge_pieces(pieces: Sequence[_Piece], s: float, cap: float) -> list[_Line]:
-    """Merge collinear pieces into strokes and chains of dashes into dashed strokes."""
+    """Merge collinear pieces into strokes and chains of dashes into dashed strokes.
+
+    Leaders kept for a pipe label (:attr:`_Piece.leader`) merge among themselves and go on the
+    annotation layer: the label follows them to its pipe, but they are never pipe."""
+    if any(p.leader for p in pieces):
+        leaders = _merge_pieces([_Piece(p.x1, p.y1, p.x2, p.y2, p.angle, p.thick) for p in pieces if p.leader], s, cap)
+        for ln in leaders:
+            ln.layer = LAYER_ANNO
+        return _merge_pieces([p for p in pieces if not p.leader], s, cap) + leaders
     out: list[_Line] = []
     by_family: dict[float, list[_Piece]] = {}
     for p in pieces:
@@ -1112,21 +1467,29 @@ def _chain(idx: np.ndarray, lo: np.ndarray, hi: np.ndarray, off: np.ndarray, thi
             j += 1
         pieces = spans[k:j + 1]
         if len(pieces) >= DASH_MIN_PIECES:
-            out.append(_make_line(pieces, off, thick, u, nrm, fam, _dash_class(pieces, s)))
+            out.append(_make_line(pieces, off, thick, u, nrm, fam, _dash_class(pieces, s), hi - lo))
             k = j + 1
             continue
         a, b, r = spans[k]
         if (b - a) >= MIN_LONE_CAPS * cap * s:
-            out.append(_make_line([spans[k]], off, thick, u, nrm, fam, ""))
+            out.append(_make_line([spans[k]], off, thick, u, nrm, fam, "", hi - lo))
         k += 1
     return out
 
 
 def _make_line(pieces: list, off: np.ndarray, thick: np.ndarray, u: np.ndarray, nrm: np.ndarray, fam: float,
-               dash: str) -> _Line:
+               dash: str, length: Optional[np.ndarray] = None) -> _Line:
     members = [i for _a, _b, r in pieces for i in r]
     a, b = pieces[0][0], pieces[-1][1]
-    o = float(np.median(off[members]))
+    if length is None:
+        o = float(np.median(off[members]))
+    else:
+        # length-weighted median: a few short ticks beside a long stroke (merged with it when
+        # they lie within the collinear tolerance) must not pull the stroke off its ink
+        m = np.asarray(members)
+        order = m[np.argsort(off[m], kind="stable")]
+        cum = np.cumsum(np.maximum(length[order], 1e-6))
+        o = float(off[order][int(np.searchsorted(cum, cum[-1] / 2.0))])
     p1, p2 = a * u + o * nrm, b * u + o * nrm
     return _Line(float(p1[0]), float(p1[1]), float(p2[0]), float(p2[1]), fam, float(np.median(thick[members])), dash)
 
@@ -1288,11 +1651,13 @@ def _drop_sheet_border(lines: list[_Line], w: int, h: int) -> list[_Line]:
     column / strip cut off by one (a scan has no layers to tell them from pipe)."""
     out = []
     cut_x, cut_y = float(w), float(h)
-    for ln in lines:
+    joined = _border_spans(lines, w, h)
+    for ln, edge_span in zip(lines, joined):
         horizontal = abs(ln.y2 - ln.y1) <= abs(ln.x2 - ln.x1)
         span = abs(ln.x2 - ln.x1) / w if horizontal else abs(ln.y2 - ln.y1) / h
         pos = ((ln.y1 + ln.y2) / 2.0 / h) if horizontal else ((ln.x1 + ln.x2) / 2.0 / w)
-        if span >= SHEET_SPAN or (span >= BORDER_MIN_SPAN and min(pos, 1.0 - pos) <= BORDER_EDGE):
+        # along the edge, the pieces of a border line broken by a wavy scan count together
+        if span >= SHEET_SPAN or (max(span, edge_span) >= BORDER_MIN_SPAN and min(pos, 1.0 - pos) <= BORDER_EDGE):
             if span >= SHEET_SPAN and TITLE_BLOCK_ZONE[0] <= pos <= TITLE_BLOCK_ZONE[1]:
                 if horizontal:
                     cut_y = min(cut_y, pos * h)
@@ -1307,6 +1672,36 @@ def _drop_sheet_border(lines: list[_Line], w: int, h: int) -> list[_Line]:
 #: A sheet-spanning separator this far across the page (share of the side) cuts off a
 #: title block column (right) or strip (bottom).
 TITLE_BLOCK_ZONE = (0.78, 0.97)
+#: Pieces of one border line broken where a wavy scan bends it lie this close across (share
+#: of the page side): their spans add up (:func:`_border_spans`).
+BORDER_JOIN = 0.004
+
+
+def _border_spans(lines: Sequence[_Line], w: int, h: int) -> list[float]:
+    """Per stroke, the share of the page side covered by the axis line it lies on: the union
+    of the horizontal (vertical) strokes at about its height (position) on the sheet."""
+    out = [0.0] * len(lines)
+    for horizontal in (True, False):
+        side, across = (w, h) if horizontal else (h, w)
+        rows = []
+        for k, ln in enumerate(lines):
+            if (abs(ln.y2 - ln.y1) <= abs(ln.x2 - ln.x1)) != horizontal:
+                continue
+            a, b = (ln.x1, ln.x2) if horizontal else (ln.y1, ln.y2)
+            pos = ((ln.y1 + ln.y2) if horizontal else (ln.x1 + ln.x2)) / 2.0 / across
+            rows.append((pos, min(a, b), max(a, b), k))
+        rows.sort()
+        i = 0
+        while i < len(rows):
+            j = i + 1
+            while j < len(rows) and rows[j][0] - rows[j - 1][0] <= BORDER_JOIN:
+                j += 1
+            group = rows[i:j]
+            covered = _union_length([(a, b) for _p, a, b, _k in group]) / side
+            for _p, _a, _b, k in group:
+                out[k] = covered
+            i = j
+    return out
 
 
 # ----------------------------------------------------------------- background linework
@@ -1316,17 +1711,24 @@ BACKGROUND_FILTER = True
 #: Layer names given to background strokes. ``pipe_styles.classify_layer`` never takes them
 #: for pipe, and the estimator sees them (and can override them) in the Line styles panel.
 LAYER_GRID, LAYER_WALL, LAYER_OUTLINE, LAYER_DUCT = "SCAN-GRID", "SCAN-WALL", "SCAN-FIXT-OUTLINE", "SCAN-DUCT"
-LAYER_SYMBOL, LAYER_ANNO = "SCAN-SYMB", "SCAN-ANNO"
+LAYER_SYMBOL, LAYER_ANNO, LAYER_CLOUD = "SCAN-SYMB", "SCAN-ANNO", "SCAN-REVS"
 #: Grid bubbles: round closed shapes of this radius (pt) with a stroke leaving them along a
 #: radius; every stroke of that family within GRID_AXIS_PT of the axis is grid, when they
 #: add up to GRID_MIN_SPAN of the page side.
 GRID_BUBBLE_PT = (3.0, 14.0)
+GRID_BUBBLE_MIN_VERTICES = 10
 GRID_AXIS_PT = 0.7
 GRID_MIN_SPAN = 0.25
+#: ... except solid strokes on the axis with this many times the grid pen's ink width (a
+#: pipe or wall drawn along the grid line).
+GRID_PEN_RATIO = 1.8
 #: Double lines (walls, duct sides): parallel strokes DOUBLE_GAP_PT apart, each covered by
 #: the other(s) along DOUBLE_COVER of its length, of similar weight (ink ratio at most
 #: DOUBLE_INK_RATIO).
 DOUBLE_GAP_PT = (1.4, 8.0)
+#: ... and up to WIDE_WALL_PT[0] apart when both are at least WIDE_WALL_PT[1] long and drawn
+#: with the same pen (thick walls on enlarged plans).
+WIDE_WALL_PT = (16.0, 60.0)
 DOUBLE_COVER = 0.6
 DOUBLE_INK_RATIO = 2.0
 #: Walls run in these directions; parallel 30 / 60 degree pairs are pipe bundles in
@@ -1340,6 +1742,12 @@ OUTLINE_JOIN_PX = 2.0
 #: A stroke parallel to a pipe label within this many cap heights of it (or ending at the
 #: label's gap) is kept whatever the tests above say: the label says it is pipe.
 LABEL_REACH_CAPS = 2.5
+#: ... the nearest such stroke, and any within this many cap heights of it.
+LABEL_SAME_LINE_CAPS = 0.5
+#: ... unless strokes on both sides bracket the text within this many times its height, the
+#: text centred between them (clearances differing by at most this share of the band).
+LABEL_BRACKET = 1.5
+LABEL_CENTRED = 0.25
 
 
 @dataclass
@@ -1364,8 +1772,119 @@ class _Geo:
         return _Geo(u, off, np.minimum(t1, t2), np.maximum(t1, t2), np.hypot(*(p2 - p1).T))
 
 
+def _join_along_shapes(lines: list[_Line], shapes: Sequence[_Shape], s: float) -> list[_Line]:
+    """Join two pieces of one dashed line broken where a small closed shape sits on it.
+
+    A tag box or oval drawn on a line (a room number on a callout boundary) shares a stretch
+    of it with its own outline, and that stretch goes with the shape's ring when the ring is
+    taken out of the stroke image. When the break lies along a side of the shape, the line
+    runs on under it."""
+    if not shapes:
+        return lines
+    boxes = [(sh.pts[:, 0].min(), sh.pts[:, 1].min(), sh.pts[:, 0].max(), sh.pts[:, 1].max()) for sh in shapes]
+    tol = max(1.0, COLLINEAR_PT * s)
+    edge = 1.5 * s
+    along = edge + DASH_GAP_MAX_PT * s
+    gone: set[int] = set()
+    for fam in AXIS_ANGLES:
+        vertical = fam == 90.0
+        idx = [i for i, ln in enumerate(lines) if ln.angle == fam and ln.dash]
+
+        def span(ln: _Line) -> tuple[float, float, float]:
+            if vertical:
+                return ln.x1, min(ln.y1, ln.y2), max(ln.y1, ln.y2)
+            return ln.y1, min(ln.x1, ln.x2), max(ln.x1, ln.x2)
+
+        rows = sorted((span(lines[i]) + (i,) for i in idx), key=lambda r: (round(r[0] / tol), r[1]))
+        for a, b in zip(rows, rows[1:]):
+            (oa, _la, ha, ia), (ob, lb, _hb, ib) = a, b
+            if abs(oa - ob) > tol or lb <= ha or ia in gone or lines[ia].dash != lines[ib].dash:
+                continue
+            for x0, y0, x1, y1 in boxes:
+                lo_, hi_, e0, e1 = (y0, y1, x0, x1) if vertical else (x0, x1, y0, y1)
+                # the ring's erased band, and a dash gap, may lie between the shape and a piece
+                if lo_ - along <= ha and lb <= hi_ + along and min(abs(oa - e0), abs(oa - e1)) <= edge:
+                    la, lbb = lines[ia], lines[ib]
+                    if vertical:
+                        lbb.y1, lbb.y2 = min(la.y1, la.y2, lbb.y1, lbb.y2), max(la.y1, la.y2, lbb.y1, lbb.y2)
+                    else:
+                        lbb.x1, lbb.x2 = min(la.x1, la.x2, lbb.x1, lbb.x2), max(la.x1, la.x2, lbb.x1, lbb.x2)
+                    gone.add(ia)
+                    break
+    return [ln for i, ln in enumerate(lines) if i not in gone]
+
+
+#: Scalloped strokes (:func:`_scalloped`): a "dashed" chain at least this many of whose
+#: breaks (and at least SCALLOP_MIN_GAPS of them) have ink beside them.
+SCALLOP_DIRTY = 0.75
+SCALLOP_MIN_GAPS = 3
+#: Beside a break: SCALLOP_SIDE_PT (from, to) across the stroke.
+SCALLOP_SIDE_PT = (0.8, 2.0)
+#: ... while beside the middle of the dashes (the tops of the arcs) the paper is clean: at
+#: most this share of them has ink there (a line drawn alongside has ink beside all of them).
+SCALLOP_MID_DIRTY = 0.25
+
+
+def _scalloped(lines: Sequence[_Line], ink: np.ndarray, s: float) -> np.ndarray:
+    """Dashed-looking chains that are the envelope of a row of arcs (revision clouds,
+    scalloped outlines), not a dashed pen (:func:`_dirty_breaks`)."""
+    return _dirty_breaks(lines, ink, s)[0]
+
+
+def _dirty_breaks(lines: Sequence[_Line], ink: np.ndarray, s: float) -> tuple[np.ndarray, np.ndarray]:
+    """(scalloped, crowded): dashed-looking chains with ink right beside nearly every break.
+
+    The tracer sees the flat tops of a revision cloud's arcs as dashes. The breaks of a
+    dashed line are clean paper; between two arcs the ink curves away to one side, so nearly
+    every break of a scalloped edge has ink right beside it (a dashed line has some only
+    where another line crosses it), while beside the top of each arc there is none: those
+    are ``scalloped`` (the revision-cloud layer :data:`LAYER_CLOUD`). A dashed chain with ink
+    beside its dashes as well as its breaks runs tight along other linework (``crowded``):
+    hidden and overhead lines along walls, hatching read as dashes, but also a dashed pipe
+    drawn in a wall, so :func:`tag_background` sets those aside only when no pipe label
+    names them."""
+    out = np.zeros(len(lines), dtype=bool)
+    crowded = np.zeros(len(lines), dtype=bool)
+    h, w = ink.shape
+    step = max(0.5, 0.25 * s)
+    sides = np.arange(SCALLOP_SIDE_PT[0], SCALLOP_SIDE_PT[1] + 1e-9, 0.4) * s
+    for k, ln in enumerate(lines):
+        if not ln.dash:
+            continue
+        length = math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1)
+        if length <= 0:
+            continue
+        u = np.array([ln.x2 - ln.x1, ln.y2 - ln.y1]) / length
+        nv = np.array([-u[1], u[0]])
+        t = np.linspace(0.0, length, int(length / step) + 1)
+
+        def at(off: float) -> np.ndarray:
+            xi = np.clip(np.round(ln.x1 + u[0] * t + nv[0] * off).astype(np.int64), 0, w - 1)
+            yi = np.clip(np.round(ln.y1 + u[1] * t + nv[1] * off).astype(np.int64), 0, h - 1)
+            return ink[yi, xi]
+
+        centre = at(0.0) | at(0.5) | at(-0.5)
+        beside = np.zeros(len(t), dtype=bool)
+        for o in sides:
+            beside |= at(float(o)) | at(-float(o))
+        edges = np.diff(np.r_[1, centre.astype(np.int8), 1])
+        starts, ends = np.flatnonzero(edges == -1), np.flatnonzero(edges == 1)
+        gaps = [(a, b) for a, b in zip(starts, ends) if a > 0 and b < len(t)]
+        if len(gaps) < SCALLOP_MIN_GAPS:
+            continue
+        dirty = sum(1 for a, b in gaps if beside[a:b].any())
+        if dirty < SCALLOP_DIRTY * len(gaps):
+            continue
+        # the middle half of every dash between two breaks
+        mids = [(e + (s_ - e) // 4, s_ - (s_ - e) // 4) for (_a, e), (s_, _b) in zip(gaps, gaps[1:]) if s_ - e >= 2]
+        mid_dirty = sum(1 for a, b in mids if beside[a:max(b, a + 1)].any())
+        out[k] = not mids or mid_dirty <= SCALLOP_MID_DIRTY * len(mids)
+        crowded[k] = not out[k]
+    return out, crowded
+
+
 def tag_background(lines: list[_Line], shapes: Sequence[_Shape], texts: Sequence[TextSpan], s: float, cap: float,
-                   w: int, h: int) -> dict[str, int]:
+                   w: int, h: int, *, crowded: Optional[np.ndarray] = None) -> dict[str, int]:
     """Give the traced strokes that are building / sheet linework a background layer (in place).
 
     At scan resolution walls, grid lines, ductwork and fixture outlines are drawn with pens
@@ -1379,7 +1898,17 @@ def tag_background(lines: list[_Line], shapes: Sequence[_Shape], texts: Sequence
       thickness apart, each running alongside the other for most of its length;
     * **closed outlines** (:data:`LAYER_OUTLINE`): strokes joined end to end into closed
       chains (fixtures, equipment, boxes, room outlines; a pipe run ends somewhere), and
-      strokes running from one background stroke to another (partitions inside them).
+      strokes running from one background stroke to another (partitions inside them);
+    * **leaders** (:data:`LAYER_ANNO`): short lone strokes ending on a tag (a small closed
+      shape with text inside);
+    * **crowded dashes** (:data:`LAYER_CLOUD`, ``crowded``): dashed chains running tight
+      along other linework (:func:`_dirty_breaks`).
+
+    Double lines pair by pen (:func:`_double_lines`): the faces of a wall are each other's
+    closest pen, so a pipe running along a wall, or a fixture edge on it, is not taken for
+    its other face; a solid stroke on a grid axis (a wall face the grid runs along) still
+    partners the other face, and thick walls of enlarged plans (up to :data:`WIDE_WALL_PT`)
+    pair when both strokes are long and drawn with one pen.
 
     A stroke a pipe label annotates (parallel to it, within :data:`LABEL_REACH_CAPS` cap
     heights, including the two sides of an inline label's gap) is never tagged, a closed
@@ -1400,14 +1929,23 @@ def tag_background(lines: list[_Line], shapes: Sequence[_Shape], texts: Sequence
         tag[i] = tag[i] or LAYER_DUCT
     for i in np.flatnonzero(_underlines(lines, geo, texts, s) & ~keep):
         tag[i] = tag[i] or LAYER_ANNO
-    # a pipe beside a grid line or a duct side is no wall
+    for i in np.flatnonzero(_tag_leaders(lines, shapes, texts, s, cap) & ~keep):
+        tag[i] = tag[i] or LAYER_ANNO
+    if crowded is not None and len(crowded) == n:
+        # dashed chains tight along other linework (:func:`_dirty_breaks`), unless labelled
+        for i in np.flatnonzero(crowded & ~keep):
+            tag[i] = tag[i] or LAYER_CLOUD
+    # a pipe beside a grid line or a duct side is no wall; but a solid stroke on a grid axis
+    # is a wall face the grid line runs along (exterior walls are often gridded on a face),
+    # so it partners the wall's other face
     free = np.array([t not in (LAYER_DUCT, LAYER_GRID) and ln.angle in WALL_ANGLES for t, ln in zip(tag, lines)])
-    for i in np.flatnonzero(_double_lines(lines, geo, s, free) & ~branch):
+    faces = np.array([t == LAYER_GRID and not ln.dash and ln.angle in WALL_ANGLES for t, ln in zip(tag, lines)])
+    # a labelled stroke is pipe, so it is nobody's other face either
+    for i in np.flatnonzero(_double_lines(lines, geo, s, free & ~keep, faces & ~keep) & ~branch):
         tag[i] = tag[i] or LAYER_WALL
     links = _end_links(lines, s)
     # closed chains: first on their own, then closed against the background found so far
     # (a fixture box drawn against a wall, the cross inside a diffuser)
-    free = np.array([not t for t in tag])
     free = np.array([not t for t in tag])
     for i in _closed_chains(links, free, np.zeros((n, 2), dtype=bool), keep):
         tag[i] = LAYER_OUTLINE
@@ -1442,8 +1980,16 @@ def _touching(lines: Sequence[_Line], geo: _Geo, targets: np.ndarray, cand: np.n
 
 def _label_protected(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan], s: float,
                      cap: float) -> np.ndarray:
+    """Strokes a pipe label names: the nearest parallel stroke beside the label (or ending at
+    its inline gap), or, for a label on a leader, the strokes at the leader's far end. Text
+    centred in the band between two strokes and nearly filling it is written inside a double
+    line (a note in a wall), not beside a pipe: it names neither (:data:`LABEL_BRACKET`)."""
     keep = np.zeros(len(lines), dtype=bool)
+    if not len(lines):
+        return keep
     reach = LABEL_REACH_CAPS * max(cap, 0.5) * s
+    segs = shapely.linestrings([[(ln.x1, ln.y1), (ln.x2, ln.y2)] for ln in lines])
+    tree = shapely.STRtree(segs)
     for t in texts:
         if not t.text or len(t.text) > 40 or not _is_pipe_label(t.text):
             continue
@@ -1451,14 +1997,129 @@ def _label_protected(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan
         c = np.array([(x0 + x1) / 2.0, (y0 + y1) / 2.0])
         a = math.radians(float(t.angle or 0.0))
         tu = np.array([math.cos(a), -math.sin(a)])
+        tips = _leader_tips(lines, geo, segs, tree, (x0, y0, x1, y1), tu, s, cap)
+        if tips:
+            # the label is written away from its pipe; the leader lands on it
+            for tip in tips:
+                hit = tree.query(shapely.Point(*tip), predicate="dwithin", distance=LEADER_LAND_CAPS * cap * s)
+                keep[hit] = True
+            continue
         half = 0.5 * (abs(tu[0]) * (x1 - x0) + abs(tu[1]) * (y1 - y0))
         par = np.abs(geo.u @ tu) >= math.cos(math.radians(10.0))
         nrm = np.stack([-geo.u[:, 1], geo.u[:, 0]], 1)
-        across = np.abs(nrm @ c - geo.off)
+        signed = nrm @ c - geo.off  # parallel strokes share their family's normal
+        across = np.abs(signed)
         along = geo.u @ c
         near = (along >= geo.lo - half - reach) & (along <= geo.hi + half + reach)
-        keep |= par & (across <= reach) & near
+        cand = par & (across <= reach) & near
+        if cand.any():
+            # text centred between two strokes that it nearly fills the space between is
+            # written inside a double line (a note in a wall's poche); a pipe label is set
+            # beside its pipe, off the middle of any band, or in a gap of it
+            side = signed > 0.0
+            tall = abs(tu[0]) * (y1 - y0) + abs(tu[1]) * (x1 - x0)  # the text's height
+            if (cand & side).any() and (cand & ~side).any():
+                d1, d2 = across[cand & side].min(), across[cand & ~side].min()
+                if d1 + d2 <= LABEL_BRACKET * tall and abs(d1 - d2) <= LABEL_CENTRED * (d1 + d2):
+                    continue
+            # the label names the stroke it is written on or beside: the nearest one(s), not
+            # a wall face a little further across (a label between a wall and its pipe)
+            keep |= cand & (across <= across[cand].min() + LABEL_SAME_LINE_CAPS * max(cap, 0.5) * s)
     return keep
+
+
+#: Leaders (:func:`_leader_tips`): a stroke across the label's direction starting within
+#: LEADER_START_CAPS of the label box, free at that end, LEADER_LEN_CAPS long; the strokes
+#: within LEADER_LAND_CAPS of its far end are the labelled pipe.
+LEADER_START_CAPS = 0.8
+LEADER_LEN_CAPS = (1.5, 12.0)
+LEADER_LAND_CAPS = 0.8
+
+
+def _leader_tips(lines: Sequence[_Line], geo: _Geo, segs: np.ndarray, tree: Any, box: tuple[float, float, float, float],
+                 tu: np.ndarray, s: float, cap: float) -> list[np.ndarray]:
+    """Far ends (px) of leader lines drawn from a label to its pipe.
+
+    A leader starts at the label (one end within :data:`LEADER_START_CAPS` cap heights of its
+    box, touching no other stroke there: a branch pipe ending on its main next to an inline
+    label is joined to the main) and runs away from it across the label's direction."""
+    c = cap * s
+    x0, y0, x1, y1 = box
+    m = LEADER_START_CAPS * c
+    near_box = shapely.box(x0 - m, y0 - m, x1 + m, y1 + m)
+    tips: list[np.ndarray] = []
+    for i in tree.query(near_box, predicate="intersects").tolist():
+        ln = lines[i]
+        if not LEADER_LEN_CAPS[0] * c <= geo.length[i] <= LEADER_LEN_CAPS[1] * c or ln.dash:
+            continue
+        if abs(float(geo.u[i] @ tu)) > math.cos(math.radians(30.0)):
+            continue  # along the label: the pipe itself, not a leader
+        ends = [np.array([ln.x1, ln.y1]), np.array([ln.x2, ln.y2])]
+        d = [shapely.distance(near_box, shapely.Point(*e)) for e in ends]
+        if min(d) > 0.0 or max(d) <= 0.0:
+            continue  # one end at the label, the other away from it
+        start, tip = (ends[0], ends[1]) if d[0] <= d[1] else (ends[1], ends[0])
+        others = [j for j in tree.query(shapely.Point(*start), predicate="dwithin", distance=max(1.0, ln.thick) + 1.0)
+                  .tolist() if j != i]
+        if others:
+            continue
+        tips.append(tip)
+    return tips
+
+
+#: A tag's text is at most this share of the tag's smaller side.
+TAG_TEXT_FILL = 0.8
+#: Tags are at most this many cap heights long.
+TAG_MAX_CAPS = 6.0
+
+
+def _tag_leaders(lines: Sequence[_Line], shapes: Sequence[_Shape], texts: Sequence[TextSpan], s: float,
+                 cap: float) -> np.ndarray:
+    """Strokes ending on a tag: a small closed shape with text inside (fixture tags, keynote
+    hexagons, equipment tags). A tag is annotation, so a stroke drawn to it is its leader;
+    a pipe ends at a fixture, a riser circle or another pipe, never at a tag."""
+    out = np.zeros(len(lines), dtype=bool)
+    if not len(lines) or not shapes or not texts:
+        return out
+    # a lone round glyph is a ring read as a letter (a drain, a cleanout), not a tag's text
+    boxes = np.array([[v * s for v in t.bbox] for t in texts
+                      if t.text and re.search(r"[A-Za-z0-9]", t.text) and t.text.strip() not in ("O", "o", "0")])
+    if not len(boxes):
+        return out
+    cx, cy = (boxes[:, 0] + boxes[:, 2]) / 2.0, (boxes[:, 1] + boxes[:, 3]) / 2.0
+    th = np.minimum(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1])  # across the text line
+    rings = []
+    for sh in shapes:
+        x0, y0 = sh.pts.min(axis=0)
+        x1, y1 = sh.pts.max(axis=0)
+        if max(x1 - x0, y1 - y0) > TAG_MAX_CAPS * cap * s:
+            continue  # a fixture or equipment outline, not a tag
+        # text written inside the shape, smaller than it (a drain or cleanout ring read as an
+        # "O" is the shape itself, not a tag)
+        inside = ((cx > x0) & (cx < x1) & (cy > y0) & (cy < y1) & (th <= TAG_TEXT_FILL * min(x1 - x0, y1 - y0))).any()
+        if inside:
+            rings.append(shapely.LinearRing(sh.pts))
+    if not rings:
+        return out
+    tree = shapely.STRtree(rings)
+    geo = _Geo.of(lines)
+    fams = np.array([ln.angle for ln in lines])
+    tol = max(1.0, COLLINEAR_PT * s)
+    short = geo.length <= LEADER_LEN_CAPS[1] * cap * s
+    for k in (0, 1):
+        pts = shapely.points([(ln.x1, ln.y1) if k == 0 else (ln.x2, ln.y2) for ln in lines])
+        reach = np.array([OUTLINE_JOIN_PX + ln.thick for ln in lines])
+        p_i, _r = tree.query(pts, predicate="dwithin", distance=float(reach.max()))
+        for i, r in zip(p_i.tolist(), _r.tolist()):
+            if out[i] or not short[i] or shapely.distance(pts[i], rings[r]) > reach[i]:
+                continue
+            # a leader is a lone stroke; a pipe run passing a tag (a valve tag beside it) goes on
+            # past a break (the valve symbol) in line with itself
+            along = (fams == fams[i]) & (np.abs(geo.off - geo.off[i]) <= tol) & (np.arange(len(lines)) != i) \
+                & (geo.lo <= geo.hi[i] + RUN_GAP_PT * s) & (geo.hi >= geo.lo[i] - RUN_GAP_PT * s)
+            if not along.any():
+                out[i] = True
+    return out
 
 
 _WORD_RE = re.compile(r"[A-Za-z]{4,}")
@@ -1467,7 +2128,7 @@ _WORD_RE = re.compile(r"[A-Za-z]{4,}")
 def _underlines(lines: Sequence[_Line], geo: _Geo, texts: Sequence[TextSpan], s: float) -> np.ndarray:
     """Horizontal strokes right under a line of words (view title bars, underlined notes)."""
     out = np.zeros(len(lines), dtype=bool)
-    horiz = np.array([ln.angle == 0.0 for ln in lines])
+    horiz = np.array([ln.angle == 0.0 and not ln.dash for ln in lines])  # a title bar is a solid stroke
     if not horiz.any():
         return out
     y = np.array([(ln.y1 + ln.y2) / 2.0 for ln in lines])
@@ -1518,11 +2179,15 @@ def _grid_axes(lines: Sequence[_Line], geo: _Geo, shapes: Sequence[_Shape], s: f
     thick = np.array([ln.thick for ln in lines])
     p1 = np.array([[ln.x1, ln.y1] for ln in lines])
     p2 = np.array([[ln.x2, ln.y2] for ln in lines])
+    ink = np.array([ln.ink for ln in lines])
+    solid = np.array([not ln.dash for ln in lines])
     done: set[tuple[float, int]] = set()
     for sh in shapes:
-        if not sh.curved or len(sh.pts) < 6:
+        # a small circle at scan resolution may not pass the curve test; its outline still has
+        # many vertices (a hexagon tag has six to eight), and it is round (checked below)
+        if len(sh.pts) < 6 or (not sh.curved and len(sh.pts) < GRID_BUBBLE_MIN_VERTICES):
             continue
-        c = sh.pts.mean(axis=0)
+        c = (sh.pts.min(axis=0) + sh.pts.max(axis=0)) / 2.0  # vertices bunch where the outline bends
         rad = np.hypot(*(sh.pts - c).T)
         r = float(rad.mean())
         if not (GRID_BUBBLE_PT[0] * s <= r <= GRID_BUBBLE_PT[1] * s) or rad.max() > 1.35 * max(rad.min(), 1e-6):
@@ -1542,13 +2207,89 @@ def _grid_axes(lines: Sequence[_Line], geo: _Geo, shapes: Sequence[_Shape], s: f
             on = (fams == fam) & (np.abs(geo.off - o) <= GRID_AXIS_PT * s + thick / 2.0)
             side = abs(geo.u[i, 0]) * w + abs(geo.u[i, 1]) * h
             if geo.length[on].sum() >= GRID_MIN_SPAN * side:
-                out |= on
+                # a clearly heavier solid line drawn on the axis is a pipe or wall running
+                # along the grid line (a storm leader down a column line), not the grid line
+                # (the grid's pen: the length-weighted median ink on the axis)
+                order = np.flatnonzero(on)[np.argsort(ink[on])]
+                cum = np.cumsum(geo.length[order])
+                pen = float(ink[order[int(np.searchsorted(cum, cum[-1] / 2.0))]])
+                out |= on & ~(solid & (ink > GRID_PEN_RATIO * pen))
     return out
 
 
-def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray) -> np.ndarray:
-    covered, _pairs = _parallel_pairs(lines, geo, DOUBLE_GAP_PT[0] * s, DOUBLE_GAP_PT[1] * s, among)
-    return covered
+def _double_lines(lines: Sequence[_Line], geo: _Geo, s: float, among: np.ndarray,
+                  partners: Optional[np.ndarray] = None) -> np.ndarray:
+    """Strokes of ``among`` that are one face of a wall: a parallel stroke drawn with the same
+    pen (:func:`_pen_distance`) a wall thickness away runs alongside for most of their length.
+
+    The two faces of a wall are each other's closest pen among the strokes beside them, so a
+    pair counts only when neither stroke has a clearly closer pen beside it along most of the
+    pair: a pipe running along a wall (or inside it) pairs with a face, but along that stretch
+    the face's best partner is the wall's other face.
+    ``partners`` are strokes that may be the other face without being tagged themselves.
+    """
+    n = len(lines)
+    pool = among | partners if partners is not None else among
+    _covered, pairs = _parallel_pairs(lines, geo, DOUBLE_GAP_PT[0] * s, WIDE_WALL_PT[0] * s, pool)
+    out = np.zeros(n, dtype=bool)
+    # a thick wall on an enlarged plan (an exterior wall at 1/4" = 1'-0" is 12 pt and more):
+    # only long strokes drawn with one pen
+    wide = [abs(geo.off[i] - geo.off[j]) > DOUBLE_GAP_PT[1] * s for i, j, _lo, _hi in pairs]
+    face = partners if partners is not None else np.zeros(n, dtype=bool)
+
+    def same_pen(i: int, j: int) -> bool:
+        a, b = lines[i], lines[j]
+        if bool(a.dash) != bool(b.dash) or abs(math.log(max(a.ink, 1e-3) / max(b.ink, 1e-3))) > 2 * PEN_MARGIN:
+            return False
+        # a face under a grid line is darkened by it: its weight still tells, its tone does not
+        return bool(face[i] or face[j]) or abs(a.tone - b.tone) <= PEN_MARGIN
+
+    pairs = [pr for pr, w_ in zip(pairs, wide) if not w_ or (
+        min(geo.length[pr[0]], geo.length[pr[1]]) >= WIDE_WALL_PT[1] * s and same_pen(pr[0], pr[1]))]
+    if not pairs:
+        return out
+    dist = [_pen_distance(lines[i], lines[j]) for i, j, _lo, _hi in pairs]
+    by_line: dict[int, list[int]] = {}
+    for k, (i, j, _lo, _hi) in enumerate(pairs):
+        by_line.setdefault(i, []).append(k)
+        by_line.setdefault(j, []).append(k)
+
+    def outmatched(k: int, end: int) -> bool:
+        """Stroke ``end`` of pair ``k`` has a clearly closer pen beside it along most of the pair."""
+        lo, hi = pairs[k][2], pairs[k][3]
+        better = [(max(lo, pairs[q][2]), min(hi, pairs[q][3])) for q in by_line[end]
+                  if q != k and dist[q] < dist[k] - PEN_MARGIN]
+        better = [(a, b) for a, b in better if b > a]
+        return bool(better) and _union_length(better) >= 0.5 * (hi - lo)
+
+    cover: list[list[tuple[float, float]]] = [[] for _ in range(n)]
+    for k, (i, j, lo, hi) in enumerate(pairs):
+        if dist[k] <= PEN_MAX and not outmatched(k, i) and not outmatched(k, j):
+            cover[i].append((lo, hi))
+            cover[j].append((lo, hi))
+    for i in np.flatnonzero(among):
+        if cover[i] and _union_length(cover[i]) >= DOUBLE_COVER * geo.length[i]:
+            out[i] = True
+    return out
+
+
+#: Pen distance (:func:`_pen_distance`): a tone difference of 1 (black against paper) weighs
+#: this much against the log of the ink-width ratio; a pair within PEN_MARGIN of a stroke's
+#: best partner is as good as the best.
+PEN_TONE_WEIGHT = 2.0
+PEN_MARGIN = 0.15
+PEN_DASH_PENALTY = 0.5
+#: Two strokes further apart than this are never the two faces of one wall.
+PEN_MAX = 1.0
+
+
+def _pen_distance(a: _Line, b: _Line) -> float:
+    """How unlike the pens of two strokes are: ink-width ratio (log), darkness, and line type
+    (solid / dashed)."""
+    d = abs(math.log(max(a.ink, 1e-3) / max(b.ink, 1e-3))) + PEN_TONE_WEIGHT * abs(a.tone - b.tone)
+    # a faint solid line on a noisy scan breaks into pieces that pass for dashes, so a dash
+    # mismatch weighs heavily without ruling the pair out
+    return d + (PEN_DASH_PENALTY if bool(a.dash) != bool(b.dash) else 0.0)
 
 
 def _parallel_pairs(lines: Sequence[_Line], geo: _Geo, gmin: float, gmax: float,
