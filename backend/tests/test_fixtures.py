@@ -855,6 +855,28 @@ def test_prefixed_keynote_markers_are_not_fixtures():
     assert [f.tag for f in detect_fixtures(pd2, find_fixture_tags(pd2), None, [])] == ["P-7"]
 
 
+def test_scheduled_p_tags_beside_p_keynotes_stay_fixtures():
+    """The schedule lists P-1 (water closet) and P-2 (lavatory) in ovals while the sheet's notes
+    are keyed P1..P3 in circles: the ovals are fixtures, the circles are notes."""
+    s = RawSheet(800.0, 600.0)
+    s.text("PLUMBING NOTES:", 500.0, 400.0, 7.0)
+    for k, key in enumerate(("P1", "P2", "P3")):
+        s.text(f"{key} CONNECT NEW 2\" CW TO EXISTING 2\" CW MAIN.", 500.0, 412.0 + 9.0 * k, 5.0)
+    for k, key in enumerate(("P-3", "P-2")):  # note circles
+        cx, cy = 100.0 + 60.0 * k, 100.0
+        s.text(key, cx, cy, 4.0, center=True)
+        s.path([(cx + 4.0 * math.cos(math.radians(a)), cy + 4.0 * math.sin(math.radians(a))) for a in range(0, 361, 15)],
+               ANNO, curve=True)
+        s.arrow((cx, cy + 4.0), (cx + 10.0, cy + 20.0))
+    for k, key in enumerate(("P-1", "P-1", "P-2")):  # fixture tags
+        s.tag(100.0 + 80.0 * k, 250.0, key)
+    pd = s.page()
+    legend = Legend(fixture_tags={"P-1": FixtureTagInfo("P-1", "water_closet", "WATER CLOSET"),
+                                  "P-2": FixtureTagInfo("P-2", "lavatory", "LAVATORY")})
+    got = sorted((f.tag, f.type) for f in detect_fixtures(pd, find_fixture_tags(pd, legend), legend, []))
+    assert got == [("P-1", "water_closet"), ("P-1", "water_closet"), ("P-2", "lavatory")]
+
+
 def test_generic_p_tags_need_no_schedule_or_a_p_schedule():
     doc = kit.Document()
     page = doc.new_page(width=400, height=300)
