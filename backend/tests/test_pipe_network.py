@@ -1049,3 +1049,23 @@ def test_a_leader_points_past_a_scrap_at_its_tip():
     pb.add_line((418, 297), (421, 297.5), style_key(0.5, "#7a7a7a"))  # a scrap at its tip
     res = _run(pb, [label(pb, '1"CW', (420, 251))])
     assert _pipe_near(res, (600, 300)).system == "CW"
+
+
+def test_leader_at_a_line_end_does_not_change_the_system_of_an_unbroken_line():
+    """A leader whose arrow lands at the very end of a line labels what is drawn there (a
+    stack, a riser), not the line, when a label along the line names another system and
+    no joint lies between them: an unbroken stretch cannot change system. With a tee
+    between them, the line still changes at the tee."""
+    pb = PageBuilder()
+    pb.add_line((300, 300), (420, 300), PEN)
+    on_line = label(pb, '1"ID', (360, 294.4))  # the drain's own label, along it
+    pb.add_arrow((446, 270), (420.2, 299.6))  # '2"V' leader, arrow at the drain's end
+    labels = [on_line, label(pb, '2"V', (452, 266))]
+    res = _run(pb, labels)
+    assert [(p.system, p.size_in) for p in res.pipes] == [("ID", 1.0)]
+    assert not [f for f in res.fittings if f.type == "reducer"]
+    # with a tee between the leader's tip and the label, the change has a joint to sit at
+    pb.add_line((400, 300), (400, 380), PEN)
+    res = _run(pb, labels + [label(pb, '1"ID', (406, 340), 90)])
+    assert _pipe_near(res, (310, 300)).system == "ID"
+    assert _pipe_near(res, (415, 300)).system == "VENT"

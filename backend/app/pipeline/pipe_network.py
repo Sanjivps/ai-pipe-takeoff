@@ -94,6 +94,9 @@ RISER_NOTE_AMBIGUOUS_EM = 1.0
 #: A leader starts at its note: its free end lies within this many text heights of the text box
 #: (a line of a stacked note, e.g. the riser tag 'SR-1' above '4"ST UP TO ROOF').
 LEADER_START_EM = 2.0
+#: A leader tip this many text heights from a line's end lands at the end (see
+#: ``_Detector._without_end_leaders``).
+END_LEADER_EM = 1.0
 TEXT_BOX_ASCENT = 1.075  # span box above the baseline / font size (Helvetica, see pdf_engine)
 TEXT_BOX_DESCENT = 0.299
 
@@ -1172,6 +1175,8 @@ class _Detector:
         self._resolve_sizes()
 
     def _split_line(self, ln: _Line) -> None:
+        if len(ln.attach) > 1:
+            ln.attach = self._without_end_leaders(ln)
         if not ln.attach:
             ln.runs = [_Run(ln.id, 0.0, ln.length)]
             return
@@ -1218,6 +1223,29 @@ class _Detector:
                             setattr(r, src, "line")
                             break
         ln.runs = runs
+
+    def _without_end_leaders(self, ln: _Line) -> list[tuple[float, _Attach]]:
+        """``ln.attach`` without the leaders whose tip lands at an end of the line (within
+        :data:`END_LEADER_EM` text heights) when a label along the line names another system
+        and no joint (node) or inline device lies between them. A system cannot change on an
+        unbroken stretch of pipe: such a leader labels what is drawn at the end (a stack, a
+        riser, a receptor), and splitting the line between the two labels would cut a short
+        piece of it off under the wrong system."""
+        if ln.closed:
+            return ln.attach
+        along = [(s, a) for s, a in ln.attach if a.how == "parallel" and a.system]
+        if not along:
+            return ln.attach
+        joints = [float(v) for v in ln.cum[1:-1]] + [float(s) for s, _h in self.line_devices.get(ln.id, [])]
+        reach = END_LEADER_EM * self.text_size
+        keep = []
+        for s, a in ln.attach:
+            if a.how == "leader" and a.system and (s <= reach or s >= ln.length - reach):
+                lo_hi = [(min(s, t), max(s, t)) for t, b in along if b.system != a.system]
+                if any(not any(lo < j < hi for j in joints) for lo, hi in lo_hi):
+                    continue
+            keep.append((s, a))
+        return keep
 
     def _choose_cut(self, ln: _Line, left: list[tuple[float, _Attach]], right: list[tuple[float, _Attach]],
                     start: float, end: Optional[float]) -> tuple[float, float]:
