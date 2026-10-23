@@ -976,3 +976,14 @@ def test_a_label_never_names_a_stroke_whose_layer_says_it_is_not_pipe():
         res = _run(pb, [label(pb, '1"CW', (400, 294.5))])
         assert _pipe_near(res, (600, 300)).system == "CW", layer
         assert all(abs(p.points[0][1] - 291) > 1 for p in res.pipes)
+
+
+def test_a_leader_points_past_a_scrap_at_its_tip():
+    """A scrap shorter than the text at a leader's tip (an arrowhead piece, a traced leg of a
+    bent leader) is not what the label names; the pipe the tip lands on is."""
+    pb = PageBuilder()
+    pb.add_line((100, 300), (700, 300), PEN)
+    pb.add_line((420, 256), (420, 297), style_key(0.25))  # the leader, down from the label
+    pb.add_line((418, 297), (421, 297.5), style_key(0.5, "#7a7a7a"))  # a scrap at its tip
+    res = _run(pb, [label(pb, '1"CW', (420, 251))])
+    assert _pipe_near(res, (600, 300)).system == "CW"

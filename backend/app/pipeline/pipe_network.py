@@ -363,6 +363,10 @@ class _Detector:
         t.small_closed = np.where(ok, small[np.clip(t.path, 0, len(small) - 1)], False)
         d = t.xy[:, 2:] - t.xy[:, :2]
         self.seg_len = np.hypot(d[:, 0], d[:, 1])
+        # per row, the drawn length of its path (a polyline's segments together)
+        on_path = t.path >= 0
+        self.path_len = np.where(on_path, np.bincount(np.where(on_path, t.path, 0), self.seg_len * on_path)[
+            np.where(on_path, t.path, 0)] if len(t) else 0.0, self.seg_len)  # per row
         self.seg_tree = shapely.STRtree(shapely.linestrings(t.xy.reshape(-1, 2, 2)))
         # arrowheads: vertices of tiny closed paths of any pen (CAD arrows are often fill-only)
         segs = self.page.segments
@@ -698,6 +702,8 @@ class _Detector:
             for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * lb.size):
                 if c == s or not usable[c] or t.path[c] == t.path[s] or t.style[c] == t.style[s]:
                     continue
+                if self.path_len[c] < lb.size:
+                    continue  # a scrap shorter than the text (an arrowhead, a bent leader's leg)
                 d = _point_seg_dist(tip, t.xy[c, :2], t.xy[c, 2:]) - (0.2 * lb.size if arrow else 0.0)
                 if best is None or d < best[0]:
                     best = (d, int(c), arrow)
