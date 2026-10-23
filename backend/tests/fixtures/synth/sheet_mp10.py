@@ -68,11 +68,20 @@ ABBREVIATIONS: dict[str, str] = {
 }
 
 
+#: Line types added with RenderOptions.legend_extra_systems.
+EXTRA_LINE_TYPES: list[tuple[str, str, Optional[str]]] = [
+    ("ID", "INDIRECT DRAIN (ID)", "ID"),
+    ("NPW", "NON-POTABLE WATER (NPW)", "NPW"),
+    ("STEAM", "LOW PRESSURE STEAM SUPPLY (LPS)", "LPS"),
+]
+
+
 def build(sc: "SheetContext") -> None:
     area = frame(sc, SHEET_NUMBER, TITLE_LINES)
     x0, y0 = area[0] + 40.0, area[1] + 40.0
-    line_types = _line_types(sc, x0, y0)
-    _materials(sc, x0, y0 + 330.0)
+    extra = EXTRA_LINE_TYPES if sc.opts.legend_extra_systems else []
+    line_types = _line_types(sc, x0, y0, LINE_TYPES + extra)
+    _materials(sc, x0, y0 + 330.0 + 26.0 * len(extra))
     symbols = _symbols(sc, x0 + 560.0, y0)
     _mounting_heights(sc, x0 + 560.0, y0 + 360.0)
     _abbreviations(sc, x0 + 1060.0, y0)
@@ -94,12 +103,13 @@ def _db(sc: "SheetContext", b: BBox) -> list[float]:
     return [round(v * sc.opts.scale, 3) for v in b]
 
 
-def _line_types(sc: "SheetContext", x: float, y: float) -> list[dict]:
+def _line_types(sc: "SheetContext", x: float, y: float,
+                types: list[tuple[str, str, Optional[str]]] = LINE_TYPES) -> list[dict]:
     cv = sc.cv
     y = _section(sc, x, y, "PLUMBING PIPING", 460.0)
     out = []
     sample_len = 96.0
-    for system, label, abbr in LINE_TYPES:
+    for system, label, abbr in types:
         pen = sc.pen(f"pipe:{system}")
         if abbr:
             tw = text_width(abbr, 7.0) + 6.0

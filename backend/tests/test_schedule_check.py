@@ -96,3 +96,19 @@ def test_a_pipe_turning_up_at_a_riser_mark_is_a_stack_not_a_fixture_branch():
     assert sc.check_connections([stack], lv, legend, VIEWS, None, page, risers=[riser]) == []
     far = DetectedFitting(100.0, 340.0, "riser", "VENT", 3.0, view_id=0)  # another riser, not at this end
     assert len(sc.check_connections([stack], lv, legend, VIEWS, None, page, risers=[far])) == 1
+
+
+def test_minimum_sizes_flag_only_smaller_branches():
+    """'PIPE SIZES SHOWN ARE MINIMUM': a branch drawn larger than scheduled is no mismatch,
+    a smaller one still is."""
+    page, pipes, fixtures = _setup()
+    pipes[1].size_in = 1.25  # WC cold water drawn 1-1/4" against a 1" minimum
+    pipes[2].size_in = 2.0  # WC waste drawn 2" against a 3" minimum
+    legend = Legend(fixture_tags={k: FixtureTagInfo(v.tag, v.fixture_type, connections=dict(v.connections),
+                                                    sizes_minimum=True) for k, v in LEGEND.fixture_tags.items()})
+    by = {(c.fixture_tag, c.system): c for c in sc.check_connections(pipes, fixtures, legend, VIEWS, "P2.0", page)}
+    assert not by[("WC", "CW")].mismatch
+    assert by[("WC", "SAN")].mismatch and "minimum" in by[("WC", "SAN")].reason
+    # the same sizes against an exact schedule are both mismatches
+    exact = {(c.fixture_tag, c.system): c for c in sc.check_connections(pipes, fixtures, LEGEND, VIEWS, "P2.0", page)}
+    assert exact[("WC", "CW")].mismatch and exact[("WC", "SAN")].mismatch

@@ -418,7 +418,11 @@ class Network:
             gaps: list[tuple[float, float]] = []
             for lab in run.labels:
                 if lab.gap:
-                    gaps.append(lab.gap)
+                    gap = lab.gap
+                    if cv.opts.label_gap_pt is not None:  # tighter / looser clear space at the label
+                        d = GAP_PAD - float(cv.opts.label_gap_pt)
+                        gap = (gap[0] + d, gap[1] - d)
+                    gaps.append(gap)
             for pos in breaks.get(ri, ()):
                 s = _arc_param(pts, cum, pos)
                 over_w = cv.opts.pen(f"pipe:{self.runs[_over_of(crossings, ri, pos)].system}").width
