@@ -458,6 +458,9 @@ def _reference_where(sheet: SheetOut, view_ids: Iterable[int]) -> dict[int, str]
         ref = getattr(by_id.get(vid), "reference", None)
         if ref is not None and ref.kind == "enlarged" and ref.sheet:
             out[vid] = f"drawn enlarged on {ref.sheet.strip()}"
+        elif ref is not None and ref.kind == "matchline":
+            out[vid] = (f"beyond the matchline, drawn again on {ref.sheet.strip()}" if ref.sheet
+                        else "beyond the matchline, drawn again on the sheet that continues the plan")
         elif ref is not None and ref.kind == "duplicate":
             title = next(((v.title or "").strip() for v in sheet.views if v.id == ref.view), "")
             out[vid] = f"the same rooms as {title}" if title else "a second plan of the same rooms"

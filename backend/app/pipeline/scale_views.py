@@ -42,6 +42,14 @@ How views are found
    confidence; a consistent disagreement (e.g. a half-size print where everything
    measures 1/8" = 1'-0" under a 1/4" note) switches to the measured value with a
    warning. 11x17-type pages without a dimension check get a half-size warning.
+   A sheet printed "fit to page" on smaller paper keeps its own paper outline, centred on
+   the page: its aspect names the original sheet (30 x 42 ARCH E1, 24 x 36 ARCH D ...), its
+   size gives the reduction (0.367, 0.458 ...), cross-checked with the lettering height
+   and the door swings (3'-0" leaves); without an outline, a half-size page whose lettering
+   is far below CAD size is read at half the noted scale, as before.
+4. **Matchlines.** A plan cut at a long rule labelled MATCHLINE shows a strip of the next
+   sheet's area beyond it; that strip becomes a reference-only view (counted on the sheet
+   that continues the plan).
 
 Everything is in display space. Work is vectorized (numpy) or indexed (KD-tree /
 STRtree / grids); nothing is quadratic in the number of segments or spans.
@@ -403,6 +411,227 @@ def scanned_half_size_warning(width_pt: float, height_pt: float) -> Optional[str
             "known dimension instead of using the printed scale.")
 
 
+# =============================================================================
+# Print reduction from the drawn sheet frame
+# =============================================================================
+#
+# A drawing printed "fit to page" onto smaller paper keeps its own sheet outline: a 30 x 42
+# (ARCH E1) sheet on 11 x 17 paper is drawn as a 15.4 x 11 in rectangle centred on the page
+# (reduced 11/30 = 0.367), not the 0.5 of a 22 x 34 sheet printed half size. The paper
+# rectangle's aspect names the original sheet family, its size gives the factor, and the
+# lettering (CAD text is 3/32" to 1/8" high on the original) picks between sizes of one
+# family and checks the result; door swings (3'-0" leaves) check it again per view.
+
+@dataclass(frozen=True)
+class PaperSize:
+    name: str  # "ARCH E1"
+    short_in: float
+    long_in: float
+    label: str  # "30 × 42 (ARCH E1)"
+
+    @property
+    def aspect(self) -> float:
+        return self.long_in / self.short_in
+
+
+def _paper(name: str, short: float, long: float, label: Optional[str] = None) -> PaperSize:
+    return PaperSize(name, short, long, label or f"{short:g} × {long:g} ({name})")
+
+
+def _iso(name: str, short_mm: float, long_mm: float) -> PaperSize:
+    return _paper(name, short_mm / 25.4, long_mm / 25.4, f"{name} ({short_mm:g} × {long_mm:g} mm)")
+
+
+#: Standard drawing sheets. Sizes of one aspect (ANSI A / C / E, ANSI B / D, ARCH B / D,
+#: ARCH C / E, ISO A0-A3) are told apart by the lettering.
+PAPER_SIZES: tuple[PaperSize, ...] = (
+    _paper("ANSI A", 8.5, 11.0), _paper("ANSI B", 11.0, 17.0), _paper("ANSI C", 17.0, 22.0),
+    _paper("ANSI D", 22.0, 34.0), _paper("ANSI E", 34.0, 44.0),
+    _paper("ARCH A", 9.0, 12.0), _paper("ARCH B", 12.0, 18.0), _paper("ARCH C", 18.0, 24.0),
+    _paper("ARCH D", 24.0, 36.0), _paper("ARCH E1", 30.0, 42.0), _paper("ARCH E2", 26.0, 38.0),
+    _paper("ARCH E3", 27.0, 39.0), _paper("ARCH E", 36.0, 48.0),
+    _iso("ISO A3", 297.0, 420.0), _iso("ISO A2", 420.0, 594.0), _iso("ISO A1", 594.0, 841.0),
+    _iso("ISO A0", 841.0, 1189.0),
+)
+#: A drawn paper outline matches a sheet family when its aspect is within this share.
+FRAME_ASPECT_TOL = 0.01
+#: Original lettering (cap height / 3/32") that agrees with a factor: 3/32" .. about 1/8".
+LETTERING_AGREES = (0.7, 1.45)
+#: ... and that rules a factor out (a factor of two away, either side).
+LETTERING_RULES_OUT = (0.45, 2.2)
+#: Door leaves read within this share of 3'-0" confirm a scale.
+DOOR_FT = 3.0
+DOOR_TOL = 0.04
+
+
+@dataclass
+class PrintReduction:
+    """The factor a page was reduced by when printed, from its drawn paper outline."""
+
+    factor: float
+    paper: PaperSize
+    frame: BBox  # the paper outline on the page
+    page_format: str  # "11x17"
+    lettering: Optional[float] = None  # original cap height / 3/32" at this factor
+    agrees: list[str] = field(default_factory=list)
+
+
+def _paper_frame(xy: np.ndarray, width: float, height: float) -> Optional[BBox]:
+    """The outline of a smaller sheet printed centred on the page ("fit to page"): the
+    outermost long rules form a rectangle (its sides may be the page edges), centred on the
+    page, smaller than the page on at least one axis, with (almost) nothing drawn outside it.
+    None when the page itself is the sheet or no such outline is drawn."""
+    from .sheet_meta import _axis_runs
+
+    W, H = float(width), float(height)
+    if len(xy) == 0 or W <= 0 or H <= 0:
+        return None
+    hr = _axis_runs(xy, True, min_run=0.5 * W)
+    vr = _axis_runs(xy, False, min_run=0.5 * H)
+    left = [r for r in vr if r[0] <= 0.25 * W]
+    right = [r for r in vr if r[0] >= 0.75 * W]
+    if not left or not right:
+        return None
+    lx, ly0, ly1 = min(left, key=lambda r: r[0])
+    rx, ry0, ry1 = max(right, key=lambda r: r[0])
+    edge = 1.0
+    top_runs = [r for r in hr if r[0] <= 0.25 * H and r[1] <= lx + edge and r[2] >= rx - edge]
+    bot_runs = [r for r in hr if r[0] >= 0.75 * H and r[1] <= lx + edge and r[2] >= rx - edge]
+    # a side that is not drawn is the page edge, when both uprights reach it
+    if top_runs:
+        top = min(r[0] for r in top_runs)
+    elif ly0 <= edge and ry0 <= edge:
+        top = 0.0
+    else:
+        return None
+    if bot_runs:
+        bottom = max(r[0] for r in bot_runs)
+    elif ly1 >= H - edge and ry1 >= H - edge:
+        bottom = H
+    else:
+        return None
+    fw, fh = rx - lx, bottom - top
+    if fw <= 0.3 * W or fh <= 0.3 * H:
+        return None
+    # the uprights run the outline's full height
+    if min(ly1, ry1) - max(ly0, ry0) < 0.97 * fh:
+        return None
+    # fitted to the page: it fills the page one way (a sheet border drawn on the page itself
+    # has margins all round) and has another shape than the page
+    if max(fw / W, fh / H) < 0.95:
+        return None
+    if abs(math.log((max(fw, fh) / min(fw, fh)) / (max(W, H) / min(W, H)))) <= 0.015:
+        return None  # the page's own shape: the page is the sheet
+    if abs(lx - (W - rx)) > 0.01 * W + 1.0 or abs(top - (H - bottom)) > 0.01 * H + 1.0:
+        return None  # not centred: a border on the sheet itself, not a fitted print
+    x1, y1, x2, y2 = xy.T
+    out = ((np.maximum(x1, x2) < lx - 2.0) | (np.minimum(x1, x2) > rx + 2.0)
+           | (np.maximum(y1, y2) < top - 2.0) | (np.minimum(y1, y2) > bottom + 2.0))
+    if out.sum() > max(5, 0.005 * len(xy)):
+        return None
+    return (float(lx), float(top), float(rx), float(bottom))
+
+
+def paper_for_frame(w_pt: float, h_pt: float, cap: Optional[float] = None
+                    ) -> Optional[tuple[PaperSize, float]]:
+    """``(sheet size, reduction factor)`` for a drawn paper outline of ``w_pt`` x ``h_pt``
+    points: the sheet family whose aspect is nearest (within :data:`FRAME_ASPECT_TOL`),
+    and among its sizes the one whose lettering on the original is nearest the 3/32" CAD
+    standard (``cap``: the typical cap height on the page). None when no family matches, or
+    when several sizes fit and there is no lettering to choose with."""
+    a, b = sorted((float(w_pt), float(h_pt)))
+    if a <= 0:
+        return None
+    aspect = b / a
+    near = [p for p in PAPER_SIZES if abs(aspect / p.aspect - 1.0) <= FRAME_ASPECT_TOL]
+    if not near:
+        return None
+    best = min(abs(math.log(aspect / p.aspect)) for p in near)
+    family = [p for p in near if abs(math.log(aspect / p.aspect)) <= best + 3e-3]  # ISO sizes round to mm
+    cands = []
+    for p in family:
+        k = math.sqrt((a / (p.short_in * 72.0)) * (b / (p.long_in * 72.0)))
+        if k <= 1.03:
+            cands.append((p, min(k, 1.0) if k > 0.97 else k))
+    if not cands:
+        return None
+    cands.sort(key=lambda c: -c[1])
+    if len(cands) == 1:
+        return cands[0]
+    if cap is None or cap <= 0:
+        return None
+    # the size whose lettering is nearest the CAD standard on the original
+    return min(cands, key=lambda c: abs(math.log(cap / c[1] / STANDARD_CAP_PT)))
+
+
+def lettering_ratio(cap: Optional[float], factor: float) -> Optional[float]:
+    """Cap height on the original sheet over the 3/32" CAD standard, at ``factor``."""
+    if cap is None or cap <= 0 or factor <= 0:
+        return None
+    return cap / factor / STANDARD_CAP_PT
+
+
+def _quarter_arcs(page: PageData) -> np.ndarray:
+    """``(n, 3)`` centre x, y and radius of every stroked arc of 80-100 degrees on the page
+    (door swings among them), one per drawing path."""
+    groups: dict[int, list[tuple[float, float, float, float]]] = {}
+    for s in page.segments:
+        if s.curve and not s.style.startswith("fill"):
+            groups.setdefault(s.path_id, []).append((s.x1, s.y1, s.x2, s.y2))
+    out = []
+    for segs in groups.values():
+        if len(segs) < 3 or len(segs) > 200:
+            continue
+        a = np.asarray(segs, dtype=float)
+        pts = np.vstack([a[:, :2], a[:, 2:]])
+        if not np.isfinite(pts).all():
+            continue
+        A = np.column_stack([2.0 * pts[:, 0], 2.0 * pts[:, 1], np.ones(len(pts))])
+        try:
+            c = np.linalg.lstsq(A, (pts ** 2).sum(axis=1), rcond=None)[0]
+        except np.linalg.LinAlgError:
+            continue
+        r2 = c[2] + c[0] ** 2 + c[1] ** 2
+        if not np.isfinite(r2) or r2 <= 4.0:
+            continue
+        r = math.sqrt(r2)
+        if np.abs(np.hypot(pts[:, 0] - c[0], pts[:, 1] - c[1]) - r).max() > 0.03 * r:
+            continue
+        ang = np.sort(np.degrees(np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0])) % 360.0)
+        sweep = 360.0 - float(np.diff(np.r_[ang, ang[0] + 360.0]).max())
+        if 80.0 <= sweep <= 100.0:
+            out.append((float(c[0]), float(c[1]), r))
+    return np.asarray(out, dtype=float).reshape(-1, 3)
+
+
+def door_radii(arcs: np.ndarray, region: Optional[BBox] = None, min_count: int = 3) -> list[tuple[float, int]]:
+    """``(radius, count)`` of every group of at least ``min_count`` quarter arcs inside
+    ``region`` whose radii agree within 3 %, most arcs first (door swings repeat)."""
+    if len(arcs) == 0:
+        return []
+    m = np.ones(len(arcs), dtype=bool)
+    if region is not None:
+        m = (arcs[:, 0] >= region[0]) & (arcs[:, 0] <= region[2]) & (arcs[:, 1] >= region[1]) & (arcs[:, 1] <= region[3])
+    r = np.sort(arcs[m, 2])
+    out: list[tuple[float, int]] = []
+    i = 0
+    while i < len(r):
+        j = int(np.searchsorted(r, r[i] * 1.03, side="right"))
+        if j - i >= min_count:
+            out.append((float(np.median(r[i:j])), j - i))
+            i = j
+        else:
+            i += 1
+    return sorted(out, key=lambda t: -t[1])
+
+
+def door_reading(radii: Sequence[tuple[float, int]], pts_per_ft: float) -> Optional[float]:
+    """The door leaf width (ft) read at ``pts_per_ft``: the arc group nearest to 3'-0"."""
+    if not radii or not pts_per_ft or pts_per_ft <= 0:
+        return None
+    return min((r / pts_per_ft for r, _n in radii), key=lambda ft: abs(math.log(ft / DOOR_FT)))
+
+
 def calibrate(p1: Point, p2: Point, distance_ft: float) -> float:
     """Points per foot from two picked points a known real distance apart.
 
@@ -680,8 +909,10 @@ def infer_scale_from_dimensions(page: PageData, region: Optional[BBox] = None) -
         return None
 
 
-def _reconcile(s: ScaleInfo, measured: Optional[float], half: Optional[str]) -> ScaleInfo:
-    """Cross-check a written scale against the measured one (and the page format)."""
+def _reconcile(s: ScaleInfo, measured: Optional[float], half: Optional[str],
+               reduction: Optional[PrintReduction] = None) -> ScaleInfo:
+    """Cross-check a written scale against the measured one (and the page format, and the
+    print reduction read from the paper outline)."""
     if s.nts or not s.pts_per_ft:
         return s
     if measured is None or measured <= 0:
@@ -692,7 +923,9 @@ def _reconcile(s: ScaleInfo, measured: Optional[float], half: Optional[str]) -> 
     if abs(ratio - 1.0) <= 0.03:
         return replace(s, confidence=max(s.confidence, 0.97), warning=None)
     stated = s.text or describe_scale(s.pts_per_ft)
-    if abs(ratio / 0.5 - 1.0) <= 0.04:
+    if reduction is not None and abs(ratio / reduction.factor - 1.0) <= 0.04:
+        note = f" (a {reduction.paper.label} sheet printed to fit the page, reduced to {reduction.factor:.3f})"
+    elif abs(ratio / 0.5 - 1.0) <= 0.04:
         note = " (a half-size print)"
     elif abs(ratio / 2.0 - 1.0) <= 0.04:
         note = " (an enlarged print)"
@@ -806,6 +1039,9 @@ class _ViewDetector:
         cm = self.curve if len(self.xy) else np.zeros(0, bool)
         self.curve_mid = np.column_stack([(x1[cm] + x2[cm]) / 2, (y1[cm] + y2[cm]) / 2]) if len(self.xy) else np.zeros((0, 2))
         self._dims: Optional[_DimensionIndex] = None
+        self._reduction: Optional[PrintReduction] = None
+        self._reduction_done = False
+        self._arcs: Optional[np.ndarray] = None
         # Short tokens that can be view-bubble numbers ("1", "2A", "B"), found once.
         self.bubble_lines = [B for B in self.lines
                              if B.horizontal and _BUBBLE_RE.match(B.text.strip().upper()) and not self.excluded(B)]
@@ -822,6 +1058,98 @@ class _ViewDetector:
         except Exception:  # noqa: BLE001
             log.debug("dimension inference failed", exc_info=True)
             return None
+
+    def reduction(self) -> Optional[PrintReduction]:
+        """The page's print reduction from its drawn paper outline (a sheet printed to fit
+        smaller paper), or None. Computed once."""
+        if self._reduction_done:
+            return self._reduction
+        self._reduction_done = True
+        try:
+            self._reduction = self._find_reduction()
+        except Exception:  # noqa: BLE001 - the printed scale stays in force
+            log.exception("reading the paper outline failed on page %s", getattr(self.page, "index", "?"))
+            self._reduction = None
+        return self._reduction
+
+    def _find_reduction(self) -> Optional[PrintReduction]:
+        frame = _paper_frame(self.xy[~self.curve] if len(self.xy) else self.xy, self.W, self.H)
+        if frame is None:
+            return None
+        cap = self.cap_height()
+        found = paper_for_frame(frame[2] - frame[0], frame[3] - frame[1], cap)
+        if found is None:
+            return None
+        paper, k = found
+        if k >= 0.97:
+            return None  # printed full size: the printed scales hold
+        ratio = lettering_ratio(cap, k)
+        if ratio is not None and not (LETTERING_RULES_OUT[0] <= ratio <= LETTERING_RULES_OUT[1]):
+            log.info("page %s: a %s outline would mean lettering %.2fx the CAD standard; not used",
+                     getattr(self.page, "index", "?"), paper.name, ratio)
+            return None
+        agrees = ["lettering"] if ratio is not None and LETTERING_AGREES[0] <= ratio <= LETTERING_AGREES[1] else []
+        fmt = self.half or f"{self.W / 72.0:g}x{self.H / 72.0:g}"
+        return PrintReduction(factor=k, paper=paper, frame=frame, page_format=fmt, lettering=ratio, agrees=agrees)
+
+    def arcs(self) -> np.ndarray:
+        if self._arcs is None:
+            try:
+                self._arcs = _quarter_arcs(self.page)
+            except Exception:  # noqa: BLE001
+                log.debug("finding quarter arcs failed", exc_info=True)
+                self._arcs = np.zeros((0, 3))
+        return self._arcs
+
+    def _alternative_factors(self, factor: float) -> list[float]:
+        """Other reductions this page could have been printed at: none, half size, and
+        each standard sheet fitted to the page."""
+        long_pg, short_pg = max(self.W, self.H), min(self.W, self.H)
+        alts = {1.0, 0.5}
+        for p in PAPER_SIZES:
+            k = min(long_pg / (p.long_in * 72.0), short_pg / (p.short_in * 72.0))
+            if k < 0.97:
+                alts.add(round(k, 4))
+        return sorted(f for f in alts if abs(f / factor - 1.0) > 0.03)
+
+    def _frame_scale(self, s: ScaleInfo, bbox: BBox) -> Optional[ScaleInfo]:
+        """The printed scale ``s`` of a view at ``bbox`` corrected for the page's print
+        reduction (from the paper outline), cross-checked with the lettering and the door
+        swings in the view, or None when the page has no paper outline."""
+        red = self.reduction()
+        if red is None or not s.pts_per_ft or s.nts:
+            return None
+        k = red.factor
+        corrected = s.pts_per_ft * k
+        stated = s.text or describe_scale(s.pts_per_ft)
+        checks = list(red.agrees)
+        radii = door_radii(self.arcs(), bbox)
+        door_ft = door_reading(radii, corrected)
+        other: Optional[float] = None
+        if door_ft is not None and abs(door_ft / DOOR_FT - 1.0) <= DOOR_TOL:
+            checks.append("door swings")
+        elif radii:
+            r_main = radii[0][0]
+            for f in self._alternative_factors(k):
+                ft = r_main / (s.pts_per_ft * f)
+                if abs(ft / DOOR_FT - 1.0) <= 0.03:
+                    other = f
+                    break
+        fmt = red.page_format.replace("x", " × ")
+        warning = (f"This {fmt} sheet is a {red.paper.label} drawing printed to fit the page (reduced to "
+                   f"{k:.3f}), so lengths use {describe_scale(corrected)}, the printed {stated} × {k:.3f}.")
+        if other is not None:
+            confidence = 0.35
+            warning += (f" But the door swings read 3'-0\" only at {other:.3f} of the printed scale: calibrate a "
+                        "known dimension before relying on the lengths.")
+        else:
+            confidence = min(0.9, 0.6 + 0.15 * len(checks))
+            if checks:
+                agreeing = {("lettering",): "The lettering height agrees.", ("door swings",): "The door swings agree.",
+                            ("lettering", "door swings"): "The lettering height and the door swings agree."}
+                warning += " " + agreeing[tuple(checks)]
+            warning += " Calibrate a known dimension, such as a door, to confirm."
+        return replace(s, pts_per_ft=corrected, source="inferred", confidence=round(confidence, 2), warning=warning)
 
     def excluded(self, L: TextLine) -> bool:
         return any(b[0] <= L.cx <= b[2] and b[1] <= L.cy <= b[3] for b in self.excl)
@@ -880,7 +1208,173 @@ class _ViewDetector:
             self._mark_duplicates(out)
         except Exception:  # noqa: BLE001
             log.exception("comparing plan views failed on page %s", getattr(self.page, "index", "?"))
+        try:
+            out = self._with_matchlines(out)
+        except Exception:  # noqa: BLE001
+            log.exception("finding matchlines failed on page %s", getattr(self.page, "index", "?"))
         return out
+
+    # ------------------------------------------------------------------ matchlines
+    def _with_matchlines(self, views: list[View]) -> list[View]:
+        """``views`` plus the strip of each plan beyond a matchline, listed right before its
+        plan (so "first view containing the point" finds the strip) but numbered after all
+        the other views, so the plans keep their numbers."""
+        strips = self._matchline_views(views)
+        if not strips:
+            return views
+        out = list(views)
+        next_id = len(views)
+        for host_id, strip in strips:
+            at = next(i for i, v in enumerate(out) if v.id == host_id)
+            out.insert(at, replace(strip, id=next_id))
+            next_id += 1
+        return out
+
+    def _matchline_views(self, views: Sequence[View]) -> list[tuple[int, View]]:
+        """``(host plan id, strip view)`` per matchline: a long rule labelled MATCHLINE /
+        MATCH LINE (optionally "SEE SHEET P1.0B") across a scaled plan. The plan beyond it
+        is drawn again, and counted, on the sheet that continues the plan, so the strip on
+        the side away from the bulk of the plan's linework becomes a reference-only view
+        (``reference.kind="matchline"``): pipe drawn across the line is cut on it."""
+        own = _norm_sheet(self.tb.meta.sheet_number)
+        out: list[tuple[int, View]] = []
+        for L in self.lines:
+            if len(L.text) > 48 or self.excluded(L) or not self.in_drawing_area(L):
+                continue
+            m = _MATCHLINE_RE.match(L.text.upper())
+            if not m:
+                continue
+            sheet = None
+            for tok in re.split(r"[\s/:,()]+", m.group("rest")):
+                if tok and re.search(r"\d", tok) and match_sheet_number(tok) is not None and _norm_sheet(tok) != own:
+                    sheet = _norm_sheet(tok)
+                    break
+            rule = self._matchline_rule(L)
+            if rule is None:
+                continue
+            strip = self._matchline_strip(views, rule, L)
+            if strip is None:
+                continue
+            host, box = strip
+            if any(_inter_area(box, tuple(v.bbox)) > 0.5 * _area(box) for _h, v in out):
+                continue  # the same matchline labelled twice
+            where = f"sheet {sheet}" if sheet else "the sheet that continues this plan"
+            note = (f"The plan beyond the matchline is drawn again on {where}. Its items are shown here for "
+                    f"reference and counted there; they count here only if that sheet is left out of the takeoff.")
+            out.append((host.id, View(
+                id=-1, bbox=_round_box(box), title=f"Beyond the matchline (see {sheet})" if sheet else
+                "Beyond the matchline", number=None, kind="plan", scale=replace(host.scale),
+                reference={"kind": "matchline", "sheet": sheet, "view": None, "items": "all", "note": note},
+            )))
+        return out
+
+    def _matchline_rule(self, L: TextLine) -> Optional[tuple[bool, float, float, float]]:
+        """``(vertical, coordinate, start, end)`` of the long straight rule a matchline
+        label is written along (parallel to the text, beside it, starting at or passing it)."""
+        a = abs(float(L.angle)) % 180.0
+        if abs(a - 90.0) <= 2.0:
+            vertical = True
+        elif a <= 2.0 or a >= 178.0:
+            vertical = False
+        else:
+            return None
+        s = max(float(L.size), 1.0)
+        tc = L.cx if vertical else L.cy
+        runs = _rule_runs(self.xy[~self.curve] if len(self.xy) else self.xy, vertical, tc - 1.5 * s, tc + 1.5 * s,
+                          join_gap=1.5 * s, min_len=max(15.0 * s, 60.0))
+        t0, t1 = (L.bbox[1], L.bbox[3]) if vertical else (L.bbox[0], L.bbox[2])
+        da = self.layout.drawing_area
+        span = (da[3] - da[1]) if vertical else (da[2] - da[0])
+        best = None
+        for c, r0, r1 in runs:
+            if abs(c - tc) > 1.5 * s or max(r0 - t1, t0 - r1, 0.0) > 2.0 * s:
+                continue
+            if r1 - r0 >= 0.9 * span:
+                continue  # a sheet border or a grid line across the whole drawing
+            key = (round(abs(c - tc), 1), -(r1 - r0))  # the rule nearest the text, then the longest
+            if best is None or key < best[0]:
+                best = (key, c, r0, r1)
+        return None if best is None else (vertical, best[1], best[2], best[3])
+
+    def _matchline_strip(self, views: Sequence[View], rule: tuple[bool, float, float, float],
+                         label: TextLine) -> Optional[tuple[View, BBox]]:
+        """The host plan and the strip of it beyond the matchline ``rule`` (labelled by
+        ``label``): on the side with clearly less linework along the rule, out to where that
+        linework (or the plan, at a block of notes) stops."""
+        vertical, c, a, b = rule
+        size = float(label.size)
+        mid = (c, (a + b) / 2.0) if vertical else ((a + b) / 2.0, c)
+        hosts = [v for v in views if v.kind == "plan" and v.reference is None and v.scale.pts_per_ft
+                 and v.bbox[0] <= mid[0] <= v.bbox[2] and v.bbox[1] <= mid[1] <= v.bbox[3]]
+        if not hosts:
+            return None
+        host = min(hosts, key=lambda v: _area(tuple(v.bbox)))
+        hb = tuple(host.bbox)
+        if len(self.xy) == 0:
+            return None
+        x1, y1, x2, y2 = self.xy.T
+        ln = np.hypot(x2 - x1, y2 - y1)
+        along_m = ((y1 + y2) / 2.0) if vertical else ((x1 + x2) / 2.0)
+        perp_lo = np.minimum(x1, x2) if vertical else np.minimum(y1, y2)
+        perp_hi = np.maximum(x1, x2) if vertical else np.maximum(y1, y2)
+        lo_edge, hi_edge = (hb[0], hb[2]) if vertical else (hb[1], hb[3])
+        band = (along_m >= a) & (along_m <= b) & (perp_hi >= lo_edge) & (perp_lo <= hi_edge)
+        span = np.maximum(perp_hi - perp_lo, 1e-9)
+        # each piece's length on either side of the rule (lines crossing it count on both)
+        low_share = np.where(perp_hi - perp_lo > 0.5, np.clip((c - perp_lo) / span, 0.0, 1.0),
+                             ((perp_lo + perp_hi) / 2.0 < c).astype(float))
+        l_len = float((ln * low_share)[band].sum())
+        r_len = float((ln * (1.0 - low_share))[band].sum())
+        if max(l_len, r_len) <= 0 or min(l_len, r_len) > 0.5 * max(l_len, r_len):
+            return None  # no clear side for the bulk of the plan
+        far_low = l_len < r_len
+        # walk out from the rule until a clear gap: the plan stops there (notes, borders beyond)
+        sel = band & ((perp_lo <= c - 0.5) if far_low else (perp_hi >= c + 0.5))
+        cell = 2.0
+        depth = (c - lo_edge) if far_low else (hi_edge - c)
+        if depth <= cell:
+            return None
+        n = int(math.ceil(depth / cell))
+        occ = np.zeros(n + 1, dtype=bool)
+        lo_d = (c - perp_hi[sel]) if far_low else (perp_lo[sel] - c)
+        hi_d = (c - perp_lo[sel]) if far_low else (perp_hi[sel] - c)
+        for d0, d1 in zip(np.clip(lo_d, 0, depth), np.clip(hi_d, 0, depth)):
+            occ[int(d0 // cell): int(d1 // cell) + 1] = True
+        gap = max(6.0 * size, 20.0)
+        # a block of notes beyond the plan ends it too (long lines of text)
+        stop = depth
+        for T in self.lines:
+            if T is label or len(T.text) < 16 or len(T.text.split()) < 3:
+                continue
+            t_along = T.cy if vertical else T.cx
+            if not (a <= t_along <= b):
+                continue
+            t_lo, t_hi = (T.bbox[0], T.bbox[2]) if vertical else (T.bbox[1], T.bbox[3])
+            d = (c - t_hi) if far_low else (t_lo - c)
+            if d > 0:
+                stop = min(stop, d)
+        run, reach = 0, 0
+        for i, o in enumerate(occ):
+            if i * cell >= stop:
+                break
+            if o:
+                run, reach = 0, i + 1
+            else:
+                run += 1
+                if run * cell >= gap:
+                    break
+        dist = min(stop, reach * cell + 0.5 * size)
+        if dist <= 0:
+            return None
+        if dist > MATCHLINE_MAX_OVERLAP_FT * float(host.scale.pts_per_ft):
+            return None  # the plan goes on well past the line: both sides are drawn here (an overall plan)
+        pad = float(size)
+        a0, a1 = max(hb[1] if vertical else hb[0], a - pad), min(hb[3] if vertical else hb[2], b + pad)
+        if vertical:
+            box = (c - dist, a0, c, a1) if far_low else (c, a0, c + dist, a1)
+        else:
+            box = (a0, c - dist, a1, c) if far_low else (a0, c, a1, c + dist)
+        return host, box
 
     def _container(self, views: Sequence[View], box: BBox) -> Optional[View]:
         """The smallest plan / other view holding most of ``box``."""
@@ -1198,11 +1692,15 @@ class _ViewDetector:
             s = ScaleInfo()
         if s.pts_per_ft and not s.nts:
             measured = self.measured(bbox)
-            if measured is None and self.half and s.source == "text":
-                reduced = _reduced_print(s, self.cap_height(), self.half)
-                if reduced is not None:
-                    return reduced
-            s = _reconcile(s, measured, self.half)
+            if measured is None and s.source == "text":
+                framed = self._frame_scale(s, bbox)
+                if framed is not None:
+                    return framed
+                if self.half:
+                    reduced = _reduced_print(s, self.cap_height(), self.half)
+                    if reduced is not None:
+                        return reduced
+            s = _reconcile(s, measured, self.half, self.reduction() if measured is not None else None)
         return s
 
     def cap_height(self, region: Optional[BBox] = None) -> Optional[float]:
@@ -1231,7 +1729,10 @@ class _ViewDetector:
         if sheet_scale is not None:
             s = replace(sheet_scale)
             if s.pts_per_ft:
-                s = _reconcile(s, self.measured(da), self.half)
+                m = self.measured(da)
+                framed = self._frame_scale(s, da) if m is None and s.source == "text" else None
+                s = framed if framed is not None else _reconcile(s, m, self.half,
+                                                                  self.reduction() if m is not None else None)
             kind = kind_for(bool(s.pts_per_ft))
             return [View(id=0, bbox=_round_box(da), title=None, number=None, kind=kind, scale=s)]  # type: ignore[arg-type]
         if self.lines and len(self.xy):
@@ -1599,6 +2100,44 @@ class _ViewDetector:
         return drop
 
 
+def _rule_runs(xy: np.ndarray, vertical: bool, c_lo: float, c_hi: float, join_gap: float,
+               min_len: float) -> list[tuple[float, float, float]]:
+    """Straight vertical (or horizontal) rules at a coordinate in ``[c_lo, c_hi]``:
+    ``(coordinate, start, end)``, collinear pieces (same coordinate within 0.4 pt) joined
+    across gaps up to ``join_gap``, at least ``min_len`` long."""
+    if len(xy) == 0:
+        return []
+    x1, y1, x2, y2 = xy.T
+    if vertical:
+        c, a, b, ok = (x1 + x2) / 2.0, np.minimum(y1, y2), np.maximum(y1, y2), np.abs(x2 - x1) <= 0.3
+    else:
+        c, a, b, ok = (y1 + y2) / 2.0, np.minimum(x1, x2), np.maximum(x1, x2), np.abs(y2 - y1) <= 0.3
+    ok &= (c >= c_lo) & (c <= c_hi) & (b - a >= 0.5)
+    c, a, b = c[ok], a[ok], b[ok]
+    if len(c) == 0:
+        return []
+    order = np.argsort(c, kind="stable")
+    c, a, b = c[order], a[order], b[order]
+    out: list[tuple[float, float, float]] = []
+    i = 0
+    while i < len(c):
+        j = int(np.searchsorted(c, c[i] + 0.4, side="right"))
+        o = np.argsort(a[i:j])
+        aa, bb, cc = a[i:j][o], b[i:j][o], float(np.median(c[i:j]))
+        r0, r1 = float(aa[0]), float(bb[0])
+        for p, q in zip(aa[1:], bb[1:]):
+            if p <= r1 + join_gap:
+                r1 = max(r1, float(q))
+            else:
+                if r1 - r0 >= min_len:
+                    out.append((cc, r0, r1))
+                r0, r1 = float(p), float(q)
+        if r1 - r0 >= min_len:
+            out.append((cc, r0, r1))
+        i = j
+    return out
+
+
 def _label_boxes(plab: np.ndarray, pts: np.ndarray, nlab: int) -> np.ndarray:
     """Per-label bounding boxes ``(nlab + 1, 4)`` of the points carrying each label
     (``inf`` rows for labels without points)."""
@@ -1829,6 +2368,10 @@ def _row_bands(mask: np.ndarray, min_rows: float, tol: float = 2.0) -> list[tupl
     return [(b[0], b[1], b[2], b[3]) for b in out]
 
 
+#: A sheet split at a matchline shows a few feet of the next sheet's area beyond the line;
+#: a plan drawn further past it shows both sides (an overall plan with the split marked).
+MATCHLINE_MAX_OVERLAP_FT = 20.0
+_MATCHLINE_RE = re.compile(r"^\s*MATCH\s*-?\s*LINE\b[\s:.\-]*(?P<rest>.*)$")
 _CALLOUT_TEXT_RE = re.compile(r"\bENLARGED\b|\bSEE\b|\bREFER\b")
 
 

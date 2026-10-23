@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { ViewOut } from '@/api/types';
 
 import {
+  disciplineDesignator,
   itemReference,
   normalizeSheetNumber,
   referenceLabel,
   referencePipeReasons,
+  referencePlace,
   referenceRule,
 } from './referenceViews';
 
@@ -74,5 +76,35 @@ describe('referenceRule', () => {
       'Riser diagrams and details repeat the plans; their pipe is not counted',
     ]);
     expect(normalizeSheetNumber(' p-1.1 ')).toBe('P1.1');
+  });
+});
+
+describe('matchline strips', () => {
+  const strip = (sheetRef: string | null) =>
+    view(5, {
+      reference: { kind: 'matchline', sheet: sheetRef, view: null, items: 'all', note: '' },
+    });
+
+  it('are reference while a sheet that continues the plan is in the takeoff', () => {
+    const a = { sheet_number: 'P1.0A', views: [view(0), strip(null)] };
+    expect([...referenceRule(a, ['P1.0A', 'P1.0B']).all.keys()]).toEqual([5]);
+    expect(referenceRule(a, ['P1.0A', 'M1.0A']).all.size).toBe(0); // another discipline only
+    expect(referenceRule(a, ['P1.0A']).all.size).toBe(0); // the plan's only sheet
+    const named = { sheet_number: 'P1.0A', views: [view(0), strip('P1.0B')] };
+    expect([...referenceRule(named, ['P1.0A', 'P1.0B']).all.keys()]).toEqual([5]);
+    expect(referenceRule(named, ['P1.0A', 'P1.1']).all.size).toBe(0);
+    expect(disciplineDesignator('mp-1.0')).toBe('MP');
+  });
+
+  it('say where the strip is counted', () => {
+    expect(referenceLabel(strip('P1.0B').reference!)).toBe(
+      'Beyond the matchline, counted on P1.0B',
+    );
+    expect(referenceLabel(strip(null).reference!)).toBe(
+      'Beyond the matchline, counted on the sheet that continues the plan',
+    );
+    expect(referencePlace(strip(null).reference!)).toBe('the sheet that continues the plan');
+    expect(referencePlace(fixturesDup.reference!)).toBe('the other plan of these rooms');
+    expect(referencePlace(enlarged.reference!)).toBe('P1.1');
   });
 });

@@ -7,6 +7,10 @@ A view is *reference-only* when its items are counted elsewhere:
   are shown on the drawing but left out of the takeoff **while the enlarged plan's sheet**
   (``sheet``) **is included in the takeoff**; without that sheet they count normally, so
   nothing is lost when only the main plan is uploaded.
+* ``kind="matchline"`` -- the strip of a plan beyond a matchline: the plan continues on
+  another sheet, which draws (and counts) that strip again. Reference-only while the
+  continuing sheet is in the takeoff: ``sheet`` when the matchline names it ("MATCHLINE -
+  SEE P1.0B"), otherwise any other sheet of the same discipline designator ("P" of "P1.0A").
 * ``kind="duplicate"`` -- a second plan of the same rooms on the same sheet (the
   "partial water" and "partial waste & vent" plans of one restroom). ``view`` is the view
   whose items count. ``items="fixtures"`` when the two plans show different piping
@@ -24,16 +28,16 @@ from typing import Any, Iterable, Literal, Optional
 
 from pydantic import BaseModel
 
-__all__ = ["REPEAT_VIEW_KINDS", "ViewReference", "fixture_repeats", "normalize_sheet_number", "reference_view_ids",
-           "uncounted_pipe_view_ids"]
+__all__ = ["REPEAT_VIEW_KINDS", "ViewReference", "discipline_designator", "fixture_repeats", "normalize_sheet_number",
+           "reference_view_ids", "uncounted_pipe_view_ids"]
 
 #: Riser diagrams and details repeat the plans: their auto-detected items never count.
 REPEAT_VIEW_KINDS = frozenset({"riser", "detail"})
 
 
 class ViewReference(BaseModel):
-    kind: Literal["enlarged", "duplicate"] = "enlarged"
-    sheet: Optional[str] = None  # enlarged plan's sheet number ("P1.1"); kind="enlarged"
+    kind: Literal["enlarged", "duplicate", "matchline"] = "enlarged"
+    sheet: Optional[str] = None  # enlarged plan's / continuing sheet's number ("P1.1"); enlarged, matchline
     view: Optional[int] = None  # the view whose items count (same sheet); kind="duplicate"
     items: Literal["all", "fixtures"] = "all"  # which items repeat
     #: items="fixtures": the fixture tags drawn on both plans (untagged symbol fixtures
@@ -46,6 +50,19 @@ class ViewReference(BaseModel):
 def normalize_sheet_number(number: Optional[str]) -> str:
     """'P-1.1', 'p1.1 ', 'P1.1' -> 'P1.1' (comparison key for sheet references)."""
     return re.sub(r"[\s\-_]+", "", (number or "").upper())
+
+
+def discipline_designator(number: Optional[str]) -> str:
+    """The letters a sheet number starts with ('P' of 'P1.0A', 'MP' of 'MP-1.0')."""
+    m = re.match(r"[A-Z]+", normalize_sheet_number(number))
+    return m.group(0) if m else ""
+
+
+def _continued_in(own: str, numbers: set[str]) -> bool:
+    """A matchline that names no sheet: is another sheet of the same discipline included?"""
+    others = numbers - {own}
+    d = discipline_designator(own)
+    return any(discipline_designator(n) == d for n in others) if d else bool(others)
 
 
 def _get(obj: Any, name: str) -> Any:
@@ -68,10 +85,13 @@ def reference_view_ids(views: Iterable[Any], sheet_number: Optional[str], includ
         if not ref or not isinstance(vid, int):
             continue
         kind, items = _get(ref, "kind"), _get(ref, "items") or "all"
-        if kind == "enlarged":
+        if kind == "enlarged" or (kind == "matchline" and _get(ref, "sheet")):
             target = normalize_sheet_number(_get(ref, "sheet"))
             if not target or target == own or target not in numbers:
-                continue  # the enlarged plan is not in the takeoff: these items count here
+                continue  # the enlarged / continuing plan is not in the takeoff: these items count here
+        elif kind == "matchline":
+            if not _continued_in(own, numbers):
+                continue  # no sheet in the takeoff continues this plan
         elif kind != "duplicate":
             continue
         if items == "fixtures":

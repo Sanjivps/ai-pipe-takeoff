@@ -4,6 +4,9 @@
  *
  * - `enlarged`: the area of a main plan drawn enlarged on another sheet. Its auto-detected
  *   items count on that sheet while it is in the takeoff; otherwise they count here.
+ * - `matchline`: the strip of a plan beyond a matchline, drawn again on the sheet that
+ *   continues the plan. Its items count there while that sheet is in the takeoff (`sheet`
+ *   when the matchline names it, otherwise any other sheet with the same discipline letters).
  * - `duplicate`: a second plan of the same rooms on this sheet. `items: 'all'` repeats
  *   everything; `items: 'fixtures'` repeats only the fixtures (tags in `tags`, or all of them).
  *
@@ -16,10 +19,26 @@ export function normalizeSheetNumber(n: string | null | undefined): string {
   return (n ?? '').toUpperCase().replace(/[\s\-_]+/g, '');
 }
 
+/** The letters a sheet number starts with ('P' of 'P1.0A'), as the backend. */
+export function disciplineDesignator(n: string | null | undefined): string {
+  return /^[A-Z]+/.exec(normalizeSheetNumber(n))?.[0] ?? '';
+}
+
 /** Short reason shown next to an item or a figure: "Shown for reference, counted on P1.1". */
 export function referenceLabel(ref: ViewReference): string {
   if (ref.kind === 'enlarged' && ref.sheet) return `Shown for reference, counted on ${ref.sheet}`;
+  if (ref.kind === 'matchline')
+    return ref.sheet
+      ? `Beyond the matchline, counted on ${ref.sheet}`
+      : 'Beyond the matchline, counted on the sheet that continues the plan';
   return 'Shown for reference, counted once on the other plan of these rooms';
+}
+
+/** Where a reference view's items are counted, for "counted on …" sentences. */
+export function referencePlace(ref: ViewReference): string {
+  if ((ref.kind === 'enlarged' || ref.kind === 'matchline') && ref.sheet) return ref.sheet;
+  if (ref.kind === 'matchline') return 'the sheet that continues the plan';
+  return 'the other plan of these rooms';
 }
 
 export interface ReferenceRule {
@@ -41,9 +60,13 @@ export function referenceRule(
   for (const v of sheet.views ?? []) {
     const ref = v.reference;
     if (!ref) continue;
-    if (ref.kind === 'enlarged') {
+    if (ref.kind === 'enlarged' || (ref.kind === 'matchline' && ref.sheet)) {
       const target = normalizeSheetNumber(ref.sheet);
       if (!target || target === own || !numbers.has(target)) continue; // counts here
+    } else if (ref.kind === 'matchline') {
+      const d = disciplineDesignator(own);
+      const others = [...numbers].filter((n) => n !== own);
+      if (!(d ? others.some((n) => disciplineDesignator(n) === d) : others.length > 0)) continue;
     } else if (ref.kind !== 'duplicate') continue;
     (ref.items === 'fixtures' ? rule.fixtures : rule.all).set(v.id, ref);
   }

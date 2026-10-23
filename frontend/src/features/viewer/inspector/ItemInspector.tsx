@@ -18,7 +18,7 @@ import {
   Switch,
 } from '@/components/ui';
 import { formatPercent } from '@/lib/format';
-import { itemReference } from '@/lib/referenceViews';
+import { itemReference, referencePlace } from '@/lib/referenceViews';
 import { HistoryList } from '@/features/history/HistoryList';
 import { UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { COMPONENT_TYPES, RISER_TYPE } from '@/api/typesRisers';
@@ -72,9 +72,9 @@ function ReviewNotice({ entry, counts }: { entry: AnyItem; counts: boolean }) {
   if (!counts) {
     const ref = itemReference(reference, entry.kind, entry.item);
     const where = ref
-      ? ref.kind === 'enlarged' && ref.sheet
-        ? `Fix it on ${ref.sheet}, where it is counted.`
-        : 'Fix it on the other plan, where it is counted.'
+      ? ref.kind === 'duplicate'
+        ? 'Fix it on the other plan, where it is counted.'
+        : `Fix it on ${referencePlace(ref)}, where it is counted.`
       : 'It is not in the takeoff, so it doesn’t need review here.';
     return (
       <p className="pl-6 text-xs text-ink-subtle">
@@ -109,10 +109,7 @@ function ReferenceNotice({ entry, counts }: { entry: AnyItem; counts: boolean })
       </p>
     );
   }
-  const where =
-    ref.kind === 'enlarged' && ref.sheet
-      ? `Reference only, counted on ${ref.sheet}`
-      : 'Reference only, counted on the other plan of these rooms';
+  const where = `Reference only, counted on ${referencePlace(ref)}`;
   return (
     <p role="note" className="flex items-start gap-2 text-sm text-ink-muted">
       <Info className="mt-0.5 size-4 shrink-0 text-ink-subtle" aria-hidden="true" />

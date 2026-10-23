@@ -100,7 +100,7 @@ import logging
 import math
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional, Sequence
 
 import cv2
@@ -664,12 +664,16 @@ def trace_image(
         texts += extra
         clock("gaps")
 
+    outline = _paper_outline(lines, w, h)
     lines = _drop_sheet_border(lines, w, h)
     lines = _join_along_shapes(lines, shapes, s)
     scalloped, crowded = _dirty_breaks(lines, ink, s)
     for i in np.flatnonzero(scalloped):
         lines[i].layer = LAYER_CLOUD
     stats.background = tag_background(lines, shapes, texts, s, cap, w, h, crowded=crowded)
+    for ln in outline:  # kept for the scale (scale_views reads the print reduction from it), never pipe
+        ln.layer = LAYER_FRAME
+    lines = [*lines, *outline]
     clock("background")
     styles, paths, segments = _assemble(lines, shapes, sx, sy)
     stats.segments = sum(1 for p in paths if not p.closed)
@@ -1669,6 +1673,40 @@ def _drop_sheet_border(lines: list[_Line], w: int, h: int) -> list[_Line]:
     return [ln for ln in out if not (min(ln.x1, ln.x2) >= cut_x - tol or min(ln.y1, ln.y2) >= cut_y - tol)]
 
 
+#: A paper outline: two rules running edge to edge (share of the page side; a border keeps a
+#: margin) placed symmetrically (within this share of the page side) about the page centre.
+OUTLINE_SPAN, OUTLINE_SYMMETRY = 0.98, 0.01
+
+
+def _paper_outline(lines: Sequence[_Line], w: int, h: int) -> list[_Line]:
+    """The two sides of a smaller sheet printed fit to the page (a 30 x 42 sheet on 11 x 17
+    paper: two rules running the page's full height, centred, with nothing outside them):
+    copies of those strokes, or [] (the sheet border is dropped with the rest)."""
+    for vertical in (True, False):
+        side, across = (h, w) if vertical else (w, h)
+        rules = []
+        for ln in lines:
+            if (abs(ln.x2 - ln.x1) <= abs(ln.y2 - ln.y1)) != vertical:
+                continue
+            span = abs(ln.y2 - ln.y1) if vertical else abs(ln.x2 - ln.x1)
+            if span >= OUTLINE_SPAN * side:
+                rules.append((((ln.x1 + ln.x2) if vertical else (ln.y1 + ln.y2)) / 2.0, ln))
+        if len(rules) < 2:
+            continue
+        lo, hi = min(rules, key=lambda r: r[0]), max(rules, key=lambda r: r[0])
+        if lo[0] >= 0.25 * across or hi[0] <= 0.75 * across or lo[0] < 0.01 * across:
+            continue
+        if abs(lo[0] - (across - hi[0])) > OUTLINE_SYMMETRY * across:
+            continue
+        outside = sum(1 for ln in lines
+                      if (max(ln.x1, ln.x2) if vertical else max(ln.y1, ln.y2)) < lo[0] - 2.0
+                      or (min(ln.x1, ln.x2) if vertical else min(ln.y1, ln.y2)) > hi[0] + 2.0)
+        if outside > max(3, 0.005 * len(lines)):
+            continue
+        return [replace(lo[1]), replace(hi[1])]
+    return []
+
+
 #: A sheet-spanning separator this far across the page (share of the side) cuts off a
 #: title block column (right) or strip (bottom).
 TITLE_BLOCK_ZONE = (0.78, 0.97)
@@ -1712,6 +1750,8 @@ BACKGROUND_FILTER = True
 #: for pipe, and the estimator sees them (and can override them) in the Line styles panel.
 LAYER_GRID, LAYER_WALL, LAYER_OUTLINE, LAYER_DUCT = "SCAN-GRID", "SCAN-WALL", "SCAN-FIXT-OUTLINE", "SCAN-DUCT"
 LAYER_SYMBOL, LAYER_ANNO, LAYER_CLOUD = "SCAN-SYMB", "SCAN-ANNO", "SCAN-REVS"
+#: The paper outline of a sheet printed fit to smaller paper (:func:`_paper_outline`).
+LAYER_FRAME = "SCAN-FRAME"
 #: Grid bubbles: round closed shapes of this radius (pt) with a stroke leaving them along a
 #: radius; every stroke of that family within GRID_AXIS_PT of the axis is grid, when they
 #: add up to GRID_MIN_SPAN of the page side.
