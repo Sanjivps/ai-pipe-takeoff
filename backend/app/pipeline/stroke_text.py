@@ -27,8 +27,10 @@ How (:func:`read_stroked_text`)
    letter. Chains that touch form a glyph (the three strokes of an ``H``). Glyphs of
    similar size in rows or columns with letter-sized gaps are text lines
    (``ocr_text.glyph_lines``); rows of single straight strokes are hatching, dashes or
-   ticks, not text. A lone glyph near the page's lettering height is kept too (a grid
-   bubble's letter, a keyed-note number).
+   ticks, not text. Punctuation is judged against the line it stands in, not against the
+   sheet's lettering (:func:`_attach_punctuation`): the point of a large sheet number joins
+   its line although it is as large as a letter of the notes. A lone glyph near the page's
+   lettering height is kept too (a grid bubble's letter, a keyed-note number).
 2. **Regions**: text lines of similar height close to each other form one region (a
    paragraph, a title block cell, a scale note with its wide spaces), so a line is read
    whole. Glyphs in no line (punctuation, quote marks, a dash, the digit after a decimal
@@ -42,23 +44,26 @@ How (:func:`read_stroked_text`)
 4. **Read** the mosaic with ``ocr_text.read_page_image_cached`` (both orientations, the
    glyph-line pass for text the detector misses, the same cleanup and the same on-disk
    cache); a read with fewer letters than the letter-sized glyphs under it is recognized
-   again straight from those glyphs (the detector boxes short tags badly). Every span is
-   mapped back to its region: box, size and angle like a span of the vector text layer.
+   again straight from those glyphs (the detector boxes short tags badly), and a scale
+   note's dropped foot / inch marks are restored as on a scan. Every span is mapped back
+   to its region: box, size and angle like a span of the vector text layer.
 5. **Consume**: the strokes a span covers (center inside the span box, no larger than
    :data:`CONSUME_SIZE_EM` of its cap height: tag ovals, boxes and symbols around the text
    stay) leave the page geometry (:func:`strip_text_strokes`), so letters no longer pass
    for pipe pieces or fixture symbols. Single characters are added as text (letters and
    digits other than O / 0, no taller than :data:`LONE_SIZE_RANGE` allows) but their
-   strokes are kept: a one-letter read of a symbol or a pipe tee must not erase it. So are
-   the strokes under a short read at a lettering height no longer read on the sheet has
-   (:data:`COMMON_HEIGHT_CHARS`) or drawn with pens no other read uses: symbols in a row
-   can read as "88", "TI" or "XXXX".
+   strokes are kept: a one-letter read of a symbol or a pipe tee must not erase it. Every
+   other read must be lettered at a height the sheet's word-like reads use
+   (:data:`COMMON_HEIGHT_CHARS`, :func:`_corroborated`); a short one (a tag, or symbols and
+   linework read as "88", "IIT", "XXXX") also with the pens they use. Otherwise it is
+   added as text and its strokes stay.
 """
 from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from typing import Optional, Sequence
 
 import cv2
@@ -89,10 +94,13 @@ GLYPH_TOUCH_EM = 0.05
 #: Glyphs of one text line differ in size by at most this factor (punctuation, smaller
 #: than that, joins the line's region afterwards).
 LINE_SIZE_RATIO = 1.8
-#: A lone glyph (in no text line) is read when its size is within this factor of the
-#: page's lettering height and it has at least :data:`LONE_MIN_SEGMENTS` segments.
+#: A lone glyph (in no text line) is read when it has at least :data:`LONE_MIN_SEGMENTS`
+#: segments and its size is within this factor of the page's lettering height ...
 LONE_SIZE_RANGE = (0.6, 2.5)
 LONE_MIN_SEGMENTS = 2
+#: ... or at any size, when a glyph of its size stands closer than this many of its sizes
+#: (letters too widely spaced to form a line).
+LOOSE_REACH_EM = 1.0
 #: Text lines of heights within this ratio and this many cap heights apart are one region.
 REGION_LINK_EM = 4.0
 REGION_HEIGHT_RATIO = 1.6
@@ -100,6 +108,22 @@ REGION_HEIGHT_RATIO = 1.6
 #: box, in this many rounds.
 FREE_REACH_EM = 1.0
 FREE_ROUNDS = 2
+#: A glyph in no line, no larger than this share of a line's lettering height, inside the
+#: line's band across (this many of its cap heights of slack) and within
+#: :data:`FREE_REACH_EM` of its ends, is punctuation of that line (a decimal point, comma,
+#: quote mark, hyphen), however large it is next to the sheet's other lettering.
+PUNCT_SIZE_SHARE = 0.6
+PUNCT_BAND_EM = 0.25
+#: ... and that has no glyph of its own size (within :data:`LINE_SIZE_RATIO`) closer than
+#: this many of its sizes: that would make it a letter of smaller text next to the line.
+PUNCT_ALONE_EM = 2.0
+#: A gap between letters of a read of at least this many cap heights, and wider than the
+#: read's usual letter gap by this many, is a word space the OCR may have dropped.
+#: Letters no read covers, this many cap heights past the end of a read on its row, are
+#: counted with it when deciding to read it again from its glyphs.
+REREAD_REACH_EM = 1.5
+SPACE_GAP_EM = 0.45
+SPACE_EXTRA_EM = 0.4
 #: Margin around a region in the mosaic (cap heights).
 REGION_PAD_EM = 0.6
 #: Cap height of the lettering in the rendered mosaic (px) and the scale bounds (px / pt).
@@ -118,13 +142,17 @@ MOSAIC_WIDTH_PX = 4096
 #: :data:`STRIP_MARGIN_EM` font sizes and its box is no larger than this many cap heights.
 CONSUME_SIZE_EM = 1.5
 STRIP_MARGIN_EM = 0.15
-#: A read of fewer letters / digits than this consumes its strokes only when longer reads
-#: of the sheet, :data:`COMMON_HEIGHT_CHARS` characters at least, are lettered at its height
-#: (within :data:`COMMON_HEIGHT_RATIO`): drawings use a few lettering heights, symbols come
-#: in any size.
-SHORT_READ_CHARS = 3
+#: A read of fewer letters / digits than this (or of at most :data:`REPEAT_READ_DISTINCT`
+#: different ones) is weak: it consumes its strokes only when word-like reads of the sheet,
+#: :data:`COMMON_HEIGHT_CHARS` letters / digits at least, are lettered at its height (within
+#: :data:`COMMON_HEIGHT_RATIO`) and its pens are theirs. A word-like read consumes when its
+#: height is within :data:`COMMON_FAR_RATIO` of such a common lettering height. Drawings use
+#: a few lettering heights and pens; symbols and linework misread as text come in any size.
+SHORT_READ_CHARS = 6
+REPEAT_READ_DISTINCT = 2
 COMMON_HEIGHT_CHARS = 12
 COMMON_HEIGHT_RATIO = 1.25
+COMMON_FAR_RATIO = 2.0
 #: Single characters read from a lone glyph: letters and digits only, not O / 0 (circles).
 _LONE_TEXT = set("ABCDEFGHIJKLMNPQRSTUVWXYZ123456789")
 
@@ -284,14 +312,148 @@ def stroke_glyphs(page: PageData, seg_ids: Optional[np.ndarray] = None) -> Optio
     out.cap = float(np.median(sizes[in_line]))
     grouped = np.zeros(n_glyphs, dtype=bool)
     grouped[in_line] = True
+    out.lines = lines = _attach_punctuation(gboxes, sizes, lines, grouped, boxes[frame])
     lo, hi = LONE_SIZE_RANGE
-    out.lone = np.flatnonzero(~grouped & (sizes >= lo * out.cap) & (sizes <= hi * out.cap)
-                              & (gsegs >= LONE_MIN_SEGMENTS))
+    lone = ~grouped & (gsegs >= LONE_MIN_SEGMENTS)
+    near_cap = (sizes >= lo * out.cap) & (sizes <= hi * out.cap)
+    out.lone = np.flatnonzero(lone & (near_cap | _loosely_lettered(gboxes, sizes, lone & ~near_cap)))
+    return out
+
+
+def _loosely_lettered(gboxes: np.ndarray, sizes: np.ndarray, which: np.ndarray) -> np.ndarray:
+    """Glyphs (of ``which``) with a glyph of their own size (within :data:`LINE_SIZE_RATIO`)
+    closer than :data:`LOOSE_REACH_EM` of their size: letters of lettering spaced too widely
+    to stand in a line, at a height other than the sheet's usual one (a large project name
+    drawn with wide tracking)."""
+    out = np.zeros(len(gboxes), dtype=bool)
+    cand = np.flatnonzero(which)
+    if not len(cand):
+        return out
+    reach = LOOSE_REACH_EM * sizes[cand]
+    b = gboxes[cand]
+    around = shapely.box(b[:, 0] - reach, b[:, 1] - reach, b[:, 2] + reach, b[:, 3] + reach)
+    ci, gj = shapely.STRtree(shapely.box(*gboxes.T)).query(around, predicate="intersects")
+    a_, b_ = sizes[cand[ci]], sizes[gj]
+    alike = (gj != cand[ci]) & (np.maximum(a_, b_) <= LINE_SIZE_RATIO * np.maximum(np.minimum(a_, b_), 1e-9))
+    out[cand[ci[alike]]] = True
+    return out
+
+
+def _attach_punctuation(gboxes: np.ndarray, sizes: np.ndarray, lines: list[tuple[np.ndarray, bool]],
+                        grouped: np.ndarray, frames: np.ndarray) -> list[tuple[np.ndarray, bool]]:
+    """Glyphs in no line that are punctuation of a line next to them join that line.
+
+    A decimal point, comma, quote mark or hyphen is much smaller than the letters of its
+    line, so the line grouping (glyphs of similar size) leaves it out. Measured against the
+    sheet's typical lettering it can still look like a letter of its own: the point of a
+    17 pt sheet number is about as large as the 1.4 pt lettering of the notes, and read on
+    its own it splits "P1.0" into "P1" and "0". So it is judged against the lines next to
+    it. A glyph is punctuation of a line when it is
+
+    * no larger than :data:`PUNCT_SIZE_SHARE` of the line's lettering height, inside the
+      line's band across (:data:`PUNCT_BAND_EM` cap heights of slack) and at most
+      :data:`FREE_REACH_EM` cap heights beyond its ends;
+    * not letter-sized (within :data:`LINE_SIZE_RATIO`) for another line within that
+      line's :data:`FREE_REACH_EM`: then it is a letter of that smaller text ("VS-1");
+    * alone at its size: no glyph of its own size closer than :data:`PUNCT_ALONE_EM` of
+      it (the letters of a small, widely spaced word stand next to each other).
+
+    * in the same frame as the line, or both in none (``frames``: boxes of the frames
+      around text): a tag letter in its oval is no mark of the text or of the large
+      linework passing for a "line" around it.
+
+    It joins the line whose letters are nearest, never one with a letter around it.
+    ``grouped`` is updated in place."""
+    free = np.flatnonzero(~grouped)
+    if not len(free) or not lines:
+        return lines
+    caps = np.asarray([_line_cap(sizes[idx]) for idx, _v in lines])
+    lb = np.asarray([(gboxes[idx, 0].min(), gboxes[idx, 1].min(), gboxes[idx, 2].max(), gboxes[idx, 3].max())
+                     for idx, _v in lines])
+    vertical = np.asarray([v for _idx, v in lines], dtype=bool)
+    along, across = FREE_REACH_EM * caps, PUNCT_BAND_EM * caps
+    rx, ry = np.where(vertical, across, along), np.where(vertical, along, across)
+    zones = shapely.box(lb[:, 0] - rx, lb[:, 1] - ry, lb[:, 2] + rx, lb[:, 3] + ry)
+    gb = gboxes[free]
+    gx, gy = (gb[:, 0] + gb[:, 2]) / 2.0, (gb[:, 1] + gb[:, 3]) / 2.0
+    points = shapely.points(gx, gy)
+    gi, li = shapely.STRtree(zones).query(points, predicate="within")
+    small = sizes[free[gi]] <= PUNCT_SIZE_SHARE * caps[li]
+    gi, li = gi[small], li[small]
+    if len(gi) and len(frames):
+        held = _enclosure(frames, gx[gi], gy[gi])
+        same = held == _enclosure(frames, (lb[li, 0] + lb[li, 2]) / 2.0, (lb[li, 1] + lb[li, 3]) / 2.0)
+        gi, li = gi[same], li[same]
+    if not len(gi):
+        return lines
+    cand = np.unique(gi)
+    letter = np.zeros(len(free), dtype=bool)
+    # letter-sized for a line it stands next to
+    reach = FREE_REACH_EM * caps
+    near = shapely.box(lb[:, 0] - reach, lb[:, 1] - reach, lb[:, 2] + reach, lb[:, 3] + reach)
+    ci, lj = shapely.STRtree(near).query(points[cand], predicate="within")
+    a_, b_ = sizes[free[cand[ci]]], caps[lj]
+    letter[cand[ci[np.maximum(a_, b_) <= LINE_SIZE_RATIO * np.maximum(np.minimum(a_, b_), 1e-9)]]] = True
+    # a glyph of its own size next to it
+    reach = PUNCT_ALONE_EM * sizes[free[cand]]
+    around = shapely.box(gb[cand, 0] - reach, gb[cand, 1] - reach, gb[cand, 2] + reach, gb[cand, 3] + reach)
+    ci, gj = shapely.STRtree(shapely.box(*gboxes.T)).query(around, predicate="intersects")
+    a_, b_ = sizes[free[cand[ci]]], sizes[gj]
+    alike = (gj != free[cand[ci]]) & (np.maximum(a_, b_) <= LINE_SIZE_RATIO * np.maximum(np.minimum(a_, b_), 1e-9))
+    letter[cand[ci[alike]]] = True
+    keep = ~letter[gi]
+    gi, li = gi[keep], li[keep]
+    if not len(gi):
+        return lines
+    best: dict[int, tuple[float, int]] = {}
+    for a, k in zip(gi.tolist(), li.tolist()):
+        own = gboxes[lines[k][0]]
+        x0, y0, x1, y1 = gb[a]
+        if ((own[:, 0] < gx[a]) & (gx[a] < own[:, 2]) & (own[:, 1] < gy[a]) & (gy[a] < own[:, 3])).any():
+            continue  # inside one of the line's glyphs: a mark of something else (a symbol's)
+        dx = np.maximum(np.maximum(own[:, 0] - x1, x0 - own[:, 2]), 0.0)
+        dy = np.maximum(np.maximum(own[:, 1] - y1, y0 - own[:, 3]), 0.0)
+        d = float(np.hypot(dx, dy).min())  # to the line's nearest letter (pt)
+        if a not in best or d < best[a][0]:
+            best[a] = (d, k)
+    extra: dict[int, list[int]] = {}
+    for a, (_d, k) in best.items():
+        extra.setdefault(k, []).append(int(free[a]))
+        grouped[free[a]] = True
+    return [(np.concatenate([idx, np.asarray(extra[k], dtype=int)]) if k in extra else idx, v)
+            for k, (idx, v) in enumerate(lines)]
+
+
+def _enclosure(frames: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Index of the smallest frame box holding each point (-1: none)."""
+    out = np.full(len(x), -1)
+    pi, fi = shapely.STRtree(shapely.box(*frames.T)).query(shapely.points(x, y), predicate="within")
+    if len(pi):
+        area = (frames[fi, 2] - frames[fi, 0]) * (frames[fi, 3] - frames[fi, 1])
+        order = np.lexsort((-area, pi))  # per point, largest first: the smallest is written last
+        out[pi[order]] = fi[order]
     return out
 
 
 def _real_chars(page: PageData) -> int:
     return sum(len("".join(t.text.split())) for t in page.texts)
+
+
+#: The last page grouped and its glyphs: the page reader asks :func:`needs_stroke_ocr`
+#: before the page is read, and the reading needs the same grouping.
+_LAST: Optional[tuple[PageData, tuple[int, int, int], Optional[StrokeGlyphs]]] = None
+
+
+def _page_glyphs(page: PageData, cand: np.ndarray) -> Optional[StrokeGlyphs]:
+    """:func:`stroke_glyphs` of ``page``, grouped once while its geometry is unchanged."""
+    global _LAST
+    key = (id(page.segments), len(page.segments), len(page.paths))
+    last = _LAST
+    if last is not None and last[0] is page and last[1] == key:
+        return last[2]
+    glyphs = stroke_glyphs(page, cand)
+    _LAST = (page, key, glyphs)
+    return glyphs
 
 
 def needs_stroke_ocr(page: PageData, glyphs: Optional[StrokeGlyphs] = None) -> bool:
@@ -303,7 +465,7 @@ def needs_stroke_ocr(page: PageData, glyphs: Optional[StrokeGlyphs] = None) -> b
         cand = _candidate_segments(page)
         if len(cand) <= threshold:  # every glyph has a segment at least: cheap rejection
             return False
-        glyphs = stroke_glyphs(page, cand)
+        glyphs = _page_glyphs(page, cand)
     return glyphs is not None and glyphs.line_glyphs > threshold
 
 
@@ -321,11 +483,14 @@ def recover_stroked_text(page: PageData, *, enabled: bool = True, cache_dir: Opt
     threshold = max(ocr_text.MIN_GLYPHS, ocr_text.GLYPHS_PER_TEXT_CHAR * _real_chars(page))
     if page.is_raster or ocr_text.needs_ocr(page) or len(cand) <= threshold:
         return None
+    global _LAST
     try:
-        glyphs = stroke_glyphs(page, cand)
+        glyphs = _page_glyphs(page, cand)
     except Exception:  # noqa: BLE001 - geometry trouble must not fail the page
         log.warning("page %d: grouping the stroked text failed", page.index, exc_info=True)
         return None
+    finally:
+        _LAST = None  # read or not, the page is done with
     if not needs_stroke_ocr(page, glyphs):
         return None
     if not enabled:
@@ -358,12 +523,15 @@ def recover_page_strokes(page: PageData, glyphs: Optional[StrokeGlyphs] = None,
     added = ocr_text.merge_spans(page, spans)
     new = page.texts[before:]
     kept = {(s.text, s.bbox) for s, c in zip(spans, consumes) if c}
-    letters = {id(page.segments[i]) for i in _lettering_segments(glyphs).tolist()}  # after the reading
-    removed = strip_text_strokes(page, glyphs, [t for t in new if (t.text, t.bbox) in kept])
+    consuming = [t for t in new if (t.text, t.bbox) in kept]
+    worded = [t for t in new if (t.text, t.bbox) in kept or not weak_read(t.text)]
+    letters = {id(page.segments[i]) for i in _lettering_segments(glyphs, worded).tolist()}  # after the reading
+    removed = strip_text_strokes(page, glyphs, consuming)
     if removed and page.has_vector:
         # the letters counted as linework at extraction: a sheet with little else on it (a
         # riser diagram, a cover, a legend) is no vector drawing once they are text; the
-        # lettering left unread (single characters) is not linework either
+        # lettering left in place (single characters, uncorroborated reads, pieces of
+        # letters under a read) is not linework either
         from . import pdf_extract
 
         unread = sum(1 for sg in page.segments if id(sg) in letters)
@@ -533,6 +701,7 @@ def read_stroked_text(g: StrokeGlyphs, cache_dir: Optional[str] = None) -> tuple
     glyph_px = np.asarray(rows, dtype=float).reshape(-1, 5)
     spans = ocr_text.read_page_image_cached(img, 1.0, glyph_px, cache_dir)
     spans = _reread_short(img, glyph_px, spans, cache_dir)
+    spans = [replace(s, text=repair_marks(s.text)) for s in spans]
     rects = shapely.box(*np.asarray([(r.origin[0], r.origin[1], r.origin[0] + r.shape[1], r.origin[1] + r.shape[0])
                                      for r in regions], dtype=float).T)
     tree = shapely.STRtree(rects)
@@ -549,26 +718,62 @@ def read_stroked_text(g: StrokeGlyphs, cache_dir: Optional[str] = None) -> tuple
             continue  # one "letter" read off a symbol or a piece of linework
         if r.lone and not single:
             continue
-        out.append(_measured(_to_page(s, r, len(out)), g, r))
+        out.append(_spaced(_measured(_to_page(s, r, len(out)), g, r), g, r))
         consumes.append(not single)  # a one-letter read is too weak to erase linework with
-    # ... and so is a weak read (short, or one character repeated) at a height no other
-    # text on the sheet is lettered at (a row of valve symbols read as "88" or "XXXX"):
-    # drawings use a few lettering heights, symbols come in any size
-    chars = np.asarray([sum(ch.isalnum() for ch in t.text) for t in out])
-    sizes = np.asarray([t.size for t in out], dtype=float)
-    long_ = ~np.asarray([weak_read(t.text) for t in out], dtype=bool)
-    for k in np.flatnonzero(~long_ & np.asarray(consumes, dtype=bool)):
-        near = long_ & (sizes >= sizes[k] / COMMON_HEIGHT_RATIO) & (sizes <= sizes[k] * COMMON_HEIGHT_RATIO)
-        if chars[near].sum() < COMMON_HEIGHT_CHARS:
-            consumes[k] = False
-    return out, consumes
+    return out, _corroborated(out, consumes)
+
+
+def _corroborated(spans: Sequence[TextSpan], consumes: Sequence[bool]) -> list[bool]:
+    """Which reads may take their strokes out of the linework, by the height they are
+    lettered at (module docstring, 5).
+
+    Drawings letter with a few heights; symbols and linework misread as text come in any
+    size. A *common lettering height* is one at which word-like reads (not
+    :func:`weak_read`) carry :data:`COMMON_HEIGHT_CHARS` letters / digits or more, within
+    :data:`COMMON_HEIGHT_RATIO`. A weak read consumes only at a common height carried by
+    the other reads (its pens are checked too, :func:`strip_text_strokes`); a word-like
+    read only within :data:`COMMON_FAR_RATIO` of a common height (its own letters count,
+    so a long note is evidence enough). A sheet with no common height (linework read as
+    "IIT", "LEH" and a logo or two) keeps all its strokes."""
+    out = list(consumes)
+    if not spans:
+        return out
+    chars = np.asarray([sum(ch.isalnum() for ch in t.text) for t in spans])
+    sizes = np.asarray([max(t.size, 1e-6) for t in spans], dtype=float)
+    strong = ~np.asarray([weak_read(t.text) for t in spans], dtype=bool)
+    ratio = np.maximum(sizes[:, None] / sizes[None, :], sizes[None, :] / sizes[:, None])
+    near = (ratio <= COMMON_HEIGHT_RATIO) & strong[None, :]  # [k, j]: read j letters at k's height
+    at_height = (near * chars[None, :]).sum(axis=1)  # letters of word-like reads at each read's height
+    common = at_height >= COMMON_HEIGHT_CHARS
+    for k in np.flatnonzero(np.asarray(out, dtype=bool)):
+        if strong[k]:
+            out[k] = bool((common & (ratio[k] <= COMMON_FAR_RATIO)).any())
+        else:
+            out[k] = bool(at_height[k] >= COMMON_HEIGHT_CHARS)  # k itself is weak: not counted
+    return out
+
+
+#: A sheet number with its point read as a comma ("P1,1"): a full stop drawn as a short
+#: tick looks like one. Letters, digits, the mark and digits, inside one token.
+_COMMA_POINT_RE = re.compile(r"(?<![A-Z0-9,.])([A-Z]{1,3}-?\d{1,3}),(\d{1,2}[A-Z]?)(?![0-9]|[,.][0-9A-Z])")
+
+
+def repair_marks(text: str) -> str:
+    """Marks a stroked full stop or tick loses in the OCR: the foot and inch marks of a scale
+    note (as on a scan, ``raster_extract.repair_scale_text``) and the point of a sheet
+    number read as a comma (``SEE 2/P1,1`` -> ``SEE 2/P1.1``)."""
+    from .raster_extract import repair_scale_text
+
+    return _COMMA_POINT_RE.sub(r"\1.\2", repair_scale_text(text))
 
 
 def weak_read(text: str) -> bool:
     """A read too weak to take linework on its own: fewer than :data:`SHORT_READ_CHARS`
-    letters / digits, or one character repeated (a column of valve symbols reads "XXXX")."""
-    alnum = [ch for ch in text if ch.isalnum()]
-    return len(alnum) < SHORT_READ_CHARS or len(set(alnum)) == 1
+    letters / digits (a tag, a room number, or symbols read as "88", "IIT", "LEH"), or at
+    most :data:`REPEAT_READ_DISTINCT` different ones (a column of valve symbols reads
+    "XXXX", hatching "11.1.11")."""
+    alnum = [ch for ch in text.upper() if ch.isalnum()]
+    return len(alnum) < SHORT_READ_CHARS or len(set(alnum)) <= REPEAT_READ_DISTINCT
 
 
 def _reread_short(img: np.ndarray, glyph_px: np.ndarray, spans: list[TextSpan],
@@ -576,25 +781,39 @@ def _reread_short(img: np.ndarray, glyph_px: np.ndarray, spans: list[TextSpan],
     """Read again, without the text detector, the reads that have fewer letters than the
     letter-sized glyphs under them.
 
-    The detector boxes short words badly (``CO`` in a tag read as ``8``), while the glyphs
-    under a read are known from the geometry: such a read is replaced by a direct
-    recognition of its glyphs as a line (``ocr_text.read_glyph_lines``) when that one
-    has more letters.
+    The detector boxes short words badly (``CO`` in a tag read as ``8``, ``VS-1`` as
+    ``VS``), while the glyphs under a read are known from the geometry: such a read is
+    replaced by a direct recognition of its glyphs as a line
+    (``ocr_text.read_glyph_lines``) when that one has more letters. Letters no read covers,
+    on the read's row and within :data:`REREAD_REACH_EM` cap heights of its ends, count as
+    under it (the part of a tag the detector box cut off).
     """
     if not spans or not len(glyph_px):
         return spans
     sizes = np.maximum(glyph_px[:, 2] - glyph_px[:, 0], glyph_px[:, 3] - glyph_px[:, 1])
     tall = sizes >= 0.6 * TARGET_CAP_PX
-    centers = shapely.points((glyph_px[:, 0] + glyph_px[:, 2]) / 2.0, (glyph_px[:, 1] + glyph_px[:, 3]) / 2.0)
-    boxes = shapely.box(*np.asarray([s.bbox for s in spans], dtype=float).T)
+    cx, cy = (glyph_px[:, 0] + glyph_px[:, 2]) / 2.0, (glyph_px[:, 1] + glyph_px[:, 3]) / 2.0
+    centers = shapely.points(cx, cy)
+    sb = np.asarray([s.bbox for s in spans], dtype=float)
+    boxes = shapely.box(*sb.T)
     gi, si = shapely.STRtree(boxes).query(centers, predicate="within")
+    covered = np.zeros(len(glyph_px), dtype=bool)
+    covered[gi] = True
     keep = tall[gi]
     gi, si = gi[keep], si[keep]
+    # letters left out of every read, on a read's row just past its ends
+    reach = REREAD_REACH_EM * TARGET_CAP_PX
+    along_x = np.asarray([abs(math.cos(math.radians(s.angle))) >= abs(math.sin(math.radians(s.angle)))
+                          for s in spans], dtype=bool)
+    rx, ry = np.where(along_x, reach, 0.0), np.where(along_x, 0.0, reach)
+    rows = shapely.box(sb[:, 0] - rx, sb[:, 1] - ry, sb[:, 2] + rx, sb[:, 3] + ry)
+    orphan = np.flatnonzero(tall & ~covered)
+    oi, oj = shapely.STRtree(rows).query(centers[orphan], predicate="within") if len(orphan) else ([], [])
     out, redo = list(spans), []
     for k, s in enumerate(spans):
-        under = gi[si == k]
-        if 0 < sum(ch.isalnum() for ch in s.text) < len(under):
-            redo.append((k, under))
+        under = np.concatenate([gi[si == k], orphan[np.asarray(oi, dtype=int)[np.asarray(oj) == k]]])
+        if 0 < sum(ch.isalnum() for ch in s.text) < len(np.unique(under)):
+            redo.append((k, np.unique(under)))
     if not redo:
         return spans
     sel = np.unique(np.concatenate([u for _k, u in redo]))
@@ -603,7 +822,7 @@ def _reread_short(img: np.ndarray, glyph_px: np.ndarray, spans: list[TextSpan],
         return spans
     abox = shapely.box(*np.asarray([a.bbox for a in again], dtype=float).T)
     for k, under in redo:
-        hit = shapely.STRtree(abox).query(boxes[k], predicate="intersects")
+        hit = shapely.STRtree(abox).query(rows[k], predicate="intersects")
         best = max((again[int(h)] for h in hit), key=lambda a: sum(ch.isalnum() for ch in a.text), default=None)
         if best is not None and sum(ch.isalnum() for ch in best.text) > sum(ch.isalnum() for ch in spans[k].text):
             out[k] = best
@@ -657,6 +876,62 @@ def _measured(t: TextSpan, g: StrokeGlyphs, r: _Region) -> TextSpan:
                                                  round(my + hh, 3)), size=round(size, 3), angle=t.angle, font=t.font)
 
 
+def _spaced(t: TextSpan, g: StrokeGlyphs, r: _Region) -> TextSpan:
+    """``t`` with the word spaces the OCR dropped put back from the geometry.
+
+    Widely spaced lettering reads as one word ("HOTWATERRETURN"). The drawn glyphs under
+    the read are known: pieces of one letter that overlap along the line are merged, and
+    when there are exactly as many letters as non-space characters read, a gap of at least
+    :data:`SPACE_GAP_EM` cap heights, and :data:`SPACE_EXTRA_EM` wider than the read's
+    usual letter gap, is a word space where one fits (:func:`_space_fits`)."""
+    text = t.text
+    chars = [k for k, ch in enumerate(text) if not ch.isspace()]
+    if len(chars) < 3 or not len(r.glyphs):
+        return t
+    gb = g.glyph_boxes[r.glyphs]
+    cx, cy = (gb[:, 0] + gb[:, 2]) / 2.0, (gb[:, 1] + gb[:, 3]) / 2.0
+    x0, y0, x1, y1 = t.bbox
+    gb = gb[(cx >= x0) & (cx <= x1) & (cy >= y0) & (cy <= y1)]
+    a = math.radians(t.angle)
+    along_x = abs(math.cos(a)) >= abs(math.sin(a))
+    lo, hi = (gb[:, 0], gb[:, 2]) if along_x else (gb[:, 1], gb[:, 3])
+    order = np.argsort(lo)
+    lo, hi = lo[order], hi[order]
+    if not along_x and math.sin(a) > 0:  # reads bottom to top (y down)
+        lo, hi = -hi[::-1], -lo[::-1]
+    starts, ends = [], []
+    for a0, a1 in zip(lo.tolist(), hi.tolist()):  # letters: pieces overlapping along the line
+        if ends and a0 < ends[-1]:
+            ends[-1] = max(ends[-1], a1)
+        else:
+            starts.append(a0)
+            ends.append(a1)
+    if len(starts) != len(chars):
+        return t
+    gaps = np.asarray(starts[1:]) - np.asarray(ends[:-1])
+    cap = t.size * ocr_text.CAP_HEIGHT_EM
+    usual = float(np.median(gaps))
+    wide = (gaps >= SPACE_GAP_EM * cap) & (gaps >= usual + SPACE_EXTRA_EM * cap)
+    if not wide.any():
+        return t
+    out = list(text)
+    for k in np.flatnonzero(wide).tolist():
+        a, b = chars[k], chars[k + 1]
+        if b == a + 1 and _space_fits(text[a], text[b]):  # no space read there
+            out[b] = " " + out[b]
+    return replace(t, text="".join(out))
+
+
+def _space_fits(left: str, right: str) -> bool:
+    """A word space may stand between ``left`` and ``right``: before a letter, digit or
+    opening parenthesis, after one, after ``: ; , )`` or after a full stop ending a
+    sentence (a letter follows). Not beside a decimal point, a dash or a slash: a fixed-pitch
+    font sets them in a cell as wide as a letter's."""
+    if not (right.isalnum() or right == "("):
+        return False
+    return left.isalnum() or left in ":;,)" or (left == "." and right.isalpha())
+
+
 def _thickness(r: _Region) -> int:
     return max(1, int(round(STROKE_EM * r.cap * r.scale)))
 
@@ -668,9 +943,12 @@ def strip_text_strokes(page: PageData, g: StrokeGlyphs, spans: Sequence[TextSpan
     """Remove the stroke chains that ``spans`` were read from (module docstring, 5).
 
     A weak read (:func:`weak_read`: a tag, a room number) takes its strokes only when they
-    are drawn with the pens of the sheet's other reads: a sheet letters with a few pens, and a symbol misread as "IX" is drawn with its
-    own. Returns the number of segments removed. Path and segment ids are renumbered (they
-    stay list indices); a path keeps its other segments and its box shrinks to them."""
+    are drawn with the sheet's lettering pens, each of which draws
+    :data:`COMMON_HEIGHT_CHARS` letters / digits of the reads at least: a sheet letters
+    with a few pens, and a symbol misread as "IX" is drawn with its own. ``spans`` are the
+    reads allowed to consume (:func:`_corroborated`). Returns the number of segments
+    removed. Path and segment ids are renumbered (they stay list indices); a path keeps its
+    other segments and its box shrinks to them."""
     if not spans or not len(g.chain_boxes):
         return 0
     boxes = g.chain_boxes
@@ -691,15 +969,21 @@ def strip_text_strokes(page: PageData, g: StrokeGlyphs, spans: Sequence[TextSpan
         return {page.segments[int(g.seg_ids[k])].style for k in order[starts[c]:starts[c + 1]]}
 
     short = np.asarray([weak_read(t.text) for t in spans], dtype=bool)
-    lettering: set[str] = set()
-    for c in np.unique(chain_i[~short[span_i]]).tolist():
-        lettering |= pens(c)
     by_span: dict[int, list[int]] = {}
     for c, k in zip(chain_i.tolist(), span_i.tolist()):
         by_span.setdefault(k, []).append(c)
+    span_pens = {k: set().union(*(pens(c) for c in chains)) for k, chains in by_span.items()}
+    # the sheet's lettering pens: each draws COMMON_HEIGHT_CHARS letters / digits of the
+    # reads at least (dimension text and room numbers often have a pen of their own)
+    tally: dict[str, int] = {}
+    for k, ps in span_pens.items():
+        n = sum(ch.isalnum() for ch in spans[k].text)
+        for pen in ps:
+            tally[pen] = tally.get(pen, 0) + n
+    lettering = {pen for pen, n in tally.items() if n >= COMMON_HEIGHT_CHARS}
     drop_chains: list[int] = []
     for k, chains in by_span.items():
-        if short[k] and not all(pens(c) <= lettering for c in chains):
+        if short[k] and not span_pens[k] <= lettering:
             continue
         drop_chains += chains
     if not drop_chains:
@@ -708,12 +992,27 @@ def strip_text_strokes(page: PageData, g: StrokeGlyphs, spans: Sequence[TextSpan
     return drop_segments(page, drop)
 
 
-def _lettering_segments(g: StrokeGlyphs) -> np.ndarray:
-    """Page segment ids of the glyphs drawn for the OCR (the sheet's lettering)."""
+def _lettering_segments(g: StrokeGlyphs, spans: Sequence[TextSpan] = ()) -> np.ndarray:
+    """Page segment ids of the sheet's lettering: the glyphs drawn for the OCR, and the
+    letter-sized stroke chains (:data:`CONSUME_SIZE_EM`) whose center lies in one of
+    ``spans`` (the reads allowed to consume and the word-like ones: a letter split in
+    pieces, a mark beside it; not the short reads, which may be symbols or linework)."""
     letters = np.zeros(len(g.glyph_boxes), dtype=bool)
     letters[g.rendered] = True
     seg_glyph = g.chain_glyph[g.seg_chain]
-    return g.seg_ids[(seg_glyph >= 0) & letters[np.maximum(seg_glyph, 0)]]
+    keep = (seg_glyph >= 0) & letters[np.maximum(seg_glyph, 0)]
+    if len(spans) and len(g.chain_boxes):
+        boxes = g.chain_boxes
+        centers = shapely.points((boxes[:, 0] + boxes[:, 2]) / 2.0, (boxes[:, 1] + boxes[:, 3]) / 2.0)
+        grown = [ocr_text._grow(t.bbox, STRIP_MARGIN_EM * t.size) for t in spans]
+        chain_i, span_i = shapely.STRtree(shapely.box(*np.asarray(grown, dtype=float).T)).query(
+            centers, predicate="within")
+        caps = np.asarray([t.size * ocr_text.CAP_HEIGHT_EM for t in spans], dtype=float)
+        small = _size(boxes[chain_i]) <= CONSUME_SIZE_EM * caps[span_i]
+        under = np.zeros(len(boxes), dtype=bool)
+        under[chain_i[small]] = True
+        keep |= under[g.seg_chain]
+    return g.seg_ids[keep]
 
 
 def linework(page: PageData) -> int:

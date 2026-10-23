@@ -355,6 +355,18 @@ def _restore_inch_mark(s: str, aliases: Optional[Mapping[str, str]]) -> str:
     return f'{m.group("pre") or ""}{m.group("num")}"{m.group("sys")}'
 
 
+#: A diameter sign after the inch mark read as a zero or an O ('3/4"0 HW'): CAD writes it
+#: as the SHX glyph %%c, a slashed circle that OCR reads as the closest letter or digit.
+_ZERO_DIA_RE = re.compile(r'(?<=")\s*[0O](?=\s+(?P<sys>[A-Z][A-Z0-9]*))')
+
+
+def _restore_diameter_mark(s: str, aliases: Optional[Mapping[str, str]]) -> str:
+    m = _ZERO_DIA_RE.search(s)
+    if m is None or _lookup_system(m.group("sys"), aliases) is None:
+        return s
+    return s[: m.start()] + "Ø" + s[m.end() :]
+
+
 def parse_pipe_label(text: str, aliases: Optional[dict[str, str]] = None) -> Optional[PipeLabel]:
     """Parse one pipe annotation, e.g. ``'(E)1"G (84.5 CFH)'``; ``None`` if it is not a pipe label.
 
@@ -381,6 +393,7 @@ def _parse_label(text: str, aliases: Optional[Mapping[str, str]]) -> Optional[Pi
     if _REJECT_RE.search(s):
         return None
     s = _restore_inch_mark(s, aliases)
+    s = _restore_diameter_mark(s, aliases)
     extra: dict[str, Any] = {}
 
     # --- annotations riding along with the label

@@ -789,7 +789,9 @@ def _grow_title_block(
                 continue
             s = max(L.size, ref)
             gap = max(L.bbox[1] - bb[3], bb[1] - L.bbox[3])
-            if gap < -0.3 * s or gap > 1.0 * s:
+            if gap < -0.3 * s or gap > TITLE_STACK_GAP * s:
+                continue
+            if gap > 1.0 * s and not _stacked(L, block):
                 continue
             ov = _overlap_1d(L.bbox[0], L.bbox[2], bb[0], bb[2])
             if ov < 0.2 * min(L.width, bb[2] - bb[0]):
@@ -804,6 +806,28 @@ def _grow_title_block(
             break
     block.sort(key=lambda L: (L.bbox[1], L.bbox[0]))
     return block
+
+
+#: Title lines further apart than one text size still join when they are lettered alike and
+#: stand in one aligned stack: double-spaced title lines, or a font with small capitals for
+#: its size (lettering read from strokes is sized by its drawn cap height, so such lines
+#: stand up to ~1.5 sizes apart where a text layer's boxes, ascent to descent, touch).
+TITLE_STACK_GAP = 1.6
+TITLE_STACK_SIZE = 1.15
+TITLE_STACK_ALIGN = 1.0
+
+
+def _stacked(L: TextLine, block: Sequence[TextLine]) -> bool:
+    """``L`` is lettered like a line of ``block`` and aligned with it: centered on it, or
+    starting or ending at the same place (within :data:`TITLE_STACK_ALIGN` sizes)."""
+    for B in block:
+        if max(L.size, B.size) > TITLE_STACK_SIZE * min(L.size, B.size):
+            continue
+        tol = TITLE_STACK_ALIGN * max(L.size, B.size)
+        if (abs(L.cx - B.cx) <= tol or abs(L.bbox[0] - B.bbox[0]) <= tol
+                or abs(L.bbox[2] - B.bbox[2]) <= tol):
+            return True
+    return False
 
 
 def _clean_title(text: str) -> Optional[str]:

@@ -204,6 +204,28 @@ def test_right_strip_title_block(number, title_lines, exp_title, discipline, she
     assert meta.confidence >= 0.8
 
 
+def _spread_title(gap_sizes: float, shift_sizes: float = 0.0) -> PageData:
+    """The two-line title of a right strip with its second line ``gap_sizes`` text sizes
+    below the first (box to box) and moved ``shift_sizes`` sizes to the right."""
+    page = _right_strip("P2.0", ["PLUMBING", "SCHEDULES"])
+    first = next(t for t in page.texts if t.text == "PLUMBING")
+    second = next(t for t in page.texts if t.text == "SCHEDULES")
+    dx = shift_sizes * second.size
+    top = first.bbox[3] + gap_sizes * second.size
+    second.bbox = (second.bbox[0] + dx, top, second.bbox[2] + dx, top + second.bbox[3] - second.bbox[1])
+    return page
+
+
+def test_double_spaced_title_lines_in_one_stack_are_one_title():
+    """Title lines lettered alike and centered on each other join even when further apart than
+    one text size (double spacing; lettering read from strokes is sized by its cap height)."""
+    meta = analyze_sheet_meta(_spread_title(1.4))
+    assert (meta.title, meta.sheet_type) == ("PLUMBING SCHEDULES", "schedule")
+    # ... but not lines that are not aligned, nor lines further apart than that
+    assert analyze_sheet_meta(_spread_title(1.4, shift_sizes=3.0)).title in {"PLUMBING", "SCHEDULES"}
+    assert analyze_sheet_meta(_spread_title(2.0)).title in {"PLUMBING", "SCHEDULES"}
+
+
 def test_right_strip_on_half_size_page():
     meta = analyze_sheet_meta(_right_strip("P1.0A", ["PLUMBING PLAN"], size=HALF_11X17, strip_w=150,
                                            number_size=20, title_size=9))
