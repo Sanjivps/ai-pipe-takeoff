@@ -1382,7 +1382,7 @@ For each row:
 - fixture_type: the fixture type code.
 - description: short description as printed (max ~12 words).
 - schedule: the title of the schedule the row came from.
-- connections: one entry per pipe connection column that holds a size: system code for the column (WASTE / SOIL / SAN -> SAN, VENT -> VENT, CW / COLD WATER -> CW, HW / HOT WATER -> HW, HWR / RECIRC -> HWR, GAS -> GAS, CONDENSATE -> CD, TRAP PRIMER -> CW) and the size exactly as written (e.g. 1-1/4", 1/2"). Skip blank, "-" or "N/A" cells. For equipment with a single "connection size" column, use the system the equipment serves (e.g. recirculation pump -> HWR).
+- connections: one entry per pipe connection column that holds a size: system code for the column (WASTE / SOIL / SAN -> SAN, VENT -> VENT, CW / COLD WATER -> CW, HW / HOT WATER -> HW, HWR / RECIRC -> HWR, GAS -> GAS, CONDENSATE -> CD, TRAP PRIMER -> CW, INDIRECT DRAIN -> ID) and the size exactly as written (e.g. 1-1/4", 1/2"). Skip blank, "-" or "N/A" cells. For equipment with a single "connection size" column, use the system the equipment serves (e.g. recirculation pump -> HWR).
 If the same tag appears in several schedules, return one row per schedule; they are merged later."""
 
 CLASSIFY_SYMBOLS_PROMPT = """Each numbered image above is a crop of one symbol from a plumbing / mechanical drawing. For each crop classify the symbol at its centre (ignore neighbouring symbols, tags and text cut off at the edges) and pick the single best matching candidate, or null if none fits or the crop is unreadable.
