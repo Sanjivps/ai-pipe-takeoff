@@ -983,6 +983,23 @@ def test_other_fitted_prints(sheet_in, k):
     assert detect_views(page)[0].scale.pts_per_ft == pytest.approx(18.0 * k, rel=1e-3)
 
 
+@pytest.mark.parametrize("sheet_in,margin_in", [((42.0, 30.0), 0.5), ((42.0, 30.0), 0.9), ((44.0, 34.0), 0.5),
+                                                ((24.0, 18.0), 0.4)])
+def test_full_size_sheet_with_a_centred_border_is_not_a_fitted_print(sheet_in, margin_in):
+    # a border drawn on the sheet keeps a margin all round; its shape can be another sheet's
+    # (30 x 42 with 0.5" margins is ISO A0's shape, 34 x 44 with 0.5" x 1" ARCH E's), but the
+    # page is the sheet and the printed scale holds
+    W, H = sheet_in[0] * 72.0, sheet_in[1] * 72.0
+    for mx, my in ((margin_in, margin_in), (margin_in, 2 * margin_in), (2 * margin_in, margin_in)):
+        x0, y0 = mx * 72.0, my * 72.0
+        xy = np.array([[x0, y0, W - x0, y0], [W - x0, y0, W - x0, H - y0], [W - x0, H - y0, x0, H - y0],
+                       [x0, H - y0, x0, y0]])
+        assert sv._paper_frame(xy, W, H) is None, (mx, my)
+    page, _ = _fitted_print(sheet_in, page=(W, H), outline=False, label_size=8.7)  # 0.9" border, full-size text
+    s = detect_views(page)[0].scale
+    assert s.pts_per_ft == pytest.approx(18.0) and "printed to fit" not in (s.warning or "")
+
+
 def test_half_size_print_without_an_outline_keeps_the_half_size_rule():
     page, _ = _fitted_print(sheet_in=(34.0, 22.0), label_size=2.9, door_ft=None)  # fills the page: page = sheet
     s = detect_views(page)[0].scale

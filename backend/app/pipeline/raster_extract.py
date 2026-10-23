@@ -1751,7 +1751,7 @@ BACKGROUND_FILTER = True
 LAYER_GRID, LAYER_WALL, LAYER_OUTLINE, LAYER_DUCT = "SCAN-GRID", "SCAN-WALL", "SCAN-FIXT-OUTLINE", "SCAN-DUCT"
 LAYER_SYMBOL, LAYER_ANNO, LAYER_CLOUD = "SCAN-SYMB", "SCAN-ANNO", "SCAN-REVS"
 #: The paper outline of a sheet printed fit to smaller paper (:func:`_paper_outline`).
-LAYER_FRAME = "SCAN-FRAME"
+LAYER_FRAME = "SCAN-BORDER"  # "BORD": never a pipe layer (pipe_styles.classify_layer)
 #: Grid bubbles: round closed shapes of this radius (pt) with a stroke leaving them along a
 #: radius; every stroke of that family within GRID_AXIS_PT of the axis is grid, when they
 #: add up to GRID_MIN_SPAN of the page side.

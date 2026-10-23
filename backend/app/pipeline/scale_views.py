@@ -455,6 +455,9 @@ PAPER_SIZES: tuple[PaperSize, ...] = (
 )
 #: A drawn paper outline matches a sheet family when its aspect is within this share.
 FRAME_ASPECT_TOL = 0.01
+#: A sheet printed fit to the page reaches the page edges on the side it fills, up to a
+#: printer's unprintable margin (0.2 in); a border on the sheet itself sits further in.
+FIT_EDGE_PT = 14.4
 #: Original lettering (cap height / 3/32") that agrees with a factor: 3/32" .. about 1/8".
 LETTERING_AGREES = (0.7, 1.45)
 #: ... and that rules a factor out (a factor of two away, either side).
@@ -516,9 +519,11 @@ def _paper_frame(xy: np.ndarray, width: float, height: float) -> Optional[BBox]:
     # the uprights run the outline's full height
     if min(ly1, ry1) - max(ly0, ry0) < 0.97 * fh:
         return None
-    # fitted to the page: it fills the page one way (a sheet border drawn on the page itself
-    # has margins all round) and has another shape than the page
-    if max(fw / W, fh / H) < 0.95:
+    # fitted to the page: it reaches the page's edges one way, up to a printer's margin (a
+    # sheet border drawn on the page itself keeps a margin all round, and a centred border
+    # whose shape happens to be another sheet's must not read as a reduction), and has
+    # another shape than the page
+    if min(max(lx, W - rx), max(top, H - bottom)) > FIT_EDGE_PT:
         return None
     if abs(math.log((max(fw, fh) / min(fw, fh)) / (max(W, H) / min(W, H)))) <= 0.015:
         return None  # the page's own shape: the page is the sheet

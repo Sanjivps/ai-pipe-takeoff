@@ -868,3 +868,9 @@ def test_paper_outline_of_a_fitted_print_is_kept_and_a_border_is_not():
     assert rx._paper_outline([v(30, 30, H - 30), v(W - 30, 30, H - 30), *plan], W, H) == []  # a border
     assert rx._paper_outline([v(136), v(2600), *plan], W, H) == []  # not centred
     assert rx._paper_outline(plan, W, H) == []
+
+
+def test_paper_outline_layer_is_never_pipe():
+    from app.pipeline.pipe_styles import classify_layer
+
+    assert classify_layer(rx.LAYER_FRAME) == (False, None)
