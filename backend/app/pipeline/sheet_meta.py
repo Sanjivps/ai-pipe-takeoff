@@ -866,6 +866,293 @@ def _decide_analyze(discipline: str, sheet_type: str, page: PageData) -> bool:
     return False
 
 
+# =============================================================================
+# Sheet scope: reference-only and by-others sheets
+# =============================================================================
+#
+# A landlord / shell coordination sheet, or a sheet stamped FOR REFERENCE ONLY, shows work
+# that is not in this contract. Drafters say so in one of two ways, and only those fire:
+#
+# * a **stamp**: a standalone line (any rotation) whose whole text is a scope-moving
+#   disclaimer, lettered at least STAMP_SIZE x the sheet's median text height and not part of
+#   a sentence (no other words on its baseline);
+# * a **scope note** whose subject is the whole sheet: "ALL M/E/P WORK SHOWN ON THIS PLAN
+#   SHALL BE PROVIDED BY THE LANDLORD". A sentence naming an area or a system ("RESTROOM
+#   PIPING IS SHOWN FOR REFERENCE ONLY ON THIS PLAN") or a bare "PROVIDED BY LANDLORD" never
+#   fires: those stay with the per-view reference logic.
+#
+# Issue statuses (NOT FOR CONSTRUCTION, PRELIMINARY, FOR BID, PERMIT SET) never fire. Title
+# words (LANDLORD, COORDINATION, SHELL, BY OTHERS) only lower the stamp size bar. The
+# orchestrator adds a set-level guard: a trigger firing on more than half of the analysed
+# sheets is the set's issue status, so every sheet stays in (``set_scope_guard``).
+
+#: Whole-line disclaimers that take a sheet's work out of the contract (normalised: upper
+#: case, letters and digits, single spaces; dotted abbreviations closed up, N.I.C. -> NIC).
+SCOPE_PHRASES: frozenset[str] = frozenset({
+    "FOR REFERENCE ONLY", "REFERENCE ONLY", "FOR REFERENCE PURPOSES ONLY", "FOR REFERENCE USE ONLY",
+    "FOR INFORMATION ONLY", "FOR INFORMATIONAL ONLY", "FOR INFORMATION PURPOSES ONLY",
+    "FOR INFORMATIONAL PURPOSES ONLY", "INFORMATION ONLY",
+    "FOR COORDINATION ONLY", "FOR COORDINATION PURPOSES ONLY", "COORDINATION ONLY",
+    "BY OTHERS", "WORK BY OTHERS", "ALL WORK BY OTHERS",
+    "BY LANDLORD", "BY THE LANDLORD", "WORK BY LANDLORD", "WORK BY THE LANDLORD", "ALL WORK BY LANDLORD",
+    "LANDLORD WORK", "BY OWNER", "BY THE OWNER", "WORK BY OWNER", "WORK BY THE OWNER", "ALL WORK BY OWNER",
+    "NOT IN CONTRACT", "NOT IN CONTRACT NIC", "NIC",
+})
+#: Issue statuses: they describe the whole set's state, never a sheet's scope.
+ISSUE_STATUSES: frozenset[str] = frozenset({
+    "NOT FOR CONSTRUCTION", "PRELIMINARY", "PRELIMINARY NOT FOR CONSTRUCTION", "FOR BID", "FOR BIDDING",
+    "BID SET", "PERMIT SET", "FOR PERMIT", "CONSTRUCTION SET", "FOR CONSTRUCTION", "ISSUED FOR CONSTRUCTION",
+    "DESIGN DEVELOPMENT", "SCHEMATIC DESIGN", "FOR REVIEW", "FOR PRICING", "PRICING SET",
+})
+#: A stamp is lettered at least this many times the sheet's median text height ...
+STAMP_SIZE = 2.0
+#: ... or this many when the sheet title says it is a landlord / shell / coordination sheet ...
+STAMP_SIZE_TITLED = 1.5
+#: ... and larger than the sheet title's lettering (view titles and detail captions such as
+#: "FOR INFORMATION PURPOSES ONLY" under one detail are lettered like titles, not stamps).
+STAMP_OVER_TITLE = 1.2
+STAMP_OVER_TITLE_TITLED = 1.0
+#: OCR tolerance: a read within this similarity of a phrase of 12+ letters counts as it.
+STAMP_FUZZY = 0.9
+
+_TITLE_SCOPE_RE = re.compile(r"\bLANDLORD\b|\bCOORDINATION\b|\bSHELL\b|\bBY\s+OTHERS\b|\bOWNER\b")
+_SCOPE_NOTE_RE = re.compile(
+    r"\bALL\b(?:\s+[A-Z0-9/&,'-]+){0,6}?\s+WORK\s+(?:SHOWN|INDICATED|DEPICTED)\s+(?:ON|IN)\s+THIS\s+"
+    r"(?:PLAN|SHEET|DRAWING)S?\b(?:\s+[A-Z0-9/&,'-]+){0,8}?\s+"
+    r"(?:(?:(?:PROVIDED|FURNISHED|INSTALLED|PERFORMED|DONE|COMPLETED)(?:\s+(?:AND|&)\s+"
+    r"(?:PROVIDED|FURNISHED|INSTALLED|PERFORMED))?\s+)?BY\s+(?:THE\s+)?(?:BUILDING\s+)?"
+    r"(?:LANDLORD|OWNER|OTHERS)\b|NOT\s+IN\s+(?:THE\s+|THIS\s+)?CONTRACT\b|NIC\b)"
+)
+# "... BY THE LANDLORD EXCEPT THE GAS PIPING": part of the work is in the contract after all.
+# ("UNLESS NOTED OTHERWISE" / "EXCEPT AS NOTED" are boilerplate and carve nothing out.)
+_SCOPE_EXCEPT_RE = re.compile(r"\b(?:EXCEPT(?!\s+AS\s+(?:NOTED|SHOWN))|EXCEPTING|EXCLUDING|OTHER\s+THAN|BUT\s+NOT)\b")
+
+
+#: Digits OCR reads for letters (0/O, 1/I, 5/S, 8/B): no scope phrase has a digit.
+_OCR_DIGITS = str.maketrans("0158", "OISB")
+
+
+def _norm_scope(text: str) -> str:
+    """Upper case, dotted abbreviations closed up (N.I.C. -> NIC, M.E.P. -> MEP), anything but
+    letters / digits / slashes to spaces, single spaces."""
+    t = text.upper()
+    t = re.sub(r"\b(?:[A-Z]\.){2,}", lambda m: m.group(0).replace(".", ""), t)
+    t = re.sub(r"[^A-Z0-9/&' ]+", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def scope_phrase(text: str) -> Optional[str]:
+    """The disclaimer ``text`` is, as its canonical phrase, or None. Exact after
+    normalisation; a phrase of 12+ letters also within OCR tolerance (one or two misread
+    letters). Issue statuses are never a scope phrase."""
+    from difflib import SequenceMatcher
+
+    t = _norm_scope(text).replace("&", " ").replace("/", " ")
+    t = re.sub(r"\s+", " ", t).strip().translate(_OCR_DIGITS)  # the phrases have no digits
+    if not t or t in ISSUE_STATUSES:
+        return None
+    if t in SCOPE_PHRASES:
+        return t
+    if len(t) < 12:
+        return None
+    best, score = None, 0.0
+    for p in (*SCOPE_PHRASES, *ISSUE_STATUSES):
+        if len(p) < 12 or abs(len(p) - len(t)) > 3:
+            continue
+        r = SequenceMatcher(None, t, p).ratio()
+        if r > score:
+            best, score = p, r
+    if best is None or score < STAMP_FUZZY or best in ISSUE_STATUSES:
+        return None
+    return best
+
+
+def _stamp_phrase(texts: Sequence[str]) -> Optional[str]:
+    """The scope phrase a stamp's lines say. The whole text must be the disclaimer; a stamp
+    in parts ("FOR REFERENCE ONLY - NOT FOR CONSTRUCTION", or one part per line) fires when
+    every part is a scope phrase or an issue status and at least one is a scope phrase."""
+    whole = scope_phrase(" ".join(texts))
+    if whole is not None:
+        return whole
+    parts = [p for t in texts for p in re.split(r"\s+[-\u2013\u2014:/|]+\s+|\s*[\u2013\u2014|]\s*", t)
+             if p.strip()]
+    if len(parts) < 2:
+        return None
+    found = None
+    for p in parts:
+        ph = scope_phrase(p)
+        if ph is not None:
+            found = found or ph
+            continue
+        norm = re.sub(r"\s+", " ", _norm_scope(p)).strip()
+        if norm not in ISSUE_STATUSES:
+            return None
+    return found
+
+
+def _axes(angle: float) -> tuple[float, float, float, float]:
+    """Reading direction and its normal on screen (y down) for a text angle in degrees."""
+    th = math.radians(angle)
+    ux, uy = math.cos(th), -math.sin(th)
+    return ux, uy, -uy, ux
+
+
+def _extent(L: TextLine, ux: float, uy: float, nx: float, ny: float) -> tuple[float, float, float]:
+    """(start, end) along the reading direction and the offset across it, of ``L``'s box."""
+    x0, y0, x1, y1 = L.bbox
+    along = [x * ux + y * uy for x, y in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))]
+    return min(along), max(along), L.cx * nx + L.cy * ny
+
+
+def _stamp_blocks(lines: Sequence[TextLine], min_size: float) -> list[list[TextLine]]:
+    """Large lines grouped into stacked blocks (a stamp may wrap: FOR REFERENCE / ONLY):
+    same angle, size within 1.3x, next line within 1.8 sizes and overlapping along the
+    reading direction."""
+    big = [L for L in lines if L.size >= min_size and len(re.findall(r"[A-Za-z]", L.text)) >= 2]
+    parent = list(range(len(big)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, a in enumerate(big):
+        ux, uy, nx, ny = _axes(a.angle)
+        a0, a1, ap = _extent(a, ux, uy, nx, ny)
+        for j in range(i + 1, len(big)):
+            b = big[j]
+            if abs(a.angle - b.angle) > 1.0 or max(a.size, b.size) > 1.3 * min(a.size, b.size):
+                continue
+            b0, b1, bp = _extent(b, ux, uy, nx, ny)
+            s = max(a.size, b.size)
+            if not 0.3 * s <= abs(bp - ap) <= 1.8 * s:
+                continue
+            if _overlap_1d(a0, a1, b0, b1) < 0.3 * min(a1 - a0, b1 - b0):
+                continue
+            parent[find(j)] = find(i)
+    groups: dict[int, list[TextLine]] = {}
+    for i, L in enumerate(big):
+        groups.setdefault(find(i), []).append(L)
+    out = []
+    for g in groups.values():
+        ux, uy, nx, ny = _axes(g[0].angle)
+        g.sort(key=lambda L: _extent(L, ux, uy, nx, ny)[2])  # first line first
+        out.append(g)
+    return out
+
+
+def _in_sentence(block: Sequence[TextLine], lines: Sequence[TextLine]) -> bool:
+    """Other words lettered alike (at least 0.6x its size) on a block line's baseline within
+    1.5 sizes: the phrase is part of a sentence (or a label row), not a stamp. Small text
+    the stamp happens to cross (a keynote number, a room tag) is not."""
+    members = {id(L) for L in block}
+    for L in block:
+        ux, uy, nx, ny = _axes(L.angle)
+        a0, a1, ap = _extent(L, ux, uy, nx, ny)
+        for M in lines:
+            if id(M) in members or abs(M.angle - L.angle) > 1.0 or not re.search(r"[A-Za-z0-9]", M.text):
+                continue
+            if M.size < 0.6 * L.size:
+                continue
+            b0, b1, bp = _extent(M, ux, uy, nx, ny)
+            if abs(bp - ap) > 0.5 * L.size:
+                continue
+            gap = max(b0 - a1, a0 - b1)
+            if gap <= 1.5 * L.size:
+                return True
+    return False
+
+
+def _paragraphs(lines: Sequence[TextLine], max_lines: int = 6) -> list[str]:
+    """Note text that may hold a whole-sheet scope sentence, joined across wrapped lines.
+
+    Seeds are the lines with the word ALL (the sentence's subject); each grows downward
+    while the next line has the same angle and a similar size, starts within 3 sizes of
+    the line's left edge and sits at most about one line below it."""
+    rows = [L for L in lines if re.search(r"[A-Za-z]{2}", L.text)]
+    out: list[str] = []
+    for seed in rows:
+        if not re.search(r"\bALL\b", seed.text.upper()):
+            continue
+        chain = [seed]
+        while len(chain) < max_lines:
+            last = chain[-1]
+            ux, uy, nx, ny = _axes(last.angle)
+            l0, _l1, lp = _extent(last, ux, uy, nx, ny)
+            best, best_d = None, None
+            for M in rows:
+                if M is last or abs(M.angle - last.angle) > 1.0:
+                    continue
+                if max(M.size, last.size) > 1.25 * min(M.size, last.size):
+                    continue
+                m0, _m1, mp = _extent(M, ux, uy, nx, ny)
+                d = mp - lp
+                if not 0.5 * last.size <= d <= 2.2 * last.size or abs(m0 - l0) > 3.0 * last.size:
+                    continue
+                if best_d is None or d < best_d:
+                    best, best_d = M, d
+            if best is None or any(best is C for C in chain):
+                break
+            chain.append(best)
+        out.append(" ".join(L.text for L in chain))
+    return out
+
+
+def _scope_note(lines: Sequence[TextLine]) -> Optional[str]:
+    """The first sentence saying all the work shown on this sheet is by others, or None."""
+    for para in _paragraphs(lines):
+        t = para.upper().replace("’", "'")
+        t = re.sub(r"\b(?:[A-Z]\.){2,}", lambda m: m.group(0).replace(".", ""), t)
+        t = re.sub(r"(\w)-\s+(\w)", r"\1\2", t)  # a word hyphenated across lines
+        for sentence in re.split(r"(?<=[.;!?])\s+", re.sub(r"\s+", " ", t)):
+            m = _SCOPE_NOTE_RE.search(sentence)
+            if m and not _SCOPE_EXCEPT_RE.search(sentence[m.end():]):
+                return sentence.strip(" .;")
+    return None
+
+
+def reference_scope(lines: Sequence[TextLine], median_size: float, title: Optional[str] = None,
+                    title_size: float = 0.0) -> Optional[dict]:
+    """Is the sheet marked as not in this contract? ``{"trigger", "text", "key"}`` or None.
+
+    ``trigger`` is "stamp" (a large standalone disclaimer, ``text`` as read) or "note" (the
+    whole-sheet scope sentence); ``key`` is what the set-level guard compares (the stamp's
+    canonical phrase, or "note"). ``title_size``: the sheet title's lettering height (0 when
+    no title was read)."""
+    med = max(median_size, 0.5)
+    titled = bool(title and _TITLE_SCOPE_RE.search(title.upper()))
+    bar = max((STAMP_SIZE_TITLED if titled else STAMP_SIZE) * med,
+              (STAMP_OVER_TITLE_TITLED if titled else STAMP_OVER_TITLE) * max(title_size, 0.0))
+    for block in sorted(_stamp_blocks(lines, bar), key=lambda b: -max(L.size for L in b)):
+        text = " ".join(L.text for L in block)
+        phrase = _stamp_phrase([L.text for L in block])
+        # a heading ("WORK BY OTHERS:" over a list) or a phrase inside a sentence is no stamp
+        if phrase is None or block[-1].text.rstrip().endswith(":") or _in_sentence(block, lines):
+            continue
+        return {"trigger": "stamp", "text": re.sub(r"\s+", " ", text).strip(), "key": phrase}
+    note = _scope_note(lines)
+    if note:
+        return {"trigger": "note", "text": note[:200], "key": "note"}
+    return None
+
+
+def set_scope_guard(refs: Sequence[Optional[dict]], analyzed: Sequence[bool]) -> tuple[list[Optional[dict]], Optional[str]]:
+    """Set-level guard: a scope trigger (same ``key``) firing on more than half of the
+    sheets that would be analysed (and on at least two) is the set's issue status, not a
+    sheet's scope. Returns the references to keep (None where the guard cleared one) and
+    the guard's key, or None when it did not fire."""
+    n = sum(1 for a in analyzed if a)
+    counts: dict[str, int] = {}
+    for ref, a in zip(refs, analyzed):
+        if ref and a:
+            counts[ref.get("key", "")] = counts.get(ref.get("key", ""), 0) + 1
+    guard = next((k for k, c in counts.items() if c >= 2 and c > n / 2), None)
+    if guard is None:
+        return list(refs), None
+    return [None if (r and r.get("key", "") == guard) else r for r in refs], guard
+
+
 def analyze_title_block(
     page: PageData,
     lines: Optional[Sequence[TextLine]] = None,
@@ -912,6 +1199,11 @@ def analyze_title_block(
         conf += 0.15 if (agree or number is None or title is None) else 0.1
     if sheet_type != "other":
         conf += 0.15
+    try:
+        reference = reference_scope(lines, med, title, max((L.size for L in title_lines), default=0.0))
+    except Exception:  # noqa: BLE001 - scope is a default, never a reason to lose the title block
+        log.warning("sheet scope check failed on page %s", getattr(page, "index", "?"), exc_info=True)
+        reference = None
     meta = SheetMeta(
         sheet_number=number.number if number else None,
         title=title,
@@ -919,6 +1211,7 @@ def analyze_title_block(
         sheet_type=sheet_type,
         confidence=round(min(conf, 1.0), 3),
         analyze=_decide_analyze(discipline, sheet_type, page),
+        reference=reference,
     )
     return TitleBlockInfo(
         meta=meta,

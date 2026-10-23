@@ -22,6 +22,7 @@ import cv2
 
 from app.pipeline import scale_views as real_scale_views
 from app.pipeline.pdf_extract import PDF_LOCK, open_pdf
+from app.pipeline.sheet_meta import set_scope_guard as _real_set_scope_guard  # pure: kept real in the fakes
 from app.pipeline.types import (
     BBox,
     DetectedFitting,
@@ -133,7 +134,8 @@ class FakePipeline:
                 open_pdf=open_pdf,
                 PDF_LOCK=PDF_LOCK,
             ),
-            "sheet_meta": module("sheet_meta", analyze_sheet_meta=self.analyze_sheet_meta),
+            "sheet_meta": module("sheet_meta", analyze_sheet_meta=self.analyze_sheet_meta,
+                                 set_scope_guard=_real_set_scope_guard),
             "legend": module("legend", build_legend=self.build_legend, merge_legends=self.merge_legends),
             "scale_views": module(
                 "scale_views",

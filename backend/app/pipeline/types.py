@@ -122,6 +122,12 @@ class SheetMeta:
     # Whether automatic pipe detection should run on this sheet by default
     # (plans / enlarged plans / risers of plumbing or mechanical disciplines).
     analyze: bool = True
+    #: The sheet is marked as not in this contract (a large FOR REFERENCE ONLY / BY OTHERS
+    #: stamp, or a note saying all work shown on it is by the landlord / owner / others):
+    #: ``{"trigger": "stamp" | "note", "text": evidence as read, "key": what the set-level
+    #: guard compares}``, else None. Detection still runs; the sheet starts out of the takeoff
+    #: (see sheet_meta.reference_scope and persistence.apply_meta).
+    reference: Optional[dict] = None
 
 
 #: text = read from a scale note; measured = derived from dimension strings (e.g. a

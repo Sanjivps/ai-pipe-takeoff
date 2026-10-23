@@ -476,3 +476,148 @@ def test_generated_sets_match_truth(pdf, index, truth):
     expect_analyze = truth["discipline"] in ("plumbing", "mechanical", "mep") and truth["sheet_type"] in (
         "plan", "enlarged_plan", "riser")
     assert meta.analyze is expect_analyze
+
+
+# =============================================================================
+# Sheet scope: reference-only / by-others sheets (docs/realset/PLAN.md, Track A)
+# =============================================================================
+
+def _scope_sheet(title: list[str], *, stamp: str | None = None, stamp_size: float = 30.0, angle: float = 90.0,
+                 notes: tuple[str, ...] = (), note_size: float = 6.0, filler: int = 60) -> PageBuilder:
+    """A plan sheet (title strip, linework, ~``filler`` note-size lines so the median is
+    note size) with an optional stamp and general notes."""
+    pb = PageBuilder()
+    area = pb.right_title_block("MEP1.0", title)
+    plan_linework(pb, area[0] + 60, area[1] + 60, area[0] + 900, area[1] + 600)
+    for k in range(filler):  # room names, labels: the page's ordinary lettering
+        pb.text(f"ROOM {k}", area[0] + 80 + 70 * (k % 10), area[1] + 80 + 80 * (k // 10), size=note_size)
+    if stamp:
+        pb.text(stamp, area[0] + 1100, area[1] + 500, size=stamp_size, angle=angle, center=True)
+    y = area[1] + 700
+    for line in notes:
+        pb.text(line, area[0] + 60, y, size=note_size)
+        y += note_size * 1.35
+    return pb
+
+
+def _ref(pb: PageBuilder) -> dict | None:
+    return analyze_sheet_meta(pb.build()).reference
+
+
+@pytest.mark.parametrize("angle", [0.0, 90.0, -90.0])
+def test_scope_stamp_at_any_rotation_marks_the_sheet_reference(angle):
+    ref = _ref(_scope_sheet(["MEP LANDLORD", "COORDINATION"], stamp="FOR REFERENCE ONLY", angle=angle))
+    assert ref is not None and ref["trigger"] == "stamp" and ref["key"] == "FOR REFERENCE ONLY", ref
+    meta = analyze_sheet_meta(_scope_sheet(["PLUMBING PLAN"], stamp="FOR REFERENCE ONLY", angle=angle).build())
+    assert meta.reference is not None and meta.analyze  # still analysed (for display)
+
+
+@pytest.mark.parametrize("stamp", ["N.I.C.", "WORK BY OTHERS", "FOR COORDINATION ONLY", "BY LANDLORD",
+                                   "FOR INFORMATION ONLY", "For Reference Only.",
+                                   "FOR REFERENCE ONLY - NOT FOR CONSTRUCTION"])
+def test_scope_stamp_phrases(stamp):
+    assert _ref(_scope_sheet(["PLUMBING PLAN"], stamp=stamp)) is not None, stamp
+
+
+@pytest.mark.parametrize("stamp", ["NOT FOR CONSTRUCTION", "PRELIMINARY", "FOR BID", "PERMIT SET",
+                                   "REFERENCE PLAN", "EQUIPMENT FURNISHED BY OTHERS", "WORK BY OTHERS:"])
+def test_scope_issue_statuses_and_other_large_text_never_fire(stamp):
+    assert _ref(_scope_sheet(["PLUMBING PLAN"], stamp=stamp)) is None, stamp
+
+
+def test_scope_stamp_size_is_relative_to_the_sheets_lettering():
+    # 2x the median note size but not larger than the sheet title: a caption, not a stamp
+    assert _ref(_scope_sheet(["PLUMBING PLAN"], stamp="FOR REFERENCE ONLY", stamp_size=13.0, angle=0.0)) is None
+    # the same lettering on a sheet of 4 pt notes is a stamp (relative, not absolute)
+    small = _scope_sheet(["PLUMBING PLAN"], stamp="FOR REFERENCE ONLY", stamp_size=13.0, angle=0.0, note_size=4.0)
+    small.texts = [t for t in small.texts if t.text != "SHEET TITLE:"]
+    for t in small.texts:  # a small title strip too
+        if t.text == "PLUMBING PLAN":
+            t.size = 8.0
+    assert _ref(small) is not None
+    # note-size disclaimers ("(BY LANDLORD)" beside equipment) never fire
+    assert _ref(_scope_sheet(["PLUMBING PLAN"], stamp="(BY LANDLORD)", stamp_size=6.0, angle=0.0)) is None
+
+
+def test_scope_title_words_only_lower_the_stamp_bar():
+    stamp = dict(stamp="FOR REFERENCE ONLY", stamp_size=16.0, angle=0.0)  # 2.7x notes, 1.14x the 14 pt title
+    assert _ref(_scope_sheet(["PLUMBING PLAN"], **stamp)) is None
+    assert _ref(_scope_sheet(["MEP LANDLORD", "COORDINATION"], **stamp)) is not None
+    # the title alone never excludes a sheet
+    assert _ref(_scope_sheet(["MEP LANDLORD", "COORDINATION"])) is None
+    assert _ref(_scope_sheet(["SHELL PLUMBING PLAN"])) is None
+
+
+def test_scope_phrase_inside_a_sentence_is_not_a_stamp():
+    pb = _scope_sheet(["PLUMBING PLAN"], stamp="FOR REFERENCE ONLY", stamp_size=30.0, angle=0.0)
+    span = next(t for t in pb.texts if t.text == "FOR REFERENCE ONLY")
+    # large lettering continuing the phrase on its baseline: "... FOR REFERENCE ONLY ON THIS PLAN"
+    pb.text("ON THIS PLAN", span.bbox[2] + 9.0, span.bbox[1], size=30.0)
+    assert _ref(pb) is None
+    # small text the stamp happens to cross (a keynote number) does not make it a sentence
+    pb2 = _scope_sheet(["PLUMBING PLAN"], stamp="FOR REFERENCE ONLY", stamp_size=30.0, angle=0.0)
+    span = next(t for t in pb2.texts if t.text == "FOR REFERENCE ONLY")
+    pb2.text("3", span.bbox[0] + 12.0, span.bbox[1] + 12.0, size=6.5)
+    assert _ref(pb2) is not None
+    # a stamp in two stacked lines
+    pb3 = _scope_sheet(["PLUMBING PLAN"])
+    pb3.text("FOR REFERENCE", 1300, 600, size=30.0)
+    pb3.text("ONLY", 1300, 636, size=30.0)
+    assert _ref(pb3) is not None
+
+
+def test_scope_note_about_the_whole_sheet_fires_wrapped_over_lines():
+    notes = ("GENERAL M/E/P COORDINATION NOTES:",
+             "1. ALL M/E/P WORK SHOWN ON THIS PLAN SHALL BE PROVIDED BY THE",
+             "LANDLORD UNDER THE SHELL IMPROVEMENT PHASE UNLESS NOTED OTHERWISE.",
+             "2. LANDLORD SHALL PROVIDE MINIMUM 4\" SANITARY STUB TO LOCATION SHOWN.")
+    ref = _ref(_scope_sheet(["MEP LANDLORD", "COORDINATION"], notes=notes))
+    assert ref is not None and ref["trigger"] == "note" and ref["key"] == "note"
+    assert ref["text"].startswith("ALL M/E/P WORK SHOWN ON THIS PLAN") and "BY THE LANDLORD UNDER" in ref["text"]
+    for sentence in ("ALL WORK SHOWN ON THIS SHEET IS BY OTHERS.",
+                     "ALL PLUMBING AND MECHANICAL WORK INDICATED ON THIS DRAWING TO BE FURNISHED AND INSTALLED BY OWNER.",
+                     "ALL M.E.P. WORK SHOWN ON THIS PLAN IS N.I.C."):
+        assert _ref(_scope_sheet(["PLUMBING PLAN"], notes=(sentence,))) is not None, sentence
+
+
+@pytest.mark.parametrize("sentence", [
+    "GAS PIPING TO ROOFTOP UNITS PROVIDED BY LANDLORD.",  # a bare "provided by landlord"
+    "ROOF PENETRATIONS MUST BE DONE BY LANDLORD APPROVED ROOFING CONTRACTOR.",
+    "RESTROOM PIPING IS SHOWN FOR REFERENCE ONLY ON THIS PLAN. SEE SHEET P1.1.",  # an area, not the sheet
+    "ALL PLUMBING WORK SHOWN ON THIS PLAN SHALL BE PROVIDED BY THE PLUMBING CONTRACTOR.",
+    "ALL WORK SHOWN ON THIS PLAN SHALL BE BY THE LANDLORD EXCEPT THE GAS PIPING TO THE WATER HEATER.",
+    "ROOFTOP UNIT AND ALL OPTIONS LISTED IN THIS PHASE SHALL BE PROVIDED BY THE LANDLORD.",
+])
+def test_scope_note_never_fires_on_partial_or_area_sentences(sentence):
+    assert _ref(_scope_sheet(["PLUMBING PLAN"], notes=(sentence,))) is None, sentence
+
+
+def test_scope_phrase_tolerates_ocr_slips_but_not_issue_statuses():
+    assert sm.scope_phrase("FOR REFERENCF ONLY") == "FOR REFERENCE ONLY"
+    assert sm.scope_phrase("F0R REFERENCE 0NLY") == "FOR REFERENCE ONLY"
+    assert sm.scope_phrase("NOT FOR CONSTRUCTI0N") is None
+    assert sm.scope_phrase("REFERENCE") is None and sm.scope_phrase("") is None
+
+
+def test_set_scope_guard_reads_a_stamp_on_most_sheets_as_the_issue_status():
+    stamp = {"trigger": "stamp", "text": "FOR REFERENCE ONLY", "key": "FOR REFERENCE ONLY"}
+    note = {"trigger": "note", "text": "ALL WORK ...", "key": "note"}
+    # 2 of 6 analysed sheets: real reference sheets
+    refs, guard = sm.set_scope_guard([stamp, note, None, None, None, None, None], [True] * 6 + [False])
+    assert guard is None and refs[0] is stamp and refs[1] is note
+    # 4 of 5 analysed sheets stamped: the set's status, every stamp cleared, the note kept
+    refs, guard = sm.set_scope_guard([stamp, stamp, stamp, stamp, note, stamp], [True] * 5 + [False])
+    assert guard == "FOR REFERENCE ONLY" and refs[:4] == [None] * 4 and refs[4] is note and refs[5] is None
+    # a single uploaded stamped sheet stays a reference sheet (needs two to be a set status)
+    assert sm.set_scope_guard([stamp], [True]) == ([stamp], None)
+    # sheets not analysed do not vote
+    refs, guard = sm.set_scope_guard([stamp, stamp, stamp, None, None], [True, False, False, True, True])
+    assert guard is None and refs[0] is stamp
+
+
+def test_scope_on_the_client_set_shape_numbers_only():
+    """The client set's case as numbers: a 90-degree stamp 4.5x the median, title 2.8x."""
+    pb = _scope_sheet(["MEP LANDLORD COORDINATION"], stamp="FOR REFERENCE ONLY", stamp_size=27.0, angle=90.0,
+                      note_size=6.0)
+    ref = _ref(pb)
+    assert ref and ref["trigger"] == "stamp"
