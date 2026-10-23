@@ -916,12 +916,19 @@ STAMP_OVER_TITLE_TITLED = 1.0
 STAMP_FUZZY = 0.9
 
 _TITLE_SCOPE_RE = re.compile(r"\bLANDLORD\b|\bCOORDINATION\b|\bSHELL\b|\bBY\s+OTHERS\b|\bOWNER\b")
+#: Between "ON THIS PLAN" and "BY THE LANDLORD" only the verb may stand ("SHALL BE PROVIDED",
+#: "IS TO BE FURNISHED AND INSTALLED", "IS"), so a sentence about something else that ends on
+#: a party ("... SHALL BE COORDINATED WITH WORK BY OTHERS", "... REQUIRES APPROVAL BY THE
+#: OWNER", "... IN THE SHELL SPACE SHALL BE BY LANDLORD") and "BY THE OWNER'S CONTRACTOR"
+#: never fire.
+_SCOPE_VERB = r"(?:PROVIDED|FURNISHED|SUPPLIED|INSTALLED|PERFORMED|DONE|COMPLETED|CONSTRUCTED)"
 _SCOPE_NOTE_RE = re.compile(
     r"\bALL\b(?:\s+[A-Z0-9/&,'-]+){0,6}?\s+WORK\s+(?:SHOWN|INDICATED|DEPICTED)\s+(?:ON|IN)\s+THIS\s+"
-    r"(?:PLAN|SHEET|DRAWING)S?\b(?:\s+[A-Z0-9/&,'-]+){0,8}?\s+"
-    r"(?:(?:(?:PROVIDED|FURNISHED|INSTALLED|PERFORMED|DONE|COMPLETED)(?:\s+(?:AND|&)\s+"
-    r"(?:PROVIDED|FURNISHED|INSTALLED|PERFORMED))?\s+)?BY\s+(?:THE\s+)?(?:BUILDING\s+)?"
-    r"(?:LANDLORD|OWNER|OTHERS)\b|NOT\s+IN\s+(?:THE\s+|THIS\s+)?CONTRACT\b|NIC\b)"
+    r"(?:PLAN|SHEET|DRAWING)S?\b,?(?:\s+UNLESS\s+(?:OTHERWISE\s+)?NOTED(?:\s+OTHERWISE)?,?|\s+UNO,?)?"
+    r"(?:\s+(?:SHALL|WILL|IS|ARE|TO|BE|BEEN|HAS|HAVE|EXISTING|ALREADY|AND|OR)){0,5}\s+"
+    rf"(?:{_SCOPE_VERB}(?:\s+(?:AND|&|/)\s+{_SCOPE_VERB})?\s+)?"
+    r"(?:BY\s+(?:THE\s+)?(?:BUILDING\s+)?(?:LANDLORD|OWNER|OTHERS)\b(?!\s*'S\b)"
+    r"|NOT\s+IN\s+(?:THE\s+|THIS\s+)?CONTRACT\b|NIC\b)"
 )
 # "... BY THE LANDLORD EXCEPT THE GAS PIPING": part of the work is in the contract after all.
 # ("UNLESS NOTED OTHERWISE" / "EXCEPT AS NOTED" are boilerplate and carve nothing out.)

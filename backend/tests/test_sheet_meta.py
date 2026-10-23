@@ -579,7 +579,9 @@ def test_scope_note_about_the_whole_sheet_fires_wrapped_over_lines():
     assert ref["text"].startswith("ALL M/E/P WORK SHOWN ON THIS PLAN") and "BY THE LANDLORD UNDER" in ref["text"]
     for sentence in ("ALL WORK SHOWN ON THIS SHEET IS BY OTHERS.",
                      "ALL PLUMBING AND MECHANICAL WORK INDICATED ON THIS DRAWING TO BE FURNISHED AND INSTALLED BY OWNER.",
-                     "ALL M.E.P. WORK SHOWN ON THIS PLAN IS N.I.C."):
+                     "ALL M.E.P. WORK SHOWN ON THIS PLAN IS N.I.C.",
+                     "ALL WORK SHOWN ON THIS PLAN, UNLESS NOTED OTHERWISE, SHALL BE PROVIDED BY THE LANDLORD.",
+                     "ALL WORK SHOWN ON THIS SHEET IS EXISTING OR SHALL BE INSTALLED BY OTHERS."):
         assert _ref(_scope_sheet(["PLUMBING PLAN"], notes=(sentence,))) is not None, sentence
 
 
@@ -590,6 +592,13 @@ def test_scope_note_about_the_whole_sheet_fires_wrapped_over_lines():
     "ALL PLUMBING WORK SHOWN ON THIS PLAN SHALL BE PROVIDED BY THE PLUMBING CONTRACTOR.",
     "ALL WORK SHOWN ON THIS PLAN SHALL BE BY THE LANDLORD EXCEPT THE GAS PIPING TO THE WATER HEATER.",
     "ROOFTOP UNIT AND ALL OPTIONS LISTED IN THIS PHASE SHALL BE PROVIDED BY THE LANDLORD.",
+    # ordinary general notes that merely end on a party: the work is still in the contract
+    "ALL WORK SHOWN ON THIS SHEET SHALL BE COORDINATED WITH WORK BY OTHERS.",
+    "ALL WORK INDICATED ON THIS DRAWING REQUIRES APPROVAL BY THE OWNER BEFORE ROUGH-IN.",
+    "ALL WORK SHOWN ON THIS PLAN SHALL BE INSPECTED AND APPROVED BY THE OWNER.",
+    "ALL WORK SHOWN ON THIS PLAN SHALL BE CONNECTED TO SERVICES PROVIDED BY THE LANDLORD.",
+    "ALL WORK SHOWN ON THIS PLAN SHALL BE PROVIDED BY THE OWNER'S GENERAL CONTRACTOR.",
+    "ALL WORK SHOWN ON THIS PLAN IN THE SHELL SPACE SHALL BE BY LANDLORD.",  # an area, not the sheet
 ])
 def test_scope_note_never_fires_on_partial_or_area_sentences(sentence):
     assert _ref(_scope_sheet(["PLUMBING PLAN"], notes=(sentence,))) is None, sentence
