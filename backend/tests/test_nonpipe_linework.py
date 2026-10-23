@@ -81,6 +81,25 @@ def test_grid_line_beside_a_labelled_pipe_is_never_pipe():
     assert abs(_length(res) - 700.0) < 1.0
 
 
+def test_a_pipe_drawn_along_a_grid_line_in_the_same_pen_stays():
+    """One pen for the grid and the piping (a monochrome print): a solid pipe run lying on
+    a dash-dot grid line is drawn over it, not one of the grid line's dashes."""
+    pb = PageBuilder()
+    for name, y in [("A", 200.0), ("B", 400.0)]:
+        pb.add_circle((80.0 - 9.0, y), 9.0, PEN)
+        pb.add_text(name, (80.0 - 9.0, y), 9.0)
+        _dash_dot(pb, (80.0, y), (900.0, y), style=PEN)
+    pb.add_line((300.0, 400.0), (520.0, 400.0), PEN)  # a 3" waste run along grid line B
+    pb.add_line((520.0, 400.0), (520.0, 600.0), PEN)
+    labels = [label(pb, '3"W', (420.0, 394.4)), label(pb, '3"W', (525.6, 500.0), angle=90)]
+    res = _run(pb, labels)
+    on_grid = sum(math.dist(a, b) for p in res.pipes for a, b in zip(p.points, p.points[1:])
+                  if abs(a[1] - 400.0) < 0.5 and abs(b[1] - 400.0) < 0.5)
+    assert on_grid >= 219.0
+    assert all(p.system == "SAN" for p in res.pipes)
+    assert abs(_length(res) - 420.0) < 2.0  # the grid lines' dashes are still not pipe
+
+
 def test_grid_lines_come_in_families_a_lone_bubble_is_a_keynote():
     pb = PageBuilder()
     _grid(pb, [("A", 200.0), ("B", 400.0)])
