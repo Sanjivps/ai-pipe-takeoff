@@ -48,7 +48,7 @@ DESCRIPTIONS = {
     "plan_exploded": "sloppy CAD: pipes exploded into short pieces",
     "plan_samestyle": "every system drawn with the same pen",
     "plan_halfsize": "half-size print: note says 1/4\" but drawn at 1/8\"",
-    "plan_shx": "all text except pipe labels is stroked SHX linework (no text layer)",
+    "plan_shx": "all text except pipe labels is stroked SHX linework, no text layer for it (read with OCR)",
     "plan_outlined": "half-size print with every glyph drawn as a filled outline, no text layer (read with OCR)",
     "set_raster": "the 7-sheet set as ~170 dpi scanned images (raster only), traced from the image",
     "set_extended": "two-level 7-sheet set: risers, valves / in-line components, materials, keyed notes, "
@@ -243,10 +243,11 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
 {chr(10).join(f"* {n}" for n in notes)}
 
 * **plan_shx**: the title block, scale notes, dimensions and fixture tags are stroked
-  linework with no text layer, so geometry alone cannot read them: pipes are still traced and
-  classified (recall / system / size above), the sheet asks the estimator to calibrate, and
-  after calibration the lengths are exact (asserted in `test_e2e.py`). With the vision LLM
-  enabled the sheet number and title are read from the image.
+  single-line (SHX) linework with no text layer. ``stroke_text`` groups the letter-sized strokes
+  into text lines, draws them (thickened) into a compact image and reads it with the local OCR;
+  the strokes read leave the linework. The sheet is then analyzed like its text-layer twin
+  plan_layers (same sheet number, title, scale from the scale note, counts); the sheet says the
+  text was read from the image.
 * **set_raster**: scanned sheets are traced from the image (``raster_extract``: lines, dashes and
   line weights, tag circles, local OCR of labels, tags and title blocks at 2x the scan resolution)
   and analyzed like vector sheets; every item is flagged for review (“Detected from a scanned

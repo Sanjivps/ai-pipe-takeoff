@@ -257,6 +257,21 @@ def test_alias_overrides_take_precedence():
     assert parse_pipe_label('2"CW', {"CWS": "CHW"}).system == "CW"
 
 
+@pytest.mark.parametrize("text, size, system", [
+    ('3/4"0 HW', 0.75, "HW"), ('1/2"0 HWR', 0.5, "HWR"), ('2"O CW', 2.0, "CW"), ('1" 0 HW', 1.0, "HW"),
+])
+def test_diameter_sign_read_as_zero_after_the_inch_mark(text, size, system):
+    """SHX writes the diameter sign (%%c) as a slashed circle; OCR reads it as 0 or O."""
+    lab = parse_pipe_label(text)
+    assert lab is not None and lab.size_in == size and lab.system == system
+
+
+@pytest.mark.parametrize("text", ['4"0 SCALE', '3/4"0', '3/4"0 NOTE 2'])
+def test_zero_after_the_inch_mark_needs_a_system_after_it(text):
+    assert parse_pipe_label(text) is None
+    assert parse_pipe_label('4" OD').size_in == 4.0  # 'OD' is a word, not a lone O
+
+
 def test_extras_are_not_shared_between_calls():
     a = parse_pipe_label('(E)1"G (84.5 CFH)')
     b = parse_pipe_label('(E)1"G')
