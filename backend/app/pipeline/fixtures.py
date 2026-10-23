@@ -1937,7 +1937,9 @@ def _detect_fixtures(
                 if g.type == "other" and not g.scheduled:
                     g.type = ft
                 break
-            if _iou(g.bbox, bb) > 0.3:
+            # the symbol a leader points at (each leader's, for a tag with several)
+            if any(_iou(b, bb) > 0.3 or (g.has_symbol and g.type in (ft, "other") and _contains_pt(bb, *_center(b)))
+                   for b in (g.bbox, *g.extra)):
                 merged = True
             elif not g.has_symbol and g.type in (ft, "other"):
                 reach = 3.0 * max(g.anchor[2] - g.anchor[0], g.anchor[3] - g.anchor[1])

@@ -998,3 +998,31 @@ def test_keyed_note_marker_is_not_a_symbol_hit():
                                           abbreviation="FD", page=0)], source_pages=[0])
     out = detect_fixtures(pd, [], legend, [], symbol_library=build_symbol_library(legend, [pd]))
     assert [(f.type, round(f.bbox[0])) for f in out] == [("floor_drain", 293)]
+
+
+def test_symbols_at_the_ends_of_a_multi_leader_tag_are_not_counted_again():
+    """One FD tag with an arrow to each of three floor drains drawn with the legend's glyph:
+    three floor drains, not three tagged plus the glyphs matched again as untagged ones."""
+    s = RawSheet(800.0, 600.0)
+    glyph = "w0.45|#3c3c3c||"
+
+    def drain(cx, cy, r=6.0):
+        s.path([(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))) for a in range(0, 361, 15)],
+               glyph, curve=True)
+        s.path([(cx - 0.6 * r, cy - 0.6 * r), (cx + 0.6 * r, cy + 0.6 * r)], glyph)
+        s.path([(cx - 0.6 * r, cy + 0.6 * r), (cx + 0.6 * r, cy - 0.6 * r)], glyph)
+        return (cx - r, cy - r, cx + r, cy + r)
+
+    sample = drain(620.0, 100.0)
+    s.text("FLOOR DRAIN (FD)", 640.0, 97.0, 7.0)
+    tb = s.tag(260.0, 240.0, "FD")
+    drains = [drain(x, 300.0) for x in (200.0, 260.0, 320.0)]
+    for d in drains:
+        tip = ((d[0] + d[2]) / 2, d[1])
+        s.arrow(stadium_edge(tb, tip), tip)
+    drain(450.0, 300.0)  # an untagged one: still found from the legend glyph
+    pd = s.page()
+    legend = Legend(symbols=[LegendSymbol(label="FLOOR DRAIN (FD)", bbox=sample, fixture_type="floor_drain",
+                                          abbreviation="FD", page=0)], source_pages=[0])
+    out = detect_fixtures(pd, find_fixture_tags(pd, legend), legend, [], symbol_library=build_symbol_library(legend, [pd]))
+    assert sorted((f.type, f.tag or "") for f in out) == [("floor_drain", "")] + [("floor_drain", "FD")] * 3
