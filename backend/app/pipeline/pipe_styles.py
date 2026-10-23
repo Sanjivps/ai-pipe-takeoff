@@ -462,6 +462,7 @@ def grid_lines(page: PageData, table: SegmentTable, text: float) -> GridLines:
             rows = _collinear_chain(xy, table.style, ok, length, row, p, out_dir, gap_max)
             span = float(max(np.max((xy[rows, :2] - p) @ out_dir), np.max((xy[rows, 2:] - p) @ out_dir)))
             if span >= 15.0 * text:
+                rows = _without_overdrawn(rows, length)
                 found.append((c.r, rows, int(table.style[row]), ctr, out_dir))
     for i, (r, rows, pen, ctr, ui) in enumerate(found):
         # grids come in families: another bubble of the same size whose line runs parallel,
@@ -475,6 +476,18 @@ def grid_lines(page: PageData, table: SegmentTable, text: float) -> GridLines:
         if pen not in out.pens:
             out.pens[pen] = dash_dot_pattern(length[rows])
     return out
+
+
+def _without_overdrawn(rows: np.ndarray, length: np.ndarray) -> np.ndarray:
+    """A broken (dash-dot) grid line's own pieces are its dashes and dots: a solid stroke
+    of the same pen lying on it and much longer than a dash is something drawn over the
+    grid line (a pipe run along the column line), not part of it."""
+    if len(rows) < 4:
+        return rows
+    dash, dot = dash_dot_pattern(length[rows])
+    if dot <= 0.0:
+        return rows  # a solid grid line (or no pattern): nothing to tell apart
+    return rows[length[rows] <= 1.5 * dash + 0.5]
 
 
 def _collinear_chain(xy: np.ndarray, style: np.ndarray, ok: np.ndarray, length: np.ndarray, row: int,
