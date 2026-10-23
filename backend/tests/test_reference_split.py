@@ -16,7 +16,7 @@ from app.main import create_app
 from app.pipeline import pipe_styles
 from app.pipeline.pipe_network import _rect_crossings, detect_pipes
 from app.pipeline.scale_views import _snap_to_outline
-from app.pipeline.types import ScaleInfo, View
+from app.pipeline.types import Legend, LegendLineType, ScaleInfo, View
 from tests.pipe_helpers import GENERATED, PageBuilder, label, plan_view, style_key
 
 CW = style_key(0.7, "#1f3fbf")
@@ -69,7 +69,9 @@ def test_pipe_end_overshooting_the_callout_outline_stays_outside():
     pb.add_line((300, 200), (300, 380), CW)  # inside piping (not connected)
     pb.add_line((410, 380), (380, 380), CW)  # crosses into the callout by 20 pt, ends there
     labels = [label(pb, '2"CW', (700, 294.4)), label(pb, '1"CW', (305.6, 250), angle=90)]
-    res = detect_pipes(pb.page(), labels, _views())
+    # the unlabelled 30 pt stub is pipe on the pen's own evidence: the legend names the CW pen
+    legend = Legend(line_types=[LegendLineType("CW", "DOMESTIC COLD WATER", (0, 0, 1, 1), CW)])
+    res = detect_pipes(pb.page(), labels, _views(), legend)
     main = next(p for p in res.pipes if abs(p.points[0][1] - 300) < 0.1)
     assert main.view_id == 1 and _length(main.points) == pytest.approx(505.4, abs=0.01)
     short = sorted((p for p in res.pipes if abs(p.points[0][1] - 380) < 0.1), key=lambda p: p.view_id)
