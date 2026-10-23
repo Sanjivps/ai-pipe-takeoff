@@ -1126,22 +1126,25 @@ def _trace_strokes(mask: np.ndarray, s: float, skew: float, anchors: Optional[np
 
 
 #: Drift (:func:`_drift`): a traced piece whose fitted slope (in its family's frame)
-#: exceeds DRIFT_SLOPE and that drifts at least DRIFT_PT (pt; never under DRIFT_MIN_PX, the
-#: centre line's own quantization) across its length runs in another direction (dropped).
+#: exceeds DRIFT_SLOPE and that drifts at least DRIFT_PT on the sheet across its length runs
+#: in another direction (dropped); below DRIFT_MIN_PX a drift is not measured (a thinned
+#: centre line steps by whole pixels), so up to about 240 dpi that floor decides.
 #: One that bows away from its fit (RMS residual of half that) is a stretch of a curve when
 #: it is at most DRIFT_SPLIT_PT long (dropped); a longer one is kept whole when it bends
 #: gently, else cut into parts of about that length, each judged with its neighbours
 #: (:func:`_split_bowed`: a straight line on a wavy or bowed scan survives, a fixture rim or
 #: door swing does not).
 DRIFT_SLOPE = 0.03
-DRIFT_PT = 0.7
-DRIFT_MIN_PX = 1.5
+DRIFT_PT = 0.6
+DRIFT_MIN_PX = 2.0
 DRIFT_SPLIT_PT = 12.0
 #: A long piece bending no tighter than DRIFT_MIN_RADIUS_PT (paper waves bend over thousands
 #: of points; drawn curves over tens) that stays within DRIFT_WHOLE_PT of one straight line
 #: is kept as that line.
 DRIFT_MIN_RADIUS_PT = 1500.0
 DRIFT_WHOLE_PT = 1.0
+#: ... a part of a cut piece is judged together with this many parts on each side.
+DRIFT_NEIGHBOURS = 2
 #: ... but a straight piece off its family by less than half the spacing of the traced
 #: directions (7.5 degrees) that starts at a pipe label is that label's leader (kept).
 DRIFT_LEADER_SLOPE = math.tan(math.radians(7.5))
@@ -1330,9 +1333,10 @@ def _split_bowed(xs: np.ndarray, yc: np.ndarray, tk: np.ndarray, min_len: float,
     it (:data:`DRIFT_MIN_RADIUS_PT`), else cut into parts of about :data:`DRIFT_SPLIT_PT`.
 
     A part is kept when it is straight (:func:`_drift`) and so is the stretch it makes with
-    its neighbours: a line on a wavy scan bends over thousands of points, so three parts of
-    it still lie on one line, while three parts of a drawn curve (a fixture rim, a door
-    swing) do not, even where one of them (at the curve's apex) is level on its own. Parts
+    its neighbours (:data:`DRIFT_NEIGHBOURS`): a line on a wavy scan bends over thousands of
+    points, so a few parts of it still lie on one line, while a few parts of a drawn curve (a
+    fixture rim, a door swing) do not, even where one of them (at the curve's apex) is level
+    on its own. Parts
     come back as (slope, centroid x, centroid y, xa, xb, thick)."""
     lo, hi = float(xs.min()), float(xs.max()) + 1.0
     x, y = xs.astype(np.float64), yc.astype(np.float64)
@@ -1367,7 +1371,7 @@ def _split_bowed(xs: np.ndarray, yc: np.ndarray, tk: np.ndarray, min_len: float,
         span = b - a + 1.0
         if span < min_len or cnt < 0.6 * span or not straight(sums[k:k + 1], span):
             continue
-        lo_k, hi_k = max(0, k - 1), min(parts, k + 2)
+        lo_k, hi_k = max(0, k - DRIFT_NEIGHBOURS), min(parts, k + DRIFT_NEIGHBOURS + 1)
         if not straight(sums[lo_k:hi_k], float(edges[hi_k] - edges[lo_k])):
             continue
         slope, _rms = _line_fit(sums[k, 0:1], sums[k, 1:2], sums[k, 2:3], sums[k, 3:4], sums[k, 4:5], sums[k, 5:6])
