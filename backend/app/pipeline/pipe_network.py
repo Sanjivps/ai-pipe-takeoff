@@ -82,6 +82,8 @@ log = logging.getLogger(__name__)
 
 __all__ = ["detect_pipes"]
 
+#: A pen whose system comes from label votes alone names that system with this many votes.
+LABEL_PEN_MIN_HITS = 3
 ELBOW_TOL_DEG = 12.0  # 90 +/- 12 -> elbow_90, 45 +/- 12 -> elbow_45 (generator / client convention)
 STRAIGHT_DEG = 168.0  # arms at least this far apart are a straight-through pair at a tee
 COLLINEAR_DEFLECTION_DEG = 6.0  # a degree-2 joint deflecting less than this is straight
@@ -415,9 +417,10 @@ class _Detector:
         self.arrow_owner = np.array(owner, dtype=np.int64)
 
     def _skip_electrical_views(self) -> None:
-        """A view whose text is an electrical drawing's (a one-line diagram, panel
-        schedules: ratings like 50A, 3P, 208Y/120V and words like PANEL, BREAKER) and that
-        carries no pipe label is not traced for piping: its linework is wiring and gear."""
+        """A view that carries no pipe label and whose text is an electrical drawing's - an
+        electrical title (ONE-LINE, ELECTRICAL, PANEL SCHEDULE ...) with a few ratings, or
+        ratings and gear words (50A, 3P, 208Y/120V, PANEL, BREAKER ...) making up much of
+        its text - is not traced for piping: its linework is wiring and gear."""
         t = self.table
         if not self.views or not len(t):
             return
@@ -432,14 +435,16 @@ class _Detector:
                                        & (label_c[:, 1] <= y1)):
                 keep |= in_v
                 continue
-            n_elec = 0
+            n_elec = n_words = 0
             for tx in self.page.texts:
                 cx, cy = (tx.bbox[0] + tx.bbox[2]) / 2.0, (tx.bbox[1] + tx.bbox[3]) / 2.0
                 if x0 <= cx <= x1 and y0 <= cy <= y1:
-                    n_elec += sum(1 for w in (tx.text or "").upper().replace(",", " ").split()
-                                  if _ELECTRICAL_TOKEN_RE.match(w))
+                    words = (tx.text or "").upper().replace(",", " ").split()
+                    n_words += len(words)
+                    n_elec += sum(1 for w in words if _ELECTRICAL_TOKEN_RE.match(w))
             title = bool(v.title and _ELECTRICAL_TITLE_RE.search(v.title.upper()))
-            if n_elec >= 12 or (title and n_elec >= 3):
+            # an electrical title and some ratings, or ratings dominating the view's words
+            if (title and n_elec >= 3) or (n_elec >= 12 and n_elec >= 0.3 * n_words):
                 skip |= in_v
                 name = f"“{v.title}”" if v.title else f"view {v.id + 1}"
                 self.warnings.append(f"{name} looks like an electrical drawing, so it was not traced for piping.")
@@ -1062,12 +1067,13 @@ class _Detector:
         """Flag connected fragments that are not piping (no label reaches any of them):
 
         * short ones whose pen has no system of its own (one pen shared by all piping,
-          which on real sets also draws fixture details and notes); a system that comes
-          only from label votes, or from a legend whose line types collapse onto one or two
-          pens, is not the pen's own (see :meth:`_strong_pens`);
+          which on real sets also draws fixture details and notes); a system from a few
+          label votes, or from a legend whose line types collapse onto one or two pens, is
+          not the pen's own (see :meth:`_strong_pens`);
         * closed figures: piping is a tree, so a fragment with two or more closed loops, or
           with most of its length on closed loops, is a symbol or an outline (north arrow,
-          electrical panel, equipment, hatch) unless it ends at a riser circle;
+          electrical panel, equipment, hatch) unless it ends at a riser circle or lies in a
+          riser diagram (where vents tie back into stacks);
         * a view's own title annotation and what is drawn beside it (title underline,
           north arrow, scale bar): most of the fragment within the band around the
           annotation ``scale_views`` found.
@@ -1099,7 +1105,14 @@ class _Detector:
         if self.risers:
             riser[comp[list(self.risers)]] = True
         closed = (loops >= 2) | ((loops >= 1) & (loop_len >= 0.5 * comp_len))
-        self.closed_figures = int(np.sum(~labeled & ~riser & closed & ~noise))
+        # riser diagrams close real loops (vents tying back into stacks): plan views only
+        mid_e = (g.nodes[g.edges[:, 0]] + g.nodes[g.edges[:, 1]]) / 2.0
+        in_riser = np.zeros(g.n_edges, dtype=bool)
+        for v in self.views:
+            if v.kind == "riser":
+                x0, y0, x1, y1 = v.bbox
+                in_riser |= (mid_e[:, 0] >= x0) & (mid_e[:, 0] <= x1) & (mid_e[:, 1] >= y0) & (mid_e[:, 1] <= y1)
+        riser |= np.bincount(edge_comp, elen * in_riser, n_comp) >= 0.5 * comp_len
         noise |= ~labeled & ~riser & closed
         # view title annotation bands
         bands = [(x0 - 6.0 * h, y0 - 2.0 * h, x1 + 6.0 * h, y1 + 2.0 * h)
@@ -1134,11 +1147,15 @@ class _Detector:
 
     def _strong_pens(self) -> np.ndarray:
         """Per style: the pen is a piping pen on its own evidence - the estimator's
-        override, a CAD layer, or a legend line type that names it (not a collapsed
-        legend pen). A system that comes only from label votes is weak: a few labels must
-        not make every stroke of a shared pen pipe."""
+        override, a CAD layer, a legend line type that names it (not a collapsed legend
+        pen), or the labels of one system on enough of its strokes. A system from only a
+        few label votes is weak: a few labels must not make every stroke of a pen pipe."""
+        if self.settings.traced:  # a traced scan's pens are ink classes: a pen with a system is its own evidence
+            return np.array([v.system is not None or v.source in ("override", "legend", "layer")
+                             for v in self.verdicts], dtype=bool)
         collapsed = self._collapsed_legend_pens()
         return np.array([v.source in ("override", "layer") or (v.source == "legend" and v.key not in collapsed)
+                         or (v.source == "labels" and v.system is not None and v.label_hits >= LABEL_PEN_MIN_HITS)
                          for v in self.verdicts], dtype=bool)
 
     @staticmethod

@@ -271,6 +271,17 @@ def test_an_electrical_one_line_view_is_not_traced_for_piping():
     assert any("electrical" in w for w in res.warnings)
 
 
+def test_an_untitled_view_of_ratings_and_gear_is_not_traced():
+    pb = PageBuilder()
+    _one_line(pb, 100.0, 100.0)
+    for k in range(3):
+        pb.add_text(f"20A 1P 120V #12 AWG {k}", (450.0, 120.0 + 12 * k), 6.0)
+    legend = Legend(line_types=[LegendLineType("CW", "CW", (0, 0, 1, 1), PEN)])
+    view = View(0, (50.0, 50.0, 600.0, 400.0), "DETAIL", "3", "detail", plan_view().scale)
+    res = _run(pb, [], views=[view], legend=legend)
+    assert res.pipes == [] and any("electrical" in w for w in res.warnings)
+
+
 def test_a_plumbing_view_with_some_electrical_words_is_traced():
     pb = PageBuilder()
     _one_line(pb, 100.0, 100.0)

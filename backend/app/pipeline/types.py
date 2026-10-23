@@ -315,6 +315,8 @@ class PipelineSettings:
     gap_bridge_pt: float = 36.0  # max collinear gap to bridge (dashes, text breaks)
     min_pipe_len_pt: float = 6.0  # drop runs shorter than this
     use_llm: bool = False
+    #: The page is a scan traced by ``raster_extract`` (its pens are the tracer's ink classes).
+    traced: bool = False
 
 
 @dataclass
