@@ -411,8 +411,8 @@ def grid_lines(page: PageData, table: SegmentTable, text: float) -> GridLines:
     linetype. A pipe label that happens to sit beside a grid line must never make it
     pipe. A grid line is: the collinear chain of strokes of one pen leaving a named bubble
     radially at its edge, joined across short gaps (the linetype's breaks), at least 15
-    text heights long; and a page needs two such bubbles of about the same size (grids
-    come in families) before any line counts. The pens of the grid lines found, with
+    text heights long, with a sibling - another bubble of about the same size, lined up
+    with it across the lines, whose line runs parallel (grids come in families). The pens of the grid lines found, with
     their dash-dot pattern, are reported so other broken runs of the same pen and pattern
     (grid lines whose bubble lies outside the sheet's views) can be told apart too."""
     from .pipe_graph import find_circles  # local: pipe_graph is the heavier module
@@ -442,7 +442,7 @@ def grid_lines(page: PageData, table: SegmentTable, text: float) -> GridLines:
     ends = np.vstack([xy[:, :2], xy[:, 2:]])
     end_kd = cKDTree(ends)
     gap_max = max(3.0, 1.2 * text)
-    found: list[tuple[float, np.ndarray, int]] = []  # (bubble radius, rows, pen)
+    found: list[tuple[float, np.ndarray, int, np.ndarray, np.ndarray]] = []  # (radius, rows, pen, centre, dir)
     for c in circles:
         ctr = np.array([c.cx, c.cy])
         if not name_kd.query_ball_point(ctr, 0.6 * c.r):
@@ -462,13 +462,14 @@ def grid_lines(page: PageData, table: SegmentTable, text: float) -> GridLines:
             rows = _collinear_chain(xy, table.style, ok, length, row, p, out_dir, gap_max)
             span = float(max(np.max((xy[rows, :2] - p) @ out_dir), np.max((xy[rows, 2:] - p) @ out_dir)))
             if span >= 15.0 * text:
-                found.append((c.r, rows, int(table.style[row])))
-    if not found:
-        return out
-    radii = np.array([r for r, _rows, _p in found])
-    for r, rows, pen in found:
-        if int(np.sum(np.abs(radii - r) <= 0.15 * r)) < 2:
-            continue  # a lone bubble: a keynote or tag, not a grid
+                found.append((c.r, rows, int(table.style[row]), ctr, out_dir))
+    for i, (r, rows, pen, ctr, ui) in enumerate(found):
+        # grids come in families: another bubble of the same size whose line runs parallel,
+        # the bubbles lined up across the lines (a lone bubble is a keynote or a tag)
+        if not any(j != i and abs(rj - r) <= 0.15 * r and abs(ui[0] * uj[1] - ui[1] * uj[0]) <= 0.05
+                   and abs(float((cj - ctr) @ ui)) <= 2.0 * r and abs(float((cj - ctr) @ (ui[1], -ui[0]))) > r
+                   for j, (rj, _rows, _pen, cj, uj) in enumerate(found)):
+            continue
         out.rows[rows] = True
         out.bubbles += 1
         if pen not in out.pens:

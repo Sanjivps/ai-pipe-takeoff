@@ -830,8 +830,11 @@ class _Detector:
             self.bends: list[list[int]] = []
             return graph
         keep, _b = bend_chains(graph, line_curve[graph.edge_line])
-        with np.errstate(invalid="ignore", divide="ignore"):  # degenerate faces in shapely's envelope
-            keep &= ~self._equipment_loops(graph)
+        try:
+            with np.errstate(invalid="ignore", divide="ignore"):  # degenerate faces in shapely's envelope
+                keep &= ~self._equipment_loops(graph)
+        except shapely.errors.GEOSException:  # pragma: no cover - invalid linework never kills the sheet
+            log.warning("equipment outline search failed on page %s", self.page.index, exc_info=True)
         if not keep.all():
             graph = subgraph(graph, keep)
         _k, self.bends = bend_chains(graph, line_curve[graph.edge_line])
@@ -1115,20 +1118,27 @@ class _Detector:
             for e in self.note_leaders - hit:
                 self.edge_noise[e] = True
 
-    def _legend_collapsed(self) -> bool:
-        """The legend's line types for 4 or more systems collapse onto 2 pens or fewer (a
-        print where every linetype became plain solid segments of one or two widths): a
-        pen is then not a given system's pipe pen by the legend alone."""
-        lts = [lt for lt in (self.legend.line_types if self.legend else []) or [] if lt.style]
-        return len({lt.system for lt in lts}) >= 4 and len({lt.style for lt in lts}) <= 2
+    def _collapsed_legend_pens(self) -> set[str]:
+        """Legend pens that do not name a system: a pen whose legend samples cover 3 or
+        more systems, or every pen when the line types of 4 or more systems collapse onto
+        2 pens or fewer (a print where every linetype became plain segments of one or two
+        widths). Such a pen is pipe, but not a system's pipe pen by the legend alone."""
+        by_pen: dict[str, set[str]] = defaultdict(set)
+        for lt in (self.legend.line_types if self.legend else []) or []:
+            if lt.style:
+                by_pen[lt.style].add(lt.system)
+        systems = set().union(*by_pen.values()) if by_pen else set()
+        if len(systems) >= 4 and len(by_pen) <= 2:
+            return set(by_pen)
+        return {k for k, v in by_pen.items() if len(v) >= 3}
 
     def _strong_pens(self) -> np.ndarray:
         """Per style: the pen is a piping pen on its own evidence - the estimator's
         override, a CAD layer, or a legend line type that names it (not a collapsed
-        legend). A system that comes only from label votes is weak: a few labels must not
-        make every stroke of a shared pen pipe."""
-        collapsed = self._legend_collapsed()
-        return np.array([v.source in ("override", "layer") or (v.source == "legend" and not collapsed)
+        legend pen). A system that comes only from label votes is weak: a few labels must
+        not make every stroke of a shared pen pipe."""
+        collapsed = self._collapsed_legend_pens()
+        return np.array([v.source in ("override", "layer") or (v.source == "legend" and v.key not in collapsed)
                          for v in self.verdicts], dtype=bool)
 
     @staticmethod
@@ -1149,13 +1159,14 @@ class _Detector:
         """Per edge of ``g``: part of an equipment outline drawn with the piping pen (a
         rooftop unit's box with an X and fans, a duct opening's crossed box, an electrical
         panel, a pump or heater circle) that gas / condensate piping runs into. Piping is a
-        tree, so closed figures are symbols. The faces of the drawn network (crossings
-        without a node don't split them) are grown into figures, and a figure that is a
-        box (a rectangle at least a text height across, at most 40 a side) or a circle,
-        with no pipe label in it or on its outline, no pen of its own system, and not two
-        corners where the outline runs straight on (two pipes crossing make a box of their
-        own), is dropped - outline and contents - before lines are traced. Pipes that only
-        touch it keep their length."""
+        tree, so closed figures are symbols. The faces of the drawing (cells between lines
+        that merely cross are skipped: a figure has drawn corners) are grown into figures,
+        and a figure that is a box (a rectangle at least a text height across, at most 40 a
+        side) or a circle, with no pipe label in it or on its outline, no pen of its own
+        system, and fewer than two corners where drawn linework runs on in line with a side
+        (pipes crossing or teeing into each other make boxes of their own), is dropped -
+        outline and contents - before lines are traced. Pipes that only touch it or pass
+        over it keep their length."""
         out = np.zeros(g.n_edges, dtype=bool)
         if g.n_edges < 4:
             return out
@@ -1233,7 +1244,10 @@ class _Detector:
                 for f in frontier - set(region_faces):
                     if f in used:
                         continue
-                    u = shapely.union(region, polys[f])
+                    try:
+                        u = shapely.union(region, polys[f])
+                    except shapely.errors.GEOSException:  # (degenerate faces of sloppy linework)
+                        continue
                     x0, y0, x1, y1 = u.bounds
                     if max(x1 - x0, y1 - y0) > 40.0 * h:
                         continue
