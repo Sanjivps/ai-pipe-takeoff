@@ -87,3 +87,14 @@ def test_rule_free_header_walk_stops_at_a_paragraph():
     recs = L.parse_schedule_page(page)
     assert {t: r.connections for t, r in recs.items()} == {
         "WC": {"CW": 1.0, "SAN": 3.0, "VENT": 2.0}, "LV": {"CW": 0.5, "HW": 0.5, "SAN": 2.0, "VENT": 2.0}}
+
+
+@pytest.mark.parametrize("note, minimum", [
+    ("PIPE SIZES SHOWN ARE MINIMUM BRANCH SIZES TO EACH FIXTURE.", True),
+    ("CONNECTION SIZES INDICATED ARE MINIMUMS.", True),
+    ("MIN. BRANCH SIZE", True),
+    ("VERIFY SIZES OF EXISTING PIPING, MIN. 18 INCH COVER.", False),  # a minimum of something else
+    ("SIZE PER CODE. SLOPE AT MINIMUM 1/4 INCH PER FOOT.", False),  # another sentence
+])
+def test_minimum_note_is_about_the_sizes(note, minimum):
+    assert bool(L._MINIMUM_RE.search(note)) is minimum

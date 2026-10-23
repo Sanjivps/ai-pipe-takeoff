@@ -1515,7 +1515,10 @@ def _parse_schedules(page: PageData, base: Optional[_Ctx] = None) -> dict[str, F
     return out
 
 
-_MINIMUM_RE = re.compile(r"\bSIZES?\b.*\bMIN(?:IMUM|\.)|\bMIN(?:IMUM|\.)?\s+(?:BRANCH\s+|PIPE\s+|CONN(?:ECTION)?\.?\s+)*SIZES?\b")
+#: 'SIZES ... MINIMUM' within one clause (a few words, no full stop between), not a minimum
+#: of something else ('VERIFY SIZES OF EXISTING PIPING, MIN. 18 INCH COVER').
+_MINIMUM_RE = re.compile(r"\bSIZES?\b(?:\s+[A-Z,/]+){0,5}?\s+MIN(?:IMUMS?)?\b\.?(?![.\s]*\d)"
+                         r"|\bMIN(?:IMUM|\.)?\s+(?:BRANCH\s+|PIPE\s+|CONN(?:ECTION)?\.?\s+)*SIZES?\b")
 #: How far below a table its notes are read (font heights, plus a fixed margin in pt).
 MINIMUM_NOTE_EM = 12.0
 
