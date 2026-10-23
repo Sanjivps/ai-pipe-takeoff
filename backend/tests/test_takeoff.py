@@ -1054,6 +1054,19 @@ def test_the_same_mark_on_two_disciplines_is_one_unit():
     assert _one(build_takeoff("p", [m, p1, p2], [], [], fx2, settings()), "fixture", tag="HU-1").quantity == 2
 
 
+def test_fixtures_on_sheets_of_unknown_discipline_add_up_with_plumbing():
+    """A second floor whose title block was not read (discipline unknown) or a combined MEP
+    sheet is not 'another discipline': its WC-1s add to the plumbing plan's."""
+    p1 = sheet("P1.1").model_copy(update={"discipline": "plumbing"})
+    p2 = sheet("P2.1").model_copy(update={"discipline": "unknown"})
+    p3 = sheet("MP3.1").model_copy(update={"discipline": "mep"})
+    fx = [fixture(p1.id, "water_closet", "WC-1"), fixture(p1.id, "water_closet", "WC-1"),
+          fixture(p2.id, "water_closet", "WC-1"), fixture(p3.id, "water_closet", "WC-1")]
+    t = build_takeoff("p", [p1, p2, p3], [], [], fx, settings())
+    assert _one(t, "fixture", tag="WC-1").quantity == 4
+    assert not any("another discipline" in w for w in t.warnings)
+
+
 def test_inline_cleanouts_are_listed_by_system_and_size():
     s = sheet("P1.1")
     fx = [fixture(s.id, "cleanout", "WCO", system="SAN").model_copy(update={"size_in": size})
