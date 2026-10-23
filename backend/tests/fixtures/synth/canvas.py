@@ -99,11 +99,11 @@ class Canvas:
 
     # ------------------------------------------------------------------ primitives
     def polyline(self, pts: Sequence[Pt], pen: Pen, *, closed: bool = False,
-                 fill: Sequence[float] | None = None) -> None:
+                 fill: Sequence[float] | None = None, stroke: bool = True) -> None:
         if len(pts) < 2:
             return
         self._shape.draw_polyline([self._P(p) for p in pts])
-        self._finish(pen, fill=fill, close=closed)
+        self._finish(pen, fill=fill, close=closed, stroke=stroke)
 
     def line(self, a: Pt, b: Pt, pen: Pen) -> None:
         self._shape.draw_line(self._P(a), self._P(b))
