@@ -1035,6 +1035,17 @@ def _check_fittings_on_pipes(ctx: _Context, fittings: Sequence[FittingOut], pipe
 
 # -------------------------------------------------------------------- fixtures
 
+#: Sheets whose discipline is not known for sure (title block not read, a combined MEP sheet)
+#: count with the plumbing sheets: occurrences there add up, as on any plumbing plan.
+_PLUMBING_LIKE = frozenset({"plumbing", "mep", "unknown", "other", ""})
+
+
+def _fixture_discipline(value: Optional[str]) -> str:
+    """The discipline a fixture occurrence counts under (see :func:`_fixture_lines`)."""
+    d = (value or "").strip().lower()
+    return "plumbing" if d in _PLUMBING_LIKE else d
+
+
 def _fixture_lines(
     ctx: _Context,
     fixtures: Iterable[FixtureOut],
@@ -1068,7 +1079,7 @@ def _fixture_lines(
             tag = (fixture.tag or "").strip().upper() or None
             size = _clean_size(getattr(fixture, "size_in", None))
             system = _system_code(fixture.system) if size is not None and fixture.system else None
-            discipline = (getattr(ctx.sheets[fixture.sheet_id], "discipline", None) or "unknown").strip().lower()
+            discipline = _fixture_discipline(getattr(ctx.sheets[fixture.sheet_id], "discipline", None))
             groups.setdefault((type_code, tag, system, size), {}).setdefault(discipline, _CountAcc()).add(
                 ctx.labels[fixture.sheet_id], ctx.ref("fixture", fixture))
             if ctx.review_flagged("fixture", fixture):

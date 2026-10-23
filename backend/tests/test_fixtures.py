@@ -855,6 +855,28 @@ def test_prefixed_keynote_markers_are_not_fixtures():
     assert [f.tag for f in detect_fixtures(pd2, find_fixture_tags(pd2), None, [])] == ["P-7"]
 
 
+def test_scheduled_p_tags_beside_p_keynotes_stay_fixtures():
+    """The schedule lists P-1 (water closet) and P-2 (lavatory) in ovals while the sheet's notes
+    are keyed P1..P3 in circles: the ovals are fixtures, the circles are notes."""
+    s = RawSheet(800.0, 600.0)
+    s.text("PLUMBING NOTES:", 500.0, 400.0, 7.0)
+    for k, key in enumerate(("P1", "P2", "P3")):
+        s.text(f"{key} CONNECT NEW 2\" CW TO EXISTING 2\" CW MAIN.", 500.0, 412.0 + 9.0 * k, 5.0)
+    for k, key in enumerate(("P-3", "P-2")):  # note circles
+        cx, cy = 100.0 + 60.0 * k, 100.0
+        s.text(key, cx, cy, 4.0, center=True)
+        s.path([(cx + 4.0 * math.cos(math.radians(a)), cy + 4.0 * math.sin(math.radians(a))) for a in range(0, 361, 15)],
+               ANNO, curve=True)
+        s.arrow((cx, cy + 4.0), (cx + 10.0, cy + 20.0))
+    for k, key in enumerate(("P-1", "P-1", "P-2")):  # fixture tags
+        s.tag(100.0 + 80.0 * k, 250.0, key)
+    pd = s.page()
+    legend = Legend(fixture_tags={"P-1": FixtureTagInfo("P-1", "water_closet", "WATER CLOSET"),
+                                  "P-2": FixtureTagInfo("P-2", "lavatory", "LAVATORY")})
+    got = sorted((f.tag, f.type) for f in detect_fixtures(pd, find_fixture_tags(pd, legend), legend, []))
+    assert got == [("P-1", "water_closet"), ("P-1", "water_closet"), ("P-2", "lavatory")]
+
+
 def test_generic_p_tags_need_no_schedule_or_a_p_schedule():
     doc = kit.Document()
     page = doc.new_page(width=400, height=300)
@@ -902,6 +924,13 @@ def test_project_vocabulary_wins():
                   symbols=[LegendSymbol(label="ROOF DRAIN (RD)", bbox=(0, 0, 9, 9), fixture_type="roof_drain",
                                         abbreviation="RD")])
     assert resolve_fixture_type("RD", both) == "roof_drain"
+    # only lone letters: a line lettered like the device it serves keeps the device's tag
+    for abbr, system, tag, ftype in (("RD", "STORM", "RD-1", "roof_drain"), ("RD", "STORM", "RD", "roof_drain"),
+                                     ("TP", "CW", "TP", "trap_primer"), ("SS", "SAN", "SS-1", "mop_sink"),
+                                     ("S", "SAN", "S-1", "sink")):
+        lines = Legend(line_types=[LegendLineType(system=system, label=abbr, bbox=(0, 0, 1, 1), style=PIPE,
+                                                  abbreviation=abbr)])
+        assert resolve_fixture_type(tag, lines) == ftype, tag
 
 
 def test_fire_protection_is_not_a_fixture_type():
@@ -969,3 +998,31 @@ def test_keyed_note_marker_is_not_a_symbol_hit():
                                           abbreviation="FD", page=0)], source_pages=[0])
     out = detect_fixtures(pd, [], legend, [], symbol_library=build_symbol_library(legend, [pd]))
     assert [(f.type, round(f.bbox[0])) for f in out] == [("floor_drain", 293)]
+
+
+def test_symbols_at_the_ends_of_a_multi_leader_tag_are_not_counted_again():
+    """One FD tag with an arrow to each of three floor drains drawn with the legend's glyph:
+    three floor drains, not three tagged plus the glyphs matched again as untagged ones."""
+    s = RawSheet(800.0, 600.0)
+    glyph = "w0.45|#3c3c3c||"
+
+    def drain(cx, cy, r=6.0):
+        s.path([(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))) for a in range(0, 361, 15)],
+               glyph, curve=True)
+        s.path([(cx - 0.6 * r, cy - 0.6 * r), (cx + 0.6 * r, cy + 0.6 * r)], glyph)
+        s.path([(cx - 0.6 * r, cy + 0.6 * r), (cx + 0.6 * r, cy - 0.6 * r)], glyph)
+        return (cx - r, cy - r, cx + r, cy + r)
+
+    sample = drain(620.0, 100.0)
+    s.text("FLOOR DRAIN (FD)", 640.0, 97.0, 7.0)
+    tb = s.tag(260.0, 240.0, "FD")
+    drains = [drain(x, 300.0) for x in (200.0, 260.0, 320.0)]
+    for d in drains:
+        tip = ((d[0] + d[2]) / 2, d[1])
+        s.arrow(stadium_edge(tb, tip), tip)
+    drain(450.0, 300.0)  # an untagged one: still found from the legend glyph
+    pd = s.page()
+    legend = Legend(symbols=[LegendSymbol(label="FLOOR DRAIN (FD)", bbox=sample, fixture_type="floor_drain",
+                                          abbreviation="FD", page=0)], source_pages=[0])
+    out = detect_fixtures(pd, find_fixture_tags(pd, legend), legend, [], symbol_library=build_symbol_library(legend, [pd]))
+    assert sorted((f.type, f.tag or "") for f in out) == [("floor_drain", "")] + [("floor_drain", "FD")] * 3

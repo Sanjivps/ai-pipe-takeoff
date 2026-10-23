@@ -552,21 +552,25 @@ def _project_says_not_a_device(token: _Token, legend: Legend | None) -> bool:
     """The project's own vocabulary wins over the default tag list (the schedule is checked
     before this):
 
-    * a line-type abbreviation of the legend ('T' = TRAP PRIMER LINE, 'S' = SOIL) names a pipe,
-      not a device, unless the legend also lists it as a symbol's abbreviation;
+    * a lone letter that is a line-type abbreviation of the legend ('T' = TRAP PRIMER LINE,
+      'S' = SOIL) names a pipe, not a device, unless the legend also lists it as a symbol's
+      abbreviation;
     * a one-letter abbreviation the project defines with a non-fixture meaning ('L' = LOUVER)
-      is not the default vocabulary's fixture ('L' = lavatory). Longer tags keep the default:
-      combined MEP abbreviation lists define FD = FIRE DAMPER while the plumbing plans tag
-      floor drains FD.
+      is not the default vocabulary's fixture ('L' = lavatory).
+
+    Longer or numbered tags keep the default: a storm line lettered RD and the roof drains
+    tagged RD, a TP line and the trap primers tagged TP, an S soil line and sinks tagged S-1
+    are common together, and combined MEP abbreviation lists define FD = FIRE DAMPER while the
+    plumbing plans tag floor drains FD.
     """
-    if legend is None:
+    if legend is None or len(token.base) != 1 or token.num is not None:
         return False
     keys = {token.tag, token.base}
     symbol_abbr = {(sym.abbreviation or "").upper() for sym in legend.symbols or []}
     line_abbr = {(lt.abbreviation or "").upper() for lt in legend.line_types or []} - {""}
     if keys & line_abbr and not keys & symbol_abbr:
         return True
-    if len(token.base) == 1 and token.num is None and legend.abbreviations:
+    if legend.abbreviations:
         meaning = next((v for k, v in legend.abbreviations.items() if k.upper() == token.base), None)
         if meaning and _type_from_words(meaning) is None:
             return True
@@ -1792,7 +1796,7 @@ def _detect_fixtures(
     tag_anchor_h: list[float] = []
     hvac_sheet = sum(1 for sp in page.texts if sp.text and _DUCT_CALLOUT.match(sp.text)) >= 6
     page_text_h = _text_height(page)
-    markers = _keyed_note_markers(idx, page, tags)
+    markers = _keyed_note_markers(idx, page, tags, schedule)
     # Generic 'P-n' designations are plumbing fixtures only when nothing better says what the
     # tags are: no schedule at all, or a schedule with P-n rows.
     generic_ok = not schedule or any(_GENERIC_FIXTURE_TAG.fullmatch(k) for k in schedule)
@@ -1933,7 +1937,9 @@ def _detect_fixtures(
                 if g.type == "other" and not g.scheduled:
                     g.type = ft
                 break
-            if _iou(g.bbox, bb) > 0.3:
+            # the symbol a leader points at (each leader's, for a tag with several)
+            if any(_iou(b, bb) > 0.3 or (g.has_symbol and g.type in (ft, "other") and _contains_pt(bb, *_center(b)))
+                   for b in (g.bbox, *g.extra)):
                 merged = True
             elif not g.has_symbol and g.type in (ft, "other"):
                 reach = 3.0 * max(g.anchor[2] - g.anchor[0], g.anchor[3] - g.anchor[1])
@@ -2032,11 +2038,16 @@ def _legend_symbol_sizes(legend: Legend | None) -> dict[str, float]:
 _PREFIXED_TAG_RE = re.compile(r"^([A-Z]{1,2})-?(\d{1,2}[A-Z]?)$")
 
 
-def _keyed_note_markers(idx: _PageIndex, page: PageData, tags: Sequence[FixtureTag]) -> set[int]:
+def _keyed_note_markers(idx: _PageIndex, page: PageData, tags: Sequence[FixtureTag],
+                        schedule: Optional[dict[str, FixtureTagInfo]] = None) -> set[int]:
     """``id()`` of the tags that are keyed-note markers: the key ('P1', 'P-1') is an item of a
     notes block on the sheet ('P1 LANDLORD SHALL PROVIDE ...'), or the tag belongs to the same
     series as at least two such markers (same letters, same enclosure shape and size), which
-    catches a marker whose note is missing from the list."""
+    catches a marker whose note is missing from the list.
+
+    A tag that is a row of the fixture schedule ('P-1' = water closet) is a fixture unless it is
+    drawn like the sheet's other note markers (hexagon notes P1..P3 and oval fixture tags P-1,
+    P-2 on one sheet): only a key-matched tag without a schedule row sets the markers' shape."""
     pref = [t for t in tags if _PREFIXED_TAG_RE.match((t.tag or "").upper())]
     if not pref:
         return set()
@@ -2061,26 +2072,36 @@ def _keyed_note_markers(idx: _PageIndex, page: PageData, tags: Sequence[FixtureT
         b = encl.bbox
         return max(b[2] - b[0], b[3] - b[1]), encl.curved
 
+    def scheduled(t: FixtureTag) -> bool:
+        token = _parse_token(t.tag or "", schedule or {})
+        return bool(schedule) and token is not None and _schedule_lookup(token, schedule or {}) is not None
+
+    def letters(t: FixtureTag) -> str:
+        return _PREFIXED_TAG_RE.match(t.tag.upper()).group(1)  # type: ignore[union-attr]
+
+    def like(sh: tuple[float, bool], known: list[tuple[float, bool]]) -> bool:
+        size = float(np.median([k[0] for k in known]))
+        curved = sum(k[1] for k in known) * 2 >= len(known)
+        return abs(sh[0] - size) <= 0.25 * size and sh[1] == curved
+
     out: set[int] = set()
     series: dict[str, list[tuple[float, bool]]] = {}
+    in_schedule = {id(t) for t in pref if scheduled(t)}
     for t in pref:
-        if notes.norm_key(t.tag) in keys:
+        if notes.norm_key(t.tag) in keys and id(t) not in in_schedule:
             out.add(id(t))
             sh = shape(t)
             if sh is not None:
-                series.setdefault(_PREFIXED_TAG_RE.match(t.tag.upper()).group(1), []).append(sh)  # type: ignore[union-attr]
+                series.setdefault(letters(t), []).append(sh)
     for t in pref:
         if id(t) in out:
             continue
-        known = series.get(_PREFIXED_TAG_RE.match(t.tag.upper()).group(1), [])  # type: ignore[union-attr]
-        if len(known) < 2:
-            continue
+        known = series.get(letters(t), [])
+        listed = notes.norm_key(t.tag) in keys
+        if len(known) < (1 if listed else 2) or (id(t) in in_schedule and not listed):
+            continue  # a schedule row is never caught by the series rule alone
         sh = shape(t)
-        if sh is None:
-            continue
-        size = float(np.median([k[0] for k in known]))
-        curved = sum(k[1] for k in known) * 2 >= len(known)
-        if abs(sh[0] - size) <= 0.25 * size and sh[1] == curved:
+        if sh is not None and like(sh, known):
             out.add(id(t))
     return out
 
