@@ -134,3 +134,13 @@ def test_cad_block_valves_on_a_reduced_print():
     res = components.detect_components(pb.page(), [pipe], [], [plan_view()])
     got = sorted((round(c.x), c.type, c.system, c.size_in) for c in res.components)
     assert got == [(130, "ball_valve", "CW", 0.75), (160, "check_valve", "CW", 0.75)]
+
+
+def test_one_symbol_box_is_one_valve():
+    """A valve found twice from two touching runs, its two centres more than half a letter
+    apart but the same symbol box, counts once; two valves side by side stay two."""
+    ball = (421.06, 255.1, 423.63, 257.06)
+    assert components._same_box(ball, (421.07, 255.11, 423.62, 257.05))
+    check = (423.58, 255.56, 427.82, 257.21)  # the check valve drawn right after it
+    assert not components._same_box(ball, check)
+    assert not components._same_box(ball, (430.0, 255.1, 432.6, 257.1))

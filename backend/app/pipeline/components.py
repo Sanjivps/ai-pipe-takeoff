@@ -639,6 +639,14 @@ def _nearest_pipe(pipes: Sequence[DetectedPipe], x: float, y: float, tol: float)
     return best
 
 
+def _same_box(a: BBox, b: BBox, share: float = 0.8) -> bool:
+    """Two symbol boxes that are one symbol: they overlap by ``share`` of the smaller one."""
+    ix = min(a[2], b[2]) - max(a[0], b[0])
+    iy = min(a[3], b[3]) - max(a[1], b[1])
+    small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+    return ix > 0 and iy > 0 and small > 0 and ix * iy >= share * small
+
+
 def _iou_or_inside(a: BBox, b: BBox) -> bool:
     ix = min(a[2], b[2]) - max(a[0], b[0])
     iy = min(a[3], b[3]) - max(a[1], b[1])
@@ -684,7 +692,8 @@ def detect_components(
             corners = [a + u * s + n * t for s in (s0, s1) for t in (t0, t1)]
             bb: BBox = (min(p[0] for p in corners), min(p[1] for p in corners),
                         max(p[0] for p in corners), max(p[1] for p in corners))
-            if any(abs(x - (o[0] + o[2]) / 2) < 0.5 * em and abs(y - (o[1] + o[3]) / 2) < 0.5 * em for o in boxes):
+            if any((abs(x - (o[0] + o[2]) / 2) < 0.5 * em and abs(y - (o[1] + o[3]) / 2) < 0.5 * em)
+                   or _same_box(bb, o) for o in boxes):
                 continue  # the same symbol seen from two touching runs
             boxes.append(bb)
             comps.append(DetectedFitting(
@@ -698,7 +707,8 @@ def detect_components(
     # reduced prints): found from the bars themselves, then given the nearest pipe.
     for hit, centre, u, bb in _scan_bar_pairs(geo, em, pipes):
         x, y = float(centre[0]), float(centre[1])
-        if any(abs(x - (o[0] + o[2]) / 2) < 0.6 * em and abs(y - (o[1] + o[3]) / 2) < 0.6 * em for o in boxes):
+        if any((abs(x - (o[0] + o[2]) / 2) < 0.6 * em and abs(y - (o[1] + o[3]) / 2) < 0.6 * em)
+               or _same_box(bb, o) for o in boxes):
             continue
         v = _view_at(views, x, y)
         near = _nearest_pipe(pipes, x, y, 1.5 * em)

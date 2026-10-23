@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     OCR_ENABLED: bool = True
     #: Resolution the OCR reads such pages at (300 suits 3/32" text printed half size).
     OCR_DPI: int = 300
+    #: Read raster images pasted on outline sheets again at their own resolution (ocr_text.read_image_regions).
+    OCR_IMAGE_REGIONS: bool = False
     #: Worker processes that read (OCR) / trace pages in parallel; 0 = min(4, cores - 2).
     OCR_WORKERS: int = 0
     #: Trace scanned (image-only) sheets into pipes, labels and tags; see app/pipeline/raster_extract.py.
