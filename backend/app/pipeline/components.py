@@ -70,6 +70,19 @@ ON_PIPE_EM = 0.6
 #: the assembly (a DCV's two check valves), which is counted as its fixture, not again here.
 ASSEMBLY_TAGS = re.compile(r"(?:DCV|DCVA|DC|RPZ|RPBP|RPDA|DCDA|BFP|PVB)(?:-?\d{1,3})?")
 ASSEMBLY_REACH_EM = 5.0
+#: Untagged legend-symbol hits of devices that sit at the end of / on a pipe of a known kind
+#: (fixtures.py matched only the graphic): kept only with such a pipe within this many text
+#: heights of the symbol. A hose-bibb look-alike at the end of a vent or condensate line is a
+#: different mark.
+TERMINAL_REACH_EM = 1.0
+TERMINAL_SYSTEMS: dict[str, frozenset[str]] = {
+    "hose_bibb": frozenset({"CW", "HW"}),
+    "backflow_preventer": frozenset({"CW"}),
+    "mixing_valve": frozenset({"CW", "HW"}),
+    "trap_primer": frozenset({"CW"}),
+    "pump": frozenset({"CW", "HW", "HWR", "HHW", "CHW", "CNDW"}),
+    "cleanout": frozenset({"SAN", "STORM"}),
+}
 
 _WORD_TYPES: tuple[tuple[str, str], ...] = (
     ("BALANCING", "balancing_valve"), ("CIRCUIT SETTER", "balancing_valve"), ("BALANCE", "balancing_valve"),
@@ -715,8 +728,10 @@ def detect_components(
 
     # The check valves of a backflow preventer assembly (DCV / RPZ tag next to them) are that
     # fixture, not loose valves.
-    assemblies = [((f.bbox[0] + f.bbox[2]) / 2, (f.bbox[1] + f.bbox[3]) / 2) for f in fixtures
-                  if ASSEMBLY_TAGS.fullmatch((f.tag or "").strip().upper())]
+    assemblies = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for f in fixtures
+                  if ASSEMBLY_TAGS.fullmatch((f.tag or "").strip().upper())
+                  for b in (f.bbox, *([f.meta["tag_bbox"]] if isinstance((f.meta or {}).get("tag_bbox"), list)
+                                      and len(f.meta["tag_bbox"]) == 4 else []))]
     if assemblies:
         keep_idx = [k for k, c in enumerate(comps)
                     if not (c.meta.get("detector") == "geometry"
@@ -729,6 +744,8 @@ def detect_components(
     lib_types = _library_types(page, symbol_library) if symbol_library else []
     kept: list[DetectedFixture] = []
     for fx in fixtures:
+        if fx.source == "symbol" and fx.type in TERMINAL_SYSTEMS and not _on_allowed_pipe(fx, pipes, em):
+            continue
         if fx.type == "cleanout":
             _annotate_cleanout(fx, pipes, em)
             kept.append(fx)
@@ -791,11 +808,34 @@ def _type_at(found: Sequence[tuple[BBox, str]], bbox: BBox) -> Optional[str]:
     return None
 
 
+def _polyline_len(p: DetectedPipe) -> float:
+    return float(sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(p.points, p.points[1:])))
+
+
+def _on_allowed_pipe(fx: DetectedFixture, pipes: Sequence[DetectedPipe], em: float) -> bool:
+    """A traced pipe of a system the device serves (or of no known system) within
+    :data:`TERMINAL_REACH_EM` text heights of the symbol."""
+    cx, cy = (fx.bbox[0] + fx.bbox[2]) / 2, (fx.bbox[1] + fx.bbox[3]) / 2
+    r = 0.5 * max(fx.bbox[2] - fx.bbox[0], fx.bbox[3] - fx.bbox[1])
+    allowed = TERMINAL_SYSTEMS[fx.type]
+    reach = r + TERMINAL_REACH_EM * em
+    for p in pipes:
+        if p.system and p.system != "UNKNOWN" and p.system not in allowed:
+            continue
+        if _nearest_pipe([p], cx, cy, reach) is not None:
+            return True
+    return False
+
+
 def _annotate_cleanout(fx: DetectedFixture, pipes: Sequence[DetectedPipe], em: float) -> None:
     """An in-line cleanout on a pipe takes the pipe's system (and records its size)."""
     cx, cy = (fx.bbox[0] + fx.bbox[2]) / 2, (fx.bbox[1] + fx.bbox[3]) / 2
     r = 0.5 * max(fx.bbox[2] - fx.bbox[0], fx.bbox[3] - fx.bbox[1])
-    near = _nearest_pipe(pipes, cx, cy, min(r, 1.5 * em) + 0.25 * em)
+    reach = min(r, 1.5 * em) + 0.25 * em
+    # A cleanout serves a drainage line: a vent or water pipe passing the symbol, or the
+    # symbol's own short strokes traced as pipe, is not the pipe it sits on.
+    drains = [p for p in pipes if p.system in TERMINAL_SYSTEMS["cleanout"] and _polyline_len(p) >= 1.5 * em]
+    near = _nearest_pipe(drains, cx, cy, reach + 0.5 * em) or _nearest_pipe(pipes, cx, cy, reach)
     if near is None:
         return
     pipe = near[0]

@@ -75,6 +75,8 @@ DESC_MAX_OFFSET_PT = 45.0  # description must start within this distance right o
 SYMBOL_WINDOW_PT = 130.0  # how far left of a description a symbol graphic may sit
 SYMBOL_MAX_W_PT = 110.0
 SYMBOL_MAX_H_PT = 45.0
+CUT_REACH = 0.25  # ... one running on this share of the row pitch past the band
+CUT_STROKES = True  # a legend sample touching a stroke the row band cuts (the next row's graphic) is dropped
 ABBR_MIN_ROWS = 3  # aligned rows needed for an abbreviation list without a header
 ABBR_MAX_DEF_CHARS = 60
 RUN_GAP_EM = 1.0  # word gap inside one legend phrase / table cell
@@ -174,6 +176,8 @@ _FIXTURE_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\bSINKS?\b", "sink"),
     )
 )
+#: Fire-protection devices: never a plumbing fixture type (WALL HYDRANT, RECIRCULATION PUMP stay).
+_FIRE_PROTECTION = re.compile(r"\b(?:FIRE|SPRINKLERS?|STANDPIPES?|FDC|SIAMESE|INSPECTOR'?S?\s+TEST)\b")
 _FIXTURE_GENERIC: tuple[tuple[re.Pattern[str], str], ...] = ((re.compile(r"\bVALVES?\b|\bCOCKS?\b"), "valve"),)
 
 
@@ -187,6 +191,8 @@ def classify_fixture_text(text: str) -> Optional[str]:
     if not text:
         return None
     s = _clean(text)
+    if _FIRE_PROTECTION.search(s):
+        return None  # fire protection (sprinklers, standpipes, FDC, fire pump test header) is out of scope
     for rules in (_FIXTURE_RULES, _FIXTURE_GENERIC):
         best: Optional[tuple[int, int, str]] = None
         for pattern, code in rules:
@@ -482,7 +488,9 @@ def _rb(b: BBox) -> BBox:
 
 
 def _clusters(ctx: _Ctx, idx: Sequence[int], tol: float = 1.5) -> list[list[int]]:
-    """Connected groups of segments (bounding boxes within ``tol``) via sparse connected components."""
+    """Connected groups of segments (the strokes themselves within ``tol`` of each other, not
+    their grown bounding boxes: a neighbouring row's graphic a gap away stays apart) via
+    sparse connected components."""
     idx = list(idx)
     if not idx:
         return []
@@ -491,6 +499,15 @@ def _clusters(ctx: _Ctx, idx: Sequence[int], tol: float = 1.5) -> list[list[int]
     hi = np.maximum(xy[:, :2], xy[:, 2:]) + tol
     boxes = shapely.box(lo[:, 0], lo[:, 1], hi[:, 0], hi[:, 1])
     a, b = shapely.STRtree(boxes).query(boxes, predicate="intersects")
+    # bounding boxes within tol of each other but not overlapping: measure the strokes' real gap
+    olo, ohi = lo + tol, hi - tol
+    check = (a != b) & ~((olo[a] <= ohi[b]).all(axis=1) & (olo[b] <= ohi[a]).all(axis=1))
+    if check.any():
+        lines = shapely.linestrings(xy.reshape(-1, 2, 2))
+        far = shapely.distance(lines[a[check]], lines[b[check]]) > tol + 1e-9
+        keep = np.ones(len(a), dtype=bool)
+        keep[np.flatnonzero(check)[far]] = False
+        a, b = a[keep], b[keep]
     graph = coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(len(idx), len(idx)))
     _, labels = connected_components(graph, directed=False)
     groups: dict[int, list[int]] = defaultdict(list)
@@ -521,13 +538,31 @@ def _symbol_for(ctx: _Ctx, ri: int) -> Optional[tuple[BBox, Optional[str]]]:
         return None
     # Only the parts of strokes inside the row's band: a neighbouring row's graphic (or a
     # column rule) must not join this row's symbol.
+    band_lo, band_hi = run.cy - half - 0.5, run.cy + half + 0.5
     ys = ctx.seg_xy[cand][:, [1, 3]]
-    cand = [k for k, y in zip(cand, ys) if y.min() >= run.cy - half - 0.5 and y.max() <= run.cy + half + 0.5]
+    cand = [k for k, y in zip(cand, ys) if y.min() >= band_lo and y.max() <= band_hi]
     if not cand:
         return None
+    tol = min(1.5, 0.25 * pitch)
+    # A stroke the band cuts (it runs on well into the next row: that row's graphic, e.g. the
+    # stem under a vacuum-relief caret on a reduced print) takes whatever touches it out too.
+    cut: set[int] = set()
+    if CUT_STROKES and math.isfinite(pitch):
+        reach = CUT_REACH * pitch
+        more = ctx.segs_in((window[0], band_lo - reach - tol, window[2], band_hi + reach + tol)).tolist()
+        for k in more:
+            y0, y1 = sorted((float(ctx.seg_xy[k, 1]), float(ctx.seg_xy[k, 3])))
+            if (ctx.seg_style[k].startswith(_WIPEOUT_PREFIX) or y1 < band_lo - tol or y0 > band_hi + tol
+                    or not (y1 > band_hi + reach or y0 < band_lo - reach)):
+                continue
+            if y1 - y0 > 2.5 * pitch:
+                continue  # a column rule or frame line running past many rows, not a row's graphic
+            cut.add(int(k))
     blockers = [ctx.runs[i] for i in ctx.runs_in(window) if i != ri and abs(ctx.runs[i].cy - run.cy) <= 0.6 * h]
     chosen: list[list[int]] = []
-    for group in _clusters(ctx, cand, tol=min(1.5, 0.25 * pitch)):
+    for group in _clusters(ctx, [*cand, *sorted(cut - set(cand))], tol=tol):
+        if cut & set(group):
+            continue
         b = _seg_bbox(ctx, group)
         w, hh = b[2] - b[0], b[3] - b[1]
         cy = (b[1] + b[3]) / 2.0

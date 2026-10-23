@@ -8,6 +8,11 @@ finds the keyed-note markers on the drawing: a short number (``3``, ``12``, ``4A
 enclosed by a hexagon, circle, diamond or square, outside every notes block. Each marker
 maps to the keyed block's item with the same number on the same sheet.
 
+Keys may carry a combined set's discipline letters (``P1 LANDLORD SHALL ...`` with ``P-1``
+in a circle on the plan; stored as ``P1``); the hexagon-over-circle preference below is decided
+per key series. An unheaded column right of a block whose first item continues the block's
+numbering (``13.`` after ``12.``) belongs to that block.
+
 Block kind: the heading decides (KEY / KEYED / PLAN / SHEET / CONSTRUCTION / DRAWING NOTES
 -> keyed, GENERAL -> general). A plain ``NOTES`` block is keyed when markers on the sheet
 carry its numbers, else general.
@@ -25,7 +30,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -36,14 +41,28 @@ from shapely.geometry import LineString, Point
 from app.pipeline.specs import Line, page_lines
 from app.pipeline.types import BBox, PageData, TextSpan
 
-__all__ = ["extract_notes", "find_markers", "find_note_blocks", "heading_kind"]
+__all__ = ["extract_notes", "find_markers", "find_note_blocks", "heading_kind", "is_prefixed", "norm_key"]
 
 _HEADING_RE = re.compile(
     r"^(?:[A-Z0-9&/.,' -]{0,40}\s)?(?:KEY(?:ED)?\s*)?NOTES\s*:?$|^KEYNOTES\s*:?$|^NOTE\s*:$|^(?:SHEET|PLAN)\s+KEY\s*NOTES\s*:?$"
 )
 _STRAY_PREFIX_RE = re.compile(r"^[OQ0o]\s+(?=[A-Z]{3,})")
-_ITEM_RE = re.compile(r"^(?:\((?P<a>\d{1,2}[A-Z]?)\)|(?P<b>\d{1,2}[A-Z]?)[.)]?|(?P<c>[A-Z])[.)])\s+(?P<rest>\S.*)$")
-_MARKER_RE = re.compile(r"^\d{1,2}[A-Z]?$")
+#: A note key: ``3``, ``12``, ``4A``, or prefixed with the discipline letters of a combined set
+#: (``P1``, ``P-1``, ``M-12``, ``PL3``); a prefixed key is stored without its hyphen (``P1``).
+_KEY = r"(?:[A-Z]{1,2}-?)?\d{1,2}[A-Z]?"
+_ITEM_RE = re.compile(r"^(?:\((?P<a>" + _KEY + r")\)|(?P<b>" + _KEY + r")[.)]?|(?P<c>[A-Z])[.)])\s+(?P<rest>\S.*)$")
+_MARKER_RE = re.compile(r"^" + _KEY + r"$")
+_PREFIXED_RE = re.compile(r"^[A-Z]{1,2}-?\d")
+
+
+def norm_key(key: str) -> str:
+    """A note key as stored: upper case, no spaces, no hyphen after a prefix (``p-1`` -> ``P1``)."""
+    return re.sub(r"^([A-Z]{1,2})-(?=\d)", r"\1", re.sub(r"\s+", "", (key or "").upper()))
+
+
+def is_prefixed(key: str) -> bool:
+    """``P1`` / ``P-1`` (a prefixed note key), not a bare number."""
+    return bool(_PREFIXED_RE.match((key or "").upper()))
 _KEYED_WORDS = re.compile(r"\b(KEY|KEYED|KEYNOTES|PLAN|SHEET|CONSTRUCTION|DRAWING|SPECIFIC|FLAG)\b")
 
 
@@ -98,10 +117,52 @@ def find_note_blocks(lines: Sequence[Line]) -> list[_Block]:
         items = _items(body)
         if not items:
             continue
+        # The list runs on in a second column with no heading of its own ('13.' at the top of
+        # the next column after '12.'): it belongs to this block.
+        column = _continuation_column(lines, used, headings, _union([hd.bbox, *(ln.bbox for ln in body)]), items, h)
+        if column:
+            for ln in column:
+                used.add(id(ln))
+            items += _items(column)
+            body += column
         heading = _STRAY_PREFIX_RE.sub("", hd.text.strip())  # 'O PLUMBING PLAN NOTES:' (a symbol read as O)
         blocks.append(_Block(heading.rstrip(":").strip() + (":" if heading.endswith(":") else ""),
                              hd.bbox, heading_kind(hd.text), items, _union([hd.bbox, *(ln.bbox for ln in body)])))
     return blocks
+
+
+def _continuation_column(lines: Sequence[Line], used: set[int], headings: Sequence[Line], box: BBox,
+                         items: Sequence[dict[str, Any]], h: float) -> list[Line]:
+    """Lines of an unheaded column right of a notes block whose first item continues the
+    block's numbering (the block ends at item n, the column starts with item n + 1)."""
+    nums = [it["number"] for it in items if it["number"] and it["number"].isdigit()]
+    if not nums:
+        return []
+    want = str(int(nums[-1]) + 1)
+    x0, y0, x1, y1 = box
+
+    def key(ln: Line) -> Optional[str]:
+        m = _ITEM_RE.match(ln.text)
+        return norm_key(m.group("a") or m.group("b") or "") if m else None
+
+    firsts = [ln for ln in lines if id(ln) not in used and x1 - 2 * h <= ln.bbox[0] <= x1 + 25 * h
+              and y0 - 1.5 * h <= ln.bbox[1] <= y0 + 6 * h and ln.h <= 1.6 * h and key(ln) == want]
+    if not firsts:
+        return []
+    first = min(firsts, key=lambda ln: (ln.bbox[0], ln.bbox[1]))
+    fx = first.bbox[0]
+    below = sorted((ln for ln in lines if id(ln) not in used and ln.bbox[1] >= first.bbox[1] - 0.3 * first.h
+                    and fx - 1.5 * h <= ln.bbox[0] <= fx + 12 * h), key=lambda ln: ln.bbox[1])
+    col: list[Line] = []
+    bottom = first.bbox[1]
+    for ln in below:
+        if col and ln.bbox[1] - bottom > 2.6 * max(ln.h, 0.6 * h):
+            break
+        if any(o is ln for o in headings) or ln.h > 1.6 * h:
+            break
+        col.append(ln)
+        bottom = max(bottom, ln.bbox[3])
+    return col if col and col[0] is first else []
 
 
 def _items(body: Sequence[Line]) -> list[dict[str, Any]]:
@@ -113,7 +174,7 @@ def _items(body: Sequence[Line]) -> list[dict[str, Any]]:
     for ln, start in zip(body, starts):
         m = _ITEM_RE.match(ln.text) if start else None
         if m is not None:
-            num = m.group("a") or m.group("b") or m.group("c")
+            num = norm_key(m.group("a") or m.group("b") or m.group("c"))
             items.append({"number": num, "text": m.group("rest").strip(), "bbox": list(ln.bbox)})
         elif items and (numbered or not items[-1]["text"].rstrip().endswith((".", ":"))):
             it = items[-1]  # continuation line
@@ -291,14 +352,20 @@ def _long_line_attached(geo: _Geometry, bbox: BBox) -> bool:
     return False
 
 
-def find_markers(page: PageData, exclude: Sequence[BBox] = ()) -> list[dict[str, Any]]:
-    """Numbers in a hexagon / circle / diamond / square on the drawing (not in ``exclude``)."""
+def find_markers(page: PageData, exclude: Sequence[BBox] = (),
+                 prefixed_keys: Optional[Collection[str]] = None) -> list[dict[str, Any]]:
+    """Numbers in a hexagon / circle / diamond / square on the drawing (not in ``exclude``).
+
+    Prefixed keys (``P1``, ``P-1``) look like equipment tags ('HU-1', 'WC-1'): they are only
+    looked at when ``prefixed_keys`` (normalized, see :func:`norm_key`) lists them."""
     geo = _Geometry(page)
     texts = list(page.texts or [])
     out: list[dict[str, Any]] = []
     for t in texts:
-        s = (t.text or "").strip().upper()
+        s = norm_key(t.text or "")
         if not _MARKER_RE.match(s):
+            continue
+        if is_prefixed(s) and (prefixed_keys is None or s not in prefixed_keys):
             continue
         cx, cy = (t.bbox[0] + t.bbox[2]) / 2, (t.bbox[1] + t.bbox[3]) / 2
         if any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in exclude):
@@ -311,7 +378,7 @@ def find_markers(page: PageData, exclude: Sequence[BBox] = ()) -> list[dict[str,
             if not 0.7 < w / max(h, 1e-6) < 1.45:
                 continue
             enc.shape = "circle"
-        if enc.shape == "circle" and _on_grid_line(geo, enc.bbox):
+        if enc.shape == "circle" and not is_prefixed(s) and _on_grid_line(geo, enc.bbox):
             continue
         ex0, ey0, ex1, ey1 = enc.bbox
         others = [o for o in texts if o is not t and (o.text or "").strip()
@@ -325,6 +392,12 @@ def find_markers(page: PageData, exclude: Sequence[BBox] = ()) -> list[dict[str,
 
 # ------------------------------------------------------------------ entry point
 
+def _series(key: str) -> str:
+    """The letters in front of a note key ('' for a bare number): 'P1' and 'P12' are one series."""
+    m = re.match(r"^[A-Z]{1,2}(?=\d)", key or "")
+    return m.group(0) if m else ""
+
+
 def extract_notes(page: PageData) -> dict[str, Any]:
     """``{"blocks": [...], "markers": [...]}`` for one page (see module docstring).
 
@@ -337,8 +410,10 @@ def extract_notes(page: PageData) -> dict[str, Any]:
         return {"blocks": [], "markers": []}
     # a circle with a long line leaving it is a grid bubble or a view title (hexagons keep
     # their leader lines)
-    markers = [m for m in find_markers(page, [b.bbox for b in blocks])
-               if not (m["attached_line"] and m["shape"] == "circle")]
+    # (a prefixed key such as 'P3' is never a grid or view number: its leader may run on)
+    prefixed = {it["number"] for b in blocks for it in b.items if it["number"] and is_prefixed(it["number"])}
+    markers = [m for m in find_markers(page, [b.bbox for b in blocks], prefixed)
+               if not (m["attached_line"] and m["shape"] == "circle" and not is_prefixed(m["number"]))]
     # keyed-note symbols are drawn one size on a sheet: a much bigger "number in a circle" is a
     # view-title or grid bubble
     if len(markers) >= 3:
@@ -347,17 +422,19 @@ def extract_notes(page: PageData) -> dict[str, Any]:
         markers = [m for m in markers
                    if max(m["bbox"][2] - m["bbox"][0], m["bbox"][3] - m["bbox"][1]) <= 2.2 * typical]
     # the keyed-note symbol of the sheet: hexagons when any hexagon matches a keyed number
+    # (decided per key series: 'M1' hexagons and 'P1' circles are two disciplines' notes)
     numbers_any = {it["number"] for b in blocks for it in b.items if it["number"]}
-    hex_hits = [m for m in markers if m["shape"] == "hexagon" and m["number"] in numbers_any]
-    if hex_hits:
-        markers = [m for m in markers if m["shape"] in ("hexagon", "diamond")]
+    hex_series = {_series(m["number"]) for m in markers if m["shape"] == "hexagon" and m["number"] in numbers_any}
+    markers = [m for m in markers if _series(m["number"]) not in hex_series or m["shape"] in ("hexagon", "diamond")]
     marker_numbers = {m["number"] for m in markers}
     for b in blocks:
         if b.kind is None:
             nums = [it["number"] for it in b.items if it["number"]]
             hit = sum(1 for n in nums if n in marker_numbers)
+            series = {_series(n) for n in nums}
             b.kind = "keyed" if nums and hit >= max(1, len(nums) // 2) and not any(
-                o.kind == "keyed" for o in blocks if o is not b) else "general"
+                o.kind == "keyed" and series & {_series(it["number"]) for it in o.items if it["number"]}
+                for o in blocks if o is not b) else "general"
     keyed = [i for i, b in enumerate(blocks) if b.kind == "keyed"]
     out_blocks = []
     for b in blocks:

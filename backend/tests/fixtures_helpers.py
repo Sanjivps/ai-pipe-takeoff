@@ -373,3 +373,104 @@ def build_tag_sheet(path: str) -> SheetTruth:
 
 def iter_text(pd: PageData, text: str) -> Iterable[TextSpan]:
     return (s for s in pd.texts if s.text.strip() == text)
+
+
+# ----------------------------------------------------------------------------- raw sheets
+
+ANNO = "w0.35|#000000||"  # tag outlines, leaders (one annotation pen)
+HEAD = "w0.40|#000000||"  # arrowheads, arrester squares
+PIPE = "w0.70|#000000||"
+SCREEN = "w0.25|#7f7f7f||"  # screened background
+
+
+class RawSheet:
+    """PageData built path by path (exact pens, fills and text sizes) for the fixture,
+    component and notes rules that depend on them."""
+
+    def __init__(self, width: float = 600.0, height: float = 400.0) -> None:
+        self.width, self.height = width, height
+        self.paths: list[VPath] = []
+        self.segs: list[Segment] = []
+        self.texts: list[TextSpan] = []
+        self.styles: dict[str, Style] = {}
+
+    def text(self, s: str, x: float, y: float, size: float = 6.0, *, center: bool = False) -> TextSpan:
+        w = 0.6 * size * len(s)
+        x0 = x - w / 2 if center else x
+        y0 = y - size / 2 if center else y
+        span = TextSpan(len(self.texts), s, (x0, y0, x0 + w, y0 + size), size, 0.0, FONT)
+        self.texts.append(span)
+        return span
+
+    def path(self, pts, style: str = ANNO, *, closed: bool = False, fill: Optional[str] = None,
+             curve: bool = False) -> int:
+        if style not in self.styles:
+            if style.startswith("w"):
+                w, color = style[1:].split("|")[:2]
+                self.styles[style] = Style(style, float(w), color, "", "")
+            else:
+                self.styles[style] = Style(style, 0.0, "none", "", "")
+        pid = len(self.paths)
+        ring = list(pts) + ([pts[0]] if closed else [])
+        ids = []
+        for a, b in zip(ring, ring[1:]):
+            ids.append(len(self.segs))
+            self.segs.append(Segment(len(self.segs), a[0], a[1], b[0], b[1], style if style else f"fill|{fill}|", pid,
+                                     curve))
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        self.paths.append(VPath(pid, (min(xs), min(ys), max(xs), max(ys)), style, fill, closed, ids,
+                                len(ids) if curve else 0, pid))
+        return pid
+
+    def stadium(self, cx: float, cy: float, w: float, h: float = 11.0, style: str = ANNO) -> tuple:
+        """Tag oval: straight top and bottom, round ends. Returns its bbox."""
+        r = h / 2
+        x0, x1 = cx - w / 2 + r, cx + w / 2 - r
+        self.path([(x0, cy - r), (x1, cy - r)], style)
+        self.path([(x1, cy + r), (x0, cy + r)], style)
+        self.path([(x1 + r * math.cos(math.radians(a)), cy - r * math.sin(math.radians(a))) for a in range(90, -91, -15)],
+                  style, curve=True)
+        self.path([(x0 - r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))) for a in range(90, -91, -15)],
+                  style, curve=True)
+        return (cx - w / 2, cy - r, cx + w / 2, cy + r)
+
+    def tag(self, cx: float, cy: float, s: str, size: float = 6.0) -> tuple:
+        self.text(s, cx, cy, size, center=True)
+        return self.stadium(cx, cy, 0.6 * size * len(s) + 9.0)
+
+    def arrow(self, tail, tip, *, head: float = 2.5, half: float = 0.8, style: str = ANNO) -> None:
+        self.path([tail, tip], style)
+        L = math.hypot(tip[0] - tail[0], tip[1] - tail[1])
+        ux, uy = (tip[0] - tail[0]) / L, (tip[1] - tail[1]) / L
+        bx, by = tip[0] - ux * head, tip[1] - uy * head
+        self.path([tip, (bx - uy * half, by + ux * half), (bx + uy * half, by - ux * half)], HEAD, closed=True,
+                  fill="#000000")
+
+    def square(self, cx: float, cy: float, s: float = 1.3) -> tuple:
+        pts = [(cx - s / 2, cy - s / 2), (cx + s / 2, cy - s / 2), (cx + s / 2, cy + s / 2), (cx - s / 2, cy + s / 2)]
+        self.path(pts, HEAD, closed=True)
+        self.path(pts, "", closed=True, fill="#000000")
+        return (cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2)
+
+    def page(self, index: int = 0) -> PageData:
+        return PageData(index, self.width, self.height, 0, True, False, "", 150, "", styles=dict(self.styles),
+                        paths=self.paths, segments=self.segs, texts=self.texts)
+
+
+def stadium_edge(tb, target) -> tuple[float, float]:
+    """Where a ray from a tag oval's centre toward ``target`` leaves the oval."""
+    cx, cy = (tb[0] + tb[2]) / 2, (tb[1] + tb[3]) / 2
+    r = (tb[3] - tb[1]) / 2
+    half = (tb[2] - tb[0]) / 2 - r
+    dx, dy = target[0] - cx, target[1] - cy
+    L = math.hypot(dx, dy)
+    lo, hi = 0.0, L
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        px, py = cx + dx / L * mid, cy + dy / L * mid
+        qx = min(max(px, cx - half), cx + half)
+        if math.hypot(px - qx, py - cy) <= r:
+            lo = mid
+        else:
+            hi = mid
+    return (cx + dx / L * lo, cy + dy / L * lo)

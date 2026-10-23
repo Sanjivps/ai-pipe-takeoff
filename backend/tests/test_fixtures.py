@@ -6,6 +6,7 @@ import math
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -24,6 +25,7 @@ from app.pipeline.types import (
     FixtureTag,
     FixtureTagInfo,
     Legend,
+    LegendLineType,
     LegendSymbol,
     PageData,
     Segment,
@@ -750,3 +752,220 @@ def test_split_reference_bubbles_are_not_fixture_tags():
     assert tags == ["P-2", "WC-1", "WC-1"], tags
     fixtures = detect_fixtures(pd, find_fixture_tags(pd, legend), legend, [])
     assert sorted(f.type for f in fixtures) == ["lavatory", "water_closet", "water_closet"]
+
+
+# ----------------------------------------------------------------------------- real-set conventions (Track F)
+
+from tests.fixtures_helpers import ANNO, PIPE, SCREEN, RawSheet, stadium_edge  # noqa: E402
+
+
+def _schedule_legend(**extra) -> Legend:
+    tags = {"WHA": FixtureTagInfo("WHA", "other", "WATER HAMMER ARRESTER"),
+            "LV": FixtureTagInfo("LV", "lavatory", "LAVATORY"),
+            "TP": FixtureTagInfo("TP", "trap_primer", "TRAP PRIMER"),
+            "WC": FixtureTagInfo("WC", "water_closet", "WATER CLOSET")}
+    return Legend(fixture_tags=tags, **extra)
+
+
+def _arrester_sheet(short: bool = False, connector: bool = False, foreign: Optional[str] = None,
+                    n_arrows: int = 2, text: str = "WHA") -> tuple[PageData, list[tuple]]:
+    s = RawSheet()
+    tb = s.tag(200.0, 200.0, text)
+    s.text('"A"', tb[0] - 12.0, 197.0, 6.0)
+    squares = []
+    for k in range(n_arrows):
+        if short:  # the squares right above the tag: leaders shorter than 0.8 text heights
+            sq = s.square(193.0 + 14.0 * k, tb[1] - 4.0)
+        else:
+            sq = s.square(230.0 + 6.0 * k, 170.0 + 18.0 * k)
+        squares.append(sq)
+        tip = ((sq[0] + sq[2]) / 2, sq[3] if short else (sq[1] + sq[3]) / 2)
+        s.arrow(stadium_edge(tb, tip), tip, head=1.6 if short else 2.5)
+        s.path([((sq[0] + sq[2]) / 2, sq[1] - 0.2), ((sq[0] + sq[2]) / 2, sq[1] - 30.0)], PIPE)  # its pipe stub
+    if connector:  # a detail half-bubble ('3' over 'P2.0') joined to the tag by its divider
+        left = (tb[0] + 0.1, 200.0)
+        c = (left[0] - 14.0, 200.0)
+        s.path([(c[0] - 9.0, 200.0), left], ANNO)
+        s.path([(c[0] + 9.0 * math.cos(math.radians(a)), 200.0 - 9.0 * math.sin(math.radians(a)))
+                for a in range(0, 181, 15)], ANNO, curve=True)
+        s.text("3", c[0], 195.5, 5.0, center=True)
+        s.text("P2.0", c[0], 205.0, 5.0, center=True)
+    if foreign:  # a line of another pen ending on the outline (a screened wall, a pipe)
+        s.path([(tb[2] - 0.2, 200.0), (tb[2] + 40.0, 200.0)], foreign)
+    return s.page(), squares
+
+
+@pytest.mark.parametrize("short", [False, True])
+def test_one_tag_two_arrow_leaders_is_two_items(short):
+    pd, squares = _arrester_sheet(short=short)
+    out = detect_fixtures(pd, find_fixture_tags(pd, _schedule_legend()), _schedule_legend(), [])
+    assert [f.tag for f in out] == ["WHA", "WHA"]
+    for f, sq in zip(sorted(out, key=lambda f: f.bbox[0]), squares):
+        assert _near(f.bbox, sq, 1.0), (f.bbox, sq)  # each item on its own arrester
+        assert f.meta.get("size_code") == "A" and f.meta.get("leaders") == 2
+
+
+def test_detail_connector_and_foreign_lines_are_not_leaders():
+    for kw in ({"connector": True}, {"foreign": SCREEN}, {"foreign": PIPE}):
+        pd, squares = _arrester_sheet(n_arrows=1, **kw)
+        out = detect_fixtures(pd, find_fixture_tags(pd, _schedule_legend()), _schedule_legend(), [])
+        assert len(out) == 1, kw
+        assert _near(out[0].bbox, squares[0], 1.0), kw  # the one arrow still gives the item its place
+
+
+def test_one_lv_tag_with_two_leaders_counts_two_lavatories():
+    pd, _ = _arrester_sheet(text="LV")
+    out = detect_fixtures(pd, find_fixture_tags(pd, _schedule_legend()), _schedule_legend(), [])
+    assert [(f.type, f.tag) for f in out] == [("lavatory", "LV")] * 2
+
+
+def test_quoted_size_code_merged_into_the_tag_span():
+    """OCR reads '"A"' and 'WHA' as one span when they sit close: still the WHA tag."""
+    s = RawSheet()
+    tb = s.stadium(200.0, 200.0, 0.6 * 6 * 3 + 9.0)
+    w = 0.6 * 6.0 * 6
+    s.texts.append(TextSpan(0, '"A"WHA', (200.0 + 0.6 * 6 * 1.5 - w, 197.0, 200.0 + 0.6 * 6 * 1.5, 203.0), 6.0, 0.0))
+    pd = s.page()
+    out = detect_fixtures(pd, find_fixture_tags(pd, _schedule_legend()), _schedule_legend(), [])
+    assert [(f.tag, f.meta.get("size_code")) for f in out] == [("WHA", "A")]
+    assert tb[0] < out[0].bbox[0] + 1.0
+
+
+def _keynote_sheet(listed: tuple[str, ...], bubbles: tuple[str, ...]) -> PageData:
+    s = RawSheet(800.0, 600.0)
+    s.text("PLUMBING NOTES:", 500.0, 400.0, 7.0)
+    for k, key in enumerate(listed):
+        s.text(f"{key} CONNECT NEW 2\" CW TO EXISTING 2\" CW MAIN.", 500.0, 412.0 + 9.0 * k, 5.0)
+    for k, key in enumerate(bubbles):  # circles with 'P-1' ... on the plan, arrows to the pipe
+        cx, cy = 100.0 + 60.0 * k, 100.0
+        s.text(key, cx, cy, 4.0, center=True)
+        s.path([(cx + 4.0 * math.cos(math.radians(a)), cy + 4.0 * math.sin(math.radians(a))) for a in range(0, 361, 15)],
+               ANNO, curve=True)
+        s.arrow((cx, cy + 4.0), (cx + 10.0, cy + 20.0))
+    return s.page()
+
+
+def test_prefixed_keynote_markers_are_not_fixtures():
+    pd = _keynote_sheet(("P1", "P2", "P3"), ("P-1", "P-2", "P-3", "P-4"))  # P-4: not in the list (same series)
+    tags = find_fixture_tags(pd)
+    assert sorted(t.tag for t in tags) == ["P-1", "P-2", "P-3", "P-4"]
+    assert detect_fixtures(pd, tags, None, []) == []
+    # a lone unlisted P-n (no listed series member beside it) stays the generic fixture designation
+    pd2 = _keynote_sheet(("P1",), ("P-7",))
+    assert [f.tag for f in detect_fixtures(pd2, find_fixture_tags(pd2), None, [])] == ["P-7"]
+
+
+def test_generic_p_tags_need_no_schedule_or_a_p_schedule():
+    doc = kit.Document()
+    page = doc.new_page(width=400, height=300)
+    tag_oval(page, 120, 50, "P-1")
+    pd = page_data_from_pdf(page)
+    tags = find_fixture_tags(pd)
+    other = Legend(fixture_tags={"WC": FixtureTagInfo("WC", "water_closet", "WATER CLOSET")})
+    assert detect_fixtures(pd, tags, other, []) == []  # a schedule without P-n rows: not a fixture tag
+    p_rows = Legend(fixture_tags={"P-1": FixtureTagInfo("P-1", "water_closet", "WATER CLOSET")})
+    assert [(f.tag, f.type) for f in detect_fixtures(pd, tags, p_rows, [])] == [("P-1", "water_closet")]
+
+
+def test_text_never_encloses_text():
+    """A stray tiny letter OCR read inside a screened glyph outline is not a tag."""
+    s = RawSheet()
+    for r in ((100, 100, 101.2, 106), (104.8, 100, 106, 106), (100, 100, 106, 101.2), (100, 104.8, 106, 106)):
+        s.path([(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])], "", closed=True, fill="#7f7f7f")  # an 'O'
+    for k in range(30):  # the sheet's own lettering sets the median text size
+        s.text("NOTE", 300.0, 20.0 + 8.0 * k, 4.0)
+    s.texts.append(TextSpan(len(s.texts), "L", (102.6, 102.6, 103.0, 103.0), 0.34, 0.0))
+    legend = Legend(abbreviations={})
+    assert find_fixture_tags(s.page(), legend) == []
+    # the same letter at the sheet's lettering size inside a drawn circle stays a candidate
+    s2 = RawSheet()
+    for k in range(30):
+        s2.text("NOTE", 300.0, 20.0 + 8.0 * k, 4.0)
+    s2.text("L", 103.0, 103.0, 4.0, center=True)
+    s2.path([(103 + 4.0 * math.cos(math.radians(a)), 103 + 4.0 * math.sin(math.radians(a))) for a in range(0, 361, 15)],
+            ANNO, curve=True)
+    assert [t.tag for t in find_fixture_tags(s2.page())] == ["L"]
+
+
+def test_project_vocabulary_wins():
+    lt = [LegendLineType(system="CW", label="TRAP PRIMER LINE (T)", bbox=(0, 0, 50, 1), style=PIPE, abbreviation="T"),
+          LegendLineType(system="SAN", label="SOIL (S)", bbox=(0, 0, 50, 1), style=PIPE, abbreviation="S")]
+    legend = Legend(abbreviations={"L": "LOUVER", "T": "TRAP PRIMER LINE", "FD": "FIRE DAMPER"}, line_types=lt)
+    assert resolve_fixture_type("T", legend) is None  # a line type, not a device
+    assert resolve_fixture_type("S", legend) is None
+    assert resolve_fixture_type("L", legend) is None  # L = LOUVER here
+    assert resolve_fixture_type("L", Legend()) == "lavatory"  # the default vocabulary otherwise
+    assert resolve_fixture_type("FD", legend) == "floor_drain"  # multi-letter tags keep the default
+    # a line-type abbreviation the legend also gives a symbol keeps the symbol's meaning
+    both = Legend(line_types=[LegendLineType(system="STORM", label="ROOF DRAIN (RD)", bbox=(0, 0, 1, 1), style=PIPE,
+                                             abbreviation="RD")],
+                  symbols=[LegendSymbol(label="ROOF DRAIN (RD)", bbox=(0, 0, 9, 9), fixture_type="roof_drain",
+                                        abbreviation="RD")])
+    assert resolve_fixture_type("RD", both) == "roof_drain"
+
+
+def test_fire_protection_is_not_a_fixture_type():
+    from app.pipeline.fixtures import _type_from_words
+
+    for words in ("FIRE PUMP TEST HEADER", "SPRINKLER HEAD", "STANDPIPE HOSE VALVE", "FDC", "SIAMESE CONNECTION",
+                  "INSPECTOR'S TEST CONNECTION"):
+        assert _type_from_words(words) is None, words
+    assert _type_from_words("NONFREEZE WALL HYDRANT") == "hose_bibb"
+    assert _type_from_words("RECIRCULATION PUMP") == "pump"
+
+
+def test_lone_letter_typed_like_a_scheduled_tag_goes_to_review():
+    s = RawSheet()
+    s.text("T", 100.0, 100.0, 6.0, center=True)
+    s.path([(100 + 5.0 * math.cos(math.radians(a)), 100 + 5.0 * math.sin(math.radians(a))) for a in range(0, 361, 15)],
+           ANNO, curve=True)
+    pd = s.page()
+    legend = Legend(fixture_tags={"TP": FixtureTagInfo("TP", "trap_primer", "TRAP PRIMER")},
+                    abbreviations={"T": "TRAP PRIMER"})
+    out = detect_fixtures(pd, find_fixture_tags(pd, legend), legend, [])
+    assert [(f.type, f.meta.get("suggestion")) for f in out] == [("trap_primer", "detector")]
+
+
+def test_screened_legend_shape_is_not_a_fixture():
+    s = RawSheet(800.0, 600.0)
+
+    def glyph(x, y, style):
+        s.path([(x, y), (x + 10, y), (x + 10, y + 6), (x, y + 6)], style, closed=True)
+        s.path([(x + 5 + 3 * math.cos(math.radians(a)), y + 10 + 3 * math.sin(math.radians(a))) for a in range(0, 361, 15)],
+               style, curve=True)
+        return (x, y, x + 10, y + 13)
+
+    sample = glyph(600.0, 100.0, "w0.45|#3c3c3c||")
+    s.text("HOSE BIBB (HB)", 630.0, 103.0, 7.0)
+    glyph(100.0, 300.0, "w0.45|#3c3c3c||")  # a real one
+    glyph(300.0, 300.0, SCREEN)  # the screened background's copy
+    pd = s.page()
+    legend = Legend(symbols=[LegendSymbol(label="HOSE BIBB (HB)", bbox=sample, fixture_type="hose_bibb",
+                                          abbreviation="HB", page=0)], source_pages=[0])
+    lib = build_symbol_library(legend, [pd])
+    out = detect_fixtures(pd, [], legend, [], symbol_library=lib)
+    assert [(f.type, round(f.bbox[0])) for f in out] == [("hose_bibb", 100)]
+
+
+def test_keyed_note_marker_is_not_a_symbol_hit():
+    """A keyed-note hexagon looks like a legend glyph drawn the same size (read back from an
+    outlined print its number is only a digit): it is the note's marker, not a fixture."""
+    s = RawSheet(800.0, 600.0)
+
+    def hexa(cx, cy, r=7.0):
+        s.path([(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))) for a in range(0, 360, 60)],
+               "w0.45|#3c3c3c||", closed=True)
+        return (cx - r, cy - r * 0.87, cx + r, cy + r * 0.87)
+
+    sample = hexa(620.0, 100.0)
+    s.text("FLOOR DRAIN (FD)", 640.0, 97.0, 7.0)
+    s.text("KEYED NOTES:", 600.0, 300.0, 7.0)
+    s.text("1. CONNECT TO EXISTING 4\" SANITARY.", 600.0, 312.0, 5.0)
+    hexa(200.0, 200.0)
+    s.text("1", 200.0, 200.0, 5.0, center=True)  # the plan's keyed note 1
+    hexa(300.0, 200.0)  # an untagged symbol of the legend's shape
+    pd = s.page()
+    legend = Legend(symbols=[LegendSymbol(label="FLOOR DRAIN (FD)", bbox=sample, fixture_type="floor_drain",
+                                          abbreviation="FD", page=0)], source_pages=[0])
+    out = detect_fixtures(pd, [], legend, [], symbol_library=build_symbol_library(legend, [pd]))
+    assert [(f.type, round(f.bbox[0])) for f in out] == [("floor_drain", 293)]

@@ -371,6 +371,8 @@ class FixtureOut(ORM):
     confidence: float = 1.0
     source: ItemSource = "auto"
     status: ItemStatus = "auto"
+    size_in: Optional[float] = None  # an in-line device on a pipe (a cleanout): the pipe's size
+    size_code: Optional[str] = None  # a quoted qualifier at the tag ('"A"': a water hammer arrester's PDI size)
 
 
 class FixtureCreate(BaseModel):

@@ -134,3 +134,42 @@ def test_cad_block_valves_on_a_reduced_print():
     res = components.detect_components(pb.page(), [pipe], [], [plan_view()])
     got = sorted((round(c.x), c.type, c.system, c.size_in) for c in res.components)
     assert got == [(130, "ball_valve", "CW", 0.75), (160, "check_valve", "CW", 0.75)]
+
+
+def _text_page(n: int = 20, size: float = 4.0):
+    """A page whose only content is lettering of ``size`` (sets the text height em)."""
+    from app.pipeline.types import PageData, TextSpan
+
+    texts = [TextSpan(i, "NOTE", (10.0, 10.0 + 8 * i, 30.0, 10.0 + 8 * i + size), size, 0.0) for i in range(n)]
+    return PageData(index=0, width=600, height=400, rotation=0, has_vector=True, is_raster=False, image="",
+                    image_dpi=150, thumb="", texts=texts)
+
+
+@pytest.mark.parametrize("system, kept", [("CW", True), ("HW", True), ("VENT", False), ("CD", False),
+                                          ("SAN", False)])
+def test_untagged_hose_bibb_needs_a_water_pipe_end(system, kept):
+    """A legend-symbol hit of a terminal device is a hose bibb only at the end of a pipe it
+    serves: the same graphic at a vent or condensate end is another mark."""
+    from app.pipeline.types import DetectedFixture, DetectedPipe
+
+    pipe = DetectedPipe(points=[(100.0, 200.0), (200.0, 200.0)], system=system, size_in=0.75)
+    hb = DetectedFixture(bbox=(201.0, 196.0, 207.0, 204.0), type="hose_bibb", source="symbol", confidence=0.8)
+    far = DetectedFixture(bbox=(400.0, 300.0, 406.0, 308.0), type="hose_bibb", source="symbol", confidence=0.8)
+    tagged = DetectedFixture(bbox=(400.0, 100.0, 406.0, 108.0), type="hose_bibb", tag="HB", source="tag")
+    res = components.detect_components(_text_page(), [pipe], [hb, far, tagged], [])
+    got = [f for f in res.fixtures if f.type == "hose_bibb"]
+    assert (hb in got) is kept
+    assert far not in got  # no pipe anywhere near it
+    assert tagged in got  # a tagged one is never second-guessed
+
+
+def test_cleanout_takes_the_drain_it_sits_on_not_a_vent_or_its_own_strokes():
+    from app.pipeline.types import DetectedFixture, DetectedPipe
+
+    pipes = [DetectedPipe(points=[(100.0, 200.0), (300.0, 200.0)], system="VENT", size_in=2.0),
+             DetectedPipe(points=[(200.0, 201.2), (200.0, 300.0)], system="SAN", size_in=3.0),
+             DetectedPipe(points=[(199.0, 200.5), (201.0, 200.5)], system="UNKNOWN", size_in=None)]  # the symbol's tick
+    co = DetectedFixture(bbox=(199.0, 199.0, 201.5, 201.5), type="cleanout", tag="WCO", source="tag")
+    res = components.detect_components(_text_page(), pipes, [co], [])
+    [out] = [f for f in res.fixtures if f.type == "cleanout"]
+    assert out.system == "SAN" and out.meta.get("size_in") == 3.0

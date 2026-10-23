@@ -306,11 +306,15 @@ def hexagon_pts(c: Pt, r: float) -> list[Pt]:
     return [(c[0] + r * math.cos(math.radians(a)), c[1] + r * math.sin(math.radians(a))) for a in range(0, 360, 60)]
 
 
-def keyed_note(vc: "ViewContext", number: str, target: Pt, *, prefer: Pt = (26.0, -22.0)) -> BBox:
-    """Keyed note: number in a hexagon with an arrow leader to ``target`` (sheet).
+def keyed_note(vc: "ViewContext", number: str, target: Pt, *, prefer: Pt = (26.0, -22.0), shape: str = "hexagon",
+               prefix: str = "") -> BBox:
+    """Keyed note: number in a hexagon (or ``shape='circle'``) with an arrow leader to
+    ``target`` (sheet). ``prefix``: the discipline letters of a combined set's keys ('P'
+    draws 'P1').
 
     The hexagon goes to the clearest spot around the target (``prefer`` = favourite
     offset); run it after labels are placed (``ViewContext.after_layout``)."""
+    number = f"{prefix}{number}"
     r = 7.5
     pa = math.atan2(prefer[1], prefer[0])
     best = None
@@ -326,8 +330,11 @@ def keyed_note(vc: "ViewContext", number: str, target: Pt, *, prefer: Pt = (26.0
                 best = (score, c)
     assert best is not None
     c = best[1]
-    vc.cv.polyline(hexagon_pts(c, r), vc.pen("note"), closed=True)
-    vc.cv.text(c, number, 6.5, anchor="c", valign="mid", role="note")
+    if shape == "circle":
+        vc.cv.circle(c, r, vc.pen("note"))
+    else:
+        vc.cv.polyline(hexagon_pts(c, r), vc.pen("note"), closed=True)
+    vc.cv.text(c, number, 6.5 if len(number) < 3 else 5.5, anchor="c", valign="mid", role="note")
     L = dist(c, target)
     tail = (c[0] + (target[0] - c[0]) / L * r, c[1] + (target[1] - c[1]) / L * r)
     arrow_leader(vc, tail, target)
@@ -409,8 +416,12 @@ def wrap(text: str, size: float, width: float) -> list[str]:
 
 
 def notes_block(sc: "SheetContext", x: float, y: float, width: float, heading: str, items: Sequence[str],
-                *, size: float = 6.0, numbered: bool = True, hexagons: bool = False) -> float:
-    """Heading (underlined, bold) + numbered wrapped items. Returns the y below the block."""
+                *, size: float = 6.0, numbered: bool = True, hexagons: bool = False, marker_prefix: str = "",
+                keys: Optional[Sequence[str]] = None) -> float:
+    """Heading (underlined, bold) + numbered wrapped items. Returns the y below the block.
+
+    ``marker_prefix``: items keyed like a combined set's notes ('P1 LANDLORD SHALL ...');
+    ``keys``: the item keys to print (default 1, 2, 3 ...), e.g. to leave one out."""
     pen = sc.opts.pen("anno")
     sc.cv.text((x, y), heading, 7.5, role="note", bold=True)
     sc.cv.polyline([(x, y + 2.0), (x + text_width(heading, 7.5, True), y + 2.0)], pen)
@@ -418,7 +429,11 @@ def notes_block(sc: "SheetContext", x: float, y: float, width: float, heading: s
     lead = size * 1.35
     for i, item in enumerate(items, 1):
         indent = 14.0
-        if hexagons:
+        key = str(keys[i - 1]) if keys is not None else str(i)
+        if marker_prefix:
+            sc.cv.text((x, yy), f"{marker_prefix}{key}", size, role="note")
+            indent = 18.0
+        elif hexagons:
             c = (x + 5.0, yy - size * 0.36)
             sc.cv.polyline(hexagon_pts(c, 5.2), sc.opts.pen("note"), closed=True)
             sc.cv.text(c, str(i), 5.0, anchor="c", valign="mid", role="note")

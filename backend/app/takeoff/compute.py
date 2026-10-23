@@ -1041,7 +1041,15 @@ def _fixture_lines(
     settings: ProjectSettings,
     warnings: _Warnings,
 ) -> list[TakeoffLine]:
-    groups: dict[tuple[str, Optional[str]], _CountAcc] = {}
+    """One line per fixture type, tag and (for in-line devices on a pipe, such as cleanouts)
+    system and size.
+
+    The same mark drawn on sheets of two disciplines (a humidifier on the mechanical plan and
+    again on the plumbing plan for its connections) is one unit: quantities add up within a
+    discipline and the largest discipline's count is the quantity. The other discipline's
+    occurrences stay in ``item_refs`` and a warning says so."""
+    # (type, tag, system, size) -> discipline -> count
+    groups: dict[tuple[str, Optional[str], Optional[str], Optional[float]], dict[str, _CountAcc]] = {}
     bad = 0
     suggestions = 0
     for fixture in fixtures:
@@ -1058,7 +1066,11 @@ def _fixture_lines(
                 continue
             type_code = (fixture.type or "").strip() or "other"
             tag = (fixture.tag or "").strip().upper() or None
-            groups.setdefault((type_code, tag), _CountAcc()).add(ctx.labels[fixture.sheet_id], ctx.ref("fixture", fixture))
+            size = _clean_size(getattr(fixture, "size_in", None))
+            system = _system_code(fixture.system) if size is not None and fixture.system else None
+            discipline = (getattr(ctx.sheets[fixture.sheet_id], "discipline", None) or "unknown").strip().lower()
+            groups.setdefault((type_code, tag, system, size), {}).setdefault(discipline, _CountAcc()).add(
+                ctx.labels[fixture.sheet_id], ctx.ref("fixture", fixture))
             if ctx.review_flagged("fixture", fixture):
                 ctx.tallies[fixture.sheet_id].flagged += 1
         except Exception:
@@ -1073,14 +1085,38 @@ def _fixture_lines(
         )
 
     lines = []
-    for (type_code, tag), acc in groups.items():
+    for (type_code, tag, system, size), by_disc in groups.items():
+        # the discipline that shows the most of them sets the quantity (ties: plumbing, this being
+        # a plumbing takeoff, then the first in sheet order)
+        top = max(a.count for a in by_disc.values())
+        disc = min((d for d, a in by_disc.items() if a.count == top),
+                   key=lambda d: (d != "plumbing", natural_sort_key(sorted_sheet_labels(by_disc[d].sheets)[0])))
+        acc = by_disc[disc]
+        refs = list(acc.refs)
+        for other in by_disc.values():
+            if other is not acc:
+                refs += other.refs
+        if len(by_disc) > 1:
+            name_tag = tag or fixture_name(type_code).lower()
+            others = sorted_sheet_labels({s for a in by_disc.values() if a is not acc for s in a.sheets})
+            warnings.add(f"{name_tag} is drawn on {_listed(sorted_sheet_labels(acc.sheets))} and again on "
+                         f"{_listed(others)} (another discipline's sheets): counted once, as on "
+                         f"{_listed(sorted_sheet_labels(acc.sheets))}.")
         name = fixture_name(type_code)
         unit_cost = _price(settings.fixture_unit_cost.get(type_code))
+        label = size_label(size) if size is not None else None
+        desc = f"{name} ({tag})" if tag and not _names_tag(name, tag) else name
+        if label:
+            desc = f"{label} {desc}"
         lines.append(
             TakeoffLine(
                 category="fixture",
-                description=f"{name} ({tag})" if tag and not _names_tag(name, tag) else name,
+                system=system,
+                system_name=system_name(system) if system else None,
+                description=desc,
                 item_type=type_code,
+                size_in=size,
+                size_label=label,
                 tag=tag,
                 quantity=float(acc.count),
                 unit="EA",
@@ -1089,7 +1125,7 @@ def _fixture_lines(
                 extended_cost=round(acc.count * unit_cost, 2) if unit_cost else None,
                 sheets=sorted_sheet_labels(acc.sheets),
                 by_sheet=_by_sheet(acc.by_sheet, 0),
-                item_refs=list(acc.refs),
+                item_refs=refs,
             )
         )
     return lines

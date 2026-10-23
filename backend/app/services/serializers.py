@@ -1,6 +1,7 @@
 """ORM rows -> API schema objects (``app.schemas``)."""
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any, Optional
@@ -259,7 +260,19 @@ def fixture_out(f: Fixture) -> FixtureOut:
         confidence=f.confidence,
         source=f.source,  # type: ignore[arg-type]
         status=f.status,  # type: ignore[arg-type]
+        size_in=_meta_size(f.meta),
+        size_code=_meta_code(f.meta),
     )
+
+
+def _meta_size(meta: Any) -> Optional[float]:
+    v = meta.get("size_in") if isinstance(meta, dict) else None
+    return float(v) if isinstance(v, (int, float)) and math.isfinite(v) and v > 0 else None
+
+
+def _meta_code(meta: Any) -> Optional[str]:
+    v = meta.get("size_code") if isinstance(meta, dict) else None
+    return str(v)[:4] if isinstance(v, str) and v.strip() else None
 
 
 def _style_stats_out(raw: Iterable[Any]) -> list[StyleStatOut]:

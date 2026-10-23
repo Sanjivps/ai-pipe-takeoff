@@ -359,7 +359,10 @@ def test_hvac_equipment_and_air_device_tags_are_not_fixtures():
                                   "WC": FixtureTagInfo("WC", "water_closet")})
     tags = [_tag(i, t.text, t.bbox[0], t.bbox[1]) for i, t in enumerate(texts)]
     got = sorted((f.tag, f.type) for f in detect_fixtures(page, tags, legend, []))
-    assert got == [("P-1", "other"), ("S", "sink"), ("WC", "water_closet")]
+    # 'P-1' is a generic plumbing-fixture designation only when nothing better says what it is:
+    # this schedule has no P-n rows, so it is not counted (docs/realset/PLAN.md Track F, fix 1)
+    assert got == [("S", "sink"), ("WC", "water_closet")]
+    assert ("P-1", "other") in [(f.tag, f.type) for f in detect_fixtures(page, tags, None, [])]
 
 
 def test_thermostat_letters_on_a_duct_sheet_are_not_trap_primers():

@@ -45,6 +45,7 @@ import time
 import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from dataclasses import replace as dc_replace
 from typing import Optional, Sequence
 
 import numpy as np
@@ -100,6 +101,21 @@ _HVAC_TAG = re.compile(
 _HVAC_SHEET_TAG = re.compile(r"T|TS|H|HS|CO-?\d{1,2}|CO2|SS-?\d{0,2}")
 _DUCT_CALLOUT = re.compile(r"^\s*\d{1,2}\s*[xX×]\s*\d{1,2}\b")
 
+#: A one-letter tag is lettered at least this share of the page's median text size (OCR reads
+#: stray letters out of tiny glyph fragments and background hatching).
+TAG_MIN_LETTER_SIZE = 0.5
+#: Leaders: the shortest piece that can start one (text heights); a tag with several leaders
+#: ending in arrowheads or dots marks one item per leader.
+LEADER_MIN_EM = 0.25
+#: A leader's target symbol never takes open strokes with a straight piece longer than this
+#: (text heights): pipe runs and walls ...
+PIECE_MAX_EM = 3.0
+#: ... and, for a device drawn at a fixed size, is at most 1.5 x its legend sample (at least
+#: one text height), or this many text heights when the legend has no sample.
+TARGET_MAX_EM = 4.0
+#: Devices drawn at a fixed symbol size, not to scale like the fixtures themselves.
+DEVICE_TYPES = frozenset({"cleanout", "hose_bibb", "trap_primer", "backflow_preventer", "mixing_valve", "valve",
+                          "floor_drain", "roof_drain", "other"})
 _MAX_WINDOW_SEGMENTS = 900  # more linework than this around a text = hatch/clutter, not a tag
 _MAX_MULTIPLIER = 99
 _SYMBOL_MATCH_THRESHOLD = 0.82
@@ -229,6 +245,36 @@ def _is_wipeout_style(style: str) -> bool:
     return min((v >> 16) & 255, (v >> 8) & 255, v & 255) >= 240
 
 
+#: A gray pen lighter than this (0 black .. 1 white) is a screened background pen.
+SCREENED_LIGHTNESS = 0.35
+_COLOR_RE = re.compile(r"#([0-9a-fA-F]{6})")
+
+
+def screened_pen(style: Optional[str]) -> bool:
+    """Is ``style`` ('w0.25|#7f7f7f||', 'fill|#808080|') a screened gray pen: achromatic and
+    lighter than :data:`SCREENED_LIGHTNESS` (architectural backgrounds are plotted that way)?"""
+    m = _COLOR_RE.search(style or "")
+    if not m:
+        return False
+    v = int(m.group(1), 16)
+    r, g, b = (v >> 16) & 255, (v >> 8) & 255, v & 255
+    return max(r, g, b) - min(r, g, b) <= 16 and (r + g + b) / (3 * 255.0) > SCREENED_LIGHTNESS and min(r, g, b) < 240
+
+
+def _is_ring(page: PageData, p) -> bool:
+    """A path drawn as a closed outline (flagged closed, or ending where it starts)."""
+    if p.closed:
+        return True
+    ids = p.seg_ids or []
+    if len(ids) < 3:
+        return False
+    try:
+        a, b = page.segments[ids[0]], page.segments[ids[-1]]
+    except IndexError:
+        return False
+    return math.hypot(a.x1 - b.x2, a.y1 - b.y2) <= 0.1
+
+
 class _PageIndex:
     """Vectorized geometry/text indexes over one page (built once, cached).
 
@@ -260,7 +306,30 @@ class _PageIndex:
         self.path_wh = self.path_hi - self.path_lo
         self.path_ctr = (self.path_lo + self.path_hi) * 0.5
         self.path_nseg = np.array([len(p.seg_ids or []) for p in self.paths], dtype=np.int64)
+        self.path_maxseg = np.zeros(len(self.paths))  # longest straight piece of each path
+        ok_pid = (self.path_ids >= 0) & (self.path_ids < len(self.paths))
+        if ok_pid.any():
+            np.maximum.at(self.path_maxseg, self.path_ids[ok_pid], self.length[ok_pid])
+        self.path_ring = np.array([_is_ring(page, p) for p in self.paths], dtype=bool)  # closed outline
         self._path_tree: Optional[shapely.STRtree] = None
+
+        # Lettering drawn as filled outlines (a screened background plan's room names): no
+        # bigger than the page's own lettering, so no tag can be drawn around text with them.
+        self.text_h = _text_height(page)
+        glyph_paths = np.array([not p.style and bool(p.fill) and p.fill.lower() != "#ffffff"
+                                and np.isfinite(pb[i]).all() and self.text_h > 0
+                                and max(pb[i, 2] - pb[i, 0], pb[i, 3] - pb[i, 1]) <= self.text_h
+                                for i, p in enumerate(self.paths)], dtype=bool)
+        self.glyph_seg = (glyph_paths[np.clip(self.path_ids, 0, max(len(self.paths) - 1, 0))]
+                          & (self.path_ids >= 0) & (self.path_ids < len(self.paths))) if len(self.paths) \
+            else np.zeros(len(self.seg_rows), dtype=bool)
+
+        # Screened (light gray) pens: the background plan the plumbing is drawn over.
+        by_style: dict[str, bool] = {}
+        self.screened = np.array([by_style.setdefault(segs[i].style, screened_pen(segs[i].style))
+                                  for i in self.seg_rows], dtype=bool)
+        self.path_screened = np.array([screened_pen(p.style or (f"fill|{p.fill}|" if p.fill else ""))
+                                       for p in self.paths], dtype=bool)
 
         self.texts: list[TextSpan] = [t for t in (page.texts or []) if _bbox_ok(t.bbox) and (t.text or "").strip()]
         tb = np.array([_norm_bbox(t.bbox) for t in self.texts], dtype=float).reshape(-1, 4)
@@ -424,8 +493,16 @@ def _schedule_lookup(token: _Token, schedule: dict[str, FixtureTagInfo]) -> Opti
     return None
 
 
+#: Fire protection is not in the plumbing takeoff's scope: these words never name a fixture
+#: (WALL HYDRANT and RECIRCULATION PUMP are plumbing and stay).
+FIRE_PROTECTION_RE = re.compile(
+    r"\b(?:FIRE|SPRINKLERS?|STANDPIPES?|FDC|SIAMESE|INSPECTOR'?S?\s+TEST)\b")
+
+
 def _type_from_words(words: str) -> Optional[str]:
     w = _clean(words)
+    if FIRE_PROTECTION_RE.search(w):
+        return None
     for kw, code in _FIXTURE_KEYWORDS:
         if kw in w:
             return code
@@ -452,6 +529,8 @@ def resolve_fixture_type(tag: str, legend: Legend | None = None) -> Optional[str
     if token.base in schedule:  # 'WC-3' when the schedule only defines 'WC'
         ft = schedule[token.base].fixture_type
         return ft if ft in FIXTURE_TYPES else None
+    if _project_says_not_a_device(token, legend):
+        return None
     if token.tag in TAG_TO_FIXTURE:
         return TAG_TO_FIXTURE[token.tag]
     if token.base == "P" and token.num:
@@ -467,6 +546,31 @@ def resolve_fixture_type(tag: str, legend: Legend | None = None) -> Optional[str
                 if ft:
                     return ft
     return None
+
+
+def _project_says_not_a_device(token: _Token, legend: Legend | None) -> bool:
+    """The project's own vocabulary wins over the default tag list (the schedule is checked
+    before this):
+
+    * a line-type abbreviation of the legend ('T' = TRAP PRIMER LINE, 'S' = SOIL) names a pipe,
+      not a device, unless the legend also lists it as a symbol's abbreviation;
+    * a one-letter abbreviation the project defines with a non-fixture meaning ('L' = LOUVER)
+      is not the default vocabulary's fixture ('L' = lavatory). Longer tags keep the default:
+      combined MEP abbreviation lists define FD = FIRE DAMPER while the plumbing plans tag
+      floor drains FD.
+    """
+    if legend is None:
+        return False
+    keys = {token.tag, token.base}
+    symbol_abbr = {(sym.abbreviation or "").upper() for sym in legend.symbols or []}
+    line_abbr = {(lt.abbreviation or "").upper() for lt in legend.line_types or []} - {""}
+    if keys & line_abbr and not keys & symbol_abbr:
+        return True
+    if len(token.base) == 1 and token.num is None and legend.abbreviations:
+        meaning = next((v for k, v in legend.abbreviations.items() if k.upper() == token.base), None)
+        if meaning and _type_from_words(meaning) is None:
+            return True
+    return False
 
 
 # ----------------------------------------------------------------------------- enclosure
@@ -536,6 +640,9 @@ def _find_enclosure(idx: _PageIndex, span: TextSpan, frame: _TextFrame | None = 
     win = _local_box(f, max_along / 2 + 1.0, 1.7 * h + 1.5, 3.4 * h + 1.5)
     pos = idx.seg_inside(win)
     if len(pos) < 3 or len(pos) > _MAX_WINDOW_SEGMENTS:
+        return None
+    pos = pos[~idx.glyph_seg[pos]]  # text never encloses text
+    if len(pos) < 3:
         return None
     xy = idx.xy[pos]
     keep = idx.length[pos] > 1e-6
@@ -838,6 +945,7 @@ def _find_fixture_tags(page: PageData, legend: Legend | None) -> list[FixtureTag
     cands: list[_TagCand] = []
     for i, span in enumerate(idx.texts):
         try:
+            span = _tag_span(span)
             token = _parse_token(span.text, schedule)
             if token is None:
                 continue
@@ -845,6 +953,8 @@ def _find_fixture_tags(page: PageData, legend: Legend | None) -> list[FixtureTag
             ftype = resolve_fixture_type(token.tag, legend)
             known = in_sched or ftype is not None
             frame = _text_frame(span)
+            if len(token.tag) == 1 and frame.h < TAG_MIN_LETTER_SIZE * idx.text_h:
+                continue  # a lone letter far smaller than the sheet's lettering: a piece of a glyph
             encl = _find_enclosure(idx, span, frame)
             if encl is not None and _is_table_cell(idx, encl, legend):
                 encl = None  # a schedule/table cell is not a tag enclosure
@@ -1007,87 +1117,198 @@ class _ViewLocator:
 # ----------------------------------------------------------------------------- leaders
 
 
-def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox]:
-    """Follow a leader line from the tag enclosure to the fixture symbol it points at.
+@dataclass
+class _Leader:
+    """One line leaving a tag's outline, followed (in its own pen) to its far end."""
 
-    Returns the bbox of the symbol (small paths around the leader's far end) or None
-    when no unambiguous leader/symbol is found.
-    """
+    start: int  # segment position of the first piece
+    far: np.ndarray  # far end
+    direction: np.ndarray  # direction of the last piece
+    length: float  # whole chain length
+    chain_paths: set[int]
+    width: float  # pen width of the first piece (nan when unknown)
+    color: str
+    end: str  # "arrow" | "dot" | "" (no pointer mark at the far end)
+    divider: bool  # text on both sides of it: the divider of a split (detail) bubble
+    reach: float  # how far the first piece's free end is from the tag outline
+    too_long: bool = False  # runs on for more than 60 text heights: a pipe or wall, not a leader
+
+
+def _pen(style: Optional[str]) -> tuple[float, str]:
+    """(width, colour) of a 'w0.35|#000000||' style key (nan / '' when not stroked)."""
+    m = re.match(r"^w([0-9.]+)\|(#[0-9a-fA-F]{6})?", style or "")
+    if not m:
+        return float("nan"), ""
+    return float(m.group(1)), (m.group(2) or "").lower()
+
+
+def _ring_pen(idx: _PageIndex, encl: _Enclosure) -> tuple[float, str]:
+    """The pen the tag outline is drawn with (most of its boundary pieces)."""
+    pens: dict[tuple[float, str], float] = {}
+    for pos in encl.seg_pos.tolist():
+        pid = int(idx.path_ids[pos])
+        if 0 <= pid < len(idx.paths):
+            key = _pen(idx.paths[pid].style)
+            pens[key] = pens.get(key, 0.0) + float(idx.length[pos])
+    return max(pens, key=pens.get) if pens else (float("nan"), "")
+
+
+def _end_mark(idx: _PageIndex, far: np.ndarray, h: float, skip: set[int]) -> str:
+    """'arrow' (a small filled wedge) or 'dot' (a small filled round) at a leader's far end."""
+    r = 0.6 + 0.15 * h
+    best = ""
+    for pi in idx.path_query((far[0] - r, far[1] - r, far[0] + r, far[1] + r)).tolist():
+        pi = int(pi)
+        if pi in skip or pi >= len(idx.paths):
+            continue
+        p = idx.paths[pi]
+        w, hh = idx.path_wh[pi]
+        if not p.fill or str(p.fill).lower() == "#ffffff" or not (np.isfinite(w) and np.isfinite(hh)):
+            continue
+        if max(w, hh) > 1.5 * h or max(w, hh) < 0.15 * h:
+            continue
+        if _bbox_gap((*idx.path_lo[pi], *idx.path_hi[pi]), (far[0], far[1], far[0], far[1])) > r:  # type: ignore[arg-type]
+            continue
+        if p.n_curves:
+            best = best or "dot"
+        else:
+            return "arrow"
+    return best
+
+
+def _leaders(idx: _PageIndex, encl: _Enclosure, h: float, own_text: Sequence[int] = ()) -> list[_Leader]:
+    """Lines leaving the tag outline (pieces of another path whose one end sits on it), each
+    followed through the pieces drawn with its own pen to its far end."""
     poly = encl.polygon
     boundary = poly.boundary
     eb = encl.bbox
     tol = 1.0 + 0.3 * h  # leaders may start a hair off the tag outline
     cand = idx.seg_query(_expand(eb, tol))
     ring = set(encl.seg_pos.tolist())
-    cand = np.array([p for p in cand if p not in ring], dtype=np.int64)
+
+    def filled(pos: int) -> bool:  # an arrowhead or dot, not a line
+        pid = int(idx.path_ids[pos])
+        return 0 <= pid < len(idx.paths) and bool(idx.paths[pid].fill)
+
+    cand = np.array([p for p in cand if p not in ring and not filled(int(p))], dtype=np.int64)
     if len(cand) == 0:
-        return None
+        return []
     p1 = shapely.points(idx.xy[cand, :2])
     p2 = shapely.points(idx.xy[cand, 2:])
     d1, d2 = shapely.distance(boundary, p1), shapely.distance(boundary, p2)
     in1, in2 = shapely.contains(poly, p1), shapely.contains(poly, p2)
-    starts: list[tuple[int, np.ndarray]] = []
+    starts: list[tuple[int, np.ndarray, float]] = []
     for k, pos in enumerate(cand):
-        if idx.length[pos] < 0.8 * h:
+        if idx.length[pos] < LEADER_MIN_EM * h:
             continue
-        if d1[k] <= tol and not in2[k] and d2[k] >= 0.6 * h:
-            starts.append((int(pos), idx.xy[pos, 2:].copy()))
-        elif d2[k] <= tol and not in1[k] and d1[k] >= 0.6 * h:
-            starts.append((int(pos), idx.xy[pos, :2].copy()))
-    # The same leader may be emitted twice (forward + reversed path items).
-    unique: list[tuple[int, np.ndarray]] = []
+        if d1[k] <= tol and not in2[k] and d2[k] >= LEADER_MIN_EM * h:
+            starts.append((int(pos), idx.xy[pos, 2:].copy(), float(d2[k])))
+        elif d2[k] <= tol and not in1[k] and d1[k] >= LEADER_MIN_EM * h:
+            starts.append((int(pos), idx.xy[pos, :2].copy(), float(d1[k])))
+    unique: list[tuple[int, np.ndarray, float]] = []  # the same leader may be emitted twice
     for st in starts:
         if all(np.hypot(*(st[1] - u[1])) > 0.5 for u in unique):
             unique.append(st)
-    starts = unique
-    if len(starts) != 1:  # none, or ambiguous (pipes passing by, several leaders)
-        return None
-
-    pos, far = starts[0]
-    leader_style = idx.paths[int(idx.path_ids[pos])].style if 0 <= idx.path_ids[pos] < len(idx.paths) else None
-    visited = {pos}
-    chain_paths = {int(idx.path_ids[pos])}
-    total = float(idx.length[pos])
-    prev_dir = (far - idx.xy[pos, :2]) if np.allclose(far, idx.xy[pos, 2:]) else (far - idx.xy[pos, 2:])
-    for _ in range(8):
-        nxt = idx.seg_query((far[0] - 0.6, far[1] - 0.6, far[0] + 0.6, far[1] + 0.6))
-        best = None
-        for q in nxt:
-            if q in visited or q in ring:
-                continue
-            pid = int(idx.path_ids[q])
-            if leader_style is None or not (0 <= pid < len(idx.paths)) or idx.paths[pid].style != leader_style:
-                continue  # a leader continues with its own pen; anything else is the target
-            a, b = idx.xy[q, :2], idx.xy[q, 2:]
-            if np.hypot(*(a - far)) <= 0.6:
-                other = b
-            elif np.hypot(*(b - far)) <= 0.6:
-                other = a
-            else:
-                continue
-            v = other - far
-            nv = np.hypot(*v)
-            if nv < 1e-6:
-                continue
-            cosang = float(np.dot(v, prev_dir) / (nv * max(np.hypot(*prev_dir), 1e-9)))
-            if cosang < -0.2:
-                continue
-            if idx.path_ids[q] in chain_paths or best is None:
-                best = (int(q), other, v)
-        if best is None:
-            break
-        q, other, v = best
-        visited.add(q)
-        chain_paths.add(int(idx.path_ids[q]))
-        total += float(idx.length[q])
-        prev_dir, far = v, other.copy()
-        if total > 60 * h:
-            return None
-
-    limit = min(30.0 * h, 150.0)
-    tx, ty = float(far[0]), float(far[1])
     ring_paths = {int(p) for p in idx.path_ids[encl.seg_pos]} if len(encl.seg_pos) else set()
-    skip = ring_paths | chain_paths
+    out: list[_Leader] = []
+    for pos, far, reach in unique:
+        pid0 = int(idx.path_ids[pos])
+        style = idx.paths[pid0].style if 0 <= pid0 < len(idx.paths) else None
+        visited = {pos}
+        chain_paths = {pid0}
+        total = float(idx.length[pos])
+        prev_dir = (far - idx.xy[pos, :2]) if np.allclose(far, idx.xy[pos, 2:]) else (far - idx.xy[pos, 2:])
+        too_long = False
+        for _ in range(8):
+            nxt = idx.seg_query((far[0] - 0.6, far[1] - 0.6, far[0] + 0.6, far[1] + 0.6))
+            best = None
+            for q in nxt:
+                if q in visited or q in ring:
+                    continue
+                pid = int(idx.path_ids[q])
+                if style is None or not (0 <= pid < len(idx.paths)) or idx.paths[pid].style != style:
+                    continue  # a leader continues with its own pen; anything else is the target
+                a, b = idx.xy[q, :2], idx.xy[q, 2:]
+                if np.hypot(*(a - far)) <= 0.6:
+                    other = b
+                elif np.hypot(*(b - far)) <= 0.6:
+                    other = a
+                else:
+                    continue
+                v = other - far
+                nv = np.hypot(*v)
+                if nv < 1e-6:
+                    continue
+                cosang = float(np.dot(v, prev_dir) / (nv * max(np.hypot(*prev_dir), 1e-9)))
+                if cosang < -0.2:
+                    continue
+                if idx.path_ids[q] in chain_paths or best is None:
+                    best = (int(q), other, v)
+            if best is None:
+                break
+            q, other, v = best
+            visited.add(q)
+            chain_paths.add(int(idx.path_ids[q]))
+            total += float(idx.length[q])
+            prev_dir, far = v, other.copy()
+            if total > 60 * h:
+                too_long = True
+                break
+        width, color = _pen(style)
+        out.append(_Leader(pos, far, prev_dir, total, chain_paths, width, color,
+                           "" if too_long else _end_mark(idx, far, h, chain_paths | ring_paths),
+                           _is_divider(idx, idx.xy[pos], h, own_text), reach, too_long))
+    return out
+
+
+def _is_divider(idx: _PageIndex, seg: np.ndarray, h: float, own_text: Sequence[int]) -> bool:
+    """Text close above AND below a line leaving a tag: the divider of a detail / section
+    half-bubble attached to the tag ('3' over 'P2.0'), not a pointer."""
+    a, b = seg[:2], seg[2:]
+    d = b - a
+    L = float(np.hypot(*d))
+    if L < 1e-6:
+        return False
+    u = d / L
+    n = np.array([-u[1], u[0]])
+    sides = set()
+    lo = np.minimum(a, b) - 1.6 * h
+    hi = np.maximum(a, b) + 1.6 * h
+    for i in idx.texts_touching((lo[0], lo[1], hi[0], hi[1])):
+        if idx.texts[i].id in own_text:
+            continue
+        c = idx.text_ctr[i] - a
+        s, t = float(c @ u), float(c @ n)
+        if -0.2 * L <= s <= 1.2 * L and 0.2 * h <= abs(t) <= 1.6 * h:
+            sides.add(t > 0)
+    return len(sides) == 2
+
+
+def _pointer_leaders(leaders: Sequence[_Leader], ring_pen: tuple[float, str]) -> list[_Leader]:
+    """The leaders that each point at one item: drawn in the tag's annotation pen (its colour,
+    no heavier than its outline: pipes and screened background lines touching the tag are
+    not leaders), ending in an arrowhead or dot, and not a split bubble's divider."""
+    rw, rc = ring_pen
+    out: list[_Leader] = []
+    for ld in leaders:
+        if not ld.end or ld.divider or ld.too_long:
+            continue
+        if rc and ld.color and ld.color != rc:
+            continue
+        if math.isfinite(rw) and math.isfinite(ld.width) and ld.width > rw + 0.05:
+            continue
+        if all(np.hypot(*(ld.far - o.far)) > 0.5 for o in out):
+            out.append(ld)
+    return out
+
+
+def _target_at(idx: _PageIndex, tip: np.ndarray, direction: np.ndarray, h: float, skip: set[int], eb: BBox,
+               cap: float, solid_only: bool = False) -> Optional[BBox]:
+    """The symbol a leader ends on, in or just short of: seeded at the tip, grown only over
+    pieces drawn with the seed's pen (never over pipe, walls or other long open strokes), at
+    most ``cap`` across."""
+    limit = min(30.0 * h, 150.0)
+    tx, ty = float(tip[0]), float(tip[1])
 
     def usable(pi: int) -> bool:
         if pi in skip or pi >= len(idx.paths):
@@ -1096,8 +1317,12 @@ def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox
         if not (np.isfinite(w) and np.isfinite(hh)):
             return False
         mx = max(w, hh)
-        if mx < 2.0 or mx > limit:
+        if mx < (min(2.0, 0.15 * h) if solid_only else 2.0) or mx > min(limit, cap):
             return False
+        if not idx.path_ring[pi] and idx.path_maxseg[pi] > PIECE_MAX_EM * h:
+            return False  # a pipe run, wall or other long open stroke
+        if solid_only and idx.path_screened[pi]:
+            return False  # an arrow points at a device of the plumbing pen, not the background
         p = idx.paths[pi]
         if p.fill and p.n_curves == 0 and idx.path_nseg[pi] <= 4 and mx < 1.5 * h:  # arrowhead
             return False
@@ -1105,25 +1330,23 @@ def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox
 
     # Leaders end on, in, or just short of the symbol (drafters often stop at its
     # bounding box): probe along the leader direction for the first usable path.
-    ux, uy = prev_dir / max(float(np.hypot(*prev_dir)), 1e-9)
+    ux, uy = direction / max(float(np.hypot(*direction)), 1e-9)
     near: list[int] = []
     for t in np.arange(0.0, 3.01 * h, 0.5 * h):
         px, py = tx + ux * t, ty + uy * t
         near = [int(p) for p in idx.path_query((px - 1.5, py - 1.5, px + 1.5, py + 1.5)) if usable(int(p))]
         if near:
-            tx, ty = px, py
             break
     if not near:
         return None
     seed = min(near, key=lambda pi: float(idx.path_wh[pi][0] * idx.path_wh[pi][1]) + 1e-3 * max(idx.path_wh[pi]))
-    sb = (*idx.path_lo[seed], *idx.path_hi[seed])
-    bb: BBox = tuple(float(v) for v in sb)  # type: ignore[assignment]
+    bb: BBox = tuple(float(v) for v in (*idx.path_lo[seed], *idx.path_hi[seed]))  # type: ignore[assignment]
     if _bbox_gap(bb, eb) < 0.5 or _iou(bb, eb) > 0:
         return None
-    # Grow to the rest of the block: touching paths drawn with the same pen (a fixture's
+    # Grow to the rest of the block: touching pieces drawn with the same pen (a fixture's
     # pieces share a layer/pen; walls, partitions and pipes touching it do not).
     seed_style = idx.paths[seed].style
-    cap = min(limit, 3.0 * max(bb[2] - bb[0], bb[3] - bb[1]) + 2.0)
+    cap = min(cap, 3.0 * max(bb[2] - bb[0], bb[3] - bb[1]) + 2.0)
     grown = bb
     for _ in range(4):
         added = False
@@ -1138,6 +1361,20 @@ def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float) -> Optional[BBox
         if not added:
             break
     return tuple(float(v) for v in grown)  # type: ignore[return-value]
+
+
+def _leader_target(idx: _PageIndex, encl: _Enclosure, h: float, cap: Optional[float] = None,
+                   leaders: Optional[Sequence[_Leader]] = None) -> Optional[BBox]:
+    """Follow the tag's one leader to the fixture symbol it points at (bbox), or None when
+    there is no leader or several (ambiguous: pipes passing by)."""
+    found = list(leaders) if leaders is not None else _leaders(idx, encl, h)
+    found = [ld for ld in found if idx.length[ld.start] >= 0.8 * h and ld.reach >= 0.6 * h]
+    if len(found) != 1 or found[0].too_long:
+        return None
+    ld = found[0]
+    ring_paths = {int(p) for p in idx.path_ids[encl.seg_pos]} if len(encl.seg_pos) else set()
+    return _target_at(idx, ld.far, ld.direction, h, ring_paths | ld.chain_paths, encl.bbox,
+                      cap if cap is not None else min(30.0 * h, 150.0))
 
 
 # ----------------------------------------------------------------------------- vector templates
@@ -1501,6 +1738,8 @@ class _FixtureGroup:
     has_symbol: bool = False
     source: str = "tag"
     scheduled: bool = False  # the tag is a row of a schedule: its type is known, never re-typed
+    extra: list[BBox] = field(default_factory=list)  # targets of a tag's further leaders (one item each)
+    meta: dict = field(default_factory=dict)
 
 
 def detect_fixtures(
@@ -1519,7 +1758,16 @@ def detect_fixtures(
     * bbox = the symbol the tag's leader points at when determinable, else the tag
       enclosure (or text) bbox;
     * untagged fixtures from legend symbol graphics (``symbol_library``, or the legend
-      symbols when the legend is on this page), de-duplicated against tag detections.
+      symbols when the legend is on this page), de-duplicated against tag detections;
+      hits drawn in a screened (light gray) background pen are left out;
+    * one tag with several leaders ending in arrowheads or dots ('"A" WHA' pointing at two
+      arresters) is one item per leader (quantity = max(leaders, the quantity note)); a
+      quoted qualifier beside the tag is kept as ``meta['size_code']``;
+    * keyed-note markers ('P1' in a circle, its note 'P1 ...' in a notes block on the sheet,
+      and unlisted members of the same series) are not fixtures; generic 'P-n' tags count
+      only when there is no schedule or the schedule has P-n rows;
+    * an unscheduled one-letter tag whose type the schedule lists under another tag goes to
+      review (``meta['suggestion']``), not into the count.
     """
     try:
         return _detect_fixtures(page, tags or [], legend, views or [], symbol_library)
@@ -1544,6 +1792,12 @@ def _detect_fixtures(
     tag_anchor_h: list[float] = []
     hvac_sheet = sum(1 for sp in page.texts if sp.text and _DUCT_CALLOUT.match(sp.text)) >= 6
     page_text_h = _text_height(page)
+    markers = _keyed_note_markers(idx, page, tags)
+    # Generic 'P-n' designations are plumbing fixtures only when nothing better says what the
+    # tags are: no schedule at all, or a schedule with P-n rows.
+    generic_ok = not schedule or any(_GENERIC_FIXTURE_TAG.fullmatch(k) for k in schedule)
+    scheduled_types = {info.fixture_type for info in schedule.values() if info.fixture_type}
+    sym_size = _legend_symbol_sizes(legend)
     for t in tags:
         try:
             if not _bbox_ok(t.bbox):
@@ -1555,6 +1809,8 @@ def _detect_fixtures(
                                  or (t.fixture_type or resolve_fixture_type(tg, legend)) in (None, "other")
                                  or _span_size(idx, t) >= 1.6 * page_text_h > 0):
                 continue  # a lone letter is a grid bubble / keyed mark unless it names a fixture
+            if id(t) in markers:
+                continue  # a keyed-note marker ('P1' in a circle refers to the sheet's note P1)
             anchor = _norm_bbox(t.enclosure_bbox) if _bbox_ok(t.enclosure_bbox) else _norm_bbox(t.bbox)
             v = vloc.view_at(*_center(anchor))
             if vloc.excluded(v):
@@ -1566,37 +1822,83 @@ def _detect_fixtures(
                 # Unknown tags ('RTU', 'WHA' without a legend entry) are equipment we cannot
                 # type; they are not counted unless they follow the generic plumbing-fixture
                 # designation 'P-n' (typed 'other' for the estimator to classify).
-                if not (INCLUDE_UNKNOWN_TAGS or _GENERIC_FIXTURE_TAG.fullmatch(t.tag or "")):
+                if not (INCLUDE_UNKNOWN_TAGS or (generic_ok and _GENERIC_FIXTURE_TAG.fullmatch(t.tag or ""))):
                     continue
                 conf = 0.4
             elif in_sched:
                 conf = 0.95 if t.enclosure_bbox else 0.75
             else:
                 conf = 0.9 if t.enclosure_bbox else 0.6
+            # An unscheduled lone letter whose fixture type the schedule lists under another
+            # tag ('T' when the trap primer is 'TP'): for the estimator to confirm, not counted.
+            suggest = (len(tg) == 1 and not in_sched and ftype not in (None, "other") and ftype in scheduled_types)
             h = _glyph_height(idx, t)
             tag_anchor_h.append(h)
             bbox, has_symbol = anchor, False
+            extra: list[BBox] = []
             if t.enclosure_bbox is not None and idx.n_segments:
                 span = idx.text_by_id.get(t.text_ids[0]) if t.text_ids else None
+                span = _tag_span(span) if span is not None else None
                 encl = _find_enclosure(idx, span) if span is not None else None
                 if encl is not None:
-                    target = _leader_target(idx, encl, h)
-                    if target is not None:
-                        bbox, has_symbol = target, True
+                    # a device drawn at a fixed size (not to scale) is capped near its legend sample
+                    if (ftype or "other") in DEVICE_TYPES:
+                        cap = max(1.5 * sym_size[ftype], h) if ftype in sym_size else TARGET_MAX_EM * h
+                    else:
+                        cap = min(30.0 * h, 150.0)
+                    leaders = _leaders(idx, encl, h, t.text_ids or ())
+                    pointers = _pointer_leaders(leaders, _ring_pen(idx, encl))
+                    if len(pointers) == 1:  # one arrow: unambiguous even with lines brushing the tag
+                        ld = pointers[0]
+                        ring_paths = {int(p) for p in idx.path_ids[encl.seg_pos]} if len(encl.seg_pos) else set()
+                        target = _target_at(idx, ld.far, ld.direction, h, ring_paths | ld.chain_paths, encl.bbox,
+                                            cap, solid_only=True)
+                        bbox, has_symbol = (target, True) if target is not None else (
+                            _expand((float(ld.far[0]), float(ld.far[1]), float(ld.far[0]), float(ld.far[1])),
+                                    0.5 * h), True)
+                    elif len(pointers) >= 2:
+                        # one tag, several leaders: one item at the end of each
+                        ring_paths = {int(p) for p in idx.path_ids[encl.seg_pos]} if len(encl.seg_pos) else set()
+                        for ld in pointers:
+                            tb = _target_at(idx, ld.far, ld.direction, h, ring_paths | ld.chain_paths, encl.bbox, cap,
+                                            solid_only=True)
+                            extra.append(tb if tb is not None else _expand((float(ld.far[0]), float(ld.far[1]),
+                                                                            float(ld.far[0]), float(ld.far[1])), 0.5 * h))
+                        bbox, has_symbol, extra = extra[0], True, extra[1:]
+                    else:
+                        target = _leader_target(idx, encl, h, cap, leaders)
+                        if target is not None:
+                            bbox, has_symbol = target, True
+            meta: dict[str, object] = {}
+            if has_symbol:
+                meta["tag_bbox"] = [round(float(v), 2) for v in anchor]
+            first = idx.text_by_id.get(t.text_ids[0]) if t.text_ids else None
+            code = _quoted_prefix(first.text)[0] if first is not None else None
+            code = code or _size_code(idx, anchor, h, used_text_ids)
+            if code:
+                meta["size_code"] = code
+            if extra:
+                meta["leaders"] = 1 + len(extra)
+            if suggest:
+                meta.update({"suggestion": "detector", "review": "lone letter; the schedule lists this type under "
+                             "another tag"})
             groups.append(
                 _FixtureGroup(bbox, anchor, ftype or "other", t.tag, v.id if v else None, conf, has_symbol=has_symbol,
-                              scheduled=in_sched)
+                              scheduled=in_sched, extra=extra, meta=meta)
             )
         except Exception as exc:
             log.warning("fixture tag %r skipped: %s", getattr(t, "tag", "?"), exc)
 
     _apply_multipliers(idx, groups, used_text_ids, tag_anchor_h)
+    for g in groups:  # quantity = max(leaders, the quantity note)
+        g.count = max(g.count, 1 + len(g.extra))
 
     # Untagged fixtures drawn with legend symbol graphics.
     library = list(symbol_library) if symbol_library is not None else []
     if symbol_library is None and legend and legend.symbols and page.index in set(legend.source_pages):
         library = build_symbol_library(legend, [page])
     symbol_hits: list[tuple[BBox, float, str]] = []
+    note_marks = _keyed_note_boxes(page) if library else []
     for tpl in library:
         try:
             for bb, sc in match_signature(
@@ -1609,6 +1911,10 @@ def _detect_fixtures(
                     continue
                 if _in_text_block(idx, bb):
                     continue  # a logo / notes / title-block graphic, not a plan symbol
+                if _mostly_screened(idx, bb):
+                    continue  # drawn in the screened background pen: the architect's, not ours
+                if any(_iou(bb, m) > 0.2 or _contains_pt(m, *_center(bb)) for m in note_marks):
+                    continue  # a keyed-note marker (a number in a hexagon) that looks like a symbol
                 symbol_hits.append((bb, sc, tpl.fixture_type))
         except Exception as exc:
             log.warning("symbol %r matching failed: %s", tpl.label, exc)
@@ -1645,20 +1951,159 @@ def _detect_fixtures(
 
     out: list[DetectedFixture] = []
     for g in groups:
-        conf = g.confidence * (0.85 if g.count > 1 else 1.0)
-        for _ in range(g.count):
+        boxes = [g.bbox, *g.extra]
+        # a quantity note beyond the drawn leaders lowers the confidence (flags it for review)
+        conf = g.confidence * (0.85 if g.count > len(boxes) else 1.0)
+        for k in range(g.count):
             out.append(
                 DetectedFixture(
-                    bbox=tuple(round(float(v), 2) for v in g.bbox),  # type: ignore[arg-type]
+                    bbox=tuple(round(float(v), 2) for v in boxes[min(k, len(boxes) - 1)]),  # type: ignore[arg-type]
                     type=g.type,
                     tag=g.tag,
                     system=None,
                     view_id=g.view_id,
                     confidence=round(conf, 3),
                     source=g.source,  # type: ignore[arg-type]
+                    meta=dict(g.meta),
                 )
             )
     return out
+
+
+_QUOTED_CODE_RE = re.compile(r"^[\"'\u201c\u201d\u2033]{1,2}\s*([A-Z0-9]{1,2})\s*[\"'\u201c\u201d\u2033]{1,2}$")
+
+
+_QUOTED_PREFIX_RE = re.compile(r"^[\"'\u201c\u201d\u2033]{1,2}\s*([A-Z0-9]{1,2})\s*[\"'\u201c\u201d\u2033]{1,2}\s*(\S.*)$")
+
+
+def _quoted_prefix(text: str) -> tuple[Optional[str], int]:
+    """('A', characters to skip) for OCR's merged '"A"WHA' (qualifier and tag in one span)."""
+    m = _QUOTED_PREFIX_RE.match(_clean(text))
+    return (m.group(1), m.start(2)) if m else (None, 0)
+
+
+def _tag_span(span: TextSpan) -> TextSpan:
+    """The tag part of a span OCR merged with the quoted qualifier in front of it ('"A"WHA'
+    -> 'WHA', its box cut by the characters dropped); other spans unchanged."""
+    code, skip = _quoted_prefix(span.text or "")
+    if code is None or abs(float(span.angle or 0.0)) > 5.0:
+        return span
+    text = _clean(span.text)
+    x0, y0, x1, y1 = _norm_bbox(span.bbox)
+    cut = x0 + (x1 - x0) * skip / max(len(text), 1)
+    return dc_replace(span, text=text[skip:], bbox=(cut, y0, x1, y1))
+
+
+def _size_code(idx: _PageIndex, anchor: BBox, h: float, used: set[int]) -> Optional[str]:
+    """A quoted qualifier written beside a tag ('"A"' before a WHA oval: the PDI size), or None.
+    Its text is then taken (it is not a quantity note)."""
+    best: Optional[tuple[float, int, str]] = None
+    for i in idx.texts_touching(_expand(anchor, 3.0 * h, 0.5 * h)):
+        t = idx.texts[i]
+        if t.id in used:
+            continue
+        m = _QUOTED_CODE_RE.match(_clean(t.text))
+        if not m:
+            continue
+        tb = tuple(idx.text_boxes[i])
+        overlap = min(anchor[3], tb[3]) - max(anchor[1], tb[1])
+        if overlap < 0.3 * min(anchor[3] - anchor[1], tb[3] - tb[1]) and _bbox_gap(anchor, tb) > 0.6 * h:  # type: ignore[arg-type]
+            continue
+        d = _bbox_gap(anchor, tb)  # type: ignore[arg-type]
+        if best is None or d < best[0]:
+            best = (d, t.id, m.group(1))
+    if best is None:
+        return None
+    used.add(best[1])
+    return best[2]
+
+
+def _legend_symbol_sizes(legend: Legend | None) -> dict[str, float]:
+    """Largest legend sample size per fixture type (a leader's target is capped near it)."""
+    out: dict[str, float] = {}
+    for sym in (legend.symbols if legend else None) or []:
+        if sym.fixture_type and _bbox_ok(sym.bbox):
+            b = _norm_bbox(sym.bbox)
+            out[sym.fixture_type] = max(out.get(sym.fixture_type, 0.0), b[2] - b[0], b[3] - b[1])
+    return out
+
+
+#: Keyed-note markers like fixture tags: letters then a number ('P-1', 'M2').
+_PREFIXED_TAG_RE = re.compile(r"^([A-Z]{1,2})-?(\d{1,2}[A-Z]?)$")
+
+
+def _keyed_note_markers(idx: _PageIndex, page: PageData, tags: Sequence[FixtureTag]) -> set[int]:
+    """``id()`` of the tags that are keyed-note markers: the key ('P1', 'P-1') is an item of a
+    notes block on the sheet ('P1 LANDLORD SHALL PROVIDE ...'), or the tag belongs to the same
+    series as at least two such markers (same letters, same enclosure shape and size), which
+    catches a marker whose note is missing from the list."""
+    pref = [t for t in tags if _PREFIXED_TAG_RE.match((t.tag or "").upper())]
+    if not pref:
+        return set()
+    try:
+        from app.pipeline import notes
+        from app.pipeline.specs import page_lines
+
+        blocks = notes.find_note_blocks(page_lines(page.texts or []))
+    except Exception:  # noqa: BLE001 - notes are a hint here, never fatal
+        log.warning("keyed notes unreadable on page %s", getattr(page, "index", "?"), exc_info=True)
+        return set()
+    keys = {it["number"] for b in blocks for it in b.items if it["number"] and notes.is_prefixed(it["number"])}
+    if not keys:
+        return set()
+
+    def shape(t: FixtureTag) -> Optional[tuple[float, bool]]:
+        span = idx.text_by_id.get(t.text_ids[0]) if t.text_ids else None
+        span = _tag_span(span) if span is not None else None
+        encl = _find_enclosure(idx, span) if span is not None else None
+        if encl is None:
+            return None
+        b = encl.bbox
+        return max(b[2] - b[0], b[3] - b[1]), encl.curved
+
+    out: set[int] = set()
+    series: dict[str, list[tuple[float, bool]]] = {}
+    for t in pref:
+        if notes.norm_key(t.tag) in keys:
+            out.add(id(t))
+            sh = shape(t)
+            if sh is not None:
+                series.setdefault(_PREFIXED_TAG_RE.match(t.tag.upper()).group(1), []).append(sh)  # type: ignore[union-attr]
+    for t in pref:
+        if id(t) in out:
+            continue
+        known = series.get(_PREFIXED_TAG_RE.match(t.tag.upper()).group(1), [])  # type: ignore[union-attr]
+        if len(known) < 2:
+            continue
+        sh = shape(t)
+        if sh is None:
+            continue
+        size = float(np.median([k[0] for k in known]))
+        curved = sum(k[1] for k in known) * 2 >= len(known)
+        if abs(sh[0] - size) <= 0.25 * size and sh[1] == curved:
+            out.add(id(t))
+    return out
+
+
+def _mostly_screened(idx: _PageIndex, bb: BBox) -> bool:
+    """Most of the linework inside ``bb`` is in a screened gray pen."""
+    pos = idx.seg_inside(bb, tol=0.5)
+    if len(pos) == 0:
+        return False
+    total = float(idx.length[pos].sum())
+    return total > 0 and float(idx.length[pos][idx.screened[pos]].sum()) > 0.5 * total
+
+
+def _keyed_note_boxes(page: PageData) -> list[BBox]:
+    """Boxes of the sheet's keyed-note markers (numbers in hexagons / circles whose note is
+    in a keyed-notes block on the sheet)."""
+    try:
+        from app.pipeline import notes
+
+        return [_norm_bbox(m["bbox"]) for m in notes.extract_notes(page)["markers"] if _bbox_ok(m.get("bbox"))]
+    except Exception:  # noqa: BLE001 - notes are a hint here, never fatal
+        log.warning("keyed notes unreadable on page %s", getattr(page, "index", "?"), exc_info=True)
+        return []
 
 
 def _span_size(idx: _PageIndex, t: FixtureTag) -> float:

@@ -30,6 +30,7 @@ from app.pipeline.types import (
     SheetMeta,
     Style,
     TextSpan,
+    VPath,
     legend_from_dict,
 )
 from tests import pdf_testkit as kit
@@ -165,6 +166,13 @@ def test_classify_system_text_abbreviation_mode(text, expected):
         ("BALL VALVE", "valve"),
         ("CHECK VALVE", "valve"),
         ("WATER HAMMER ARRESTER", None),
+        # fire protection is out of the plumbing takeoff's scope
+        ("FIRE PUMP TEST HEADER", None),
+        ("FIRE DEPARTMENT CONNECTION", None),
+        ("INSPECTOR'S TEST CONNECTION", None),
+        ("SPRINKLER HEAD - PENDENT", None),
+        ("STANDPIPE HOSE VALVE", None),
+        ("SIAMESE CONNECTION", None),
         ("DIRECTION OF FLOW", None),
         ("ELBOW DOWN", None),
         ("", None),
@@ -670,3 +678,38 @@ def test_symbol_header_and_tag_fallback():
     }
     assert tags["RP"].connections == {"CW": 2.0}
     assert tags["UR-1"].connections == {"CW": 0.75, "SAN": 2.0, "VENT": 1.5}
+
+
+def test_reduced_pitch_rows_crop_each_sample_to_its_own_row():
+    """On a reduced print the rows sit 1.5 text heights apart: the vacuum relief's caret and stem
+    reach up into the wall-hydrant row; neither row's sample may take the other's strokes."""
+    st = "w0.50|#000000||"
+    segs, texts = [], []
+
+    def seg(a, b):
+        segs.append(Segment(len(segs), a[0], a[1], b[0], b[1], st, len(segs)))
+
+    def text(t, x, cy, size=3.9):
+        texts.append(TextSpan(len(texts), t, (x, cy - size / 2, x + 0.6 * size * len(t), cy + size / 2), size, 0.0))
+
+    text("PLUMBING SYMBOLS LEGEND", 730.0, 250.0, 5.0)
+    rows = [("HOSE BIBB (HB)", 266.64), ("NONFREEZE WALL HYDRANT (NW)", 272.4), ("VACUUM RELIEF VALVE", 278.16),
+            ("CLEANOUT", 283.92)]
+    for label, cy in rows:
+        text(label, 762.0, cy)
+    seg((730.56, 266.64), (754.68, 266.64)); seg((754.08, 265.8), (754.08, 267.36))  # hose bibb
+    seg((730.56, 272.4), (755.76, 272.4)); seg((754.08, 270.84), (754.08, 273.96))  # wall hydrant: two ticks
+    seg((755.16, 271.56), (755.16, 273.12))
+    seg((746.76, 275.88), (748.32, 274.44)); seg((748.32, 274.44), (749.76, 275.88))  # caret ...
+    seg((748.32, 274.44), (748.32, 280.2)); seg((730.56, 280.2), (755.76, 280.2))  # ... its stem and line
+    seg((730.56, 283.92), (752.0, 283.92))  # cleanout
+    seg((752.0, 282.6), (752.0, 285.2)); seg((752.0, 282.6), (754.0, 283.92)); seg((754.0, 283.92), (752.0, 285.2))
+    seg((730.56, 255.0), (730.56, 300.0))  # the column rule every sample starts on (runs past all rows)
+    styles = {st: Style(st, 0.5, "#000000", "", "")}
+    paths = [VPath(i, (min(s.x1, s.x2), min(s.y1, s.y2), max(s.x1, s.x2), max(s.y1, s.y2)), st, None, False, [i], 0, i)
+             for i, s in enumerate(segs)]
+    page = PageData(10, 1224, 792, 0, True, False, "", 150, "", styles=styles, paths=paths, segments=segs, texts=texts)
+    syms = {s.label: s.bbox for s in parse_legend_page(page).symbols}
+    nw = syms.get("NONFREEZE WALL HYDRANT (NW)")
+    assert nw is not None and nw[3] <= 274.2 and nw[0] >= 750.0, nw  # its ticks only, no caret
+    assert "HOSE BIBB (HB)" in syms and "CLEANOUT" in syms  # a rule past every row cuts no sample out
