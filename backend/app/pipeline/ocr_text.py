@@ -918,6 +918,64 @@ def _crop(gray: np.ndarray, px_per_pt: float, box: BBox, margin: float, turn: in
     return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
 
 
+#: Two reads on one line are one word cut in two by the detector when their outlines are
+#: closer than this many font sizes (a word space is ~0.28; letters ~0.05-0.1 apart).
+SAME_WORD_GAP_EM = 0.2
+
+
+def _same_word_reads(spans: Sequence[TextSpan], owner: np.ndarray, glyphs: np.ndarray, si: int, axis: str) -> list[int]:
+    """Other reads continuing read ``si``'s line with no word space between their outlines
+    (')3/4"CD' and the '(E)' read separately before it)."""
+    s = spans[si]
+    mine = glyphs[owner == si]
+    if not len(mine):
+        return []
+    a0, a1 = (0, 2) if axis == "h" else (1, 3)
+    c0, c1 = (1, 3) if axis == "h" else (0, 2)
+    lo, hi = mine[:, a0].min(), mine[:, a1].max()
+    b0, b1 = mine[:, c0].min(), mine[:, c1].max()
+    out = []
+    for oi, o in enumerate(spans):
+        if oi == si or o.font != FONT or o.angle != s.angle or abs(o.size - s.size) > 0.25 * s.size:
+            continue
+        theirs = glyphs[owner == oi]
+        if not len(theirs):
+            continue
+        across = min(b1, theirs[:, c1].max()) - max(b0, theirs[:, c0].min())
+        if across < 0.5 * min(b1 - b0, theirs[:, c1].max() - theirs[:, c0].min()):
+            continue
+        gap = max(theirs[:, a0].min() - hi, lo - theirs[:, a1].max())
+        if gap <= SAME_WORD_GAP_EM * s.size:
+            out.append(oi)
+    return out
+
+
+def _reading_order(spans: Sequence[TextSpan], idx: list[int], glyphs: np.ndarray, owner: np.ndarray,
+                   angle: float) -> list[str]:
+    """The texts of reads ``idx`` in reading order along their line."""
+    def key(i: int) -> float:
+        g = glyphs[owner == i]
+        if angle in (0.0, 180.0):
+            v = float(g[:, 0].min())
+            return v if angle == 0.0 else -v
+        v = float(g[:, 3].max())
+        return -v if angle == 90.0 else float(g[:, 1].min())
+    return [spans[i].text for i in sorted(idx, key=key)]
+
+
+def _keeps_parts(parts: list[str], new: str) -> bool:
+    """:func:`_keeps_numbers` for reads merged into one: their texts in order, where two
+    neighbours may have read the same character at their seam (')3/4"CD' after '(E)')."""
+    joined = parts[0]
+    for p in parts[1:]:
+        options = [joined + p, joined[:-1] + p, joined + p[1:]]
+        hit = next((o for o in options if _keeps_numbers(o, new)), None)
+        if hit is None:
+            return False
+        joined = hit
+    return True
+
+
 def _inch_mark_evidence(text: str, angle: float, inside: np.ndarray, cap: float) -> Optional[str]:
     """'2V' -> '2"V' when the read's outlines show the mark: one or two outlines more than the
     read has characters, right after the number, each small and in the upper half of the line."""
@@ -966,6 +1024,8 @@ def second_read(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray]
     glyphs = glyphs[np.sort(first)]
     owner = _owners(glyphs, out)
     jobs: list[tuple[int, list[tuple[float, BBox, int, float]], np.ndarray, list[int]]] = []
+    old_texts: dict[tuple[int, str], list[str]] = {}  # reads merged into one: their texts in reading order
+    job_axis: list[str] = []
     for si, s in enumerate(out):
         axis = _axis(s.angle)
         if s.font != FONT or axis is None or not any(ch.isalnum() for ch in s.text) or s.size <= 0:
@@ -989,10 +1049,14 @@ def second_read(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray]
                       else (s.bbox[a0], s.bbox[a1]))
             band = ((own[:, c0].min(), own[:, c1].max()) if own is not None else (s.bbox[c0], s.bbox[c1]))
             added = _continuation(glyphs, owner < 0, extent, band, ax, s.size, cap)
+            mates = _same_word_reads(out, owner, glyphs, si, ax) if len(axes) == 1 else []
             missing = len(inside) - _outlines_expected(s.text)
-            if not added and not 0 < missing <= SECOND_MAX_MISSED:
+            if not added and not mates and not 0 < missing <= SECOND_MAX_MISSED:
                 continue  # all explained, or a box over other text (not a few lost characters)
             group = np.r_[inside, np.asarray(added, dtype=np.int64)].astype(np.int64)
+            if mates:
+                group = np.r_[group, np.flatnonzero(np.isin(owner, mates))].astype(np.int64)
+                old_texts[(si, ax)] = _reading_order(out, [si, *mates], glyphs, owner, s.angle)
             gb = glyphs[group]
             box = (float(gb[:, 0].min()), float(gb[:, 1].min()), float(gb[:, 2].max()), float(gb[:, 3].max()))
             if ax == "h":
@@ -1002,6 +1066,7 @@ def second_read(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray]
             else:
                 turns = [(-1, 90.0)] if s.angle == 90.0 else [(1, -90.0)]
             jobs.append((si, [(sc, box, t, ang) for t, ang in turns for sc in SECOND_SCALES], group, added))
+            job_axis.append(ax)
     if not jobs:
         return out
     best: dict[int, tuple[tuple[int, float], str, float]] = {}
@@ -1035,7 +1100,8 @@ def second_read(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray]
                     continue  # drawings are not lettered upside down
             n_new, n_old, n_out = _n_chars(text), _n_chars(s.text), len(group)
             n_inside = int(np.sum(owner == si))
-            if n_new > n_out or not _keeps_numbers(s.text, text):
+            parts = old_texts.get((si, job_axis[j]))
+            if n_new > n_out or not (_keeps_parts(parts, text) if parts else _keeps_numbers(s.text, text)):
                 continue
             if n_old == 1 and score < SECOND_SINGLE_MIN_SCORE:
                 continue
@@ -1316,7 +1382,7 @@ def read_page_image_cached(gray: np.ndarray, px_per_pt: float, glyphs: Optional[
 
 
 #: Bump when :func:`second_read` changes what it returns (its cache entries are keyed on it).
-SECOND_READ_VERSION = "2"
+SECOND_READ_VERSION = "4"
 
 
 def second_read_cached(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray], spans: Sequence[TextSpan],

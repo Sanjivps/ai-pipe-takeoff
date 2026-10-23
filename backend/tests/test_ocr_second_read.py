@@ -156,3 +156,32 @@ def test_complete_reads_are_left_alone(tmp_path):
     (span,) = [t for t in plain.texts if t.text.strip()]
     read = replace(span, font=ocr_text.FONT)
     assert ocr_text.second_read(gray, scale, _glyphs(outlined), [read]) == [read]
+
+
+def _part(span: TextSpan, glyphs: np.ndarray, i0: int, i1: int, text: str) -> TextSpan:
+    """``span`` as a read of ``text`` over its outlines i0..i1-1 in reading order."""
+    if span.angle == 90.0:
+        order = np.argsort(-(glyphs[:, 1] + glyphs[:, 3]))
+        g = glyphs[order[i0:i1]]
+        box = (span.bbox[0], g[:, 1].min() - 0.2, span.bbox[2], g[:, 3].max() + 0.2)
+    else:
+        order = np.argsort(glyphs[:, 0] + glyphs[:, 2])
+        g = glyphs[order[i0:i1]]
+        box = (g[:, 0].min() - 0.2, span.bbox[1], g[:, 2].max() + 0.2, span.bbox[3])
+    return replace(span, text=text, bbox=box, font=ocr_text.FONT)
+
+
+@pytest.mark.parametrize("rotate", [0, 90])
+def test_one_label_read_as_two_pieces_is_joined(rotate, tmp_path):
+    """'(E)' and ')3/4"CD' read separately (the detector cut the label at the ')') are one
+    label; two words a space apart stay two reads."""
+    plain, outlined, gray, scale = _page('(E)3/4"CD  RISER', (60, 120) if rotate == 0 else (150, 170), rotate,
+                                         tmp_path, f"seam{rotate}")
+    g = _glyphs(outlined)
+    label = g[(g[:, 1] + g[:, 3]) / 2 < 185]
+    (span,) = [t for t in plain.texts if t.text.strip()]
+    n_label = 9  # ( E ) 3 / 4 " C D: the inch mark is one outline in this font
+    pieces = [_part(span, label, 0, 3, "(E)"), _part(span, label, 2, n_label, ')3/4"CD'),
+              _part(span, label, n_label, len(label), "RISER")]
+    out = ocr_text.second_read(gray, scale, g, pieces)
+    assert sorted(s.text for s in out) == ['(E)3/4"CD', "RISER"]
