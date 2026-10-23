@@ -1030,3 +1030,35 @@ class TestXlsxText:
         assert row["Takeoff Fixtures"] == 1
         assert row["Detected New Pipe LF"] == pytest.approx(45.0) and row["Detected Fittings (all)"] == 3
         assert row["Detected Existing Pipe LF"] == pytest.approx(10.0)
+
+
+# ------------------------------------------------------------------ fixtures across disciplines (Track F)
+
+def test_the_same_mark_on_two_disciplines_is_one_unit():
+    """HU-1 drawn on the mechanical plan and again on the plumbing plan is one humidifier;
+    WC-1 on two plumbing sheets is two water closets (the sum within a discipline)."""
+    m = sheet("M1.0B").model_copy(update={"discipline": "mechanical"})
+    p1, p2 = sheet("P1.1"), sheet("P1.2")
+    fx = [fixture(m.id, "humidifier", "HU-1"), fixture(p1.id, "humidifier", "HU-1"),
+          fixture(p1.id, "water_closet", "WC-1"), fixture(p2.id, "water_closet", "WC-1"),
+          fixture(m.id, "other", "EF-1"), fixture(m.id, "other", "EF-1")]
+    t = build_takeoff("p", [m, p1, p2], [], [], fx, settings())
+    hu = _one(t, "fixture", tag="HU-1")
+    assert hu.quantity == 1 and hu.by_sheet == {"P1.1": 1.0}  # ties: the plumbing sheet carries it
+    assert {r.sheet_label for r in hu.item_refs} == {"M1.0B", "P1.1"}  # both occurrences traceable
+    assert any("HU-1" in w and "M1.0B" in w for w in t.warnings)
+    assert _one(t, "fixture", tag="WC-1").quantity == 2
+    assert _one(t, "fixture", tag="EF-1").quantity == 2  # twice on one discipline's plan: two units
+    # the discipline that shows more of them sets the quantity
+    fx2 = fx + [fixture(m.id, "humidifier", "HU-1")]
+    assert _one(build_takeoff("p", [m, p1, p2], [], [], fx2, settings()), "fixture", tag="HU-1").quantity == 2
+
+
+def test_inline_cleanouts_are_listed_by_system_and_size():
+    s = sheet("P1.1")
+    fx = [fixture(s.id, "cleanout", "WCO", system="SAN").model_copy(update={"size_in": size})
+          for size in (2.0, 2.0, 4.0)] + [fixture(s.id, "cleanout", "WCO")]
+    t = build_takeoff("p", [s], [], [], fx, settings())
+    got = sorted((ln.system or "", ln.size_label or "", ln.quantity) for ln in _lines(t, "fixture"))
+    assert got == [("", "", 1.0), ("SAN", '2"', 2.0), ("SAN", '4"', 1.0)]
+    assert all("Cleanout" in ln.description for ln in _lines(t, "fixture"))
