@@ -62,6 +62,15 @@ def build(sc: "SheetContext", *, sheet_number: str = SHEET_NUMBER, plan_clip: Op
         sc.cv.clip_begin(plan_clip)
     vc = sc.view("PLUMBING PLAN", "plan", ORIGIN, number="1", scale_text=SCALE_TEXT, pts_per_ft=PPF)
     building_a.background(vc)
+    opts = vc.opts
+    if opts.grid_beside_pipe:  # a grid line right beside the labelled existing gas main
+        from .nonpipe import grid_beside
+
+        grid_beside(vc, 12.0 + 2.4 / PPF, (0.0, building_a.WIDTH), "B.5")
+    if opts.panel_outlines_in_pipe_pen:
+        from .nonpipe import panels
+
+        panels(vc, 61.79, [(7.0, 10.5), (13.5, 16.5)])
     net = vc.net
 
     # ---------------------------------------------------------------- fixtures
@@ -86,6 +95,10 @@ def build(sc: "SheetContext", *, sheet_number: str = SHEET_NUMBER, plan_clip: Op
     fixture(vc, "ET", (35.6, 13.2), "N", prefer="E")
     # rooftop unit above (equipment outline, hidden line) - not a plumbing fixture
     _rtu_above(vc)
+    if opts.looped_header:
+        from .nonpipe import looped_header
+
+        looped_header(vc, 66.0, 4.0, 78.0, 10.0)
 
     # ---------------------------------------------------------------- sanitary / waste
     net.add("SAN", 3, [wco["waste"], (8.6, 4.8)], token="W", name="san_main_w",
@@ -198,14 +211,19 @@ def build(sc: "SheetContext", *, sheet_number: str = SHEET_NUMBER, plan_clip: Op
 def _rtu_above(vc) -> None:
     """RTU-1 on the roof above, shown hidden (dashed) - equipment, not piping."""
     from .styles import HIDDEN_DASH, Pen
-    eq = vc.pen("equip")
-    pen = Pen(eq.width, eq.color, HIDDEN_DASH, eq.layer)
     P = vc.P
-    pts = [P((64.0, 25.5)), P((72.5, 25.5)), P((72.5, 31.0)), P((64.0, 31.0))]
-    vc.cv.polyline(pts, pen, closed=True)
-    inner = [P((65.0, 26.5)), P((69.0, 26.5)), P((69.0, 30.0)), P((65.0, 30.0))]
-    vc.cv.polyline(inner, pen, closed=True)
-    vc.track_pts(pts)
+    if vc.opts.equipment_outlines_in_pipe_pen:
+        from .nonpipe import rtu_in_pipe_pen
+
+        pts = rtu_in_pipe_pen(vc, (64.0, 25.5, 72.5, 31.0))
+    else:
+        eq = vc.pen("equip")
+        pen = Pen(eq.width, eq.color, HIDDEN_DASH, eq.layer)
+        pts = [P((64.0, 25.5)), P((72.5, 25.5)), P((72.5, 31.0)), P((64.0, 31.0))]
+        vc.cv.polyline(pts, pen, closed=True)
+        inner = [P((65.0, 26.5)), P((69.0, 26.5)), P((69.0, 30.0)), P((65.0, 30.0))]
+        vc.cv.polyline(inner, pen, closed=True)
+        vc.track_pts(pts)
     for p, q in zip(pts, pts[1:] + pts[:1]):
         vc.obs.add_polyline([p, q], 0.25)
     vc.tag("RTU-1", (pts[0][0], pts[0][1], pts[2][0], pts[2][1]), prefer="NE")

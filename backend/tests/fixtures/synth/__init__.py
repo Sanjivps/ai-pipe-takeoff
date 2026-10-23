@@ -42,6 +42,15 @@ plan_outlined      plan_halfsize with every glyph redrawn as a filled outline an
 set_raster         The 7 sheets half-size (11x17) flattened to one ~170 dpi grayscale JPEG
                    per page (2890x1870 px, like the client's set): no vector, no text.
                    Truth geometry is identical to the half-size vector layout.
+plan_nonpipe       P1.0A with non-pipe linework in piping pens (synth/nonpipe.py): loose
+                   dash-dot grid lines (one 2.4 pt beside the labelled gas main), hatched
+                   north arrow, title underline, electrical panels, the RTU with a crossed
+                   duct opening and fans; a labelled looped header (real pipe) as control.
+plan_nonpipe_same  plan_nonpipe, one pen for all piping, every line loose segments.
+plan_nonpipe_outlined  plan_nonpipe half size with glyph outlines (read with OCR).
+set_nonpipe        MP1.0 / P1.0A / M1.0 with the legend's pens collapsed onto two plain
+                   pens, loose segments, the plan_nonpipe graphics and an electrical
+                   one-line diagram on M1.0 wired in a piping pen.
 =================  ===============================================================
 
 Further variants register themselves: ``synth/extended`` (set_extended*, risers, valves,

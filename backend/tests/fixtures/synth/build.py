@@ -80,6 +80,10 @@ class Variant:
         return info
 
 
+_NONPIPE = RenderOptions(grid_exploded=True, grid_beside_pipe=True, north_arrow_style="hatched",
+                         title_underline_in_pipe_pen=True, panel_outlines_in_pipe_pen=True,
+                         equipment_outlines_in_pipe_pen=True, looped_header=True)
+
 VARIANTS: dict[str, Variant] = {v.name: v for v in [
     Variant("set_basic", "Full 7-sheet set, ARCH D, vector, distinct pen per piping system.", ALL_SHEETS),
     Variant("plan_rotated", "P1.0A on a page with /Rotate 90 (truth in display space).", ("P1.0A",),
@@ -100,6 +104,20 @@ VARIANTS: dict[str, Variant] = {v.name: v for v in [
     Variant("set_raster", "Full set flattened to ~170 dpi grayscale JPEG pages on 11x17 (half-size), like a "
             "scanned set: no vector, no text.", ALL_SHEETS, RenderOptions(scale=0.5), sheet_size="ANSI_D",
             raster_dpi=170),
+    # Non-pipe linework in piping pens (Track C, synth/nonpipe.py): none of it is pipe.
+    Variant("plan_nonpipe", "P1.0A with non-pipe linework in piping pens: dash-dot grid lines as loose pieces "
+            "(one 2.4 pt beside the labelled gas main), a hatched north arrow and the title underline in a pipe "
+            "pen, electrical panels, the rooftop unit (crossed duct opening, fans) in the condensate pen; plus a "
+            "labelled looped water header (real pipe).", ("P1.0A",), _NONPIPE),
+    Variant("plan_nonpipe_same", "plan_nonpipe with every pipe in one pen and every line printed as loose "
+            "segments (a Print-to-PDF set).", ("P1.0A",), replace(_NONPIPE, pen_mode="same", exploded=True)),
+    Variant("plan_nonpipe_outlined", "plan_nonpipe printed half size on 11x17 with every glyph a filled outline "
+            "and no text layer (grid names and labels read with OCR).", ("P1.0A",),
+            replace(_NONPIPE, scale=0.5, outlined=True), sheet_size="ANSI_D"),
+    Variant("set_nonpipe", "Legend, P1.0A and M1.0 with the legend's line types collapsed onto two plain pens, "
+            "lines printed as loose segments, the plan_nonpipe graphics and an electrical one-line diagram on M1.0 "
+            "wired in a piping pen.", ("MP1.0", "P1.0A", "M1.0"),
+            replace(_NONPIPE, legend_pens_collapsed=True, exploded=True, electrical_one_line_view=True)),
 ]}
 
 

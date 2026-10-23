@@ -40,7 +40,8 @@ for p in (BACKEND, BACKEND / "tests"):
 
 ALL_VARIANTS = ("set_basic", "plan_rotated", "plan_layers", "plan_exploded", "plan_samestyle", "plan_halfsize",
                 "plan_shx", "plan_outlined", "set_raster", "set_extended", "set_extended_outlined",
-                "set_extended_raster", "set_landlord")
+                "set_extended_raster", "set_landlord", "plan_nonpipe", "plan_nonpipe_same", "plan_nonpipe_outlined",
+                "set_nonpipe")
 DESCRIPTIONS = {
     "set_basic": "7-sheet set (cover, legend, plans, enlarged plan + risers, schedules, mechanical)",
     "plan_rotated": "plan page with /Rotate 90",
@@ -59,6 +60,12 @@ DESCRIPTIONS = {
                            "(raster only), traced from the image",
     "set_landlord": "set_basic plus a landlord coordination sheet (MEP1.0) stamped FOR REFERENCE ONLY, all M/E/P "
                     "work by the landlord: it must stay out of the takeoff",
+    "plan_nonpipe": "plan with non-pipe linework in piping pens: grid lines (one beside a labelled main), north arrow, "
+                    "title underline, electrical panels, rooftop unit; a labelled looped header must stay",
+    "plan_nonpipe_same": "plan_nonpipe with one pen for all piping and every line printed as loose segments",
+    "plan_nonpipe_outlined": "plan_nonpipe printed half size, every glyph a filled outline (grid names read with OCR)",
+    "set_nonpipe": "legend, plan and mechanical plan with the legend's pens collapsed onto two plain pens, loose "
+                   "segments, the plan_nonpipe graphics and an electrical one-line diagram in a piping pen",
 }
 
 NOTE_EXTRA = {

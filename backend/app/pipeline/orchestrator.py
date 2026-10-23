@@ -875,8 +875,8 @@ def _analyze_any_page(page: PageData, meta: SheetMeta, legend: Optional[Legend],
     """``analyze_page`` for vector pages and traced scans (see raster_extract)."""
     if not raster_extract.is_traced(page):
         return analyze_page(page, meta, legend, settings, symbol_library=library, progress=progress)
-    analysis = analyze_page(raster_extract.as_vector(page), meta, legend, settings, symbol_library=library,
-                            progress=progress)
+    analysis = analyze_page(raster_extract.as_vector(page), meta, legend, replace(settings or PipelineSettings(), traced=True),
+                            symbol_library=library, progress=progress)
     if image_path is not None:  # a trained symbol detector, when one is installed
         # its finds are review suggestions (not counted until accepted) unless DETECTOR_AUTO_COUNT
         suggest = not bool(getattr(get_settings(), "DETECTOR_AUTO_COUNT", False))

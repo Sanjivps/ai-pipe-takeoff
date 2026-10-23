@@ -1185,6 +1185,7 @@ class _ViewDetector:
                 number=a.number,
                 kind=kind,  # type: ignore[arg-type]
                 scale=self._view_scale(a, kind, sheet_scale, boxes[i]),
+                annotation=_round_box(a.ann),
             ))
         return self._finish(views)
 

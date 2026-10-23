@@ -161,6 +161,9 @@ class View:
     #: ``{"kind": "enlarged"|"duplicate"|"matchline", "sheet", "view", "items": "all"|"fixtures", "note"}``,
     #: see ``app.schemas_views`` (set by ``scale_views.detect_views``).
     reference: Optional[dict] = None
+    #: The view's own annotation on the sheet: title, scale note, view bubble and title
+    #: underline (``scale_views``); not persisted. Linework there is never pipe.
+    annotation: Optional[BBox] = None
 
 
 # ----------------------------------------------------------------- legend / labels
@@ -321,6 +324,8 @@ class PipelineSettings:
     gap_bridge_pt: float = 36.0  # max collinear gap to bridge (dashes, text breaks)
     min_pipe_len_pt: float = 6.0  # drop runs shorter than this
     use_llm: bool = False
+    #: The page is a scan traced by ``raster_extract`` (its pens are the tracer's ink classes).
+    traced: bool = False
 
 
 @dataclass

@@ -387,15 +387,27 @@ def view_title(sc: "SheetContext", x: float, y: float, number: str, title: str, 
     r = 12.0
     c = (x + r, y)
     pen = sc.opts.pen("anno")
-    sc.cv.circle(c, r, pen)
+    in_pipe_pen = sc.opts.title_underline_in_pipe_pen
+    if not in_pipe_pen:
+        sc.cv.circle(c, r, pen)
     sc.cv.text(c, number, 11.0, anchor="c", valign="mid", role="anno", bold=True)
     tx = x + 2 * r + 6.0
     tb = sc.cv.text((tx, y - 2.0), title, 11.0, anchor="l", valign="base", role="anno", bold=True)
     w = text_width(title, 11.0, bold=True)
-    sc.cv.polyline([(x + 2 * r, y + 2.0), (tx + w + 36.0, y + 2.0)], type(pen)(1.0, pen.color, (), pen.layer))
+    if in_pipe_pen:
+        from .nonpipe import title_bubble_and_underline
+
+        title_bubble_and_underline(sc, c, r, (x + 2 * r, y + 2.0), (tx + w + 36.0, y + 2.0))
+    else:
+        sc.cv.polyline([(x + 2 * r, y + 2.0), (tx + w + 36.0, y + 2.0)], type(pen)(1.0, pen.color, (), pen.layer))
     sb = sc.cv.text((tx, y + 11.0), f"SCALE: {scale_text}", 6.5, anchor="l", valign="base", role="anno")
     boxes = [(x, y - r, x + 2 * r, y + r), tb, sb]
-    if north:
+    if north and sc.opts.north_arrow_style == "hatched":
+        from .nonpipe import hatched_north_arrow
+
+        hatched_north_arrow(sc, (tx + w + 60.0, y))
+        boxes.append((tx + w + 46.0, y - 15.0, tx + w + 80.0, y + 12.0))
+    elif north:
         north_arrow(sc, (tx + w + 60.0, y))
         boxes.append((tx + w + 46.0, y - 15.0, tx + w + 80.0, y + 12.0))
     return bbox_union(boxes)

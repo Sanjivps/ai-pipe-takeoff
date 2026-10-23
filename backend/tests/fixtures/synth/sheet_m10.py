@@ -78,10 +78,14 @@ def build(sc: "SheetContext") -> None:
     view_title(sc, ORIGIN[0], ext[3] + 34.0, "1", "MECHANICAL PLAN", SCALE_TEXT, north=True)
     x_notes = ORIGIN[0] + 96.0 * PPF + 46.0
     y = notes_block(sc, x_notes, area[1] + 40.0, area[2] - x_notes, "MECHANICAL GENERAL NOTES:", NOTES)
-    notes_block(sc, x_notes, y + 18.0, area[2] - x_notes, "MECHANICAL PLAN NOTES:", [
+    y = notes_block(sc, x_notes, y + 18.0, area[2] - x_notes, "MECHANICAL PLAN NOTES:", [
         "EXISTING GAS METER AND REGULATOR TO REMAIN.",
         "EXISTING 3/4\" CONDENSATE DOWN TO EXISTING INDIRECT RECEPTOR. VERIFY OPERATION.",
     ], hexagons=True)
+    if sc.opts.electrical_one_line_view:
+        from .nonpipe import one_line
+
+        one_line(sc, x_notes, y + 90.0, area[2] - x_notes)
 
 
 def _rtu(vc: "ViewContext", num: str, b: tuple[float, float, float, float]) -> None:
