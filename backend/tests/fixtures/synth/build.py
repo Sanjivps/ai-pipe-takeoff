@@ -5,7 +5,7 @@ import ctypes
 import io
 import random
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -18,7 +18,7 @@ from app.pipeline import pdf_engine
 
 from .canvas import Canvas
 from .context import SheetContext
-from .frame import SHEET_SIZES
+from .frame import PRINT_PAPER, SHEET_SIZES
 from .styles import RenderOptions
 from .truth import PageTruth, dumps, set_truth
 
@@ -73,6 +73,10 @@ class Variant:
         }
         if self.opts.outlined:
             info["outlined_text"] = True
+        if self.opts.print_to:
+            info["print_to"] = self.opts.print_to
+        if not self.opts.dimensions:
+            info["dimension_strings"] = False
         return info
 
 
@@ -107,15 +111,15 @@ def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
     """Build one variant in memory: (pdf bytes, truth dict)."""
     if hasattr(variant, "render"):  # extended variants (synth/extended) render themselves
         return variant.render()
-    defs = _sheet_defs()
+    defs = {**_sheet_defs(), **getattr(variant, "extra_sheets", {})}
     w_sheet, h_sheet = SHEET_SIZES[variant.sheet_size]
-    opts = variant.opts
+    opts = fitted(variant.opts, w_sheet, h_sheet)
     doc = pikepdf.new()
     ocgs: dict[str, tuple[str, Any]] = {}
     pages: list[dict[str, Any]] = []
     for idx, number in enumerate(variant.sheets):
         sd = defs[number]
-        wd, hd = w_sheet * opts.scale, h_sheet * opts.scale
+        wd, hd = PRINT_PAPER[opts.print_to] if opts.print_to else (w_sheet * opts.scale, h_sheet * opts.scale)
         if opts.rotation in (90, 270):
             page = pdfdraw.new_page(doc, hd, wd, opts.rotation)
         else:
@@ -123,11 +127,14 @@ def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
         rng = random.Random(_seed("canvas", str(opts.seed), number, variant.name))
         cv = Canvas(doc, page, opts, ocgs, rng)
         truth = PageTruth(index=idx, sheet_number=sd.number, title=sd.title, discipline=sd.discipline,
-                          sheet_type=sd.sheet_type, width=wd, height=hd, rotation=opts.rotation, scale=opts.scale)
+                          sheet_type=sd.sheet_type, width=wd, height=hd, rotation=opts.rotation, scale=opts.scale,
+                          offset=opts.offset)
         sc = SheetContext(cv, truth, w_sheet, h_sheet, seed=_seed("layout", number))
         sd.builder(sc)
         cv.commit()
-        pages.append(truth.to_dict())
+        page_truth = truth.to_dict()
+        post = getattr(variant, "post_truth", None)
+        pages.append(post(page_truth) if post else page_truth)
     pdf = _save(doc, variant.name)
     if opts.outlined:
         pdf = outline_text(pdf, variant.name)
@@ -138,6 +145,17 @@ def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
             pg["raster"] = True
     truth_doc = set_truth(variant.name, f"{variant.name}.pdf", variant.description, variant.variant_info(), pages)
     return pdf, truth_doc
+
+
+def fitted(opts: RenderOptions, w_sheet: float, h_sheet: float) -> RenderOptions:
+    """``opts`` with the scale and centring offset of a fit-to-page print (``print_to``)."""
+    if not opts.print_to:
+        return opts
+    if opts.rotation:
+        raise ValueError("fit-to-page prints are drawn unrotated")
+    pw, ph = PRINT_PAPER[opts.print_to]
+    k = min(pw / w_sheet, ph / h_sheet)
+    return replace(opts, scale=k, offset=((pw - w_sheet * k) / 2.0, (ph - h_sheet * k) / 2.0))
 
 
 def _save(doc: pikepdf.Pdf, name: str) -> bytes:

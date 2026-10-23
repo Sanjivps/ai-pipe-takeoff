@@ -19,7 +19,11 @@ if TYPE_CHECKING:
 SHEET_SIZES: dict[str, tuple[float, float]] = {
     "ARCH_D": (2592.0, 1728.0),  # 36 x 24 in
     "ANSI_D": (2448.0, 1584.0),  # 34 x 22 in (prints half-size on 11 x 17)
+    "ARCH_E1": (3024.0, 2160.0),  # 42 x 30 in (prints at 0.367 on 11 x 17, like the client's set)
+    "ARCH_E": (3456.0, 2592.0),  # 48 x 36 in
 }
+#: Paper a sheet can be printed on, fit to page (landscape, points).
+PRINT_PAPER: dict[str, tuple[float, float]] = {"11x17": (1224.0, 792.0)}
 MARGIN = 24.0
 TB_WIDTH = 200.0
 
@@ -48,6 +52,9 @@ def frame(sc: "SheetContext", sheet_number: str, title_lines: Sequence[str]) -> 
     tb = sc.pen("titleblock")
     thin = Pen(0.35, tb.color, (), tb.layer)
     x0, x1 = W - MARGIN - TB_WIDTH, W - MARGIN
+    if sc.opts.print_to:
+        # a sheet printed fit-to-page on smaller paper: its own paper edge is drawn too
+        cv.rect((0.0, 0.0, W, H), Pen(0.5, tb.color, (), tb.layer))
     cv.rect((MARGIN, MARGIN, W - MARGIN, H - MARGIN), border)
     cv.line((x0, MARGIN), (x0, H - MARGIN), border)
     # trim marks every 25% along the edges, like plotted sheets

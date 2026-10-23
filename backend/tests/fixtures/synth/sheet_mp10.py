@@ -91,6 +91,8 @@ def _section(sc: "SheetContext", x: float, y: float, title: str, width: float) -
 
 
 def _db(sc: "SheetContext", b: BBox) -> list[float]:
+    if any(sc.opts.offset):
+        return [round(v, 3) for v in sc.cv.D_bbox(b)]
     return [round(v * sc.opts.scale, 3) for v in b]
 
 

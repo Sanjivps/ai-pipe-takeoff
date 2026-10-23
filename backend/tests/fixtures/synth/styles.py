@@ -124,7 +124,7 @@ TEXT_COLORS: dict[str, RGB] = {"room": GRAY, "dim": GRAY, "grid": GRAY, "gridtag
 @dataclass(frozen=True)
 class RenderOptions:
     """How one PDF variant is emitted. Geometry/truth never depend on these, except
-    ``scale`` (display = sheet * scale) and ``rotation`` (page /Rotate)."""
+    ``scale`` / ``offset`` (display = sheet * scale + offset) and ``rotation`` (page /Rotate)."""
 
     pen_mode: PenMode = "distinct"
     layers: bool = False
@@ -135,6 +135,14 @@ class RenderOptions:
     scale: float = 1.0
     seed: int = 1234
     extras: dict[str, str] = field(default_factory=dict)
+    #: Print the sheet "fit to page" on this paper ("11x17"), centred: the scale and offset
+    #: follow from the sheet size, and the sheet's paper outline is drawn (a fitted print).
+    print_to: str | None = None
+    #: Display offset of the sheet on the page (set from ``print_to``; (0, 0) otherwise).
+    offset: tuple[float, float] = (0.0, 0.0)
+    #: Architectural dimension strings on the plans (off: nothing to measure the scale from,
+    #: like the client's plumbing sheets).
+    dimensions: bool = True
 
     def pen(self, role: str) -> Pen:
         if role.startswith("pipe:"):
