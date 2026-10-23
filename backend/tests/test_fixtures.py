@@ -902,6 +902,13 @@ def test_project_vocabulary_wins():
                   symbols=[LegendSymbol(label="ROOF DRAIN (RD)", bbox=(0, 0, 9, 9), fixture_type="roof_drain",
                                         abbreviation="RD")])
     assert resolve_fixture_type("RD", both) == "roof_drain"
+    # only lone letters: a line lettered like the device it serves keeps the device's tag
+    for abbr, system, tag, ftype in (("RD", "STORM", "RD-1", "roof_drain"), ("RD", "STORM", "RD", "roof_drain"),
+                                     ("TP", "CW", "TP", "trap_primer"), ("SS", "SAN", "SS-1", "mop_sink"),
+                                     ("S", "SAN", "S-1", "sink")):
+        lines = Legend(line_types=[LegendLineType(system=system, label=abbr, bbox=(0, 0, 1, 1), style=PIPE,
+                                                  abbreviation=abbr)])
+        assert resolve_fixture_type(tag, lines) == ftype, tag
 
 
 def test_fire_protection_is_not_a_fixture_type():

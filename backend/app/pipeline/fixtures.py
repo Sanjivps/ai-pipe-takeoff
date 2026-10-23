@@ -552,21 +552,25 @@ def _project_says_not_a_device(token: _Token, legend: Legend | None) -> bool:
     """The project's own vocabulary wins over the default tag list (the schedule is checked
     before this):
 
-    * a line-type abbreviation of the legend ('T' = TRAP PRIMER LINE, 'S' = SOIL) names a pipe,
-      not a device, unless the legend also lists it as a symbol's abbreviation;
+    * a lone letter that is a line-type abbreviation of the legend ('T' = TRAP PRIMER LINE,
+      'S' = SOIL) names a pipe, not a device, unless the legend also lists it as a symbol's
+      abbreviation;
     * a one-letter abbreviation the project defines with a non-fixture meaning ('L' = LOUVER)
-      is not the default vocabulary's fixture ('L' = lavatory). Longer tags keep the default:
-      combined MEP abbreviation lists define FD = FIRE DAMPER while the plumbing plans tag
-      floor drains FD.
+      is not the default vocabulary's fixture ('L' = lavatory).
+
+    Longer or numbered tags keep the default: a storm line lettered RD and the roof drains
+    tagged RD, a TP line and the trap primers tagged TP, an S soil line and sinks tagged S-1
+    are common together, and combined MEP abbreviation lists define FD = FIRE DAMPER while the
+    plumbing plans tag floor drains FD.
     """
-    if legend is None:
+    if legend is None or len(token.base) != 1 or token.num is not None:
         return False
     keys = {token.tag, token.base}
     symbol_abbr = {(sym.abbreviation or "").upper() for sym in legend.symbols or []}
     line_abbr = {(lt.abbreviation or "").upper() for lt in legend.line_types or []} - {""}
     if keys & line_abbr and not keys & symbol_abbr:
         return True
-    if len(token.base) == 1 and token.num is None and legend.abbreviations:
+    if legend.abbreviations:
         meaning = next((v for k, v in legend.abbreviations.items() if k.upper() == token.base), None)
         if meaning and _type_from_words(meaning) is None:
             return True
