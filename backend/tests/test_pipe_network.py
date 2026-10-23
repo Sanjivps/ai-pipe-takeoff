@@ -378,6 +378,24 @@ def test_incompatible_systems_never_connect():
     assert _length(_pipe_near(res, (350, 200)).points) == pytest.approx(400, abs=0.01)
 
 
+@pytest.mark.parametrize("main_label, branch_label", [
+    ('1"NPW', '4"S'),  # non-potable water is water: it never tees into a waste line
+    ('1"ID', '1"CW'),  # an indirect drain is drainage: it never joins a water line
+    ('1"LPS', '4"S'),  # steam is its own family
+])
+def test_new_systems_keep_their_family(main_label, branch_label):
+    pb = PageBuilder()
+    pen_a, pen_b = style_key(0.85, "#7a5c00"), style_key(0.7, "#1f3fbf")
+    pb.add_line((100, 300), (600, 300), pen_a)
+    pb.add_line((350, 100), (350, 300), pen_b)  # a polyline split exactly on the other line
+    pb.add_line((350, 300), (350, 500), pen_b)
+    labels = [label(pb, main_label, (200, 294.4)), label(pb, branch_label, (355.6, 150), 90),
+              label(pb, branch_label, (355.6, 450), 90)]
+    res = _run(pb, labels)
+    assert res.fittings == []
+    assert _length(_pipe_near(res, (350, 200)).points) == pytest.approx(400, abs=0.01)
+
+
 # =========================================================================== styles
 
 @pytest.mark.parametrize("layer,expected", [

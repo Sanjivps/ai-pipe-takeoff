@@ -101,8 +101,9 @@ TEXT_BOX_ASCENT = 1.075  # span box above the baseline / font size (Helvetica, s
 TEXT_BOX_DESCENT = 0.299
 
 # Systems that can physically connect (a branch of one tees into a main of the other).
-_FAMILY = {"CW": "water", "HW": "water", "HWR": "water", "SAN": "dwv", "VENT": "dwv", "STORM": "dwv", "CD": "dwv",
-           "GAS": "gas", "HHW": "hydronic", "CHW": "hydronic", "CNDW": "hydronic", "RL": "refrigerant"}
+_FAMILY = {"CW": "water", "HW": "water", "HWR": "water", "NPW": "water", "SAN": "dwv", "VENT": "dwv", "STORM": "dwv",
+           "CD": "dwv", "ID": "dwv", "GAS": "gas", "HHW": "hydronic", "CHW": "hydronic", "CNDW": "hydronic",
+           "RL": "refrigerant", "STEAM": "steam", "STEAMC": "steam"}
 
 # Typical domestic water connection sizes (in) per fixture, used ONLY for an unlabeled
 # branch when neither the drawing nor the fixture schedule gives one (design practice,
