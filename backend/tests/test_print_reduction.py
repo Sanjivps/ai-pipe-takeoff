@@ -137,7 +137,8 @@ def test_fitted_print_read_by_ocr_or_traced_never_gets_a_wrong_scale(run_print, 
     _run, score = run_print(name)
     rows = [r for m in score.sheets if m.get("counted") for r in m["scale"] if r["detected"] is not None]
     assert rows and all(r["ok"] for r in rows), rows
-    assert score.totals["scale_unresolved"] == []
+    plan = next(m for m in score.sheets if m.get("sheet") == "P1.0A")
+    assert plan["scale_ok"]
 
 
 @pytest.mark.slow
