@@ -8,7 +8,7 @@ WEB_PORT ?= 5173
 IMAGE  ?= estimator:latest
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-backend install-frontend dev backend frontend ci test test-backend test-frontend eval build docker docker-run up clean
+.PHONY: help install install-backend install-frontend dev backend frontend ci test test-backend test-frontend eval realset build docker docker-run up clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -51,6 +51,9 @@ test-frontend: ## Frontend typecheck, lint and tests
 
 eval: ## Full-stack accuracy report on the synthetic sets (writes docs/ACCURACY.md)
 	$(PY) backend/scripts/evaluate.py --write
+
+realset: ## Client-set table: the engine on samples/vector_set.pdf vs its frozen reference (REALSET_ARGS="--save /tmp/run.json")
+	cd backend && LLM_DISABLED=1 $(abspath $(PY)) scripts/realset/full_set.py $(REALSET_ARGS)
 
 build: ## Production build of the web app (served by the API from frontend/dist)
 	cd frontend && npm run build
