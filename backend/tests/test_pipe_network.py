@@ -1087,3 +1087,17 @@ def test_leader_at_a_line_end_does_not_change_the_system_of_an_unbroken_line():
     res = _run(pb, labels + [label(pb, '1"ID', (406, 340), 90)])
     assert _pipe_near(res, (310, 300)).system == "ID"
     assert _pipe_near(res, (415, 300)).system == "VENT"
+
+
+def test_leader_at_a_branch_end_labels_the_main_through_that_corner():
+    """The leader's arrow lands where a branch (with its own label along it) meets a main:
+    it labels the main, not the end of the branch."""
+    pb = PageBuilder()
+    pb.add_line((300, 300), (420, 300), PEN)  # 3" waste branch ...
+    pb.add_line((420, 220), (420, 380), PEN)  # ... ending on a vent stack drawn in plan
+    branch = label(pb, '3"W', (360, 294.4))
+    pb.add_arrow((446, 270), (419.7, 299.95))  # '2"V' leader at the corner, nearer the branch
+    res = _run(pb, [branch, label(pb, '2"V', (452, 266))])
+    assert (_pipe_near(res, (310, 300)).system, _pipe_near(res, (310, 300)).size_in) == ("SAN", 3.0)
+    assert (_pipe_near(res, (415, 300)).system, _pipe_near(res, (415, 300)).size_in) == ("SAN", 3.0)
+    assert (_pipe_near(res, (420, 240)).system, _pipe_near(res, (420, 240)).size_in) == ("VENT", 2.0)

@@ -51,7 +51,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional, Sequence
 
 import numpy as np
@@ -1168,6 +1168,7 @@ class _Detector:
         for at in attachments:
             ln = self.lines[self.edge_line[at.edge]]
             ln.attach.append((self._arc(at.edge, at.point), at))
+        self._rehome_end_leaders()
         for ln in self.lines:
             ln.attach.sort(key=lambda x: (x[0], x[1].label))
             self._split_line(ln)
@@ -1175,9 +1176,28 @@ class _Detector:
         self._resolve_existing()
         self._resolve_sizes()
 
+    def _rehome_end_leaders(self) -> None:
+        """Apply :meth:`_without_end_leaders` to every line. A leader taken off a line's end
+        goes to another line its tip lies along (the main passing through the corner where the
+        line ends), else it labels no traced pipe (a stack or riser drawn at the end)."""
+        dropped: list[tuple[int, _Attach]] = []
+        for ln in self.lines:
+            if len(ln.attach) > 1:
+                keep = self._without_end_leaders(ln)
+                dropped += [(ln.id, a) for s, a in ln.attach if not any(a is b for _t, b in keep)]
+                ln.attach = keep
+        reach = END_LEADER_EM * self.text_size
+        for line_id, a in dropped:
+            for e in self.edge_tree.query(shapely.Point(*a.point), predicate="dwithin", distance=0.5):
+                other = self.lines[self.edge_line[int(e)]]
+                if other.id == line_id:
+                    continue
+                s = self._arc(int(e), np.asarray(a.point))
+                if other.closed or reach < s < other.length - reach:
+                    other.attach.append((s, replace(a, edge=int(e))))
+                    break
+
     def _split_line(self, ln: _Line) -> None:
-        if len(ln.attach) > 1:
-            ln.attach = self._without_end_leaders(ln)
         if not ln.attach:
             ln.runs = [_Run(ln.id, 0.0, ln.length)]
             return
