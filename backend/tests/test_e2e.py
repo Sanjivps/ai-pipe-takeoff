@@ -144,7 +144,9 @@ def _review_by_sheet(takeoff: dict) -> dict[str, int]:
 
 
 @pytest.mark.parametrize("name, expected", [
-    ("set_basic", {"P1.0A": 25, "P1.0B": 0, "M1.0": 0}),
+    # P2.0 says 'PIPE SIZES SHOWN ARE MINIMUM': the 5 P1.0A branches drawn larger than
+    # scheduled are not schedule mismatches (25 before the minimum rule)
+    ("set_basic", {"P1.0A": 20, "P1.0B": 0, "M1.0": 0}),
     ("set_extended", {"P1.2": 0}),
 ])
 def test_sheet_needs_review_count_matches_the_takeoff(runs, name, expected):
