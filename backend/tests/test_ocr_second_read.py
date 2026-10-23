@@ -185,3 +185,36 @@ def test_one_label_read_as_two_pieces_is_joined(rotate, tmp_path):
               _part(span, label, n_label, len(label), "RISER")]
     out = ocr_text.second_read(gray, scale, g, pieces)
     assert sorted(s.text for s in out) == ['(E)3/4"CD', "RISER"]
+
+
+def test_pasted_raster_images_are_read_at_their_own_resolution(tmp_path, monkeypatch):
+    """A schedule pasted as a 600 dpi picture on an outline sheet: with OCR_IMAGE_REGIONS the
+    page reads inside it are replaced by a read of the picture at its own resolution; reads
+    outside it, small pictures (logos) and pictures no sharper than the page render stay."""
+    doc = kit.Document()
+    page = doc.new_page(width=792, height=612)
+    page.insert_text((40, 40), "PLUMBING SCHEDULES", fontsize=7, fontname="helv")
+    sharp = np.full((int(2.0 * 600 / 72 * 100), int(3.0 * 600 / 72 * 100)), 255, np.uint8)  # 300 x 200 pt
+    page.insert_image((400, 300, 700, 500), sharp)
+    logo = np.full((300, 300), 255, np.uint8)  # 36 pt square: a logo
+    page.insert_image((700, 40, 736, 76), logo)
+    path = tmp_path / "pasted.pdf"
+    path.write_bytes(doc.tobytes())
+    p = _extract(str(path))
+    regions = ocr_text.image_regions(str(path), p, 300)
+    assert len(regions) == 1
+    (box, dpi), = regions
+    assert box == pytest.approx((400, 300, 700, 500), abs=1.0) and 500 <= dpi <= 600
+    assert ocr_text.image_regions(str(path), p, 600) == []  # the page render is as sharp already
+
+    def fake_read(gray, px_per_pt, glyphs=None, cache_dir=None):
+        assert px_per_pt == pytest.approx(dpi / 72.0)
+        return [TextSpan(0, "COLD WATER", (10.0, 10.0, 40.0, 14.0), 3.5, 0.0, ocr_text.FONT)]
+
+    monkeypatch.setattr(ocr_text, "read_page_image_cached", fake_read)
+    first = [TextSpan(0, "C0LD WATFR", (410.0, 310.0, 440.0, 314.0), 3.5, 0.0, ocr_text.FONT),
+             TextSpan(1, "PLUMBING SCHEDULES", (40.0, 35.0, 110.0, 42.0), 7.0, 0.0, ocr_text.FONT)]
+    out = ocr_text.read_image_regions(str(path), p, first, 300)
+    assert sorted(t.text for t in out) == ["COLD WATER", "PLUMBING SCHEDULES"]
+    moved = next(t for t in out if t.text == "COLD WATER")
+    assert moved.bbox[0] == pytest.approx(410.0, abs=0.2) and moved.bbox[1] == pytest.approx(310.0, abs=0.2)
