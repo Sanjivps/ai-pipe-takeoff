@@ -171,6 +171,18 @@ def _seconds_between(a: object, b: object) -> float | None:
         return None
 
 
+def _prepare_takeoff(project_id: object) -> None:
+    """Rebuild the project's cached takeoff in the background once its analysis ended (the
+    project list then shows the new figures without waiting for a build)."""
+    try:
+        from app.services import takeoff_cache
+
+        if isinstance(project_id, str):
+            takeoff_cache.schedule([project_id], delay=0.0)
+    except Exception:  # noqa: BLE001 - only an optimisation
+        log.debug("could not schedule the takeoff of project %s", project_id, exc_info=True)
+
+
 class JobRunner:
     def __init__(self, workers: int) -> None:
         self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="takeoff-job")
@@ -224,6 +236,7 @@ class JobRunner:
                 _fail_job(job_id, _describe(exc))
             except Exception:
                 log.exception("Could not record failure of job %s", job_id)
+            _prepare_takeoff(fields["project_id"])
             if not isinstance(exc, Exception):
                 raise
             return
@@ -241,6 +254,7 @@ class JobRunner:
         except Exception:
             log.exception("Could not mark job %s done", job_id)
             return
+        _prepare_takeoff(fields["project_id"])
         log.info("Job %s done in %.1fs", job_id, time.monotonic() - t0,
                  extra={**fields, "event": "job_done", "duration_s": round(time.monotonic() - t0, 2)})
 

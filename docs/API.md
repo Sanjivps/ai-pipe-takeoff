@@ -60,7 +60,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 ## Projects & settings
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/projects` | | `ProjectOut[]` (newest first, with stats) |
+| GET | `/projects` | | `ProjectOut[]` (newest first, with stats; the figures from each project's takeoff — `measured_pipe_ft`, `vertical_pipe_ft`, `items_to_review`, the approval's `stale` — are cached and rebuilt in the background after every change, see `services/takeoff_cache.py`) |
 | POST | `/projects` | `ProjectCreate` | `ProjectOut` (201) |
 | GET | `/projects/{pid}` | | `ProjectOut` |
 | PATCH | `/projects/{pid}` | `ProjectUpdate` | `ProjectOut` |
@@ -98,22 +98,23 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | GET | `/sheets/{sid}/image` | | PNG (rendered at `image_dpi`) |
 | GET | `/sheets/{sid}/thumb` | | PNG |
 | GET | `/sheets/{sid}/notes` | | `SheetNotesOut`: `blocks` (general / keyed notes as printed: `heading`, `kind`, `bbox`, `items[{number, text, bbox, markers}]`), `markers` (keyed-note numbers found on the drawing in a hexagon / circle / diamond: `number`, `bbox`, `shape`, `block`, `item`), `specifications` (CSI sections on this sheet), `schedule_flags` (branches whose drawn size differs from the fixture connection schedule: `pipe_id`, `fixture_tag`, `system`, `schedule_size_in`, `drawn_size_in`, `reason`, `resolved` once the pipe is verified / edited), `read` (false: analyzed before notes were read — re-analyze) |
-| POST | `/sheets/{sid}/scale` | `ScaleSet` | `SheetOut` (pipe `length_ft` recomputed). With `view_id` only that view changes. Without it the sheet scale changes, and so do the views that follow it; a view with its own different scale keeps it, NTS risers/details stay NTS unless every view is NTS (then the scale overrides the note); `NTS` makes every view NTS. Scales outside 0.01–10,000 pt/ft are refused (422) |
+| POST | `/sheets/{sid}/scale` | `ScaleSet` | `SheetOut` (pipe `length_ft` recomputed). With `view_id` only that view changes. Without it the sheet scale changes, and so do the views that follow it; a view with its own different scale keeps it, NTS risers/details stay NTS unless every view is NTS (then the scale overrides the note); `NTS` makes every view NTS. Scales outside 0.01–10,000 pt/ft are refused (422). The new scale is recorded as `source: calibrated` ("Set by you") and clears the scale warnings it settles |
+| POST | `/sheets/{sid}/scale/restore` | `ScaleRestore` (`scale`, `views: [{id, scale}]`, `warnings`, as an earlier `SheetOut` showed them) | `SheetOut` (undo of a scale change: the sheet's and the listed views' scales back exactly as they were — source, text, confidence, warning — and the scale warnings the change cleared; other warning text is ignored; pipe `length_ft` recomputed; history action `scale`, summary ending "(undo)", worded after what changed back: the sheet scale, or when only one view's scale changed that view ('Set view "WATER RISER" on P1.0 back to not to scale (undo)', `view_id` in `before`/`after`); 409 when a listed view no longer exists) |
 | POST | `/sheets/{sid}/reanalyze` | `ReanalyzeRequest` | `JobOut` (202). A scale the estimator set (sheet or view, `source: calibrated`) is kept, and every pipe — kept reviewed and manual ones too — is re-measured with the final scale |
 
 ## Takeoff items
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | POST | `/sheets/{sid}/pipes` | `PipeCreate` | `PipeOut` (201, source=manual) |
-| PATCH | `/pipes/{id}` | `PipeUpdate` | `PipeOut` (status→edited unless status given) |
+| PATCH | `/pipes/{id}` | `PipeUpdate` | `PipeOut` (status→edited unless status given; `status: verified` needs a size and a system, after this request's changes, else 422 "Set a size before you verify this pipe.") |
 | DELETE | `/pipes/{id}` | | 204 |
 | POST | `/sheets/{sid}/fittings` | `FittingCreate` | `FittingOut` |
-| PATCH | `/fittings/{id}` | `FittingUpdate` | `FittingOut` |
+| PATCH | `/fittings/{id}` | `FittingUpdate` | `FittingOut` (`status: verified` needs a system, else 422) |
 | DELETE | `/fittings/{id}` | | 204 |
 | POST | `/sheets/{sid}/fixtures` | `FixtureCreate` | `FixtureOut` |
 | PATCH | `/fixtures/{id}` | `FixtureUpdate` | `FixtureOut` |
 | DELETE | `/fixtures/{id}` | | 204 |
-| POST | `/sheets/{sid}/items/bulk` | `BulkItems` | `SheetDetail` |
+| POST | `/sheets/{sid}/items/bulk` | `BulkItems` | `SheetDetail` (`op: verify` is refused as a whole, 422 "2 pipes need a size first.", when a selected pipe has no size or system or a fitting no system) |
 | POST | `/sheets/{sid}/items/restore` | `ItemsRestore` (`pipes`, `fittings`, `fixtures` as returned before the delete) | `SheetDetail` (undo of a delete: the items back with the same ids, source, confidence and status; only items the history shows deleted from this sheet and whose id is free; history action `restore`, which cancels the deletion in the correction effort) |
 | POST | `/sheets/{sid}/fixtures/find-similar` | `FindSimilarRequest` | `FindSimilarResult` — `created` (new manual fixtures) and `already_counted` (matches an existing fixture already stands for: same box, or a detected fixture placed at its tag next to the symbol) |
 | POST | `/sheets/{sid}/fixtures/find-similar/jobs` | `FindSimilarRequest` | `JobOut` (202, kind `find_similar`) — the same search as a background job with progress (the web app uses it for `scope: "project"`); poll `GET /jobs/{jid}/find-similar`. Bad input is refused up front (422); 409 while another count-by-example runs in the project. The history event names the person who started it |
@@ -150,7 +151,7 @@ A *benchmark* is an estimator-completed manual takeoff uploaded to compare with 
 | GET | `/benchmarks/{bid}/file` | | the uploaded spreadsheet |
 | GET | `/benchmarks/{bid}/comparison` | | `Comparison`: `rows` keyed `category\|system\|item type\|size\|N/E` with `ours`, `theirs`, `difference`, `difference_pct`, `status` (`match` within tolerance, `over`, `under`, `missing` = only in the manual takeoff, `extra` = only in ours), `our_sheets` / `our_by_sheet` / `our_items` (drawing items, for *Show on drawing*) and `manual_refs` (worksheet rows); `systems` (pipe LF per system) and `categories` totals; `status_counts`; `pipe_agreement_pct` / `count_agreement_pct` (Σ min / Σ max); `not_compared` lines with reasons; `granularity` (fittings / valves per system, or `all` when the manual takeoff does not name systems); `correction` (from the change history, else from item status); `acceptance` checks (docs/ACCEPTANCE.md). Always computed from the current takeoff |
 | GET | `/benchmarks/{bid}/comparison.xlsx` | | workbook attachment: Summary (totals, pipe by system, acceptance checklist), Comparison, Manual lines, Correction effort |
-| GET | `/benchmarks/{bid}/report` | `format` (`html` default, or `md`), `download` | Phase 1 feasibility report: drawing characteristics per sheet (vector / scanned / outlined text, scale), what was detected, comparison tables, discrepancies (missed items, possible false positives, ambiguous labels, repeated details, lines not compared), correction effort, limitations, proposed acceptance checklist. HTML is a standalone page served with a restrictive CSP (no scripts); `md` and `download=true` are attachments |
+| GET | `/benchmarks/{bid}/report` | `format` (`html` default, or `md`), `download` | Comparison report ("Comparison report — <project>"; the Phase 1 feasibility deliverable): drawing characteristics per sheet (vector / scanned / outlined text, scale), what was detected, comparison tables, discrepancies (missed items, possible false positives, ambiguous labels, repeated details, lines not compared), correction effort, limitations, proposed acceptance checklist. HTML is a standalone page served with a restrictive CSP (no scripts); `md` and `download=true` are attachments |
 
 Reading a manual takeoff: the header row is the row whose cells best match known column
 names (Description, Size, Dia., System / Service, Material, Qty / Quantity, Takeoff Qty,

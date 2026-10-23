@@ -234,21 +234,21 @@ def test_comparison_workbook(client, bench):
     assert wb["Comparison"].max_row == 8  # header + 7 rows
 
 
-def test_feasibility_report(client, bench):
+def test_comparison_report(client, bench):
     r = client.get(f"/api/benchmarks/{bench['id']}/report")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert "default-src 'none'" in r.headers["content-security-policy"]
     assert "content-disposition" not in r.headers  # shown in the app
     page = r.text
-    assert "Feasibility report — Clinic &lt;B&gt;" in page and "<script" not in page
+    assert "Comparison report — Clinic &lt;B&gt;" in page and "<script" not in page
     for section in ("1. Drawing set", "4. Discrepancies", "7. Proposed acceptance checklist"):
         assert section in page
     r = client.get(f"/api/benchmarks/{bench['id']}/report?download=true")
-    assert "feasibility-report" in r.headers["content-disposition"] and r.headers["content-disposition"].endswith('.html"')
+    assert "comparison-report" in r.headers["content-disposition"] and r.headers["content-disposition"].endswith('.html"')
     r = client.get(f"/api/benchmarks/{bench['id']}/report?format=md")
     assert r.headers["content-type"].startswith("text/markdown")
     assert r.headers["content-disposition"].endswith('.md"')
-    assert r.text.startswith("# Feasibility report — Clinic \\<B\\>")
+    assert r.text.startswith("# Comparison report — Clinic \\<B\\>")
     assert client.get(f"/api/benchmarks/{bench['id']}/report?format=pdf").status_code == 422
 
 

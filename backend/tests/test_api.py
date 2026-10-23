@@ -657,8 +657,8 @@ def test_pipe_crud_and_validation(client, analyzed):
     assert r.status_code == 200
     assert r.json()["status"] == "edited" and r.json()["existing"] is True
     assert r.json()["length_ft"] == pytest.approx(20.0)
-    r = client.patch(f"/api/pipes/{auto['id']}", json={"status": "verified", "size_in": None})
-    assert r.json()["status"] == "verified" and r.json()["size_in"] is None and r.json()["size_label"] is None
+    r = client.patch(f"/api/pipes/{auto['id']}", json={"size_in": None})
+    assert r.json()["status"] == "edited" and r.json()["size_in"] is None and r.json()["size_label"] is None
     assert client.patch(f"/api/pipes/{auto['id']}", json={"system": "XX"}).status_code == 422
     assert client.patch(f"/api/pipes/{auto['id']}", json={"points": None}).status_code == 422
     assert client.patch(f"/api/pipes/{auto['id']}", json={"status": "bogus"}).status_code == 422
@@ -666,6 +666,38 @@ def test_pipe_crud_and_validation(client, analyzed):
     assert client.delete(f"/api/pipes/{p['id']}").status_code == 204
     assert client.delete(f"/api/pipes/{p['id']}").status_code == 404
     assert client.patch(f"/api/pipes/{p['id']}", json={"system": "CW"}).status_code == 404
+
+
+def test_incomplete_items_cannot_be_verified(client, analyzed):
+    """"Verified" means complete (the viewer's rule): a pipe needs a size and a system, a
+    fitting a system. The API refuses otherwise, in plain words, and changes nothing."""
+    sid = analyzed["plan"]["id"]
+    pipe = _pipe_by_system(_detail(client, sid), "SAN")
+    client.patch(f"/api/pipes/{pipe['id']}", json={"size_in": None})
+    r = client.patch(f"/api/pipes/{pipe['id']}", json={"status": "verified"})
+    assert r.status_code == 422 and r.json()["detail"] == "Set a size before you verify this pipe."
+    r = client.patch(f"/api/pipes/{pipe['id']}", json={"status": "verified", "system": "UNKNOWN"})
+    assert r.json()["detail"] == "Set a system and a size before you verify this pipe."
+    after = next(p for p in _detail(client, sid)["pipes"] if p["id"] == pipe["id"])
+    assert after["status"] == "edited" and after["system"] == "SAN"
+    # set in the same request: fine
+    r = client.patch(f"/api/pipes/{pipe['id']}", json={"status": "verified", "size_in": 4})
+    assert r.status_code == 200 and r.json()["status"] == "verified"
+
+    fitting = client.post(f"/api/sheets/{sid}/fittings", json={"x": 50, "y": 60, "type": "tee"}).json()
+    r = client.patch(f"/api/fittings/{fitting['id']}", json={"status": "verified"})
+    assert r.status_code == 422 and r.json()["detail"] == "Set a system before you verify this fitting."
+
+    # bulk: refused as a whole when any selected item is incomplete
+    pipes = [p for p in _detail(client, sid)["pipes"] if p["status"] != "verified"][:2]
+    for p in pipes:
+        client.patch(f"/api/pipes/{p['id']}", json={"size_in": None})
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "verify", "pipe_ids": [p["id"] for p in pipes]})
+    assert r.status_code == 422 and r.json()["detail"] == "2 pipes need a size first."
+    assert all(p["status"] != "verified" for p in _detail(client, sid)["pipes"] if p["id"] in {q["id"] for q in pipes})
+    # fixtures have no such rule
+    fixture = _detail(client, sid)["fixtures"][0]
+    assert client.patch(f"/api/fixtures/{fixture['id']}", json={"status": "verified"}).status_code == 200
 
 
 def test_fitting_and_fixture_crud(client, analyzed):
@@ -784,8 +816,15 @@ def test_bulk_operations(client, analyzed):
     assert client.post(f"/api/sheets/{sid}/items/bulk",
                        json={"op": "update", "pipe_ids": pipe_ids, "system": "LAVA"}).status_code == 422
 
+    # "Verified" means complete: a pipe with no size or system is refused, the rest verify
+    pipes = _detail(client, sid)["pipes"]
+    incomplete = [p["id"] for p in pipes if p["size_in"] is None or p["system"] == "UNKNOWN"]
+    assert incomplete  # the fake analysis has unlabeled pipes
     r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "verify", "pipe_ids": pipe_ids, "fixture_ids": fix_ids})
-    assert all(p["status"] == "verified" for p in r.json()["pipes"])
+    assert r.status_code == 422 and r.json()["detail"].endswith(" first.")
+    complete = [i for i in pipe_ids if i not in incomplete]
+    r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "verify", "pipe_ids": complete, "fixture_ids": fix_ids})
+    assert all(p["status"] == "verified" for p in r.json()["pipes"] if p["id"] in complete)
     assert r.json()["fixtures"][0]["status"] == "verified"
 
     r = client.post(f"/api/sheets/{sid}/items/bulk", json={"op": "delete", "pipe_ids": pipe_ids[:3], "fitting_ids": fit_ids})
@@ -865,6 +904,111 @@ def test_scale_clears_detector_warning(client, analyzed):
         sheet.warnings = [*sheet.warnings, warning]
     out = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/4" = 1\'-0"'}).json()
     assert warning not in out["warnings"] and out["scale"]["warning"] is None
+
+
+def _scale_state(sheet: dict) -> dict:
+    return {"scale": sheet["scale"], "views": [{"id": v["id"], "scale": v["scale"]} for v in sheet["views"]],
+            "warnings": sheet["warnings"]}
+
+
+def test_undo_of_a_scale_change_restores_the_detected_scale_and_its_warning(client, analyzed):
+    """Undo puts back the scale state as it was (source, text, warning, views and the
+    sheet warning the change cleared), not a calibrated copy of the old number."""
+    sid = analyzed["plan"]["id"]
+    warning = "This page is 11x17, which is often a half-size print. Check the scale by calibrating a known dimension."
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        sheet.scale = {**sheet.scale, "warning": warning}
+        sheet.warnings = [*sheet.warnings, warning]
+    before = _detail(client, sid)
+    lengths = {p["id"]: p["length_ft"] for p in before["pipes"]}
+    assert before["sheet"]["scale"]["source"] != "calibrated"
+
+    changed = client.post(f"/api/sheets/{sid}/scale", json={"preset": '1/8" = 1\'-0"'}).json()
+    assert changed["scale"]["source"] == "calibrated" and warning not in changed["warnings"]
+
+    r = client.post(f"/api/sheets/{sid}/scale/restore", json=_scale_state(before["sheet"]))
+    assert r.status_code == 200, r.text
+    assert _scale_state(r.json()) == _scale_state(before["sheet"])
+    after = _detail(client, sid)
+    assert {p["id"]: p["length_ft"] for p in after["pipes"]} == lengths
+    event = client.get(f"/api/sheets/{sid}/history").json()[0]
+    assert event["action"] == "scale" and event["summary"].endswith("(undo)")
+
+    # Restoring the same state again changes nothing and records nothing.
+    n = len(client.get(f"/api/sheets/{sid}/history").json())
+    assert client.post(f"/api/sheets/{sid}/scale/restore", json=_scale_state(before["sheet"])).status_code == 200
+    assert len(client.get(f"/api/sheets/{sid}/history").json()) == n
+
+
+def test_undo_of_a_first_scale_takes_it_off_again(client, analyzed):
+    rid = analyzed["raster"]["id"]
+    before = _detail(client, rid)["sheet"]
+    assert before["scale"]["pts_per_ft"] is None
+    client.post(f"/api/sheets/{rid}/pipes", json={"points": [[0, 0], [0, 240]], "system": "SAN"})
+    client.post(f"/api/sheets/{rid}/scale", json={"pts_per_ft": 24})
+    assert _detail(client, rid)["pipes"][0]["length_ft"] == pytest.approx(10.0)
+    out = client.post(f"/api/sheets/{rid}/scale/restore", json=_scale_state(before)).json()
+    assert out["scale"] == before["scale"]
+    assert _detail(client, rid)["pipes"][0]["length_ft"] is None
+
+
+def test_undo_of_a_view_scale_change_is_recorded_for_that_view(client, analyzed):
+    """Undoing a change to one view's scale words the history entry after that view (as the
+    change itself was), with its own before/after, not the unchanged sheet scale."""
+    sid = analyzed["plan"]["id"]
+    plan = _view(1, (0, 0, 900, 792), pts_per_ft=18.0, text='1/4" = 1\'-0"')
+    riser = {**_view(2, (900, 0, 1224, 792), "riser", nts=True), "title": "WATER RISER"}
+    _set_views(sid, [plan, riser], scales.coerce_scale({"pts_per_ft": 18.0, "text": '1/4" = 1\'-0"', "source": "text"}))
+    before = _detail(client, sid)["sheet"]
+    changed = client.post(f"/api/sheets/{sid}/scale", json={"view_id": 2, "pts_per_ft": 24}).json()
+    assert changed["scale"] == before["scale"]  # the sheet (its largest view) kept its scale
+
+    r = client.post(f"/api/sheets/{sid}/scale/restore", json=_scale_state(before))
+    assert r.status_code == 200, r.text
+    assert _scale_state(r.json()) == _scale_state(before)
+    event = client.get(f"/api/sheets/{sid}/history").json()[0]
+    label = event["sheet_label"]
+    assert event["summary"] == f'Set view "WATER RISER" on {label} back to not to scale (undo)'
+    assert event["before"]["view_id"] == 2 and event["after"]["view_id"] == 2
+    assert event["before"]["pts_per_ft"] == pytest.approx(24.0)
+    assert event["after"]["scale"] == "not to scale" and event["after"]["pts_per_ft"] is None
+
+    # ...and a view put back to a number reads like the change did.
+    client.post(f"/api/sheets/{sid}/scale", json={"view_id": 1, "pts_per_ft": 9})
+    mid = _detail(client, sid)["sheet"]
+    client.post(f"/api/sheets/{sid}/scale", json={"view_id": 2, "pts_per_ft": 36})
+    client.post(f"/api/sheets/{sid}/scale/restore", json=_scale_state(mid))
+    event = client.get(f"/api/sheets/{sid}/history").json()[0]
+    assert event["summary"] == f'Set view "WATER RISER" on {label} back to not to scale (undo)'
+    # undoing the plan view's change moves the sheet scale too: that is what is recorded
+    client.post(f"/api/sheets/{sid}/scale/restore", json=_scale_state(before))
+    event = client.get(f"/api/sheets/{sid}/history").json()[0]
+    assert event["summary"] == f'Set the scale of {label} back to 1/4" = 1\'-0" (undo)'
+    assert event["before"]["pts_per_ft"] == pytest.approx(9.0) and "view_id" not in event["after"]
+
+
+def test_scale_restore_brings_back_only_scale_warnings(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    state = _scale_state(_detail(client, sid)["sheet"])
+    own = "This page is 11x17, which is often a half-size print."
+    state["scale"] = {**state["scale"], "warning": own}
+    state["warnings"] = [*state["warnings"], own, "Anything else the client sends."]
+    out = client.post(f"/api/sheets/{sid}/scale/restore", json=state).json()
+    assert own in out["warnings"] and "Anything else the client sends." not in out["warnings"]
+
+
+def test_scale_restore_validates(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    state = _scale_state(_detail(client, sid)["sheet"])
+    bad_scale = {**state, "scale": {**state["scale"], "nts": False, "pts_per_ft": -3}}
+    assert client.post(f"/api/sheets/{sid}/scale/restore", json=bad_scale).status_code == 422
+    huge = {**state, "scale": {**state["scale"], "nts": False, "pts_per_ft": 1e9}}
+    assert client.post(f"/api/sheets/{sid}/scale/restore", json=huge).status_code == 422
+    gone = {**state, "views": [{"id": 999, "scale": state["scale"]}]}
+    r = client.post(f"/api/sheets/{sid}/scale/restore", json=gone)
+    assert r.status_code == 409 and "re-analyzed" in r.json()["detail"]
+    assert client.post(f"/api/sheets/{'c' * 32}/scale/restore", json=state).status_code == 404
 
 
 @pytest.mark.parametrize(

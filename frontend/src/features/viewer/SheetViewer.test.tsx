@@ -234,8 +234,15 @@ describe('SheetViewer', () => {
     expect(within(card).queryByText(/Measured from dimensions/)).toBeNull();
   });
 
-  it('makes a scale change undoable: toast Undo and the toolbar Undo send the old scale back', async () => {
+  it('makes a scale change undoable: toast Undo and the toolbar Undo put the old scale state back', async () => {
+    const original = detail().sheet;
     const { user, api, state } = setup(detail(), {
+      [`POST /api/sheets/${SHEET_ID}/scale/restore`]: ({ body }) => {
+        const b = body as Pick<typeof original, 'scale' | 'warnings'>;
+        const sheet = { ...state.detail.sheet, scale: b.scale, warnings: b.warnings };
+        state.detail = { ...state.detail, sheet };
+        return sheet;
+      },
       [`POST /api/sheets/${SHEET_ID}/scale`]: ({ body }) => {
         const b = body as { pts_per_ft?: number; preset?: string };
         const ppf = b.pts_per_ft ?? (b.preset === '1/8" = 1\'-0"' ? 9 : 18);
@@ -265,8 +272,12 @@ describe('SheetViewer', () => {
       expect(api.calls).toContainEqual(
         expect.objectContaining({
           method: 'POST',
-          path: `/api/sheets/${SHEET_ID}/scale`,
-          body: { view_id: null, pts_per_ft: 18 },
+          path: `/api/sheets/${SHEET_ID}/scale/restore`,
+          body: {
+            scale: original.scale,
+            views: original.views.map((v) => ({ id: v.id, scale: v.scale })),
+            warnings: original.warnings,
+          },
         }),
       ),
     );

@@ -17,11 +17,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import threading
-import time
-from collections import OrderedDict
+import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Any, Optional
 
 from sqlalchemy import func, select
@@ -31,10 +28,12 @@ from app.models import Job, Project, Sheet, new_id, utcnow
 from app.models_audit import AuditEvent, TakeoffApproval
 from app.schemas import Takeoff
 from app.schemas_audit import ApprovalInfo, ApproveResult
-from app.services import audit, project_settings, validation
+from app.services import audit, project_settings, takeoff_cache, validation
 from app.services import takeoff as takeoff_service
 from app.services.takeoff import ProjectItems
 from app.takeoff import compute
+
+log = logging.getLogger(__name__)
 
 #: Roles allowed to approve when accounts are in use.
 APPROVER_ROLES = frozenset({"admin", "estimator"})
@@ -163,29 +162,14 @@ def _info(row: TakeoffApproval, current_hash: str) -> ApprovalInfo:
 #
 # Telling "approved" from "changed since approval" needs the hash of the project's current
 # takeoff, and the project list and header show the takeoff's measured pipe (plan + vertical):
-# both need a full takeoff build per project, which the project list paid for every project
-# on every load. One build per project gives both, and the result is cached per project,
-# keyed on what any quantity change also changes: the newest history event (every edit,
-# scale, sheet include/exclude, settings change, upload and re-analysis records one), the
-# newest sheet update, the newest finished job, the project row and its settings. Entries
-# also expire after ``_HASH_TTL_S`` as a backstop for a change that records none of these.
+# both need a full takeoff build per project. One build per project gives both, and the
+# result is cached per project (:mod:`app.services.takeoff_cache`: memory, a file next to the
+# project's drawings, and a background warmer), keyed on what any quantity change also
+# changes: the newest history event (every edit, scale, sheet include/exclude, settings
+# change, upload and re-analysis records one), the newest sheet update, the newest finished
+# job, the project row and its settings.
 
-_HASH_TTL_S = 300.0
-_HASH_CACHE_MAX = 1024
-
-
-@dataclass(frozen=True)
-class TakeoffFacts:
-    """What the project list needs from the default takeoff."""
-
-    digest: str  # :func:`effective_hash` of the default takeoff
-    measured_pipe_ft: float  # summary.total_pipe_ft: plan + vertical pipe the takeoff counts
-    vertical_pipe_ft: float  # the vertical (riser) part of it
-    items_to_review: int = 0  # summary.items_to_review: counted items the viewer still flags
-
-
-_hash_cache: "OrderedDict[str, tuple[tuple, float, TakeoffFacts]]" = OrderedDict()
-_hash_lock = threading.Lock()
+TakeoffFacts = takeoff_cache.TakeoffFacts
 
 
 def vertical_pipe_ft(t: Takeoff) -> float:
@@ -230,45 +214,79 @@ def _version_keys(session: Session, projects: list[Project]) -> dict[str, tuple]
     return out
 
 
-def _cached(project_id: str, key: tuple) -> Optional[TakeoffFacts]:
-    with _hash_lock:
-        hit = _hash_cache.get(project_id)
-        if hit is None:
-            return None
-        hit_key, stored_at, facts = hit
-        if hit_key != key or time.monotonic() - stored_at > _HASH_TTL_S:
-            _hash_cache.pop(project_id, None)
-            return None
-        _hash_cache.move_to_end(project_id)
-        return facts
-
-
-def _store(project_id: str, key: tuple, facts: TakeoffFacts) -> None:
-    with _hash_lock:
-        _hash_cache[project_id] = (key, time.monotonic(), facts)
-        _hash_cache.move_to_end(project_id)
-        while len(_hash_cache) > _HASH_CACHE_MAX:
-            _hash_cache.popitem(last=False)
-
-
 def clear_cache() -> None:
     """Forget every cached takeoff result (tests; never needed for correctness)."""
-    with _hash_lock:
-        _hash_cache.clear()
+    takeoff_cache.clear()
 
 
 def cache_stats() -> dict[str, Any]:
-    with _hash_lock:
-        return {"entries": len(_hash_cache), "ttl_s": _HASH_TTL_S}
+    return takeoff_cache.stats()
 
 
-def _current_facts(session: Session, project: Project, key: Optional[tuple]) -> TakeoffFacts:
-    if key is not None and (facts := _cached(project.id, key)) is not None:
+def _current_facts(session: Session, project: Project, key: Optional[tuple], *, force: bool = False) -> TakeoffFacts:
+    if key is None:
+        return _facts(session, project, default_takeoff(session, project)[0])
+    if not force and (facts := takeoff_cache.get(project.id, key)) is not None:
         return facts
-    facts = _facts(session, project, default_takeoff(session, project)[0])
-    if key is not None:
-        _store(project.id, key, facts)
+    with takeoff_cache.foreground(), takeoff_cache.build_lock(project.id):
+        # Another thread (the warmer, a parallel request) may have built it meanwhile.
+        if not force and (facts := takeoff_cache.get(project.id, key)) is not None:
+            return facts
+        facts = _facts(session, project, default_takeoff(session, project)[0])
+        takeoff_cache.put(project.id, key, facts)
     return facts
+
+
+def refresh(project_id: str, force: bool = False) -> None:
+    """Build one project's takeoff facts into the cache (the background warmer's job).
+
+    Skipped while an analysis of the project is queued or running (its half-written results
+    would be thrown away; the job's end schedules the project again) and for a project with
+    no sheets (it has no takeoff)."""
+    from app import db
+
+    with db.new_session() as session:
+        project = session.get(Project, project_id)
+        if project is None:
+            takeoff_cache.forget(project_id)
+            return
+        busy = session.scalar(select(Job.id).where(Job.project_id == project_id,
+                                                   Job.status.in_(("queued", "running"))).limit(1))
+        if busy is not None or session.scalar(select(Sheet.id).where(Sheet.project_id == project_id).limit(1)) is None:
+            return
+        key = _version_keys(session, [project]).get(project_id)
+        _current_facts(session, project, key, force=force)
+
+
+def start_warmer() -> None:
+    """Start the background warmer (app startup) and prepare every project with sheets:
+    from the cache files when the data and code are unchanged, else by building it."""
+    from app import db, project_activity
+
+    takeoff_cache.start(refresh)
+    project_activity.set_commit_listener(lambda ids: takeoff_cache.schedule(ids))
+    try:
+        with db.new_session() as session:
+            projects = list(session.scalars(
+                select(Project).where(Project.id.in_(select(Sheet.project_id).distinct()))
+                .order_by(Project.updated_at.desc())
+            ))
+            keys = _version_keys(session, projects)
+            # Entries saved by the last run load now (a few file reads), however long the server
+            # was down (their key and code digests say they are current; the TTL starts now);
+            # only projects without one are built.
+            missing = [p.id for p in projects
+                       if p.id in keys and takeoff_cache.get(p.id, keys[p.id], refresh=False) is None]
+        takeoff_cache.schedule(missing, delay=0.0)
+    except Exception:  # noqa: BLE001 - warming up is an optimisation
+        log.warning("could not list the projects to prepare", exc_info=True)
+
+
+def stop_warmer() -> None:
+    from app import project_activity
+
+    project_activity.set_commit_listener(None)
+    takeoff_cache.stop()
 
 
 def info(session: Session, project: Project, *, current_hash: Optional[str] = None,
@@ -285,7 +303,7 @@ def info(session: Session, project: Project, *, current_hash: Optional[str] = No
         return _info(row, facts.digest)
     key = _version_keys(session, [project]).get(project.id)
     if current_hash is not None and takeoff is not None and key is not None:
-        _store(project.id, key, _facts(session, project, takeoff, current_hash))
+        takeoff_cache.put(project.id, key, _facts(session, project, takeoff, current_hash))
     if row is None:
         return None
     if current_hash is None:
@@ -303,7 +321,8 @@ def takeoff_totals(session: Session, projects: list[Project]) -> dict[str, Takeo
     ))
     todo = [p for p in projects if p.id in with_sheets]
     keys = _version_keys(session, todo)
-    return {p.id: _current_facts(session, p, keys.get(p.id)) for p in todo}
+    with takeoff_cache.foreground():  # the warmer starts no build while this request builds
+        return {p.id: _current_facts(session, p, keys.get(p.id)) for p in todo}
 
 
 def is_default_request(include_existing: Optional[bool], sheet_ids: Optional[list[str]], project: Project) -> bool:

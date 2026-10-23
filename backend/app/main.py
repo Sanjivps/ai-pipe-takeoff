@@ -30,6 +30,7 @@ from app.api import api_router
 from app.auth import service as auth_service
 from app.auth.middleware import AuthMiddleware
 from app.config import APP_NAME, APP_VERSION, get_settings, reset_settings
+from app.services import approval
 from app.services.errors import ServiceError, too_large_message
 
 log = logging.getLogger("app")
@@ -88,10 +89,14 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     auth_service.bootstrap_admin_from_env(settings)
     recovered = jobs.recover_interrupted_jobs()
     log.info("%s %s started (data: %s, recovered jobs: %d)", APP_NAME, APP_VERSION, settings.DATA_DIR, recovered)
+    # Project figures (measured pipe, approval) come from each project's takeoff: prepare them
+    # in the background, and again whenever a project changes or an analysis ends.
+    approval.start_warmer()
     try:
         yield
     finally:
         jobs.shutdown(wait=False)
+        approval.stop_warmer()
         _stop_page_readers()
 
 

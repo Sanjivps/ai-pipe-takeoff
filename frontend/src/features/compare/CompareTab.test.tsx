@@ -345,7 +345,7 @@ describe('CompareTab', () => {
       extra: {
         'GET /api/benchmarks/:id/report': {
           status: 200,
-          body: '<!doctype html><h1>Feasibility report — Riverside MOB</h1>',
+          body: '<!doctype html><h1>Comparison report — Riverside MOB</h1>',
           headers: { 'content-type': 'text/html' },
         },
       },
@@ -354,7 +354,7 @@ describe('CompareTab', () => {
     await user.click(await screen.findByRole('button', { name: 'Open comparison report' }));
     const frame = await screen.findByTitle('Comparison report');
     await waitFor(() =>
-      expect(frame.getAttribute('srcdoc')).toContain('Feasibility report — Riverside MOB'),
+      expect(frame.getAttribute('srcdoc')).toContain('Comparison report — Riverside MOB'),
     );
     expect(frame.getAttribute('sandbox')).toBe('');
   });

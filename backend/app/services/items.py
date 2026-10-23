@@ -23,8 +23,39 @@ from app.services import audit, fitting_sync, persistence, risers, validation
 from app.services.errors import InvalidInput
 from app.services.geometry import view_for_bbox, view_for_points
 from app.services.scales import ScaleResolver
+from app.takeoff.compute import blocking_review
 
 MANUAL_STATUS = "edited"  # items the estimator created by hand count as reviewed
+
+
+def _missing(kind: str, item: Any) -> list[str]:
+    """What keeps an item from being verified (the viewer's rule, ``blockingReasons``): a
+    pipe needs a size, a pipe or fitting a system."""
+    if not blocking_review(kind, item):
+        return []
+    out = []
+    system = getattr(item, "system", None)
+    if not system or str(system).upper() == "UNKNOWN":
+        out.append("system")
+    if kind == "pipe" and getattr(item, "size_in", None) is None:
+        out.append("size")
+    return out
+
+
+def _check_verifiable(kind: str, items: list[Any], *, single: bool = True) -> None:
+    """Refuse to mark incomplete items verified, in the viewer's words: "Set a size before
+    you verify this pipe." for one item (``single``), "2 pipes need a system first." for a
+    selection. ("Verified" means complete: the takeoff would still flag them.)"""
+    blocked = [m for m in (_missing(kind, i) for i in items) if m]
+    if not blocked:
+        return
+    if single and len(blocked) == 1:
+        what = "a system and a size" if len(blocked[0]) > 1 else f"a {blocked[0][0]}"
+        raise InvalidInput(f"Set {what} before you verify this {kind}.")
+    reasons = {r for m in blocked for r in m}
+    need = "a system or size" if len(reasons) > 1 else f"a {next(iter(reasons))}"
+    n = len(blocked)
+    raise InvalidInput(f"{n} {kind}{'' if n == 1 else 's'} {'needs' if n == 1 else 'need'} {need} first.")
 
 
 def _text(v: Any, limit: int) -> Any:
@@ -105,6 +136,8 @@ def update_pipe(session: Session, pipe: Pipe, body: PipeUpdate) -> Pipe:
         pipe.material = _text(data["material"], 200)
     if "notes" in data:
         pipe.notes = data["notes"]
+    if data.get("status") == "verified":
+        _check_verifiable("pipe", [pipe])
     pipe.status = data.get("status") or "edited"
     followed = 0
     if any(k in data for k in ("points", "system", "size_in", "existing")):
@@ -165,6 +198,8 @@ def update_fitting(session: Session, fitting: Fitting, body: FittingUpdate) -> F
         fitting.existing = bool(data["existing"])
     if "tag" in data or "riser" in data:  # component tag / riser facts (app.services.risers)
         risers.apply_fitting_meta(fitting, {k: data[k] for k in ("tag", "riser") if k in data})
+    if data.get("status") == "verified":
+        _check_verifiable("fitting", [fitting])
     fitting.status = data.get("status") or "edited"
     _record_update(session, fitting.sheet, "fitting", fitting, before)
     return fitting
@@ -273,6 +308,9 @@ def apply_bulk(session: Session, sheet: Sheet, body: BulkItems) -> None:
         return
     if body.op == "verify":
         todo = {k: [i for i in v if i.status != "verified"] for k, v in selected.items()}
+        single = sum(len(v) for v in todo.values()) == 1
+        _check_verifiable("pipe", todo["pipe"], single=single)
+        _check_verifiable("fitting", todo["fitting"], single=single)
         before = {i.id: {"status": i.status} for v in todo.values() for i in v[:MAX_BULK_DETAILS]}
         for item in (*pipes, *fittings, *fixtures):
             item.status = "verified"
@@ -422,7 +460,7 @@ def _record_bulk(
         entity_type=kinds[0] if len(kinds) == 1 else "sheet",
         entity_id=items[0][1] if len(items) == 1 else None,
         action=action,
-        summary=summary + audit.followed_suffix(followed).replace(" on it ", " on them "),
+        summary=summary + audit.followed_suffix(followed),
         before=before,
         after=after,
         items=items,

@@ -34,6 +34,7 @@ import type {
   ProjectSettings,
   ProjectUpdate,
   ReanalyzeRequest,
+  ScaleRestore,
   ScaleSet,
   SheetDetail,
   SheetOut,
@@ -402,6 +403,10 @@ export const sheetThumbUrl = (sheetId: string) => apiUrl(`/sheets/${enc(sheetId)
 /** Set scale (direct, preset or two-point calibration). Pipe lengths are recomputed. */
 export const setSheetScale = (sheetId: string, body: ScaleSet) =>
   apiFetch<SheetOut>(`/sheets/${enc(sheetId)}/scale`, { method: 'POST', body });
+
+/** Undo a scale change: put back the sheet's earlier scale state exactly (source, warnings). */
+export const restoreSheetScale = (sheetId: string, body: ScaleRestore) =>
+  apiFetch<SheetOut>(`/sheets/${enc(sheetId)}/scale/restore`, { method: 'POST', body });
 
 export const reanalyzeSheet = (sheetId: string, body: ReanalyzeRequest = {}) =>
   apiFetch<JobOut>(`/sheets/${enc(sheetId)}/reanalyze`, { method: 'POST', body });

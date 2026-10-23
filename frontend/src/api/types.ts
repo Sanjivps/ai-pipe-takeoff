@@ -429,6 +429,23 @@ export interface ScaleSet {
   preset?: string | null;
 }
 
+/** One view's scale in a {@link ScaleRestore}. */
+export interface ViewScale {
+  id: number;
+  scale: ScaleOut;
+}
+
+/**
+ * Put a sheet's scales back as an earlier response showed them (undo of a scale change):
+ * the sheet scale, the listed views' scales and the sheet warnings the change cleared (only
+ * scale warnings come back).
+ */
+export interface ScaleRestore {
+  scale: ScaleOut;
+  views: ViewScale[];
+  warnings: string[];
+}
+
 // -------------------------------------------------------------------- items
 
 export interface PipeOut {

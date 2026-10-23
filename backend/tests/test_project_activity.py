@@ -83,3 +83,37 @@ def test_history_without_a_project_touches_none(client):
     with db.session_scope() as s:
         s.add(AuditEvent(project_id=None, actor_name="Admin", entity_type="user", action="create", summary="Added a user"))
     assert _updated(client, pid) == before
+
+
+def test_commit_listener_hears_the_changed_projects(client, monkeypatch):
+    """After a commit, the listener hears which projects changed (their data or their own
+    row); reads and rolled-back changes report nothing."""
+    from app import project_activity
+    from app.models import Pipe, Project
+
+    pid = client.post("/api/projects", json={"name": "Northgate"}).json()["id"]
+    assert wait_job(client, upload(client, pid, make_pdf(2)).json()["job"]["id"])["status"] == "done"
+    other = client.post("/api/projects", json={"name": "Other"}).json()["id"]
+    sid = client.get(f"/api/projects/{pid}/sheets").json()[0]["id"]
+    pipe = client.get(f"/api/sheets/{sid}").json()["pipes"][0]["id"]
+
+    heard: list[set[str]] = []
+    monkeypatch.setattr(project_activity, "_commit_listener", heard.append)
+
+    client.get(f"/api/projects/{pid}/takeoff")
+    client.get("/api/projects")
+    assert heard == []
+    client.patch(f"/api/pipes/{pipe}", json={"notes": "checked"})
+    assert heard == [{pid}]
+    heard.clear()
+    client.put(f"/api/projects/{other}/settings",
+               json={**client.get(f"/api/projects/{other}/settings").json(), "waste_factor_pct": 12})
+    assert heard == [{other}]
+    heard.clear()
+    with db.new_session() as s:
+        s.get(Pipe, pipe).notes = "not kept"
+        s.get(Project, other).notes = "not kept"
+        s.flush()
+        s.rollback()
+        s.commit()
+    assert heard == []

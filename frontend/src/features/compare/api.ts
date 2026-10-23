@@ -112,7 +112,7 @@ export async function uploadBenchmark(
   return (await response.json()) as BenchmarkDetail;
 }
 
-/** The feasibility report as a standalone HTML page (shown in a sandboxed frame). */
+/** The comparison report as a standalone HTML page (shown in a sandboxed frame). */
 export async function getReportHtml(id: string, signal?: AbortSignal): Promise<string> {
   const response = await send(reportUrl(id), { signal, headers: { Accept: 'text/html' } });
   if (!response.ok) throw await readFailure(response);
@@ -208,8 +208,8 @@ export type CompareDownload = 'xlsx' | 'html' | 'md' | 'source';
 
 export const DOWNLOAD_LABELS: Record<CompareDownload, string> = {
   xlsx: 'comparison workbook',
-  html: 'feasibility report',
-  md: 'feasibility report (Markdown)',
+  html: 'comparison report',
+  md: 'comparison report (Markdown)',
   source: 'uploaded file',
 };
 
@@ -218,9 +218,9 @@ function downloadUrl(id: string, kind: CompareDownload): [string, string] {
     case 'xlsx':
       return [comparisonXlsxUrl(id), 'comparison.xlsx'];
     case 'html':
-      return [reportUrl(id, 'html', true), 'feasibility-report.html'];
+      return [reportUrl(id, 'html', true), 'comparison-report.html'];
     case 'md':
-      return [reportUrl(id, 'md', true), 'feasibility-report.md'];
+      return [reportUrl(id, 'md', true), 'comparison-report.md'];
     case 'source':
       return [benchmarkFileUrl(id), 'manual-takeoff'];
   }
