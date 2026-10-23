@@ -173,3 +173,47 @@ def test_extended_set_notes_match_the_truth():
             want = sorted((k["number"], k["text"]) for k in tp["extra"].get("keyed_notes") or [])
             have = sorted((m["number"], out["blocks"][m["block"]]["items"][m["item"]]["text"]) for m in out["markers"])
             assert have == want, tp["sheet_number"]
+
+
+def test_prefixed_keys_and_markers():
+    """A combined M/E/P set keys its notes per discipline ('P1 ...', 'M2 ...') and draws the
+    markers as 'P-1' in circles and 'M2' in hexagons; one plumbing bubble's note is missing."""
+    s = _Sheet()
+    s.text("PLUMBING NOTES:", 1800, 80, 7.5)
+    s.text("P1 LANDLORD SHALL PROVIDE MINIMUM 4\" SANITARY STUB.", 1800, 96)
+    s.text("TERMINATE WITH FLOOR CLEANOUT.", 1818, 104)
+    s.text("P2 CONNECT NEW 2\" CW TO EXISTING 2\" CW.", 1800, 116)
+    s.text("MECHANICAL NOTES:", 1800, 300, 7.5)
+    s.text("M1 ROUTE CONDENSATE TO NEAREST DRAIN.", 1800, 316)
+    s.text("M2 PROVIDE NEW THERMOSTAT.", 1800, 328)
+    for key, (x, y) in (("P-1", (400, 300)), ("P2", (600, 300)), ("P-3", (800, 300))):
+        s.circle(x, y)
+        s.numbered(key, x, y, 5)
+    s.hexagon(1000, 500)
+    s.numbered("M2", 1000, 500, 5)
+    s.circle(1200, 500)  # a circled 'WC-1' (an equipment tag) is never a note marker
+    s.numbered("WC-1", 1200, 500, 4)
+    out = notes.extract_notes(s.page())
+    blocks = {b["heading"]: b for b in out["blocks"]}
+    assert [(i["number"], i["text"]) for i in blocks["PLUMBING NOTES:"]["items"]] == [
+        ("P1", "LANDLORD SHALL PROVIDE MINIMUM 4\" SANITARY STUB. TERMINATE WITH FLOOR CLEANOUT."),
+        ("P2", "CONNECT NEW 2\" CW TO EXISTING 2\" CW.")]
+    assert blocks["PLUMBING NOTES:"]["kind"] == "keyed" and blocks["MECHANICAL NOTES:"]["kind"] == "keyed"
+    assert sorted((m["number"], m["shape"]) for m in out["markers"]) == [("M2", "hexagon"), ("P1", "circle"),
+                                                                          ("P2", "circle")]
+    assert notes.norm_key("p-12") == "P12" and notes.is_prefixed("P-1") and not notes.is_prefixed("12")
+
+
+def test_unheaded_continuation_column_joins_its_block():
+    s = _Sheet()
+    s.text("PLUMBING GENERAL NOTES:", 100, 100, 7.5)
+    for k in range(1, 4):
+        s.text(f"{k}. GENERAL NOTE NUMBER {k}.", 100, 100 + 14 * k)
+    s.text("4. A NOTE AT THE TOP OF THE NEXT COLUMN.", 260, 101)
+    s.text("5. AND ONE MORE.", 260, 115)
+    s.text("SHEET NOTES:", 800, 100, 7.5)  # another block further right keeps its own items
+    s.text("1. KEYED NOTE.", 800, 114)
+    out = notes.extract_notes(s.page())
+    blocks = {b["heading"]: b for b in out["blocks"]}
+    assert [i["number"] for i in blocks["PLUMBING GENERAL NOTES:"]["items"]] == ["1", "2", "3", "4", "5"]
+    assert [i["number"] for i in blocks["SHEET NOTES:"]["items"]] == ["1"]
