@@ -1084,6 +1084,7 @@ class _Piece:
     y2: float
     angle: float  # family angle (deg, screen ccw)
     thick: float  # binary thickness (px)
+    leader: bool = False  # a slanted piece kept as a pipe label's leader (annotation, never pipe)
 
 
 def _rotation(angle: float, shape: tuple[int, int]) -> tuple[np.ndarray, tuple[int, int]]:
@@ -1265,6 +1266,7 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
         return (pts.reshape(-1, 2) @ inv[:, :2].T + inv[:, 2]).reshape(-1, 2, 2)
 
     lead = slant & (np.abs(slope) <= DRIFT_LEADER_SLOPE)
+    leader = np.zeros(len(keep), dtype=bool)
     if anchors is not None and len(anchors) and lead.any():
         # a leader runs from a pipe label to its pipe at whatever angle the drafter drew it;
         # the label needs it to find the pipe it names
@@ -1274,7 +1276,8 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
         ex, ey = ends[:, :, 0][:, :, None], ends[:, :, 1][:, :, None]
         a = anchors[None, None, :, :]
         inside = (ex >= a[..., 0]) & (ex <= a[..., 2]) & (ey >= a[..., 1]) & (ey <= a[..., 3])
-        keep[li[inside.any(axis=(1, 2))]] = True
+        leader[li[inside.any(axis=(1, 2))]] = True
+        keep |= leader
     ext: list[tuple[float, float, float, float, float, float]] = []
     if cut.any():
         # a long piece that bows (a line on a wavy scan, or one running into a curve): its
@@ -1285,18 +1288,20 @@ def _trace_direction(m8: np.ndarray, rot: float, family: float, min_len: float, 
             mem = order[bounds[k]:bounds[k + 1]]
             ext += _split_bowed(xs[mem], yc[mem], tks[mem], min_len, s)
     slope, mx, my, xa, xb, tk = slope[keep], mx[keep], my[keep], xa[keep], xb[keep], tk[keep]
+    leader = leader[keep]
     if ext:
         es, ex, ey, ea, eb, et = (np.array(v, dtype=np.float64) for v in zip(*ext))
         slope, mx, my = np.r_[slope, es], np.r_[mx, ex], np.r_[my, ey]
         xa, xb, tk = np.r_[xa, ea], np.r_[xb, eb], np.r_[tk, et]
+        leader = np.r_[leader, np.zeros(len(es), dtype=bool)]
     if not len(slope):
         return []
     slope = np.clip(slope, -0.06, 0.06)  # a piece of this family is near-horizontal here
     ya, yb = my + slope * (xa - mx), my + slope * (xb - mx)
     # back to unrotated image coordinates (pixel centres: +0.5 later when converting to pt)
     pts = to_image(np.stack([np.stack([xa, ya], 1), np.stack([xb, yb], 1)], 1))  # (k, 2, 2)
-    return [_Piece(float(p[0, 0]), float(p[0, 1]), float(p[1, 0]), float(p[1, 1]), family, float(t))
-            for p, t in zip(pts, tk)]
+    return [_Piece(float(p[0, 0]), float(p[0, 1]), float(p[1, 0]), float(p[1, 1]), family, float(t), bool(ld))
+            for p, t, ld in zip(pts, tk, leader)]
 
 
 def _line_fit(c: np.ndarray, sx: np.ndarray, sy: np.ndarray, sxx: np.ndarray, sxy: np.ndarray,
@@ -1398,7 +1403,15 @@ class _Line:
 
 
 def _merge_pieces(pieces: Sequence[_Piece], s: float, cap: float) -> list[_Line]:
-    """Merge collinear pieces into strokes and chains of dashes into dashed strokes."""
+    """Merge collinear pieces into strokes and chains of dashes into dashed strokes.
+
+    Leaders kept for a pipe label (:attr:`_Piece.leader`) merge among themselves and go on the
+    annotation layer: the label follows them to its pipe, but they are never pipe."""
+    if any(p.leader for p in pieces):
+        leaders = _merge_pieces([_Piece(p.x1, p.y1, p.x2, p.y2, p.angle, p.thick) for p in pieces if p.leader], s, cap)
+        for ln in leaders:
+            ln.layer = LAYER_ANNO
+        return _merge_pieces([p for p in pieces if not p.leader], s, cap) + leaders
     out: list[_Line] = []
     by_family: dict[float, list[_Piece]] = {}
     for p in pieces:

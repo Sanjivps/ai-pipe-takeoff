@@ -61,7 +61,8 @@ from app.systems import SYSTEMS, TAG_TO_FIXTURE, size_label
 
 from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bend_chains, bridge_dash_runs, bridge_gaps, \
     build_graph, cluster_lines, find_risers, merge_collinear, subgraph
-from .pipe_styles import SegmentTable, StyleVerdict, classify_styles, color_lightness, duct_segments, style_stats
+from .pipe_styles import SegmentTable, StyleVerdict, classify_layer, classify_styles, color_lightness, duct_segments, \
+    style_stats
 from .types import (
     DetectedFitting,
     DetectedPipe,
@@ -655,6 +656,11 @@ class _Detector:
             return []
         a, b = t.xy[:, :2], t.xy[:, 2:]
         usable = ~t.curve & ~t.small_closed & (self.seg_len >= 0.3 * self.tol.text) & ~self.duct
+        # a stroke whose layer says it is not pipe (a wall, a leader, a note) is never what a
+        # pipe label names: the label names the pipe beside it or where its leader points
+        layer_off = np.array([classify_layer(getattr(self.page.styles.get(k), "layer", "") or "")[0] is False
+                              for k in t.keys], dtype=bool)
+        usable &= ~layer_off[t.style]
         votes = []
         for lb in self.labels:
             h = lb.size

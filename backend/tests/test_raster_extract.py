@@ -763,7 +763,7 @@ def test_a_long_pipe_on_a_bowed_scan_stays_whole(dpi):
 def test_a_slanted_stroke_from_a_pipe_label_is_its_leader():
     """A leader is drawn at whatever angle suits the drafter; one a few degrees off the traced
     directions is kept when it starts at a pipe label (the label needs it to find its pipe),
-    and dropped as a slanted line anywhere else."""
+    on the annotation layer, and dropped as a slanted line anywhere else."""
     w, h = int(300 * S), int(200 * S)
     mask = np.zeros((h, w), np.uint8)
     cv2.line(mask, (int(40 * S), int(60 * S)), (int(60 * S), int(62 * S)), 1, 1)  # 6 degrees, from the label
@@ -776,6 +776,10 @@ def test_a_slanted_stroke_from_a_pipe_label_is_its_leader():
 
     assert slanted(None) == []
     assert slanted(label) == [61]
+    # it is annotation: the label follows it to its pipe, but it is never pipe itself
+    pieces = rx._trace_strokes(mask.astype(bool), S, 0.0, label)
+    assert [p.leader for p in pieces if p.angle == 0.0] == [True]
+    assert [ln.layer for ln in rx._merge_pieces(pieces, S, 2.0) if ln.angle == 0.0] == [rx.LAYER_ANNO]
 
 
 def _oval(img, cx, cy, rx_, ry):

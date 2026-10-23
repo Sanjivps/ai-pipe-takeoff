@@ -964,3 +964,15 @@ def test_pen_hint_describes_the_line_in_plain_words():
                                                      "magenta", "red"]
     assert describe_pen(0.5, "", "#7a7a7a") == "thin solid gray line"
     assert describe_pen(1.0, "8 3 0 3", "#0000ff") == "medium dashed blue line"
+
+
+def test_a_label_never_names_a_stroke_whose_layer_says_it_is_not_pipe():
+    """A leader or a wall face drawn next to a pipe label (a scan's SCAN-ANNO leader, a CAD
+    A-WALL line) is not what the label names: its vote goes to the pipe beside it."""
+    for layer in ("A-WALL", "SCAN-ANNO"):
+        pb = PageBuilder()
+        pb.add_line((100, 300), (700, 300), PEN)
+        pb.add_line((100, 291), (700, 291), style_key(0.35, "#000000", "", layer))
+        res = _run(pb, [label(pb, '1"CW', (400, 294.5))])
+        assert _pipe_near(res, (600, 300)).system == "CW", layer
+        assert all(abs(p.points[0][1] - 291) > 1 for p in res.pipes)
