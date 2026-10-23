@@ -1,7 +1,7 @@
 # Scanned drawings: what automatic detection achieves
 
 Measured results of the scanned-sheet front end (`backend/app/pipeline/raster_extract.py`)
-and of the parallel text reading (`ocr_text.PageReader`), 2026-10-21. Numbers only: the
+and of the parallel text reading (`ocr_text.PageReader`), 2026-10-21, updated 2026-10-22. Numbers only: the
 client's drawings are never committed, and neither are renders, crops or per-item dumps.
 
 ## What happens to a scanned sheet
@@ -50,7 +50,8 @@ Full stack through the API, scored like `docs/ACCURACY.md` (counted plan views o
 | same, first pass of 2026-10-22 | 97.8% | 96.6% | 81.7% | 4/4 | 100% / 85.1% | +0.6% | 177 / 135 | 7/7, 6/7, 7/7 |
 | same, 2026-10-21 (first background step) | 93.8% | 91.3% | 77.1% | 4/4 | 92.7% / 80.9% | +0.2% | 187 / 135 | 7/7, 6/7, 7/7 |
 | same, before the background step | 95.9% | 93.4% | 77.6% | 4/4 | 92.7% / 80.9% | +93.8% | 386 / 135 | 7/7, 6/7, 7/7 |
-| `set_extended_raster` (two levels, half size, ~200 dpi) | 94.4% | 92.3% | 72.1% | 3/3 | 100% / 77.3% | +2.7% | 91 / 78 | 7/7, 5/7, 7/7 |
+| `set_extended_raster` (two levels, half size, ~200 dpi; every size change labelled, see below) | 95.3% | 93.9% | 83.3% | 3/3 | 100% / 77.3% | +7.2% | 99 / 78 | 7/7, 5/7, 7/7 |
+| same scan before the size labels were added (scans work alone) | 94.4% | 92.3% | 72.1% | 3/3 | 100% / 77.3% | +2.7% | 91 / 78 | 7/7, 5/7, 7/7 |
 | same, first pass of 2026-10-22 | 94.4% | 92.3% | 72.1% | 3/3 | 100% / 77.3% | +2.5% | 90 / 78 | 7/7, 5/7, 7/7 |
 | same, 2026-10-21 | 77.4% | 65.3% | 61.0% | 3/3 | 51.5% / 77.3% | +110.0% | 130 / 78 | 7/7, 5/7, 7/7 |
 | `set_basic` rasterized at 300 dpi, full size (scratch only) | 97.2% | 97.1% | 93.0% | 4/4 | 100% / 100% | −1.4% | 147 / 135 | 7/7, 5/7, 6/7 |
@@ -58,8 +59,18 @@ Full stack through the API, scored like `docs/ACCURACY.md` (counted plan views o
 | same, before the background step | 96.3% | 95.9% | 92.0% | 4/4 | 97.9% / 97.9% | +7.2% | 354 / 135 | 7/7, 5/7, 6/7 |
 
 False pipe (detected LF on no truth pipe, share of the truth LF): `set_raster` 98.5 % → 6.8 % → 2.9 %,
-`set_extended_raster` 133.7 % → 8.7 %, 300 dpi 11.3 % → 3.1 % → 1.4 %. Per sheet on `set_raster`: P1.0A −4.0 % LF / 90.2 % found, P1.0B
+`set_extended_raster` 133.7 % → 8.7 % (12.4 % on the relabelled scan), 300 dpi 11.3 % → 3.1 % → 1.4 %. Per sheet on `set_raster`: P1.0A −4.0 % LF / 90.2 % found, P1.0B
 −0.4 % / 97.2 %, P1.1 (enlarged restroom plan) +12.7 % / 87.6 %, M1.0 (ductwork) +6.4 % / 99.8 %.
+
+`set_extended_raster` was regenerated on 2026-10-22 with a size label on both sides of every
+size change of its restroom plans (the truth used to state sizes the drawing did not show; the
+truth itself is unchanged). The scans engine alone measures the same on the relabelled scan as
+after integration (+7.1 % LF, 95.2 % found, 12.4 % false pipe, 99 fittings), so the move from
++2.7 % to +7.2 % comes with the relabelled scan (more text and leaders on the half-size
+restroom plans), not from the merge. On
+that scan, `eval_risers.py`: riser marks 9 of 16 found (main: 1), vertical pipe 112.0 LF against
+112.0 (main: 28.0), valves and in-line components 7 of 17 (main: 5), coupling rows 12 of 20 with
+123 couplings against 96 (main: 5 of 20, 124).
 
 Read: on a scan most pipe is found and most of it gets the right system, and the sizes follow
 the labels the OCR can read. The scale notes are read and the half-size print is recognized.
@@ -210,7 +221,11 @@ In brackets: before the background step. Pipe LF is given as scan / reference (t
 being the vector copy read by the same code, itself not a manual takeoff). This table is the
 whole 18-sheet set analyzed before the 2026-10-22 work and was not re-run since (an hour per
 run); the subset comparison in the review pass above (legend and these three sheets, main and
-branch on the same input) is the current measurement.
+branch on the same input) is the current measurement. After all of the 2026-10-22 work was
+merged, the subset measures the same as the scans work alone (P1.0A 1.30x / 48 / 31 / 20 %,
+P1.0B 0.66x / 61 / 47 / 24 %, P1.1 1.25x / 54 / 37 / 28 %, 31 of 37 fixture tags), also against
+a reference re-read with the merged code (18 sheets, 1,203 LF, 419 fittings, 39 fixtures, as
+before).
 
 All 18 sheets were traced; every sheet number and title read on these three sheets matches
 the vector copy. Fixtures on the enlarged plan (P1.1) come from the tags and nearly match

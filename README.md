@@ -116,12 +116,14 @@ nightly verified backups, an optional off-site copy, health checks and JSON logs
 ## Accuracy and limits
 
 - **Synthetic sets** with exact ground truth (vector, rotated, layer-only, exploded, one pen,
-  half-size, outlined text): pipe length within 0.1 %, 100 % of length on the right system,
-  > 99 % right size, fittings within 1 %, fixtures 100 % precision and recall
+  half-size, outlined text, stroked SHX text): pipe length within 0.1 %, 100 % of length on the
+  right system, > 99 % right size, fittings within 1 %, fixtures 100 % precision and recall
   ([docs/ACCURACY.md](docs/ACCURACY.md); CI fails on a regression).
-- **Scans**: at ~170 dpi most pipe is found but outlines are taken for pipe (+94 % LF on the
-  synthetic scan, 2.6–3.6x on the client's plan sheets); at 300 dpi +10 %. Sheet numbers,
-  titles, scales and enlarged-plan fixtures are dependable
+- **Scans**: half-size synthetic scans at ~170–200 dpi measure +0.7 % / +7.2 % LF with 95–98 %
+  of pipe found and 3–12 % false pipe; at 300 dpi −1.4 %. On the client's 170 dpi scan pipe
+  length is 0.7–1.3x our vector reading of the same sheets with about half of it covered, so
+  there detection is a starting point for review. Sheet numbers, titles, scales and
+  enlarged-plan fixtures are dependable
   ([docs/SCANNED.md](docs/SCANNED.md)). The symbol detector is parked until it is retrained on
   reviewed client sheets ([docs/DETECTOR.md](docs/DETECTOR.md)).
 - **Reduced prints** without dimensions get an inferred scale with a warning; the estimator

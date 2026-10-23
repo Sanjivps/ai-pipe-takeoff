@@ -255,9 +255,15 @@ Fixtures = precision / recall. Times are wall-clock upload-to-done on a laptop.
   Building and sheet linework (walls, grid lines, ductwork, fixture / equipment outlines, title
   bars) is set aside as background before the pipe pens are classified; without that step the
   same set measured +93.8 % LF, 95.9 % recall, 98.5 % FP and 386/135 fittings (docs/SCANNED.md).
-* **set_extended_raster**: the extended set printed half size and scanned is much harder than
-  ``set_raster`` (half-size linework at ~200 dpi: thinner pens, smaller labels and tags); the
-  traced sheets over-count pipe (see the FP column) and every item is flagged for review.
+* **set_extended_raster**: the extended set printed half size and scanned at ~200 dpi (thinner
+  pens, tags and riser circles a few pixels across, pipes within a wall's thickness of walls and
+  of each other). Wall faces pair by pen, labels protect only their own stroke, leaders, revision
+  clouds and symbol fragments are set aside, and enlarged-plan callouts close; before that work
+  the same scan measured +110 % LF and 133.7 % FP (docs/SCANNED.md). Every item is flagged for
+  review.
+* **set_extended / set_extended_outlined**: every size change on the restroom plans is labelled
+  on the drawing (the truth used to state sizes the drawing did not show, which capped size at
+  90.6 % / 85.9 %).
 
 {METHODOLOGY}"""
     path.write_text(text, encoding="utf-8")
