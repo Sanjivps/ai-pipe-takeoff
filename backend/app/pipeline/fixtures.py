@@ -1898,6 +1898,7 @@ def _detect_fixtures(
     if symbol_library is None and legend and legend.symbols and page.index in set(legend.source_pages):
         library = build_symbol_library(legend, [page])
     symbol_hits: list[tuple[BBox, float, str]] = []
+    note_marks = _keyed_note_boxes(page) if library else []
     for tpl in library:
         try:
             for bb, sc in match_signature(
@@ -1912,6 +1913,8 @@ def _detect_fixtures(
                     continue  # a logo / notes / title-block graphic, not a plan symbol
                 if _mostly_screened(idx, bb):
                     continue  # drawn in the screened background pen: the architect's, not ours
+                if any(_iou(bb, m) > 0.2 or _contains_pt(m, *_center(bb)) for m in note_marks):
+                    continue  # a keyed-note marker (a number in a hexagon) that looks like a symbol
                 symbol_hits.append((bb, sc, tpl.fixture_type))
         except Exception as exc:
             log.warning("symbol %r matching failed: %s", tpl.label, exc)
@@ -2089,6 +2092,18 @@ def _mostly_screened(idx: _PageIndex, bb: BBox) -> bool:
         return False
     total = float(idx.length[pos].sum())
     return total > 0 and float(idx.length[pos][idx.screened[pos]].sum()) > 0.5 * total
+
+
+def _keyed_note_boxes(page: PageData) -> list[BBox]:
+    """Boxes of the sheet's keyed-note markers (numbers in hexagons / circles whose note is
+    in a keyed-notes block on the sheet)."""
+    try:
+        from app.pipeline import notes
+
+        return [_norm_bbox(m["bbox"]) for m in notes.extract_notes(page)["markers"] if _bbox_ok(m.get("bbox"))]
+    except Exception:  # noqa: BLE001 - notes are a hint here, never fatal
+        log.warning("keyed notes unreadable on page %s", getattr(page, "index", "?"), exc_info=True)
+        return []
 
 
 def _span_size(idx: _PageIndex, t: FixtureTag) -> float:

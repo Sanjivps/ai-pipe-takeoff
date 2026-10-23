@@ -945,3 +945,27 @@ def test_screened_legend_shape_is_not_a_fixture():
     lib = build_symbol_library(legend, [pd])
     out = detect_fixtures(pd, [], legend, [], symbol_library=lib)
     assert [(f.type, round(f.bbox[0])) for f in out] == [("hose_bibb", 100)]
+
+
+def test_keyed_note_marker_is_not_a_symbol_hit():
+    """A keyed-note hexagon looks like a legend glyph drawn the same size (read back from an
+    outlined print its number is only a digit): it is the note's marker, not a fixture."""
+    s = RawSheet(800.0, 600.0)
+
+    def hexa(cx, cy, r=7.0):
+        s.path([(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))) for a in range(0, 360, 60)],
+               "w0.45|#3c3c3c||", closed=True)
+        return (cx - r, cy - r * 0.87, cx + r, cy + r * 0.87)
+
+    sample = hexa(620.0, 100.0)
+    s.text("FLOOR DRAIN (FD)", 640.0, 97.0, 7.0)
+    s.text("KEYED NOTES:", 600.0, 300.0, 7.0)
+    s.text("1. CONNECT TO EXISTING 4\" SANITARY.", 600.0, 312.0, 5.0)
+    hexa(200.0, 200.0)
+    s.text("1", 200.0, 200.0, 5.0, center=True)  # the plan's keyed note 1
+    hexa(300.0, 200.0)  # an untagged symbol of the legend's shape
+    pd = s.page()
+    legend = Legend(symbols=[LegendSymbol(label="FLOOR DRAIN (FD)", bbox=sample, fixture_type="floor_drain",
+                                          abbreviation="FD", page=0)], source_pages=[0])
+    out = detect_fixtures(pd, [], legend, [], symbol_library=build_symbol_library(legend, [pd]))
+    assert [(f.type, round(f.bbox[0])) for f in out] == [("floor_drain", 293)]
