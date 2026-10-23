@@ -189,6 +189,11 @@ def test_self_check():
     ('112"HW', '1/2"HW'),
     ('2"\'\'V', '2"V'),
     ("wC", "WC"),
+    ('4"ST Cl', '4"ST CI'),  # sans-serif I read as l inside capitals
+    ('4"Cl', '4"CI'),
+    ("lAV", "IAV"),
+    ("Clean", "Clean"),  # a lowercase word keeps its l
+    ("l", "l"),
     ("P2.0", "P2.0"),
     ("1.", "1."),
     ("NOTES:", "NOTES:"),
@@ -286,3 +291,29 @@ def test_plan_outlined_fixture_has_no_text_layer():
     assert not page.texts and page.has_vector and ocr_text.needs_ocr(page)
     halfsize = _extract(str(GENERATED / "plan_halfsize.pdf"))
     assert not ocr_text.needs_ocr(halfsize)
+
+
+def test_lone_wide_capitals_are_read_from_their_glyph_outlines(tmp_path, monkeypatch):
+    """A lone letter the detector skips (a schedule's 'W' waste column header) is read from its
+    outline; W and M are wider than they are tall and must not be taken for symbols."""
+    doc = kit.Document()
+    page = doc.new_page(width=200, height=120)
+    for text, x in (("W", 40), ("M", 90), ("V", 140)):
+        page.insert_text((x, 60), text, fontsize=6, fontname="helv")
+    for x in range(10, 190, 20):  # some linework, like a sheet
+        page.draw_line((x, 100), (x + 6, 100), color=(0.6, 0.6, 0.6), width=0.2)
+    path = tmp_path / "lone.pdf"
+    path.write_bytes(outline_text(doc.tobytes(), "lone-test"))
+    p = _extract(str(path))
+    glyphs = np.asarray([(*p.paths[i].bbox, len(p.paths[i].seg_ids)) for i in ocr_text.glyph_outlines(p)],
+                        dtype=float).reshape(-1, 5)
+    assert len(glyphs) == 3
+    png = tmp_path / "lone.png"
+    dpi = pe.render_page(str(path), 0, str(png), 300)
+    import cv2
+    gray = cv2.imread(str(png), cv2.IMREAD_GRAYSCALE)
+    cap = float(np.median(glyphs[:, 3] - glyphs[:, 1]))
+    with ocr_text._ENGINE_LOCK:
+        reads = ocr_text._read_glyph_lines(ocr_text._engine(), gray, dpi / 72.0, glyphs, cap)
+    assert sorted(r.text for r in reads) == ["M", "V", "W"]
+    assert all(r.lone for r in reads)

@@ -233,22 +233,26 @@ def analyze_page(
         lambda: list(fixtures.detect_fixtures(page, tags, legend, views, symbol_library=symbol_library)),
         [],
     )
-    # pipe materials named in labels; fixture schedule vs drawn branch sizes (review flags only)
+    # pipe materials named in labels
     _guard(warnings, "reading the pipe materials", lambda: materials.annotate_pipes(detection.pipes or [], page), 0)
+    # riser marks before the schedule check: a pipe turning up / down at one is a stack, not a
+    # fixture branch (fixture schedule tags and riser notes often sit side by side)
+    report(0.92, f"Finding valves and risers on {label}")
+    riser_marks = _guard(warnings, "reading the riser marks",
+                         lambda: risers.find_riser_marks(page, views, detection.pipes or [], meta), [])
+    # fixture schedule vs drawn branch sizes (review flags only)
     checks = _guard(warnings, "checking the fixture schedule", lambda: schedule_check.check_connections(
-        detection.pipes or [], found_fixtures, legend, views, page=page), [])
+        detection.pipes or [], found_fixtures, legend, views, page=page, risers=riser_marks), [])
     if flag := schedule_check.warning_for(schedule_check.flag_pipes(detection.pipes or [], checks)):
         warnings.append(flag)
 
-    # valves / in-line components on the pipes (a valve fixture becomes one), riser marks, floor levels
-    report(0.92, f"Finding valves and risers on {label}")
+    # valves / in-line components on the pipes (a valve fixture becomes one), floor levels
     extra_fittings: list[Any] = []
     found = _guard(warnings, "finding the valves on the pipes", lambda: components.detect_components(
         page, detection.pipes or [], found_fixtures, views, legend, symbol_library), None)
     if isinstance(found, components.ComponentResult):
         found_fixtures, extra_fittings = list(found.fixtures), list(found.components)
-    extra_fittings += _guard(warnings, "reading the riser marks",
-                             lambda: risers.find_riser_marks(page, views, detection.pipes or [], meta), [])
+    extra_fittings += riser_marks
     levels = _guard(warnings, "reading the floor levels", lambda: risers.find_levels(page), [])
 
     if not scale.pts_per_ft and not scale.nts and not any(getattr(v.scale, "pts_per_ft", None) for v in views):

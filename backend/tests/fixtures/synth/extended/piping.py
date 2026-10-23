@@ -176,8 +176,11 @@ def _restroom(level: str, m: LevelModel) -> None:
 
     # ---- vent: header in the chase (x = 12.85)
     if l1:
-        R(RunDef("vent_h1", "VENT", 2, ((12.85, 2.75), (12.85, 8.0)), simplified=True))
-        R(RunDef("vent_h2", "VENT", 3, ((12.85, 8.0), (12.85, 12.6)), riser_end=True, simplified=True))
+        # the header grows from 2" to 3" toward VS-1: both sizes are called out (a size change
+        # nobody labels cannot be counted)
+        R(RunDef("vent_h1", "VENT", 2, ((12.85, 2.75), (12.85, 8.0)), labels=(L(pref=0.75),), simplified=True))
+        R(RunDef("vent_h2", "VENT", 3, ((12.85, 8.0), (12.85, 12.6)), riser_end=True, labels=(L(pref=0.5),),
+                 simplified=True))
     else:
         R(RunDef("vent2_h", "VENT", 2, ((12.85, 1.2), (12.85, 6.45)), riser_start=True,
                  labels=(L(pref=0.75, text='2"V CI'),), simplified=True))
@@ -193,7 +196,8 @@ def _restroom(level: str, m: LevelModel) -> None:
                  labels=(L(pref=0.62, seg=2),), simplified=True))
     else:
         R(RunDef("cw2_rr1", "CW", 1.25, ((EDGE, 13.3), (11.5, 13.3)), labels=(L(pref=0.6),), simplified=True))
-    R(RunDef(f"cw{p}_rr2", "CW", 1, ((11.5, 13.3), (11.5, 1.65), P["WCM1"]["cw"]), simplified=True))
+    R(RunDef(f"cw{p}_rr2", "CW", 1, ((11.5, 13.3), (11.5, 1.65), P["WCM1"]["cw"]), labels=(L(pref=0.3, seg=0),),
+             simplified=True))
     C(ConnDef("WCM1", "CW", f"cw{p}_rr2"))
     mismatch = MISMATCH[0] == level
     for key, size, end, lab in (("WCW1", 1, P["WCW1"]["cw"], (L(mode="leader", pref=0.75),)),
@@ -211,10 +215,12 @@ def _restroom(level: str, m: LevelModel) -> None:
     if l1:
         R(RunDef("hw_rr1", "HW", 0.75, ((EDGE, 7.0), (23.4, 7.0), (23.4, 12.9), (11.75, 12.9)),
                  labels=(L(pref=0.55, seg=2),), simplified=True))
-        R(RunDef("hwr_in", "HWR", 0.5, ((23.4, 10.2), (EDGE, 10.2)), simplified=True))
+        R(RunDef("hwr_in", "HWR", 0.5, ((23.4, 10.2), (EDGE, 10.2)), labels=(L(mode="leader", pref=0.5),),
+                 simplified=True))
     else:
         R(RunDef("hw2_rr1", "HW", 0.75, ((EDGE, 12.9), (11.75, 12.9)), labels=(L(pref=0.62),), simplified=True))
-    R(RunDef(f"hw{p}_rr2", "HW", 0.5, ((11.75, 12.9), (11.75, 9.8), P["LVM"]["hw"]), simplified=True))
+    R(RunDef(f"hw{p}_rr2", "HW", 0.5, ((11.75, 12.9), (11.75, 9.8), P["LVM"]["hw"]), labels=(L(pref=0.3, seg=0),),
+             simplified=True))
     C(ConnDef("LVM", "HW", f"hw{p}_rr2"))
     R(RunDef(f"hw{p}_lvw", "HW", 0.5, ((11.75, P["LVW"]["hw"][1]), P["LVW"]["hw"])))
     C(ConnDef("LVW", "HW", f"hw{p}_lvw"))

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 import re
 from collections import Counter
@@ -290,6 +291,39 @@ def test_takeoff_totals_match_truth(runs):
     existing = sum(p["length_ft"] for tp in truth["pages"] for p in tp["pipes"] if p["counted"] and p["existing"])
     with_existing = run.takeoff_with_existing["summary"]["total_pipe_ft"]
     assert with_existing - run.takeoff["summary"]["total_pipe_ft"] == pytest.approx(existing, rel=0.03)
+
+
+_FAMILY = {"CI_NOHUB": "Cast Iron", "PVC_SCH40": "PVC", "CU_L": "Copper", "STEEL_SCH40": "Steel"}
+_BASIS_RE = re.compile(r"^(\d+) for ([\d,.]+) LF of (?:vertical )?pipe(?: \(([\d,.]+) plan \+ ([\d,.]+) vertical\))? "
+                       r"at 1 per (\d+(?:\.\d+)?) LF, rounded up(?: \+ (\d+) for (?:a )?fitting ends?)? \((.+) rule\)$")
+
+
+@pytest.mark.parametrize("name", _params(["set_extended", "set_extended_outlined"]))
+def test_couplings_match_the_extended_truth_row_by_row(runs, name):
+    """Every material / system / size coupling row of the extended set equals the truth, and
+    each line's basis states the rule it applied: ceil(LF / stick) + one per fitting end
+    (no-hub only), the numbers adding up to the line's quantity. (The LF itself is the pipe
+    engine's: a few tenths of a foot off the truth on some rows without changing a stick.)"""
+    run = runs(name)
+    truth = load_truth(name)["extended"]["couplings"]
+    want = {(_FAMILY[r["material"]], r["system"], float(r["size_in"])): r for r in truth["rows"]}
+    got = {}
+    for line in run.takeoff["lines"]:
+        if line["item_type"] != "coupling":
+            continue
+        family = next(f for f in _FAMILY.values() if f.upper() in (line["material"] or "").upper())
+        key = (family, line["system"], float(line["size_in"] or 0))
+        assert key not in got, key
+        got[key] = line
+    assert {k: int(v["quantity"]) for k, v in got.items()} == {k: r["couplings"] for k, r in want.items()}
+    for key, line in got.items():
+        m = _BASIS_RE.match(line["basis"])
+        assert m, line["basis"]
+        sticks, lf, stick, ends = int(m[1]), float(m[2].replace(",", "")), float(m[5]), int(m[6] or 0)
+        row = want[key]
+        assert (sticks, ends, stick) == (row["sticks"], row["fitting_ends"], row["stick_ft"]), (key, line["basis"])
+        assert sticks == math.ceil(round(lf / stick, 6)) and sticks + ends == int(line["quantity"])
+        assert (m[6] is not None) == (key[0] == "Cast Iron"), line["basis"]  # fitting ends: no-hub only
 
 
 def test_project_stats_split_new_and_existing(client, runs):

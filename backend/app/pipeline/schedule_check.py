@@ -13,7 +13,9 @@ notes say why, e.g. ``Schedule P2.0: WC CW 1"; drawn 3/4". Check the branch size
 sheet gets one warning with the count.
 
 Fixtures and pipes in riser / detail views and in reference-only views (an area drawn
-enlarged elsewhere) are not checked here - they are checked where they are counted.
+enlarged elsewhere) are not checked here - they are checked where they are counted. A pipe
+end at a riser mark (the pipe turns up / down to another floor there, e.g. ``VS-1`` /
+``3"V UP`` beside a lavatory) is a stack, not a fixture branch, and is not compared.
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from app.pipeline.types import DetectedFixture, DetectedPipe, Legend, View
+from app.pipeline.types import DetectedFitting, DetectedFixture, DetectedPipe, Legend, View
 from app.systems import SYSTEMS, size_label
 
 __all__ = ["Check", "check_connections", "flag_pipes", "FLAG_CONFIDENCE", "warning_for"]
@@ -33,6 +35,9 @@ FLAG_CONFIDENCE = 0.55
 REACH_FT = 3.5
 REACH_PT_NO_SCALE = 63.0  # 3.5 ft at 1/4" = 1'-0"
 _SNAP_PT = 2.5
+#: A pipe end this close to a riser mark's centre turns vertical there: the riser circle's
+#: largest radius plus half a letter (as :func:`app.pipeline.risers.find_riser_marks` reads a turn).
+_RISER_END_EM = 1.3 + 0.5
 
 
 @dataclass
@@ -114,10 +119,17 @@ def _drawn_size(p: DetectedPipe, end: tuple[float, float], texts: Optional[dict[
     return None
 
 
+def _text_height(page: Any) -> float:
+    sizes = sorted(float(t.size) for t in (getattr(page, "texts", None) or []) if t.size and 0.5 <= t.size <= 72.0)
+    return sizes[len(sizes) // 2] if sizes else 6.0
+
+
 def check_connections(pipes: Sequence[DetectedPipe], fixtures: Sequence[DetectedFixture], legend: Optional[Legend],
-                      views: Sequence[View], sheet: Optional[str] = None, page: Any = None) -> list[Check]:
+                      views: Sequence[View], sheet: Optional[str] = None, page: Any = None,
+                      risers: Sequence[DetectedFitting] = ()) -> list[Check]:
     """Every scheduled connection with a labelled branch drawn to it (matches and mismatches).
-    ``page`` (optional) gives the label positions (see :func:`_drawn_size`)."""
+    ``page`` (optional) gives the label positions (see :func:`_drawn_size`); ``risers`` the
+    riser marks of the page (pipe ends there are stacks, not fixture branches)."""
     texts = {t.id: t for t in page.texts} if page is not None and getattr(page, "texts", None) else None
     if legend is None or not legend.fixture_tags:
         return []
@@ -135,6 +147,11 @@ def check_connections(pipes: Sequence[DetectedPipe], fixtures: Sequence[Detected
     if not tags:
         return []
     ends = _free_ends(pipes)
+    marks = [(float(r.x), float(r.y)) for r in risers if (r.type or "") == "riser"]
+    if marks:
+        near = _RISER_END_EM * _text_height(page)
+        ends = [(pi, end) for pi, end in ends
+                if not any(math.hypot(end[0] - mx, end[1] - my) <= near for mx, my in marks)]
     # each free end goes to its nearest scheduled fixture serving that system
     best: dict[tuple[int, str], tuple[float, int, tuple[float, float]]] = {}  # (fixture, system) -> (d, pipe, end)
     for pi, end in ends:

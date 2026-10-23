@@ -279,6 +279,68 @@ def test_riser_circle_at_a_pipe_end_is_a_90_elbow_but_fixture_circles_are_not():
     assert _length(cw.points) == pytest.approx(200, abs=0.01)  # runs to the riser centre
 
 
+def test_riser_note_labels_the_pipe_turning_at_its_circle_not_the_branch_it_sits_on():
+    """'WS-1 / 4"S UP' beside the riser circle at the top of a 4" stack: the note happens to sit
+    on the line of a 3" branch tee-ing into the stack (broken where a water line crosses it).
+    It is about the stack turning up, so the branch stays 3" right up to the tee (no reducer)."""
+    pb = PageBuilder()
+    pb.add_circle((300, 121.4), 3.4, SAN)
+    pb.add_line((300, 124.8), (300, 400), SAN)  # stack: stops at the riser circle's edge
+    pb.add_line((150, 150), (276, 150), SAN)  # 3" branch, broken at the crossing ...
+    pb.add_line((284, 150), (300, 150), SAN)  # ... and on to the stack
+    pb.add_line((280, 100), (280, 250), CW)  # the water line over it
+    labels = [label(pb, '4"S', (305.6, 330), 90), label(pb, '3"W', (200, 144.4)), label(pb, '1"CW', (285.6, 220), 90),
+              label(pb, '4"S UP', (319.7, 147.0), size=6.9)]
+    res = _run(pb, labels)
+    assert _pipe_near(res, (200, 150)).size_in == 3.0
+    assert _pipe_near(res, (292, 150)).size_in == 3.0
+    assert _pipe_near(res, (300, 250)).size_in == 4.0
+    assert _types(res)["reducer"] == 0
+
+
+def _stack_pair(san_pen: str, vent_pen: str) -> PageBuilder:
+    """A waste stack and a vent stack side by side in a chase, riser circles 22 pt apart."""
+    pb = PageBuilder()
+    for x, pen in ((300, san_pen), (322, vent_pen)):
+        pb.add_circle((x, 121.4), 3.4, pen)
+        pb.add_line((x, 124.8), (x, 400), pen)
+    return pb
+
+
+@pytest.mark.parametrize("pens", [(SAN, VENT), (PEN, PEN)], ids=["own-pens", "one-pen"])
+def test_riser_notes_stacked_over_two_stacks_keep_each_stack_its_size(pens):
+    """'4"S UP' over '2"V UP' above a waste and a vent stack 22 pt apart: each note is the same
+    distance from both circles. A note goes to the stack of its system (pens or layers tell);
+    when nothing tells the stacks apart it labels neither, and their own labels stand."""
+    pb = _stack_pair(*pens)
+    labels = [label(pb, '4"S', (305.6, 330), 90), label(pb, '2"V', (327.6, 330), 90),
+              label(pb, '4"S UP', (311, 100)), label(pb, '2"V UP', (311, 109))]
+    res = _run(pb, labels)
+    san, vent = _pipe_near(res, (300, 250)), _pipe_near(res, (322, 250))
+    assert (san.size_in, vent.size_in) == (4.0, 2.0)
+    assert _pipe_near(res, (300, 130)).size_in == 4.0 and _pipe_near(res, (322, 130)).size_in == 2.0
+    if pens[0] != pens[1]:
+        assert (san.system, vent.system) == ("SAN", "VENT")
+    assert _types(res)["reducer"] == 0
+
+
+def test_riser_note_with_a_leader_in_the_piping_pen_does_not_turn_its_leader_into_pipe():
+    """One pen for everything: 'SR-1 / 4"ST UP TO ROOF' sits off to the side with a leader
+    (drawn in the piping pen, arrow at the riser circle). The leader ends at the circle like a
+    pipe would and is the nearer pipe end; it is the note's own leader, not a 4" pipe turning up."""
+    pb = PageBuilder()
+    pb.add_circle((300, 121.4), 3.4, PEN)
+    pb.add_line((300, 124.8), (300, 400), PEN)  # the storm leader
+    pb.add_arrow((314, 126.5), (303.76, 122.77), PEN)  # note leader from the tag, arrow at the circle
+    pb.add_text("SR-1", (325, 129.5))
+    labels = [label(pb, '4"ST', (305.6, 330), 90), label(pb, '4"ST UP TO ROOF', (345, 139))]
+    res = _run(pb, labels)
+    stack = _pipe_near(res, (300, 250))
+    assert stack.size_in == 4.0 and _length(stack.points) == pytest.approx(278.6, abs=0.5)  # to the centre
+    assert [p for p in res.pipes if p is not stack] == []  # the leader is no pipe ...
+    assert _types(res) == Counter({"elbow_90": 1})  # ... and turns no elbow: only the stack turns up
+
+
 def test_leader_label_follows_its_arrow_not_the_nearby_main():
     pb = PageBuilder()
     pb.add_line((300, 300), (700, 300), SAN)
