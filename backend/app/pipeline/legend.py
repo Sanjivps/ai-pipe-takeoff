@@ -34,6 +34,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Iterable, Optional, Sequence
 
 import numpy as np
@@ -83,14 +84,14 @@ RUN_GAP_EM = 1.0  # word gap inside one legend phrase / table cell
 HEADER_RE = re.compile(r"\b(?:LEGENDS?|ABBREVIATIONS?|ABBREV\.?|SYMBOLS?)\b")
 SCHEDULE_RE = re.compile(r"\bSCHEDULES?\b")
 
-PLUMBING_SYSTEMS = frozenset({"SAN", "VENT", "STORM", "CW", "HW", "HWR", "GAS", "CD"})
-HYDRONIC_SYSTEMS = frozenset({"HHW", "CHW", "CNDW", "RL"})
+PLUMBING_SYSTEMS = frozenset({"SAN", "VENT", "STORM", "CW", "HW", "HWR", "GAS", "CD", "ID", "NPW"})
+HYDRONIC_SYSTEMS = frozenset({"HHW", "CHW", "CNDW", "RL", "STEAM", "STEAMC"})
 
 # ================================================================== keyword classifiers
 
 # Media that are piping but not one of our systems -> never classified.
 _SYSTEM_BLOCKERS = re.compile(
-    r"\b(?:FUEL\s+OIL|MEDICAL|OXYGEN|NITROGEN|NITROUS|VACUUM|COMPRESSED\s+AIR|STEAM|FIRE|SPRINKLERS?|CARBON|"
+    r"\b(?:FUEL\s+OIL|MEDICAL|OXYGEN|NITROGEN|NITROUS|VACUUM|COMPRESSED\s+AIR|FIRE|SPRINKLERS?|CARBON|"
     r"EVACUATION|DUCTS?|DIFFUSERS?|GRILLES?|DAMPERS?|AIR\s+VENTS?|ELECTRIC(?:AL)?|CONDUITS?|GROUND(?:ING)?|"
     r"VOLTS?|WIRES?|HOT\s*/\s*CHILLED|CHILLED\s*/\s*HOT|DUAL\s+TEMP\w*|HEAT\s+PUMP)\b"
 )
@@ -111,16 +112,20 @@ _SYSTEM_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\bCONDENSER\s+WATER\b", "CNDW"),
         (r"\bCHILLED\s+WATER\b", "CHW"),
         (r"\bHEATING\s+(?:HOT\s+)?WATER\b|\bHYDRONIC\b|\bHEATING\s+(?:SUPPLY|RETURN)\b|\bHOT\s+WATER\s+HEATING\b", "HHW"),
+        (r"\bSTEAM\b.*\b(?:CONDENSATE|RETURN)\b|\b(?:CONDENSATE|RETURN)\b.*\bSTEAM\b", "STEAMC"),
+        (r"\bSTEAM\b", "STEAM"),
         (r"\bCONDENSATE\b", "CD"),
         (r"\bNATURAL\s+GAS\b|\bPROPANE\b|\bLP\s*GAS\b|\bLPG\b|\bGAS\b", "GAS"),
         (r"\bSTORM\b|\bROOF\s+DRAINS?\b|\bOVERFLOW\b|\bRAIN\s*(?:WATER|LEADERS?)\b|\bDOWNSPOUTS?\b", "STORM"),
         (r"\bTRAP\s+PRIMERS?\b", "CW"),
+        (r"\bNON\s*POTABLE\b", "NPW"),
+        (r"\bINDIRECT\s+(?:DRAIN|WASTE)S?\b", "ID"),
         (r"\b(?:HOT\s+WATER|DHW)\b.*\b(?:RETURN|RECIRC\w*|CIRC\w*)\b|\bRECIRC\w*\b", "HWR"),
         (r"\bHOT\s+WATER\b|\bTEMPERED\s+WATER\b", "HW"),
         (r"\bCOLD\s+WATER\b|\bDOMESTIC\s+WATER\b|\bPOTABLE\s+WATER\b|\bWATER\s+SERVICE\b|\bCITY\s+WATER\b|"
          r"\bSOFT(?:ENED)?\s+WATER\b|\bWATER\s+SUPPLY\b|\bDOMESTIC\b", "CW"),
         (r"\bVENT(?:S|ING)?\b|\bVTR\b", "VENT"),
-        (r"\bSANITARY\b|\bSOIL\b|\bWASTE\b|\bSEWER\b|\bSEWAGE\b|\bGREASE\b|\bINDIRECT\s+(?:DRAIN|WASTE)\b|\bDRAINAGE\b", "SAN"),
+        (r"\bSANITARY\b|\bSOIL\b|\bWASTE\b|\bSEWER\b|\bSEWAGE\b|\bGREASE\b|\bDRAINAGE\b", "SAN"),
     )
 )
 
@@ -891,13 +896,61 @@ _SCHED_COLUMN_SYSTEMS = {
     "HW": "HW", "H.W.": "HW", "DHW": "HW", "HOT": "HW", "HOT WATER": "HW", "DOMESTIC HOT WATER": "HW",
     "TW": "HW", "TEMPERED WATER": "HW", "HWR": "HWR", "HOT WATER RETURN": "HWR",
     "W": "SAN", "WASTE": "SAN", "SAN": "SAN", "SANITARY": "SAN", "SOIL": "SAN", "DRAIN": "SAN", "SOIL/WASTE": "SAN",
-    "WASTE/SOIL": "SAN", "IW": "SAN", "INDIRECT WASTE": "SAN",
+    "WASTE/SOIL": "SAN", "IW": "ID", "INDIRECT WASTE": "ID", "ID": "ID", "INDIRECT DRAIN": "ID",
+    "NPW": "NPW", "NON POTABLE WATER": "NPW",
     "V": "VENT", "VENT": "VENT", "G": "GAS", "GAS": "GAS", "NG": "GAS", "CD": "CD", "CONDENSATE": "CD",
     "RD": "STORM", "STORM": "STORM",
 }
 _TAG_VALUE_RE = re.compile(r"^(?:[A-Z][A-Z0-9]{0,5}(?:[-.][A-Z0-9]{1,4})?|[A-Z]{1,3}\.[A-Z]\.?)$")
 _COMBINED_CELL_RE = re.compile(r"^(?P<tag>[A-Z][A-Z0-9]{0,5}(?:[-.][A-Z0-9]{1,4})?)\s*(?:\s[-–—]|[-–—]\s|:)\s*(?P<desc>.+)$")
 _TAG_LIST_TITLE_RE = re.compile(r"\b(?:FIXTURES?|EQUIPMENT)\s+SCHEDULES?\b")
+
+
+#: Header words OCR may misread by one letter ('FXTURE', 'CONNECTON'): words of
+#: :data:`FUZZY_MIN_LETTERS` letters or more are matched to these within one edit.
+_HEADER_VOCAB = frozenset({
+    "FIXTURE", "FIXTURES", "PLUMBING", "EQUIPMENT", "DESIGNATION", "DESCRIPTION", "MANUFACTURER", "CONNECTION",
+    "CONNECTIONS", "BRANCH", "SCHEDULE", "SCHEDULES", "SYMBOL", "WATER", "WASTE", "SANITARY", "CONDENSATE",
+    "INDIRECT", "DOMESTIC", "TEMPERED", "RETURN", "MODEL", "NUMBER", "REMARKS",
+})
+FUZZY_MIN_LETTERS = 5
+
+
+def _one_edit(a: str, b: str) -> bool:
+    """Whether ``a`` and ``b`` differ by at most one inserted, dropped or changed letter."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    return a[i + 1:] == b[i + 1:] if len(a) == len(b) else a[i:] == b[i + 1:]
+
+
+def _fix_header_words(text: str) -> str:
+    """Header text with one-letter OCR slips in long words undone (``FXTURE`` -> ``FIXTURE``).
+
+    Only words of :data:`FUZZY_MIN_LETTERS` letters or more that are not header words
+    already, only when exactly one header word is one edit away, and never a plural made
+    singular ('SYMBOLS' is a legend heading, not the 'SYMBOL' column)."""
+    def fix(m: re.Match[str]) -> str:
+        w = m.group(0)
+        if len(w) < FUZZY_MIN_LETTERS or w in _HEADER_VOCAB:
+            return w
+        hits = [v for v in _HEADER_VOCAB if _one_edit(w, v) and w.rstrip("S") != v.rstrip("S")]  # plurals stay
+        return hits[0] if len(hits) == 1 else w
+
+    return re.sub(r"[A-Z]+", fix, text)
+
+
+@lru_cache(maxsize=8192)
+def _hdr(text: str) -> str:
+    """A header cell's text: :func:`_clean` plus :func:`_fix_header_words` (cached: sheets
+    repeat their words)."""
+    return _fix_header_words(_clean(text))
 
 
 @dataclass
@@ -919,6 +972,7 @@ class _Table:
     columns: list[_Column]
     rows: list[dict[int, str]]  # column index -> cell text
     row_gaps: list[float]  # vertical distance to the previous row (for continuation lines)
+    sizes_minimum: bool = False  # a note / header says the sizes are minimums
 
 
 def _column_system(name: str) -> Optional[str]:
@@ -973,7 +1027,38 @@ def _schedule_runs(page: PageData) -> list[TextRun]:
     return [r for r in build_text_runs(texts, max_gap_em=0.8, breaker=breaker) if _horizontal(r)]
 
 
+#: Rule-free header rows: cells on the anchor's line (centers within this share of its
+#: height) and of its size (height within :data:`HEADER_HEIGHT_TOL`).
+HEADER_ALIGN_SHARE = 0.35
+HEADER_HEIGHT_TOL = 0.2
+#: Widest gap the walk along a rule-free header crosses: this many pt, or text heights on
+#: sheets lettered larger (a wide description column leaves a wide gap between headers).
+HEADER_MAX_GAP_PT = 150.0
+HEADER_MAX_GAP_EM = 20.0
+#: A table anchored on its system columns (no tag header read) needs this many rows with
+#: a tag and a size.
+SYSTEM_ANCHOR_MIN_ROWS = 2
+_NOTE_ROW_RE = re.compile(r"^NOTES?\b")
+
+
+def _system_header(run: TextRun) -> Optional[str]:
+    """The system a header cell names ('COLD WATER' -> CW), None for other cells."""
+    return _system_header_text(run.text)
+
+
+@lru_cache(maxsize=8192)
+def _system_header_text(text: str) -> Optional[str]:
+    return _column_system(_hdr(text)) if _header_like(text) else None
+
+
+def _same_header_line(a: TextRun, b: TextRun) -> bool:
+    h = max(a.height, 1e-6)
+    return abs(b.cy - a.cy) <= HEADER_ALIGN_SHARE * h and abs(b.height - h) <= HEADER_HEIGHT_TOL * h
+
+
 def _find_tables(ctx: _Ctx) -> list[_Table]:
+    """Schedule tables: anchored on a tag header (TAG / MARK / FIXTURE ...), then on rows of
+    two or more header cells naming systems on one line ('COLD WATER  HOT WATER  WASTE')."""
     tables: list[_Table] = []
     runs = ctx.runs
     if not runs:
@@ -981,7 +1066,7 @@ def _find_tables(ctx: _Ctx) -> list[_Table]:
     rules = _Rules.build(ctx)
     taken: set[int] = set()
     for ai, anchor in enumerate(runs):
-        if ai in taken or not _TAG_HEADER_RE.match(_clean(anchor.text).rstrip(":. ")):
+        if ai in taken or not _TAG_HEADER_RE.match(_hdr(anchor.text).rstrip(":. ")):
             continue
         try:
             table = _table_at(ctx, ai, rules, taken)
@@ -990,10 +1075,79 @@ def _find_tables(ctx: _Ctx) -> list[_Table]:
             continue
         if table is not None:
             tables.append(table)
+    sys_head = {i for i, r in enumerate(runs) if _system_header(r) is not None}
+    for ai in sorted(sys_head):
+        anchor = runs[ai]
+        if ai in taken:
+            continue
+        h = anchor.height
+        reach = max(HEADER_MAX_GAP_PT, HEADER_MAX_GAP_EM * h)
+        mates = [j for j in ctx.runs_in((anchor.bbox[0] - reach, anchor.cy - h, anchor.bbox[2] + reach, anchor.cy + h))
+                 if j != ai and j in sys_head and j not in taken and _same_header_line(anchor, runs[j])]
+        if not mates or not _size_below(ctx, anchor):
+            continue
+        try:
+            trial = set(taken)
+            table = _table_at(ctx, ai, rules, trial, by_system=True)
+        except Exception:
+            logger.debug("schedule table parse failed at %r", anchor.text, exc_info=True)
+            continue
+        if table is not None and _system_table_ok(table):
+            tables.append(table)
+            taken |= trial
     return tables
 
 
-def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int]) -> Optional[_Table]:
+def _size_below(ctx: _Ctx, head: TextRun) -> bool:
+    """A size cell ('1/2"', '2', '-') right under a system header cell, as in a schedule."""
+    h = head.height
+    for i in ctx.runs_in((head.bbox[0] - h, head.bbox[3], head.bbox[2] + h, head.bbox[3] + 4.0 * h)):
+        t = ctx.runs[i].text.strip()
+        if ctx.runs[i].cy > head.bbox[3] and (t in ("-", "--", "–") or parse_size(t, require_unit=False) is not None):
+            return True
+    return False
+
+
+def _system_table_ok(table: _Table) -> bool:
+    """A table found from its system columns must give tags with sizes on several rows."""
+    tag_ci = next((i for i, c in enumerate(table.columns) if c.role == "tag"), None)
+    if tag_ci is None:
+        return False
+    good = 0
+    for row in table.rows:
+        text = row.get(tag_ci, "").strip()
+        if not text or (_norm_tag(text) is None and _split_combined_cell(text) is None):
+            continue
+        if any(c.role == "conn" and row.get(i) and parse_size(row[i].split()[0], require_unit=False) is not None
+               for i, c in enumerate(table.columns)):
+            good += 1
+    return good >= SYSTEM_ANCHOR_MIN_ROWS
+
+
+def _sentence(text: str) -> bool:
+    """Prose, not a header cell: four words or more ending in a full stop, or six or more."""
+    words = _clean(text).split()
+    return len(words) >= 6 or (len(words) >= 4 and words[-1].endswith("."))
+
+
+def _walk_header(runs: list[TextRun], cells: list[int], ai: int) -> list[int]:
+    """The header cells of a rule-free table: walk out from the anchor along its line, over
+    header-like cells only (a sentence of a paragraph beside the table is not a column), and
+    stop at a gap wider than :data:`HEADER_MAX_GAP_PT` / :data:`HEADER_MAX_GAP_EM`."""
+    cells = sorted({i for i in cells if i == ai or not _sentence(runs[i].text)}, key=lambda i: runs[i].bbox[0])
+    if ai not in cells:
+        return []
+    pos = cells.index(ai)
+    reach = max(HEADER_MAX_GAP_PT, HEADER_MAX_GAP_EM * runs[ai].height)
+    lo = hi = pos
+    while hi + 1 < len(cells) and runs[cells[hi + 1]].bbox[0] - max(runs[k].bbox[2] for k in cells[lo:hi + 1]) <= reach:
+        hi += 1
+    while lo > 0 and min(runs[k].bbox[0] for k in cells[lo:hi + 1]) - runs[cells[lo - 1]].bbox[2] <= reach:
+        lo -= 1
+    return cells[lo:hi + 1]
+
+
+def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int], by_system: bool = False) -> Optional[_Table]:
     runs = ctx.runs
     anchor = runs[ai]
     h = anchor.height
@@ -1019,7 +1173,10 @@ def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int]) -> Optional[_T
         band = (anchor.bbox[1] - 0.2 * h, anchor.bbox[3] + 0.2 * h)
     band_runs = [i for i in ctx.runs_in((anchor.bbox[0] - 1500, band[0] - 0.5, anchor.bbox[2] + 1500, band[1] + 0.5))
                  if band[0] - 0.5 <= runs[i].cy <= band[1] + 0.5 and _header_like(runs[i].text)]
-    if below is None:  # stacked header lines directly above ('COLD' over 'WATER')
+    if below is None:
+        # rule-free: header cells on the anchor's own line and of its size ...
+        band_runs = [i for i in band_runs if i == ai or _same_header_line(anchor, runs[i])]
+        # ... plus stacked header lines directly above ('COLD' over 'WATER')
         top = band[0]
         for _ in range(2):
             extra = [i for i in ctx.runs_in((anchor.bbox[0] - 1500, top - 1.6 * h, anchor.bbox[2] + 1500, top))
@@ -1030,36 +1187,26 @@ def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int]) -> Optional[_T
             band_runs += extra
             top = min(runs[i].bbox[1] for i in extra)
         band = (top, band[1])
-    # walk out from the anchor along the band: cells with gaps <= 150 pt belong to the table
     band_runs = sorted(set(band_runs), key=lambda i: runs[i].bbox[0])
     if table_x is not None:
         band_runs = [i for i in band_runs if table_x[0] - 2 <= runs[i].cx <= table_x[1] + 2]
     else:
-        pos = band_runs.index(ai) if ai in band_runs else -1
-        if pos < 0:
+        line = [i for i in band_runs if i == ai or _same_header_line(anchor, runs[i])]
+        kept = _walk_header(runs, line, ai)
+        if not kept:
             return None
-        keep = [ai]
-        right = runs[ai].bbox[2]
-        for i in band_runs[pos + 1 :]:
-            if runs[i].bbox[0] - right > 150.0:
-                break
-            keep.append(i)
-            right = max(right, runs[i].bbox[2])
-        left = runs[ai].bbox[0]
-        for i in reversed(band_runs[:pos]):
-            if left - runs[i].bbox[2] > 150.0:
-                break
-            keep.append(i)
-            left = min(left, runs[i].bbox[0])
-        band_runs = keep
-    columns = _columns_from_header([runs[i] for i in band_runs], anchor)
+        x0, x1 = min(runs[i].bbox[0] for i in kept), max(runs[i].bbox[2] for i in kept)
+        # stacked lines count where they sit over the kept cells
+        band_runs = kept + [i for i in band_runs if i not in line and x0 - 2 <= runs[i].cx <= x1 + 2]
+    columns = _columns_from_header([runs[i] for i in band_runs], anchor, data_tag=by_system)
     if len(columns) < 2:
         return None
     roles = {c.role for c in columns}
     if not ({"desc", "conn"} & roles or "maker" in roles):
         return None
     if table_x is None:
-        table_x = (columns[0].x0 - 40.0, columns[-1].x1 + 60.0)
+        left = columns[0].x0 - (150.0 if by_system and not columns[0].name else 40.0)
+        table_x = (left, columns[-1].x1 + 60.0)
     _set_boundaries(columns, table_x)
     taken.update(band_runs)
     # --- title: a SCHEDULE line just above the header
@@ -1069,9 +1216,11 @@ def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int]) -> Optional[_T
         if r.cy < band[0] and SCHEDULE_RE.search(_clean(r.text)) and band[0] - r.bbox[3] <= 6.0 * h + 30:
             title, title_bbox = _clean_phrase(r.raw_text), r.bbox
             break
-    # --- data rows
-    body = [i for i in ctx.runs_in((table_x[0] - 5, band[1], table_x[1] + 5, band[1] + 2500))
-            if runs[i].cy > band[1] and table_x[0] - 5 <= runs[i].cx <= table_x[1] + 5 and i not in taken]
+    # --- data rows (runs past the table's x-range are not cells)
+    unnamed_tag = next((k for k, c in enumerate(columns) if c.role == "tag" and not c.name), None)
+    data_x0 = table_x[0] if unnamed_tag is None else columns[unnamed_tag + 1].lo - h
+    body = [i for i in ctx.runs_in((data_x0 - 5, band[1], table_x[1] + 5, band[1] + 2500))
+            if runs[i].cy > band[1] and data_x0 - 5 <= runs[i].cx <= table_x[1] + 5 and i not in taken]
     body.sort(key=lambda i: runs[i].cy)
     rows: list[dict[int, str]] = []
     row_gaps: list[float] = []
@@ -1079,7 +1228,12 @@ def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int]) -> Optional[_T
     last_y = band[1]
     for i in body:
         r = runs[i]
+        text = _clean(r.text)
         if row_ids and abs(r.cy - runs[row_ids[-1][0]].cy) <= 0.45 * max(r.height, h):
+            if _NOTE_ROW_RE.match(text):  # 'NOTE:' anywhere in a row ends the table there
+                row_ids.pop()
+                row_gaps.pop()
+                break
             row_ids[-1].append(i)
             continue
         gap = r.cy - last_y
@@ -1087,24 +1241,57 @@ def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int]) -> Optional[_T
             limit = max(4.5 * h, 3.0 * float(np.median(row_gaps[1:])))
         else:
             limit = max(6.0 * h, 40.0)
-        if gap > limit or re.match(r"^NOTES?\b", _clean(r.text)) or _TAG_HEADER_RE.match(_clean(r.text).rstrip(":. ")):
+        if gap > limit or _NOTE_ROW_RE.match(text) or _TAG_HEADER_RE.match(text.rstrip(":. ")):
             break
         row_ids.append([i])
         row_gaps.append(gap)
         last_y = r.cy
         if len(row_ids) >= 300:
             break
-    for ids in row_ids:
+    labels = _row_labels(ctx, row_ids, data_x0, h, taken) if unnamed_tag is not None else {}
+    for k, ids in enumerate(row_ids):
         cells: dict[int, list[str]] = defaultdict(list)
         for i in sorted(ids, key=lambda k: runs[k].bbox[0]):
             ci = _assign_column(columns, runs[i].bbox)
-            if ci is not None:
+            if ci is not None and ci != unnamed_tag:
                 cells[ci].append(_clean_phrase(runs[i].raw_text))
-        rows.append({k: " ".join(v) for k, v in cells.items()})
+        if k in labels:
+            cells[unnamed_tag] = [_clean_phrase(runs[labels[k]].raw_text)]
+            ids.append(labels[k])
+        rows.append({c: " ".join(v) for c, v in cells.items()})
         taken.update(ids)
-    y1 = runs[row_ids[-1][0]].bbox[3] if row_ids else band[1]
-    return _Table(bbox=(table_x[0], band[0], table_x[1], y1), title=title, title_bbox=title_bbox,
+    x0 = min([table_x[0]] + [runs[i].bbox[0] for i in labels.values()])
+    y1 = max(runs[i].bbox[3] for i in row_ids[-1]) if row_ids else band[1]
+    return _Table(bbox=(x0, band[0], table_x[1], y1), title=title, title_bbox=title_bbox,
                   columns=columns, rows=rows, row_gaps=row_gaps)
+
+
+#: How far left of a table's first size column its row labels are looked for (text heights).
+ROW_LABEL_REACH_EM = 60.0
+
+
+def _row_labels(ctx: _Ctx, row_ids: list[list[int]], x_data: float, h: float, taken: set[int]) -> dict[int, int]:
+    """Row index -> the run labelling that row: for a table found from its system columns
+    without a tag header over its tag column. The label is the run on the row's line just
+    left of the first size column; labels share their left edge (a left-aligned column), so
+    a run that does not line up with the others (a paragraph beside the table) is not one."""
+    runs = ctx.runs
+    found: dict[int, int] = {}
+    for k, ids in enumerate(row_ids):
+        cy = float(np.median([runs[i].cy for i in ids]))
+        best = None
+        for i in ctx.runs_in((x_data - ROW_LABEL_REACH_EM * h, cy - h, x_data, cy + h)):
+            r = runs[i]
+            if i in taken or r.bbox[2] > x_data or abs(r.cy - cy) > 0.45 * max(r.height, h):
+                continue
+            if best is None or r.bbox[2] > runs[best].bbox[2]:
+                best = i
+        if best is not None:
+            found[k] = best
+    if len(found) < 2:
+        return found
+    left = float(np.median([runs[i].bbox[0] for i in found.values()]))
+    return {k: i for k, i in found.items() if abs(runs[i].bbox[0] - left) <= 2.0 * h}
 
 
 def _extend_rule(rules: _Rules, y: float, span: tuple[float, float]) -> tuple[float, float]:
@@ -1126,7 +1313,11 @@ def _header_like(text: str) -> bool:
     return bool(s) and len(s) <= 40 and bool(re.search(r"[A-Z]", s)) and not re.search(r"\d\s*/\s*\d|\d\"", s)
 
 
-def _columns_from_header(cells: list[TextRun], anchor: TextRun) -> list[_Column]:
+def _columns_from_header(cells: list[TextRun], anchor: TextRun, data_tag: bool = False) -> list[_Column]:
+    """Columns of a header row with their roles. With ``data_tag`` (a table found from its
+    system columns) and no tag header, the leftmost column before the system columns holds
+    the tags; when there is none, an unnamed tag column is added on the left (the caller
+    checks that its cells give tags)."""
     # drop group headers spanning several sub-columns ('CONNECTIONS' over 'CW HW W V')
     keep = []
     for c in cells:
@@ -1144,11 +1335,19 @@ def _columns_from_header(cells: list[TextRun], anchor: TextRun) -> list[_Column]
         else:
             cols.append(([c], c.bbox[0], c.bbox[2]))
     columns = [
-        _Column(name=" ".join(_clean(m.text) for m in sorted(members, key=lambda r: r.cy)), x0=x0, x1=x1)
+        _Column(name=" ".join(_hdr(m.text) for m in sorted(members, key=lambda r: r.cy)), x0=x0, x1=x1)
         for members, x0, x1 in sorted(cols, key=lambda t: t[1])
     ]
     # the tag column: TAG / MARK / SYMBOL outrank FIXTURE NO., which outranks FIXTURE (TYPE)
     ranked = [(p, k) for k, c in enumerate(columns) if (p := _tag_priority(c.name)) is not None]
+    if not ranked and data_tag and columns:
+        first_conn = next((k for k, c in enumerate(columns) if _column_system(c.name)), None)
+        if first_conn is None:
+            return []
+        if first_conn == 0:
+            x = columns[0].x0
+            columns.insert(0, _Column(name="", x0=x - 1.0, x1=x - 0.5))
+        ranked = [(9, 0)]
     if not ranked:
         return []
     tag_k = min(ranked)[1]
@@ -1261,7 +1460,7 @@ def _records_from_table(table: _Table) -> dict[str, FixtureTagInfo]:
                 if size is not None:
                     connections[c.system] = max(size, connections.get(c.system, 0.0))
         info = FixtureTagInfo(tag=tag, fixture_type=_fixture_type_for(tag, desc, table.title), description=desc,
-                              connections=connections)
+                              connections=connections, sizes_minimum=table.sizes_minimum and bool(connections))
         if tag in out:
             _merge_tag_info(out[tag], info)
         else:
@@ -1338,6 +1537,8 @@ def _parse_schedules(page: PageData, base: Optional[_Ctx] = None) -> dict[str, F
     runs = _schedule_runs(page)
     ctx = base.with_runs(runs) if base is not None else _Ctx.build(page, runs=runs)
     tables = _find_tables(ctx)
+    for t in tables:
+        t.sizes_minimum = _sizes_are_minimum(ctx, t)
     found = [rec for t in tables for rec in _records_from_table(t).items()]
     found += list(_tag_list_records(ctx, tables).items())
     out: dict[str, FixtureTagInfo] = {}
@@ -1349,8 +1550,29 @@ def _parse_schedules(page: PageData, base: Optional[_Ctx] = None) -> dict[str, F
     return out
 
 
+_MINIMUM_RE = re.compile(r"\bSIZES?\b.*\bMIN(?:IMUM|\.)|\bMIN(?:IMUM|\.)?\s+(?:BRANCH\s+|PIPE\s+|CONN(?:ECTION)?\.?\s+)*SIZES?\b")
+#: How far below a table its notes are read (font heights, plus a fixed margin in pt).
+MINIMUM_NOTE_EM = 12.0
+
+
+def _sizes_are_minimum(ctx: _Ctx, table: _Table) -> bool:
+    """Whether the table's title, headers or the notes just below it say its sizes are
+    minimums ('PIPE SIZES SHOWN ARE MINIMUM', 'MIN. BRANCH SIZE')."""
+    if any(_MINIMUM_RE.search(c.name) for c in table.columns) or _MINIMUM_RE.search(_clean(table.title or "")):
+        return True
+    x0, _y0, x1, y1 = table.bbox
+    h = float(np.median([r.height for r in ctx.runs])) if ctx.runs else 4.0
+    for i in ctx.runs_in((x0, y1, x1, y1 + MINIMUM_NOTE_EM * h + 20.0)):
+        r = ctx.runs[i]
+        if x0 <= r.bbox[0] <= x1 and r.cy > y1 and _MINIMUM_RE.search(_clean(r.text)):
+            return True
+    return False
+
+
 def _merge_tag_info(into: FixtureTagInfo, other: FixtureTagInfo) -> None:
     """Fill gaps of ``into`` from ``other`` (connections, description, a specific fixture type)."""
+    if other.connections and not into.connections:
+        into.sizes_minimum = other.sizes_minimum
     for k, v in other.connections.items():
         into.connections.setdefault(k, v)
     if not into.description and other.description:

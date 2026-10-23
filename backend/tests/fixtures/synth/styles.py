@@ -9,7 +9,7 @@ sheet builders.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, Optional
 
 RGB = tuple[float, float, float]
 PenMode = Literal["distinct", "mono", "same"]
@@ -143,6 +143,21 @@ class RenderOptions:
     #: Architectural dimension strings on the plans (off: nothing to measure the scale from,
     #: like the client's plumbing sheets).
     dimensions: bool = True
+    # --- drafting conventions seen on the client's set (Track G); off by default, so the
+    # committed variants are byte-identical.
+    #: clear space (pt) between an inline label and the broken pipe ends (None: network.GAP_PAD);
+    #: ~0.5 puts the pipe end right against the label's first character ('1 1/2"CW')
+    label_gap_pt: Optional[float] = None
+    #: P2.0 fixture connection schedule: "ruled" (CAD table), "rulefree" (text only, no rules)
+    schedule_style: str = "ruled"
+    #: tag and description in one 'FIXTURE' column ('WC - WATER CLOSET ...')
+    schedule_combined: bool = False
+    #: one letter dropped in a long header word ('FXTURE' / 'DESCRIPTON'), as OCR reads it
+    schedule_header_typo: bool = False
+    #: a paragraph tag list ('TMV  THERMOSTATIC MIXING VALVE ...') right beside the schedule
+    schedule_paragraph: bool = False
+    #: MP1.0 legend also lists indirect drain (ID), non-potable water (NPW) and steam (LPS)
+    legend_extra_systems: bool = False
 
     def pen(self, role: str) -> Pen:
         if role.startswith("pipe:"):

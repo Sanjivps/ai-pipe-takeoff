@@ -821,7 +821,7 @@ _SCAN_LABEL_RE = re.compile(
 #: A fraction whose slash was lost ('34"CW' is 3/4"): the digits -> the fraction.
 _LOST_SLASH = {"14": "1/4", "34": "3/4", "38": "3/8", "18": "1/8", "58": "5/8", "78": "7/8", "12": "1/2"}
 #: Systems whose pipe is small: '12"CW' read from a scan is 1/2" (12" water is not drawn so).
-_SMALL_PIPE_SYSTEMS = frozenset({"CW", "HW", "HWR", "GAS", "CD", "RL"})
+_SMALL_PIPE_SYSTEMS = frozenset({"CW", "HW", "HWR", "GAS", "CD", "RL", "ID", "NPW", "STEAMC"})
 
 
 #: An architectural scale note as a scan reads it: marks lost or read as degree signs.

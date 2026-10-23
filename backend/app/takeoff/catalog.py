@@ -20,11 +20,15 @@ SAN, VENT, STORM       PVC DWV Sch 40 (ASTM D2665 fittings)   20          Common
 CW, HW, HWR            Copper Type L (ASTM B88)               20          Hard-drawn straight lengths.
 GAS                    Black Steel Sch 40 (ASTM A53)          21          Threaded <= 2", welded above.
 CD                     PVC Sch 40 (ASTM D1785 pipe)           20          Copper DWV / Type M is a common alternate.
+ID                     Copper Type L (ASTM B88)               20          Indirect / relief drains to a receptor.
+NPW                    Copper Type L (ASTM B88)               20
 HHW, CHW  <= 2"        Copper Type L (ASTM B88)               20          Typical hydronic spec split:
 HHW, CHW  >  2"        Black Steel Sch 40 (ASTM A53)          21          copper 2" and smaller, steel above.
 CNDW                   Black Steel Sch 40 (ASTM A53)          21
 RL                     ACR Copper (ASTM B280)                 20          Hard-drawn lengths; small line sets are
                                                                           often bought as 50' soft coils instead.
+STEAM                  Black Steel Sch 40 (ASTM A53)          21          LPS / MPS / HPS supply.
+STEAMC                 Black Steel Sch 80 (ASTM A53)          21          Condensate return (LPC / MPC / HPC).
 UNKNOWN                Unspecified                            20          Classify the pipe to get a material.
 =====================  =====================================  ==========  =======================================
 
@@ -71,6 +75,7 @@ _PVC_40 = "PVC Sch 40"
 _COPPER_L = "Copper Type L (ASTM B88)"
 _BLACK_STEEL = "Black Steel Sch 40 (ASTM A53)"
 _ACR = "ACR Copper (ASTM B280)"
+_BLACK_STEEL_80 = "Black Steel Sch 80 (ASTM A53)"
 
 
 def default_materials() -> list[MaterialRule]:
@@ -85,11 +90,15 @@ def default_materials() -> list[MaterialRule]:
         rules.append(MaterialRule(system=system, material=_COPPER_L, stick_length_ft=20.0))
     rules.append(MaterialRule(system="GAS", material=_BLACK_STEEL, stick_length_ft=21.0))
     rules.append(MaterialRule(system="CD", material=_PVC_40, stick_length_ft=20.0))
+    rules.append(MaterialRule(system="ID", material=_COPPER_L, stick_length_ft=20.0))
+    rules.append(MaterialRule(system="NPW", material=_COPPER_L, stick_length_ft=20.0))
     for system in ("HHW", "CHW"):
         rules.append(MaterialRule(system=system, max_size_in=2.0, material=_COPPER_L, stick_length_ft=20.0))
         rules.append(MaterialRule(system=system, min_size_in=2.0, material=_BLACK_STEEL, stick_length_ft=21.0))
     rules.append(MaterialRule(system="CNDW", material=_BLACK_STEEL, stick_length_ft=21.0))
     rules.append(MaterialRule(system="RL", material=_ACR, stick_length_ft=20.0))
+    rules.append(MaterialRule(system="STEAM", material=_BLACK_STEEL, stick_length_ft=21.0))
+    rules.append(MaterialRule(system="STEAMC", material=_BLACK_STEEL_80, stick_length_ft=21.0))
     rules.append(MaterialRule(system="UNKNOWN", material=UNSPECIFIED_MATERIAL, stick_length_ft=20.0))
     return rules
 

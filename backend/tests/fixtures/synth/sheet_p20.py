@@ -50,12 +50,33 @@ _COLS = [("TAG", 54.0, "c"), ("DESCRIPTION", 330.0, "l"), ("CW", 50.0, "c"), ("H
 _SYS_COLS = ["CW", "HW", "SAN", "VENT"]
 
 
+#: Paragraph tag list drawn beside the schedule (RenderOptions.schedule_paragraph).
+PARAGRAPH_TAGS: list[tuple[str, str, str]] = [
+    ("TMV", "mixing_valve", "THERMOSTATIC MIXING VALVE: LEAD FREE, ASSE 1070, UNDER EACH LAVATORY."),
+    ("WHA", "other", "WATER HAMMER ARRESTER: PDI SIZE A UNLESS SHOWN OTHERWISE ON THE PLANS."),
+    ("WC", "water_closet", "WATER CLOSET: FLOOR MOUNTED, FLUSH VALVE, ELONGATED BOWL, SEE SCHEDULE."),
+]
+
+
 def build(sc: "SheetContext") -> None:
     area = frame(sc, SHEET_NUMBER, TITLE_LINES)
     x0, y0 = area[0] + 40.0, area[1] + 40.0
-    rows = [[tag, desc] + [size_text(conn[s]) if s in conn else "-" for s in _SYS_COLS]
-            for tag, _, desc, conn in SCHEDULE]
-    tb = table(sc, x0, y0, "PLUMBING FIXTURE CONNECTION SCHEDULE", _COLS, rows)
+    opts = sc.opts
+    cols = _COLS
+    if opts.schedule_combined:  # 'WC - WATER CLOSET ...' in one FIXTURE column
+        rows = [[f"{tag} - {desc}"] + [size_text(conn[s]) if s in conn else "-" for s in _SYS_COLS]
+                for tag, _, desc, conn in SCHEDULE]
+        cols = [("FIXTURE", 384.0, "l")] + _COLS[2:]
+    else:
+        rows = [[tag, desc] + [size_text(conn[s]) if s in conn else "-" for s in _SYS_COLS]
+                for tag, _, desc, conn in SCHEDULE]
+    if opts.schedule_header_typo:  # one letter lost in the long header word
+        cols = [({"FIXTURE": "FXTURE", "DESCRIPTION": "DESCRIPTON"}.get(h, h), w, a) for h, w, a in cols]
+    if opts.schedule_paragraph:
+        _paragraph_tags(sc, x0, y0 + 30.0)
+        x0 += 330.0
+    tb = table(sc, x0, y0, "PLUMBING FIXTURE CONNECTION SCHEDULE", cols, rows,
+               rules=opts.schedule_style != "rulefree")
     notes_block(sc, x0, tb[3] + 22.0, 560.0, "NOTES:", [
         "PIPE SIZES SHOWN ARE MINIMUM BRANCH SIZES TO EACH FIXTURE.",
         "PROVIDE STOPS ON ALL SUPPLIES. PROVIDE INSULATION KITS ON EXPOSED LAVATORY PIPING (ADA).",
@@ -75,6 +96,17 @@ def build(sc: "SheetContext") -> None:
     ]
     _trap_primer_detail(sc, (x0 + 700.0, y0 + 30.0))
     _water_heater_detail(sc, (x0 + 1250.0, y0 + 30.0))
+
+
+def _paragraph_tags(sc: "SheetContext", x: float, y: float) -> None:
+    """'PLUMBING FIXTURES:' then rows 'TAG   DESCRIPTION' (a paragraph schedule)."""
+    sc.cv.text((x, y), "PLUMBING FIXTURE SCHEDULE:", 7.5, role="note", bold=True)
+    yy = y + 16.0
+    for tag, _ftype, desc in PARAGRAPH_TAGS:
+        sc.cv.text((x, yy), tag, 6.5, role="note")
+        sc.cv.text((x + 40.0, yy), desc, 6.0, role="note")
+        yy += 12.0
+    sc.truth.extra["paragraph_tags"] = [{"tag": t, "fixture_type": f} for t, f, _d in PARAGRAPH_TAGS]
 
 
 def _detail_view(sc: "SheetContext", title: str, number: str, origin: Pt) -> "ViewContext":

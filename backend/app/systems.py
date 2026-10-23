@@ -28,20 +28,29 @@ SYSTEMS: dict[str, System] = {
     s.code: s
     for s in [
         System("SAN", "Sanitary / Waste", "drainage", "#624230",
-               ("S", "SAN", "SS", "W", "WASTE", "SANITARY", "SOIL", "SW", "IW", "INDIRECT WASTE", "GW", "GREASE WASTE", "AW")),
+               ("S", "SAN", "SS", "W", "WASTE", "SANITARY", "SOIL", "SW", "GW", "GREASE WASTE", "AW")),
         System("VENT", "Vent", "vent", "#15803D", ("V", "VENT", "VTR", "SV")),
         System("STORM", "Storm / Roof Drain", "drainage", "#4F46E5",
                ("ST", "STM", "SD", "RD", "STORM", "ORD", "OD", "OVERFLOW", "ROOF DRAIN")),
-        System("CW", "Domestic Cold Water", "water", "#2563EB",
-               ("CW", "DCW", "COLD WATER", "T", "TP", "TRAP PRIMER", "NPW", "PW")),
+        System("CW", "Domestic Cold Water", "water", "#2563EB", ("CW", "DCW", "COLD WATER", "T", "TP", "TRAP PRIMER", "PW")),
         System("HW", "Domestic Hot Water", "water", "#DC2626", ("HW", "DHW", "HOT WATER", "TW", "TEMPERED WATER", "TMW")),
         System("HWR", "Hot Water Return", "water", "#DB2777", ("HWR", "HWC", "RHW", "DHWR", "HOT WATER RETURN", "RECIRC")),
         System("GAS", "Natural Gas", "gas", "#A16207", ("G", "NG", "GAS", "NATURAL GAS", "LPG", "MPG", "LP")),
         System("CD", "Condensate Drain", "drainage", "#0F766E", ("CD", "COND", "CONDENSATE", "D")),
+        # Indirect drain: equipment / relief drains spilling over an air gap into a receptor
+        # (never joined to the sanitary system); priced apart from waste pipe.
+        System("ID", "Indirect Drain", "drainage", "#4D7C0F", ("ID", "INDIRECT DRAIN", "INDIRECT DRAINS", "IW", "INDIRECT WASTE")),
+        # Non-potable water: a water-family system of its own, priced apart from domestic water.
+        # (Trap primer tubing 'T' stays with cold water until the client says how it is priced.)
+        System("NPW", "Non-Potable Water", "water", "#9D174D", ("NPW", "NON POTABLE WATER", "NONPOTABLE WATER")),
         System("HHW", "Heating Hot Water", "hydronic", "#EA580C", ("HHW", "HHWS", "HHWR", "HWS", "HWRH", "HTG")),
         System("CHW", "Chilled Water", "hydronic", "#0891B2", ("CHW", "CHWS", "CHWR")),
         System("CNDW", "Condenser Water", "hydronic", "#164E63", ("CWS", "CWR", "CNDW")),
         System("RL", "Refrigerant", "hydronic", "#9333EA", ("RL", "RS", "RG", "REF", "REFRIGERANT")),
+        # Steam (low / medium / high pressure) and its condensate return (humidifiers, coils).
+        System("STEAM", "Steam", "hydronic", "#991B1B", ("STEAM", "LPS", "MPS", "HPS", "STEAM SUPPLY")),
+        System("STEAMC", "Steam Condensate", "hydronic", "#86198F",
+               ("LPC", "MPC", "HPC", "STEAM CONDENSATE", "STEAM CONDENSATE RETURN")),
         System("UNKNOWN", "No system", "other", "#6B7280", ()),
     ]
 }

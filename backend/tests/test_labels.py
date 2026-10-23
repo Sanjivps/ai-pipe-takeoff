@@ -96,7 +96,12 @@ POSITIVE = [
     ('4"ST', 4.0, "STORM", False, {}),
     ('4"SD', 4.0, "STORM", False, {}),
     ('4"RD', 4.0, "STORM", False, {}),
-    ('2"IW', 2.0, "SAN", False, {}),
+    ('2"IW', 2.0, "ID", False, {}),
+    ('1"ID', 1.0, "ID", False, {}),  # indirect drain (its own system)
+    ('3/4"LPS', 0.75, "STEAM", False, {}),
+    ('1/2"LPC', 0.5, "STEAMC", False, {}),
+    ('1/2"NPW', 0.5, "NPW", False, {}),
+    ('1/2"T', 0.5, "CW", False, {}),  # trap primer stays with cold water (client question)
     ('3"GW', 3.0, "SAN", False, {}),
     ('1"NG', 1.0, "GAS", False, {}),
     ('2"CHWS', 2.0, "CHW", False, {}),
@@ -141,6 +146,8 @@ POSITIVE = [
 ]
 
 NEGATIVE = [
+    "2V",  # a whole number glued to a system without its inch mark: restored only by OCR evidence
+    "4S",
     # dimensions
     "12'-0\"",
     "12’-0”",

@@ -10,10 +10,11 @@ if TYPE_CHECKING:
 
 
 def table(sc: "SheetContext", x: float, y: float, title: str, columns: Sequence[tuple[str, float, str]],
-          rows: Sequence[Sequence[str]], *, row_h: float = 19.0, size: float = 6.5) -> BBox:
+          rows: Sequence[Sequence[str]], *, row_h: float = 19.0, size: float = 6.5, rules: bool = True) -> BBox:
     """Draw a schedule. ``columns`` = (header, width, align 'l'|'c'). Returns the table bbox.
 
-    Layout: title bar, header row, body rows; all rules are line segments of one path."""
+    Layout: title bar, header row, body rows; all rules are line segments of one path
+    (``rules=False``: text only, as tables exported without their grid)."""
     cv = sc.cv
     pen = sc.pen("table")
     width = sum(w for _, w, _ in columns)
@@ -29,7 +30,7 @@ def table(sc: "SheetContext", x: float, y: float, title: str, columns: Sequence[
     for _, w, _ in columns[:-1]:
         cx += w
         segs.append(((cx, y_head), (cx, y_end)))
-    for a, b in segs:
+    for a, b in segs if rules else ():
         cv.line(a, b, pen)
     cv.text((x + width / 2, y + title_h / 2), title, 10.0, anchor="c", valign="mid", role="table", bold=True)
     cx = x

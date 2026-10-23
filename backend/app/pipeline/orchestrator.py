@@ -371,7 +371,8 @@ def _llm_legend(
             wants_legend = meta.sheet_type == "legend" or (meta.sheet_type == "cover" and not has_legend_sheet)
             wants_schedule = meta.sheet_type == "schedule"
             need_legend = wants_legend and not _has_legend_content(part)
-            need_schedule = wants_schedule and not part.fixture_tags
+            # a paragraph tag list does not make the schedule read: only rows with sizes do
+            need_schedule = wants_schedule and not any(t.connections for t in part.fixture_tags.values())
             if need_legend or need_schedule:
                 todo.append((page, need_legend, need_schedule))
         for k, (page, need_legend, need_schedule) in enumerate(todo):
@@ -390,7 +391,11 @@ def _llm_legend(
                 rows = _guard(warnings, "reading the schedule with AI", lambda: llm.read_schedule(image), {})
                 if isinstance(rows, dict):
                     for tag, info in rows.items():  # the drawings' own schedule rows take precedence
-                        legend.fixture_tags.setdefault(str(tag).upper(), info)
+                        key = str(tag).upper()
+                        if key in legend.fixture_tags:
+                            legend_parser._merge_tag_info(legend.fixture_tags[key], info)
+                        else:
+                            legend.fixture_tags[key] = info
     for w in warnings:
         log.warning("Legend: %s", w)
     return legend
@@ -495,6 +500,7 @@ def _read_options(doc_dir: Optional[Path] = None) -> "ocr_text.ReadOptions":
         ocr_enabled=bool(settings.OCR_ENABLED), ocr_dpi=int(settings.OCR_DPI),
         scan_enabled=bool(getattr(settings, "SCAN_DETECTION", True)),
         cache_dir=str(storage.data_dir() / "ocr_cache"), workdir=str(doc_dir) if doc_dir else None,
+        image_regions=bool(getattr(settings, "OCR_IMAGE_REGIONS", False)),
     )
 
 

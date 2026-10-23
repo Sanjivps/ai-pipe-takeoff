@@ -10,7 +10,9 @@ from a look-alike branch are not compared.
 A mismatch is a **review flag, never a change**: the pipe keeps its drawn size and length;
 its confidence drops below the review bar (so it shows in the needs-review queue) and its
 notes say why, e.g. ``Schedule P2.0: WC CW 1"; drawn 3/4". Check the branch size.`` The
-sheet gets one warning with the count.
+sheet gets one warning with the count. When the schedule says its sizes are minimums
+(``FixtureTagInfo.sizes_minimum``: 'PIPE SIZES SHOWN ARE MINIMUM'), only a branch drawn
+smaller than scheduled is a mismatch.
 
 Fixtures and pipes in riser / detail views and in reference-only views (an area drawn
 enlarged elsewhere) are not checked here - they are checked where they are counted. A pipe
@@ -176,12 +178,15 @@ def check_connections(pipes: Sequence[DetectedPipe], fixtures: Sequence[Detected
         drawn = _drawn_size(pipes[pi], end, texts)
         if sched_size is None or drawn is None:
             continue
-        mismatch = abs(float(sched_size) - drawn) > 1e-6
+        minimum = bool(getattr(info, "sizes_minimum", False))
+        # a schedule of minimum sizes is only contradicted by a smaller branch
+        mismatch = (float(sched_size) - drawn > 1e-6) if minimum else abs(float(sched_size) - drawn) > 1e-6
         reason = ""
         if mismatch:
             where = f"Fixture schedule ({sheet})" if sheet else "Fixture schedule"
             system = SYSTEMS[sys_code].name if sys_code in SYSTEMS else sys_code
-            reason = (f"{where}: {f.tag} {system} {size_label(float(sched_size))}; drawn {size_label(drawn)}. "
+            least = " minimum" if minimum else ""
+            reason = (f"{where}: {f.tag} {system} {size_label(float(sched_size))}{least}; drawn {size_label(drawn)}. "
                       "Check the branch size.")
         out.append(Check(str(f.tag), f.type, tuple(f.bbox), f.view_id, sys_code, float(sched_size), drawn, pi,
                          mismatch, reason))

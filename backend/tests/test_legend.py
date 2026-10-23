@@ -53,7 +53,7 @@ from tests.legend_helpers import (
     [
         ("DOMESTIC COLD WATER", "CW"),
         ("SOFTENED COLD WATER (SCW)", "CW"),
-        ("NON POTABLE WATER (NPW)", "CW"),
+        ("NON POTABLE WATER (NPW)", "NPW"),
         ("WATER SERVICE (WS)", "CW"),
         ("TRAP PRIMER LINE (T)", "CW"),
         ("DOMESTIC HOT WATER", "HW"),
@@ -64,7 +64,8 @@ from tests.legend_helpers import (
         ("SOIL PIPING - ABOVE FLOOR (S)", "SAN"),
         ("WASTE PIPING - BELOW FLOOR (W)", "SAN"),
         ("GREASE WASTE - ABOVE FLOOR (GW)", "SAN"),
-        ("INDIRECT DRAIN (ID)", "SAN"),
+        ("INDIRECT DRAIN (ID)", "ID"),
+        ("INDIRECT WASTE (IW)", "ID"),
         ("SUMP OR SEWAGE PUMP DISCHARGE (SPD)", "SAN"),
         ("ACID WASTE (AW)", "SAN"),
         ("VENT PIPING (V)", "VENT"),
@@ -91,7 +92,9 @@ from tests.legend_helpers import (
         ("FUEL OIL VENT (FOV)", None),
         ("MEDICAL VACUUM EXHAUST (VE)", None),
         ("COMPRESSED AIR (CA)", None),
-        ("HIGH PRESSURE STEAM CONDENSATE (HPC)", None),
+        ("HIGH PRESSURE STEAM CONDENSATE (HPC)", "STEAMC"),
+        ("LOW PRESSURE STEAM SUPPLY (LPS)", "STEAM"),
+        ("MEDIUM PRESSURE STEAM CONDENSATE (MPC)", "STEAMC"),
         ("CARBON DIOXIDE (CO)", None),
         ("HOT/CHILLED WATER SUPPLY (HCS)", None),
         ("HEAT PUMP SUPPLY (HS)", None),
@@ -125,7 +128,8 @@ def test_classify_system_text(text, expected):
         ("WALL CLEANOUT", None),
         ("RETURN DUCT", None),
         ("TIME SWITCH", None),
-        ("STEAM", None),
+        ("STEAM", "STEAM"),
+        ("STEAM TRAP", None),
         ("AUTOMATIC AIR VENT", None),
         ("GAS COCK", None),
     ],
@@ -260,7 +264,7 @@ def test_abbreviations(legend):
 def test_system_aliases(legend):
     al = legend.system_aliases
     assert al["S"] == "SAN" and al["W"] == "SAN" and al["V"] == "VENT" and al["T"] == "CW"
-    assert al["G"] == "GAS" and al["SCW"] == "CW" and al["IW"] == "SAN" and al["GW"] == "SAN"
+    assert al["G"] == "GAS" and al["SCW"] == "CW" and al["IW"] == "ID" and al["GW"] == "SAN"
     assert al["CWS"] == "CHW"  # legend overrides the condenser-water default
     assert al["TW"] == "HW" and al["RD"] == "STORM" and al["DCW"] == "CW"
     assert al["HWR"] == "HWR"  # 'HEATING HOT WATER RETURN' in the list must not re-map the plumbing token

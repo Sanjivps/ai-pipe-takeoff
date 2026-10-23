@@ -192,6 +192,9 @@ class FixtureTagInfo:
     fixture_type: str  # FIXTURE_TYPES code
     description: str = ""
     connections: dict[str, float] = field(default_factory=dict)  # system code -> branch size (in)
+    #: The schedule says its sizes are minimums ('PIPE SIZES SHOWN ARE MINIMUM'): a larger
+    #: branch drawn on the plan is not a mismatch.
+    sizes_minimum: bool = False
 
 
 @dataclass

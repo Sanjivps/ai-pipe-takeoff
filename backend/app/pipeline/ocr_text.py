@@ -41,7 +41,14 @@ How (:func:`recover_page_text`)
    fixed (``3/4°CW`` -> ``3/4"CW``, ``11/2"CW`` -> ``1 1/2"CW``, ``314"HW`` -> ``3/4"HW``).
 6. Duplicates (strip overlaps, both passes) are removed by non-maximum suppression that
    prefers complete reads from the pass in which the text is upright, then confidence.
-7. The glyph outlines covered by the new spans are removed from the page geometry
+7. Glyph accounting (:func:`second_read`): a read that unread glyph outlines continue
+   (a leading '1' a pipe runs into, the rest of a vertical '1"ID' read as 'D'), or that
+   covers more outlines than characters ('2V' over '2"V'), is re-read over all of them;
+   the new read must keep the old characters, explain more outlines and have no more
+   characters than outlines. An inch mark the outlines show after a whole number is
+   restored. With ``OCR_IMAGE_REGIONS`` (off by default), raster images pasted on the
+   sheet are also read again at their own resolution (:func:`read_image_regions`).
+8. The glyph outlines covered by the new spans are removed from the page geometry
    (:func:`strip_text_outlines`): the page then looks like a PDF with a text layer, and
    letters no longer pass for fixture symbols or legend samples.
 
@@ -161,7 +168,7 @@ def needs_ocr(page: PageData) -> bool:
 
 def recover_drawn_text(
     pdf_path: str, page: PageData, *, enabled: bool = True, dpi: int = 300, workdir: Optional[str] = None,
-    cache_dir: Optional[str] = None,
+    cache_dir: Optional[str] = None, image_regions: bool = False,
 ) -> Optional[int]:
     """Extraction hook: read the text of ``page`` in place if :func:`needs_ocr`.
 
@@ -175,7 +182,7 @@ def recover_drawn_text(
             page.warnings.append(WARN_OCR_OFF)
         return None
     try:
-        return recover_page_text(pdf_path, page, dpi, workdir, cache_dir)
+        return recover_page_text(pdf_path, page, dpi, workdir, cache_dir, image_regions=image_regions)
     except Exception:  # noqa: BLE001 - a failed OCR must not fail the page
         log.warning("page %d: reading the drawn text failed", page.index, exc_info=True)
         if WARN_OCR_FAILED not in page.warnings:
@@ -184,7 +191,7 @@ def recover_drawn_text(
 
 
 def recover_page_text(pdf_path: str, page: PageData, dpi: int = 300, workdir: Optional[str] = None,
-                      cache_dir: Optional[str] = None) -> int:
+                      cache_dir: Optional[str] = None, *, image_regions: bool = False) -> int:
     """Read the drawn text of ``page`` (page ``page.index`` of ``pdf_path``) and add it.
 
     New spans are appended to ``page.texts`` (ids continue after the existing ones; reads
@@ -206,12 +213,115 @@ def recover_page_text(pdf_path: str, page: PageData, dpi: int = 300, workdir: Op
     glyphs = np.asarray([(*page.paths[i].bbox, len(page.paths[i].seg_ids)) for i in glyph_outlines(page)],
                         dtype=float).reshape(-1, 5)
     spans = read_page_image_cached(gray, used_dpi / 72.0, glyphs, cache_dir)
+    spans = second_read_cached(gray, used_dpi / 72.0, glyphs, spans, cache_dir)
+    if image_regions:
+        spans = read_image_regions(pdf_path, page, spans, used_dpi, cache_dir)
     added = merge_spans(page, spans)
     strip_text_outlines(page)
     if WARN_OCR_USED not in page.warnings:
         page.warnings.append(WARN_OCR_USED)
     log.info("page %d: read %d text spans by OCR at %d dpi", page.index, added, used_dpi)
     return added
+
+
+#: Raster images pasted on an outline page (a schedule exported as a picture) are read again
+#: at their own resolution: at most :data:`IMAGE_OCR_MAX_DPI`, only when that is at least
+#: :data:`IMAGE_OCR_MIN_GAIN` x the page render's, within :data:`IMAGE_OCR_MAX_PX` pixels per
+#: page; regions smaller than :data:`IMAGE_MIN_SIDE_PT` on a side (logos) or covering most of
+#: the page (a scan, traced by ``raster_extract``) are left to the page read.
+IMAGE_OCR_MAX_DPI = 600
+IMAGE_OCR_MIN_GAIN = 1.25
+IMAGE_OCR_MAX_PX = 12_000_000
+IMAGE_MIN_SIDE_PT = 72.0
+IMAGE_MAX_PAGE_SHARE = 0.6
+
+
+def _merge_boxes(boxes: list[BBox], gap: float = 1.0) -> list[BBox]:
+    """Union of touching boxes (an image split into tiles is one region)."""
+    out = [tuple(b) for b in boxes]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(out)):
+            for j in range(i + 1, len(out)):
+                a, b = out[i], out[j]
+                if a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]:
+                    out[i] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                    del out[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return out  # type: ignore[return-value]
+
+
+def image_regions(pdf_path: str, page: PageData, render_dpi: float) -> list[tuple[BBox, float]]:
+    """``[(display box, dpi)]``: the raster image regions of an outline page worth reading at
+    their own resolution (see :data:`IMAGE_OCR_MAX_DPI`)."""
+    from . import pdf_engine as eng
+    from . import raster_extract
+
+    with eng.PDF_LOCK, eng.PdfFile(pdf_path) as pdf:
+        pg = pdf.load_page(page.index)
+        try:
+            m = pg.rotation_matrix
+            boxes = [eng.transform_rect(b, m) for b in eng.image_boxes(pg) if b[2] - b[0] > 1 and b[3] - b[1] > 1]
+        finally:
+            pg.close()
+    if not boxes:
+        return []
+    native = raster_extract.native_dpi(pdf_path, page.index) or 0.0
+    dpi = min(float(IMAGE_OCR_MAX_DPI), native)
+    if dpi < IMAGE_OCR_MIN_GAIN * render_dpi:
+        return []
+    page_area = max(page.width * page.height, 1.0)
+    regions = [b for b in _merge_boxes(boxes)
+               if min(b[2] - b[0], b[3] - b[1]) >= IMAGE_MIN_SIDE_PT and _area(b) <= IMAGE_MAX_PAGE_SHARE * page_area]
+    if not regions:
+        return []
+    area_in2 = sum(_area(b) for b in regions) / 72.0 ** 2
+    dpi = min(dpi, math.sqrt(IMAGE_OCR_MAX_PX / max(area_in2, 1e-9)))
+    if dpi < IMAGE_OCR_MIN_GAIN * render_dpi:
+        return []
+    return [(b, dpi) for b in regions]
+
+
+def read_image_regions(pdf_path: str, page: PageData, spans: Sequence[TextSpan], render_dpi: float,
+                       cache_dir: Optional[str] = None) -> list[TextSpan]:
+    """``spans`` with the reads inside raster image regions replaced by a read of each region
+    rendered at the image's own resolution (:func:`image_regions`). Never raises."""
+    try:
+        regions = image_regions(pdf_path, page, render_dpi)
+    except Exception:  # noqa: BLE001 - the page read stands
+        log.debug("page %d: image regions unreadable", page.index, exc_info=True)
+        return list(spans)
+    if not regions:
+        return list(spans)
+    from . import pdf_engine as eng
+
+    out = list(spans)
+    for box, dpi in regions:
+        try:
+            with eng.PDF_LOCK, eng.PdfFile(pdf_path) as pdf:
+                pg = pdf.load_page(page.index)
+                try:
+                    gray = pg.render(dpi, gray=True, clip=box)
+                finally:
+                    pg.close()
+            local = read_page_image_cached(np.ascontiguousarray(gray), dpi / 72.0, None, cache_dir)
+        except Exception:  # noqa: BLE001
+            log.debug("page %d: reading an image region failed", page.index, exc_info=True)
+            continue
+        x0, y0 = math.floor(box[0] * dpi / 72.0) * 72.0 / dpi, math.floor(box[1] * dpi / 72.0) * 72.0 / dpi
+        inside = lambda b: box[0] <= (b[0] + b[2]) / 2 <= box[2] and box[1] <= (b[1] + b[3]) / 2 <= box[3]  # noqa: E731
+        moved = [TextSpan(id=0, text=t.text, bbox=(_r(t.bbox[0] + x0), _r(t.bbox[1] + y0), _r(t.bbox[2] + x0),
+                                                     _r(t.bbox[3] + y0)), size=t.size, angle=t.angle, font=t.font)
+                 for t in local]
+        moved = [t for t in moved if inside(t.bbox)]
+        if not moved:
+            continue  # nothing read: keep the page read
+        out = [t for t in out if not inside(t.bbox)] + moved
+    return out
 
 
 def merge_spans(page: PageData, spans: Sequence[TextSpan]) -> int:
@@ -675,6 +785,376 @@ def _absorb_lone_glyphs(reads: list[_Read], lone: list[_Read]) -> list[_Read]:
     return out
 
 
+# ------------------------------------------------------------------ glyph accounting
+
+#: Second read (:func:`second_read`): glyph outlines continuing a read's line within this
+#: many font sizes of its ends are part of it when they are no larger than
+#: :data:`SECOND_GLYPH_MAX_CAP` cap heights; the read is then recognized again over all of
+#: its outlines at each of :data:`SECOND_SCALES`.
+SECOND_REACH_EM = 1.0
+SECOND_GLYPH_MAX_CAP = 1.4
+SECOND_SCALES = (1.0, 1.5, 2.0)
+SECOND_MIN_SCORE = 0.75
+SECOND_SINGLE_MIN_SCORE = 0.9  # a one-character read grown into a word
+SECOND_MAX_ADDED = 6
+SECOND_MAX_MISSED = 2  # outlines a read may have skipped inside its own box
+#: An inch mark between a whole number and its system ('2"V' read '2V'): an outline no
+#: larger than this share of the cap height, in the upper half of the line.
+INCH_MARK_MAX_CAP = 0.6
+_NO_MARK_WHOLE_RE = re.compile(r"^(?P<pre>\((?:E|EX|N)\))?(?P<num>\d{1,2})(?P<sys>[A-Z]{1,4})$")
+_QUOTE_CHARS = "\"'"
+
+
+def _letters(text: str) -> str:
+    """The characters a read commits to (no spaces, no quote marks)."""
+    return "".join(ch for ch in text if not ch.isspace() and ch not in _QUOTE_CHARS)
+
+
+def _n_chars(text: str) -> int:
+    return sum(1 for ch in text if not ch.isspace())
+
+
+#: Characters usually drawn with more than one outline (an inch mark may be two ticks).
+_MULTI_OUTLINE = {'"': 2, ":": 2, ";": 2, "=": 2, "%": 3, "i": 2, "j": 2, "!": 2, "?": 2, "Ø": 2}
+
+
+def _outlines_expected(text: str) -> int:
+    """The most outlines ``text`` explains: its characters, several for ':', '%', '"' ..."""
+    return sum(_MULTI_OUTLINE.get(ch, 1) for ch in text if not ch.isspace())
+
+
+def _subsequence(a: str, b: str) -> bool:
+    it = iter(b)
+    return all(ch in it for ch in a)
+
+
+#: Characters a second read may add (OCR noise such as '$' or '|' never comes in this way).
+_SECOND_ADDABLE = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 \"'-/.(),:#&@")
+
+
+def _keeps_numbers(old: str, new: str) -> bool:
+    """``old``'s characters appear in ``new`` in order, nothing is inserted inside a number
+    of ``old`` ('1356' never becomes "135'-6\""), and only plain characters are added."""
+    a, b = _letters(old), _letters(new)
+    pos, j = [], 0
+    for ch in a:
+        while j < len(b) and b[j] != ch:
+            j += 1
+        if j == len(b):
+            return False
+        pos.append(j)
+        j += 1
+    for k in range(len(a) - 1):
+        if a[k].isdigit() and a[k + 1].isdigit() and pos[k + 1] != pos[k] + 1:
+            return False
+    if any(ch not in _SECOND_ADDABLE for ch in new if ch not in old):
+        return False
+    return new.count("(") - new.count(")") == old.count("(") - old.count(")") or new.count("(") == new.count(")")
+
+
+def _axis(angle: float) -> Optional[str]:
+    if angle in (0.0, 180.0):
+        return "h"
+    if angle in (90.0, -90.0):
+        return "v"
+    return None
+
+
+def _owners(glyphs: np.ndarray, spans: Sequence[TextSpan]) -> np.ndarray:
+    """For every glyph outline, the index of the (smallest) span whose box, grown like
+    :func:`strip_text_outlines` grows it, holds the outline's center; -1 for none."""
+    owner = np.full(len(glyphs), -1, dtype=np.int64)
+    if not len(glyphs) or not spans:
+        return owner
+    boxes = [_grow(s.bbox, STRIP_MARGIN_EM * s.size) for s in spans]
+    tree = shapely.STRtree(shapely.box(*np.asarray(boxes, dtype=float).T))
+    centers = shapely.points((glyphs[:, 0] + glyphs[:, 2]) / 2.0, (glyphs[:, 1] + glyphs[:, 3]) / 2.0)
+    gi, si = tree.query(centers, predicate="within")
+    area = np.array([_area(b) for b in boxes])
+    best = np.full(len(glyphs), np.inf)
+    for g, s in zip(gi.tolist(), si.tolist()):
+        if area[s] < best[g]:
+            best[g], owner[g] = area[s], s
+    return owner
+
+
+def _continuation(glyphs: np.ndarray, free: np.ndarray, extent: tuple[float, float], band: tuple[float, float],
+                  axis: str, size: float, cap: float) -> list[int]:
+    """Uncovered glyph outlines continuing a line (along ``axis``) beyond ``extent``."""
+    a0, a1 = (0, 2) if axis == "h" else (1, 3)
+    c0, c1 = (1, 3) if axis == "h" else (0, 2)
+    lo, hi = extent
+    mid, half = (band[0] + band[1]) / 2.0, max((band[1] - band[0]) / 2.0, 0.5 * cap)
+    added: list[int] = []
+    grew = True
+    while grew and len(added) < SECOND_MAX_ADDED:
+        grew = False
+        for g in np.flatnonzero(free):
+            if g in added:
+                continue
+            gx0, gx1 = glyphs[g, a0], glyphs[g, a1]
+            gc = (glyphs[g, c0] + glyphs[g, c1]) / 2.0
+            big = max(glyphs[g, 2] - glyphs[g, 0], glyphs[g, 3] - glyphs[g, 1])
+            if big > SECOND_GLYPH_MAX_CAP * cap or abs(gc - mid) > half:
+                continue
+            if -SECOND_REACH_EM * size <= lo - gx1 <= SECOND_REACH_EM * size or \
+                    -SECOND_REACH_EM * size <= gx0 - hi <= SECOND_REACH_EM * size:
+                added.append(int(g))
+                lo, hi = min(lo, gx0), max(hi, gx1)
+                grew = True
+    return added
+
+
+def _crop(gray: np.ndarray, px_per_pt: float, box: BBox, margin: float, turn: int, scale: float) -> Optional[np.ndarray]:
+    """A BGR crop of ``box`` (pt) turned upright (``turn`` quarter turns, np.rot90 sense)."""
+    ph, pw = gray.shape
+    x0, y0 = max(0, int((box[0] - margin) * px_per_pt)), max(0, int((box[1] - margin) * px_per_pt))
+    x1, y1 = min(pw, int(math.ceil((box[2] + margin) * px_per_pt))), min(ph, int(math.ceil((box[3] + margin) * px_per_pt)))
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    img = np.ascontiguousarray(np.rot90(gray[y0:y1, x0:x1], k=turn))
+    if scale != 1.0:
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+
+
+#: Two reads on one line are one word cut in two by the detector when their outlines are
+#: closer than this many font sizes (a word space is ~0.28; letters ~0.05-0.1 apart).
+SAME_WORD_GAP_EM = 0.2
+
+
+def _same_word_reads(spans: Sequence[TextSpan], owner: np.ndarray, glyphs: np.ndarray, si: int, axis: str) -> list[int]:
+    """Other reads continuing read ``si``'s line with no word space between their outlines
+    (')3/4"CD' and the '(E)' read separately before it)."""
+    s = spans[si]
+    mine = glyphs[owner == si]
+    if not len(mine):
+        return []
+    a0, a1 = (0, 2) if axis == "h" else (1, 3)
+    c0, c1 = (1, 3) if axis == "h" else (0, 2)
+    lo, hi = mine[:, a0].min(), mine[:, a1].max()
+    b0, b1 = mine[:, c0].min(), mine[:, c1].max()
+    out = []
+    for oi, o in enumerate(spans):
+        if oi == si or o.font != FONT or o.angle != s.angle or abs(o.size - s.size) > 0.25 * s.size:
+            continue
+        theirs = glyphs[owner == oi]
+        if not len(theirs):
+            continue
+        across = min(b1, theirs[:, c1].max()) - max(b0, theirs[:, c0].min())
+        if across < 0.5 * min(b1 - b0, theirs[:, c1].max() - theirs[:, c0].min()):
+            continue
+        gap = max(theirs[:, a0].min() - hi, lo - theirs[:, a1].max())
+        if gap <= SAME_WORD_GAP_EM * s.size:
+            out.append(oi)
+    return out
+
+
+def _reading_order(spans: Sequence[TextSpan], idx: list[int], glyphs: np.ndarray, owner: np.ndarray,
+                   angle: float) -> list[str]:
+    """The texts of reads ``idx`` in reading order along their line."""
+    def key(i: int) -> float:
+        g = glyphs[owner == i]
+        if angle in (0.0, 180.0):
+            v = float(g[:, 0].min())
+            return v if angle == 0.0 else -v
+        v = float(g[:, 3].max())
+        return -v if angle == 90.0 else float(g[:, 1].min())
+    return [spans[i].text for i in sorted(idx, key=key)]
+
+
+def _keeps_parts(parts: list[str], new: str) -> bool:
+    """:func:`_keeps_numbers` for reads merged into one: their texts in order, where two
+    neighbours may have read the same character at their seam (')3/4"CD' after '(E)')."""
+    joined = parts[0]
+    for p in parts[1:]:
+        options = [joined + p, joined[:-1] + p, joined + p[1:]]
+        hit = next((o for o in options if _keeps_numbers(o, new)), None)
+        if hit is None:
+            return False
+        joined = hit
+    return True
+
+
+def _inch_mark_evidence(text: str, angle: float, inside: np.ndarray, cap: float) -> Optional[str]:
+    """'2V' -> '2"V' when the read's outlines show the mark: one or two outlines more than the
+    read has characters, right after the number, each small and in the upper half of the line."""
+    m = _NO_MARK_WHOLE_RE.match(text)
+    axis = _axis(angle)
+    extra = len(inside) - _n_chars(text)
+    if m is None or axis is None or extra not in (1, 2):
+        return None
+    if axis == "h":
+        order = np.argsort((inside[:, 0] + inside[:, 2]) * (1 if angle == 0.0 else -1))
+    else:  # 90: reads bottom to top
+        order = np.argsort((inside[:, 1] + inside[:, 3]) * (-1 if angle == 90.0 else 1))
+    k = len(m.group("pre") or "") + len(m.group("num"))
+    lx0, ly0, lx1, ly1 = inside[:, 0].min(), inside[:, 1].min(), inside[:, 2].max(), inside[:, 3].max()
+    across = (ly1 - ly0) if axis == "h" else (lx1 - lx0)
+    for g in inside[order[k:k + extra]]:
+        if max(g[2] - g[0], g[3] - g[1]) > INCH_MARK_MAX_CAP * cap:
+            return None
+        cx, cy = (g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0
+        # distance of its center from the top of the letters ('up' is -y at 0, -x at 90 ...)
+        depth = {0.0: cy - ly0, 180.0: ly1 - cy, 90.0: cx - lx0, -90.0: lx1 - cx}[angle]
+        if depth > 0.5 * across:
+            return None
+    return f'{m.group("pre") or ""}{m.group("num")}"{m.group("sys")}'
+
+
+def second_read(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray],
+                spans: Sequence[TextSpan]) -> list[TextSpan]:
+    """Glyph accounting on the page's reads (vector pages with text drawn as outlines).
+
+    A read is looked at again when glyph outlines nobody read continue its line within
+    :data:`SECOND_REACH_EM` font sizes (a leading '1' of '1 1/2"CW' the pipe line runs into,
+    the '1"I' of a vertical '1"ID' read as 'D') or when it covers more outlines than it has
+    characters ('2V' over the outlines of '2"V'). It is re-cropped along its axis over all
+    of those outlines and recognized at 1x, 1.5x and 2x; a candidate replaces it only when
+    it passes :func:`clean_text` and the score bar, keeps the old characters in order (no
+    digit already read is changed), explains strictly more outlines and has no more
+    characters than outlines. Otherwise, an inch mark the outlines show between a whole
+    number and its system is restored ('2V' -> '2"V'); nothing else changes.
+    Returns the spans (new list; ids kept)."""
+    out = list(spans)
+    if glyphs is None or not len(glyphs) or not out:
+        return out
+    # text drawn twice (a bold or shadowed copy) is one set of outlines
+    _u, first = np.unique(np.round(glyphs[:, :4] / 0.05), axis=0, return_index=True)
+    glyphs = glyphs[np.sort(first)]
+    owner = _owners(glyphs, out)
+    jobs: list[tuple[int, list[tuple[float, BBox, int, float]], np.ndarray, list[int]]] = []
+    old_texts: dict[tuple[int, str], list[str]] = {}  # reads merged into one: their texts in reading order
+    job_axis: list[str] = []
+    for si, s in enumerate(out):
+        axis = _axis(s.angle)
+        if s.font != FONT or axis is None or not any(ch.isalnum() for ch in s.text) or s.size <= 0:
+            continue
+        cap = s.size * CAP_HEIGHT_EM
+        inside = np.flatnonzero(owner == si)
+        axes: tuple[str, ...] = (axis,)
+        if _n_chars(s.text) == 1 and len(inside) == 1:
+            # a lone character has no reading direction of its own: its outline tells
+            # (capitals are taller than wide; a wider one lies on its side)
+            gw = glyphs[inside[0], 2] - glyphs[inside[0], 0]
+            gh = glyphs[inside[0], 3] - glyphs[inside[0], 1]
+            axes = ("v",) if gw > 1.05 * gh else ("h",) if gh > 1.05 * gw else ("h", "v")
+        elif _n_chars(s.text) == 1:
+            axes = ("h", "v")
+        for ax in axes:
+            a0, a1 = (0, 2) if ax == "h" else (1, 3)
+            c0, c1 = (1, 3) if ax == "h" else (0, 2)
+            own = glyphs[inside] if len(inside) else None
+            extent = ((min(s.bbox[a0], own[:, a0].min()), max(s.bbox[a1], own[:, a1].max())) if own is not None
+                      else (s.bbox[a0], s.bbox[a1]))
+            band = ((own[:, c0].min(), own[:, c1].max()) if own is not None else (s.bbox[c0], s.bbox[c1]))
+            added = _continuation(glyphs, owner < 0, extent, band, ax, s.size, cap)
+            mates = _same_word_reads(out, owner, glyphs, si, ax) if len(axes) == 1 else []
+            missing = len(inside) - _outlines_expected(s.text)
+            if not added and not mates and not 0 < missing <= SECOND_MAX_MISSED:
+                continue  # all explained, or a box over other text (not a few lost characters)
+            group = np.r_[inside, np.asarray(added, dtype=np.int64)].astype(np.int64)
+            if mates:
+                group = np.r_[group, np.flatnonzero(np.isin(owner, mates))].astype(np.int64)
+                old_texts[(si, ax)] = _reading_order(out, [si, *mates], glyphs, owner, s.angle)
+            gb = glyphs[group]
+            box = (float(gb[:, 0].min()), float(gb[:, 1].min()), float(gb[:, 2].max()), float(gb[:, 3].max()))
+            if ax == "h":
+                turns = [(0, 0.0)] if s.angle != 180.0 else [(2, 180.0)]
+            elif _n_chars(s.text) == 1:
+                turns = [(-1, 90.0), (1, -90.0)]
+            else:
+                turns = [(-1, 90.0)] if s.angle == 90.0 else [(1, -90.0)]
+            jobs.append((si, [(sc, box, t, ang) for t, ang in turns for sc in SECOND_SCALES], group, added))
+            job_axis.append(ax)
+    if not jobs:
+        return out
+    best: dict[int, tuple[tuple[int, float], str, float]] = {}
+    for scale in SECOND_SCALES:  # larger renders only for the reads not yet explained
+        crops, index = [], []
+        for j, (si, tries, _g, _a) in enumerate(jobs):
+            if j in best:
+                continue
+            cap = out[si].size * CAP_HEIGHT_EM
+            for k, (sc, box, turn, _ang) in enumerate(tries):
+                if sc != scale:
+                    continue
+                c = _crop(gray, px_per_pt, box, GLYPH_MARGIN_EM * 2.0 * cap, turn, sc)
+                if c is not None:
+                    crops.append(c)
+                    index.append((j, k))
+        if not crops:
+            continue
+        with _ENGINE_LOCK:
+            reads = _recognize(_engine(), crops)
+        for (j, k), (raw, score, flipped) in zip(index, reads):
+            si, tries, group, _added = jobs[j]
+            s = out[si]
+            text = clean_text(raw)
+            if not text or score < SECOND_MIN_SCORE:
+                continue
+            angle = tries[k][3]
+            if flipped:
+                angle = _snap_angle(angle + 180.0)
+                if angle == 180.0:
+                    continue  # drawings are not lettered upside down
+            n_new, n_old, n_out = _n_chars(text), _n_chars(s.text), len(group)
+            n_inside = int(np.sum(owner == si))
+            parts = old_texts.get((si, job_axis[j]))
+            if n_new > n_out or not (_keeps_parts(parts, text) if parts else _keeps_numbers(s.text, text)):
+                continue
+            if n_old == 1 and score < SECOND_SINGLE_MIN_SCORE:
+                continue
+            explained = min(n_new, n_out)
+            if explained <= min(n_old, n_inside):
+                continue
+            key = (explained, score)
+            if j not in best or key > best[j][0]:
+                best[j] = (key, text, angle)
+    used = np.zeros(len(glyphs), dtype=bool)
+    replaced: dict[int, TextSpan] = {}
+    for j, (si, tries, group, added) in enumerate(jobs):
+        s = out[si]
+        if si in replaced:
+            continue
+        if j in best and not used[group].any():
+            _key, text, angle = best[j]
+            text = _inch_mark_evidence(text, angle, glyphs[group], s.size * CAP_HEIGHT_EM) or text
+            box = tries[0][1]
+            replaced[si] = _span_over(s, text, angle, box)
+            used[group] = True
+            continue
+        fixed = _inch_mark_evidence(s.text, s.angle, glyphs[np.flatnonzero(owner == si)], s.size * CAP_HEIGHT_EM)
+        if fixed is not None:
+            replaced[si] = TextSpan(id=s.id, text=fixed, bbox=s.bbox, size=s.size, angle=s.angle, font=s.font)
+    if not replaced:
+        return out
+    for si, span in replaced.items():
+        out[si] = span
+    # reads now inside a grown read (a lone '1' read on its own) are part of it
+    keep = []
+    for i, s in enumerate(out):
+        if i not in replaced and any(_overlap_share(s.bbox, r.bbox) >= DUPLICATE_OVERLAP
+                                     and _subsequence(_letters(s.text), _letters(r.text))
+                                     and _n_chars(s.text) < _n_chars(r.text) for r in replaced.values()):
+            continue
+        keep.append(s)
+    return keep
+
+
+def _span_over(s: TextSpan, text: str, angle: float, box: BBox) -> TextSpan:
+    """``s`` re-read as ``text`` over the outlines in ``box`` (span box like :func:`_make_read`)."""
+    size = s.size
+    half_h = BOX_HEIGHT_EM * size / 2.0
+    pad = SIDE_BEARING_EM * size
+    cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+    if angle in (0.0, 180.0):
+        bbox = (box[0] - pad, cy - half_h, box[2] + pad, cy + half_h)
+    else:
+        bbox = (cx - half_h, box[1] - pad, cx + half_h, box[3] + pad)
+    return TextSpan(id=s.id, text=text, bbox=tuple(_r(v) for v in bbox), size=size, angle=angle, font=s.font)
+
+
 #: A glyph outline belongs to a read span when its center is inside the span box grown by
 #: this many font sizes (punctuation and thin letter ends right at the box edge).
 STRIP_MARGIN_EM = 0.15
@@ -840,7 +1320,8 @@ def _recognize(engine: Any, crops: list[np.ndarray]) -> list[tuple[str, float, b
 OCR_CACHE_VERSION = "1"
 
 
-def _cache_key(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray], kind: str = "page") -> str:
+def _cache_key(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray], kind: str = "page",
+               extra: bytes = b"") -> str:
     import hashlib
 
     try:
@@ -854,11 +1335,12 @@ def _cache_key(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray],
     h.update(np.ascontiguousarray(gray).data)
     if glyphs is not None and len(glyphs):
         h.update(np.ascontiguousarray(glyphs, dtype=np.float64).data)
+    h.update(extra)
     return h.hexdigest()
 
 
 def _cached_spans(kind: str, gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray],
-                  cache_dir: Optional[str], compute: Any) -> list[TextSpan]:
+                  cache_dir: Optional[str], compute: Any, extra: bytes = b"") -> list[TextSpan]:
     """``compute()`` remembered on disk under ``cache_dir`` (see :func:`read_page_image_cached`)."""
     if not cache_dir:
         return list(compute())
@@ -866,7 +1348,7 @@ def _cached_spans(kind: str, gray: np.ndarray, px_per_pt: float, glyphs: Optiona
     import json
     import os
 
-    key = _cache_key(gray, px_per_pt, glyphs, kind)
+    key = _cache_key(gray, px_per_pt, glyphs, kind, extra)
     path = Path(cache_dir) / key[:2] / f"{key}.json.gz"
     try:
         if path.is_file():
@@ -897,6 +1379,21 @@ def read_page_image_cached(gray: np.ndarray, px_per_pt: float, glyphs: Optional[
     """
     return _cached_spans("page", gray, px_per_pt, glyphs, cache_dir,
                          lambda: read_page_image(gray, px_per_pt, glyphs))
+
+
+#: Bump when :func:`second_read` changes what it returns (its cache entries are keyed on it).
+SECOND_READ_VERSION = "4"
+
+
+def second_read_cached(gray: np.ndarray, px_per_pt: float, glyphs: Optional[np.ndarray], spans: Sequence[TextSpan],
+                       cache_dir: Optional[str] = None) -> list[TextSpan]:
+    """:func:`second_read`, remembered on disk under ``cache_dir`` (keyed on the image, the
+    glyph outlines and the first reads)."""
+    import json
+
+    extra = (SECOND_READ_VERSION + json.dumps([[s.text, list(s.bbox), s.size, s.angle, s.font] for s in spans])).encode()
+    return _cached_spans("second", gray, px_per_pt, glyphs, cache_dir,
+                         lambda: second_read(gray, px_per_pt, glyphs, spans), extra)
 
 
 def read_glyph_lines(gray: np.ndarray, px_per_pt: float, boxes: np.ndarray, cap: float = 0.0,
@@ -992,6 +1489,7 @@ class ReadOptions:
     scan_enabled: bool = True
     cache_dir: Optional[str] = None
     workdir: Optional[str] = None
+    image_regions: bool = False  # see read_image_regions (setting OCR_IMAGE_REGIONS)
 
 
 def page_work(page: PageData, options: ReadOptions) -> Optional[str]:
@@ -1012,7 +1510,7 @@ def complete_page(pdf_path: str, page: PageData, options: ReadOptions) -> PageDa
     work = page_work(page, options)
     if work == WORK_OCR and needs_ocr(page):
         recover_drawn_text(pdf_path, page, enabled=options.ocr_enabled, dpi=options.ocr_dpi,
-                           workdir=options.workdir, cache_dir=options.cache_dir)
+                           workdir=options.workdir, cache_dir=options.cache_dir, image_regions=options.image_regions)
     elif work == WORK_OCR:
         from . import stroke_text
 
