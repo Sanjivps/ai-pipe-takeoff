@@ -40,7 +40,7 @@ for p in (BACKEND, BACKEND / "tests"):
 
 ALL_VARIANTS = ("set_basic", "plan_rotated", "plan_layers", "plan_exploded", "plan_samestyle", "plan_halfsize",
                 "plan_shx", "plan_outlined", "set_raster", "set_extended", "set_extended_outlined",
-                "set_extended_raster")
+                "set_extended_raster", "set_landlord")
 DESCRIPTIONS = {
     "set_basic": "7-sheet set (cover, legend, plans, enlarged plan + risers, schedules, mechanical)",
     "plan_rotated": "plan page with /Rotate 90",
@@ -57,9 +57,12 @@ DESCRIPTIONS = {
                              "(read with OCR)",
     "set_extended_raster": "set_extended printed half size on 11x17 and flattened to ~200 dpi grayscale scans "
                            "(raster only), traced from the image",
+    "set_landlord": "set_basic plus a landlord coordination sheet (MEP1.0) stamped FOR REFERENCE ONLY, all M/E/P "
+                    "work by the landlord: it must stay out of the takeoff",
 }
 
 NOTE_EXTRA = {
+    "set_landlord": ". MEP1.0's view is reference-only in the truth: the takeoff must equal set_basic's.",
     "set_extended": ". Pipe drawn across a callout boundary is split on it (the part outside counts); items inside "
                     "the callouts are reference-only and are not scored as detections.",
 }

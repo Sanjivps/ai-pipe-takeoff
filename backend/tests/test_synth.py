@@ -121,6 +121,11 @@ def test_cli_lists_and_generates(tmp_path, capsys):
 
 # ============================================================================ truth consistency
 
+def _counts(view: dict) -> bool:
+    """Items in a plan view count, except on a reference-only (landlord) sheet."""
+    return view["kind"] == "plan" and not view.get("reference_only", False)
+
+
 @pytest.mark.parametrize("name", list(VARIANTS))
 def test_truth_vocabularies_and_schema(built, name):
     truth = built[name][1]
@@ -141,10 +146,10 @@ def test_truth_vocabularies_and_schema(built, name):
                 assert f["size2_in"] is not None, f
             if f["type"] in ("cross", "reducer"):
                 assert f["size2_in"] < f["size_in"] or (f["type"] == "cross" and f["size2_in"] == f["size_in"])
-            assert f["counted"] == (pg["views"][f["view_index"]]["kind"] == "plan")
+            assert f["counted"] == _counts(pg["views"][f["view_index"]])
         for fx in pg["fixtures"]:
             assert fx["type"] in FIXTURE_TYPES and TAG_TO_FIXTURE.get(fx["tag"]) == fx["type"], fx
-            assert fx["counted"] == (pg["views"][fx["view_index"]]["kind"] == "plan")
+            assert fx["counted"] == _counts(pg["views"][fx["view_index"]])
         for lab in pg["labels"]:
             assert lab["system"] in SYSTEMS and all(s in SYSTEMS for s in lab["systems"])
 
@@ -161,7 +166,7 @@ def test_lengths_match_polylines_and_scale(built, name):
                 continue
             expected = polyline_length(p["points"]) / v["pts_per_ft"]
             assert p["length_ft"] == pytest.approx(expected, abs=0.02), p["id"]
-            assert p["counted"] == (v["kind"] == "plan")
+            assert p["counted"] == _counts(v)
 
 
 @pytest.mark.parametrize("name", list(VARIANTS))

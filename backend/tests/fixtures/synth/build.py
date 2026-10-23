@@ -107,7 +107,8 @@ def render_variant(variant: Variant) -> tuple[bytes, dict[str, Any]]:
     """Build one variant in memory: (pdf bytes, truth dict)."""
     if hasattr(variant, "render"):  # extended variants (synth/extended) render themselves
         return variant.render()
-    defs = _sheet_defs()
+    # a variant may bring sheets of its own (synth/landlord: the MEP1.0 landlord sheet)
+    defs = variant.sheet_defs() if hasattr(variant, "sheet_defs") else _sheet_defs()
     w_sheet, h_sheet = SHEET_SIZES[variant.sheet_size]
     opts = variant.opts
     doc = pikepdf.new()
@@ -270,3 +271,8 @@ def build_set(out_dir: str | Path, names: list[str] | None = None) -> dict[str, 
 from .extended import register as _register_extended  # noqa: E402
 
 _register_extended(VARIANTS)
+
+# Sheet scope (reference-only / landlord sheets): see synth/landlord.
+from .landlord import register as _register_landlord  # noqa: E402
+
+_register_landlord(VARIANTS)

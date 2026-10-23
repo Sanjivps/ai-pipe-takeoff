@@ -44,6 +44,10 @@ set_raster         The 7 sheets half-size (11x17) flattened to one ~170 dpi gray
                    Truth geometry is identical to the half-size vector layout.
 =================  ===============================================================
 
+Further variants register themselves: ``synth/extended`` (set_extended*, risers, valves,
+materials) and ``synth/landlord`` (set_landlord*, a landlord coordination sheet MEP1.0 that is
+not in the contract, plus the in-memory ``SCOPE_CASES``; see ``sheet_mep10.ScopeCues``).
+
 Coordinates
 -----------
 Everything in the truth is in DISPLAY space: PDF points, origin top-left of the page

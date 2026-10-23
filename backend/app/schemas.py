@@ -229,6 +229,9 @@ class SheetOut(ORM):
     counts: SheetCounts = Field(default_factory=SheetCounts)
     levels: list[LevelOut] = Field(default_factory=list)  # floor elevations printed on the sheet
     riser_labels: dict[str, str] = Field(default_factory=dict)  # riser diagram: riser tag -> its pipe label
+    #: Why the sheet started out of the takeoff as reference-only / work by others: the stamp
+    #: or note read on it ("FOR REFERENCE ONLY"), None when nothing was read.
+    reference_note: Optional[str] = None
 
 
 class SheetUpdate(BaseModel):

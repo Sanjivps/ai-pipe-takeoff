@@ -402,6 +402,9 @@ export interface SheetOut {
   levels?: LevelOut[];
   /** Riser diagram: riser tag -> its pipe label ('WS-1' -> '4"S CI'). */
   riser_labels?: Record<string, string>;
+  /** Why the sheet started out of the takeoff (a FOR REFERENCE ONLY stamp, a "work by the
+   *  landlord" note), as read on it; null when nothing was read. */
+  reference_note?: string | null;
 }
 
 /** `''` clears `sheet_number` / `title`. */

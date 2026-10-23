@@ -136,7 +136,8 @@ def apply_meta(sheet: Sheet, meta: SheetMeta) -> None:
     if "sheet_type" not in locked:
         sheet.sheet_type = meta.sheet_type if meta.sheet_type in validation.SHEET_TYPES else "other"
     if "included" not in locked:
-        sheet.included = bool(meta.analyze)
+        # a sheet stamped FOR REFERENCE ONLY / noted as by others is analysed but not counted
+        sheet.included = bool(meta.analyze) and not getattr(meta, "reference", None)
     stored = dict(sheet.meta or {})
     stored["detected"] = as_dict(meta)
     sheet.meta = stored

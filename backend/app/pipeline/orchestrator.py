@@ -97,6 +97,15 @@ MEASURED_SCALE_WARNING = ("No scale note was found, so the scale ({scale}) was m
 SHEET_FAILED_WARNING = ("Automatic analysis failed on this sheet. You can still take it off manually "
                         "or re-analyze it from More actions.")
 INVALID_SCALE_WARNING = "The drawing scale could not be read. Calibrate the sheet to measure pipe lengths."
+#: A sheet stamped or noted as not in this contract (sheet_meta.reference_scope): analysed for
+#: display, left out of the takeoff. ``{evidence}`` quotes what was read.
+REFERENCE_SHEET_WARNING = ("Not in the takeoff: {evidence}, so its work is by others. Its drawing and detected "
+                           "items are still shown. If the work is in your scope, turn on In takeoff on the "
+                           "Sheets tab.")
+#: The same stamp on most sheets of the set reads as the set's issue status (set_scope_guard).
+SCOPE_GUARD_WARNING = ("Kept in the takeoff: {evidence}, like most sheets of this set, so it reads as the set’s "
+                       "issue status rather than this sheet’s scope. If this sheet’s work is by others, turn off "
+                       "In takeoff on the Sheets tab.")
 INVALID_PIPES_WARNING = ("Pipes could not be traced automatically on this sheet. Draw them with the manual "
                          "tools or re-analyze it from More actions.")
 NO_PAGES_MESSAGE = "No sheets could be read from this PDF. Check that it opens in a PDF viewer, then upload it again."
@@ -286,6 +295,7 @@ def _detect_meta(page: PageData, image_path: Path, use_llm: bool, warnings: list
                 llm_meta,
                 sheet_number=llm_meta.sheet_number or meta.sheet_number,
                 title=llm_meta.title or meta.title,
+                reference=meta.reference,  # read from the drawing's own text, not the AI's
             )
     if page.is_raster:
         # A scan stays in the takeoff (traced automatically when its linework could be
@@ -619,6 +629,7 @@ def _analyze_pages(
                 sheet.warnings = persistence.dedupe([*(sheet.warnings or []), *warnings])
     for w in legend_warnings:
         log.warning("Legend: %s", w)
+    _apply_scope(sheet_ids, metas)
 
     # 4. Project legend (LLM only where the vector parse found nothing) + symbol library --
     legend_progress = _span(progress, *_P_LEGEND)
@@ -666,6 +677,42 @@ def _analyze_pages(
     totals["pipe_ft"], totals["fittings"], totals["fixtures"] = _counted_items(
         project_id, sheet_ids, (totals["fittings"], totals["fixtures"]))
     progress(1.0, _summary_message(n, totals))
+
+
+def reference_evidence(reference: dict) -> str:
+    """How a sheet's scope evidence reads in a sentence: 'this sheet is stamped “FOR
+    REFERENCE ONLY”' or 'a note on this sheet says “ALL … BY THE LANDLORD”'."""
+    text = str(reference.get("text") or "").strip()
+    if len(text) > 120:
+        text = text[:117].rstrip() + "…"
+    if reference.get("trigger") == "note":
+        return f"a note on this sheet says “{text}”"
+    return f"this sheet is stamped “{text}”"
+
+
+def _apply_scope(sheet_ids: Sequence[str], metas: list[SheetMeta]) -> None:
+    """Sheets stamped or noted as not in this contract start out of the takeoff (apply_meta
+    already left them out) and say why; the set-level guard puts back a trigger that fires on
+    most of the set (its issue status). Detection still runs on them, for display."""
+    refs, _guard_key = sheet_meta.set_scope_guard([m.reference for m in metas], [m.analyze for m in metas])
+    for i, (sheet_id, meta, ref) in enumerate(zip(sheet_ids, metas, refs)):
+        if meta.reference is None or not meta.analyze:
+            continue  # nothing read, or a sheet that is not analysed anyway
+        cleared = ref is None
+        if cleared:
+            metas[i] = replace(meta, reference=None)
+        message = (SCOPE_GUARD_WARNING if cleared else REFERENCE_SHEET_WARNING).format(
+            evidence=reference_evidence(meta.reference))
+        try:
+            with db.session_scope() as s:
+                sheet = s.get(Sheet, sheet_id)
+                if sheet is None:
+                    continue
+                if cleared:
+                    persistence.apply_meta(sheet, metas[i])
+                sheet.warnings = persistence.dedupe([*(sheet.warnings or []), message])
+        except Exception:  # noqa: BLE001 - a scope note must never fail the job
+            log.warning("Could not record the sheet scope on %s", sheet_id, exc_info=True)
 
 
 def _release_memory() -> None:

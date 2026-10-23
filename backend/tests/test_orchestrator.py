@@ -189,3 +189,103 @@ def test_riser_diagram_without_linework_is_not_piping_not_a_manual_takeoff():
     totals = {"ready": 3, "raster": 0, "not_piping": 4, "pipe_ft": 641.0, "fittings": 12, "fixtures": 5}
     assert orchestrator._summary_message(7, totals).startswith("Analysis finished: 7 sheets (3 with piping), 641 LF")
     assert sheets_phrase(7, 3, 4) == "7 sheets (3 with piping)"
+
+
+# ------------------------------------------------------------------ sheet scope (Track A)
+
+_STAMP = {"trigger": "stamp", "text": "FOR REFERENCE ONLY", "key": "FOR REFERENCE ONLY"}
+
+
+def _scope_pipeline(monkeypatch, references: dict[int, dict]) -> FakePipeline:
+    """Three plan sheets with the same 10 ft SAN pipe; ``references``: page -> detected scope."""
+    from app.pipeline.types import DetectedPipe, SheetMeta
+
+    fp = standard_pipeline()
+    fp.raster_pages = set()
+    for i in range(3):
+        fp.views[i] = fp.views[0]
+        fp.pipes[i] = [DetectedPipe(points=[(100, 100), (280, 100)], system="SAN", size_in=4.0, view_id=1)]
+        fp.metas[i] = SheetMeta(sheet_number=f"P{i + 1}.0", title="PLUMBING PLAN", discipline="plumbing",
+                                sheet_type="plan", confidence=0.9, analyze=True, reference=references.get(i))
+    fp.install(monkeypatch)
+    return fp
+
+
+def _scope_run(monkeypatch, references: dict[int, dict]) -> tuple[list[dict], dict]:
+    _scope_pipeline(monkeypatch, references)
+    with TestClient(create_app()) as c:
+        pid = c.post("/api/projects", json={"name": "Scope"}).json()["id"]
+        job = wait_job(c, upload(c, pid, make_pdf(3)).json()["job"]["id"])
+        assert job["status"] == "done", job
+        sheets = c.get(f"/api/projects/{pid}/sheets").json()
+        takeoff = c.get(f"/api/projects/{pid}/takeoff").json()
+    jobs.wait_all(10)
+    jobs.shutdown(wait=True)
+    return sheets, takeoff
+
+
+def test_reference_sheet_is_analysed_but_left_out_of_the_takeoff(data_dir, monkeypatch):
+    from app.pipeline.orchestrator import REFERENCE_SHEET_WARNING
+
+    sheets, takeoff = _scope_run(monkeypatch, {0: _STAMP})
+    ref, *tenant = sheets
+    assert ref["included"] is False and ref["status"] == "ready"  # detected, for display
+    assert ref["reference_note"] == "FOR REFERENCE ONLY"
+    want = REFERENCE_SHEET_WARNING.format(evidence="this sheet is stamped “FOR REFERENCE ONLY”")
+    assert want in ref["warnings"] and "In takeoff" in want
+    assert all(s["included"] and s["reference_note"] is None for s in tenant)
+    assert not any("Not in the takeoff" in w for s in tenant for w in s["warnings"])
+    assert takeoff["summary"]["total_pipe_ft"] == pytest.approx(20.0, abs=0.05)  # two tenant sheets x 10 ft
+
+
+def test_scope_note_evidence_is_quoted(data_dir, monkeypatch):
+    note = {"trigger": "note", "text": "ALL M/E/P WORK SHOWN ON THIS PLAN SHALL BE PROVIDED BY THE LANDLORD",
+            "key": "note"}
+    sheets, _ = _scope_run(monkeypatch, {2: note})
+    assert [s["included"] for s in sheets] == [True, True, False]
+    assert any(w.startswith("Not in the takeoff: a note on this sheet says “ALL M/E/P WORK") for w in sheets[2]["warnings"])
+
+
+def test_stamp_on_most_sheets_is_the_sets_issue_status(data_dir, monkeypatch):
+    from app.pipeline.orchestrator import SCOPE_GUARD_WARNING
+
+    sheets, takeoff = _scope_run(monkeypatch, {0: _STAMP, 1: _STAMP})  # 2 of 3 analysed sheets
+    assert all(s["included"] for s in sheets)
+    want = SCOPE_GUARD_WARNING.format(evidence="this sheet is stamped “FOR REFERENCE ONLY”")
+    assert want in sheets[0]["warnings"] and want in sheets[1]["warnings"]
+    assert sheets[0]["reference_note"] is None  # the guard cleared it
+    assert not any(want in w for w in sheets[2]["warnings"])
+    assert takeoff["summary"]["total_pipe_ft"] == pytest.approx(30.0, abs=0.05)
+
+
+def test_apply_meta_respects_the_estimators_in_takeoff_choice():
+    from app.models import Sheet
+    from app.pipeline.types import SheetMeta
+    from app.services import persistence
+
+    meta = SheetMeta(sheet_number="MEP1.0", discipline="mep", analyze=True, reference=dict(_STAMP))
+    sheet = Sheet(included=True, meta={})
+    persistence.apply_meta(sheet, meta)
+    assert sheet.included is False and sheet.meta["detected"]["reference"]["key"] == "FOR REFERENCE ONLY"
+    assert persistence.stored_meta(sheet).reference == _STAMP  # survives the round trip (re-analysis)
+    locked = Sheet(included=True, meta={"user_fields": ["included"]})
+    persistence.apply_meta(locked, meta)
+    assert locked.included is True
+    plain = Sheet(included=False, meta={})
+    persistence.apply_meta(plain, SheetMeta(analyze=True))
+    assert plain.included is True
+
+
+def test_ai_title_block_keeps_the_scope_read_from_the_drawing(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from app.pipeline import orchestrator
+    from app.pipeline.types import SheetMeta
+
+    drawn = SheetMeta(sheet_number="MEP1.0", confidence=0.2, analyze=True, reference=dict(_STAMP))
+    ai = SheetMeta(sheet_number="MEP1.0", title="MEP LANDLORD COORDINATION", discipline="mep", confidence=0.9)
+    monkeypatch.setattr(orchestrator, "sheet_meta", SimpleNamespace(analyze_sheet_meta=lambda page: drawn))
+    monkeypatch.setattr(orchestrator, "llm", SimpleNamespace(classify_sheet=lambda path: ai))
+    page = SimpleNamespace(is_raster=False)
+    meta = orchestrator._detect_meta(page, tmp_path / "p.png", True, [])
+    assert meta.title == "MEP LANDLORD COORDINATION" and meta.reference == _STAMP

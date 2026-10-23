@@ -175,7 +175,16 @@ def sheet_out(sheet: Sheet, counts: Optional[SheetCounts] = None) -> SheetOut:
         counts=counts or SheetCounts(),
         levels=riser_store.levels_out(sheet),  # floor elevations printed on the sheet
         riser_labels=riser_store.riser_labels_out(sheet),
+        reference_note=reference_note(sheet),
     )
+
+
+def reference_note(sheet: Sheet) -> Optional[str]:
+    """The scope evidence detected on the sheet (sheet_meta.reference_scope), or None."""
+    ref = ((sheet.meta or {}).get("detected") or {}).get("reference")
+    if not isinstance(ref, dict) or not ref.get("text"):
+        return None
+    return str(ref["text"])[:200]
 
 
 def sheets_out(session: Session, sheets: Sequence[Sheet]) -> list[SheetOut]:

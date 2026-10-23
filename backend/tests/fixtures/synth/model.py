@@ -38,6 +38,9 @@ class View:
     pts_per_ft: Optional[float] = None
     iso_unit: float = 0.0  # sheet points per model unit for isometric views
     extent: Optional[BBox] = None  # sheet-space region occupied by the view (set by builder)
+    #: On a sheet marked as not in this contract (a landlord / reference-only sheet): drawn,
+    #: but nothing in it is in the takeoff (``counted`` False).
+    reference_only: bool = False
 
     @property
     def nts(self) -> bool:
@@ -46,7 +49,7 @@ class View:
     @property
     def counted(self) -> bool:
         """Items in this view count toward the takeoff (only measurable plan views)."""
-        return self.kind == "plan" and self.pts_per_ft is not None
+        return self.kind == "plan" and self.pts_per_ft is not None and not self.reference_only
 
     def P(self, m: Sequence[float]) -> Pt:
         """Model -> sheet point."""
