@@ -1,0 +1,5064 @@
+{
+ "schema_version": 1,
+ "generator": "tests.fixtures.synth",
+ "name": "set_landlord_outlined",
+ "pdf": "set_landlord_outlined.pdf",
+ "description": "MEP1.0 and P1.0A printed half size on 11x17 with every glyph a filled outline and no text layer (read with OCR).",
+ "variant": {
+  "pen_mode": "distinct",
+  "layers": false,
+  "exploded": false,
+  "shx_text": false,
+  "rotation": 0,
+  "display_scale": 0.5,
+  "sheet_size": "ANSI_D",
+  "raster_dpi": null,
+  "outlined_text": true,
+  "scope_cues": {
+   "stamp": "FOR REFERENCE ONLY",
+   "stamp_angle": 90.0,
+   "note": true,
+   "title": "MEP LANDLORD COORDINATION",
+   "stamp_all": null,
+   "area_note": false
+  }
+ },
+ "page_count": 2,
+ "pages": [
+  {
+   "index": 0,
+   "sheet_number": "MEP1.0",
+   "title": "MEP LANDLORD COORDINATION",
+   "discipline": "mep",
+   "sheet_type": "other",
+   "page_width": 1224.0,
+   "page_height": 792.0,
+   "rotation": 0,
+   "views": [
+    {
+     "index": 0,
+     "title": "MEP COORDINATION PLAN",
+     "number": "1",
+     "kind": "plan",
+     "bbox": [
+      46.0,
+      66.0,
+      503.563,
+      351.5
+     ],
+     "pts_per_ft": 4.5,
+     "nts": false,
+     "scale_text": "1/8\" = 1'-0\"",
+     "counted": false,
+     "reference_only": true
+    }
+   ],
+   "pipes": [
+    {
+     "id": "ll_gas_main",
+     "view_index": 0,
+     "system": "GAS",
+     "size_in": 1.25,
+     "size_label": "1-1/4\"",
+     "existing": false,
+     "points": [
+      [
+       493.5,
+       196.7
+      ],
+      [
+       255.0,
+       196.7
+      ]
+     ],
+     "length_ft": 53.0,
+     "counted": false,
+     "labeled": true,
+     "riser_start": true,
+     "riser_end": false
+    },
+    {
+     "id": "ll_gas_rtu2",
+     "view_index": 0,
+     "system": "GAS",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       255.0,
+       196.7
+      ],
+      [
+       165.0,
+       196.7
+      ],
+      [
+       165.0,
+       225.5
+      ]
+     ],
+     "length_ft": 26.4,
+     "counted": false,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "ll_gas_rtu1",
+     "view_index": 0,
+     "system": "GAS",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       381.0,
+       196.7
+      ],
+      [
+       381.0,
+       209.75
+      ]
+     ],
+     "length_ft": 2.9,
+     "counted": false,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "ll_gas_rtu3",
+     "view_index": 0,
+     "system": "GAS",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       453.0,
+       196.7
+      ],
+      [
+       453.0,
+       160.25
+      ]
+     ],
+     "length_ft": 8.1,
+     "counted": false,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "ll_cd_rtu1",
+     "view_index": 0,
+     "system": "CD",
+     "size_in": 1.25,
+     "size_label": "1-1/4\"",
+     "existing": false,
+     "points": [
+      [
+       363.0,
+       221.0
+      ],
+      [
+       214.5,
+       221.0
+      ]
+     ],
+     "length_ft": 33.0,
+     "counted": false,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": true
+    },
+    {
+     "id": "ll_cd_rtu2",
+     "view_index": 0,
+     "system": "CD",
+     "size_in": 0.75,
+     "size_label": "3/4\"",
+     "existing": false,
+     "points": [
+      [
+       147.0,
+       250.25
+      ],
+      [
+       147.0,
+       266.0
+      ],
+      [
+       93.0,
+       266.0
+      ]
+     ],
+     "length_ft": 15.5,
+     "counted": false,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": true
+    },
+    {
+     "id": "ll_cd_rtu3",
+     "view_index": 0,
+     "system": "CD",
+     "size_in": 0.75,
+     "size_label": "3/4\"",
+     "existing": false,
+     "points": [
+      [
+       462.0,
+       135.5
+      ],
+      [
+       462.0,
+       113.0
+      ],
+      [
+       390.0,
+       113.0
+      ]
+     ],
+     "length_ft": 21.0,
+     "counted": false,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": true
+    },
+    {
+     "id": "ll_cw_stub",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 2.0,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       493.5,
+       180.5
+      ],
+      [
+       295.5,
+       180.5
+      ]
+     ],
+     "length_ft": 44.0,
+     "counted": false,
+     "labeled": true,
+     "riser_start": true,
+     "riser_end": false
+    },
+    {
+     "id": "ll_san_stub",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 4.0,
+     "size_label": "4\"",
+     "existing": false,
+     "points": [
+      [
+       282.0,
+       317.3
+      ],
+      [
+       282.0,
+       351.5
+      ]
+     ],
+     "length_ft": 7.6,
+     "counted": false,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    }
+   ],
+   "fittings": [
+    {
+     "x": 93.0,
+     "y": 266.0,
+     "type": "elbow_90",
+     "system": "CD",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_cd_rtu2"
+     ]
+    },
+    {
+     "x": 147.0,
+     "y": 266.0,
+     "type": "elbow_90",
+     "system": "CD",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_cd_rtu2"
+     ]
+    },
+    {
+     "x": 165.0,
+     "y": 196.7,
+     "type": "elbow_90",
+     "system": "GAS",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_gas_rtu2"
+     ]
+    },
+    {
+     "x": 214.5,
+     "y": 221.0,
+     "type": "elbow_90",
+     "system": "CD",
+     "size_in": 1.25,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_cd_rtu1"
+     ]
+    },
+    {
+     "x": 255.0,
+     "y": 196.7,
+     "type": "reducer",
+     "system": "GAS",
+     "size_in": 1.25,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_gas_main",
+      "ll_gas_rtu2"
+     ]
+    },
+    {
+     "x": 381.0,
+     "y": 196.7,
+     "type": "tee",
+     "system": "GAS",
+     "size_in": 1.25,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_gas_main",
+      "ll_gas_rtu1"
+     ]
+    },
+    {
+     "x": 390.0,
+     "y": 113.0,
+     "type": "elbow_90",
+     "system": "CD",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_cd_rtu3"
+     ]
+    },
+    {
+     "x": 453.0,
+     "y": 196.7,
+     "type": "tee",
+     "system": "GAS",
+     "size_in": 1.25,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_gas_main",
+      "ll_gas_rtu3"
+     ]
+    },
+    {
+     "x": 462.0,
+     "y": 113.0,
+     "type": "elbow_90",
+     "system": "CD",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_cd_rtu3"
+     ]
+    },
+    {
+     "x": 493.5,
+     "y": 180.5,
+     "type": "elbow_90",
+     "system": "CW",
+     "size_in": 2.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_cw_stub"
+     ]
+    },
+    {
+     "x": 493.5,
+     "y": 196.7,
+     "type": "elbow_90",
+     "system": "GAS",
+     "size_in": 1.25,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": false,
+     "pipe_ids": [
+      "ll_gas_main"
+     ]
+    }
+   ],
+   "fixtures": [
+    {
+     "bbox": [
+      280.515,
+      315.815,
+      283.485,
+      318.785
+     ],
+     "type": "cleanout",
+     "tag": "FCO",
+     "tag_bbox": [
+      265.654,
+      314.55,
+      277.015,
+      320.05
+     ],
+     "view_index": 0,
+     "counted": false
+    }
+   ],
+   "labels": [
+    {
+     "text": "1 1/4\"G",
+     "bbox": [
+      415.501,
+      194.197,
+      427.25,
+      199.006
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "GAS",
+     "systems": [
+      "GAS"
+     ],
+     "size_in": 1.25,
+     "existing": false,
+     "pipe_id": "ll_gas_main",
+     "view_index": 0,
+     "extra": "(306.0 CFH)",
+     "extra_bbox": [
+      411.749,
+      198.397,
+      431.002,
+      203.206
+     ]
+    },
+    {
+     "text": "1 1/4\"G",
+     "bbox": [
+      282.001,
+      194.197,
+      293.75,
+      199.006
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "GAS",
+     "systems": [
+      "GAS"
+     ],
+     "size_in": 1.25,
+     "existing": false,
+     "pipe_id": "ll_gas_main",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1\"G",
+     "bbox": [
+      220.339,
+      194.197,
+      226.25,
+      199.006
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "GAS",
+     "systems": [
+      "GAS"
+     ],
+     "size_in": 1.0,
+     "existing": false,
+     "pipe_id": "ll_gas_rtu2",
+     "view_index": 0,
+     "extra": "(84.5 CFH)",
+     "extra_bbox": [
+      214.641,
+      198.397,
+      231.948,
+      203.206
+     ]
+    },
+    {
+     "text": "1\"G",
+     "bbox": [
+      389.0,
+      198.697,
+      394.911,
+      203.506
+     ],
+     "angle": 0.0,
+     "mode": "leader",
+     "system": "GAS",
+     "systems": [
+      "GAS"
+     ],
+     "size_in": 1.0,
+     "existing": false,
+     "pipe_id": "ll_gas_rtu1",
+     "view_index": 0,
+     "extra": "(137.0 CFH)",
+     "extra_bbox": [
+      382.329,
+      202.248,
+      401.582,
+      207.056
+     ]
+    },
+    {
+     "text": "1\"G",
+     "bbox": [
+      450.498,
+      168.039,
+      455.306,
+      173.95
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "GAS",
+     "systems": [
+      "GAS"
+     ],
+     "size_in": 1.0,
+     "existing": false,
+     "pipe_id": "ll_gas_rtu3",
+     "view_index": 0,
+     "extra": "(84.5 CFH)",
+     "extra_bbox": [
+      454.697,
+      162.341,
+      459.506,
+      179.648
+     ]
+    },
+    {
+     "text": "1 1/4\"CD",
+     "bbox": [
+      288.67,
+      218.498,
+      302.75,
+      223.306
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "CD",
+     "systems": [
+      "CD"
+     ],
+     "size_in": 1.25,
+     "existing": false,
+     "pipe_id": "ll_cd_rtu1",
+     "view_index": 0,
+     "extra": "(50 TON)",
+     "extra_bbox": [
+      288.418,
+      222.697,
+      303.002,
+      227.506
+     ]
+    },
+    {
+     "text": "3/4\"CD",
+     "bbox": [
+      119.089,
+      263.498,
+      130.25,
+      268.306
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "CD",
+     "systems": [
+      "CD"
+     ],
+     "size_in": 0.75,
+     "existing": false,
+     "pipe_id": "ll_cd_rtu2",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3/4\"CD",
+     "bbox": [
+      431.089,
+      110.498,
+      442.25,
+      115.306
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "CD",
+     "systems": [
+      "CD"
+     ],
+     "size_in": 0.75,
+     "existing": false,
+     "pipe_id": "ll_cd_rtu3",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"CW",
+     "bbox": [
+      419.731,
+      177.998,
+      428.75,
+      182.806
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 2.0,
+     "existing": false,
+     "pipe_id": "ll_cw_stub",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "4\"S",
+     "bbox": [
+      279.498,
+      341.55,
+      284.306,
+      347.073
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 4.0,
+     "existing": false,
+     "pipe_id": "ll_san_stub",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    }
+   ],
+   "crossings": [
+    {
+     "x": 453.0,
+     "y": 180.5,
+     "over": "ll_cw_stub",
+     "under": "ll_gas_rtu3",
+     "systems": [
+      "CW",
+      "GAS"
+     ],
+     "broken": true,
+     "view_index": 0
+    }
+   ],
+   "extra": {
+    "scope": {
+     "reference": true,
+     "stamp": "FOR REFERENCE ONLY",
+     "note": "ALL M/E/P WORK SHOWN ON THIS PLAN SHALL BE PROVIDED BY THE LANDLORD UNDER THE SHELL IMPROVEMENT PHASE OF THE LEASE AGREEMENT UNLESS NOTED OTHERWISE.",
+     "title": "MEP LANDLORD COORDINATION"
+    }
+   },
+   "aggregates": {
+    "pipe_count": 0,
+    "total_lf": 0.0,
+    "lf_by_system": {},
+    "lf_by_size": {},
+    "lf_by_existing": {},
+    "lf_by_system_size": {},
+    "fitting_count": 0,
+    "fittings_by_type": {},
+    "fittings_by_system": {},
+    "fittings_by_size": {},
+    "fittings_by_type_size": {},
+    "fixture_count": 0,
+    "fixtures_by_type": {}
+   }
+  },
+  {
+   "index": 1,
+   "sheet_number": "P1.0A",
+   "title": "PLUMBING PLAN",
+   "discipline": "plumbing",
+   "sheet_type": "plan",
+   "page_width": 1224.0,
+   "page_height": 792.0,
+   "rotation": 0,
+   "views": [
+    {
+     "index": 0,
+     "title": "PLUMBING PLAN",
+     "number": "1",
+     "kind": "plan",
+     "bbox": [
+      28.0,
+      48.0,
+      923.611,
+      608.0
+     ],
+     "pts_per_ft": 9.0,
+     "nts": false,
+     "scale_text": "1/4\" = 1'-0\"",
+     "counted": true
+    }
+   ],
+   "pipes": [
+    {
+     "id": "san_main_w",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       84.9,
+       138.2
+      ],
+      [
+       152.4,
+       138.2
+      ]
+     ],
+     "length_ft": 7.5,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_main",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 4,
+     "size_label": "4\"",
+     "existing": false,
+     "points": [
+      [
+       152.4,
+       138.2
+      ],
+      [
+       355.8,
+       138.2
+      ],
+      [
+       372.0,
+       154.4
+      ],
+      [
+       372.0,
+       294.8
+      ],
+      [
+       489.0,
+       294.8
+      ],
+      [
+       489.0,
+       545.0
+      ]
+     ],
+     "length_ft": 81.546,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_exist",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 4,
+     "size_label": "4\"",
+     "existing": true,
+     "points": [
+      [
+       489.0,
+       545.0
+      ],
+      [
+       489.0,
+       608.0
+      ]
+     ],
+     "length_ft": 7.0,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_wc1",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       100.2,
+       112.73
+      ],
+      [
+       100.2,
+       138.2
+      ]
+     ],
+     "length_ft": 2.83,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_wc2",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       134.4,
+       112.73
+      ],
+      [
+       134.4,
+       138.2
+      ]
+     ],
+     "length_ft": 2.83,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_wc3",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       233.4,
+       112.73
+      ],
+      [
+       233.4,
+       138.2
+      ]
+     ],
+     "length_ft": 2.83,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_wc4",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       267.6,
+       112.73
+      ],
+      [
+       267.6,
+       138.2
+      ]
+     ],
+     "length_ft": 2.83,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_wc5",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       301.8,
+       112.73
+      ],
+      [
+       301.8,
+       138.2
+      ]
+     ],
+     "length_ft": 2.83,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_ur",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       170.4,
+       106.43
+      ],
+      [
+       170.4,
+       138.2
+      ]
+     ],
+     "length_ft": 3.53,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_js",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       345.0,
+       110.93
+      ],
+      [
+       345.0,
+       138.2
+      ]
+     ],
+     "length_ft": 3.03,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_mens",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       186.6,
+       226.4
+      ],
+      [
+       186.6,
+       138.2
+      ]
+     ],
+     "length_ft": 9.8,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_lv1",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       106.5,
+       247.46
+      ],
+      [
+       106.5,
+       213.8
+      ],
+      [
+       186.6,
+       213.8
+      ]
+     ],
+     "length_ft": 12.64,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_lv2",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       133.5,
+       247.46
+      ],
+      [
+       133.5,
+       213.8
+      ]
+     ],
+     "length_ft": 3.74,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_womens",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       267.6,
+       226.4
+      ],
+      [
+       267.6,
+       138.2
+      ]
+     ],
+     "length_ft": 9.8,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_lv3",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       228.0,
+       247.46
+      ],
+      [
+       228.0,
+       213.8
+      ],
+      [
+       267.6,
+       213.8
+      ]
+     ],
+     "length_ft": 8.14,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_lv4",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       251.4,
+       247.46
+      ],
+      [
+       251.4,
+       213.8
+      ]
+     ],
+     "length_ft": 3.74,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_fd3",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       361.2,
+       180.5
+      ],
+      [
+       372.0,
+       180.5
+      ]
+     ],
+     "length_ft": 1.2,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_sink",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       444.0,
+       110.48
+      ],
+      [
+       444.0,
+       271.4
+      ],
+      [
+       467.4,
+       294.8
+      ]
+     ],
+     "length_ft": 21.557,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "san_ewc",
+     "view_index": 0,
+     "system": "SAN",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       435.0,
+       307.31
+      ],
+      [
+       435.0,
+       294.8
+      ]
+     ],
+     "length_ft": 1.39,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_a",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       108.3,
+       114.8
+      ],
+      [
+       108.3,
+       163.4
+      ],
+      [
+       152.4,
+       163.4
+      ]
+     ],
+     "length_ft": 10.3,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_main",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 3,
+     "size_label": "3\"",
+     "existing": false,
+     "points": [
+      [
+       152.4,
+       163.4
+      ],
+      [
+       317.1,
+       163.4
+      ]
+     ],
+     "length_ft": 18.3,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": true
+    },
+    {
+     "id": "vent_wc2",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       142.5,
+       114.8
+      ],
+      [
+       142.5,
+       163.4
+      ]
+     ],
+     "length_ft": 5.4,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_ur",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       179.4,
+       109.4
+      ],
+      [
+       179.4,
+       163.4
+      ]
+     ],
+     "length_ft": 6.0,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_wc3",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       241.5,
+       114.8
+      ],
+      [
+       241.5,
+       163.4
+      ]
+     ],
+     "length_ft": 5.4,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_wc4",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       275.7,
+       114.8
+      ],
+      [
+       275.7,
+       163.4
+      ]
+     ],
+     "length_ft": 5.4,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_wc5",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       309.9,
+       114.8
+      ],
+      [
+       309.9,
+       163.4
+      ]
+     ],
+     "length_ft": 5.4,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_lv_m",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       120.0,
+       244.4
+      ],
+      [
+       120.0,
+       163.4
+      ]
+     ],
+     "length_ft": 9.0,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_lv_w",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       259.5,
+       244.4
+      ],
+      [
+       259.5,
+       163.4
+      ]
+     ],
+     "length_ft": 9.0,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "vent_sink",
+     "view_index": 0,
+     "system": "VENT",
+     "size_in": 2,
+     "size_label": "2\"",
+     "existing": false,
+     "points": [
+      [
+       451.2,
+       113.0
+      ],
+      [
+       451.2,
+       141.8
+      ]
+     ],
+     "length_ft": 3.2,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": true
+    },
+    {
+     "id": "cw_exist",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.25,
+     "size_label": "1-1/4\"",
+     "existing": true,
+     "points": [
+      [
+       516.0,
+       266.0
+      ],
+      [
+       417.0,
+       266.0
+      ]
+     ],
+     "length_ft": 11.0,
+     "counted": true,
+     "labeled": true,
+     "riser_start": true,
+     "riser_end": false
+    },
+    {
+     "id": "cw_main1",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.25,
+     "size_label": "1-1/4\"",
+     "existing": false,
+     "points": [
+      [
+       417.0,
+       266.0
+      ],
+      [
+       213.6,
+       266.0
+      ]
+     ],
+     "length_ft": 22.6,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_main2",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       213.6,
+       266.0
+      ],
+      [
+       147.0,
+       266.0
+      ]
+     ],
+     "length_ft": 7.4,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_main3",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 0.75,
+     "size_label": "3/4\"",
+     "existing": false,
+     "points": [
+      [
+       147.0,
+       266.0
+      ],
+      [
+       110.1,
+       266.0
+      ],
+      [
+       110.1,
+       252.41
+      ]
+     ],
+     "length_ft": 5.61,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_mens",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       197.4,
+       266.0
+      ],
+      [
+       197.4,
+       127.4
+      ],
+      [
+       95.25,
+       127.4
+      ],
+      [
+       95.25,
+       107.51
+      ]
+     ],
+     "length_ft": 28.96,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_wc2",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       129.45,
+       107.51
+      ],
+      [
+       129.45,
+       127.4
+      ]
+     ],
+     "length_ft": 2.21,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_ur",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 0.75,
+     "size_label": "3/4\"",
+     "existing": false,
+     "points": [
+      [
+       166.35,
+       103.1
+      ],
+      [
+       166.35,
+       127.4
+      ]
+     ],
+     "length_ft": 2.7,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_womens",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       323.4,
+       266.0
+      ],
+      [
+       323.4,
+       127.4
+      ],
+      [
+       228.45,
+       127.4
+      ],
+      [
+       228.45,
+       107.51
+      ]
+     ],
+     "length_ft": 28.16,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_wc4",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       262.65,
+       107.51
+      ],
+      [
+       262.65,
+       127.4
+      ]
+     ],
+     "length_ft": 2.21,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_wc5",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": false,
+     "points": [
+      [
+       296.85,
+       107.51
+      ],
+      [
+       296.85,
+       127.4
+      ]
+     ],
+     "length_ft": 2.21,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_trap_primer",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       323.4,
+       226.4
+      ],
+      [
+       271.38,
+       226.4
+      ]
+     ],
+     "length_ft": 5.78,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_lv2",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       137.1,
+       266.0
+      ],
+      [
+       137.1,
+       252.41
+      ]
+     ],
+     "length_ft": 1.51,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_lv3",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       231.6,
+       266.0
+      ],
+      [
+       231.6,
+       252.41
+      ]
+     ],
+     "length_ft": 1.51,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_lv4",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       255.0,
+       266.0
+      ],
+      [
+       255.0,
+       252.41
+      ]
+     ],
+     "length_ft": 1.51,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_wh",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 0.75,
+     "size_label": "3/4\"",
+     "existing": false,
+     "points": [
+      [
+       381.9,
+       266.0
+      ],
+      [
+       381.9,
+       246.521
+      ]
+     ],
+     "length_ft": 2.164,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cw_ewc",
+     "view_index": 0,
+     "system": "CW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       431.4,
+       266.0
+      ],
+      [
+       431.4,
+       312.53
+      ]
+     ],
+     "length_ft": 5.17,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "hw_main",
+     "view_index": 0,
+     "system": "HW",
+     "size_in": 0.75,
+     "size_label": "3/4\"",
+     "existing": false,
+     "points": [
+      [
+       390.9,
+       246.521
+      ],
+      [
+       390.9,
+       274.1
+      ],
+      [
+       210.0,
+       274.1
+      ]
+     ],
+     "length_ft": 23.164,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "hw_main2",
+     "view_index": 0,
+     "system": "HW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       210.0,
+       274.1
+      ],
+      [
+       102.9,
+       274.1
+      ],
+      [
+       102.9,
+       252.41
+      ]
+     ],
+     "length_ft": 14.31,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "hw_lv2",
+     "view_index": 0,
+     "system": "HW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       129.9,
+       274.1
+      ],
+      [
+       129.9,
+       252.41
+      ]
+     ],
+     "length_ft": 2.41,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "hw_lv3",
+     "view_index": 0,
+     "system": "HW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       224.4,
+       274.1
+      ],
+      [
+       224.4,
+       252.41
+      ]
+     ],
+     "length_ft": 2.41,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "hw_lv4",
+     "view_index": 0,
+     "system": "HW",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       247.8,
+       274.1
+      ],
+      [
+       247.8,
+       252.41
+      ]
+     ],
+     "length_ft": 2.41,
+     "counted": true,
+     "labeled": false,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "hwr",
+     "view_index": 0,
+     "system": "HWR",
+     "size_in": 0.5,
+     "size_label": "1/2\"",
+     "existing": false,
+     "points": [
+      [
+       116.4,
+       274.1
+      ],
+      [
+       116.4,
+       282.2
+      ],
+      [
+       394.5,
+       282.2
+      ],
+      [
+       394.5,
+       243.644
+      ]
+     ],
+     "length_ft": 36.084,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "gas_exist",
+     "view_index": 0,
+     "system": "GAS",
+     "size_in": 1.0,
+     "size_label": "1\"",
+     "existing": true,
+     "points": [
+      [
+       912.0,
+       203.0
+      ],
+      [
+       412.5,
+       203.0
+      ]
+     ],
+     "length_ft": 55.5,
+     "counted": true,
+     "labeled": true,
+     "riser_start": true,
+     "riser_end": false
+    },
+    {
+     "id": "gas_wh",
+     "view_index": 0,
+     "system": "GAS",
+     "size_in": 0.75,
+     "size_label": "3/4\"",
+     "existing": false,
+     "points": [
+      [
+       412.5,
+       203.0
+      ],
+      [
+       386.4,
+       203.0
+      ],
+      [
+       386.4,
+       226.85
+      ]
+     ],
+     "length_ft": 5.55,
+     "counted": true,
+     "labeled": true,
+     "riser_start": false,
+     "riser_end": false
+    },
+    {
+     "id": "cd_rtu1",
+     "view_index": 0,
+     "system": "CD",
+     "size_in": 0.75,
+     "size_label": "3/4\"",
+     "existing": false,
+     "points": [
+      [
+       687.0,
+       347.0
+      ],
+      [
+       350.4,
+       347.0
+      ],
+      [
+       350.4,
+       120.83
+      ]
+     ],
+     "length_ft": 62.53,
+     "counted": true,
+     "labeled": true,
+     "riser_start": true,
+     "riser_end": false
+    }
+   ],
+   "fittings": [
+    {
+     "x": 95.25,
+     "y": 127.4,
+     "type": "elbow_90",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_mens"
+     ]
+    },
+    {
+     "x": 100.2,
+     "y": 138.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 3,
+     "size2_in": 3,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main_w",
+      "san_wc1"
+     ]
+    },
+    {
+     "x": 102.9,
+     "y": 274.1,
+     "type": "elbow_90",
+     "system": "HW",
+     "size_in": 0.5,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hw_main2"
+     ]
+    },
+    {
+     "x": 106.5,
+     "y": 213.8,
+     "type": "elbow_90",
+     "system": "SAN",
+     "size_in": 2,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_lv1"
+     ]
+    },
+    {
+     "x": 108.3,
+     "y": 163.4,
+     "type": "elbow_90",
+     "system": "VENT",
+     "size_in": 2,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_a"
+     ]
+    },
+    {
+     "x": 110.1,
+     "y": 266.0,
+     "type": "elbow_90",
+     "system": "CW",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_main3"
+     ]
+    },
+    {
+     "x": 116.4,
+     "y": 274.1,
+     "type": "tee",
+     "system": "HW",
+     "size_in": 0.5,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hw_main2",
+      "hwr"
+     ]
+    },
+    {
+     "x": 116.4,
+     "y": 282.2,
+     "type": "elbow_90",
+     "system": "HWR",
+     "size_in": 0.5,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hwr"
+     ]
+    },
+    {
+     "x": 120.0,
+     "y": 163.4,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 2,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_a",
+      "vent_lv_m"
+     ]
+    },
+    {
+     "x": 129.45,
+     "y": 127.4,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_mens",
+      "cw_wc2"
+     ]
+    },
+    {
+     "x": 129.9,
+     "y": 274.1,
+     "type": "tee",
+     "system": "HW",
+     "size_in": 0.5,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hw_lv2",
+      "hw_main2"
+     ]
+    },
+    {
+     "x": 133.5,
+     "y": 213.8,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 2,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_lv1",
+      "san_lv2"
+     ]
+    },
+    {
+     "x": 134.4,
+     "y": 138.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 3,
+     "size2_in": 3,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main_w",
+      "san_wc2"
+     ]
+    },
+    {
+     "x": 137.1,
+     "y": 266.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 0.75,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_lv2",
+      "cw_main3"
+     ]
+    },
+    {
+     "x": 142.5,
+     "y": 163.4,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 2,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_a",
+      "vent_wc2"
+     ]
+    },
+    {
+     "x": 147.0,
+     "y": 266.0,
+     "type": "reducer",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": 0.75,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_main2",
+      "cw_main3"
+     ]
+    },
+    {
+     "x": 152.4,
+     "y": 138.2,
+     "type": "reducer",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 3,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main",
+      "san_main_w"
+     ]
+    },
+    {
+     "x": 152.4,
+     "y": 163.4,
+     "type": "reducer",
+     "system": "VENT",
+     "size_in": 3,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_a",
+      "vent_main"
+     ]
+    },
+    {
+     "x": 166.35,
+     "y": 127.4,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": 0.75,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_mens",
+      "cw_ur"
+     ]
+    },
+    {
+     "x": 170.4,
+     "y": 138.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main",
+      "san_ur"
+     ]
+    },
+    {
+     "x": 179.4,
+     "y": 163.4,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 3,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_main",
+      "vent_ur"
+     ]
+    },
+    {
+     "x": 186.6,
+     "y": 138.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 3,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main",
+      "san_mens"
+     ]
+    },
+    {
+     "x": 186.6,
+     "y": 213.8,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 3,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_lv1",
+      "san_mens"
+     ]
+    },
+    {
+     "x": 197.4,
+     "y": 127.4,
+     "type": "elbow_90",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_mens"
+     ]
+    },
+    {
+     "x": 197.4,
+     "y": 266.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_main2",
+      "cw_mens"
+     ]
+    },
+    {
+     "x": 210.0,
+     "y": 274.1,
+     "type": "reducer",
+     "system": "HW",
+     "size_in": 0.75,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hw_main",
+      "hw_main2"
+     ]
+    },
+    {
+     "x": 213.6,
+     "y": 266.0,
+     "type": "reducer",
+     "system": "CW",
+     "size_in": 1.25,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_main1",
+      "cw_main2"
+     ]
+    },
+    {
+     "x": 224.4,
+     "y": 274.1,
+     "type": "tee",
+     "system": "HW",
+     "size_in": 0.75,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hw_lv3",
+      "hw_main"
+     ]
+    },
+    {
+     "x": 228.0,
+     "y": 213.8,
+     "type": "elbow_90",
+     "system": "SAN",
+     "size_in": 2,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_lv3"
+     ]
+    },
+    {
+     "x": 228.45,
+     "y": 127.4,
+     "type": "elbow_90",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_womens"
+     ]
+    },
+    {
+     "x": 231.6,
+     "y": 266.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.25,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_lv3",
+      "cw_main1"
+     ]
+    },
+    {
+     "x": 233.4,
+     "y": 138.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 3,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main",
+      "san_wc3"
+     ]
+    },
+    {
+     "x": 241.5,
+     "y": 163.4,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 3,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_main",
+      "vent_wc3"
+     ]
+    },
+    {
+     "x": 247.8,
+     "y": 274.1,
+     "type": "tee",
+     "system": "HW",
+     "size_in": 0.75,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hw_lv4",
+      "hw_main"
+     ]
+    },
+    {
+     "x": 251.4,
+     "y": 213.8,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 2,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_lv3",
+      "san_lv4"
+     ]
+    },
+    {
+     "x": 255.0,
+     "y": 266.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.25,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_lv4",
+      "cw_main1"
+     ]
+    },
+    {
+     "x": 259.5,
+     "y": 163.4,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 3,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_lv_w",
+      "vent_main"
+     ]
+    },
+    {
+     "x": 262.65,
+     "y": 127.4,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_wc4",
+      "cw_womens"
+     ]
+    },
+    {
+     "x": 267.6,
+     "y": 138.2,
+     "type": "cross",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 3,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main",
+      "san_wc4",
+      "san_womens"
+     ]
+    },
+    {
+     "x": 267.6,
+     "y": 213.8,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 3,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_lv3",
+      "san_womens"
+     ]
+    },
+    {
+     "x": 275.7,
+     "y": 163.4,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 3,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_main",
+      "vent_wc4"
+     ]
+    },
+    {
+     "x": 296.85,
+     "y": 127.4,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_wc5",
+      "cw_womens"
+     ]
+    },
+    {
+     "x": 301.8,
+     "y": 138.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 3,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main",
+      "san_wc5"
+     ]
+    },
+    {
+     "x": 309.9,
+     "y": 163.4,
+     "type": "tee",
+     "system": "VENT",
+     "size_in": 3,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_main",
+      "vent_wc5"
+     ]
+    },
+    {
+     "x": 317.1,
+     "y": 163.4,
+     "type": "elbow_90",
+     "system": "VENT",
+     "size_in": 3,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_main"
+     ]
+    },
+    {
+     "x": 323.4,
+     "y": 127.4,
+     "type": "elbow_90",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_womens"
+     ]
+    },
+    {
+     "x": 323.4,
+     "y": 226.4,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.0,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_trap_primer",
+      "cw_womens"
+     ]
+    },
+    {
+     "x": 323.4,
+     "y": 266.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.25,
+     "size2_in": 1.0,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_main1",
+      "cw_womens"
+     ]
+    },
+    {
+     "x": 345.0,
+     "y": 138.2,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 3,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_js",
+      "san_main"
+     ]
+    },
+    {
+     "x": 350.4,
+     "y": 347.0,
+     "type": "elbow_90",
+     "system": "CD",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cd_rtu1"
+     ]
+    },
+    {
+     "x": 355.8,
+     "y": 138.2,
+     "type": "elbow_45",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main"
+     ]
+    },
+    {
+     "x": 372.0,
+     "y": 154.4,
+     "type": "elbow_45",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main"
+     ]
+    },
+    {
+     "x": 372.0,
+     "y": 180.5,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_fd3",
+      "san_main"
+     ]
+    },
+    {
+     "x": 372.0,
+     "y": 294.8,
+     "type": "elbow_90",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main"
+     ]
+    },
+    {
+     "x": 381.9,
+     "y": 266.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.25,
+     "size2_in": 0.75,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_main1",
+      "cw_wh"
+     ]
+    },
+    {
+     "x": 386.4,
+     "y": 203.0,
+     "type": "elbow_90",
+     "system": "GAS",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "gas_wh"
+     ]
+    },
+    {
+     "x": 390.9,
+     "y": 274.1,
+     "type": "elbow_90",
+     "system": "HW",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hw_main"
+     ]
+    },
+    {
+     "x": 394.5,
+     "y": 282.2,
+     "type": "elbow_90",
+     "system": "HWR",
+     "size_in": 0.5,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "hwr"
+     ]
+    },
+    {
+     "x": 412.5,
+     "y": 203.0,
+     "type": "reducer",
+     "system": "GAS",
+     "size_in": 1.0,
+     "size2_in": 0.75,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "gas_exist",
+      "gas_wh"
+     ]
+    },
+    {
+     "x": 431.4,
+     "y": 266.0,
+     "type": "tee",
+     "system": "CW",
+     "size_in": 1.25,
+     "size2_in": 0.5,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_ewc",
+      "cw_exist"
+     ]
+    },
+    {
+     "x": 435.0,
+     "y": 294.8,
+     "type": "tee",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_ewc",
+      "san_main"
+     ]
+    },
+    {
+     "x": 444.0,
+     "y": 271.4,
+     "type": "elbow_45",
+     "system": "SAN",
+     "size_in": 2,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_sink"
+     ]
+    },
+    {
+     "x": 451.2,
+     "y": 141.8,
+     "type": "elbow_90",
+     "system": "VENT",
+     "size_in": 2,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "vent_sink"
+     ]
+    },
+    {
+     "x": 467.4,
+     "y": 294.8,
+     "type": "wye",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": 2,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main",
+      "san_sink"
+     ]
+    },
+    {
+     "x": 489.0,
+     "y": 294.8,
+     "type": "elbow_90",
+     "system": "SAN",
+     "size_in": 4,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "san_main"
+     ]
+    },
+    {
+     "x": 516.0,
+     "y": 266.0,
+     "type": "elbow_90",
+     "system": "CW",
+     "size_in": 1.25,
+     "size2_in": null,
+     "existing": true,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cw_exist"
+     ]
+    },
+    {
+     "x": 687.0,
+     "y": 347.0,
+     "type": "elbow_90",
+     "system": "CD",
+     "size_in": 0.75,
+     "size2_in": null,
+     "existing": false,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "cd_rtu1"
+     ]
+    },
+    {
+     "x": 912.0,
+     "y": 203.0,
+     "type": "elbow_90",
+     "system": "GAS",
+     "size_in": 1.0,
+     "size2_in": null,
+     "existing": true,
+     "view_index": 0,
+     "counted": true,
+     "pipe_ids": [
+      "gas_exist"
+     ]
+    }
+   ],
+   "fixtures": [
+    {
+     "bbox": [
+      92.55,
+      101.03,
+      107.85,
+      122.18
+     ],
+     "type": "water_closet",
+     "tag": "WC",
+     "tag_bbox": [
+      79.135,
+      125.68,
+      89.05,
+      131.18
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      126.75,
+      101.03,
+      142.05,
+      122.18
+     ],
+     "type": "water_closet",
+     "tag": "WC",
+     "tag_bbox": [
+      129.443,
+      82.53,
+      139.357,
+      88.03
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      163.92,
+      101.03,
+      176.88,
+      111.38
+     ],
+     "type": "urinal",
+     "tag": "UR",
+     "tag_bbox": [
+      165.803,
+      82.53,
+      174.997,
+      88.03
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      225.75,
+      101.03,
+      241.05,
+      122.18
+     ],
+     "type": "water_closet",
+     "tag": "WC",
+     "tag_bbox": [
+      212.335,
+      125.68,
+      222.25,
+      131.18
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      259.95,
+      101.03,
+      275.25,
+      122.18
+     ],
+     "type": "water_closet",
+     "tag": "WC",
+     "tag_bbox": [
+      262.643,
+      82.53,
+      272.557,
+      88.03
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      294.15,
+      101.03,
+      309.45,
+      122.18
+     ],
+     "type": "water_closet",
+     "tag": "WC",
+     "tag_bbox": [
+      296.843,
+      82.53,
+      306.757,
+      88.03
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      98.4,
+      241.16,
+      114.6,
+      255.11
+     ],
+     "type": "lavatory",
+     "tag": "LV",
+     "tag_bbox": [
+      86.425,
+      258.61,
+      94.9,
+      264.11
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      125.4,
+      241.16,
+      141.6,
+      255.11
+     ],
+     "type": "lavatory",
+     "tag": "LV",
+     "tag_bbox": [
+      145.1,
+      232.16,
+      153.575,
+      237.66
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      219.9,
+      241.16,
+      236.1,
+      255.11
+     ],
+     "type": "lavatory",
+     "tag": "LV",
+     "tag_bbox": [
+      239.6,
+      232.16,
+      248.075,
+      237.66
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      243.3,
+      241.16,
+      259.5,
+      255.11
+     ],
+     "type": "lavatory",
+     "tag": "LV",
+     "tag_bbox": [
+      263.0,
+      245.385,
+      271.475,
+      250.885
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      182.82,
+      222.62,
+      190.38,
+      230.18
+     ],
+     "type": "floor_drain",
+     "tag": "FD",
+     "tag_bbox": [
+      170.488,
+      223.65,
+      179.32,
+      229.15
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      263.82,
+      222.62,
+      271.38,
+      230.18
+     ],
+     "type": "floor_drain",
+     "tag": "FD",
+     "tag_bbox": [
+      274.88,
+      213.62,
+      283.712,
+      219.12
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      357.42,
+      176.72,
+      364.98,
+      184.28
+     ],
+     "type": "floor_drain",
+     "tag": "FD",
+     "tag_bbox": [
+      356.784,
+      167.72,
+      365.616,
+      173.22
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      81.93,
+      135.23,
+      87.87,
+      141.17
+     ],
+     "type": "cleanout",
+     "tag": "WCO",
+     "tag_bbox": [
+      78.678,
+      144.67,
+      91.122,
+      150.17
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      335.1,
+      101.03,
+      354.9,
+      120.83
+     ],
+     "type": "mop_sink",
+     "tag": "JS",
+     "tag_bbox": [
+      358.4,
+      108.18,
+      366.693,
+      113.68
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      430.95,
+      101.03,
+      457.05,
+      117.68
+     ],
+     "type": "sink",
+     "tag": "SINK",
+     "tag_bbox": [
+      460.55,
+      106.605,
+      472.635,
+      112.105
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      427.8,
+      301.46,
+      442.2,
+      313.61
+     ],
+     "type": "drinking_fountain",
+     "tag": "EWC",
+     "tag_bbox": [
+      445.7,
+      304.785,
+      457.782,
+      310.285
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      376.05,
+      226.85,
+      396.75,
+      247.55
+     ],
+     "type": "water_heater",
+     "tag": "WH",
+     "tag_bbox": [
+      413.75,
+      234.45,
+      423.665,
+      239.95
+     ],
+     "view_index": 0,
+     "counted": true
+    },
+    {
+     "bbox": [
+      391.35,
+      209.75,
+      399.45,
+      217.85
+     ],
+     "type": "expansion_tank",
+     "tag": "ET",
+     "tag_bbox": [
+      391.073,
+      219.35,
+      399.727,
+      224.85
+     ],
+     "view_index": 0,
+     "counted": true
+    }
+   ],
+   "labels": [
+    {
+     "text": "3\"W",
+     "bbox": [
+      122.65,
+      135.697,
+      129.142,
+      140.506
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "san_main_w",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "4\"S",
+     "bbox": [
+      223.15,
+      135.697,
+      228.673,
+      140.506
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 4,
+     "existing": false,
+     "pipe_id": "san_main",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "4\"S",
+     "bbox": [
+      369.498,
+      169.65,
+      374.306,
+      175.173
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 4,
+     "existing": false,
+     "pipe_id": "san_main",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "4\"S",
+     "bbox": [
+      486.498,
+      469.05,
+      491.306,
+      474.573
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 4,
+     "existing": false,
+     "pipe_id": "san_main",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "(E)4\"S",
+     "bbox": [
+      483.697,
+      560.25,
+      488.506,
+      570.438
+     ],
+     "angle": 90.0,
+     "mode": "above",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 4,
+     "existing": true,
+     "pipe_id": "san_exist",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3\"W",
+     "bbox": [
+      97.698,
+      127.98,
+      102.507,
+      134.472
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "san_wc1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3\"W",
+     "bbox": [
+      265.098,
+      127.98,
+      269.906,
+      134.472
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "san_wc4",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"W",
+     "bbox": [
+      167.897,
+      117.18,
+      172.706,
+      123.672
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "san_ur",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3\"W",
+     "bbox": [
+      332.558,
+      128.377,
+      339.05,
+      133.186
+     ],
+     "angle": 0.0,
+     "mode": "leader",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "san_js",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3\"W",
+     "bbox": [
+      184.098,
+      197.158,
+      188.907,
+      203.65
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "san_mens",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"W",
+     "bbox": [
+      138.25,
+      211.298,
+      144.742,
+      216.107
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "san_lv1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3\"W",
+     "bbox": [
+      265.098,
+      197.158,
+      269.906,
+      203.65
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "san_womens",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"W",
+     "bbox": [
+      235.75,
+      211.298,
+      242.242,
+      216.107
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "san_lv3",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"W",
+     "bbox": [
+      363.954,
+      161.847,
+      370.446,
+      166.656
+     ],
+     "angle": 0.0,
+     "mode": "leader",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "san_fd3",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"W",
+     "bbox": [
+      441.498,
+      175.23,
+      446.306,
+      181.722
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "san_sink",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"W",
+     "bbox": [
+      446.0,
+      295.808,
+      452.492,
+      300.616
+     ],
+     "angle": 0.0,
+     "mode": "leader",
+     "system": "SAN",
+     "systems": [
+      "SAN"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "san_ewc",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"V",
+     "bbox": [
+      105.798,
+      145.05,
+      110.607,
+      150.573
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "vent_a",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3\"V",
+     "bbox": [
+      169.15,
+      160.897,
+      174.673,
+      165.706
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "vent_main",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3\"V",
+     "bbox": [
+      289.15,
+      160.897,
+      294.673,
+      165.706
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 3,
+     "existing": false,
+     "pipe_id": "vent_main",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"V",
+     "bbox": [
+      176.897,
+      142.65,
+      181.706,
+      148.173
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "vent_ur",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"V",
+     "bbox": [
+      238.998,
+      143.55,
+      243.806,
+      149.073
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "vent_wc3",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"V",
+     "bbox": [
+      117.498,
+      184.627,
+      122.306,
+      190.15
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "vent_lv_m",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"V",
+     "bbox": [
+      256.998,
+      184.627,
+      261.806,
+      190.15
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "vent_lv_w",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "2\"V",
+     "bbox": [
+      457.15,
+      130.447,
+      462.673,
+      135.256
+     ],
+     "angle": 0.0,
+     "mode": "leader",
+     "system": "VENT",
+     "systems": [
+      "VENT"
+     ],
+     "size_in": 2,
+     "existing": false,
+     "pipe_id": "vent_sink",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "(E)1 1/4\"CW",
+     "bbox": [
+      449.727,
+      260.697,
+      469.25,
+      265.506
+     ],
+     "angle": 0.0,
+     "mode": "above",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1.25,
+     "existing": true,
+     "pipe_id": "cw_exist",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1 1/4\"CW",
+     "bbox": [
+      293.893,
+      260.697,
+      308.75,
+      265.506
+     ],
+     "angle": 0.0,
+     "mode": "above",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1.25,
+     "existing": false,
+     "pipe_id": "cw_main1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1 1/4\"CW",
+     "bbox": [
+      260.893,
+      260.697,
+      275.75,
+      265.506
+     ],
+     "angle": 0.0,
+     "mode": "above",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1.25,
+     "existing": false,
+     "pipe_id": "cw_main1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1\"CW",
+     "bbox": [
+      169.831,
+      260.697,
+      178.85,
+      265.506
+     ],
+     "angle": 0.0,
+     "mode": "above",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1.0,
+     "existing": false,
+     "pipe_id": "cw_main2",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3/4\"CW",
+     "bbox": [
+      113.812,
+      260.697,
+      125.75,
+      265.506
+     ],
+     "angle": 0.0,
+     "mode": "above",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 0.75,
+     "existing": false,
+     "pipe_id": "cw_main3",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1\"CW",
+     "bbox": [
+      194.897,
+      208.731,
+      199.706,
+      217.75
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1.0,
+     "existing": false,
+     "pipe_id": "cw_mens",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1\"CW",
+     "bbox": [
+      185.131,
+      124.897,
+      194.15,
+      129.707
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1.0,
+     "existing": false,
+     "pipe_id": "cw_mens",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1\"CW",
+     "bbox": [
+      320.897,
+      231.231,
+      325.706,
+      240.25
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1.0,
+     "existing": false,
+     "pipe_id": "cw_womens",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1\"CW",
+     "bbox": [
+      282.631,
+      124.897,
+      291.65,
+      129.707
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 1.0,
+     "existing": false,
+     "pipe_id": "cw_womens",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1/2\"T",
+     "bbox": [
+      292.404,
+      223.898,
+      300.65,
+      228.707
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 0.5,
+     "existing": false,
+     "pipe_id": "cw_trap_primer",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1/2\"CW",
+     "bbox": [
+      413.512,
+      277.447,
+      425.45,
+      282.256
+     ],
+     "angle": 0.0,
+     "mode": "leader",
+     "system": "CW",
+     "systems": [
+      "CW"
+     ],
+     "size_in": 0.5,
+     "existing": false,
+     "pipe_id": "cw_ewc",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3/4\"HW",
+     "bbox": [
+      318.712,
+      274.398,
+      330.65,
+      279.207
+     ],
+     "angle": 0.0,
+     "mode": "below",
+     "system": "HW",
+     "systems": [
+      "HW"
+     ],
+     "size_in": 0.75,
+     "existing": false,
+     "pipe_id": "hw_main",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1/2\"HW",
+     "bbox": [
+      139.312,
+      274.398,
+      151.25,
+      279.207
+     ],
+     "angle": 0.0,
+     "mode": "below",
+     "system": "HW",
+     "systems": [
+      "HW"
+     ],
+     "size_in": 0.5,
+     "existing": false,
+     "pipe_id": "hw_main2",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1/2\"HWR",
+     "bbox": [
+      199.15,
+      282.498,
+      213.615,
+      287.307
+     ],
+     "angle": 0.0,
+     "mode": "below",
+     "system": "HWR",
+     "systems": [
+      "HWR"
+     ],
+     "size_in": 0.5,
+     "existing": false,
+     "pipe_id": "hwr",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "1/2\"HWR",
+     "bbox": [
+      325.15,
+      282.498,
+      339.615,
+      287.307
+     ],
+     "angle": 0.0,
+     "mode": "below",
+     "system": "HWR",
+     "systems": [
+      "HWR"
+     ],
+     "size_in": 0.5,
+     "existing": false,
+     "pipe_id": "hwr",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "(E)1\"G",
+     "bbox": [
+      595.173,
+      200.498,
+      605.75,
+      205.306
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "GAS",
+     "systems": [
+      "GAS"
+     ],
+     "size_in": 1.0,
+     "existing": true,
+     "pipe_id": "gas_exist",
+     "view_index": 0,
+     "extra": "(84.5 CFH)",
+     "extra_bbox": [
+      591.808,
+      204.697,
+      609.115,
+      209.506
+     ]
+    },
+    {
+     "text": "(E)1\"G",
+     "bbox": [
+      832.173,
+      200.498,
+      842.75,
+      205.306
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "GAS",
+     "systems": [
+      "GAS"
+     ],
+     "size_in": 1.0,
+     "existing": true,
+     "pipe_id": "gas_exist",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3/4\"G",
+     "bbox": [
+      376.72,
+      195.548,
+      385.55,
+      200.357
+     ],
+     "angle": 0.0,
+     "mode": "leader",
+     "system": "GAS",
+     "systems": [
+      "GAS"
+     ],
+     "size_in": 0.75,
+     "existing": false,
+     "pipe_id": "gas_wh",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3/4\"CD",
+     "bbox": [
+      512.089,
+      344.498,
+      523.25,
+      349.306
+     ],
+     "angle": 0.0,
+     "mode": "break",
+     "system": "CD",
+     "systems": [
+      "CD"
+     ],
+     "size_in": 0.75,
+     "existing": false,
+     "pipe_id": "cd_rtu1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    },
+    {
+     "text": "3/4\"CD",
+     "bbox": [
+      347.898,
+      238.089,
+      352.707,
+      249.25
+     ],
+     "angle": 90.0,
+     "mode": "break",
+     "system": "CD",
+     "systems": [
+      "CD"
+     ],
+     "size_in": 0.75,
+     "existing": false,
+     "pipe_id": "cd_rtu1",
+     "view_index": 0,
+     "extra": null,
+     "extra_bbox": null
+    }
+   ],
+   "crossings": [
+    {
+     "x": 100.2,
+     "y": 127.4,
+     "over": "cw_mens",
+     "under": "san_wc1",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 108.3,
+     "y": 127.4,
+     "over": "vent_a",
+     "under": "cw_mens",
+     "systems": [
+      "VENT",
+      "CW"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 108.3,
+     "y": 138.2,
+     "over": "vent_a",
+     "under": "san_main_w",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 120.0,
+     "y": 213.8,
+     "over": "vent_lv_m",
+     "under": "san_lv1",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 129.9,
+     "y": 266.0,
+     "over": "cw_main3",
+     "under": "hw_lv2",
+     "systems": [
+      "CW",
+      "HW"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 134.4,
+     "y": 127.4,
+     "over": "cw_mens",
+     "under": "san_wc2",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 142.5,
+     "y": 127.4,
+     "over": "vent_wc2",
+     "under": "cw_mens",
+     "systems": [
+      "VENT",
+      "CW"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 142.5,
+     "y": 138.2,
+     "over": "vent_wc2",
+     "under": "san_main_w",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 170.4,
+     "y": 127.4,
+     "over": "cw_mens",
+     "under": "san_ur",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 179.4,
+     "y": 127.4,
+     "over": "vent_ur",
+     "under": "cw_mens",
+     "systems": [
+      "VENT",
+      "CW"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 179.4,
+     "y": 138.2,
+     "over": "vent_ur",
+     "under": "san_main",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 186.6,
+     "y": 163.4,
+     "over": "vent_main",
+     "under": "san_mens",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 197.4,
+     "y": 138.2,
+     "over": "cw_mens",
+     "under": "san_main",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 197.4,
+     "y": 163.4,
+     "over": "vent_main",
+     "under": "cw_mens",
+     "systems": [
+      "VENT",
+      "CW"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 224.4,
+     "y": 266.0,
+     "over": "cw_main1",
+     "under": "hw_lv3",
+     "systems": [
+      "CW",
+      "HW"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 233.4,
+     "y": 127.4,
+     "over": "cw_womens",
+     "under": "san_wc3",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 241.5,
+     "y": 127.4,
+     "over": "vent_wc3",
+     "under": "cw_womens",
+     "systems": [
+      "VENT",
+      "CW"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 241.5,
+     "y": 138.2,
+     "over": "vent_wc3",
+     "under": "san_main",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 247.8,
+     "y": 266.0,
+     "over": "cw_main1",
+     "under": "hw_lv4",
+     "systems": [
+      "CW",
+      "HW"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 259.5,
+     "y": 213.8,
+     "over": "vent_lv_w",
+     "under": "san_lv3",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 267.6,
+     "y": 127.4,
+     "over": "cw_womens",
+     "under": "san_wc4",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 267.6,
+     "y": 163.4,
+     "over": "vent_main",
+     "under": "san_womens",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 275.7,
+     "y": 127.4,
+     "over": "vent_wc4",
+     "under": "cw_womens",
+     "systems": [
+      "VENT",
+      "CW"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 275.7,
+     "y": 138.2,
+     "over": "vent_wc4",
+     "under": "san_main",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 301.8,
+     "y": 127.4,
+     "over": "cw_womens",
+     "under": "san_wc5",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 309.9,
+     "y": 127.4,
+     "over": "vent_wc5",
+     "under": "cw_womens",
+     "systems": [
+      "VENT",
+      "CW"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 309.9,
+     "y": 138.2,
+     "over": "vent_wc5",
+     "under": "san_main",
+     "systems": [
+      "VENT",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 323.4,
+     "y": 138.2,
+     "over": "cw_womens",
+     "under": "san_main",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 350.4,
+     "y": 138.2,
+     "over": "cd_rtu1",
+     "under": "san_main",
+     "systems": [
+      "CD",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 350.4,
+     "y": 266.0,
+     "over": "cw_main1",
+     "under": "cd_rtu1",
+     "systems": [
+      "CW",
+      "CD"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 350.4,
+     "y": 274.1,
+     "over": "hw_main",
+     "under": "cd_rtu1",
+     "systems": [
+      "HW",
+      "CD"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 350.4,
+     "y": 282.2,
+     "over": "hwr",
+     "under": "cd_rtu1",
+     "systems": [
+      "HWR",
+      "CD"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 372.0,
+     "y": 266.0,
+     "over": "cw_main1",
+     "under": "san_main",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 372.0,
+     "y": 274.1,
+     "over": "hw_main",
+     "under": "san_main",
+     "systems": [
+      "HW",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 372.0,
+     "y": 282.2,
+     "over": "hwr",
+     "under": "san_main",
+     "systems": [
+      "HWR",
+      "SAN"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 390.9,
+     "y": 266.0,
+     "over": "cw_main1",
+     "under": "hw_main",
+     "systems": [
+      "CW",
+      "HW"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 394.5,
+     "y": 266.0,
+     "over": "cw_main1",
+     "under": "hwr",
+     "systems": [
+      "CW",
+      "HWR"
+     ],
+     "broken": true,
+     "view_index": 0
+    },
+    {
+     "x": 431.4,
+     "y": 294.8,
+     "over": "cw_ewc",
+     "under": "san_main",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 444.0,
+     "y": 203.0,
+     "over": "gas_exist",
+     "under": "san_sink",
+     "systems": [
+      "GAS",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 444.0,
+     "y": 266.0,
+     "over": "cw_exist",
+     "under": "san_sink",
+     "systems": [
+      "CW",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    },
+    {
+     "x": 489.0,
+     "y": 347.0,
+     "over": "cd_rtu1",
+     "under": "san_main",
+     "systems": [
+      "CD",
+      "SAN"
+     ],
+     "broken": false,
+     "view_index": 0
+    }
+   ],
+   "aggregates": {
+    "pipe_count": 54,
+    "total_lf": 601.235,
+    "lf_by_system": {
+     "CD": 62.53,
+     "CW": 130.704,
+     "GAS": 61.05,
+     "HW": 44.704,
+     "HWR": 36.084,
+     "SAN": 188.763,
+     "VENT": 77.4
+    },
+    "lf_by_size": {
+     "0.5": 73.104,
+     "0.75": 101.718,
+     "1": 126.65,
+     "1.25": 33.6,
+     "2": 115.037,
+     "3": 62.58,
+     "4": 88.546
+    },
+    "lf_by_existing": {
+     "existing": 73.5,
+     "new": 527.735
+    },
+    "lf_by_system_size": {
+     "CD|0.75": 62.53,
+     "CW|0.5": 15.48,
+     "CW|0.75": 10.474,
+     "CW|1": 71.15,
+     "CW|1.25": 33.6,
+     "GAS|0.75": 5.55,
+     "GAS|1": 55.5,
+     "HWR|0.5": 36.084,
+     "HW|0.5": 21.54,
+     "HW|0.75": 23.164,
+     "SAN|2": 55.937,
+     "SAN|3": 44.28,
+     "SAN|4": 88.546,
+     "VENT|2": 59.1,
+     "VENT|3": 18.3
+    },
+    "fitting_count": 68,
+    "fittings_by_type": {
+     "cross": 1,
+     "elbow_45": 3,
+     "elbow_90": 21,
+     "reducer": 6,
+     "tee": 36,
+     "wye": 1
+    },
+    "fittings_by_system": {
+     "CD": 2,
+     "CW": 20,
+     "GAS": 3,
+     "HW": 7,
+     "HWR": 2,
+     "SAN": 23,
+     "VENT": 11
+    },
+    "fittings_by_size": {
+     "0.5": 5,
+     "0.75": 9,
+     "1": 13,
+     "1.25": 7,
+     "2": 9,
+     "3": 11,
+     "4": 14
+    },
+    "fittings_by_type_size": {
+     "cross|4": 1,
+     "elbow_45|2": 1,
+     "elbow_45|4": 2,
+     "elbow_90|0.5": 3,
+     "elbow_90|0.75": 5,
+     "elbow_90|1": 5,
+     "elbow_90|1.25": 1,
+     "elbow_90|2": 4,
+     "elbow_90|3": 1,
+     "elbow_90|4": 2,
+     "reducer|0.75": 1,
+     "reducer|1": 2,
+     "reducer|1.25": 1,
+     "reducer|3": 1,
+     "reducer|4": 1,
+     "tee|0.5": 2,
+     "tee|0.75": 3,
+     "tee|1": 6,
+     "tee|1.25": 5,
+     "tee|2": 4,
+     "tee|3": 9,
+     "tee|4": 7,
+     "wye|4": 1
+    },
+    "fixture_count": 19,
+    "fixtures_by_type": {
+     "cleanout": 1,
+     "drinking_fountain": 1,
+     "expansion_tank": 1,
+     "floor_drain": 3,
+     "lavatory": 4,
+     "mop_sink": 1,
+     "sink": 1,
+     "urinal": 1,
+     "water_closet": 5,
+     "water_heater": 1
+    }
+   }
+  }
+ ],
+ "aggregates": {
+  "pipe_count": 54,
+  "total_lf": 601.235,
+  "lf_by_system": {
+   "CD": 62.53,
+   "CW": 130.704,
+   "GAS": 61.05,
+   "HW": 44.704,
+   "HWR": 36.084,
+   "SAN": 188.763,
+   "VENT": 77.4
+  },
+  "lf_by_size": {
+   "0.5": 73.104,
+   "0.75": 101.718,
+   "1": 126.65,
+   "1.25": 33.6,
+   "2": 115.037,
+   "3": 62.58,
+   "4": 88.546
+  },
+  "lf_by_existing": {
+   "existing": 73.5,
+   "new": 527.735
+  },
+  "lf_by_system_size": {
+   "CD|0.75": 62.53,
+   "CW|0.5": 15.48,
+   "CW|0.75": 10.474,
+   "CW|1": 71.15,
+   "CW|1.25": 33.6,
+   "GAS|0.75": 5.55,
+   "GAS|1": 55.5,
+   "HWR|0.5": 36.084,
+   "HW|0.5": 21.54,
+   "HW|0.75": 23.164,
+   "SAN|2": 55.937,
+   "SAN|3": 44.28,
+   "SAN|4": 88.546,
+   "VENT|2": 59.1,
+   "VENT|3": 18.3
+  },
+  "fitting_count": 68,
+  "fittings_by_type": {
+   "cross": 1,
+   "elbow_45": 3,
+   "elbow_90": 21,
+   "reducer": 6,
+   "tee": 36,
+   "wye": 1
+  },
+  "fittings_by_system": {
+   "CD": 2,
+   "CW": 20,
+   "GAS": 3,
+   "HW": 7,
+   "HWR": 2,
+   "SAN": 23,
+   "VENT": 11
+  },
+  "fittings_by_size": {
+   "0.5": 5,
+   "0.75": 9,
+   "1": 13,
+   "1.25": 7,
+   "2": 9,
+   "3": 11,
+   "4": 14
+  },
+  "fittings_by_type_size": {
+   "cross|4": 1,
+   "elbow_45|2": 1,
+   "elbow_45|4": 2,
+   "elbow_90|0.5": 3,
+   "elbow_90|0.75": 5,
+   "elbow_90|1": 5,
+   "elbow_90|1.25": 1,
+   "elbow_90|2": 4,
+   "elbow_90|3": 1,
+   "elbow_90|4": 2,
+   "reducer|0.75": 1,
+   "reducer|1": 2,
+   "reducer|1.25": 1,
+   "reducer|3": 1,
+   "reducer|4": 1,
+   "tee|0.5": 2,
+   "tee|0.75": 3,
+   "tee|1": 6,
+   "tee|1.25": 5,
+   "tee|2": 4,
+   "tee|3": 9,
+   "tee|4": 7,
+   "wye|4": 1
+  },
+  "fixture_count": 19,
+  "fixtures_by_type": {
+   "cleanout": 1,
+   "drinking_fountain": 1,
+   "expansion_tank": 1,
+   "floor_drain": 3,
+   "lavatory": 4,
+   "mop_sink": 1,
+   "sink": 1,
+   "urinal": 1,
+   "water_closet": 5,
+   "water_heater": 1
+  }
+ }
+}

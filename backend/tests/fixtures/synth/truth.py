@@ -72,6 +72,7 @@ class PageTruth:
                 "nts": v.nts,
                 "scale_text": v.scale_text,
                 "counted": v.counted,
+                **({"reference_only": True} if v.reference_only else {}),
             })
         pipes, fittings, labels, crossings = [], [], [], []
         for net in self.networks:
@@ -149,7 +150,7 @@ class PageTruth:
                 "tag": fx.tag,
                 "tag_bbox": None if fx.tag_bbox is None else _bbox(self.Db(fx.tag_bbox)),
                 "view_index": fx.view_index,
-                "counted": view.kind == "plan",
+                "counted": view.kind == "plan" and not view.reference_only,
             })
         return {
             "index": self.index,
