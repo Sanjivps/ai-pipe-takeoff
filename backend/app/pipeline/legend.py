@@ -1063,6 +1063,27 @@ def _find_tables(ctx: _Ctx) -> list[_Table]:
     return tables
 
 
+#: Rows below a rule-free header looked at for the first column's left edge (text heights).
+FIRST_COLUMN_ROWS_EM = 15.0
+
+
+def _first_column_left(ctx: _Ctx, columns: list["_Column"], y: float, h: float, left: float) -> float:
+    """Left edge of a rule-free table: ``left``, or further left when the first column's cells
+    start well left of its header (a wide left-aligned column under a centred header,
+    'FIXTURE' over 'WC - WATER CLOSET ...'). Those cells run on under the header and share
+    their left edge; at least two of them are needed."""
+    x_head = columns[0].x0
+    x_next = columns[1].x0 if len(columns) > 1 else math.inf
+    lefts = [ctx.runs[i].bbox[0] for i in ctx.runs_in((left - 600.0, y, x_head, y + FIRST_COLUMN_ROWS_EM * h))
+             if ctx.runs[i].cy > y and ctx.runs[i].bbox[0] < left and x_head < ctx.runs[i].bbox[2] < x_next]
+    if len(lefts) < 2:
+        return left
+    edge = float(np.median(lefts))
+    if sum(1 for v in lefts if abs(v - edge) <= h) < 2:
+        return left
+    return min(left, edge - 0.5 * h)
+
+
 def _size_below(ctx: _Ctx, head: TextRun) -> bool:
     """A size cell ('1/2"', '2', '-') right under a system header cell, as in a schedule."""
     h = head.height
@@ -1171,7 +1192,7 @@ def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int], by_system: boo
         return None
     if table_x is None:
         left = columns[0].x0 - (150.0 if by_system and not columns[0].name else 40.0)
-        table_x = (left, columns[-1].x1 + 60.0)
+        table_x = (_first_column_left(ctx, columns, band[1], h, left), columns[-1].x1 + 60.0)
     _set_boundaries(columns, table_x)
     taken.update(band_runs)
     # --- title: a SCHEDULE line just above the header
