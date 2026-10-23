@@ -86,16 +86,18 @@ def room_tag(vc: "ViewContext", at: Pt, name: str, number: str) -> None:
 def grid(vc: "ViewContext", xs: Sequence[tuple[str, float]], ys: Sequence[tuple[str, float]],
          x_range: tuple[float, float], y_range: tuple[float, float], over: float = 4.0) -> None:
     """Column grid: dash-dot lines with lettered / numbered bubbles (top and left)."""
+    from .nonpipe import grid_line
+
     gap = GRID_BUBBLE_R / (vc.view.pts_per_ft or 1.0)
     for name, x in xs:
         top = (x, y_range[0] - over)
-        vc.mline(top, (x, y_range[1] + over * 0.5), "grid", obstacle=SOFT)
+        grid_line(vc, top, (x, y_range[1] + over * 0.5))
         c = vc.P((x, y_range[0] - over - gap))
         vc.circle(c, GRID_BUBBLE_R, "gridtag", obstacle=HARD)
         vc.text(c, name, 9.0, anchor="c", valign="mid", role="grid")
     for name, y in ys:
         left = (x_range[0] - over, y)
-        vc.mline(left, (x_range[1] + over * 0.5, y), "grid", obstacle=SOFT)
+        grid_line(vc, left, (x_range[1] + over * 0.5, y))
         c = vc.P((x_range[0] - over - gap, y))
         vc.circle(c, GRID_BUBBLE_R, "gridtag", obstacle=HARD)
         vc.text(c, name, 9.0, anchor="c", valign="mid", role="grid")

@@ -135,6 +135,16 @@ class RenderOptions:
     scale: float = 1.0
     seed: int = 1234
     extras: dict[str, str] = field(default_factory=dict)
+    # Non-pipe linework in piping pens (Track C, see synth/nonpipe.py); all off by default.
+    grid_exploded: bool = False
+    grid_beside_pipe: bool = False
+    north_arrow_style: str = "plain"  # "hatched": straight segments in a piping pen
+    title_underline_in_pipe_pen: bool = False
+    panel_outlines_in_pipe_pen: bool = False
+    equipment_outlines_in_pipe_pen: bool = False
+    legend_pens_collapsed: bool = False
+    electrical_one_line_view: bool = False
+    looped_header: bool = False  # control: real labelled looped pipe
 
     def pen(self, role: str) -> Pen:
         if role.startswith("pipe:"):
@@ -145,6 +155,10 @@ class RenderOptions:
                 base = _MONO_PIPES.get(system, _SAME_PIPE)
             else:
                 base = Pen(_SAME_PIPE.width, _SAME_PIPE.color, VENT_DASH if system == "VENT" else ())
+            if self.legend_pens_collapsed:
+                from .nonpipe import collapsed_pen
+
+                base = collapsed_pen(system, base)
         else:
             base = _ROLE_PENS.get(role, Pen(0.5, BLACK))
         layer = LAYERS.get(role) if self.layers else None
