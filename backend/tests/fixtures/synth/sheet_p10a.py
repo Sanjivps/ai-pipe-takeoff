@@ -8,15 +8,16 @@ without breaks, inline labels in pipe gaps, risers and dead ends at fixtures.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, Optional
 
 from . import building_a
 from .frame import frame
+from .geom import BBox
 from .model import Label
 from .symbols import fixture, keyed_note, notes_block, revision_cloud, view_title
 
 if TYPE_CHECKING:
-    from .context import SheetContext
+    from .context import SheetContext, ViewContext
 
 SHEET_NUMBER = "P1.0A"
 TITLE = "PLUMBING PLAN"
@@ -50,8 +51,15 @@ KEYED_NOTES = [
 ]
 
 
-def build(sc: "SheetContext") -> None:
-    area = frame(sc, SHEET_NUMBER, [TITLE])
+def build(sc: "SheetContext", *, sheet_number: str = SHEET_NUMBER, plan_clip: Optional[BBox] = None,
+          before_finish: Optional[Callable[["ViewContext"], None]] = None,
+          after_plan: Optional[Callable[["SheetContext"], None]] = None) -> None:
+    """The sheet. ``plan_clip``: crop the plan's drawing to this sheet-space box (a plan
+    split across sheets); ``before_finish``: adjusts the plan's network before it is laid
+    out; ``after_plan``: draws more on the sheet once the plan is done."""
+    area = frame(sc, sheet_number, [TITLE])
+    if plan_clip is not None:
+        sc.cv.clip_begin(plan_clip)
     vc = sc.view("PLUMBING PLAN", "plan", ORIGIN, number="1", scale_text=SCALE_TEXT, pts_per_ft=PPF)
     building_a.background(vc)
     net = vc.net
@@ -169,7 +177,13 @@ def build(sc: "SheetContext") -> None:
         keyed_note(vc, "6", P((34.6, 17.0)), prefer=(-34.0, 30.0))
 
     vc.after_layout(annotate)
+    if before_finish is not None:
+        before_finish(vc)
     vc.finish()
+    if plan_clip is not None:
+        sc.cv.clip_end()
+    if after_plan is not None:
+        after_plan(sc)
 
     # ---------------------------------------------------------------- title + notes
     ext = vc.view.extent

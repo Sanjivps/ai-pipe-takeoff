@@ -158,7 +158,7 @@ class View:
     kind: Literal["plan", "riser", "detail", "other"] = "plan"
     scale: ScaleInfo = field(default_factory=ScaleInfo)
     #: Reference-only view (items counted elsewhere), or None. A dict
-    #: ``{"kind": "enlarged"|"duplicate", "sheet", "view", "items": "all"|"fixtures", "note"}``,
+    #: ``{"kind": "enlarged"|"duplicate"|"matchline", "sheet", "view", "items": "all"|"fixtures", "note"}``,
     #: see ``app.schemas_views`` (set by ``scale_views.detect_views``).
     reference: Optional[dict] = None
 

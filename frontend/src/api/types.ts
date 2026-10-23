@@ -341,8 +341,11 @@ export interface ViewOut {
 }
 
 export interface ViewReference {
-  kind: 'enlarged' | 'duplicate';
-  /** enlarged: the enlarged plan's sheet number; items count there while it is in the takeoff */
+  kind: 'enlarged' | 'duplicate' | 'matchline';
+  /**
+   * enlarged: the enlarged plan's sheet number; items count there while it is in the takeoff.
+   * matchline: the sheet that continues the plan, when the matchline names it.
+   */
   sheet: string | null;
   /** duplicate: the view on the same sheet whose items count */
   view: number | null;

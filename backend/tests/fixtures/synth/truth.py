@@ -50,11 +50,16 @@ class PageTruth:
     extra: dict[str, Any] = field(default_factory=dict)
     free_labels: list[dict[str, Any]] = field(default_factory=list)  # labels not tied to one pipe
     warnings: list[str] = field(default_factory=list)
+    offset: tuple[float, float] = (0.0, 0.0)  # sheet -> display offset (fitted prints)
 
     def D(self, p: Pt) -> Pt:
+        if any(self.offset):
+            return (p[0] * self.scale + self.offset[0], p[1] * self.scale + self.offset[1])
         return (p[0] * self.scale, p[1] * self.scale)
 
     def Db(self, b: BBox) -> BBox:
+        if any(self.offset):
+            return (*self.D((b[0], b[1])), *self.D((b[2], b[3])))
         return (b[0] * self.scale, b[1] * self.scale, b[2] * self.scale, b[3] * self.scale)
 
     # ------------------------------------------------------------------ export

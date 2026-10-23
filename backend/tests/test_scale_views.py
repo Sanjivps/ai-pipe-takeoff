@@ -6,6 +6,7 @@ import random
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from app.pipeline import scale_views as sv
@@ -867,3 +868,202 @@ def test_scanned_half_size_warning_only_for_half_size_formats():
     assert w is not None and w.startswith("This scanned sheet is 11x17") and "Calibrate" in w
     assert sv.scanned_half_size_warning(12 * 72, 18 * 72).startswith("This scanned sheet is 12x18")
     assert sv.scanned_half_size_warning(36 * 72, 24 * 72) is None  # full-size ARCH D
+
+
+# =============================================================================
+# Print reduction from the drawn paper outline (a sheet printed fit to smaller paper)
+# =============================================================================
+
+def _arc(pb: PageBuilder, cx: float, cy: float, r: float, a0: float = 0.0, sweep: float = 90.0, n: int = 8,
+         width: float = 0.25) -> None:
+    """A stroked arc as one path of ``n`` flattened curve segments (like a door swing)."""
+    from app.pipeline.types import VPath
+
+    key = pb._style(width)
+    pid = len(pb.paths)
+    pts = [(cx + r * math.cos(math.radians(a0 + sweep * k / n)), cy - r * math.sin(math.radians(a0 + sweep * k / n)))
+           for k in range(n + 1)]
+    ids = []
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+        ids.append(len(pb.segments))
+        pb.segments.append(Segment(id=len(pb.segments), x1=x1, y1=y1, x2=x2, y2=y2, style=key, path_id=pid, curve=True))
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    pb.paths.append(VPath(id=pid, bbox=(min(xs), min(ys), max(xs), max(ys)), style=key, fill=None, closed=False,
+                          seg_ids=ids, n_curves=n, seqno=pid))
+
+
+def _fitted_print(sheet_in: tuple[float, float] = (42.0, 30.0), note: str = 'SCALE: 1/4" = 1\'-0"',
+                  label_size: float = 3.2, door_ft: float | None = 3.0, outline: bool = True,
+                  page: tuple[float, float] = HALF_11X17, shift: float = 0.0) -> tuple[PageData, float]:
+    """A plan drawn on a ``sheet_in`` sheet and printed fit to ``page``, centred (``shift``
+    moves it off centre): the paper outline, a border with a right title strip, a plan with
+    many short labels, door swings of ``door_ft`` and a 1/4" scale note. Returns the page
+    and the reduction factor."""
+    W, H = page
+    k = min(W / (sheet_in[0] * 72.0), H / (sheet_in[1] * 72.0))
+    fw, fh = sheet_in[0] * 72.0 * k, sheet_in[1] * 72.0 * k
+    x0, y0 = (W - fw) / 2.0 + shift, (H - fh) / 2.0
+    pb = PageBuilder(W, H)
+    if outline:
+        pb.rect(x0, y0, x0 + fw, y0 + fh, width=0.25)
+    m = 0.03 * fh
+    bx0, by0, bx1, by1 = x0 + m, y0 + m, x0 + fw - m, y0 + fh - m
+    pb.rect(bx0, by0, bx1, by1, width=1.0)
+    sx = bx1 - 0.12 * fw
+    pb.line(sx, by0, sx, by1, width=1.0)
+    pb.text("P1.0A", sx + 10, by1 - 40, size=12)
+    pb.text("PLUMBING PLAN", sx + 6, by1 - 70, size=5)
+    plan_linework(pb, bx0 + 30, by0 + 40, sx - 200, by1 - 120)
+    for i in range(40):
+        pb.text(f'{(i % 3) + 1}"CW', bx0 + 40 + 18 * (i % 20), by0 + 60 + 40 * (i // 20), size=label_size)
+    if door_ft:
+        ppf = 18.0 * k
+        for i in range(5):
+            _arc(pb, bx0 + 60 + 70 * i, by1 - 160, door_ft * ppf)
+    pb.view_title(bx0 + 30, by1 - 100, "1", "PLUMBING PLAN", note, size=6, scale_size=4)
+    return pb.build(), k
+
+
+@pytest.mark.parametrize("w,h,name,k", [
+    (1108.8, 792.0, "ARCH E1", 11.0 / 30.0),   # the client's set: 30 x 42 on 11 x 17
+    (1188.0, 792.0, "ARCH D", 11.0 / 24.0),
+    (1056.0, 792.0, "ARCH E", 11.0 / 36.0),
+    (792.0, 1108.8, "ARCH E1", 11.0 / 30.0),   # portrait reads the same
+    (1182.3, 836.0, "ISO A1", 836.0 / (594 / 25.4 * 72)),
+])
+def test_paper_outline_names_the_sheet_and_the_factor(w, h, name, k):
+    paper, factor = sv.paper_for_frame(w, h, cap=6.75 * k)  # 3/32" lettering on the original
+    assert paper.name == name and factor == pytest.approx(k, rel=1e-3)
+
+
+def test_paper_outline_of_no_standard_shape_is_ignored():
+    assert sv.paper_for_frame(1000.0, 792.0, cap=2.4) is None  # aspect 1.263
+
+
+def test_lettering_picks_the_size_within_a_family():
+    # 11 x 17 is ANSI B full size or ANSI D at half size: small lettering means half size
+    assert sv.paper_for_frame(1224.0, 792.0, cap=2.4)[0].name == "ANSI D"
+    assert sv.paper_for_frame(1224.0, 792.0, cap=6.5)[0].name == "ANSI B"
+    assert sv.paper_for_frame(1224.0, 792.0, cap=None) is None  # several sizes, nothing to choose with
+
+
+def test_lettering_ratio_is_a_continuous_estimate():
+    assert sv.lettering_ratio(2.48, 11 / 30) == pytest.approx(1.0, abs=0.01)
+    assert sv.lettering_ratio(None, 0.5) is None
+
+
+def test_fitted_print_outline_is_found_and_border_alone_is_not():
+    page, k = _fitted_print()
+    xy, _ = sv.page_segments(page)
+    frame = sv._paper_frame(xy, page.width, page.height)
+    assert frame is not None and frame[1] == pytest.approx(0.0) and frame[3] == pytest.approx(792.0)
+    assert (frame[2] - frame[0]) == pytest.approx(42 * 72 * k)
+    page, _ = _fitted_print(outline=False)  # only the border (margins all round): not a paper outline
+    xy, _ = sv.page_segments(page)
+    assert sv._paper_frame(xy, page.width, page.height) is None
+    page, _ = _fitted_print(shift=60.0)  # off centre: not a fitted print
+    xy, _ = sv.page_segments(page)
+    assert sv._paper_frame(xy, page.width, page.height) is None
+
+
+def test_fitted_print_corrects_the_scale_with_a_warning():
+    page, k = _fitted_print()
+    s = detect_views(page)[0].scale
+    assert s.pts_per_ft == pytest.approx(18.0 * k, rel=1e-3)
+    assert s.source == "inferred" and s.confidence == pytest.approx(0.9)
+    assert s.text == '1/4" = 1\'-0"'
+    assert s.warning.startswith("This 11 × 17 sheet is a 30 × 42 (ARCH E1) drawing printed to fit the page "
+                                "(reduced to 0.367)")
+    assert "The lettering height and the door swings agree." in s.warning
+
+
+@pytest.mark.parametrize("sheet_in,k", [((36.0, 24.0), 11 / 24), ((48.0, 36.0), 11 / 36)])
+def test_other_fitted_prints(sheet_in, k):
+    page, _ = _fitted_print(sheet_in, label_size=3.2 * k / (11 / 30))
+    assert detect_views(page)[0].scale.pts_per_ft == pytest.approx(18.0 * k, rel=1e-3)
+
+
+def test_half_size_print_without_an_outline_keeps_the_half_size_rule():
+    page, _ = _fitted_print(sheet_in=(34.0, 22.0), label_size=2.9, door_ft=None)  # fills the page: page = sheet
+    s = detect_views(page)[0].scale
+    assert s.pts_per_ft == pytest.approx(9.0) and s.warning.startswith("Looks like a half-size print")
+
+
+def test_door_swings_read_at_another_factor_flag_the_scale():
+    # outline says 30 x 42 (0.367), but the doors are drawn 3'-0" at half size
+    page, k = _fitted_print(door_ft=3.0 * 0.5 / (11 / 30))
+    s = detect_views(page)[0].scale
+    assert s.pts_per_ft == pytest.approx(18.0 * k, rel=1e-3)
+    assert s.confidence <= 0.35 and "door swings read 3'-0\" only at 0.500" in s.warning
+
+
+def test_lettering_far_from_the_outline_factor_rules_it_out():
+    page, _ = _fitted_print(label_size=12.0, door_ft=None)  # full-size lettering on a "0.367" print
+    s = detect_views(page)[0].scale
+    assert "ARCH E1" not in (s.warning or "") and s.pts_per_ft == pytest.approx(18.0)
+
+
+def test_door_radii_and_reading():
+    arcs = np.array([[0, 0, 14.85], [10, 0, 14.9], [20, 0, 14.8], [30, 0, 6.0], [40, 0, 30.0]])
+    radii = sv.door_radii(arcs)
+    assert radii == [(pytest.approx(14.85), 3)]
+    assert sv.door_reading(radii, 4.95) == pytest.approx(3.0, abs=0.01)
+    assert sv.door_radii(arcs, region=(100, 100, 200, 200)) == []
+
+
+def test_quarter_arcs_are_found_and_other_curves_are_not():
+    pb = PageBuilder(*HALF_11X17)
+    _arc(pb, 100, 100, 15.0)
+    _arc(pb, 200, 100, 15.0, sweep=180.0, n=12)  # half circle
+    _arc(pb, 300, 100, 15.0, sweep=30.0, n=4)
+    arcs = sv._quarter_arcs(pb.build())
+    assert len(arcs) == 1 and arcs[0][2] == pytest.approx(15.0, rel=1e-3)
+
+
+# =============================================================================
+# Matchlines
+# =============================================================================
+
+def _matchline_page(label: str = "MATCHLINE", far: float = 40.0, side: str = "right",
+                    text_angle: float = 90.0) -> PageData:
+    """A plan whose building continues past a heavy rule labelled ``label``; ``far`` points
+    of it are drawn beyond the line."""
+    pb = PageBuilder()
+    pb.right_title_block("P1.0A", ["PLUMBING PLAN"])
+    if side == "right":
+        x0, xm = 150.0, 1300.0
+        plan_linework(pb, x0, 200, xm + far, 1100)
+    else:
+        xm = 400.0
+        plan_linework(pb, xm - far, 200, 1700, 1100)
+    pb.line(xm, 160, xm, 1140, width=1.4)
+    pb.text(label, xm - 14 if side == "right" else xm + 2, 160, size=12, angle=text_angle)
+    pb.view_title(150, 1240, "1", "PLUMBING PLAN", QUARTER)
+    return pb.build()
+
+
+def test_matchline_strip_becomes_a_reference_view():
+    views = detect_views(_matchline_page())
+    strip = next(v for v in views if v.reference)
+    plan = next(v for v in views if v.title == "PLUMBING PLAN")
+    assert strip.reference["kind"] == "matchline" and strip.reference["sheet"] is None
+    assert strip.bbox[0] == pytest.approx(1300.0, abs=1.0) and 1338 <= strip.bbox[2] <= 1360
+    assert views.index(strip) < views.index(plan)  # found first for points inside it
+    assert plan.id == 0 and strip.id == 1  # the plan keeps its number
+    assert strip.scale.pts_per_ft == plan.scale.pts_per_ft
+
+
+def test_matchline_side_away_from_the_bulk_and_the_named_sheet():
+    views = detect_views(_matchline_page("MATCH LINE - SEE SHEET P1.0B", side="left"))
+    strip = next(v for v in views if v.reference)
+    assert strip.reference["sheet"] == "P1.0B"
+    assert strip.bbox[2] == pytest.approx(400.0, abs=1.0) and 345 <= strip.bbox[0] <= 360
+
+
+def test_plan_drawn_far_past_its_matchline_has_no_strip():
+    # an overall plan with the split marked: both sides drawn here
+    assert not any(v.reference for v in detect_views(_matchline_page(far=900.0)))
+
+
+def test_text_about_matching_is_not_a_matchline():
+    assert not any(v.reference for v in detect_views(_matchline_page("PAINT TO MATCH ADJACENT SURFACES")))

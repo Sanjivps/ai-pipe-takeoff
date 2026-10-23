@@ -852,3 +852,18 @@ def test_a_pipe_drawn_on_a_grid_line_is_not_the_grid():
     storm = [_ln(50, 300, 50, 420, ink=0.6)]  # a storm leader drawn on the axis
     tags = _tags(grid + storm, shapes=[bubble])
     assert tags[:-1] == [rx.LAYER_GRID] * len(grid) and tags[-1] == ""
+
+
+def test_paper_outline_of_a_fitted_print_is_kept_and_a_border_is_not():
+    W, H = 2890, 1870  # 11 x 17 at 170 dpi
+
+    def v(x: float, y0: float = 0.0, y1: float = float(H)) -> "rx._Line":
+        return rx._Line(x, y0, x, y1, 90.0, 2.0)
+
+    plan = [rx._Line(300, 400, 1500, 400, 0.0, 2.0), rx._Line(300, 900, 1500, 900, 0.0, 2.0)]
+    # a 30 x 42 sheet fitted to the page: two edge-to-edge rules, centred
+    outline = rx._paper_outline([v(136), v(2754), *plan], W, H)
+    assert [round(ln.x1) for ln in outline] == [136, 2754]
+    assert rx._paper_outline([v(30, 30, H - 30), v(W - 30, 30, H - 30), *plan], W, H) == []  # a border
+    assert rx._paper_outline([v(136), v(2600), *plan], W, H) == []  # not centred
+    assert rx._paper_outline(plan, W, H) == []

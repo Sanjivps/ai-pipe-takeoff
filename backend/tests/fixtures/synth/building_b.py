@@ -64,8 +64,9 @@ def background(vc: "ViewContext") -> None:
     arch.door(vc, (67.0, 34.0), (-1, 0), (0, -1), 3.0)
     arch.door(vc, (84.0, 34.0), (1, 0), (0, -1), 3.0)
     arch.grid(vc, GRID_X, GRID_Y, (0.0, WIDTH), (0.0, DEPTH), over=8.0)
-    arch.dim_string(vc, [x for _, x in GRID_X], -4.5, horizontal=True)
-    arch.dim_string(vc, [y for _, y in GRID_Y], -4.5, horizontal=False)
+    if vc.opts.dimensions:
+        arch.dim_string(vc, [x for _, x in GRID_X], -4.5, horizontal=True)
+        arch.dim_string(vc, [y for _, y in GRID_Y], -4.5, horizontal=False)
     for at, name, num in [((50.0, 8.0), "OFFICE", "102"), ((70.0, 8.0), "OFFICE", "103"),
                           ((90.0, 8.0), "CONFERENCE", "104"), ((60.0, 84.0), "SALES", "101"),
                           ((128.0, 110.0), "WAREHOUSE", "120"), ((176.0, 112.0), "RECEIVING", "121")]:

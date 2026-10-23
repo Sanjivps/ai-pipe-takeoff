@@ -3,7 +3,8 @@
 Sheet builders draw in sheet points (y down, origin top-left of the sheet as the
 reader sees it). The canvas applies, in order:
 
-1. ``scale``  — sheet -> display space (0.5 for the half-size 11x17 variants);
+1. ``scale``  — sheet -> display space (0.5 for the half-size 11x17 variants), plus
+   ``offset`` for a sheet printed fit-to-page and centred on smaller paper;
 2. the page's derotation matrix — display -> unrotated PDF space, so a page with
    ``/Rotate 90`` still *displays* exactly like the unrotated variants.
 
@@ -50,6 +51,7 @@ class Canvas:
         self.page = page
         self.opts = opts
         self.scale = opts.scale
+        self.offset = tuple(opts.offset) if any(opts.offset) else None  # fitted prints: sheet centred on the page
         self._ocgs = ocgs  # layer -> (resource name, OCG dictionary), shared by the document's pages
         self._rng = rng
         x0, y0, x1, y1 = (float(v) for v in page.obj.MediaBox)
@@ -63,14 +65,20 @@ class Canvas:
     # ------------------------------------------------------------------ transforms
     def D(self, p: Sequence[float]) -> Pt:
         """Sheet -> display space."""
+        if self.offset:
+            return (p[0] * self.scale + self.offset[0], p[1] * self.scale + self.offset[1])
         return (p[0] * self.scale, p[1] * self.scale)
 
     def D_bbox(self, b: BBox) -> BBox:
-        return (b[0] * self.scale, b[1] * self.scale, b[2] * self.scale, b[3] * self.scale)
+        (x0, y0), (x1, y1) = self.D((b[0], b[1])), self.D((b[2], b[3]))
+        return (x0, y0, x1, y1)
 
     def _P(self, p: Sequence[float]) -> tuple[float, float]:
         """Sheet -> unrotated page space, rounded to float32 like a PDF reader would."""
-        x, y = _f32(p[0] * self.scale), _f32(p[1] * self.scale)
+        if self.offset:
+            x, y = _f32(p[0] * self.scale + self.offset[0]), _f32(p[1] * self.scale + self.offset[1])
+        else:
+            x, y = _f32(p[0] * self.scale), _f32(p[1] * self.scale)
         a, b, c, d, e, f = self._derot
         return _f32(x * a + y * c + e), _f32(x * b + y * d + f)
 
@@ -269,6 +277,22 @@ class Canvas:
 
     def commit(self) -> None:
         self._shape.commit(self.pdf, self.page, {res: ocg for res, ocg in self._ocgs.values()})
+
+    def clip_begin(self, b: BBox) -> None:
+        """Everything drawn until :meth:`clip_end` is clipped to the sheet-space box ``b``
+        (a rectangular clip path, like a CAD viewport cropping a plan)."""
+        self.commit()
+        (ax, ay), (bx, by) = self._P((b[0], b[1])), self._P((b[2], b[3]))
+        x0, x1 = min(ax, bx), max(ax, bx)
+        h = float(self.page.obj.MediaBox[3])
+        y0, y1 = h - max(ay, by), h - min(ay, by)  # page space is y down; PDF space y up
+        pdfdraw.wrap_contents(self.pdf, self.page.obj)
+        pdfdraw.append_contents(self.pdf, self.page.obj, (
+            f"q\n{pdfdraw.fmt(x0)} {pdfdraw.fmt(y0)} {pdfdraw.fmt(x1 - x0)} {pdfdraw.fmt(y1 - y0)} re W n\n").encode())
+
+    def clip_end(self) -> None:
+        self.commit()
+        pdfdraw.append_contents(self.pdf, self.page.obj, b"Q\n")
 
 
 def text_geometry(pos: Pt, s: str, size: float, *, angle: float = 0.0, anchor: Anchor = "l",

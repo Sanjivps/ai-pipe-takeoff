@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from app.schemas import ViewOut
-from app.schemas_views import ViewReference, fixture_repeats, normalize_sheet_number, reference_view_ids
+from app.schemas_views import (ViewReference, discipline_designator, fixture_repeats, normalize_sheet_number,
+                               reference_view_ids)
 from app.services.persistence import _views_json
 from app.takeoff.compute import build_takeoff
 from app.pipeline.types import ScaleInfo, View
@@ -90,3 +91,28 @@ def test_reference_survives_persistence_and_the_api_model():
     assert stored[0]["reference"] == ref and stored[1]["reference"] is None
     out = ViewOut.model_validate(stored[0])
     assert out.reference is not None and out.reference.sheet == "P1.1"
+
+
+def test_matchline_strip_is_reference_while_a_continuing_sheet_is_included():
+    unnamed = [{"id": 0, "reference": None},
+               {"id": 1, "reference": {"kind": "matchline", "sheet": None, "items": "all"}}]
+    # no sheet named: another sheet with the same discipline letters continues the plan
+    assert reference_view_ids(unnamed, "P1.0A", ["P1.0A", "P1.0B"])[0] == frozenset({1})
+    assert reference_view_ids(unnamed, "P1.0A", ["P1.0A", "M1.0A"])[0] == frozenset()  # only another discipline
+    assert reference_view_ids(unnamed, "P1.0A", ["P1.0A"])[0] == frozenset()  # the plan's only sheet
+    named = [{"id": 1, "reference": {"kind": "matchline", "sheet": "P1.0B", "items": "all"}}]
+    assert reference_view_ids(named, "P1.0A", ["P1.0A", "P1.0B"])[0] == frozenset({1})
+    assert reference_view_ids(named, "P1.0A", ["P1.0A", "P1.1"])[0] == frozenset()  # P1.0B left out
+    assert discipline_designator("MP-1.0") == "MP" and discipline_designator("101") == ""
+
+
+def test_matchline_strip_counts_once_in_the_takeoff():
+    strip = ViewReference(kind="matchline", sheet=None, note="beyond the matchline")
+    a = sheet("P1.0A", views=[_plan(0), _plan(1, bbox=(1100.0, 0.0, 1200.0, 800.0), reference=strip)])
+    b = sheet("P1.0B", views=[_plan(0)])
+    items = [pipe(a.id, 10.0, view_id=0), pipe(a.id, 3.0, view_id=1), pipe(b.id, 7.0, view_id=0)]
+    t = build_takeoff("p", [a, b], items, [], [], settings())
+    assert _sum(t, "pipe") == pytest.approx(17.0)
+    alone = build_takeoff("p", [a, sheet("P1.0B", id=b.id, included=False, views=[_plan(0)])], items, [], [],
+                          settings())
+    assert _sum(alone, "pipe") == pytest.approx(13.0)  # nothing continues it: the strip counts here

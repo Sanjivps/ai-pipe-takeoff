@@ -63,7 +63,7 @@ def background(vc: "ViewContext", *, rooms: bool = True, dims: bool = True) -> N
     arch.door(vc, (20.0, 40.0), (-1, 0), (0, 1))  # LESSONS 122
     arch.door(vc, (70.0, 36.0), (1, 0), (0, 1))  # RECORDING
     arch.grid(vc, GRID_X, GRID_Y, (0.0, WIDTH), (0.0, DEPTH))
-    if dims:
+    if dims and vc.opts.dimensions:
         arch.dim_string(vc, [x for _, x in GRID_X], -2.2, horizontal=True)
         arch.dim_string(vc, [y for _, y in GRID_Y], -2.2, horizontal=False)
     if rooms:
