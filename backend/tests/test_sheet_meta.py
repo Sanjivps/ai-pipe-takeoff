@@ -473,8 +473,11 @@ def test_generated_sets_match_truth(pdf, index, truth):
     assert _norm(meta.title) == _norm(truth["title"])
     assert meta.discipline == truth["discipline"]
     assert meta.sheet_type == truth["sheet_type"]
+    # only a sheet the generator marked as not in the contract reads as reference-only
+    assert bool(meta.reference) == bool(((truth.get("extra") or {}).get("scope") or {}).get("reference")), meta.reference
+    # untyped sheets of a piping discipline are analysed too (the landlord's MEP coordination sheet)
     expect_analyze = truth["discipline"] in ("plumbing", "mechanical", "mep") and truth["sheet_type"] in (
-        "plan", "enlarged_plan", "riser")
+        "plan", "enlarged_plan", "riser", "other")
     assert meta.analyze is expect_analyze
 
 
