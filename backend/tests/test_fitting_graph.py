@@ -179,11 +179,12 @@ def test_curved_tubing_has_no_elbows_and_a_jointed_bend_is_one_elbow():
 
 
 def test_size_change_at_the_tick_past_a_tee_is_the_tees_reducing_outlet():
-    """The main changes size at the tick just past a tee: one tee (sizes kept), no reducer.
-    Control: a size change far from any fitting is a reducer."""
+    """The main changes size at the joint tick just past a tee: the tick is no joint of the
+    pipe, so the size changes at the tee (a reducing tee), with no reducer of its own.
+    Control: a drawn joint (polyline end) far from any fitting is a reducer."""
     pb = PageBuilder()
-    pb.add_line((100, 300), (253, 300), CW)
-    pb.add_line((253, 300), (400, 300), CW)  # drawn joint 3 pt past the tee
+    pb.add_line((100, 300), (400, 300), CW)
+    _tick(pb, (252.9, 300), (1, 0))
     pb.add_line((250, 300), (250, 450), CW)
     pb.add_line((100, 500), (250, 500), CW)
     pb.add_line((250, 500), (400, 500), CW)  # control: a joint with no fitting near it
@@ -193,7 +194,7 @@ def test_size_change_at_the_tick_past_a_tee_is_the_tees_reducing_outlet():
     res = _run(pb, labels)
     assert _types(res) == Counter({"tee": 1, "reducer": 1})
     tee = next(f for f in res.fittings if f.type == "tee")
-    assert tee.size_in == 2.0 and tee.meta.get("reducing") == [2.0, 1.5]
+    assert tee.size_in == 2.0 and tee.size2_in == 0.5
     red = next(f for f in res.fittings if f.type == "reducer")
     assert abs(red.y - 500) < 1e-6
 

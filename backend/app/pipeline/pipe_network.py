@@ -828,7 +828,6 @@ class _Detector:
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
         pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
         self.pieces_geom = pieces
-        pieces.marks = [[] for _ in range(len(pieces))]  # self._tick_joints(lines, pieces)
         rank = np.array([-(v.label_hits + (100 if v.source in ("override", "legend", "layer") else 0))
                          for v in self.verdicts], dtype=float)
         # pens of different system families (water / drainage+vent / gas ...) never connect
@@ -889,33 +888,6 @@ class _Detector:
             if TICK_MIN_SIDE * L[r] <= s_ <= (1.0 - TICK_MIN_SIDE) * L[r]:
                 out[r] = True
         return out
-
-    def _tick_joints(self, lines, pieces) -> None:
-        """Where a joint tick crosses a pipe, the pipe has a joint (the end of a fitting):
-        a node of the graph (``Pieces.marks``), a run-boundary candidate like any drawn
-        joint where the size labels along the pipe change."""
-        pieces.marks = [[] for _ in range(len(pieces))]
-        rows = np.nonzero(self.tick_rows)[0]
-        if len(rows) == 0 or len(pieces) == 0:
-            return
-        t = self.table
-        xy = pieces.xy(lines)
-        tree = shapely.STRtree(shapely.linestrings(xy.reshape(-1, 2, 2)))
-        qi, qj = tree.query(shapely.linestrings(t.xy[rows].reshape(-1, 2, 2)), predicate="intersects")
-        join = self.tol.join
-        for i, p in zip(qi.tolist(), qj.tolist()):
-            a, b = t.xy[rows[i], :2], t.xy[rows[i], 2:]
-            ln = int(pieces.line[p])
-            u, o = lines.u[ln], lines.origin[ln]
-            nrm = np.array([-u[1], u[0]])
-            da, db = float(np.dot(a - o, nrm) - lines.rho[ln]), float(np.dot(b - o, nrm) - lines.rho[ln])
-            if da * db >= 0 or abs(da - db) < 1e-9:
-                continue
-            q = a + (b - a) * (da / (da - db))  # where the tick crosses the pipe's line
-            tt = float(np.dot(q - o, u))
-            if pieces.t0[p] + join < tt < pieces.t1[p] - join and \
-                    all(abs(tt - j) > join for j in pieces.joints[p] + pieces.marks[p]):
-                pieces.marks[p].append(tt)
 
     def _flag_marks(self, straight: np.ndarray) -> np.ndarray:
         """Small marks drawn beside a pipe: an open path of a piping pen of two or more
@@ -2416,7 +2388,6 @@ class _Detector:
             run = self._arm_run(e, n0)
             d = g.direction(e, n0)
             out.append(self._turn_fitting(kind, c, [(d, run), ((-d[0], -d[1]), run)], self._view_of(c)))
-        n_node_fittings = len(out)
         # size changes in the middle of an edge (no drawn node between two labels)
         for ln in self.lines:
             if self.edge_noise[ln.edges[0]]:
@@ -2437,7 +2408,6 @@ class _Detector:
                         size_in=big.size, size2_in=small.size, angle=None,
                         view_id=view.id if view is not None else None, confidence=0.5,
                         existing=bool(a.existing) and bool(b.existing)))
-        out = self._fold_reducers(out, n_node_fittings)
         out.sort(key=lambda f: (f.y, f.x, f.type))
         return out
 
@@ -2623,37 +2593,6 @@ class _Detector:
             angle=round(_screen_angle(da), 1), view_id=view.id if view is not None else None,
             confidence=0.7, existing=bool(ra.existing) and bool(rb.existing))
 
-    def _fold_reducers(self, fits: list[DetectedFitting], n_drawn: int) -> list[DetectedFitting]:
-        """A reducer within ``REDUCER_AT_FITTING_EM`` text heights of a tee, wye, cross or
-        elbow is that fitting's reducing outlet (the size label changes at the tick just past
-        it): no reducer of its own; the fitting keeps both sizes (``meta['reducing']``).
-        Only reducers at a drawn joint (the first ``n_drawn`` fittings) fold; one placed
-        between two labels on an undivided edge has no drawn position to judge."""
-        reach = REDUCER_AT_FITTING_EM * self.tol.text
-        hosts = [f for f in fits if f.type in ("tee", "wye", "cross", "elbow_90", "elbow_45", "elbow_other")]
-        if not hosts:
-            return fits
-        kd = cKDTree(np.array([(f.x, f.y) for f in hosts]))
-        out = []
-        for i, f in enumerate(fits):
-            if f.type != "reducer" or i >= n_drawn:
-                out.append(f)
-                continue
-            d, k = kd.query((f.x, f.y))
-            if d > reach:
-                out.append(f)
-                continue
-            host = hosts[int(k)]
-            known = [v for v in (host.size_in, f.size_in) if v is not None]
-            big = max(known) if known else None
-            host.meta = {**(host.meta or {}), "reducing": [f.size_in, f.size2_in]}
-            if host.type.startswith("elbow"):
-                small = f.size2_in if f.size2_in is not None and f.size2_in != big else host.size2_in
-                host.size_in, host.size2_in = big, small
-            elif big is not None:
-                host.size_in = big
-        return out
-
     def _turn_fitting(self, kind: str, c: np.ndarray, arms: list[tuple[tuple[float, float], _Run]],
                       view: Optional[View]) -> DetectedFitting:
         """The fitting at a turn symbol's centre: ``elbow_90`` (one real arm) or ``tee``
@@ -2734,7 +2673,12 @@ class _Detector:
                 return make("tee", best_system(main), main_size, sizes[k], _screen_angle(arms[k][0]), 0.35)
             b_ang = min(_angle_nd(dirs[k], dirs[pair[0]]), _angle_nd(dirs[k], dirs[pair[1]]))
             ftype = "wye" if abs(b_ang - 45.0) <= ELBOW_TOL_DEG else "tee"
-            return make(ftype, best_system(main), main_size, sizes[k], _screen_angle(arms[k][0]), 0.85)
+            fit = make(ftype, best_system(main), main_size, sizes[k], _screen_angle(arms[k][0]), 0.85)
+            if main_size is not None and sizes[k] is not None and sizes[k] > main_size:
+                # a branch larger than the run it leaves: one of the labels is on the wrong pipe
+                fit.meta = {**fit.meta, "size_check": "branch larger than run"}
+                fit.confidence = round(fit.confidence * 0.6, 3)
+            return fit
         conf = 0.8 if n == 4 else 0.3
         return make("cross", best_system(runs), max(known) if known else None, min(known) if known else None,
                     _screen_angle(arms[0][0]), conf)
@@ -3073,8 +3017,6 @@ MARK_TOUCH_EM = 0.1
 #: Neighbouring bend vertices each turning less than this (degrees) are a curve (flexible
 #: tubing drawn as a polyline): no elbows.
 GENTLE_BEND_DEG = 25.0
-#: A size change this many text heights from a tee or elbow belongs to that fitting.
-REDUCER_AT_FITTING_EM = 1.0
 #: Two collinear pieces both shorter than this many text heights are never bridged.
 SCRAP_EM = 1.0
 #: A turn symbol (elbow down / tee down: an open "C", or a circle drawn as two brackets)
