@@ -58,6 +58,7 @@ __all__ = [
     "DROP",
     "find_iso_drops",
     "find_note_drops",
+    "leader_ends",
     "is_isometric",
     "parse_aff",
 ]
@@ -298,12 +299,13 @@ def _vtr_notes(page: PageData, view: View) -> list[tuple[BBox, Optional[float]]]
     return out
 
 
-def _leader_end(page: PageData, box: BBox, em: float, view: View) -> list[tuple[float, float]]:
-    """Far ends of leader polylines (up to 3 segments) leaving a note's box."""
+def leader_ends(page: PageData, box: BBox, em: float, region: Optional[BBox] = None) -> list[tuple[float, float]]:
+    """Far ends of leader polylines (up to 3 segments) leaving a note's box (within ``region``)."""
     reach = 1.2 * em
+    rg = region or (box[0] - 30 * em, box[1] - 30 * em, box[2] + 30 * em, box[3] + 30 * em)
     segs = [s for s in page.segments if not s.curve
-            and view.bbox[0] - em <= min(s.x1, s.x2) and max(s.x1, s.x2) <= view.bbox[2] + em
-            and view.bbox[1] - em <= min(s.y1, s.y2) and max(s.y1, s.y2) <= view.bbox[3] + em
+            and rg[0] - em <= min(s.x1, s.x2) and max(s.x1, s.x2) <= rg[2] + em
+            and rg[1] - em <= min(s.y1, s.y2) and max(s.y1, s.y2) <= rg[3] + em
             and math.hypot(s.x2 - s.x1, s.y2 - s.y1) <= 25 * em]
     ends: list[tuple[float, float]] = []
     frontier: list[tuple[float, float]] = []
@@ -507,7 +509,7 @@ def _read_view(page: PageData, view: View, pipes: Sequence[DetectedPipe], tags: 
 
     vtr_tops: dict[int, Optional[float]] = {}
     for box, size in _vtr_notes(page, view):
-        targets = _leader_end(page, box, em, view) + [((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)]
+        targets = leader_ends(page, box, em, view.bbox) + [((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)]
         best = None
         for ci, c in enumerate(chains):
             top = (c.x, c.y0)
