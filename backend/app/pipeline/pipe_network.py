@@ -111,6 +111,8 @@ PEN_STATUS_SHARE = 0.9
 #: text heights long (shorter: a symbol scrap or a joint mark).
 PEN_SPLIT_MIN_EM = 1.5
 EXISTING_PEN, NEW_PEN, MIXED_PEN = 1, -1, 0
+#: A screened-gray pen is a leader pen only when arrowed strokes in it start at this many labels.
+GRAY_LEADER_MIN_LABELS = 3
 
 #: View titles of electrical drawings (never piping).
 _ELECTRICAL_TITLE_RE = re.compile(r"\b(?:ELECTRICAL|ONE[- ]?LINE|SINGLE[- ]?LINE|POWER\s+(?:PLAN|RISER)|LIGHTING|"
@@ -533,14 +535,16 @@ class _Detector:
         out = sorted(((float(score[i]), int(cand[i]), float(perp[i])) for i in idx), key=lambda x: (x[0], x[1]))
         return out
 
-    def _leader_tips(self, lb: _Label, exclude_style: Optional[np.ndarray] = None
+    def _leader_tips(self, lb: _Label, exclude_style: Optional[np.ndarray] = None, gray_probe: bool = False
                      ) -> list[tuple[np.ndarray, int, bool]]:
         """Far ends of leader lines starting at the label: [(tip, segment index, has arrowhead)].
 
         A leader is not drawn in a screened gray (the background pen of walls and fixtures;
-        a light *coloured* pen can be a leader pen), and it starts at its own note: its near
-        end is closer to this label than to any other text."""
+        a light *coloured* pen can be a leader pen) unless that gray is the sheet's leader pen
+        (:meth:`_gray_leader_pens`), and it starts at its own note: its near end is closer to
+        this label than to any other text. ``gray_probe``: only the screened-gray candidates."""
         t = self.table
+        gray_ok = set() if gray_probe else self._gray_leader_pens()
         h = lb.size
         x0, y0, x1, y1 = lb.lab.bbox
         box = shapely.box(x0 - 1.2 * h, y0 - 1.2 * h, x1 + 1.2 * h, y1 + 1.2 * h)
@@ -553,7 +557,8 @@ class _Detector:
             L = self.seg_len[s]
             if not (0.8 * h <= L <= 10.0 * h):
                 continue
-            if self._screened_gray(int(t.style[s])):
+            gray = self._screened_gray(int(t.style[s]))
+            if (gray_probe and not gray) or (gray and not gray_probe and int(t.style[s]) not in gray_ok):
                 continue
             p1, p2 = t.xy[s, :2], t.xy[s, 2:]
             d1, d2 = lb.rect_distance(p1), lb.rect_distance(p2)
@@ -562,6 +567,19 @@ class _Detector:
                 arrow = self.arrow_kd is not None and bool(self.arrow_kd.query_ball_point(far, 0.3 * h))
                 out.append((far.copy(), int(s), arrow))
         return out
+
+    def _gray_leader_pens(self) -> set[int]:
+        """Screened-gray pens that are this sheet's leader pen: an arrowed stroke in that pen
+        starts at ``GRAY_LEADER_MIN_LABELS`` or more labels (a convention, not a background
+        stroke that happens to start beside one note)."""
+        if getattr(self, "_gray_leaders", None) is None:
+            per: dict[int, set[int]] = defaultdict(set)
+            for lb in self.labels:
+                for _tip, s, arrow in self._leader_tips(lb, gray_probe=True):
+                    if arrow:
+                        per[int(self.table.style[s])].add(lb.idx)
+            self._gray_leaders = {st for st, labs in per.items() if len(labs) >= GRAY_LEADER_MIN_LABELS}
+        return self._gray_leaders
 
     def _screened_gray(self, style: int) -> bool:
         """An achromatic pen lighter than dark gray (lightness > 0.35): screened background."""

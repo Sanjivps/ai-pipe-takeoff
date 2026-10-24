@@ -220,6 +220,22 @@ def test_screened_gray_stroke_is_not_a_leader():
     assert (_pipe_near(res, (600, 300)).system, _pipe_near(res, (600, 300)).size_in) == ("CW", 2.0)
 
 
+def test_gray_leaders_are_read_where_they_are_the_sheets_leader_pen():
+    """A sheet that draws every leader in a light gray: arrowed gray strokes start at three or
+    more labels, so gray is its leader pen and each label names the pipe its arrow touches."""
+    pb = PageBuilder()
+    gray = style_key(0.25, "#999999")
+    labels = []
+    for k, (x, text) in enumerate([(200, '3/4"CW'), (400, '1"HW'), (600, '1/2"CW')]):
+        pb.add_line((x, 300), (x, 450), HEAVY)
+        pb.add_line((x - 50, 470), (x + 50, 470), HEAVY)  # another pipe the text sits beside
+        pb.add_arrow((x + 30, 462), (x + 0.5, 400), gray)
+        labels.append(label(pb, text, (x + 30 + 0.5 * text_width(text, 7.0) + 2.0, 464)))
+    labels += [label(pb, '2"S', (300, 465.0))]
+    res = _run(pb, labels)
+    for x, size in ((200, 0.75), (400, 1.0), (600, 0.5)):
+        assert _pipe_near(res, (x, 350)).size_in == size
+
 def test_straight_landing_with_an_arrowhead_is_a_leader():
     """A leader drawn straight out of the text's middle line (no bend) to an arrowhead on a
     pipe: the label names that pipe, not the one it happens to sit beside."""
