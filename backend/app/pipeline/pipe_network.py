@@ -2389,9 +2389,9 @@ class _Detector:
                 confidence=0.7, existing=bool(ra.existing) and bool(rb.existing)))
         chains, gentle = self._bend_chains(in_bend)
         for chain in chains:  # joints of one bend split by ticks or symbol scraps: one elbow
-            in_bend.update(chain)
             fit = self._chain_elbow(chain)
-            if fit is not None:
+            if fit is not None:  # (a jog that comes back in line is an offset: its own elbows)
+                in_bend.update(chain)
                 out.append(fit)
         in_bend |= gentle  # vertices of curved tubing: one run, no elbows
         for nd, es in enumerate(adj):
@@ -2601,7 +2601,7 @@ class _Detector:
         da, db = g.direction(ea, a), g.direction(eb, b)
         defl = 180.0 - angle_deg(da, db)
         if defl < COLLINEAR_DEFLECTION_DEG:
-            return None  # a jog that comes back in line: no fitting
+            return None  # a jog that comes back in line: an offset, not one bend
         pa, pb = g.nodes[a], g.nodes[b]
         p = g.nodes[chain[len(chain) // 2]]
         den = da[0] * db[1] - da[1] * db[0]
