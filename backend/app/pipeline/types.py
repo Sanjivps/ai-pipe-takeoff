@@ -345,6 +345,8 @@ class SheetAnalysis:
     warnings: list[str] = field(default_factory=list)
     #: Floor levels read on the sheet ({name, elevation_ft, text, bbox}; ``app.pipeline.risers``).
     levels: list[dict[str, Any]] = field(default_factory=list)
+    #: Seconds per detection stage (views_scale, labels, pipes, fixtures, valves_risers).
+    timings: dict[str, float] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------- JSON cache

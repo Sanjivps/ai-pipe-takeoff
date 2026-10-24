@@ -101,6 +101,17 @@ class _ProgressWriter:
             if self._dirty:
                 self._flush_locked()
 
+    def set_timings(self, timings: dict) -> None:
+        """Keep the run's seconds per step and per sheet on the job (``params["timings"]``,
+        read back as ``JobOut.timings``)."""
+        try:
+            with db.session_scope() as s:
+                job = s.get(Job, self.job_id)
+                if job is not None:
+                    job.params = {**(job.params or {}), "timings": timings}
+        except Exception:  # diagnostics must never break the job itself
+            log.warning("Could not write timings for job %s", self.job_id, exc_info=True)
+
     def _flush_locked(self) -> None:
         values: dict = {"progress": self._fraction}
         if self._message is not None:

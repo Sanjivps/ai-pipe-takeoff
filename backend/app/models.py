@@ -236,3 +236,9 @@ class Job(Base):
     finished_at: Mapped[Optional[datetime]] = mapped_column()
 
     project: Mapped[Project] = relationship(back_populates="jobs")
+
+    @property
+    def timings(self) -> Optional[dict[str, Any]]:
+        """Seconds per analysis step and per sheet (``app.pipeline.orchestrator``), when recorded."""
+        t = (self.params or {}).get("timings") if isinstance(self.params, dict) else None
+        return t if isinstance(t, dict) else None

@@ -7,7 +7,7 @@ The frontend mirrors these in frontend/src/api/types.ts — keep them in sync.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -172,6 +172,10 @@ class JobOut(ORM):
     error: Optional[str] = None
     created_at: datetime
     finished_at: Optional[datetime] = None
+    # A finished drawing-set analysis: seconds per step ({"stages": {extract, title_blocks,
+    # legend, detect}, "sheets": [{sheet, page, seconds, stages: {views_scale, labels, pipes,
+    # fixtures, valves_risers, save}}], "seconds"}). None for other jobs and older runs.
+    timings: Optional[dict[str, Any]] = None
 
     @model_validator(mode="after")
     def _derive_step(self) -> "JobOut":

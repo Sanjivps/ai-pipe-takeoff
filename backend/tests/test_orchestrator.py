@@ -115,6 +115,25 @@ def test_document_analysis_holds_one_pages_geometry_at_a_time(real_client, monke
     sheets = real_client.get(f"/api/projects/{pid}/sheets").json()
     assert sum(s["counts"]["pipes"] for s in sheets) > 50
     assert not fixtures._INDEX_CACHE  # released at the end of the job
+    # the job keeps its seconds per step and per analysed sheet (per detection stage)
+    timings = job["timings"]
+    assert set(timings["stages"]) == {"extract", "title_blocks", "legend", "detect"}
+    assert timings["seconds"] >= timings["stages"]["detect"] > 0
+    assert timings["sheets"] and all({"pipes", "fixtures", "save"} <= set(t["stages"]) for t in timings["sheets"])
+
+
+def test_stage_clock_adds_up_each_stage():
+    from app.pipeline.orchestrator import StageClock
+
+    clock, seen = StageClock(), []
+    report = clock.reporting(lambda f, m=None: seen.append(f), {0.1: "a", 0.5: "b"})
+    report(0.1, "x")
+    report(0.3, "y")  # not a milestone: still stage a
+    report(0.5, "z")
+    clock.lap("a")
+    clock.lap(None)
+    assert seen == [0.1, 0.3, 0.5] and set(clock.seconds) == {"a", "b"}
+    assert all(v >= 0 for v in clock.seconds.values())
 
 
 @pytest.mark.parametrize(

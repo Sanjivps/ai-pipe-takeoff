@@ -26,6 +26,7 @@ import gc
 import json
 import logging
 import sys
+import time
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
@@ -120,6 +121,47 @@ _P_LEGEND = (0.42, ANALYZE_STEP_STARTS[2])
 _P_DETECT = (ANALYZE_STEP_STARTS[2], 0.99)
 
 
+#: analyze_page's progress milestones -> the stage that starts there (per-sheet timings).
+_PAGE_STAGES = {0.05: "views_scale", 0.2: "labels", 0.35: "pipes", 0.85: "fixtures", 0.92: "valves_risers"}
+
+
+class StageClock:
+    """Seconds spent per stage: ``lap(name)`` closes the running stage and starts ``name``
+    (``None`` just closes it). Repeated stages add up."""
+
+    def __init__(self) -> None:
+        self.seconds: dict[str, float] = {}
+        self._name: Optional[str] = None
+        self._t0 = time.perf_counter()
+
+    def lap(self, name: Optional[str]) -> None:
+        now = time.perf_counter()
+        if self._name is not None:
+            self.seconds[self._name] = round(self.seconds.get(self._name, 0.0) + now - self._t0, 3)
+        self._name, self._t0 = name, now
+
+    def reporting(self, progress: Progress, stages: dict[float, str]) -> Progress:
+        """``progress`` that also starts the stage its milestone fraction names."""
+
+        def report(fraction: float, message: Optional[str] = None) -> None:
+            name = stages.get(fraction)
+            if name is not None:
+                self.lap(name)
+            progress(fraction, message)
+
+        return report
+
+
+def _publish_timings(progress: Progress, timings: dict[str, Any]) -> None:
+    """Hand the run's timings to the job (``jobs._ProgressWriter.set_timings``), if it takes them."""
+    setter = getattr(progress, "set_timings", None)
+    if callable(setter):
+        try:
+            setter(timings)
+        except Exception:  # noqa: BLE001 - timings are diagnostics only
+            log.warning("Could not record the analysis timings", exc_info=True)
+
+
 def _span(progress: Progress, start: float, end: float) -> Progress:
     """Map a sub-task's 0..1 progress into ``[start, end]`` of the job."""
 
@@ -206,7 +248,8 @@ def analyze_page(
 ) -> SheetAnalysis:
     """Run every detector on one vector page. Pure (no DB); never raises for detector bugs."""
     warnings: list[str] = [str(w) for w in (getattr(page, "warnings", None) or [])]
-    report = progress or (lambda _f, _m=None: None)
+    clock = StageClock()
+    report = clock.reporting(progress or (lambda _f, _m=None: None), _PAGE_STAGES)
     label = sheet_label(meta, page.index)
 
     report(0.05, f"Finding the views and scale on {label}")
@@ -274,6 +317,7 @@ def analyze_page(
 
     if not scale.pts_per_ft and not scale.nts and not any(getattr(v.scale, "pts_per_ft", None) for v in views):
         warnings.append(NO_SCALE_WARNING)
+    clock.lap(None)
     return SheetAnalysis(
         meta=meta,
         views=views,
@@ -284,6 +328,7 @@ def analyze_page(
         style_stats=list(detection.style_stats or []),
         warnings=[*warnings, *(str(w) for w in detection.warnings or [])],
         levels=list(levels),
+        timings=clock.seconds,
     )
 
 
@@ -562,6 +607,9 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     # Pages come back as geometry-free stubs; each step below loads one page's geometry
     # from the page cache at a time, so memory does not grow with the number of sheets.
     progress(_P_EXTRACT[0], "Opening the drawing set")
+    clock = StageClock()
+    clock.lap("extract")  # pages, renders, OCR of outlined text and scans
+    timings: dict[str, Any] = {"stages": clock.seconds, "sheets": []}
     try:
         stubs: list[PageData] = list(
             extract(
@@ -579,7 +627,10 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
         if not stubs:
             raise RuntimeError(NO_PAGES_MESSAGE)
         stubs.sort(key=lambda p: p.index)
-        _analyze_pages(project_id, document_id, doc_dir, stubs, settings, use_llm, progress)
+        _analyze_pages(project_id, document_id, doc_dir, stubs, settings, use_llm, progress, clock, timings)
+        clock.lap(None)
+        timings["seconds"] = round(sum(clock.seconds.values()), 3)
+        _publish_timings(progress, timings)
     finally:
         if reader is not None:
             reader.close()
@@ -594,8 +645,15 @@ def _analyze_pages(
     settings: Any,
     use_llm: bool,
     progress: Progress,
+    clock: Optional[StageClock] = None,
+    timings: Optional[dict[str, Any]] = None,
 ) -> None:
+    """Steps 2-6 of a document analysis; ``clock`` / ``timings`` (when given) record the
+    seconds per step and per analysed sheet (per detection stage)."""
+    clock = clock or StageClock()
+    timings = timings if timings is not None else {"sheets": []}
     n = len(stubs)
+    clock.lap("title_blocks")
 
     # 2. Sheet rows right away so thumbnails show while we analyze --------------------
     with db.session_scope() as s:
@@ -646,6 +704,7 @@ def _analyze_pages(
     _apply_scope(sheet_ids, metas)
 
     # 4. Project legend (LLM only where the vector parse found nothing) + symbol library --
+    clock.lap("legend")
     legend_progress = _span(progress, *_P_LEGEND)
     legend_progress(0.0, "Reading legends and schedules")
     legend: Optional[Legend]
@@ -659,6 +718,7 @@ def _analyze_pages(
     library = _symbol_library(legend, _legend_pages(project_id, document_id, legend)) if analyzable else []
 
     # 5. Detection per sheet -------------------------------------------------------------
+    clock.lap("detect")
     base = PipelineSettings(style_overrides=dict(settings.style_overrides), use_llm=use_llm)
     detect_progress = _span(progress, *_P_DETECT)
     totals = {"ready": 0, "pipes": 0, "fittings": 0, "fixtures": 0, "raster": 0}
@@ -671,9 +731,14 @@ def _analyze_pages(
         if will_analyze:
             k += 1
             step(0.0, f"Analyzing {label} ({k} of {_plural(len(analyzable), 'sheet')})")
+        t0 = time.perf_counter()
         try:
             page = _load_page_data(project_id, document_id, stub.index) if will_analyze else stub
-            _analyze_one(sheet_id, page, meta, legend, library, base, step, totals)
+            stages = _analyze_one(sheet_id, page, meta, legend, library, base, step, totals)
+            if will_analyze:
+                timings.setdefault("sheets", []).append({"sheet": label, "page": stub.index,
+                                                         "seconds": round(time.perf_counter() - t0, 3),
+                                                         "stages": stages or {}})
         except Exception as exc:  # noqa: BLE001 - one bad sheet must not fail the set
             log.exception("Analysis of %s failed (%s)", label, type(exc).__name__)
             _mark_sheet_error(sheet_id, SHEET_FAILED_WARNING)
@@ -681,6 +746,7 @@ def _analyze_pages(
             page = None  # noqa: F841 - drop this sheet's geometry before loading the next
 
     # 6. Done ----------------------------------------------------------------------------
+    clock.lap(None)
     if _cleanup_if_deleted(project_id, document_id):
         return
     with db.session_scope() as s:
@@ -842,11 +908,13 @@ def _analyze_one(
     base: PipelineSettings,
     progress: Progress,
     totals: dict[str, int],
-) -> None:
+) -> Optional[dict[str, float]]:
+    """Analyze one sheet and save it; returns its seconds per detection stage (None when
+    skipped)."""
     with db.session_scope() as s:
         sheet = s.get(Sheet, sheet_id)
         if sheet is None:
-            return
+            return None
         reason = _skip_reason(page, meta)
         if reason is not None:
             sheet.status = "skipped"
@@ -855,7 +923,7 @@ def _analyze_one(
             totals["raster"] += int(page.is_raster and reason == RASTER_WARNING and meta.analyze)
             # ruled out on purpose (cover, legend, specs, a riser diagram): not a manual takeoff
             totals["not_piping"] = totals.get("not_piping", 0) + int(reason.startswith(history_events.NOT_PIPING_NOTE))
-            return
+            return None
         sheet.status = "analyzing"
         sheet_overrides = dict(sheet.style_overrides or {})
         image = storage.document_dir(sheet.project_id, sheet.document_id) / page.image if page.image else None
@@ -863,10 +931,11 @@ def _analyze_one(
     settings = replace(base, style_overrides={**base.style_overrides, **sheet_overrides})
     analysis = _analyze_any_page(page, meta, legend, settings, library, progress, image_path=image)
 
+    t0 = time.perf_counter()
     with db.session_scope() as s:
         sheet = s.get(Sheet, sheet_id)
         if sheet is None:
-            return
+            return None
         previous = list(sheet.warnings or [])
         result = persistence.apply_analysis(s, sheet, analysis, keep_reviewed=True)
         sheet.warnings = persistence.dedupe([*previous, *(sheet.warnings or [])])
@@ -876,6 +945,7 @@ def _analyze_one(
     totals["pipes"] += result.pipes
     totals["fittings"] += result.fittings
     totals["fixtures"] += result.fixtures
+    return {**dict(getattr(analysis, "timings", None) or {}), "save": round(time.perf_counter() - t0, 3)}
 
 
 def _analyze_any_page(page: PageData, meta: SheetMeta, legend: Optional[Legend], settings: PipelineSettings,
