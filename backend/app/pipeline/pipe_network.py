@@ -898,6 +898,10 @@ class _Detector:
         straight = ((pipe_style[t.style] | self.promoted) & t.inside & ~t.small_closed & ~t.curve
                     & ~self.leader_rows)
         chords, chord_style, used_rows = self._arc_chords(pipe_style)
+        self._flat_arcs(straight)
+        self.tick_rows = self._joint_ticks(straight)
+        self.tick_rows |= self._flag_marks(straight & ~self.tick_rows)
+        straight &= ~self.tick_rows
         self.pipe_seg = straight.copy()
         self.pipe_seg[used_rows] = True
         xy = np.vstack([t.xy[straight], chords]) if len(chords) else t.xy[straight]
@@ -920,6 +924,7 @@ class _Detector:
         judge = _GapJudge(self, lines, pieces0)
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
         pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
+        self.pieces_geom = pieces
         rank = np.array([-(v.label_hits + (100 if v.source in ("override", "legend", "layer") else 0))
                          for v in self.verdicts], dtype=float)
         # pens of different system families (water / drainage+vent / gas ...) never connect
@@ -946,6 +951,116 @@ class _Detector:
         _k, self.bends = bend_chains(graph, line_curve[graph.edge_line])
         return graph
 
+    def _joint_ticks(self, straight: np.ndarray) -> np.ndarray:
+        """Joint marks: a short stroke (under ``TICK_MAX_EM`` text heights) of a piping pen
+        drawn across a longer pipe stroke at ``TICK_MIN_ANGLE_DEG`` or more, the pipe passing
+        through its middle part. Many offices tick each fitting's legs this way; a tick is
+        evidence of a joint, never pipe (bridged ticks of neighbouring fittings made phantom
+        pipes, split real ones and doubled fittings). A short real pipe (an arrester stub, a
+        riser offset) ends at the pipe it joins instead of crossing it."""
+        t = self.table
+        h = self.tol.text
+        out = np.zeros(len(t), dtype=bool)
+        L = t.length
+        cand = np.nonzero(straight & (L < TICK_MAX_EM * h) & (L > 1e-6))[0]
+        long_rows = np.nonzero(straight & (L > 1e-6))[0]
+        if len(cand) == 0 or len(long_rows) == 0:
+            return out
+        tree = shapely.STRtree(shapely.linestrings(t.xy[long_rows].reshape(-1, 2, 2)))
+        qi, qj = tree.query(shapely.linestrings(t.xy[cand].reshape(-1, 2, 2)), predicate="intersects")
+        sin_min = math.sin(math.radians(TICK_MIN_ANGLE_DEG))
+        for i, j in zip(qi.tolist(), qj.tolist()):
+            r, p = int(cand[i]), int(long_rows[j])
+            if t.style[r] != t.style[p] or out[r] or L[p] < TICK_PIPE_MIN_EM * L[r]:
+                continue
+            a, b = t.xy[r, :2], t.xy[r, 2:]
+            u = (b - a) / L[r]
+            v = (t.xy[p, 2:] - t.xy[p, :2]) / L[p]
+            cross = u[0] * v[1] - u[1] * v[0]
+            if abs(cross) < sin_min:
+                continue
+            # where along the tick the pipe passes: both parts must be real (it crosses)
+            w = t.xy[p, :2] - a
+            s_ = (w[0] * v[1] - w[1] * v[0]) / cross
+            if TICK_MIN_SIDE * L[r] <= s_ <= (1.0 - TICK_MIN_SIDE) * L[r]:
+                out[r] = True
+        return out
+
+    def _flag_marks(self, straight: np.ndarray) -> np.ndarray:
+        """Small marks drawn beside a pipe: an open path of a piping pen of two or more
+        strokes turning at least 45 degrees (a flag, an L), under ``TICK_MAX_EM`` text heights across, lying within that distance of a
+        longer pipe stroke without touching any (no end within ``MARK_TOUCH_EM``). A valve's
+        handle flag is drawn so; traced as pipe it hid the valve and made tees and elbows.
+        A real pipe, however short, ends on the pipe it joins."""
+        t = self.table
+        h = self.tol.text
+        out = np.zeros(len(t), dtype=bool)
+        L = t.length
+        rows = np.nonzero(straight & (L > 1e-6))[0]
+        if len(rows) == 0:
+            return out
+        by_path: dict[int, list[int]] = defaultdict(list)
+        for r in rows.tolist():
+            by_path[int(t.path[r])].append(r)
+        small = {pid: rs for pid, rs in by_path.items() if len(rs) >= 2
+                 and max(float(np.ptp(t.xy[rs][:, [0, 2]])), float(np.ptp(t.xy[rs][:, [1, 3]]))) < TICK_MAX_EM * h}
+        if not small:
+            return out
+        long_rows = rows[L[rows] >= TICK_PIPE_MIN_EM * TICK_MAX_EM * h]
+        if len(long_rows) == 0:
+            return out
+        tree = shapely.STRtree(shapely.linestrings(t.xy[long_rows].reshape(-1, 2, 2)))
+        for pid, rs in small.items():
+            d = t.xy[rs, 2:] - t.xy[rs, :2]
+            ang = np.degrees(np.arctan2(d[:, 1], d[:, 0])) % 180.0
+            diff = np.abs(ang[:, None] - ang[None, :])
+            if float(np.minimum(diff, 180.0 - diff).max()) < 45.0:
+                continue  # one straight stroke drawn in pieces: not a flag
+            pts = np.vstack([t.xy[rs, :2], t.xy[rs, 2:]])
+            geom = shapely.multipoints(pts)
+            near = [int(long_rows[j]) for j in tree.query(geom, predicate="dwithin", distance=TICK_MAX_EM * h)
+                    if t.style[long_rows[j]] == t.style[rs[0]] and int(t.path[long_rows[j]]) != pid]
+            if not near:
+                continue
+            lines = shapely.linestrings(t.xy[near].reshape(-1, 2, 2))
+            d = shapely.distance(shapely.points(pts)[:, None], lines[None, :])
+            if float(d.min()) >= MARK_TOUCH_EM * h:
+                out[rs] = True
+        return out
+
+    def _flat_arcs(self, straight: np.ndarray) -> None:
+        """Small curves a driver flattened into straight pieces: an open path of a piping pen
+        of at least four strokes, each under ``FLAT_ARC_SEG_EM`` text heights, the whole
+        under ``SYMBOL_ARC_EM`` across (a turn symbol drawn as two brackets, a pipe-break
+        hook, a fan's blades). They join ``self.symbol_arcs`` for the turn-symbol rules but
+        stay in the linework, where the closed-figure rules expect them."""
+        t = self.table
+        h = self.tol.text
+        rows = np.nonzero(straight & (t.length < FLAT_ARC_SEG_EM * h))[0]
+        if len(rows) == 0:
+            return
+        by_path: dict[int, list[int]] = defaultdict(list)
+        for r in rows.tolist():
+            by_path[int(t.path[r])].append(r)
+        n_in_path: Counter = Counter(int(p) for p in t.path[straight])
+        found: list[tuple[list[int], np.ndarray]] = []
+        for pid, rs in by_path.items():
+            if len(rs) < 4 or n_in_path[pid] != len(rs):
+                continue
+            if 0 <= pid < len(self.page.paths) and self.page.paths[pid].closed:
+                continue
+            rs.sort(key=lambda r: int(t.seg_id[r]))
+            pts = np.vstack([t.xy[rs[0], :2], t.xy[rs, 2:]])
+            if max(float(np.ptp(pts[:, 0])), float(np.ptp(pts[:, 1]))) >= SYMBOL_ARC_EM * h:
+                continue
+            if np.any(np.hypot(*(t.xy[rs[1:], :2] - t.xy[rs[:-1], 2:]).T) > 0.05 * h):
+                continue  # not one chained stroke
+            found.append((rs, pts))
+        ring = _ring_parts([pts for _rs, pts in found], h)
+        for (_rs, pts), closed_ring in zip(found, ring):
+            if not closed_ring:
+                self.symbol_arcs.append(pts)
+
     def _arc_chords(self, pipe_style: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """One chord per run of chained curve segments of an open pipe-pen path.
 
@@ -953,6 +1068,7 @@ class _Detector:
         own points are kept in ``self.chord_arcs`` for the output polylines."""
         t = self.table
         self.chord_arcs: list[np.ndarray] = []
+        self.symbol_arcs: list[np.ndarray] = []  # small open arcs of a pipe pen: symbols, never pipe
         cand = np.nonzero(t.curve & pipe_style[t.style] & t.inside & ~t.small_closed)[0]
         if len(cand) == 0:
             return np.zeros((0, 4)), np.zeros(0, np.int64), np.zeros(0, np.int64)
@@ -961,6 +1077,10 @@ class _Detector:
         chords: list[tuple[float, float, float, float]] = []
         styles: list[int] = []
         used: list[int] = []
+        h = self.tol.text
+        straight = np.nonzero(pipe_style[t.style] & t.inside & ~t.curve & ~t.small_closed)[0]
+        end_kd = cKDTree(np.vstack([t.xy[straight, :2], t.xy[straight, 2:]])) if len(straight) else None
+        runs: list[list[int]] = []
         for path_id in sorted({int(t.path[r]) for r in cand} - closed):
             if not (0 <= path_id < len(self.page.paths)):
                 continue
@@ -972,13 +1092,22 @@ class _Detector:
                     run.append(r)
                     continue
                 if run:
-                    a, b = t.xy[run[0], :2], t.xy[run[-1], 2:]
-                    if np.hypot(*(b - a)) > 1e-6:
-                        chords.append((float(a[0]), float(a[1]), float(b[0]), float(b[1])))
-                        styles.append(int(t.style[run[0]]))
-                        used.extend(run)
-                        self.chord_arcs.append(np.vstack([t.xy[run[0], :2], t.xy[run, 2:]]))
+                    runs.append(run)
                 run = [r] if r is not None else []
+        arcs = [np.vstack([t.xy[run[0], :2], t.xy[run, 2:]]) for run in runs]
+        small = [_symbol_arc(pts, h, end_kd) for pts in arcs]
+        ring = _ring_parts([pts for pts, sm in zip(arcs, small) if sm], h)
+        ring_of = iter(ring)
+        for run, pts, sm in zip(runs, arcs, small):
+            if sm and not next(ring_of):
+                self.symbol_arcs.append(pts)
+                continue
+            a, b = pts[0], pts[-1]
+            if np.hypot(*(b - a)) > 1e-6:
+                chords.append((float(a[0]), float(a[1]), float(b[0]), float(b[1])))
+                styles.append(int(t.style[run[0]]))
+                used.extend(run)
+                self.chord_arcs.append(pts)
         return (np.asarray(chords, dtype=float).reshape(-1, 4), np.asarray(styles, dtype=np.int64),
                 np.asarray(used, dtype=np.int64))
 
@@ -2476,6 +2605,14 @@ class _Detector:
 
     # ------------------------------------------------------------------ outputs
     def _view_of(self, p: Sequence[float]) -> Optional[View]:
+        """The view a point belongs to: the first whose box contains it, else the first
+        within 1 pt of it (a pipe end drawn on the frame line). View boxes can overlap by a
+        few points (a riser diagram's box over the plan's), so the tolerance never takes a
+        point from the view whose box holds it."""
+        for v in self.views:
+            x0, y0, x1, y1 = v.bbox
+            if x0 <= p[0] <= x1 and y0 <= p[1] <= y1:
+                return v
         for v in self.views:
             x0, y0, x1, y1 = v.bbox
             if x0 - 1 <= p[0] <= x1 + 1 and y0 - 1 <= p[1] <= y1 + 1:
@@ -2632,11 +2769,101 @@ class _Detector:
         return (r.s0 <= 1e-6 and self._deg[ln.nodes[0]] == 1 and r.s1 >= ln.length - 1e-6
                 and self._deg[ln.nodes[-1]] == 1)
 
+    def _arm_reach(self, nd: int, e: int, limit: float) -> tuple[float, bool]:
+        """Walk from ``nd`` along edge ``e`` through plain joints (degree 2) for up to
+        ``limit``: (length walked, True when the walk stopped at a dead end)."""
+        g = self.graph
+        adj = g.adjacency()
+        elen = self._elen
+        total, cur, edge = 0.0, nd, e
+        seen = {nd}
+        while True:
+            total += float(elen[edge])
+            nxt = g.other(edge, cur)
+            if total >= limit or nxt in seen:
+                return total, False
+            if self._deg[nxt] == 1:
+                return total, True
+            if self._deg[nxt] != 2:
+                return total, False
+            seen.add(nxt)
+            edge = next(x for x in adj[nxt] if x != edge)
+            cur = nxt
+
+    def _turn_symbols(self) -> tuple[dict[int, tuple[str, np.ndarray, list[int]]], list[tuple[str, int, np.ndarray]]]:
+        """Elbow-down / tee-down symbols drawn as an open "C" (a small arc sweeping half a
+        turn or more) with the pipe running into its centre.
+
+        At the centre the pipe turns vertical. Arms there that stop within one text height
+        (a water hammer arrester's stub beyond the symbol, symbol strokes) are not pipe runs
+        of their own: with one real arm the pipe turns down (``elbow_90``); with two straight
+        through it is a tee with its outlet down. Returns ({node: (type, centre, real arms)},
+        [(type, edge, centre)] for a pipe passing through the centre between nodes)."""
+        g = self.graph
+        h = self.tol.text
+        nodes: dict[int, tuple[str, np.ndarray, list[int]]] = {}
+        inner: list[tuple[str, int, np.ndarray]] = []
+        arcs = getattr(self, "symbol_arcs", [])
+        if not arcs or g.n_edges == 0:
+            return nodes, inner
+        self._elen = g.edge_length()
+        adj = g.adjacency()
+        kd = cKDTree(g.nodes)
+        a, b = self._edge_arrays()
+        for pts in _symbol_groups(arcs, TURN_GROUP_EM * h):
+            c, r = _fit_circle(pts)
+            if c is None or not (0.1 * h <= r <= 0.5 * h) or not _surrounds(pts, c, r):
+                continue
+            near = [nd for nd in kd.query_ball_point(c, 0.5 * r) if adj[nd] and not self.edge_noise[adj[nd][0]]]
+            if near:
+                nd = min(near, key=lambda n: float(np.hypot(*(g.nodes[n] - c))))
+                real = [e for e in adj[nd] if not self._is_stub(nd, e)]
+                kind = _turn_kind([g.direction(e, nd) for e in real])
+                if kind is not None:
+                    nodes[nd] = (kind, c, real)
+                continue
+            cand = self.edge_tree.query(shapely.Point(*c), predicate="dwithin", distance=0.35 * r)
+            for e in cand.tolist():
+                if self.edge_noise[e]:
+                    continue
+                t = float(np.dot(c - a[e], b[e] - a[e]) / max(float(self._elen[e]) ** 2, 1e-12))
+                if not (0.0 < t < 1.0):
+                    continue
+                # the two halves of the edge, measured from the centre
+                L = float(self._elen[e])
+                stub0 = self._is_stub_beyond(int(g.edges[e, 0]), e, t * L)
+                stub1 = self._is_stub_beyond(int(g.edges[e, 1]), e, (1.0 - t) * L)
+                if stub0 and stub1:
+                    continue
+                inner.append(("elbow_90" if (stub0 or stub1) else "tee", e, c))
+                break
+        return nodes, inner
+
+    def _is_stub(self, nd: int, e: int) -> bool:
+        """The arm leaving ``nd`` along ``e`` dead-ends within ``TURN_STUB_EM`` text heights."""
+        lim = TURN_STUB_EM * self.tol.text
+        reach, dead = self._arm_reach(nd, e, lim)
+        return dead and reach < lim
+
+    def _is_stub_beyond(self, start: int, e: int, part: float) -> bool:
+        """From a point inside edge ``e``, ``part`` before its node ``start``: the pipe beyond
+        that point (through ``start``, away from the rest of ``e``) dead-ends within
+        ``TURN_STUB_EM`` text heights."""
+        lim = TURN_STUB_EM * self.tol.text
+        if self._deg[start] == 1:
+            return part < lim
+        if self._deg[start] != 2 or part >= lim:
+            return False
+        nxt = next(x for x in self.graph.adjacency()[start] if x != e)
+        reach, dead = self._arm_reach(start, nxt, lim - part)
+        return dead and part + reach < lim
+
     def _emit_fittings(self) -> list[DetectedFitting]:
         g = self.graph
         adj = g.adjacency()
         out: list[DetectedFitting] = []
         in_bend: set[int] = set()
+        self.turns, turn_inner = self._turn_symbols()
         for path in self.bends:  # a filleted bend is ONE elbow, by its total turn
             in_bend.update(path)
             if self.edge_noise[adj[path[0]][0]]:
@@ -2656,15 +2883,35 @@ class _Detector:
                 size2_in=min(sizes) if len(sizes) == 2 and sizes[0] != sizes[1] else None,
                 angle=round(_screen_angle(g.direction(ea, a)), 1), view_id=view.id if view is not None else None,
                 confidence=0.7, existing=bool(ra.existing) and bool(rb.existing)))
+        chains, gentle = self._bend_chains(in_bend)
+        for chain in chains:  # joints of one bend split by ticks or symbol scraps: one elbow
+            fit = self._chain_elbow(chain)
+            if fit is not None:  # (a jog that comes back in line is an offset: its own elbows)
+                in_bend.update(chain)
+                out.append(fit)
+        in_bend |= gentle  # vertices of curved tubing: one run, no elbows
         for nd, es in enumerate(adj):
             if not es or self.edge_noise[es[0]] or nd in in_bend:
                 continue
             p = g.nodes[nd]
             view = self._view_of(p)
+            if nd in self.turns:  # an elbow-down / tee-down symbol at this node
+                kind, c, real = self.turns[nd]
+                out.append(self._turn_fitting(kind, c, [(g.direction(e, nd), self._arm_run(e, nd)) for e in real],
+                                              view))
+                continue
+            es = self._without_symbol_stubs(nd, es)
+            if len(es) == 4 and self._two_system_crossing(nd, es):
+                continue  # two pipes crossing (one drawn broken under the other): no fitting
             arms = [(g.direction(e, nd), self._arm_run(e, nd)) for e in es]
             fit = self._classify_node(nd, arms, view)
             if fit is not None:
                 out.append(fit)
+        for kind, e, c in turn_inner:  # a pipe passing through a turn symbol between two nodes
+            n0, n1 = int(g.edges[e, 0]), int(g.edges[e, 1])
+            run = self._arm_run(e, n0)
+            d = g.direction(e, n0)
+            out.append(self._turn_fitting(kind, c, [(d, run), ((-d[0], -d[1]), run)], self._view_of(c)))
         # size changes in the middle of an edge (no drawn node between two labels)
         for ln in self.lines:
             if self.edge_noise[ln.edges[0]]:
@@ -2687,6 +2934,206 @@ class _Detector:
                         existing=bool(a.existing) and bool(b.existing)))
         out.sort(key=lambda f: (f.y, f.x, f.type))
         return out
+
+    def _without_symbol_stubs(self, nd: int, es: list[int]) -> list[int]:
+        """The arms of a junction without symbol strokes: a dead end shorter than a text
+        height drawn with a pen none of the other arms has (a cleanout's bar, a plug) is
+        not a pipe outlet of the fitting."""
+        if len(es) < 3:
+            return es
+        if not hasattr(self, "_elen"):
+            self._elen = self.graph.edge_length()
+        grp = self.graph.edge_group
+        stubs = [e for e in es if self._is_stub(nd, e)]
+        keep = list(es)
+        for e in stubs:
+            others = {int(grp[x]) for x in keep if x != e and x not in stubs}
+            if others and int(grp[e]) not in others and len(keep) > 2:
+                keep.remove(e)
+        return keep
+
+    def _two_system_crossing(self, nd: int, es: list[int]) -> bool:
+        """Four arms forming two straight lines, each traced as one line with one known
+        system, the two systems different, one drawn through the point and the other broken
+        around it: pipes crossing, not a cross fitting. Branches meeting a stack end to end
+        from both sides, or of one system with the stack's, stay a cross."""
+        g = self.graph
+        dirs = [g.direction(e, nd) for e in es]
+        pairs = None
+        for j in (1, 2, 3):
+            rest = [k for k in (1, 2, 3) if k != j]
+            if _angle_nd(dirs[0], dirs[j]) >= STRAIGHT_DEG and _angle_nd(dirs[rest[0]], dirs[rest[1]]) >= STRAIGHT_DEG:
+                pairs = ((0, j), tuple(rest))
+                break
+        if pairs is None:
+            return False
+        systems = []
+        drawn = []
+        for i, j in pairs:
+            if self.edge_line[es[i]] != self.edge_line[es[j]]:
+                return False  # one of the pairs is two pipes ending there
+            ri, rj = self._arm_run(es[i], nd), self._arm_run(es[j], nd)
+            if not ri.system or ri.system == "UNKNOWN" or ri.system != rj.system:
+                return False
+            systems.append(ri.system)
+            drawn.append(self._drawn_through(nd, dirs[i]))
+        # one pipe drawn through the point, the other broken around it (two branches that
+        # meet the stack end to end are a cross)
+        return systems[0] != systems[1] and drawn[0] != drawn[1]
+
+    def _drawn_through(self, nd: int, d: tuple[float, float]) -> bool:
+        """The pipe along direction ``d`` is drawn through node ``nd`` (the node lies inside
+        one of its pieces as joined after gap bridging, not where two pieces end)."""
+        if not hasattr(self, "_piece_tree"):
+            pc, ln = self.pieces_geom, self.lines_geom
+            xy = pc.xy(ln) if len(pc) else np.zeros((0, 4))
+            self._piece_xy = xy
+            self._piece_tree = shapely.STRtree(shapely.linestrings(xy.reshape(-1, 2, 2))) if len(xy) else None
+        if self._piece_tree is None:
+            return False
+        p = self.graph.nodes[nd]
+        snap = self.tol.snap
+        for k in self._piece_tree.query(shapely.Point(*p), predicate="dwithin", distance=0.5 * snap):
+            a, b = self._piece_xy[k, :2], self._piece_xy[k, 2:]
+            v = b - a
+            L = float(np.hypot(*v))
+            if L < 1e-9 or abs(v[0] * d[1] - v[1] * d[0]) / L > math.sin(math.radians(10)):
+                continue
+            t = float(np.dot(p - a, v)) / L
+            if snap < t < L - snap:
+                return True
+        return False
+
+    def _bend_chains(self, done: set[int]) -> tuple[list[list[int]], set[int]]:
+        """Bends drawn as several joints: (chains, gentle).
+
+        * chains: plain bend nodes (two arms, turning) joined by edges shorter than
+          ``SCRAP_EM`` text heights - one bend split by a joint tick or a symbol scrap;
+        * gentle: bend nodes turning less than ``GENTLE_BEND_DEG`` whose next bend along the
+          pipe (within three text heights) turns gently too, or inside a dash - the vertices
+          of curved tubing drawn as a polyline."""
+        g = self.graph
+        h = self.tol.text
+        adj = g.adjacency()
+        elen = g.edge_length()
+        turn: dict[int, float] = {}
+        for nd, es in enumerate(adj):
+            if len(es) != 2 or nd in done or nd in getattr(self, "turns", {}) or self.edge_noise[es[0]]:
+                continue
+            d0, d1 = g.direction(es[0], nd), g.direction(es[1], nd)
+            defl = 180.0 - angle_deg(d0, d1)
+            if defl >= COLLINEAR_DEFLECTION_DEG:
+                turn[nd] = math.copysign(defl, d0[0] * d1[1] - d0[1] * d1[0])
+        parent = {nd: nd for nd in turn}
+
+        def find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        gentle: set[int] = set()
+        self._elen = elen
+        for nd in turn:
+            for e in adj[nd]:
+                o = g.other(e, nd)
+                if o in turn and elen[e] < SCRAP_EM * h:
+                    parent[find(nd)] = find(o)
+            if abs(turn[nd]) >= GENTLE_BEND_DEG:
+                continue
+            if all(self._is_stub(nd, e) for e in adj[nd]):
+                gentle.add(nd)  # a slight bend inside one dash of a dashed curve
+                continue
+            for e in adj[nd]:  # the next bend along the pipe turns gently too
+                cur, edge, walked = nd, e, 0.0
+                while walked < 3.0 * SCRAP_EM * h:
+                    walked += float(elen[edge])
+                    nxt = g.other(edge, cur)
+                    if nxt in turn:
+                        if abs(turn[nxt]) < GENTLE_BEND_DEG:
+                            gentle.update((nd, nxt))
+                        break
+                    if len(adj[nxt]) != 2:
+                        break
+                    edge = next(x for x in adj[nxt] if x != edge)
+                    cur = nxt
+        groups: dict[int, list[int]] = defaultdict(list)
+        for nd in turn:
+            groups[find(nd)].append(nd)
+        chains = []
+        for members in groups.values():
+            if len(members) < 2 or any(m in gentle for m in members):
+                continue
+            chains.append(self._order_chain(members))
+        return [c for c in chains if c], gentle
+
+    def _order_chain(self, members: list[int]) -> list[int]:
+        """The nodes of a simple chain of two-arm nodes, end to end ([] if not simple)."""
+        g = self.graph
+        adj = g.adjacency()
+        mset = set(members)
+        ends = [m for m in members if sum(1 for e in adj[m] if g.other(e, m) in mset) == 1]
+        if len(ends) != 2:
+            return []
+        path, prev, cur = [ends[0]], -1, ends[0]
+        while cur != ends[1]:
+            nxt = [g.other(e, cur) for e in adj[cur] if g.other(e, cur) in mset and g.other(e, cur) != prev]
+            if not nxt:
+                return []
+            prev, cur = cur, nxt[0]
+            path.append(cur)
+        return path if len(path) == len(members) else []
+
+    def _chain_elbow(self, chain: list[int]) -> Optional[DetectedFitting]:
+        """One elbow for a chain of joints, by the total turn between its two outer arms,
+        at the corner where those arms' lines meet (or the chain's middle)."""
+        g = self.graph
+        adj = g.adjacency()
+        a, b = chain[0], chain[-1]
+        ea = next(e for e in adj[a] if g.other(e, a) != chain[1])
+        eb = next(e for e in adj[b] if g.other(e, b) != chain[-2])
+        da, db = g.direction(ea, a), g.direction(eb, b)
+        defl = 180.0 - angle_deg(da, db)
+        if defl < COLLINEAR_DEFLECTION_DEG:
+            return None  # a jog that comes back in line: an offset, not one bend
+        pa, pb = g.nodes[a], g.nodes[b]
+        p = g.nodes[chain[len(chain) // 2]]
+        den = da[0] * db[1] - da[1] * db[0]
+        if abs(den) > 1e-6:
+            w = pb - pa
+            s_ = (w[0] * db[1] - w[1] * db[0]) / den
+            q = pa + np.array(da) * s_
+            if np.hypot(*(q - p)) <= SCRAP_EM * self.tol.text:
+                p = q
+        view = self._view_of(p)
+        ra, rb = self._arm_run(ea, a), self._arm_run(eb, b)
+        sizes = [r.size for r in (ra, rb) if r.size is not None]
+        named = [r for r in (ra, rb) if r.system and r.system != "UNKNOWN"]
+        system = max(named, key=lambda r: r.size or 0.0).system if named else (ra.system or rb.system)
+        return DetectedFitting(
+            x=round(float(p[0]), 3), y=round(float(p[1]), 3), type=_elbow_type(defl), system=system or "UNKNOWN",
+            size_in=max(sizes) if sizes else None,
+            size2_in=min(sizes) if len(sizes) == 2 and sizes[0] != sizes[1] else None,
+            angle=round(_screen_angle(da), 1), view_id=view.id if view is not None else None,
+            confidence=0.7, existing=bool(ra.existing) and bool(rb.existing))
+
+    def _turn_fitting(self, kind: str, c: np.ndarray, arms: list[tuple[tuple[float, float], _Run]],
+                      view: Optional[View]) -> DetectedFitting:
+        """The fitting at a turn symbol's centre: ``elbow_90`` (one real arm) or ``tee``
+        (two straight through; the outlet turns down)."""
+        runs = [r for _d, r in arms]
+        sizes = [r.size for r in runs if r.size is not None]
+        named = [r for r in runs if r.system and r.system != "UNKNOWN"]
+        system = (max(named, key=lambda r: r.size or 0.0).system if named else
+                  (runs[0].system if runs else None))
+        size = max(sizes) if sizes else None
+        return DetectedFitting(
+            x=round(float(c[0]), 3), y=round(float(c[1]), 3), type=kind, system=system or "UNKNOWN",
+            size_in=size, size2_in=size if kind == "tee" else None,
+            angle=round(_screen_angle(arms[0][0]), 1) if arms else None,
+            view_id=view.id if view is not None else None,
+            confidence=0.75 if len(sizes) == len(runs) else 0.6,
+            existing=bool(runs) and all(bool(r.existing) for r in runs))
 
     def _classify_node(self, nd: int, arms: list[tuple[tuple[float, float], _Run]],
                        view: Optional[View]) -> Optional[DetectedFitting]:
@@ -2750,7 +3197,12 @@ class _Detector:
                 return make("tee", best_system(main), main_size, sizes[k], _screen_angle(arms[k][0]), 0.35)
             b_ang = min(_angle_nd(dirs[k], dirs[pair[0]]), _angle_nd(dirs[k], dirs[pair[1]]))
             ftype = "wye" if abs(b_ang - 45.0) <= ELBOW_TOL_DEG else "tee"
-            return make(ftype, best_system(main), main_size, sizes[k], _screen_angle(arms[k][0]), 0.85)
+            fit = make(ftype, best_system(main), main_size, sizes[k], _screen_angle(arms[k][0]), 0.85)
+            if main_size is not None and sizes[k] is not None and sizes[k] > main_size:
+                # a branch larger than the run it leaves: one of the labels is on the wrong pipe
+                fit.meta = {**fit.meta, "size_check": "branch larger than run"}
+                fit.confidence = round(fit.confidence * 0.6, 3)
+            return fit
         conf = 0.8 if n == 4 else 0.3
         return make("cross", best_system(runs), max(known) if known else None, min(known) if known else None,
                     _screen_angle(arms[0][0]), conf)
@@ -2823,6 +3275,7 @@ class _GapJudge:
         self.ptree = shapely.STRtree(shapely.linestrings(xy.reshape(-1, 2, 2))) if len(xy) else None
         d = xy[:, 2:] - xy[:, :2]
         L = np.hypot(d[:, 0], d[:, 1])
+        self.plen = L
         self.pu = np.divide(d, L[:, None], out=np.zeros_like(d), where=L[:, None] > 0)
         # evidence points: text centres and non-pipe stroke midpoints
         texts = [t.bbox for t in det.page.texts]
@@ -2859,6 +3312,12 @@ class _GapJudge:
             return "touch"
         a, b, u = np.array(gap.a), np.array(gap.b), np.array(gap.u)
         mid = 0.5 * (a + b)
+        # two scraps (both shorter than a text height) are joined across more than a dash
+        # gap only around an inline label: ticks and symbol strokes of neighbouring fittings
+        # line up (proven dash patterns are joined before this, see ``bridge_dash_runs``)
+        if g > tol.dash_gap and self.plen[gap.before] < SCRAP_EM * tol.text \
+                and self.plen[gap.after] < SCRAP_EM * tol.text:
+            return "label" if self._label_in_gap(a, u, g) else None
         # 1. a pipe crossing the gap: junction (refuse) or crossing break
         crossing = False
         if self.ptree is not None and g > 0.1:
@@ -3066,6 +3525,138 @@ def _parallel_offset(a1: np.ndarray, b1: np.ndarray, a2: np.ndarray, b2: np.ndar
         return 0.0
     m = 0.5 * (a2 + b2) - a1
     return abs(m[0] * d[1] - m[1] * d[0]) / L
+
+
+#: Joint ticks (see ``_Detector._joint_ticks``): shorter than this many text heights, drawn
+#: across a pipe stroke at least ``TICK_PIPE_MIN_EM`` times the tick's length at this angle
+#: or more, the pipe passing through the tick with at least ``TICK_MIN_SIDE`` of the tick on
+#: each side.
+TICK_MAX_EM = 0.6
+TICK_PIPE_MIN_EM = 1.5
+TICK_MIN_ANGLE_DEG = 60.0
+TICK_MIN_SIDE = 0.2
+#: A mark beside a pipe whose nearest point stays this many text heights off it does not
+#: touch it (see ``_Detector._flag_marks``).
+MARK_TOUCH_EM = 0.1
+#: Neighbouring bend vertices each turning less than this (degrees) are a curve (flexible
+#: tubing drawn as a polyline): no elbows.
+GENTLE_BEND_DEG = 25.0
+#: Two collinear pieces both shorter than this many text heights are never bridged.
+SCRAP_EM = 1.0
+#: A turn symbol (elbow down / tee down: an open "C", or a circle drawn as two brackets)
+#: surrounds its centre: no angular gap this large; its arcs lie within ``TURN_GROUP_EM``.
+TURN_MAX_GAP_DEG = 180.0
+TURN_GROUP_EM = 0.4
+#: A flattened small curve is made of strokes shorter than this many text heights.
+FLAT_ARC_SEG_EM = 0.2
+#: An arm at a turn symbol that dead-ends within this many text heights (an arrester's stub
+#: beyond the symbol, a symbol stroke) is not a pipe run of its own.
+TURN_STUB_EM = 1.0
+#: An open arc of a piping pen smaller than this many text heights is a symbol (an elbow-down
+#: "C", a P-trap, a fixture's curve), never a pipe bend, unless it is a tangent fillet.
+SYMBOL_ARC_EM = 1.0
+#: A fillet turns at most this much; a "C" turn symbol sweeps 180 degrees or more.
+FILLET_MAX_SWEEP_DEG = 100.0
+
+
+def arc_sweep(pts: np.ndarray) -> float:
+    """Total turn (degrees, unsigned) along a flattened arc."""
+    v = np.diff(pts, axis=0)
+    v = v[np.hypot(v[:, 0], v[:, 1]) > 1e-9]
+    if len(v) < 2:
+        return 0.0
+    ang = np.degrees(np.arctan2(v[:, 1], v[:, 0]))
+    turn = (np.diff(ang) + 180.0) % 360.0 - 180.0
+    return float(abs(turn.sum()))
+
+
+def _fit_circle(pts: np.ndarray) -> tuple[Optional[np.ndarray], float]:
+    """Least-squares circle through the points of an arc: (centre, radius)."""
+    if len(pts) < 3:
+        return None, 0.0
+    x, y = pts[:, 0], pts[:, 1]
+    A = np.stack([x, y, np.ones_like(x)], axis=1)
+    sol, *_ = np.linalg.lstsq(A, x * x + y * y, rcond=None)
+    cx, cy = sol[0] / 2.0, sol[1] / 2.0
+    r2 = sol[2] + cx * cx + cy * cy
+    if not np.isfinite(r2) or r2 <= 0:
+        return None, 0.0
+    return np.array([cx, cy]), float(math.sqrt(r2))
+
+
+def _ring_parts(arcs: Sequence[np.ndarray], h: float) -> list[bool]:
+    """Per arc: both its ends meet ends of the other arcs (a small circle drawn in pieces,
+    such as a fan's rings: a closed figure, left to the closed-figure rules)."""
+    if len(arcs) < 2:
+        return [False] * len(arcs)
+    ends = np.vstack([np.vstack([p[0], p[-1]]) for p in arcs])
+    owner = np.repeat(np.arange(len(arcs)), 2)
+    kd = cKDTree(ends)
+    out = []
+    for i in range(len(arcs)):
+        ok = True
+        for k in (2 * i, 2 * i + 1):
+            hits = [j for j in kd.query_ball_point(ends[k], 0.05 * h) if owner[j] != i]
+            ok = ok and bool(hits)
+        out.append(ok)
+    return out
+
+
+def _symbol_groups(arcs: Sequence[np.ndarray], reach: float) -> list[np.ndarray]:
+    """Symbol arcs whose boxes lie within ``reach`` of each other, as one point set each
+    (the two halves of a circle drawn as a pair of brackets)."""
+    n = len(arcs)
+    boxes = np.array([(p[:, 0].min(), p[:, 1].min(), p[:, 0].max(), p[:, 1].max()) for p in arcs])
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    tree = shapely.STRtree(shapely.box(*boxes.T))
+    qi, qj = tree.query(shapely.box(*(boxes + np.array([-reach, -reach, reach, reach])).T), predicate="intersects")
+    for i, j in zip(qi.tolist(), qj.tolist()):
+        if i != j:
+            parent[find(i)] = find(j)
+    groups: dict[int, list[np.ndarray]] = defaultdict(list)
+    for i in range(n):
+        groups[find(i)].append(arcs[i])
+    return [np.vstack(g) for g in groups.values()]
+
+
+def _surrounds(pts: np.ndarray, c: np.ndarray, r: float) -> bool:
+    """The points lie on the circle (c, r) and around it: no angular gap of half a turn or
+    more (an open "C", or two brackets facing each other; not a single shallow hook)."""
+    d = np.hypot(pts[:, 0] - c[0], pts[:, 1] - c[1])
+    if np.any(np.abs(d - r) > 0.35 * r):
+        return False
+    ang = np.sort(np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0]))
+    gaps = np.diff(np.r_[ang, ang[0] + 2 * math.pi])
+    return float(gaps.max()) < math.radians(TURN_MAX_GAP_DEG)
+
+
+def _turn_kind(dirs: Sequence[tuple[float, float]]) -> Optional[str]:
+    """One real arm at a turn symbol: the pipe turns down; two straight through: a tee."""
+    if len(dirs) == 1:
+        return "elbow_90"
+    if len(dirs) == 2 and _angle_nd(dirs[0], dirs[1]) >= STRAIGHT_DEG:
+        return "tee"
+    return None
+
+
+def _symbol_arc(pts: np.ndarray, h: float, end_kd: Optional[cKDTree]) -> bool:
+    """A small open arc (under ``SYMBOL_ARC_EM`` text heights across) is drawn symbol work,
+    not a pipe bend, unless it is a tangent fillet: a gentle turn whose two ends both meet
+    the end of a straight stroke of a piping pen."""
+    if max(float(np.ptp(pts[:, 0])), float(np.ptp(pts[:, 1]))) >= SYMBOL_ARC_EM * h:
+        return False
+    if arc_sweep(pts) <= FILLET_MAX_SWEEP_DEG and end_kd is not None:
+        tol = 0.05 * h
+        if end_kd.query(pts[0])[0] <= tol and end_kd.query(pts[-1])[0] <= tol:
+            return False
+    return True
 
 
 def _elbow_type(deflection: float) -> str:

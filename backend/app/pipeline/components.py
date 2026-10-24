@@ -307,8 +307,11 @@ def _endcap_valve(c: _Cluster, em: float) -> Optional[_Found]:
             near_c = [p for p in between if abs((p.s1 + p.s2) / 2 - sc) <= 0.3 * gap and abs((p.t1 + p.t2) / 2) <= 0.5 * L]
             centred = [p for p in near_c if p.filled]
             small = [p for p in near_c if p.length <= 0.6 * L]
-            if not centred and len(small) >= 4 and len({p.path for p in small}) >= 3:
-                centred = near_c  # a ball drawn as tiny stroked triangles (a CAD solid hatch, exploded)
+            if (not centred or not _ball_like(centred, sc, gap, L)) and len(small) >= 4 \
+                    and len({p.path for p in small}) >= 3:
+                # a ball drawn as tiny stroked triangles (a CAD solid hatch, exploded), of which
+                # only a few may carry a fill
+                centred = near_c
             # a check valve's flap: a diagonal across the pipe spanning much of the gap
             flaps = [p for p in between if not p.curve and not p.filled and p.t1 * p.t2 < 0
                      and p.ds >= 0.45 * gap and p.dt >= 0.5 * L
@@ -431,6 +434,8 @@ class ComponentResult:
     components: list[DetectedFitting]
     fixtures: list[DetectedFixture]  # the fixtures, minus valves now counted as components
     warnings: list[str] = field(default_factory=list)
+    #: boxes of valve symbols counted as part of a fixture (a backflow assembly's check valves)
+    assembly_boxes: list[BBox] = field(default_factory=list)
 
 
 def _text_height(page: PageData) -> float:
@@ -742,10 +747,12 @@ def detect_components(
                   if ASSEMBLY_TAGS.fullmatch((f.tag or "").strip().upper())
                   for b in (f.bbox, *([f.meta["tag_bbox"]] if isinstance((f.meta or {}).get("tag_bbox"), list)
                                       and len(f.meta["tag_bbox"]) == 4 else []))]
+    assembly_boxes: list[BBox] = []
     if assemblies:
         keep_idx = [k for k, c in enumerate(comps)
                     if not (c.meta.get("detector") == "geometry"
                             and any(math.hypot(c.x - ax, c.y - ay) <= ASSEMBLY_REACH_EM * em for ax, ay in assemblies))]
+        assembly_boxes = [boxes[k] for k in range(len(comps)) if k not in set(keep_idx)]
         comps = [comps[k] for k in keep_idx]
         boxes = [boxes[k] for k in keep_idx]
 
@@ -790,7 +797,89 @@ def detect_components(
                   **({"tag": fx.tag} if fx.tag else {})},
         ))
         boxes.append(tuple(fx.bbox))  # type: ignore[arg-type]
-    return ComponentResult(comps, kept)
+    return ComponentResult(comps, kept, assembly_boxes=assembly_boxes)
+
+
+#: Pipe fittings and pipe scraps within this many text heights of a valve symbol's box are
+#: the symbol's own strokes (end bars, handle, body) traced as pipe.
+VALVE_BOX_MARGIN_EM = 0.1
+
+
+#: Drain bodies and cleanouts drawn on the pipe whose strokes, traced as pipe, made fittings,
+#: and how far (text heights) beyond the symbol's box their strokes reach.
+SYMBOL_MASK_TYPES = frozenset({"cleanout", "floor_drain"})
+SYMBOL_BOX_MARGIN_EM = 0.3
+
+
+def reconcile_with_symbols(fittings: Sequence[DetectedFitting], fixtures: Sequence[DetectedFixture],
+                           page: PageData) -> list[DetectedFitting]:
+    """Pipe fittings inside the symbol of a floor drain found on the sheet (its grate and
+    body traced as pipe) are the symbol, not fittings (the fixture is counted once, as a
+    fixture). A cleanout sits on a real junction (the cleanout tee of a stack): inside its
+    symbol only the fitting with the most outlets is kept, the rest are its bars. Only
+    symbols located on the drawing count (a fixture whose box is its tag says nothing about
+    the linework)."""
+    em = _text_height(page)
+    m = SYMBOL_BOX_MARGIN_EM * em
+    boxes: list[tuple[tuple[float, float, float, float], str]] = []
+    for fx in fixtures:
+        if fx.type not in SYMBOL_MASK_TYPES or not fx.bbox:
+            continue
+        meta = fx.meta or {}
+        if fx.source == "tag" and not isinstance(meta.get("tag_bbox"), (list, tuple)):
+            continue  # the box is the tag itself
+        b = fx.bbox
+        boxes.append(((b[0] - m, b[1] - m, b[2] + m, b[3] + m), fx.type))
+    if not boxes:
+        return list(fittings)
+    drop: set[int] = set()
+    for b, kind in boxes:
+        inside = [k for k, f in enumerate(fittings) if f.type not in COMPONENT_TYPES
+                  and b[0] <= f.x <= b[2] and b[1] <= f.y <= b[3]]
+        if kind == "cleanout" and inside:
+            keep = max(inside, key=lambda k: (_OUTLETS.get(fittings[k].type, 2), -k))
+            inside = [k for k in inside if k != keep]
+        drop.update(inside)
+    return [f for k, f in enumerate(fittings) if k not in drop]
+
+
+#: Outlets per fitting type (a cleanout tee on a stack is drawn square: a tee before a wye).
+_OUTLETS = {"cross": 4, "tee": 3.5, "wye": 3}
+
+
+def reconcile_with_valves(fittings: Sequence[DetectedFitting], pipes: Sequence[DetectedPipe],
+                          result: ComponentResult, page: PageData
+                          ) -> tuple[list[DetectedFitting], list[DetectedPipe]]:
+    """Pipe fittings and stubs inside a valve's box are the valve's strokes, not fittings
+    or pipe: drop them (the valve itself is counted once, as its component or the fixture
+    whose assembly it belongs to). Returns (fittings, pipes)."""
+    em = _text_height(page)
+    m = VALVE_BOX_MARGIN_EM * em
+    boxes = [tuple(c.meta["bbox"]) for c in result.components
+             if isinstance(c.meta, dict) and isinstance(c.meta.get("bbox"), (list, tuple)) and len(c.meta["bbox"]) == 4]
+    boxes += [tuple(b) for b in result.assembly_boxes]
+    if not boxes:
+        return list(fittings), list(pipes)
+    grown = [(b[0] - m, b[1] - m, b[2] + m, b[3] + m) for b in boxes]
+
+    def inside(x: float, y: float) -> bool:
+        return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in grown)
+
+    # a junction (three or more outlets) next to a valve is often real: a tick between the
+    # tee and the valve can join the valve's cluster, so only the valve's core counts there
+    cores = [(b[0] + 0.25 * (b[2] - b[0]), b[1] + 0.25 * (b[3] - b[1]), b[2] - 0.25 * (b[2] - b[0]),
+              b[3] - 0.25 * (b[3] - b[1])) for b in boxes]
+
+    def in_core(x: float, y: float) -> bool:
+        return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in cores)
+
+    kept_f = [f for f in fittings if f.type in COMPONENT_TYPES
+              or not (in_core(f.x, f.y) if f.type in ("tee", "wye", "cross") else inside(f.x, f.y))]
+    def within_one(pts) -> bool:
+        return any(all(b[0] <= x <= b[2] and b[1] <= y <= b[3] for x, y in pts) for b in grown)
+
+    kept_p = [p for p in pipes if not (p.points and within_one(p.points))]
+    return kept_f, kept_p
 
 
 def _library_types(page: PageData, library: Sequence[Any]) -> list[tuple[BBox, str]]:
