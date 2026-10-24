@@ -521,7 +521,7 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     junction_joint[np.asarray(split_src, dtype=np.int64)] = True
 
     _close_elbow_gaps(moved, n_end, end_piece, junction_joint, U, keep, tol,
-                      None if compatible is None else (compatible, lines.group[pieces.line]))
+                      None if compatible is None else (compatible, lines.group[pieces.line]), L)
 
     n_split = len(split_pt)
     pts_all = np.vstack([moved] + ([np.asarray(split_pt)] if n_split else []))
@@ -621,9 +621,17 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
 
 def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_mask: np.ndarray,
                       U: np.ndarray, keep: np.ndarray, tol: Tolerances,
-                      compat: Optional[tuple[np.ndarray, np.ndarray]] = None) -> None:
+                      compat: Optional[tuple[np.ndarray, np.ndarray]] = None,
+                      length: Optional[np.ndarray] = None) -> None:
     """Sloppy corners: two non-parallel piece ends a little too far apart to snap, whose
-    lines meet just beyond (or slightly before) both ends, are moved onto that corner."""
+    lines meet just beyond (or slightly before) both ends, are moved onto that corner.
+
+    Where one end could close more than one corner, the tightest corner wins (the pair
+    whose ends move least), ties broken by position: the result depends only on the
+    geometry, never on the order the pieces happen to be listed in (which shifts whenever
+    any other linework on the sheet changes). An end may move back into its own piece only
+    a little (a sloppy overshoot), never across most of it: a short piece is not shrunk to
+    nothing to close a corner at its other end."""
     if n_end < 2:
         return
     kd = cKDTree(pts[:n_end])
@@ -632,9 +640,9 @@ def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_
         return
     d = np.hypot(*(pts[pairs[:, 0]] - pts[pairs[:, 1]]).T)
     pairs = pairs[d > tol.snap]  # closer pairs simply cluster
-    used = moved_mask[:n_end].copy()
+    cands: list[tuple[float, float, float, int, int, np.ndarray]] = []
     for i, j in pairs.tolist():
-        if used[i] or used[j]:
+        if moved_mask[i] or moved_mask[j]:
             continue
         pi, pj = end_piece[i], end_piece[j]
         if pi == pj or not (keep[pi] and keep[pj]):
@@ -647,10 +655,28 @@ def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_
         w = pts[j] - pts[i]
         s = (w[0] * U[pj, 1] - w[1] * U[pj, 0]) / denom
         x = pts[i] + U[pi] * s
-        if np.hypot(*(x - pts[i])) <= 1.6 * tol.snap and np.hypot(*(x - pts[j])) <= 1.6 * tol.snap:
-            pts[i] = x
-            pts[j] = x
-            used[i] = used[j] = True
+        cost = max(float(np.hypot(*(x - pts[i]))), float(np.hypot(*(x - pts[j]))))
+        if cost > 1.6 * tol.snap:
+            continue
+        if length is not None and not all(
+                _outward(x - pts[k], U[end_piece[k]], k < n_end // 2) >= -min(0.5 * tol.snap, 0.25 * length[end_piece[k]])
+                for k in (i, j)):
+            continue
+        cands.append((round(cost, 6), round(float(x[0]), 4), round(float(x[1]), 4), i, j, x))
+    cands.sort(key=lambda c: c[:3])
+    used = moved_mask[:n_end].copy()
+    for _c, _x0, _x1, i, j, x in cands:
+        if used[i] or used[j]:
+            continue
+        pts[i] = x
+        pts[j] = x
+        used[i] = used[j] = True
+
+
+def _outward(d: np.ndarray, u: np.ndarray, is_start: bool) -> float:
+    """How far displacement ``d`` moves a piece end outward (away from its own piece)."""
+    s = float(d[0] * u[0] + d[1] * u[1])
+    return -s if is_start else s
 
 
 def subgraph(g: PipeGraph, keep: np.ndarray) -> PipeGraph:
