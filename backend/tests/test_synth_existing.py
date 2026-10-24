@@ -13,7 +13,6 @@ and ``ex_none`` the plan with every option off.
 from __future__ import annotations
 
 import json
-from collections import Counter
 
 import pytest
 
@@ -64,10 +63,6 @@ def runs(tmp_path_factory):
         [run] = analyze_variant(name, out)
         done[name] = run
     return done
-
-
-def _lf(m: dict, which: str) -> Counter:
-    return Counter({k: v for k, v in m[which].items() if k.endswith("|N") or k.endswith("|E")})
 
 
 @pytest.mark.parametrize("name", ["ex_thin", "ex_thin_mono", "ex_thin_half", "ex_all_existing", "ex_same", "ex_none"])
