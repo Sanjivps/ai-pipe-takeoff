@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas_audit import ApprovalInfo, ItemRef
 from app.schemas_exports import ExportTemplate
-from app.schemas_risers import CouplingRule, LevelOut, LevelSetting, RiserInfo
+from app.schemas_risers import CouplingRule, LevelOut, LevelSetting, RiserInfo, VerticalHeights
 from app.schemas_specs import SpecRuleEdit
 from app.schemas_views import ViewReference
 
@@ -62,6 +62,9 @@ class ProjectSettings(BaseModel):
     # elevations printed on the drawings) and a typical floor-to-floor height for levels neither gives.
     levels: list[LevelSetting] = Field(default_factory=list, max_length=60)
     typical_floor_height_ft: Optional[float] = Field(default=None, gt=0.0, le=100.0)
+    # Single-storey vertical pipe (app.takeoff.vertical_drops): piping elevation, roof deck, depth
+    # below the slab and rough-in heights. None = not sent (an older client): the stored ones are kept.
+    vertical_heights: Optional[VerticalHeights] = None
     # Couplings per material rule (empty rules -> app.schemas_risers.default_coupling_rules()).
     couplings: bool = True
     coupling_rules: list[CouplingRule] = Field(default_factory=list, max_length=30)

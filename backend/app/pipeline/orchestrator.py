@@ -43,6 +43,7 @@ from app.pipeline import (
     components,
     dxf_extract,
     fixtures,
+    iso_risers,
     labels,
     llm,
     materials,
@@ -267,6 +268,11 @@ def analyze_page(
         # ... and a cleanout's or floor drain's strokes are that fixture, not fittings
         detection.fittings = components.reconcile_with_symbols(detection.fittings, found_fixtures, page)
     extra_fittings += riser_marks
+    # single-storey isometric riser diagrams: their vertical pieces (heights come from data)
+    extra_fittings += _guard(warnings, "reading the riser diagrams", lambda: iso_risers.find_iso_drops(
+        page, views, detection.pipes or [], tags, detection.fittings or []), [])
+    extra_fittings += _guard(warnings, "reading the notes on vertical drops",
+                             lambda: iso_risers.find_note_drops(page, views, tags), [])
     levels = _guard(warnings, "reading the floor levels", lambda: risers.find_levels(page), [])
 
     if not scale.pts_per_ft and not scale.nts and not any(getattr(v.scale, "pts_per_ft", None) for v in views):

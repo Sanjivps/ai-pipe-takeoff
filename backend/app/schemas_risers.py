@@ -23,6 +23,8 @@ __all__ = [
     "RiserInfo",
     "RiserReport",
     "RiserRunOut",
+    "RoughIn",
+    "VerticalHeights",
     "default_coupling_rules",
 ]
 
@@ -49,7 +51,9 @@ class RiserInfo(BaseModel):
 
     note: Optional[str] = Field(default=None, max_length=120)  # as written: '4"S UP', '3"V UP TO ROOF (VTR)'
     direction: Optional[Literal["up", "down", "both"]] = None
-    kind: Literal["turn", "pass"] = "turn"  # the plan pipe turns vertical here / the riser only passes the level
+    # the plan pipe turns vertical here / the riser only passes the level / one vertical piece of a
+    # single-storey isometric riser diagram or a 'DOWN WALL' note (app.pipeline.iso_risers)
+    kind: Literal["turn", "pass", "drop"] = "turn"
     level: Optional[str] = Field(default=None, max_length=40)  # level of the plan the mark is on
     roof: bool = False  # goes up to / through the roof (UP TO ROOF, VTR)
     material: Optional[str] = Field(default=None, max_length=40)  # material named in the note ('CI')
@@ -57,6 +61,41 @@ class RiserInfo(BaseModel):
     bottom_level: Optional[str] = Field(default=None, max_length=40)
     top_level: Optional[str] = Field(default=None, max_length=40)
     length_ft: Optional[float] = Field(default=None, ge=0.0, le=2000.0)
+    # kind 'drop' only: what the piece runs between, read off the drawing (heights come from the
+    # project settings, AFF notes and the rough-in table, never from the drawn length):
+    # 'overhead', 'roof', 'floor', 'below_slab', 'fixture:<type>:<supply|drain>[:<tag>]',
+    # 'aff:<feet>[:<tag>]', 'end'.
+    top: Optional[str] = Field(default=None, max_length=80)
+    bottom: Optional[str] = Field(default=None, max_length=80)
+    top_tag: Optional[str] = Field(default=None, max_length=40)
+    bottom_tag: Optional[str] = Field(default=None, max_length=40)
+    chain: Optional[int] = None  # the vertical line of the diagram it is on (pieces of one stack)
+    order: Optional[int] = None  # its place on that line, top first
+    span: Optional[list[float]] = Field(default=None, max_length=2)  # drawn y extent (page points)
+    em: Optional[float] = None  # the sheet's text height (page points): tolerances on the diagram
+    vtr: Optional[float] = None  # the piece ends in a vent through the roof of this size (inches)
+
+
+class RoughIn(BaseModel):
+    """Rough-in heights of one fixture type (feet above the finished floor), entered by the
+    estimator; empty values keep the built-in table (``app.takeoff.vertical_drops.ROUGH_IN``)."""
+
+    fixture_type: str = Field(min_length=1, max_length=40)  # app.systems.FIXTURE_TYPES code
+    supply_ft: Optional[float] = Field(default=None, ge=0.0, le=60.0)  # water connection
+    drain_ft: Optional[float] = Field(default=None, ge=-30.0, le=60.0)  # trap arm / drain connection
+
+
+class VerticalHeights(BaseModel):
+    """Heights for vertical pipe on a single-storey job (``app.takeoff.vertical_drops``), in feet
+    above the finished floor. Empty values use the defaults, and every piece that uses one says
+    "height assumed" in the takeoff until it is entered here."""
+
+    piping_elevation_ft: Optional[float] = Field(default=None, ge=0.0, le=100.0)  # overhead mains, vent header
+    roof_deck_ft: Optional[float] = Field(default=None, ge=0.0, le=200.0)
+    below_slab_ft: Optional[float] = Field(default=None, ge=0.0, le=30.0)  # drainage depth at stack bases
+    vtr_above_roof_ft: Optional[float] = Field(default=None, ge=0.0, le=20.0)  # vent extension above the roof
+    drop_end_ft: Optional[float] = Field(default=None, ge=0.0, le=60.0)  # a drop to nothing readable
+    rough_in: list[RoughIn] = Field(default_factory=list, max_length=60)
 
 
 class CouplingRule(BaseModel):

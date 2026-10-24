@@ -47,6 +47,7 @@ from shapely import points as shapely_points
 from shapely.geometry import LineString
 
 from app.pipeline import risers as riser_rules
+from app.takeoff import vertical_drops
 from app.schemas import FittingOut, ItemRef, PipeOut, ProjectSettings, SheetOut, TakeoffLine
 from app.schemas_views import reference_view_ids
 from app.sheet_labels import sheet_label
@@ -115,6 +116,8 @@ def _marks(ctx: _Ctx, fittings: Iterable[FittingOut]) -> list[riser_rules.RiserM
         if (f.type or "") != RISER_TYPE or f.sheet_id not in ctx.included:
             continue
         info = f.riser
+        if info is not None and info.kind == "drop":
+            continue  # a piece of a single-storey riser diagram (app.takeoff.vertical_drops)
         if not f.tag and ctx.in_repeat_view(f.sheet_id, f.view_id, f.source):
             continue  # an untagged copy in a riser diagram / reference view (the plan's own mark counts)
         sheet = ctx.included[f.sheet_id]
@@ -232,11 +235,22 @@ def _material_for_run(run: riser_rules.RiserRun, label: Optional[str], plan: Seq
 
 def riser_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], pipes: Sequence[PipeOut],
                 settings: ProjectSettings, waste_pct: float, resolve: Resolve) -> tuple[list[TakeoffLine], list[str]]:
-    """Vertical pipe lines for the takeoff (``ctx``: compute's context) and their warnings."""
+    """Vertical pipe lines for the takeoff (``ctx``: compute's context) and their warnings.
+
+    Also the single-storey model (:mod:`app.takeoff.vertical_drops`): vertical pipe, riser-only
+    fittings and VTRs read from isometric riser diagrams. Its riser-only fittings are added to
+    ``ctx.counted_fittings`` so that their ends join the coupling count."""
     rctx = _Ctx(ctx.sheets, ctx.labels, lambda sid, vid, src: ctx.in_repeat_view(sid, vid, src))
     runs, _levels_map, warnings = _runs(rctx, sheets, fittings, settings)
+    drops = vertical_drops.drop_lines(ctx, sheets, fittings, pipes, settings, waste_pct, resolve, _material_for_run)
+    if drops.lines:
+        ctx.counted_fittings.extend(drops.fittings)
+        # on a single-storey job the riser diagram carries the vertical pipe: a plan's riser note
+        # (a VTR, an UP) needs no floor level
+        warnings = [w for w in warnings if "is on a plan whose floor level is not known" not in w]
+    warnings = warnings + drops.warnings
     if not runs:
-        return [], warnings
+        return drops.lines, warnings
     labels = _diagram_labels(sheets)
     plan = [p for p in pipes if p.sheet_id in ctx.sheets]
     groups: dict[tuple, dict[str, Any]] = {}
@@ -276,7 +290,7 @@ def riser_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[Fitting
             by_sheet={k: round(v, 2) for k, v in sorted(g["by_sheet"].items())}, item_refs=g["refs"],
             basis="; ".join(g["basis"]),
         ))
-    return lines, warnings
+    return lines + drops.lines, warnings
 
 
 # ============================================================================ couplings
