@@ -42,7 +42,7 @@ from app.schemas import FittingOut, ItemRef, PipeOut, ProjectSettings, SheetOut,
 from app.schemas_risers import VerticalHeights
 from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 
-__all__ = ["DEFAULTS", "ROUGH_IN", "DropResult", "drop_lines", "single_storey"]
+__all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "drop_lines", "is_drop_line", "single_storey"]
 
 Resolve = Callable[[str, Optional[float], Optional[str]], tuple[Optional[str], float, Optional[float]]]
 
@@ -86,6 +86,20 @@ _FLOOR_OUTLET = frozenset({"water_closet", "mop_sink", "floor_drain", "floor_sin
 #: Fittings the pipe network finds that are purchased pipe fittings.
 _FITTINGS = ("elbow_90", "elbow_45", "elbow_other", "reducer", "tee", "wye", "cross")
 _STRUCTURAL = ("overhead", "roof", "floor", "below_slab", "aff")
+FITTING_BASIS = ("On the vertical pipe of the riser diagram (stack bases, the tops and bottoms of drops, trap arms, "
+                 "cleanouts): shown on no plan")
+_PIPE_BASIS_WORDS = (" riser diagram: ", " keyed note: ")
+
+
+def is_drop_line(line: TakeoffLine) -> bool:
+    """A line this module made (vertical pipe of a single-storey job, its riser-only fittings,
+    a VTR)."""
+    basis = f" {line.basis or ''}"
+    if line.item_type == VTR_TYPE:
+        return True
+    if line.category == "fitting":
+        return (line.basis or "") == FITTING_BASIS
+    return line.item_type == RISER_TYPE and any(w in basis for w in _PIPE_BASIS_WORDS)
 
 
 @dataclass
@@ -463,7 +477,6 @@ def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: S
             sheets=sorted(by_sheet), by_sheet=dict(sorted(by_sheet.items())),
             item_refs=[ItemRef(sheet_id=f.sheet_id, sheet_label=ctx.labels[f.sheet_id], kind="fitting", id=f.id)
                        for f in fs],
-            basis="On the vertical pipe of the riser diagram (stack bases, the tops and bottoms of drops, trap arms, "
-                  "cleanouts): shown on no plan",
+            basis=FITTING_BASIS,
         ))
     return lines, list(picked.values())

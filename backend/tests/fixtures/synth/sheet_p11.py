@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Sequence
 
 from shapely.geometry import LineString, box
 
-from . import arch, building_b
+from . import arch, building_b, iso_nts
 from .building_b import CW_ENTRY_LOCAL, SAN_EXIT_LOCAL
 from .canvas import text_geometry, text_width
 from .frame import frame
@@ -56,15 +56,26 @@ def build(sc: "SheetContext") -> None:
     ext = plan.view.extent
     assert ext is not None
     view_title(sc, PLAN_ORIGIN[0], ext[3] + 34.0, "1", "ENLARGED RESTROOM PLAN", PLAN_SCALE, north=True)
-    notes_block(sc, PLAN_ORIGIN[0], ext[3] + 84.0, 520.0, "PLUMBING GENERAL NOTES:", NOTES)
-    notes_block(sc, PLAN_ORIGIN[0] + 560.0, ext[3] + 84.0, 440.0, "PLUMBING PLAN NOTES:", KEYED, hexagons=True)
+    nts = sc.opts.riser_style == "nts"
+    notes_block(sc, PLAN_ORIGIN[0], ext[3] + 84.0, 520.0, "PLUMBING GENERAL NOTES:",
+                NOTES + [iso_nts.GENERAL_NOTE] if nts else NOTES)
+    keyed = KEYED + [iso_nts.DOWN_WALL_NOTE] if nts else KEYED
+    notes_block(sc, PLAN_ORIGIN[0] + 560.0, ext[3] + 84.0, 440.0, "PLUMBING PLAN NOTES:", keyed, hexagons=True)
     right = (ext[2] + 90.0, area[1] + 10.0, area[2] - 10.0, area[3] - 90.0)
     mid = (right[1] + right[3]) / 2.0
-    wv = _waste_vent_riser(sc, (right[0], right[1] + 20.0, right[2], mid - 70.0))
+    pieces = iso_nts._Pieces()
+    if nts:
+        wv = iso_nts.waste_vent(sc, (right[0], right[1] + 20.0, right[2], mid - 70.0), _iso_view, pieces)
+    else:
+        wv = _waste_vent_riser(sc, (right[0], right[1] + 20.0, right[2], mid - 70.0))
     wext = wv.view.extent
     assert wext is not None
     view_title(sc, wext[0], wext[3] + 34.0, "2", "WASTE & VENT RISER DIAGRAM", "NONE")
-    wr = _water_riser(sc, (right[0], mid + 10.0, right[2], right[3] - 40.0))
+    if nts:
+        wr = iso_nts.water(sc, (right[0], mid + 10.0, right[2], right[3] - 40.0), _iso_view, pieces)
+        sc.truth.extra["single_storey"] = iso_nts.truth(pieces, relief=True)
+    else:
+        wr = _water_riser(sc, (right[0], mid + 10.0, right[2], right[3] - 40.0))
     rext = wr.view.extent
     assert rext is not None
     view_title(sc, rext[0], rext[3] + 34.0, "3", "WATER RISER DIAGRAM", "NONE")
@@ -140,6 +151,8 @@ def _enlarged_plan(sc: "SheetContext") -> "ViewContext":
         keyed_note(vc, "1", P(SAN_EXIT_LOCAL), prefer=(-30.0, 10.0))
         keyed_note(vc, "2", P(CW_ENTRY_LOCAL), prefer=(20.0, 26.0))
         keyed_note(vc, "3", P((14.6, 1.6)), prefer=(26.0, -18.0))
+        if vc.opts.riser_style == "nts":  # the water heater's relief pipe goes down the wall
+            keyed_note(vc, "4", P((wh["hw"][0] + 1.0, wh["hw"][1])), prefer=(26.0, 20.0))
 
     vc.after_layout(annotate)
     vc.finish()

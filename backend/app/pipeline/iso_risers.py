@@ -82,8 +82,11 @@ CHAIN_GAP_EM = 1.6
 JOIN_EM = 0.6
 #: A fixture tag this close (text heights) to a chain end or branch end names the fixture there.
 TAG_REACH_EM = 9.0
-#: A traced "pipe" shorter than this (text heights) is a symbol stroke: it joins nothing.
+#: A traced "pipe" shorter than this (text heights) is a symbol stroke and joins nothing, unless it
+#: carries a system (a branch cut short by its own inline label).
 MIN_JOIN_EM = 2.0
+#: Fixtures whose only connection is a floor outlet: their arm joins below the floor.
+_FLOOR_ONLY = frozenset({"floor_drain", "floor_sink"})
 #: A pipe through a chain no longer than this (text heights) joins fixtures on both sides of it.
 SHORT_BRANCH_EM = 12.0
 #: Network fittings where a pipe passing a chain joins it (else it only crosses).
@@ -91,26 +94,30 @@ _NODE_TYPES = frozenset({"tee", "wye", "cross"})
 #: An AFF note this close (text heights) to a tag gives the tag's height.
 AFF_TAG_EM = 3.5
 
-# '(4'-0" AFF)', '4'-0" A.F.F.', '(12'-6"AFF)', '3-0"AFF' (OCR drops the foot mark)
-_AFF_RE = re.compile(
-    r"(?P<ft>\d{1,2})\s*(?:'|’|FT)?\s*-?\s*(?P<inch>\d{1,2})?\s*(?:\"|”|''|IN)?\s*A\.?\s*F\.?\s*F\.?(?![A-Z])"
-)
+# '(4'-0" AFF)', '4'-0" A.F.F.', '(12'-6"AFF)'; '3-0"AFF' (OCR drops the foot mark); '(36" AFF)' (inches)
+_AFF = r"\s*A\.?\s*F\.?\s*F\.?(?![A-Z])"
+_AFF_FT_RE = re.compile(r"(?P<ft>\d{1,2})\s*(?:'|’|FT)\s*-?\s*(?:(?P<inch>\d{1,2})\s*(?:\"|”|''|IN)?)?" + _AFF)
+_AFF_DASH_RE = re.compile(r"(?P<ft>\d{1,2})\s*-\s*(?P<inch>\d{1,2})\s*(?:\"|”|'')" + _AFF)
+_AFF_IN_RE = re.compile(r"(?<![\d'’-])(?P<inch>\d{1,3})\s*(?:\"|”|''|IN)" + _AFF)
 _VTR_RE = re.compile(r"(?<![A-Z0-9])V\.?\s?T\.?\s?R\.?(?![A-Z0-9])")
 
 
 def parse_aff(text: str) -> Optional[float]:
-    """Feet above the finished floor in an AFF note ('(4'-0" AFF)' -> 4.0), or None."""
+    """Feet above the finished floor in an AFF note ('(4'-0" AFF)' -> 4.0, '(36" AFF)' -> 3.0), or None."""
     s = " ".join(str(text or "").upper().split())
     if "AFF" not in s.replace(".", "").replace(" ", ""):
         return None
-    m = _AFF_RE.search(s)
-    if not m:
-        return None
-    ft = float(m.group("ft"))
-    inch = float(m.group("inch") or 0.0)
-    if inch >= 12.0 or ft > 60.0:
-        return None
-    return round(ft + inch / 12.0, 4)
+    for rx in (_AFF_FT_RE, _AFF_DASH_RE):
+        m = rx.search(s)
+        if m:
+            ft, inch = float(m.group("ft")), float(m.group("inch") or 0.0)
+            if inch >= 12.0 or ft > 60.0:
+                return None
+            return round(ft + inch / 12.0, 4)
+    m = _AFF_IN_RE.search(s)
+    if m and 0 < float(m.group("inch")) <= 240:
+        return round(float(m.group("inch")) / 12.0, 4)
+    return None
 
 
 def _text_height(page: PageData) -> float:
@@ -453,8 +460,10 @@ def _read_view(page: PageData, view: View, pipes: Sequence[DetectedPipe], tags: 
     contacts: list[_Contact] = []
     for i, p in enumerate(pipes):
         pts = p.points
-        if _length(pts) < MIN_JOIN_EM * em:
-            continue  # a symbol stroke (ellipse half, VTR tick, valve), not a pipe joining
+        short = _length(pts) < MIN_JOIN_EM * em
+        if (short and (p.system not in SYSTEMS or p.system == "UNKNOWN" or _length(pts) < 0.8 * em)) or any(
+                all(math.hypot(q[0] - ex, q[1] - ey) <= 1.6 * em for q in pts) for ex, ey in ellipses):
+            continue  # a symbol stroke (floor-ellipse half, VTR tick, valve), not a pipe joining
         segs = [(a, b) for a, b in zip(pts, pts[1:]) if not (_is_vertical(a, b) and math.dist(a, b) >= 0.2 * em)]
         for ci, c in enumerate(chains):
             own = any(q.pipe == i for q in c.pieces)
@@ -521,6 +530,7 @@ def _read_view(page: PageData, view: View, pipes: Sequence[DetectedPipe], tags: 
     view_affs = [(b, v) for b, v in affs if _in(view.bbox, b)]
 
     out: list[DetectedFitting] = []
+    chain_events: list[list[_Event]] = []
     for ci, c in enumerate(chains):
         floors = chain_floors[ci]
         sys_major = _majority([(pipes[q.pipe].system, q.y1 - q.y0) for q in c.pieces]) or "UNKNOWN"
@@ -565,7 +575,10 @@ def _read_view(page: PageData, view: View, pipes: Sequence[DetectedPipe], tags: 
                 ev.anchor = "overhead"  # a main / header joining other chains at their tops
                 continue
             reach = [here, *far.get(id(ev), [])] if ev.kind != "top" else [here]
-            hit = _nearest_tag(tags, reach if ev.kind != "join" else far.get(id(ev), []),
+            cands = tags
+            if sysname in DRAIN_SYSTEMS:  # a floor drain / floor sink joins below the floor, never up here
+                cands = [t for t in tags if _fixture_type(t) not in _FLOOR_ONLY]
+            hit = _nearest_tag(cands, reach if ev.kind != "join" else far.get(id(ev), []),
                                (TAG_REACH_EM if ev.kind != "top" else 3.0) * em)
             if hit is not None and _fixture_type(hit[1]) == "cleanout":
                 if ev.kind == "join":
@@ -578,14 +591,36 @@ def _read_view(page: PageData, view: View, pipes: Sequence[DetectedPipe], tags: 
             elif ev.kind == "bottom":
                 # a stack ending on the drainage with no fixture there: the building drain under the slab
                 ev.anchor = "below_slab" if ev.pipes and sysname in DRAIN_SYSTEMS else "end"
+        chain_events.append(events)
+
+    # two drops ending side by side at one height serve the same equipment (a water heater's
+    # cold and hot connections): an end with nothing readable takes its neighbour's height
+    for ci, events in enumerate(chain_events):
+        ev = events[-1]
+        if ev.anchor != "end":
+            continue
+        for cj, other in enumerate(chain_events):
+            o = other[-1]
+            if cj != ci and abs(o.y - ev.y) <= 0.5 * em and abs(chains[cj].x - chains[ci].x) <= 8.0 * em \
+                    and (o.anchor or "").startswith(("fixture:", "aff:")):
+                ev.anchor, ev.tag = o.anchor, o.tag
+                break
+
+    for ci, c in enumerate(chains):
+        events = chain_events[ci]
         anchored = [e for e in events if e.anchor]
         # a vent carries no water: below a stack's highest fixture drain (or the floor) a stretch
         # drawn in the vent's pen is the drain, sized like the drain pipe it runs down to
         wet_from = next((e.y for e in anchored if e.anchor == "floor" or (e.anchor or "").endswith(":drain")
                          or ":drain:" in (e.anchor or "")), None)
-        drains = [pipes[ct.pipe] for ct in by_chain.get(ci, []) if ct.y >= (wet_from or math.inf) - join
-                  and pipes[ct.pipe].system in DRAIN_SYSTEMS and pipes[ct.pipe].system != "VENT"]
-        drain = max(drains, key=lambda p: p.size_in or 0.0) if drains else None
+        # the drain it carries: the trap arm at the highest fixture drain, else the drain the
+        # stack runs down to (its lowest drainage contact)
+        drains = sorted((ct for ct in by_chain.get(ci, []) if ct.y >= (wet_from or math.inf) - join
+                         and pipes[ct.pipe].system in DRAIN_SYSTEMS and pipes[ct.pipe].system != "VENT"),
+                        key=lambda ct: ct.y)
+        at_arm = [ct for ct in drains if wet_from is not None and abs(ct.y - wet_from) <= join and ct.branch]
+        pick = at_arm[0] if at_arm else (drains[-1] if drains else None)
+        drain = pipes[pick.pipe] if pick is not None else None
         for order, (a, b) in enumerate(zip(anchored, anchored[1:])):
             if b.y - a.y < 0.05 * em:
                 continue
