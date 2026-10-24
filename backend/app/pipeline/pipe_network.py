@@ -102,6 +102,15 @@ LEADER_START_EM = 2.0
 END_LEADER_EM = 1.0
 TEXT_BOX_ASCENT = 1.075  # span box above the baseline / font size (Helvetica, see pdf_engine)
 TEXT_BOX_DESCENT = 0.299
+#: Pen status (see ``_Detector._tally_pen_status``): a line weight is read as the existing-work
+#: or the new-work pen of a view / sheet once at least this many labels sit on it ...
+PEN_STATUS_MIN_LABELS = 3
+#: ... and at least this share of them agree ((E) for existing, plain for new).
+PEN_STATUS_SHARE = 0.9
+#: A stretch of a run drawn in the other status's pen splits the run only when at least this many
+#: text heights long (shorter: a symbol scrap or a joint mark).
+PEN_SPLIT_MIN_EM = 1.5
+EXISTING_PEN, NEW_PEN, MIXED_PEN = 1, -1, 0
 
 #: View titles of electrical drawings (never piping).
 _ELECTRICAL_TITLE_RE = re.compile(r"\b(?:ELECTRICAL|ONE[- ]?LINE|SINGLE[- ]?LINE|POWER\s+(?:PLAN|RISER)|LIGHTING|"
@@ -209,6 +218,7 @@ class _Attach:
     size: Optional[float]
     existing: bool
     how: str  # parallel | leader | near
+    note: str = ""  # a review note the label's run carries (an ambiguous or contradicting leader)
 
 
 @dataclass
@@ -525,7 +535,11 @@ class _Detector:
 
     def _leader_tips(self, lb: _Label, exclude_style: Optional[np.ndarray] = None
                      ) -> list[tuple[np.ndarray, int, bool]]:
-        """Far ends of leader lines starting at the label: [(tip, segment index, has arrowhead)]."""
+        """Far ends of leader lines starting at the label: [(tip, segment index, has arrowhead)].
+
+        A leader is not drawn in a screened gray (the background pen of walls and fixtures;
+        a light *coloured* pen can be a leader pen), and it starts at its own note: its near
+        end is closer to this label than to any other text."""
         t = self.table
         h = lb.size
         x0, y0, x1, y1 = lb.lab.bbox
@@ -539,13 +553,48 @@ class _Detector:
             L = self.seg_len[s]
             if not (0.8 * h <= L <= 10.0 * h):
                 continue
+            if self._screened_gray(int(t.style[s])):
+                continue
             p1, p2 = t.xy[s, :2], t.xy[s, 2:]
             d1, d2 = lb.rect_distance(p1), lb.rect_distance(p2)
             near, far, dn, df = (p1, p2, d1, d2) if d1 <= d2 else (p2, p1, d2, d1)
-            if dn <= 0.8 * h and df >= 1.0 * h:
+            if dn <= 0.8 * h and df >= 1.0 * h and not self._nearer_other_text(lb, near, dn):
                 arrow = self.arrow_kd is not None and bool(self.arrow_kd.query_ball_point(far, 0.3 * h))
                 out.append((far.copy(), int(s), arrow))
         return out
+
+    def _screened_gray(self, style: int) -> bool:
+        """An achromatic pen lighter than dark gray (lightness > 0.35): screened background."""
+        st = self.page.styles.get(self.table.keys[style])
+        c = (st.color or "") if st is not None else ""
+        if len(c) != 7 or not c.startswith("#"):
+            return False
+        try:
+            r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5))
+        except ValueError:
+            return False
+        return max(r, g, b) - min(r, g, b) < 24 and color_lightness(c) > 0.35
+
+    def _nearer_other_text(self, lb: _Label, p: np.ndarray, d: float) -> bool:
+        """Is some other text on the page (another label, a tag, a bubble's number) closer to
+        ``p`` than ``d``, this label's distance? Then a stroke ending at ``p`` starts there."""
+        if not hasattr(self, "_text_tree"):
+            texts = [tx for tx in self.page.texts if tx.text and tx.text.strip()]
+            self._text_ids = np.array([tx.id for tx in texts], dtype=np.int64)
+            self._text_tree = shapely.STRtree([shapely.box(*tx.bbox) for tx in texts]) if texts else None
+        if self._text_tree is None or d <= 0.0:
+            return False
+        own = set(lb.lab.text_ids)
+        mine = shapely.box(*lb.lab.bbox)
+        for k in self._text_tree.query(shapely.Point(*p), predicate="dwithin", distance=d):
+            if int(self._text_ids[k]) in own:
+                continue
+            geom = self._text_tree.geometries[k]
+            if geom.distance(mine) <= 0.7 * lb.size:
+                continue  # another line of the same note ('(50 TON)' under '1 1/4"CD')
+            if geom.distance(shapely.Point(*p)) < d - 1e-6:
+                return True
+        return False
 
     def _landing_leader(self, lb: _Label, usable: np.ndarray
                         ) -> Optional[tuple[np.ndarray, int, bool, list[int]]]:
@@ -582,6 +631,7 @@ class _Detector:
             side = 1.0 if an > 0 else -1.0
             opp = lb.c - side * (lb.half + 0.8 * h) * lb.u
             if any(int(c) != s and t.style[c] == t.style[s] and not t.small_closed[c] and not t.curve[c]
+                   and self._along_middle(lb, int(c), float((0.5 * (p1 + p2) - lb.c) @ n))
                    for c in self.seg_tree.query(shapely.Point(*opp), predicate="dwithin", distance=0.8 * h)):
                 continue  # same pen on both sides of the text: an inline (broken) label
             rows, verts = [s], [near, far]
@@ -610,20 +660,24 @@ class _Detector:
                 continue
             d0, d1 = verts[1] - verts[0], verts[2] - verts[1]
             turn = abs(math.degrees(math.atan2(d0[0] * d1[1] - d0[1] * d1[0], float(d0 @ d1))))
-            if turn < 5.0 or sum(float(self.seg_len[r]) for r in rows) > 30.0 * h:
-                continue
             tip = verts[-1]
+            arrow = self.arrow_kd is not None and bool(self.arrow_kd.query_ball_point(tip, 0.3 * h))
+            # a straight landing (no turn) is a leader only when it ends in an arrowhead
+            if (turn < 5.0 and not arrow) or sum(float(self.seg_len[r]) for r in rows) > 30.0 * h:
+                continue
             if any(int(c) not in rows and t.style[c] == t.style[s] and not t.small_closed[c]
                    for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.3 * h)):
                 continue  # the pen goes on: a polyline, not a leader
-            arrow = self.arrow_kd is not None and bool(self.arrow_kd.query_ball_point(tip, 0.3 * h))
             if arrow:
                 tip = self._arrow_point(tip, verts[-2], h)
             leg = tip - verts[-2]
             leg = leg / max(float(np.hypot(*leg)), 1e-9)
             w = st.width
             best = None
-            for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * h):
+            # an arrow on a terminal symbol (a trap's or a fixture connection's circle at the end of
+            # a pipe) reaches across it to the pipe ending there
+            reach = 0.5 * h + (self._small_shape_size(tip, h) if arrow else 0.0)
+            for c in self.seg_tree.query(shapely.Point(*tip), predicate="dwithin", distance=reach):
                 c = int(c)
                 if c in rows or not usable[c] or t.style[c] == t.style[s]:
                     continue
@@ -637,6 +691,29 @@ class _Detector:
             if best is not None and (found is None or best[0] < found[0]):
                 found = (best[0], tip.copy(), best[1], arrow, rows)
         return None if found is None else found[1:]
+
+    def _along_middle(self, lb: _Label, c: int, offset: float) -> bool:
+        """Stroke ``c`` continues, on the far side of the text, the line at ``offset`` across the
+        text's middle (an inline label's broken pipe): parallel to the text and on that same
+        line, not another note's slanted leader or a stroke beside it passing by."""
+        t = self.table
+        p1, p2 = t.xy[c, :2], t.xy[c, 2:]
+        L = max(float(self.seg_len[c]), 1e-9)
+        if abs((p2[0] - p1[0]) * lb.u[1] - (p2[1] - p1[1]) * lb.u[0]) > PARALLEL_SIN * L:
+            return False
+        n = np.array([-lb.u[1], lb.u[0]])
+        return abs(float((0.5 * (p1 + p2) - lb.c) @ n) - offset) <= max(0.1 * lb.size, 0.3)
+
+    def _leg_direction(self, rows: Sequence[int], tip: np.ndarray) -> Optional[np.ndarray]:
+        """Unit direction of a leader's last leg (its last stroke, towards the tip)."""
+        if not len(rows):
+            return None
+        t = self.table
+        q1, q2 = t.xy[rows[-1], :2], t.xy[rows[-1], 2:]
+        far = q1 if np.hypot(*(q1 - tip)) >= np.hypot(*(q2 - tip)) else q2
+        d = np.asarray(tip, dtype=float) - far
+        n = float(np.hypot(*d))
+        return d / n if n > 1e-9 else None
 
     def _promote_dashed_runs(self, pipe_style: np.ndarray) -> np.ndarray:
         """Per table row: a stroke of a pen that is *not* pipe but that a pipe label sits
@@ -735,6 +812,7 @@ class _Detector:
         t = self.table
         self.leader_rows = np.zeros(len(t), dtype=bool)
         self.landing_tips: dict[int, tuple[np.ndarray, bool]] = {}
+        self.landing_legs: dict[int, np.ndarray] = {}  # label idx -> direction of its leader's last leg
         self.label_pen: dict[int, int] = {}  # label idx -> style index it voted for
         self.label_row: dict[int, int] = {}  # label idx -> table row it named
         if not self.labels or not len(t):
@@ -756,6 +834,7 @@ class _Detector:
             if ml is not None:  # the leader's own strokes never vote and are never pipe
                 self.leader_rows[ml[3]] = True
                 self.landing_tips[lb.idx] = (ml[0], ml[2])
+                self.landing_legs[lb.idx] = self._leg_direction(ml[3], ml[0])
                 votes.append((int(t.style[ml[1]]), lb.lab.system, lb.systems))
                 self.label_pen[lb.idx] = int(t.style[ml[1]])
                 self.label_row[lb.idx] = int(ml[1])
@@ -891,20 +970,40 @@ class _Detector:
         return g.nodes[g.edges[:, 0]], g.nodes[g.edges[:, 1]]
 
     def _associate(self) -> list[_Attach]:
+        """Attach every label to the graph edge it annotates.
+
+        First pass: riser notes, then the label's own leader (a confirmed landing, else a leader
+        stroke starting at it), else the edge it lies along. An arrowed leader stroke beats an
+        inline / parallel candidate only when it is drawn in the leader pen the sheet's confirmed
+        landings use (any pen when the sheet has none). Then the pen statuses are tallied (see
+        :meth:`_tally_pen_status`), a leader whose (E) flag contradicts its target's pen is moved
+        to a target within reach that agrees (else flagged), and leaders whose tip lands on a
+        junction of three or more pipes choose among them (:meth:`_junction_edge`)."""
         g = self.graph
         a, b = self._edge_arrays()
         self.edge_tree = shapely.STRtree(shapely.linestrings(np.stack([a, b], axis=1)))
         edge_sys = np.array([self.verdicts[gr].system or "" for gr in g.edge_group], dtype=object)
         pipe_style = np.array([v.is_pipe for v in self.verdicts], dtype=bool)
+        t = self.table
         out: list[_Attach] = []
         self.unmatched_labels = 0
         self.unmatched_ids: list[int] = []
+        self._riser_choices: dict[int, tuple[int, list[int], np.ndarray]] = {}
+        leader_pens = {int(t.style[r]) for r in np.flatnonzero(self.leader_rows)}  # learned from landings
+        self.leader_end_nodes: set[int] = set()  # pipe ends a leader's arrow points into
+        self._node_kd = cKDTree(g.nodes) if g.n_nodes else None
+        deferred: list[tuple[_Label, int, np.ndarray, Optional[np.ndarray], list[int]]] = []
+        reselect: list[tuple[int, _Label, list[tuple[float, int]], np.ndarray]] = []
         for lb in self.labels:
             h = lb.size
             riser = self._riser_note_edge(lb)
             if riser is not None:
                 e, c = riser
                 if e < 0:  # about a pipe turning at a circle where none is traced: labels nothing
+                    continue
+                if lb.idx in self._riser_choices:  # several pipes meet at the circle: second pass
+                    nd, edges, _c = self._riser_choices[lb.idx]
+                    deferred.append((lb, nd, np.asarray(c, dtype=float), None, edges))
                     continue
                 out.append(_Attach(lb.idx, e, _project(c, a[e], b[e]), self._label_system_for(lb, edge_sys[e], 0),
                                    lb.lab.size_in, bool(lb.lab.existing), "leader"))
@@ -916,33 +1015,58 @@ class _Detector:
                 es = edge_sys[cand]
                 pen = np.array([(1.0 * h if (s and s not in lb.systems) else 0.0) for s in es])
             best = self._parallel_best(lb, a, b, cand, pen)
+            # leader: (distance, edge, tip, arrow, confirmed, last leg, [(distance, edge)], reach)
             leader = None
             if lb.idx in self.landing_tips:
                 tip, arrow = self.landing_tips[lb.idx]
                 # a leader ending on a fixture-connection circle at a pipe's end reaches across it
                 reach = 0.5 * h + self._small_shape_size(tip, h)
+                cands = []
+                leg = self.landing_legs.get(lb.idx)
                 for e in self.edge_tree.query(shapely.Point(*tip), predicate="dwithin", distance=reach):
                     d = _point_seg_dist(tip, a[e], b[e])
                     p_sys = edge_sys[e]
                     d += 1.0 * h if (lb.systems and p_sys and p_sys not in lb.systems) else 0.0
-                    if leader is None or d < leader[0]:
-                        leader = (d, int(e), tip, True)
-            for tip, _s, arrow in ([] if leader is not None else self._leader_tips(lb, exclude_style=pipe_style)):
+                    if arrow and leg is not None and self._points_into_end(tip, leg, int(e)):
+                        d -= 0.3 * h  # the arrow points into the end of this pipe (across its symbol)
+                    cands.append((d, int(e)))
+                if cands:
+                    d, e = min(cands)
+                    leader = (d, e, tip, True, True, self.landing_legs.get(lb.idx), cands, reach)
+            for tip, s, arrow in ([] if leader is not None else self._leader_tips(lb, exclude_style=pipe_style)):
+                cands = []
                 for e in self.edge_tree.query(shapely.Point(*tip), predicate="dwithin", distance=0.5 * h):
                     d = _point_seg_dist(tip, a[e], b[e]) - (0.2 * h if arrow else 0.0)
                     p_sys = edge_sys[e]
                     d += 1.0 * h if (lb.systems and p_sys and p_sys not in lb.systems) else 0.0
-                    if leader is None or d < leader[0]:
-                        leader = (d, int(e), tip, arrow)
+                    cands.append((d, int(e)))
+                if cands and (leader is None or min(cands)[0] < leader[0]):
+                    near = t.xy[s, :2] if np.hypot(*(t.xy[s, 2:] - tip)) < 1e-9 else t.xy[s, 2:]
+                    leg = tip - near
+                    leg = leg / max(float(np.hypot(*leg)), 1e-9)
+                    d, e = min(cands)
+                    leader = (d, e, tip, arrow, int(t.style[s]) in leader_pens, leg, cands, 0.5 * h)
             chosen: list[tuple[int, np.ndarray, str]] = []
-            if leader is not None and (leader[3] or not (best and best[0][2] <= 1.1 * h)):
+            strong = leader is not None and leader[3] and (leader[4] or not leader_pens)
+            if leader is not None and (strong or not (best and best[0][2] <= 1.1 * h)):
+                nd = self._junction_at(leader[2], leader[7])
+                if nd is not None:  # the tip lands where three or more pipes meet: second pass
+                    deferred.append((lb, nd, leader[2], leader[5],
+                                     list(dict.fromkeys([*map(int, g.adjacency()[nd]), *(e for _d, e in leader[6])]))))
+                    continue
+                reselect.append((len(out), lb, leader[6], leader[2]))
                 chosen = [(leader[1], _project(leader[2], a[leader[1]], b[leader[1]]), "leader")]
+                if leader[3] and leader[5] is not None and self._points_into_end(leader[2], leader[5], leader[1]):
+                    # the arrow points into the end of the pipe (at its fixture connection): its run ends there
+                    e = leader[1]
+                    ends = g.edges[e]
+                    self.leader_end_nodes.add(int(min(ends, key=lambda nd: float(np.hypot(*(g.nodes[nd] - leader[2]))))))
             elif best:
                 chosen = self._pick_edges(lb, best, a, b, edge_sys, "parallel")
             else:
-                near = self._nearest_any(lb, a, b, cand)
-                if near is not None:
-                    chosen = [(near, _project(lb.c, a[near], b[near]), "near")]
+                near_e = self._nearest_any(lb, a, b, cand)
+                if near_e is not None:
+                    chosen = [(near_e, _project(lb.c, a[near_e], b[near_e]), "near")]
             if not chosen:
                 self.unmatched_labels += 1
                 self.unmatched_ids.append(lb.idx)
@@ -950,7 +1074,234 @@ class _Detector:
             for k, (e, p, how) in enumerate(chosen):
                 system = self._label_system_for(lb, edge_sys[e], k)
                 out.append(_Attach(lb.idx, e, p, system, lb.lab.size_in, bool(lb.lab.existing), how))
+        self._tally_pen_status(out)
+        # a leader whose (E) flag contradicts the pen it lands on: another pipe within reach in
+        # the right pen is meant (a new branch drawn beside the existing main); else flag it
+        for i, lb, cands, tip in reselect:
+            at = out[i]
+            if not self._status_disagrees(lb, at.edge):
+                continue
+            alt = sorted((d, e) for d, e in cands if not self._status_disagrees(lb, e))
+            if alt:
+                e = alt[0][1]
+                out[i] = replace(at, edge=e, point=_project(tip, a[e], b[e]),
+                                 system=self._label_system_for(lb, edge_sys[e], 0))
+            else:
+                at.note = ("labelled existing but drawn in the new-work line weight" if lb.lab.existing
+                           else "labelled new but drawn in the existing-work line weight") + ": check it"
+        for lb, nd, tip, leg, edges in deferred:
+            e, note = self._junction_edge(lb, nd, tip, leg, edges, out, edge_sys)
+            if e is None:
+                self.unmatched_labels += 1
+                self.unmatched_ids.append(lb.idx)
+                continue
+            if nd in g.edges[e]:
+                p0 = g.nodes[nd]
+                far = g.nodes[g.other(e, nd)]
+                L = float(np.hypot(*(far - p0)))
+                p = p0 + (far - p0) * min(0.5, 0.5 * lb.size / max(L, 1e-9))  # just into the chosen pipe
+            else:
+                p = _project(tip, a[e], b[e])
+            out.append(_Attach(lb.idx, e, p, self._label_system_for(lb, edge_sys[e], 0), lb.lab.size_in,
+                               bool(lb.lab.existing), "leader", note))
         return out
+
+    def _points_into_end(self, tip: np.ndarray, leg: np.ndarray, e: int) -> bool:
+        """Does a leader arriving along ``leg`` at ``tip`` (short of the pipe) point into an end of
+        edge ``e``: the tip lies off that end and the edge runs on in the leg's direction?"""
+        g = self.graph
+        for i0, i1 in ((0, 1), (1, 0)):
+            p0, p1 = g.nodes[g.edges[e, i0]], g.nodes[g.edges[e, i1]]
+            d = p1 - p0
+            n = float(np.hypot(*d))
+            if n < 1e-9:
+                return False
+            d = d / n
+            if float((tip - p0) @ d) < 0.0 and float(d @ leg) > 0.94:  # within about 20 degrees
+                return True
+        return False
+
+    def _junction_at(self, tip: np.ndarray, reach: float) -> Optional[int]:
+        """The node of degree three or more a leader tip lands on (within ``reach``), if any."""
+        if self._node_kd is None:
+            return None
+        d, nd = self._node_kd.query(tip, distance_upper_bound=reach)
+        if not np.isfinite(d) or self._deg[int(nd)] < 3:
+            return None
+        return int(nd)
+
+    def _status_disagrees(self, lb: _Label, e: int) -> bool:
+        st = int(self.edge_status[e]) if getattr(self, "edge_status", None) is not None else MIXED_PEN
+        return (st == NEW_PEN and bool(lb.lab.existing)) or (st == EXISTING_PEN and not lb.lab.existing)
+
+    def _junction_edge(self, lb: _Label, nd: int, tip: np.ndarray, leg: Optional[np.ndarray], edges: list[int],
+                       attachments: list[_Attach], edge_sys: np.ndarray) -> tuple[Optional[int], str]:
+        """Which of the pipes meeting at junction ``nd`` a leader (or riser note) landing there
+        names. Each candidate edge is scored, lower is better: +1 h when its pen (see
+        :meth:`_pen_allows`) or a label
+        already on its straight run names another system, +1 h for a stub shorter than the text
+        (a joint mark), +0.6 h when the leader arrives lying along it (a leader meets the pipe it
+        names at an angle, or points on along it), +0.5 h when its pen's new / existing status
+        contradicts the label; ties go to the edge nearest the tip. A winner by less than 0.5 h
+        is noted."""
+        g = self.graph
+        h = lb.size
+        claims: dict[int, set[str]] = defaultdict(set)
+        for at in attachments:
+            if at.system:
+                claims[at.edge].add(at.system)
+        scored = []
+        for e in edges:
+            e = int(e)
+            if e in self.note_leaders:
+                continue
+            sc = 0.0
+            p_sys = edge_sys[e]
+            if lb.systems and ((p_sys and p_sys not in lb.systems) or not self._pen_allows(e, lb.systems)):
+                sc += 1.0 * h  # its pen is another system's
+            run = self._straight_run(e, nd) if nd in g.edges[e] else [e]
+            if lb.systems and any(sy not in lb.systems for x in run for sy in claims.get(x, ())):
+                sc += 1.0 * h
+            at_node = nd in g.edges[e]
+            if at_node and leg is not None and float(np.asarray(g.direction(e, nd), dtype=float) @ leg) < -0.94:
+                sc += 0.6 * h  # the leader arrives lying along this pipe
+            if self._status_disagrees(lb, e):
+                sc += 0.5 * h
+            if at_node and self._arm_length(e, nd, 1.0 * h) < 1.0 * h:
+                sc += 1.0 * h  # a stub shorter than the text: a joint mark or a symbol's scrap
+            scored.append((sc, _point_seg_dist(tip, g.nodes[g.edges[e, 0]], g.nodes[g.edges[e, 1]]), e))
+        if not scored:
+            return None, ""
+        scored.sort()
+        note = ""
+        if len(scored) > 1 and scored[1][0] - scored[0][0] < 0.5 * h:
+            note = "the label's leader points at a junction of several pipes: check which one it names"
+        return scored[0][2], note
+
+    def _arm_length(self, e: int, nd: int, enough: float) -> float:
+        """Length of pipe leaving node ``nd`` through ``e``: on through bends (degree-2 nodes) and
+        straight through junctions, until a dead end or a junction it does not cross (stops early
+        once ``enough``)."""
+        g = self.graph
+        adj = g.adjacency()
+        total, cur_e, cur_n, seen = 0.0, e, nd, {e}
+        while True:
+            nxt = g.other(cur_e, cur_n)
+            total += float(np.hypot(*(g.nodes[nxt] - g.nodes[cur_n])))
+            if total >= enough:
+                return total
+            others = [int(f) for f in adj[nxt] if f != cur_e]
+            if len(others) == 1:
+                f = others[0]
+            else:
+                d_in = np.asarray(g.direction(cur_e, nxt), dtype=float)
+                f = next((x for x in others if angle_deg(d_in, g.direction(x, nxt)) >= STRAIGHT_DEG), None)
+            if f is None or f in seen:
+                return total
+            seen.add(f)
+            cur_e, cur_n = f, nxt
+
+    def _straight_run(self, e: int, nd: int, limit: int = 64) -> list[int]:
+        """Edge ``e`` and the edges continuing straight on from it away from node ``nd``."""
+        g = self.graph
+        adj = g.adjacency()
+        run, cur_e, cur_n = [e], e, nd
+        while len(run) < limit:
+            nxt = g.other(cur_e, cur_n)
+            d_in = np.asarray(g.direction(cur_e, nxt), dtype=float)
+            best = None
+            for f in adj[nxt]:
+                if f == cur_e:
+                    continue
+                if angle_deg(d_in, g.direction(f, nxt)) >= STRAIGHT_DEG:
+                    best = int(f)
+                    break
+            if best is None or best in run:
+                break
+            run.append(best)
+            cur_e, cur_n = best, nxt
+        return run
+
+    # ------------------------------------------------------------------ pen status (new / existing)
+    def _pen_class(self) -> np.ndarray:
+        """Per style index, its line-weight class: width and colour, dash pattern ignored (sets
+        say new vs existing with the line weight and the system with the line type)."""
+        classes: dict[object, int] = {}
+        out = []
+        for k in self.table.keys:
+            st = self.page.styles.get(k)
+            ck: object = (round(float(st.width), 2), (st.color or "").lower()) if st is not None else k
+            out.append(classes.setdefault(ck, len(classes)))
+        return np.asarray(out, dtype=np.int64)
+
+    def _tally_pen_status(self, attachments: list[_Attach]) -> None:
+        """Which line weight draws existing work and which draws new work, per view (sheet when
+        a view has too few labels on the pen), from the labels lying along the pipe (inline or
+        parallel; leaders can point anywhere). Sets ``self.edge_status`` (EXISTING_PEN /
+        NEW_PEN / MIXED_PEN per graph edge).
+
+        A weight is EXISTING when at least ``PEN_STATUS_MIN_LABELS`` labels lie on it, at least
+        ``PEN_STATUS_SHARE`` of them are (E), they name two or more systems (a status pen, not
+        one system's pen) and new work is drawn apart: another weight carries new labels only
+        (``PEN_STATUS_SHARE``, any label), or the scope has no new label at all. NEW: as many
+        labels, that share plain. Anything else is MIXED (the label-by-label behaviour)."""
+        g = self.graph
+        self.style_class = cls = self._pen_class()
+        self.edge_status = np.zeros(g.n_edges, dtype=np.int64)
+        if not attachments or g.n_edges == 0:
+            self.pen_status: dict[tuple[object, int], int] = {}
+            return
+        by_idx = {lb.idx: lb for lb in self.labels}
+        # (scope, class) -> [labels along, (E) along, systems of the (E) ones, all labels, (E) of all]
+        tally: dict[tuple[object, int], list] = defaultdict(lambda: [0, 0, set(), 0, 0])
+        seen: set[tuple[int, int, bool]] = set()
+        for at in attachments:
+            c = int(cls[g.edge_group[at.edge]])
+            along = at.how == "parallel"
+            if (at.label, c, along) in seen:
+                continue
+            seen.add((at.label, c, along))
+            lb = by_idx.get(at.label)
+            v = self._view_of(lb.c if lb is not None else at.point)
+            for scope in (("view", v.id if v is not None else None), ("sheet",)):
+                rec = tally[(scope, c)]
+                rec[3] += 1
+                rec[4] += int(at.existing)
+                if along:
+                    rec[0] += 1
+                    if at.existing:
+                        rec[1] += 1
+                        if at.system:
+                            rec[2].add(at.system)
+
+        def status(scope: object, c: int) -> int:
+            n, n_e, sys_e, _all, _all_e = tally[(scope, c)]
+            if n_e >= PEN_STATUS_MIN_LABELS and n_e >= PEN_STATUS_SHARE * n and len(sys_e) >= 2:
+                others = [k for (sc, k) in tally if sc == scope and k != c]
+                apart = any(tally[(scope, k)][3] > 0 and tally[(scope, k)][3] - tally[(scope, k)][4]
+                            >= PEN_STATUS_SHARE * tally[(scope, k)][3] for k in others)
+                no_new = all(tally[(scope, k)][3] == tally[(scope, k)][4] for k in [c, *others])
+                if apart or no_new:
+                    return EXISTING_PEN
+            if n >= PEN_STATUS_MIN_LABELS and n - n_e >= PEN_STATUS_SHARE * n:
+                return NEW_PEN
+            return MIXED_PEN
+
+        self.pen_status = {}
+        views = [v.id for v in self.views] + [None]
+        for c in set(int(x) for x in cls):
+            sheet = status(("sheet",), c) if tally[(("sheet",), c)][0] >= PEN_STATUS_MIN_LABELS else MIXED_PEN
+            for vid in views:
+                scope = ("view", vid)
+                self.pen_status[(vid, c)] = status(scope, c) if tally[scope, c][0] >= PEN_STATUS_MIN_LABELS else sheet
+        mid = 0.5 * (g.nodes[g.edges[:, 0]] + g.nodes[g.edges[:, 1]])
+        arcs = getattr(self, "arc_of_line", {})
+        for e in range(g.n_edges):
+            if int(g.edge_line[e]) in arcs:
+                continue  # an arc (a riser circle, a symbol, a fillet) says nothing about the status
+            v = self._view_of(mid[e])
+            self.edge_status[e] = self.pen_status.get((v.id if v is not None else None, int(cls[g.edge_group[e]])),
+                                                      MIXED_PEN)
 
     def _riser_note_edge(self, lb: _Label) -> Optional[tuple[int, np.ndarray]]:
         """(edge, riser centre) of the pipe a riser note is about: the note names a direction
@@ -972,17 +1323,22 @@ class _Detector:
         adj = self.graph.adjacency()
         cands: list[tuple[float, int, tuple[float, float]]] = []  # (distance, edge, circle centre)
         leader_at: set[tuple[float, float]] = set()
+        choices: dict[tuple[float, float], tuple[int, list[int]]] = {}
         for nd, c in self.risers.items():
             d = lb.rect_distance(np.asarray(c, dtype=float))
             if d > reach or not adj[nd]:
                 continue
-            e = int(adj[nd][0])
-            if self._is_own_leader(lb, nd, e):
-                leader_at.add(c)
+            edges = []
+            for e in adj[nd]:  # (one pipe at a riser circle; a stack circle on a main: several)
+                e = int(e)
+                if self._is_own_leader(lb, nd, e):
+                    leader_at.add(c)
+                elif self._pen_allows(e, lb.systems):
+                    edges.append(e)
+            if c in leader_at and len(adj[nd]) == 1 or not edges:
                 continue
-            if not self._pen_allows(e, lb.systems):
-                continue
-            cands.append((d, e, c))
+            cands.append((d, edges[0], c))
+            choices[c] = (nd, edges)
         if leader_at:  # the leader points at its circle: only the pipe turning there
             cands = [x for x in cands if x[2] in leader_at]
             if not cands:  # (none traced here, e.g. a stack passing through): not its leader either
@@ -994,6 +1350,9 @@ class _Detector:
         d0, e0, c0 = cands[0]
         if not leader_at and any(c != c0 and d - d0 < RISER_NOTE_AMBIGUOUS_EM * lb.size for d, _e, c in cands[1:]):
             return None
+        nd0, edges0 = choices[c0]
+        if len(edges0) > 1:  # which of the pipes meeting at the circle: decided with the leaders
+            self._riser_choices[lb.idx] = (nd0, edges0, np.asarray(c0, dtype=float))
         return e0, np.asarray(c0, dtype=float)
 
     def _pen_allows(self, e: int, systems: tuple[str, ...]) -> bool:
@@ -1469,7 +1828,7 @@ class _Detector:
 
     def _split_line(self, ln: _Line) -> None:
         if not ln.attach:
-            ln.runs = [_Run(ln.id, 0.0, ln.length)]
+            ln.runs = self._split_at_pen_change(ln, _Run(ln.id, 0.0, ln.length), [])
             return
         # group consecutive agreeing labels; a new group starts at every disagreement
         groups: list[list[tuple[float, _Attach]]] = [[ln.attach[0]]]
@@ -1497,6 +1856,7 @@ class _Detector:
             if systems:
                 r.system, r.sys_src = Counter(systems).most_common(1)[0][0], "label"
             r.existing = any(a.existing for a in grp)
+            r.notes.extend(dict.fromkeys(a.note for a in grp if a.note))
             ids: list[int] = []
             for a in grp:
                 for tid in self.labels_in[a.label].text_ids:
@@ -1513,7 +1873,49 @@ class _Detector:
                             setattr(r, attr, getattr(runs[j], attr))
                             setattr(r, src, "line")
                             break
-        ln.runs = runs
+        ln.runs = [p for k, r in enumerate(runs) for p in self._split_at_pen_change(ln, r, groups[k])]
+
+    def _split_at_pen_change(self, ln: _Line, r: _Run, items: list[tuple[float, _Attach]]) -> list[_Run]:
+        """``r`` cut where the drawing changes between the existing-work and the new-work line
+        weight (the point of connection; see :meth:`_tally_pen_status`). A piece holding labels
+        keeps their new / existing status, the others take their weight's; stretches shorter
+        than ``PEN_SPLIT_MIN_EM`` text heights or in a mixed weight go with their neighbours."""
+        if getattr(self, "edge_status", None) is None:
+            return [r]
+        spans = self._pen_spans(ln, r.s0, r.s1)
+        if len(spans) < 2:
+            return [r]
+        min_len = PEN_SPLIT_MIN_EM * self.tol.text
+        side: list[Optional[int]] = [st if st != MIXED_PEN and b - a >= min_len else None for a, b, st in spans]
+        if not any(s is not None for s in side):
+            return [r]
+        for k in range(len(side)):  # absorb short / mixed stretches into the previous side
+            if side[k] is None and k > 0:
+                side[k] = side[k - 1]
+        first = next(s for s in side if s is not None)
+        side = [first if s is None else s for s in side]
+        cuts = [spans[k][0] for k in range(1, len(spans)) if side[k] != side[k - 1]]
+        if not cuts:
+            return [r]
+        bounds = [r.s0, *cuts, r.s1]
+        sides = [side[0]] + [side[k] for k in range(1, len(spans)) if side[k] != side[k - 1]]
+        out: list[_Run] = []
+        for k in range(len(bounds) - 1):
+            s0, s1 = bounds[k], bounds[k + 1]
+            mine = [a for s, a in items if s0 - 1e-6 <= s <= s1 + 1e-6]
+            p = replace(r, s0=s0, s1=s1, notes=list(r.notes), label_ids=list(r.label_ids) if mine else [])
+            if mine:
+                p.existing = any(a.existing for a in mine)
+            else:
+                p.existing = sides[k] == EXISTING_PEN
+                p.notes.append("existing: drawn in the existing-work line weight" if p.existing
+                               else "new: drawn in the new-work line weight")
+                if p.size_src == "label":
+                    p.size_src = "line"
+                if p.sys_src == "label":
+                    p.sys_src = "line"
+            out.append(p)
+        return out
 
     def _without_end_leaders(self, ln: _Line) -> list[tuple[float, _Attach]]:
         """``ln.attach`` without the leaders whose tip lands at an end of the line (within
@@ -1570,6 +1972,22 @@ class _Detector:
             if s_a + eps < s < s_b - eps:
                 cands.append((0.0, float(s)))
                 halves[float(s)] = float(half)
+        # a leader's arrow pointing into a pipe's end (its fixture connection) ends that run there
+        for i in range(1, len(ln.nodes) - 1):
+            s = float(ln.cum[i])
+            if ln.nodes[i] in getattr(self, "leader_end_nodes", ()) and s_a - eps <= s <= s_b + eps and (
+                    abs(s - s_a) <= eps or abs(s - s_b) <= eps):
+                cands.append((-1.0, s))
+        # new work meeting existing work: the point of connection is where the line weight changes
+        left_ex, right_ex = any(a.existing for _s, a in left), any(a.existing for _s, a in right)
+        status = getattr(self, "edge_status", None)
+        if left_ex != right_ex and status is not None:
+            for i in range(1, len(ln.nodes) - 1):
+                s = float(ln.cum[i])
+                st0, st1 = int(status[ln.edges[i - 1]]), int(status[ln.edges[i]])
+                if (s_a + eps < s < s_b - eps and st0 != st1 and (st0 == EXISTING_PEN) == left_ex
+                        and (st1 == EXISTING_PEN) == right_ex):
+                    cands.append((-1.0, s))
         mid = 0.5 * (s_a + s_b)
         if not cands:
             return mid, 0.0
@@ -1673,20 +2091,80 @@ class _Detector:
                     r.system, r.sys_src = "UNKNOWN", "unknown"
 
     def _resolve_existing(self) -> None:
+        """New or existing for runs no label reaches, from the pen they are drawn in (see
+        :meth:`_tally_pen_status`): a run drawn mostly in the existing-work weight is existing,
+        one in the new-work weight is new even where it ties into an existing main (the point
+        of connection). In a mixed weight a branch takes the status of the main it leaves, through
+        connections in the same weight, until nothing changes. A stroke nothing identifies (no
+        label, no system: a symbol's scrap at the main) takes the main's status whatever its weight."""
+        status = getattr(self, "edge_status", None)
+        cls = getattr(self, "style_class", None)
+        pending: list[_Line] = []
         for ln in self.lines:
             if any(r.existing is not None for r in ln.runs):
                 for r in ln.runs:
                     if r.existing is None:
                         r.existing = False
                 continue
-            ex = False
-            for nd, _e in self._branch_ends(ln):
-                for me, _li in self._mains_at(nd, ln.id):
-                    mr = self._arm_run(me, nd)
-                    if mr.existing:
-                        ex = True
+            verdict = self._pen_verdict(ln, ln.runs[0].s0, ln.runs[-1].s1) if status is not None else MIXED_PEN
+            if verdict == EXISTING_PEN:
+                for r in ln.runs:
+                    r.existing = True
+                    r.notes.append("existing: drawn in the existing-work line weight")
+            elif verdict == NEW_PEN and all(r.system and r.system != "UNKNOWN" for r in ln.runs):
+                for r in ln.runs:
+                    r.existing = False
+            else:
+                pending.append(ln)
+        for ln in pending:
             for r in ln.runs:
-                r.existing = ex
+                r.existing = False
+        changed = True
+        while changed:
+            changed = False
+            for ln in pending:
+                if ln.runs[0].existing:
+                    continue
+                unknown = all(not r.system or r.system == "UNKNOWN" for r in ln.runs)
+                for nd, _e in self._branch_ends(ln):
+                    for me, li in self._mains_at(nd, ln.id):
+                        if cls is not None and cls[self.lines[li].group] != cls[ln.group] and not unknown:
+                            continue  # another weight: new work tying in, or existing work beyond
+                        if self._arm_run(me, nd).existing:
+                            for r in ln.runs:
+                                r.existing = True
+                            changed = True
+                            break
+                    if ln.runs[0].existing:
+                        break
+
+    def _pen_spans(self, ln: _Line, s0: float, s1: float) -> list[tuple[float, float, int]]:
+        """[(start, end, pen status)] along ``ln`` between arcs ``s0`` and ``s1``, consecutive
+        edges of one status merged."""
+        out: list[tuple[float, float, int]] = []
+        status = getattr(self, "edge_status", None)
+        for i, e in enumerate(ln.edges):
+            a, b = max(float(ln.cum[i]), s0), min(float(ln.cum[i + 1]), s1)
+            if b <= a:
+                continue
+            st = int(status[e]) if status is not None else MIXED_PEN
+            if out and out[-1][2] == st:
+                out[-1] = (out[-1][0], b, st)
+            else:
+                out.append((a, b, st))
+        return out
+
+    def _pen_verdict(self, ln: _Line, s0: float, s1: float) -> int:
+        """EXISTING_PEN / NEW_PEN when most of ``ln`` between ``s0`` and ``s1`` is drawn in that
+        status's weight, else MIXED_PEN."""
+        total = max(s1 - s0, 1e-9)
+        by: dict[int, float] = defaultdict(float)
+        for a, b, st in self._pen_spans(ln, s0, s1):
+            by[st] += b - a
+        for st in (EXISTING_PEN, NEW_PEN):
+            if by[st] > 0.5 * total:
+                return st
+        return MIXED_PEN
 
     # --- sizes of unlabeled lines
     def _resolve_sizes(self) -> None:
