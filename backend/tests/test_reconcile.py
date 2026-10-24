@@ -18,7 +18,7 @@ from app import jobs
 from app.main import create_app
 from app.pipeline import labels, pdf_extract, reconcile
 from app.pipeline.types import PageData, PipeLabel, TextSpan, View
-from e2e_helpers import GENERATED, run_document
+from e2e_helpers import GENERATED, run_document, wait_job
 from tests.fixtures.synth import render_variant
 from tests.fixtures.synth.crosscheck import CROSSCHECK_CASES, DEMO_NUMBER
 
@@ -270,6 +270,13 @@ def _check_case(client, name: str, tmp_path) -> None:
             continue
         assert sheet["included"] is True, number
         assert not any(_flagged(p) for p in run.details[sheet["id"]]["pipes"]), number
+    if expect["reference"] and mep["included"] is False:
+        # re-analysing the sheet keeps the decision (the other sheets' digests are stored)
+        job = client.post(f"/api/sheets/{mep['id']}/reanalyze", json={}).json()
+        assert wait_job(client, job["id"], timeout=600)["status"] == "done"
+        again = client.get(f"/api/sheets/{mep['id']}").json()["sheet"]
+        assert again["included"] is False
+        assert sum("are drawn as existing (E) on M1.0" in w for w in again["warnings"]) == 1
     if DEMO_NUMBER in by_number:
         with db.session_scope() as s:
             digest = (s.get(Sheet, by_number[DEMO_NUMBER]["id"]).meta or {})[reconcile.DIGEST_KEY]
