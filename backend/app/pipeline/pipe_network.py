@@ -1266,7 +1266,8 @@ class _Detector:
         ``PEN_STATUS_SHARE`` of them are (E), they name two or more systems (a status pen, not
         one system's pen) and new work is drawn apart: another weight carries new labels only
         (``PEN_STATUS_SHARE``, any label), or the scope has no new label at all. NEW: as many
-        labels, that share plain. Leader labels landing on the weight must agree with that share
+        labels, that share plain, and existing work drawn apart in the same way. Leader labels
+        landing on the weight must agree with that share
         too (they do not make a status, but new pipe labelled by leaders unmakes 'existing').
         Anything else is MIXED (the label-by-label behaviour). A view with too few labels takes
         the sheet's reading unless its own labels on the weight mostly say the opposite."""
@@ -1313,7 +1314,15 @@ class _Detector:
                     return EXISTING_PEN
             if (n >= PEN_STATUS_MIN_LABELS and n - n_e >= PEN_STATUS_SHARE * n
                     and n_all - n_all_e >= PEN_STATUS_SHARE * n_all):
-                return NEW_PEN
+                # likewise existing work must be drawn apart: another weight carries (E) labels
+                # only, or the scope has no (E) label at all (else a few (E) labels among many new
+                # ones on one system's pen would make the existing main's branches new)
+                others = [k for (sc, k) in tally if sc == scope and k != c]
+                apart = any(tally[(scope, k)][4] > 0 and tally[(scope, k)][4]
+                            >= PEN_STATUS_SHARE * tally[(scope, k)][3] for k in others)
+                no_old = all(tally[(scope, k)][4] == 0 for k in [c, *others])
+                if apart or no_old:
+                    return NEW_PEN
             return MIXED_PEN
 
         self.pen_status = {}

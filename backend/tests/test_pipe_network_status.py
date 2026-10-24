@@ -99,6 +99,22 @@ def test_one_pen_per_system_is_not_a_status_pen():
     assert _pipe_near(res, (850, 200)).existing is False
 
 
+def test_many_new_labels_on_one_pen_do_not_make_an_existing_mains_branches_new():
+    """One pen draws everything; ten new labels and a single (E) main. 91 % new labels do not
+    make it the new-work pen while no other pen carries the existing work: the unlabelled branch
+    off the (E) main stays existing, as before Track E."""
+    pb = PageBuilder()
+    pb.add_line((100, 100), (1100, 100), HEAVY)
+    labels = [label(pb, '(E)2"CW', (200, 94.4))]
+    pb.add_line((500, 100), (500, 250), HEAVY)  # unlabelled existing branch
+    for k in range(10):
+        x, y = 100 + 520 * (k // 5), 400 + 60 * (k % 5)
+        pb.add_line((x, y), (x + 400, y), HEAVY)
+        labels.append(label(pb, '3/4"CW', (x + 200, y - 5.6)))
+    res = _run(pb, labels)
+    assert _pipe_near(res, (500, 200)).existing is True
+    assert _pipe_near(res, (150, 400)).existing is False
+
 def test_mixed_pen_existing_propagates_through_two_unlabelled_branches():
     pb = PageBuilder()
     pb.add_line((100, 300), (700, 300), HEAVY)
