@@ -33,9 +33,11 @@ Counting rules
   hanger rule's for the pipe's material and size (``ProjectSettings.hanger_rules``, defaults
   in :func:`app.takeoff.catalog.default_hanger_rules`), else ``hanger_spacing_ft``; pipe below
   the slab is not hung unless ``hangers_below_slab``. The line's ``basis`` says how.
-* **Fittings** are counted per ``(type, system, size, size2, existing)``;
-  existing fittings follow the same ``include_existing`` rule as pipe (separate
-  ``(E)`` lines when included). **Fixtures** are counted per ``(type, tag)``. Riser diagrams and details repeat what the plans already
+* **Fittings** are counted per ``(type, system, size, size2, existing, material, name)``: they
+  carry the material of the pipe they join, and drainage fittings are named by flow (1/4 bend,
+  combination wye & 1/8 bend, sanitary tee; see :func:`_fitting_facts`). Existing fittings
+  follow the same ``include_existing`` rule as pipe (separate ``(E)`` lines when included).
+  **Fixtures** are counted per ``(type, tag)``. Riser diagrams and details repeat what the plans already
   show, so *auto-detected* fittings and fixtures inside ``riser``/``detail``
   views are not counted. Items an estimator placed by hand (``source="manual"``)
   always count — that is how vertical fittings seen only on a riser get in.
@@ -97,7 +99,7 @@ from app.schemas import (
 )
 from app.sheet_labels import unnumbered_sheet_label
 from app.schemas_views import fixture_repeats, reference_view_ids, uncounted_pipe_view_ids
-from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
+from app.systems import COMPONENT_TYPES, FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 from app.takeoff import vertical
 from app.takeoff.catalog import (
     DEFAULT_STICK_LENGTH_FT,
@@ -662,7 +664,8 @@ def build_takeoff(
         log.exception("takeoff: vertical pipe / couplings failed")
         warnings.add("Vertical riser pipe and couplings could not be worked out. Check the riser marks and the "
                      "floor elevations.")
-    lines = sorted(pipe_lines + fitting_lines + fixture_lines + hanger_lines + derived, key=_line_sort_key)
+    lines = _unique_descriptions(sorted(pipe_lines + fitting_lines + fixture_lines + hanger_lines + derived,
+                                        key=_line_sort_key))
 
     sheet_warnings = _Warnings()
     _sheet_warnings(ctx, sheets, sheet_warnings)
@@ -957,7 +960,9 @@ def _fitting_lines(
     settings: ProjectSettings,
     warnings: _Warnings,
 ) -> list[TakeoffLine]:
-    groups: dict[tuple[str, str, Optional[float], Optional[float], bool], _CountAcc] = {}
+    """One line per fitting type, system, size(s), material, name and existing flag (see
+    :func:`_fitting_facts` for the material and the name)."""
+    fittings = list(fittings)
     bad = 0
     existing_skipped = 0
     counted: list[FittingOut] = []
@@ -980,12 +985,7 @@ def _fitting_lines(
             if existing and not ctx.include_existing:
                 existing_skipped += 1
                 continue
-            type_code = (fitting.type or "").strip() or "other"
-            key = (
-                type_code, _system_code(fitting.system), _clean_size(fitting.size_in), _clean_size(fitting.size2_in),
-                existing,
-            )
-            groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id], ctx.ref("fitting", fitting))
+            _clean_size(fitting.size_in), _clean_size(fitting.size2_in)  # noqa: B018 - fail early on bad data
             counted.append(fitting)
             ctx.counted_fittings.append(fitting)
             if ctx.review_flagged("fitting", fitting):
@@ -1008,14 +1008,34 @@ def _fitting_lines(
         _check_fittings_on_pipes(ctx, counted, pipes)
     except Exception:  # a sanity check must never sink the takeoff
         log.exception("takeoff: fitting/pipe check failed")
+    try:
+        facts = _fitting_facts(ctx, counted, pipes, fittings)
+    except Exception:  # materials and names are presentation: never sink the takeoff
+        log.exception("takeoff: fitting materials / names failed")
+        facts = {}
+
+    groups: dict[tuple[str, str, Optional[float], Optional[float], bool, Optional[str], str], _CountAcc] = {}
+    odd_elbows: dict[str, None] = {}
+    for fitting in counted:
+        type_code = (fitting.type or "").strip() or "other"
+        fact = facts.get(fitting.id) or _FittingFact(None, fitting_name(type_code))
+        if fact.odd_angle:
+            odd_elbows.setdefault(ctx.labels[fitting.sheet_id], None)
+        key = (type_code, _system_code(fitting.system), _clean_size(fitting.size_in), _clean_size(fitting.size2_in),
+               bool(getattr(fitting, "existing", False)), fact.material, fact.name)
+        groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id], ctx.ref("fitting", fitting))
+    if odd_elbows:
+        n = sum(1 for f in facts.values() if f.odd_angle)
+        warnings.add(f"{_plural(n, 'elbow')} on {_sheet_list(odd_elbows)} {_verb(n, 'turns', 'turn')} at an angle "
+                     "no standard fitting makes (11-1/4, 22-1/2, 45, 60 or 90°). Check the pipe on the drawing.")
 
     lines = []
-    for (type_code, system, size, size2, existing), acc in groups.items():
+    for (type_code, system, size, size2, existing, material, name), acc in groups.items():
         # The run size leads; a branch size alone (run size unknown) stays out of the name, so the
         # description never claims a run size it does not know ('Tee', Size '— x 2"').
         sizes = (f"{_size_text(size)} x {_size_text(size2)}" if size is not None and size2 is not None
                  else _size_text(size))
-        head = f"{sizes} {fitting_name(type_code)}" if sizes else fitting_name(type_code)
+        head = f"{sizes} {name}" if sizes else name
         if existing:
             head = f"(E) {head}"
         unit_cost = _price(settings.fitting_unit_cost.get(type_code))
@@ -1029,6 +1049,7 @@ def _fitting_lines(
                 size_in=size,
                 size_label=size_label(size),
                 size2_label=size_label(size2),
+                material=material,
                 quantity=float(acc.count),
                 unit="EA",
                 quantity_with_waste=float(acc.count),
@@ -1041,6 +1062,149 @@ def _fitting_lines(
             )
         )
     return lines
+
+
+# ------------------------------------------------------- fitting materials and names
+
+#: Gravity drainage and vent systems: their fittings are named by flow (bends, sanitary tees,
+#: combination wyes), as cast iron / PVC DWV fittings are bought.
+_DWV_SYSTEMS = frozenset({"SAN", "VENT", "STORM"})
+#: Standard bends (deflection in degrees) and their DWV names; elbows within
+#: :data:`_ANGLE_SNAP_DEG` of one are that bend.
+_BENDS: tuple[tuple[float, str, str], ...] = (
+    (90.0, "1/4 bend", "90° elbow"), (60.0, "1/6 bend", "60° elbow"), (45.0, "1/8 bend", "45° elbow"),
+    (22.5, "1/16 bend", "22-1/2° elbow"), (11.25, "1/32 bend", "11-1/4° elbow"),
+)
+_ANGLE_SNAP_DEG = 5.0
+#: A riser mark this close to a drainage tee: the tee joins a stack (a sanitary tee).
+_AT_STACK_PT = 12.0
+
+
+@dataclass(frozen=True)
+class _FittingFact:
+    material: Optional[str]
+    name: str
+    odd_angle: bool = False
+
+
+def _fitting_facts(ctx: _Context, counted: Sequence[FittingOut], pipes: Sequence[PipeOut],
+                   all_fittings: Sequence[FittingOut]) -> dict[str, _FittingFact]:
+    """Per counted fitting: the material of the pipe it joins and the name it is bought by.
+
+    * **Material**: the run pipe through it (its system and run size, else its system), as the
+      takeoff resolves that pipe's material; no pipe there: the project rule for its system and
+      size. Valves and other in-line components keep no material (they are bought by type).
+    * **Name**: on sanitary, vent and storm pipe a 90° elbow is a 1/4 bend, a 45° a 1/8 bend; a
+      tee is a sanitary tee where it joins a stack (a riser mark at it) or on vent pipe, else a
+      combination wye & 1/8 bend (a horizontal branch on a horizontal drain); a cross likewise
+      doubled. An elbow of another angle is named by the standard bend its two pipes make, or
+      flagged when they make none.
+    """
+    joins = _pipes_at(counted, pipes)
+    risers: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for f in all_fittings:
+        if (f.type or "") == RISER_TYPE and math.isfinite(f.x) and math.isfinite(f.y):
+            risers[f.sheet_id].append((f.x, f.y))
+    cache: dict[tuple[str, Optional[float], Optional[str]], Optional[str]] = {}
+
+    def material(system: str, size: Optional[float], p: Optional[PipeOut]) -> Optional[str]:
+        k = (system, size, p.material if p is not None else None)
+        if k not in cache:
+            cache[k] = _resolve_material(ctx.rules, system, size, k[2])[0]
+        return cache[k]
+
+    out: dict[str, _FittingFact] = {}
+    seen: dict[tuple, _FittingFact] = {}
+    for f in counted:
+        type_code = (f.type or "").strip() or "other"
+        system = _system_code(f.system)
+        size = _clean_size(f.size_in)
+        name = fitting_name(type_code)
+        odd = False
+        if type_code in COMPONENT_TYPES or type_code == vertical.COUPLING:
+            out[f.id] = _FittingFact(None, name)
+            continue
+        where = _point_key(f)
+        same_key = (where, type_code, system, size)
+        if same_key in seen:  # the same fitting drawn twice at one spot: same answer
+            out[f.id] = seen[same_key]
+            continue
+        near = joins.get(where, [])
+        same = [p for p in near if _system_code(p.system) == system]
+        run = [p for p in same if _clean_size(p.size_in) == size] or same
+        mat = material(system, size, run[0] if run else None)
+        dwv = system in _DWV_SYSTEMS
+        if type_code.startswith("elbow"):
+            angle = 90.0 if type_code == "elbow_90" else 45.0 if type_code == "elbow_45" else _deflection(f, near)
+            bend = next((b for b in _BENDS if angle is not None and abs(angle - b[0]) <= _ANGLE_SNAP_DEG), None)
+            if bend is not None:
+                name = bend[1] if dwv else bend[2]
+            else:
+                odd = True
+        elif dwv and type_code in ("tee", "cross"):
+            at_stack = system == "VENT" or any(
+                math.hypot(f.x - x, f.y - y) <= _AT_STACK_PT for x, y in risers.get(f.sheet_id, ()))
+            if type_code == "tee":
+                name = "Sanitary tee" if at_stack else "Combination wye & 1/8 bend"
+            else:
+                name = "Double sanitary tee" if at_stack else "Double combination wye & 1/8 bend"
+        out[f.id] = seen[same_key] = _FittingFact(mat, name, odd)
+    return out
+
+
+def _point_key(f: FittingOut) -> tuple[str, float, float]:
+    return (f.sheet_id, round(float(f.x), 2), round(float(f.y), 2))
+
+
+def _pipes_at(fittings: Sequence[FittingOut], pipes: Sequence[PipeOut]
+              ) -> dict[tuple[str, float, float], list[PipeOut]]:
+    """Pipes through or ending at each fitting position (within :data:`_JOIN_TOL_PT`, else
+    :data:`_NEAR_PIPE_PT`: a riser-centre elbow sits inside the riser circle), by
+    :func:`_point_key`."""
+    by_sheet: dict[str, list[PipeOut]] = defaultdict(list)
+    for p in pipes:
+        if len(p.points) >= 2 and all(math.isfinite(c) for pt in p.points for c in pt):
+            by_sheet[p.sheet_id].append(p)
+    spots: dict[str, dict[tuple[str, float, float], None]] = defaultdict(dict)
+    for f in fittings:
+        if math.isfinite(f.x) and math.isfinite(f.y):
+            spots[f.sheet_id].setdefault(_point_key(f), None)
+    out: dict[tuple[str, float, float], list[PipeOut]] = {}
+    for sid, keys in spots.items():
+        sp = by_sheet.get(sid, [])
+        if not sp:
+            continue
+        ks = list(keys)
+        tree = STRtree([LineString(p.points) for p in sp])
+        where = shapely_points(np.array([(k[1], k[2]) for k in ks], dtype=float))
+        for dist in (_JOIN_TOL_PT, _NEAR_PIPE_PT):
+            found: dict[tuple[str, float, float], list[PipeOut]] = defaultdict(list)
+            hits = tree.query(where, predicate="dwithin", distance=dist)
+            for fi, pi in zip(hits[0].tolist(), hits[1].tolist()):
+                found[ks[fi]].append(sp[pi])
+            for k, ps in found.items():
+                out.setdefault(k, ps)
+    return out
+
+
+def _deflection(f: FittingOut, near: Sequence[PipeOut]) -> Optional[float]:
+    """How far the pipe turns at an elbow (degrees, 0 = straight on), from the two pipe arms
+    leaving it; ``None`` when there are not exactly two."""
+    arms: list[tuple[float, float]] = []
+    for p in near:
+        pts = p.points
+        for a, b in zip(pts, pts[1:]):
+            for here, there in ((a, b), (b, a)):
+                if math.hypot(here[0] - f.x, here[1] - f.y) <= _JOIN_TOL_PT * 2:
+                    dx, dy = there[0] - here[0], there[1] - here[1]
+                    n = math.hypot(dx, dy)
+                    if n > _EPS and not any(abs(dx / n * u + dy / n * v - 1.0) < 1e-3 for u, v in arms):
+                        arms.append((dx / n, dy / n))
+    if len(arms) != 2:
+        return None
+    (u1, v1), (u2, v2) = arms
+    between = math.degrees(math.acos(max(-1.0, min(1.0, u1 * u2 + v1 * v2))))
+    return 180.0 - between
 
 
 #: A pipe passing this close to a fitting joins it (the detector puts fittings on the line).
@@ -1384,6 +1548,35 @@ def _line_sort_key(line: TakeoffLine) -> tuple:
         return (category, system_rank, size_rank, type_rank, natural_sort_key(line.size2_label or ""), line.existing,
                 description)
     return (category, system_rank, size_rank, line.existing, description)
+
+
+def _unique_descriptions(lines: list[TakeoffLine]) -> list[TakeoffLine]:
+    """Every line's description names it alone: lines that would read the same (a 4" 1/4 bend
+    in hub-and-spigot and one in no-hub cast iron; two hanger spacings on one pipe size) add
+    what tells them apart, the material first, then the size, the type and the tag, before
+    the system name."""
+    seen: dict[str, list[int]] = defaultdict(list)
+    for i, line in enumerate(lines):
+        seen[line.description].append(i)
+    out = list(lines)
+    for desc, idx in seen.items():
+        if len(idx) < 2:
+            continue
+        head, sep, tail = desc.rpartition(" — ")
+        if not sep:
+            head, tail = desc, ""
+        for parts in (("material",), ("material", "size2_label"), ("material", "size2_label", "item_type", "tag")):
+            texts = []
+            for i in idx:
+                extra = [str(getattr(lines[i], a)).replace("_", " ") for a in parts if getattr(lines[i], a, None)]
+                texts.append(", ".join([head, *extra]) + (f" — {tail}" if tail else ""))
+            if len(set(texts)) == len(texts):
+                break
+        else:
+            texts = [f"{t} ({k})" for k, t in enumerate(texts, start=1)]
+        for i, text in zip(idx, texts):
+            out[i] = lines[i].model_copy(update={"description": text})
+    return out
 
 
 def _summary(lines: Sequence[TakeoffLine]) -> TakeoffSummary:

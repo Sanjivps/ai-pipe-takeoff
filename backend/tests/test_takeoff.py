@@ -204,7 +204,7 @@ class TestExistingFittings:
         assert "1 existing fitting is not included." in t.warnings
         t = build_takeoff("p", [s], [], fits, [], settings(), include_existing=True)
         old = _one(t, "fitting", existing=True)
-        assert old.description == '(E) 4" Tee — Sanitary / Waste' and old.quantity == 1
+        assert old.description == '(E) 4" Combination wye & 1/8 bend — Sanitary / Waste' and old.quantity == 1
         assert t.summary.fittings == 2
 
 
@@ -387,11 +387,68 @@ class TestFittingsAndFixtures:
             [], settings(),
         )
         tee = _one(t, "fitting", item_type="tee", system="SAN", size2_label='2"')
-        assert tee.description == '3" x 2" Tee — Sanitary / Waste' and tee.quantity == 2 and tee.unit == "EA"
-        assert _one(t, "fitting", item_type="elbow_90").description == '2" 90° elbow — Vent'
+        assert tee.description == '3" x 2" Combination wye & 1/8 bend — Sanitary / Waste' and tee.quantity == 2 and tee.unit == "EA"
+        assert _one(t, "fitting", item_type="elbow_90").description == '2" 1/4 bend — Vent'
         assert _one(t, "fitting", item_type="tee", system="CW").description == "Tee — Domestic Cold Water"
         assert _one(t, "fitting", item_type="flange_adapter").description == '1" Flange Adapter — Natural Gas'
         assert t.summary.fittings == 6
+        # no pipe at them: the project's material for their system and size (default catalog)
+        assert tee.material == "PVC DWV Sch 40" and _one(t, "fitting", item_type="tee", system="CW").material == (
+            "Copper Type L (ASTM B88)")
+
+    def test_fittings_take_the_material_of_the_pipe_they_join(self):
+        s = sheet()
+        hub, nohub = "Cast Iron Hub & Spigot (ASTM A74)", "Cast Iron No-Hub (CISPI 301)"
+        pipes = [pipe(s.id, 10.0, "SAN", 4.0, material=hub, points=((0.0, 0.0), (100.0, 0.0))),
+                 pipe(s.id, 10.0, "SAN", 4.0, material=nohub, points=((0.0, 50.0), (100.0, 50.0)))]
+        fits = [fitting(s.id, "elbow_90", "SAN", 4.0, x=100.0, y=0.0), fitting(s.id, "elbow_90", "SAN", 4.0, x=100.0,
+                                                                                 y=50.0),
+                fitting(s.id, "ball_valve", "SAN", 4.0, x=50.0, y=50.0)]
+        t = build_takeoff("p", [s], pipes, fits, [], settings())
+        bends = {ln.material: ln for ln in _lines(t, "fitting") if ln.item_type == "elbow_90"}
+        assert set(bends) == {hub, nohub} and all(ln.quantity == 1 for ln in bends.values())
+        assert _one(t, "fitting", item_type="ball_valve").material is None  # valves are bought by type
+
+    def test_descriptions_are_unique(self):
+        s = sheet()
+        hub, nohub = "Cast Iron Hub & Spigot (ASTM A74)", "Cast Iron No-Hub (CISPI 301)"
+        pipes = [pipe(s.id, 10.0, "SAN", 4.0, material=hub, points=((0.0, 0.0), (100.0, 0.0))),
+                 pipe(s.id, 10.0, "SAN", 4.0, material=nohub, points=((0.0, 50.0), (100.0, 50.0)))]
+        fits = [fitting(s.id, "elbow_90", "SAN", 4.0, x=100.0, y=0.0),
+                fitting(s.id, "elbow_90", "SAN", 4.0, x=100.0, y=50.0)]
+        t = build_takeoff("p", [s], pipes, fits, [], settings())
+        assert sorted(ln.description for ln in _lines(t, "fitting")) == [
+            f'4" 1/4 bend, {hub} — Sanitary / Waste', f'4" 1/4 bend, {nohub} — Sanitary / Waste']
+        assert len({ln.description for ln in t.lines}) == len(t.lines)
+
+    def test_drainage_fittings_are_named_by_flow(self):
+        s = sheet()
+        fits = [fitting(s.id, "tee", "SAN", 4.0, 2.0, x=10.0, y=10.0),  # horizontal branch: combination
+                fitting(s.id, "tee", "SAN", 4.0, 2.0, x=200.0, y=10.0),  # at a stack: sanitary tee
+                fitting(s.id, "riser", "SAN", 4.0, x=203.0, y=12.0),
+                fitting(s.id, "tee", "VENT", 2.0, x=300.0, y=10.0),
+                fitting(s.id, "elbow_45", "STORM", 4.0, x=400.0, y=10.0),
+                fitting(s.id, "cross", "SAN", 4.0, 2.0, x=500.0, y=10.0),
+                fitting(s.id, "elbow_45", "CW", 1.0, x=600.0, y=10.0)]
+        t = build_takeoff("p", [s], [], fits, [], settings())
+        names = sorted(ln.description for ln in _lines(t, "fitting"))
+        assert names == ['1" 45° elbow — Domestic Cold Water', '2" Sanitary tee — Vent',
+                         '4" 1/8 bend — Storm / Roof Drain',
+                         '4" x 2" Combination wye & 1/8 bend — Sanitary / Waste',
+                         '4" x 2" Double combination wye & 1/8 bend — Sanitary / Waste',
+                         '4" x 2" Sanitary tee — Sanitary / Waste']
+
+    def test_elbows_of_other_angles_are_snapped_or_flagged(self):
+        s = sheet()
+        # a 22-1/2 degree turn at (100, 0); a 30 degree turn at (100, 100)
+        pipes = [pipe(s.id, 5.0, "SAN", 3.0, points=((0.0, 0.0), (100.0, 0.0), (192.39, 38.27))),
+                 pipe(s.id, 5.0, "SAN", 3.0, points=((0.0, 100.0), (100.0, 100.0), (186.6, 150.0)))]
+        fits = [fitting(s.id, "elbow_other", "SAN", 3.0, x=100.0, y=0.0),
+                fitting(s.id, "elbow_other", "SAN", 3.0, x=100.0, y=100.0)]
+        t = build_takeoff("p", [s], pipes, fits, [], settings())
+        names = sorted(ln.description for ln in _lines(t, "fitting"))
+        assert names == ['3" 1/16 bend — Sanitary / Waste', '3" Elbow (other angle) — Sanitary / Waste']
+        assert any("1 elbow on P1.0 turns at an angle no standard fitting makes" in w for w in t.warnings)
 
     def test_fitting_with_only_a_branch_size_names_no_run_size(self):
         """A tee whose run size is unknown but whose branch is 2": the description does not
@@ -399,7 +456,7 @@ class TestFittingsAndFixtures:
         s = sheet()
         t = build_takeoff("p", [s], [], [fitting(s.id, "tee", "SAN", None, 2.0)], [], settings())
         tee = _one(t, "fitting", item_type="tee")
-        assert tee.description == "Tee — Sanitary / Waste"
+        assert tee.description == "Combination wye & 1/8 bend — Sanitary / Waste"
         assert tee.size_label is None and tee.size2_label == '2"'
 
     def test_fixtures_grouped_by_type_and_tag(self):
