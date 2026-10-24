@@ -24,7 +24,19 @@ name, and the floor level its title names. :func:`reconcile` compares the digest
   GPM), at least 80 % of them repeating an existing label of the same system, size and load on
   another sheet of the area, and none repeating a NEW label elsewhere, reads as a copy of
   existing / landlord work: it starts out of the takeoff with a warning naming the other sheets
-  (unless the estimator set In takeoff).
+  (unless the estimator set In takeoff). Taking a whole sheet out is the costly mistake, so the
+  rule also needs:
+
+  - the existing labels to be on a plan that is not the existing half of a replacement: a
+    sheet or view titled EXISTING (an existing-conditions plan; not EXISTING AND NEW), or a
+    sheet that says anywhere that work is removed, demolished, abandoned or replaced in kind
+    (a general note or keynote rather than a label beside the run), is the usual companion of
+    a new-work plan of the same runs and loads; it never takes the new-work plan out;
+  - the sheet itself to letter no existing pipe (two or more "(E)" labels: it told new from
+    existing on purpose, as for the per-run rule below);
+  - no PHASE or ALTERNATE in the titles of the sheet or of the sheets of its area: a phase 2
+    plan draws phase 1 as existing, an alternate draws the base bid as existing, and both
+    phases or the alternate can be in the estimate.
 * **Per-run rule.** Otherwise a connected new run goes to review (its pipes' confidence drops
   below the review bar and the note says why) when one of its labels with a load repeats an
   existing label, or two different labels without a load do (``4"S`` lettered twice on one
@@ -75,7 +87,13 @@ REVIEW_CONFIDENCE = 0.5
 REVIEW_NOTE = "Drawn as existing on {where}: check that this run is new work in your scope."
 
 _DEMO_TITLE_RE = re.compile(r"\b(?:DEMOLITION|DEMO|REMOVALS?)\b")
-_REMOVAL_RE = re.compile(r"\b(?:TO\s+BE\s+REMOVED|REMOVED?|DEMOLISH(?:ED)?|DEMO|ABANDON(?:ED)?)\b")
+#: An existing-conditions title (``EXISTING MECHANICAL PLAN``; not ``EXISTING AND NEW ...``).
+_EXISTING_TITLE_RE = re.compile(r"\bEXIST(?:ING)?\b")
+_NEW_TITLE_RE = re.compile(r"\bNEW\b")
+#: Phased work or bid alternates in a title: the whole-sheet rule stays off (see the docstring).
+_PHASED_RE = re.compile(r"\b(?:PHASES?|PHASED|ALTERNATES?|ALT\.?\s*#?\s*\d+)\b")
+_REMOVAL_RE = re.compile(
+    r"\b(?:TO\s+BE\s+REMOVED|REMOVED?|DEMOLISH(?:ED)?|DEMO|ABANDON(?:ED)?|REPLACED?\s+IN\s+KIND)\b")
 #: Grid bubble text: a lettered (A, B, a doubled AA, A.1) or numbered (1, 12, 2.5) grid line
 #: (a tag such as WC in a circle beside a wall is not a grid name).
 _GRID_RE = re.compile(r"^(?:(?P<letter>([A-Z])\2?)|(?P<number>\d{1,2}))(?:\.\d)?$")
@@ -164,6 +182,17 @@ def is_demolition_title(title: Optional[str]) -> bool:
     return bool(_DEMO_TITLE_RE.search((title or "").upper()))
 
 
+def is_existing_title(title: Optional[str]) -> bool:
+    """An existing-conditions title: ``EXISTING MECHANICAL PLAN`` (not ``EXISTING AND NEW``)."""
+    t = (title or "").upper()
+    return bool(_EXISTING_TITLE_RE.search(t)) and not _NEW_TITLE_RE.search(t)
+
+
+def is_phased_title(title: Optional[str]) -> bool:
+    """A title naming a phase or a bid alternate (``PHASE 1 PLUMBING PLAN``, ``ADD ALTERNATE 2``)."""
+    return bool(_PHASED_RE.search((title or "").upper()))
+
+
 def grid_bubbles(page: Any) -> list[str]:
     """Grid line names printed on the sheet: a letter or number in a circle that a long grid
     line runs out of (``notes._on_grid_line``: many diameters along its axis)."""
@@ -205,6 +234,8 @@ def sheet_digest(page: Any, views: Sequence[Any], labels: Iterable[Any], meta: A
     sheet's :class:`~app.pipeline.types.PipeLabel` s; only those in plan views are kept."""
     sheet_title = getattr(meta, "title", None)
     demo_sheet = is_demolition_title(sheet_title)
+    record_sheet = is_existing_title(sheet_title)
+    phased = is_phased_title(sheet_title)
     labs = [lb for lb in labels if label_key(lb.system, lb.size_in, lb.extra) is not None]
     heights = [min(lb.bbox[2] - lb.bbox[0], lb.bbox[3] - lb.bbox[1]) for lb in labs]
     text_h = float(median([h for h in heights if h > 0])) if any(h > 0 for h in heights) else 6.0
@@ -217,10 +248,12 @@ def sheet_digest(page: Any, views: Sequence[Any], labels: Iterable[Any], meta: A
             continue  # riser diagrams and details repeat plan labels: plan views only
         demo = (demo_sheet or bool(lb.extra.get("demolish")) or is_demolition_title(view.title)
                 or any(_box_gap(lb.bbox, b) <= 2.5 * text_h for b in removal))
+        phased = phased or is_phased_title(view.title)
         out_labels.append({
             "key": list(label_key(lb.system, lb.size_in, lb.extra) or ()),
             "existing": bool(lb.existing),
             "demo": bool(demo),
+            "record": bool(record_sheet or is_existing_title(view.title)),
             "view": view.id,
             "ids": [int(i) for i in (lb.text_ids or [])],
             "at": [round(c[0], 1), round(c[1], 1)],
@@ -232,6 +265,8 @@ def sheet_digest(page: Any, views: Sequence[Any], labels: Iterable[Any], meta: A
         "v": DIGEST_VERSION,
         "number": (str(getattr(meta, "sheet_number", None) or "").strip().upper() or None),
         "level": level_of(sheet_title),
+        "phased": bool(phased),
+        "removal": bool(removal),
         "grids": grid_bubbles(page),
         "matchlines": matchlines,
         "text_h": round(text_h, 2),
@@ -267,6 +302,7 @@ class LabelMatch:
     index: int  # into the digest's labels
     key: tuple[str, str, str]
     existing_on: list[str] = field(default_factory=list)  # sheets drawing the same key as existing
+    confirmed_on: list[str] = field(default_factory=list)  # ... of them evidence for the whole-sheet rule
     partial_on: list[str] = field(default_factory=list)  # same system and size, one side unloaded
     new_on: list[str] = field(default_factory=list)  # sheets drawing the same loaded key as new
 
@@ -283,17 +319,23 @@ class SheetResult:
     own_existing: int = 0  # plan-view labels marked existing on the sheet itself
     loaded: int = 0  # ... of them with a load
     matched_loaded: int = 0  # loaded, repeating an existing label exactly
+    confirmed: int = 0  # ... of them counting for the whole-sheet rule
     matched: int = 0  # any repeat of existing work (exact or system and size)
     new_hits: int = 0  # loaded, repeating a NEW label on another sheet
     areas: list[str] = field(default_factory=list)  # sheets of the same area
     others: list[str] = field(default_factory=list)  # sheets the matched existing labels are on
     whole_sheet: bool = False
+    #: why the whole-sheet rule did not hold although the labels repeat existing work
+    #: ("own_existing", "phased", or "replacement": the repeats are on existing-conditions or
+    #: removal plans), or None
+    held: Optional[str] = None
     matches: list[LabelMatch] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
         return {"labels": self.labels, "own_existing": self.own_existing, "loaded": self.loaded,
-                "matched_loaded": self.matched_loaded, "matched": self.matched, "new_hits": self.new_hits,
-                "areas": self.areas, "others": self.others, "whole_sheet": self.whole_sheet}
+                "matched_loaded": self.matched_loaded, "confirmed": self.confirmed, "matched": self.matched,
+                "new_hits": self.new_hits, "areas": self.areas, "others": self.others,
+                "whole_sheet": self.whole_sheet, "held": self.held}
 
 
 def _name(digest: Mapping[str, Any], sid: str) -> str:
@@ -305,23 +347,29 @@ def reconcile(digests: Mapping[str, Mapping[str, Any]]) -> dict[str, SheetResult
     same area (see the module docstring). ``digests``: sheet id -> :func:`sheet_digest`."""
     ok = {sid: d for sid, d in digests.items() if isinstance(d, Mapping) and d.get("v") == DIGEST_VERSION}
     exact: dict[str, set[tuple]] = {}
+    work: dict[str, set[tuple]] = {}  # existing keys that count for the whole-sheet rule
     sized: dict[str, set[tuple]] = {}  # (system, size) of existing labels without a load
     sized_any: dict[str, set[tuple]] = {}  # (system, size) of every existing label
     new_loaded: dict[str, set[tuple]] = {}
     for sid, d in ok.items():
-        ex, sz, sza, nl = set(), set(), set(), set()
+        ex, wk, sz, sza, nl = set(), set(), set(), set(), set()
         for lab in d.get("labels") or []:
             if lab.get("demo") or len(lab.get("key") or ()) != 3:
                 continue
             k = tuple(lab["key"])
             if lab.get("existing"):
                 ex.add(k)
+                if not lab.get("record"):
+                    wk.add(k)
                 sza.add(k[:2])
                 if not k[2]:
                     sz.add(k[:2])
             elif k[2]:
                 nl.add(k)
-        exact[sid], sized[sid], sized_any[sid], new_loaded[sid] = ex, sz, sza, nl
+        # a sheet saying anywhere that work is removed or replaced (a general note, a keynote)
+        # may be the existing half of a replacement: its existing labels are no evidence
+        exact[sid], work[sid] = ex, (set() if d.get("removal") else wk)
+        sized[sid], sized_any[sid], new_loaded[sid] = sz, sza, nl
 
     results: dict[str, SheetResult] = {}
     for sid, d in ok.items():
@@ -330,6 +378,7 @@ def reconcile(digests: Mapping[str, Mapping[str, Any]]) -> dict[str, SheetResult
         areas = [t for t in ok if t != sid and same_area(d, ok[t])]
         res.areas = sorted(_name(ok[t], t) for t in areas)
         others: set[str] = set()
+        confirmed_by: set[str] = set()
         for i, lab in enumerate(d.get("labels") or []):
             if lab.get("demo") or len(lab.get("key") or ()) != 3:
                 continue
@@ -343,19 +392,32 @@ def reconcile(digests: Mapping[str, Mapping[str, Any]]) -> dict[str, SheetResult
                 name = _name(ok[t], t)
                 if k in exact[t]:
                     m.existing_on.append(name)
+                    if k in work[t]:
+                        m.confirmed_on.append(name)
                 elif (k[:2] in sized[t]) if k[2] else (k[:2] in sized_any[t]):
                     m.partial_on.append(name)
                 if k[2] and k in new_loaded[t]:
                     m.new_on.append(name)
             res.loaded += int(m.loaded)
             res.matched_loaded += int(m.loaded and bool(m.existing_on))
+            res.confirmed += int(m.loaded and bool(m.confirmed_on))
             res.matched += int(bool(m.existing_on or m.partial_on))
             res.new_hits += int(bool(m.new_on))
             others.update(m.existing_on)
+            if m.loaded:
+                confirmed_by.update(m.confirmed_on)
             res.matches.append(m)
-        res.others = sorted(others)
-        res.whole_sheet = (res.loaded >= MIN_LOADED and res.matched_loaded >= MIN_SHARE * res.loaded
-                           and res.new_hits == 0)
+        repeats = res.loaded >= MIN_LOADED and res.matched_loaded >= MIN_SHARE * res.loaded and res.new_hits == 0
+        if not repeats:
+            res.others = sorted(others)
+        elif res.own_existing >= OWN_EXISTING:
+            res.held, res.others = "own_existing", sorted(others)
+        elif d.get("phased") or any(ok[t].get("phased") for t in areas):
+            res.held, res.others = "phased", sorted(others)
+        elif res.confirmed < MIN_SHARE * res.loaded:
+            res.held, res.others = "replacement", sorted(others)
+        else:
+            res.whole_sheet, res.others = True, sorted(confirmed_by)
     return results
 
 
@@ -453,12 +515,13 @@ def join_names(names: Sequence[str]) -> str:
 
 
 def whole_sheet_warning(result: SheetResult) -> str:
-    return (f"Not in the takeoff: {result.matched_loaded} of the {result.loaded} labels with a load on this sheet "
+    return (f"Not in the takeoff: {result.confirmed} of the {result.loaded} labels with a load on this sheet "
             f"are drawn as existing (E) on {join_names(result.others)}, and none as new work elsewhere, so this "
             "sheet reads as existing or landlord work shown for coordination. Its drawing and detected items are "
             "still shown. If the work is in your scope, turn on In takeoff on the Sheets tab.")
 
 
 __all__ = ["DIGEST_KEY", "REVIEW_CONFIDENCE", "REVIEW_NOTE", "RESULT_KEY", "LabelMatch", "SheetResult", "connected_runs",
-           "grid_bubbles", "is_demolition_title", "key_text", "label_key", "level_of", "load_of", "reconcile",
-           "join_names", "runs_to_review", "same_area", "sheet_digest", "whole_sheet_warning"]
+           "grid_bubbles", "is_demolition_title", "is_existing_title", "is_phased_title", "key_text", "label_key",
+           "level_of", "load_of", "reconcile", "join_names", "runs_to_review", "same_area", "sheet_digest",
+           "whole_sheet_warning"]

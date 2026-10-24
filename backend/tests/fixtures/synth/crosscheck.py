@@ -28,6 +28,16 @@ xcheck_demolition          A MECHANICAL DEMOLITION PLAN drawing the gas and cond
                            new-work plan of the same runs (the MEP1.0 drawing titled
                            MECHANICAL NEW WORK PLAN): replacement in kind. The new plan stays
                            new, in the takeoff, with nothing sent to review.
+xcheck_replacement         Replacement in kind said only in a general note: M1.0E, a plain
+                           MECHANICAL ROOF PLAN (no DEMOLITION or EXISTING title, nothing
+                           lettered beside the runs) drawing the same runs and loads as
+                           existing, with "... SHALL BE REMOVED AND REPLACED IN KIND" in its
+                           notes, beside the new-work plan (MEP1.0, no cue) and P1.0A. The
+                           new-work plan stays in the takeoff (its gas goes to review).
+xcheck_phased              MEP1.0 titled MECHANICAL PLAN - PHASE 1, no other cue, with P1.0A
+                           and M1.0 drawing its runs as existing (phase 2): the landlord case
+                           exactly, but both phases are in the estimate, so the sheet stays
+                           in (its gas goes to review).
 =========================  ==================================================================
 """
 from __future__ import annotations
@@ -53,6 +63,12 @@ NO_CUE = ScopeCues(stamp=None, note=False)
 #: xcheck_partial: loads that M1.0 does not letter (its RTU 1 and 3 branches, the 1-1/4" CD).
 PARTIAL_LOADS = {"ll_gas_rtu1": "(160.0 CFH)", "ll_gas_rtu3": "(92.0 CFH)"}
 DEMO_NUMBER = "M1.0D"
+EXISTING_NUMBER = "M1.0E"
+EXISTING_TITLE = ("MECHANICAL", "ROOF PLAN")
+REPLACEMENT_NOTES = [
+    "EXISTING ROOFTOP UNITS AND THEIR GAS AND CONDENSATE PIPING SHALL BE REMOVED AND REPLACED IN KIND.",
+    "SEE MEP1.0 FOR THE NEW PIPING.",
+]
 DEMO_TITLE = ("MECHANICAL", "DEMOLITION PLAN")
 NEW_WORK_TITLE = ("MECHANICAL", "NEW WORK PLAN")
 
@@ -76,6 +92,8 @@ class CrossCheckVariant(LandlordVariant):
                           title_override=self.view_title)
         defs["MEP1.0"] = replace(mep, builder=_with(builder, partial(_note_expectation, expect=self.expect)))
         defs[DEMO_NUMBER] = SheetDef(DEMO_NUMBER, " ".join(DEMO_TITLE), "mechanical", "plan", build_demolition)
+        defs[EXISTING_NUMBER] = SheetDef(EXISTING_NUMBER, " ".join(EXISTING_TITLE), "mechanical", "plan",
+                                         build_existing)
         return defs
 
     def variant_info(self) -> dict[str, Any]:
@@ -91,8 +109,22 @@ def _note_expectation(sc: "SheetContext", expect: dict[str, Any]) -> None:
 def build_demolition(sc: "SheetContext") -> None:
     """M1.0D: the landlord's gas and condensate runs drawn as existing, with their loads, to
     be removed (replacement in kind: the new-work plan draws the same runs as new)."""
-    area = frame(sc, DEMO_NUMBER, list(DEMO_TITLE))
-    vc = sc.view("MECHANICAL DEMOLITION PLAN", "plan", ORIGIN, number="1", scale_text=SCALE_TEXT, pts_per_ft=PPF)
+    _existing_runs(sc, DEMO_NUMBER, DEMO_TITLE, "MECHANICAL DEMOLITION PLAN", "DEMOLITION NOTES:", [
+        "EXISTING GAS PIPING AND CONDENSATE SHOWN TO BE REMOVED BACK TO THE METER AND CAPPED.",
+        "EXISTING ROOFTOP UNITS TO BE REMOVED AND REPLACED IN KIND. SEE NEW WORK PLAN.",
+    ])
+
+
+def build_existing(sc: "SheetContext") -> None:
+    """M1.0E: the same existing runs and loads on a plainly titled plan; the removal is said
+    only in its general notes (replacement in kind as many sets draw it)."""
+    _existing_runs(sc, EXISTING_NUMBER, EXISTING_TITLE, "MECHANICAL ROOF PLAN", "GENERAL NOTES:", REPLACEMENT_NOTES)
+
+
+def _existing_runs(sc: "SheetContext", number: str, title: tuple[str, ...], view_name: str, notes_title: str,
+                   notes: list[str]) -> None:
+    area = frame(sc, number, list(title))
+    vc = sc.view(view_name, "plan", ORIGIN, number="1", scale_text=SCALE_TEXT, pts_per_ft=PPF)
     building_a.background(vc, dims=False)
     for num, b in RTUS.items():
         _rtu(vc, num, b)
@@ -110,12 +142,8 @@ def build_demolition(sc: "SheetContext") -> None:
     vc.finish()
     ext = vc.view.extent
     assert ext is not None
-    view_title(sc, ORIGIN[0], ext[3] + 34.0, "1", "MECHANICAL DEMOLITION PLAN", SCALE_TEXT, north=True)
-    x_notes = ext[2] + 330.0
-    notes_block(sc, x_notes, area[1] + 140.0, 430.0, "DEMOLITION NOTES:", [
-        "EXISTING GAS PIPING AND CONDENSATE SHOWN TO BE REMOVED BACK TO THE METER AND CAPPED.",
-        "EXISTING ROOFTOP UNITS TO BE REMOVED AND REPLACED IN KIND. SEE NEW WORK PLAN.",
-    ])
+    view_title(sc, ORIGIN[0], ext[3] + 34.0, "1", view_name, SCALE_TEXT, north=True)
+    notes_block(sc, ext[2] + 330.0, area[1] + 140.0, 430.0, notes_title, notes)
 
 
 _OUTLINED = RenderOptions(scale=0.5, outlined=True)
@@ -139,8 +167,17 @@ _CASES = [
         ("MEP1.0", DEMO_NUMBER), cues=replace(NO_CUE, title=NEW_WORK_TITLE), reference=False,
         view_title="MECHANICAL NEW WORK PLAN",
         expect={"reference": False, "review": [], "not_review": ["GAS", "CD", "CW", "SAN"]})),
+    _pair(CrossCheckVariant(
+        "xcheck_replacement", "existing plan of the same runs and loads, removal said only in a general note",
+        ("MEP1.0", EXISTING_NUMBER, "P1.0A"), cues=replace(NO_CUE, title=("MECHANICAL", "PLAN")), reference=False,
+        view_title="MECHANICAL PLAN", expect={"reference": False, "review": ["GAS"], "not_review": ["CW", "SAN"]})),
+    _pair(CrossCheckVariant(
+        "xcheck_phased", "phase 1 sheet whose runs the phase 2 plans draw as existing", _SHEETS,
+        cues=replace(NO_CUE, title=("MECHANICAL PLAN", "PHASE 1")), reference=False,
+        view_title="PHASE 1 MECHANICAL PLAN",
+        expect={"reference": False, "review": ["GAS"], "not_review": ["CW", "SAN"]})),
 ]
 #: name -> variant (plain and ``_outlined``), rendered in memory by the tests.
 CROSSCHECK_CASES: dict[str, CrossCheckVariant] = {v.name: v for pair in _CASES for v in pair}
 
-__all__ = ["CROSSCHECK_CASES", "CrossCheckVariant", "build_demolition"]
+__all__ = ["CROSSCHECK_CASES", "CrossCheckVariant", "build_demolition", "build_existing"]

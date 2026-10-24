@@ -66,9 +66,9 @@ def test_level_of_titles(title, level):
 
 # ------------------------------------------------------------------ same area
 
-def _digest(number, labels_=(), grids=("1", "2", "A", "B"), matchlines=(), level=None, text_h=6.0):
+def _digest(number, labels_=(), grids=("1", "2", "A", "B"), matchlines=(), level=None, text_h=6.0, **flags):
     return {"v": reconcile.DIGEST_VERSION, "number": number, "level": level, "grids": list(grids),
-            "matchlines": list(matchlines), "text_h": text_h, "labels": [dict(lb) for lb in labels_]}
+            "matchlines": list(matchlines), "text_h": text_h, "labels": [dict(lb) for lb in labels_], **flags}
 
 
 def test_same_area_needs_a_grid_intersection_or_a_matchline():
@@ -84,8 +84,9 @@ def test_same_area_needs_a_grid_intersection_or_a_matchline():
 
 # ------------------------------------------------------------------ the matcher
 
-def _lab(key, existing=False, demo=False, ids=(), view=0):
-    return {"key": list(key), "existing": existing, "demo": demo, "view": view, "ids": list(ids), "at": [0, 0]}
+def _lab(key, existing=False, demo=False, ids=(), view=0, record=False):
+    return {"key": list(key), "existing": existing, "demo": demo, "record": record, "view": view, "ids": list(ids),
+            "at": [0, 0]}
 
 
 LOADS = [("GAS", '2"', "572 CFH"), ("GAS", '1"', "84.5 CFH"), ("CD", '3/4"', "7.5 TON"),
@@ -113,6 +114,47 @@ def test_whole_sheet_rule():
     # another area (no shared grid intersection) is never compared
     far = _digest("T", [_lab(k, existing=True) for k in LOADS], grids=("7", "8", "J"))
     assert reconcile.reconcile({"l": landlord, "t": far})["l"].matched == 0
+
+
+def test_whole_sheet_rule_never_takes_out_a_sheet_that_may_be_in_scope():
+    """The same repeats, but the existing side or the sheet itself says the new work is ours:
+    the sheet stays in (its runs go to review instead, below)."""
+    landlord = _digest("L", [_lab(k) for k in LOADS])
+    tenant = [_lab(k, existing=True) for k in LOADS[:4]] + [_lab(("CW", '1"', ""))]
+
+    def held(new, *others):
+        r = reconcile.reconcile({"l": new, **{f"t{i}": d for i, d in enumerate(others)}})["l"]
+        assert r.matched_loaded == 4 and not r.whole_sheet
+        return r.held
+
+    # replacement in kind: an existing-conditions plan (title EXISTING), or a plan whose notes
+    # say the work is removed / replaced in kind, beside the new-work plan of the same runs
+    assert held(landlord, _digest("T", [{**lb, "record": True} for lb in tenant])) == "replacement"
+    assert held(landlord, _digest("T", tenant, removal=True)) == "replacement"
+    # ... unless another plan of the area draws them as existing without saying so
+    r = reconcile.reconcile({"l": landlord, "t": _digest("T", tenant, removal=True), "u": _digest("U", tenant)})["l"]
+    assert r.whole_sheet and r.others == ["U"] and r.confirmed == 4
+    # the sheet letters existing pipe itself: it told new from existing on purpose
+    own = _digest("L", landlord["labels"] + [_lab(("GAS", '2"', ""), existing=True),
+                                             _lab(("CW", '2"', ""), existing=True)])
+    assert held(own, _digest("T", tenant)) == "own_existing"
+    # phased work or a bid alternate, named on the sheet or on another sheet of its area
+    assert held(_digest("L", landlord["labels"], phased=True), _digest("T", tenant)) == "phased"
+    assert held(landlord, _digest("T", tenant, phased=True)) == "phased"
+    # the landlord case itself still holds
+    r = reconcile.reconcile({"l": landlord, "t": _digest("T", tenant)})["l"]
+    assert r.whole_sheet and r.held is None and r.confirmed == 4
+
+
+@pytest.mark.parametrize("title, existing, phased", [
+    ("EXISTING MECHANICAL PLAN", True, False), ("MECHANICAL PLAN - EXISTING CONDITIONS", True, False),
+    ("EXISTING AND NEW WORK PLAN", False, False), ("MECHANICAL PLAN", False, False),
+    ("PHASE 1 PLUMBING PLAN", False, True), ("PLUMBING PLAN - ADD ALTERNATE 2", False, True),
+    ("PLUMBING PLAN - ALT. #1", False, True), ("PLUMBING PLAN", False, False), (None, False, False),
+])
+def test_existing_and_phased_titles(title, existing, phased):
+    assert reconcile.is_existing_title(title) is existing
+    assert reconcile.is_phased_title(title) is phased
 
 
 def test_an_existing_label_without_its_load_does_not_confirm_a_loaded_one():
@@ -157,6 +199,9 @@ def test_digest_marks_demolition_by_title_phrase_and_prefix():
     demo = {tuple(lb["ids"]): lb["demo"] for lb in d["labels"]}
     assert demo == {(1,): True, (3,): False, (4,): True, (5,): True}
     assert d["number"] == "M1.0" and d["grids"] == []
+    assert d["removal"] is True and d["phased"] is False and not any(lb["record"] for lb in d["labels"])
+    d = reconcile.sheet_digest(_page(texts[2:3]), views, labs[1:2], NS(sheet_number="M1.0", title="EXISTING PLAN"))
+    assert d["removal"] is False and [lb["record"] for lb in d["labels"]] == [True]
     # a sheet titled as a demolition plan: everything on it
     d = reconcile.sheet_digest(_page(texts), views, labs, NS(sheet_number="M1.0D", title="MECHANICAL DEMOLITION PLAN"))
     assert all(lb["demo"] for lb in d["labels"])
