@@ -119,6 +119,7 @@ FITTING_TYPES: dict[str, str] = {
     "coupling": "Coupling",
     "valve": "Valve",
     "transition": "Transition",
+    "vtr": "Vent through roof (VTR)",  # a stack's roof termination (app.takeoff.vertical_drops)
     # In-line components: drawn ON a pipe, they take its system and size (app.pipeline.components).
     "gate_valve": "Gate valve",
     "ball_valve": "Ball valve",
