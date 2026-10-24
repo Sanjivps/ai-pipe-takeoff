@@ -193,7 +193,11 @@ class TestClassifications:
         tee = next(r for r in fits if r["Fitting"] == "Tee")
         assert (tee["System Code"], tee["Size"], tee["Branch / Reduced"]) == ("SAN", '4"', '2"')
         head, fixtures = table("Fixtures")
-        assert "Tag" in head and "Type Code" not in head and {r["Tag"] for r in fixtures} == {"WC", "FD"}
+        assert "Tag" in head and "Type Code" not in head and {r["Tag"] for r in fixtures} == {"WC"}
+        assert {r["Sub-category"] for r in fixtures} == {"Fixture"}
+        head, specialties = table("Valves & Specialties")  # a floor drain is a specialty
+        assert {"Kind", "System", "Size", "Item", "Tag"} <= set(head) and {r["Tag"] for r in specialties} == {"FD"}
+        assert "Material" in table("Fittings")[0] and "Material" in table("Hangers")[0]
         head, hangers = table("Hangers")
         assert "System Code" in head and all(r["System Code"] for r in hangers)
         head, _ = table("Items")

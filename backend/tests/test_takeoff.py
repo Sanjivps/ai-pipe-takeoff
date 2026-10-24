@@ -667,7 +667,7 @@ class TestXlsx:
     def test_workbook_structure_and_values(self, sample):
         t = sample["takeoff"]
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Client TI", sample["sheets"])))
-        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
+        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Valves & Specialties", "Fixtures", "Hangers", "By Sheet", "Sheets"]
 
         pipe_ws = wb["Pipe"]
         headers = [c.value for c in pipe_ws[1]]
@@ -728,7 +728,7 @@ class TestXlsx:
     def test_empty_takeoff_still_has_every_tab(self):
         t = build_takeoff("p", [], [], [], [], settings())
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Empty", [])))
-        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
+        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Valves & Specialties", "Fixtures", "Hangers", "By Sheet", "Sheets"]
         assert wb["Pipe"]["A2"].value == "No items"
 
 

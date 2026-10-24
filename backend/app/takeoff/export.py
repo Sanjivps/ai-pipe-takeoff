@@ -6,7 +6,10 @@ download headers.
 * :func:`to_csv` — one row per :class:`~app.schemas.TakeoffLine`, UTF-8 with a
   BOM so Excel opens it with the right encoding.
 * :func:`to_xlsx` — an estimator-ready workbook: ``Summary`` (totals, LF by
-  system, review notes), ``Pipe``, ``Fittings``, ``Fixtures``, ``Hangers``,
+  system, review notes), ``Pipe``, ``Fittings``, ``Valves & Specialties`` (valves and in-line
+  components; cleanouts, drains, arresters, trap primers ...: lines of group
+  ``valves_specialties``), ``Fixtures`` (fixtures, equipment and connections by others),
+  ``Hangers``,
   ``By Sheet`` (every takeoff line's quantity on each sheet, from
   ``TakeoffLine.by_sheet``) and a ``Sheets`` index. Header styling, frozen headers, autofilters, number formats
   and totals rows (static values, so previews that never evaluate formulas
@@ -96,6 +99,17 @@ def _date_text(dt: datetime) -> str:
 
 
 _CATEGORY_TITLES = {"pipe": "Pipe", "fitting": "Fitting", "fixture": "Fixture", "hanger": "Hanger"}
+#: Where an estimator lists a line (the workbook tab): its category's, or Valves & Specialties.
+_LIST_TITLES = {"pipe": "Pipe", "fitting": "Fittings", "fixture": "Fixtures", "hanger": "Hangers"}
+VALVES_TAB = "Valves & Specialties"
+_SUBCATEGORY_TITLES = {"fixture": "Fixture", "equipment": "Equipment", "specialty": "Specialty",
+                       "by_others": "Connection to equipment by others"}
+
+
+def _list_title(line: TakeoffLine) -> str:
+    if getattr(line, "group", None) == "valves_specialties":
+        return VALVES_TAB
+    return _LIST_TITLES.get(line.category, line.category)
 
 # =============================================================================== CSV
 
@@ -119,6 +133,10 @@ CSV_COLUMNS: tuple[str, ...] = (
     "Extended Cost",
     "Existing",
     "Sheets",
+    "List",
+    "Sub-category",
+    "Needs Data",
+    "Basis",
 )
 _COST_COLUMNS = frozenset({"Unit Cost", "Extended Cost"})
 
@@ -175,6 +193,10 @@ def to_csv(t: Takeoff, *, pricing: bool = True, comment_lines: Sequence[str] = (
             "Extended Cost": _money_text(line.extended_cost),
             "Existing": "Yes" if line.existing else "No",
             "Sheets": _csv_text(", ".join(line.sheets)),
+            "List": _list_title(line),
+            "Sub-category": _SUBCATEGORY_TITLES.get(line.subcategory or "", ""),
+            "Needs Data": _csv_text(line.needs_data),
+            "Basis": _csv_text(line.basis),
         }
         writer.writerow([row[c] for c in columns])
     return buf.getvalue().encode("utf-8-sig")
@@ -319,6 +341,7 @@ _PIPE_COLS: tuple[_Col, ...] = (
     _Col("Unit Cost ($/LF)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
+    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
     _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # vertical riser pipe: floors and elevations
 )
 
@@ -328,40 +351,66 @@ _FITTING_COLS: tuple[_Col, ...] = (
     _Col("Fitting", lambda ln: _fitting_type_name(ln)),
     _Col("Size", lambda ln: ln.size_label, width=9),
     _Col("Branch / Reduced", lambda ln: ln.size2_label, width=12),
+    _Col("Material", lambda ln: ln.material),
     _Col("Description", lambda ln: ln.description),
     _Col("Existing", lambda ln: _yes(ln.existing), width=10),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
+    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
     _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # couplings: sticks + fitting ends per material rule
+)
+
+#: Valves (sized by the line they sit on) and specialties, apart from fittings and fixtures.
+_VALVE_COLS: tuple[_Col, ...] = (
+    _Col("Kind", lambda ln: "Valve / in-line" if ln.category == "fitting" else "Specialty", width=14),
+    _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
+    _Col("Size", lambda ln: ln.size_label, width=9),
+    _Col("Item", lambda ln: ln.description),
+    _Col("Tag", lambda ln: ln.tag, width=9),
+    _Col("Existing", lambda ln: _yes(ln.existing), width=10),
+    _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
+    _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
+    _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
+    _Col("Sheets", _sheets_text),
+    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
 )
 
 _FIXTURE_COLS: tuple[_Col, ...] = (
     _Col("Fixture", lambda ln: ln.description),
     _Col("Tag", lambda ln: ln.tag, width=9),
+    _Col("Sub-category", lambda ln: _SUBCATEGORY_TITLES.get(getattr(ln, "subcategory", None) or "")),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
+    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
 )
 
 _HANGER_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
     _Col("System Code", lambda ln: ln.system, width=11),
     _Col("Size", lambda ln: ln.size_label, width=9),
+    _Col("Material", lambda ln: ln.material),
     _Col("Description", lambda ln: ln.description),
     _Col("Existing", lambda ln: _yes(ln.existing), width=10),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Sheets", _sheets_text),
+    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
+    _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # spacing rule, LF below the slab
 )
 
 
 def _basis_cols(cols: Sequence[_Col], lines: Sequence[TakeoffLine]) -> tuple[_Col, ...]:
-    """The Basis column only when a line of the tab has one (vertical pipe, couplings)."""
-    if any(getattr(line, "basis", None) for line in lines):
-        return tuple(cols)
-    return tuple(c for c in cols if c.header != "Basis")
+    """The Basis and Needs Data columns only when a line of the tab has one (vertical pipe,
+    couplings, hangers; lines with no system or size)."""
+    drop = set()
+    if not any(getattr(line, "basis", None) for line in lines):
+        drop.add("Basis")
+    if not any(getattr(line, "needs_data", None) for line in lines):
+        drop.add("Needs Data")
+    return tuple(c for c in cols if c.header not in drop)
 
 
 def _priced_cols(cols: Sequence[_Col], pricing: bool) -> tuple[_Col, ...]:
@@ -402,17 +451,16 @@ def to_xlsx(
     summary = wb.active
     summary.title = "Summary"
     by_category: dict[str, list[TakeoffLine]] = defaultdict(list)
+    by_list: dict[str, list[TakeoffLine]] = defaultdict(list)
     for line in t.lines:
         by_category[line.category].append(line)
+        by_list[_list_title(line)].append(line)
 
     stamp = approval_stamp(approval if approval is not None else getattr(t, "approval", None))
     _write_summary(summary, t, project_name, by_category, pricing=pricing, stamp=stamp)
-    _write_table(wb.create_sheet("Pipe"), _basis_cols(_priced_cols(_PIPE_COLS, pricing), by_category["pipe"]),
-                 by_category["pipe"])
-    _write_table(wb.create_sheet("Fittings"),
-                 _basis_cols(_priced_cols(_FITTING_COLS, pricing), by_category["fitting"]), by_category["fitting"])
-    _write_table(wb.create_sheet("Fixtures"), _priced_cols(_FIXTURE_COLS, pricing), by_category["fixture"])
-    _write_table(wb.create_sheet("Hangers"), _HANGER_COLS, by_category["hanger"])
+    for title, cols in (("Pipe", _PIPE_COLS), ("Fittings", _FITTING_COLS), (VALVES_TAB, _VALVE_COLS),
+                        ("Fixtures", _FIXTURE_COLS), ("Hangers", _HANGER_COLS)):
+        _write_table(wb.create_sheet(title), _basis_cols(_priced_cols(cols, pricing), by_list[title]), by_list[title])
     _write_by_sheet(wb.create_sheet("By Sheet"), t, sheets, labels)
     _write_sheet_index(wb.create_sheet("Sheets"), t, sheets, labels)
     if item_rows is not None:
@@ -484,12 +532,25 @@ def _write_summary(
     ]
     if existing_ft > 0:
         info.append(("  of which existing (LF)", existing_ft, _FMT_FT))
+    needs = getattr(t.summary, "needs_data_pipe_ft", 0.0) or 0.0
+    if needs > 0:
+        info += [
+            ("  confirmed (LF)", t.summary.confirmed_pipe_ft, _FMT_FT),
+            ("  needs data: no system, size or height (LF)", needs, _FMT_FT),
+        ]
+    valves = getattr(t.summary, "valves_specialties", 0) or 0
     info += [
-        ("Fittings (EA)", t.summary.fittings, _FMT_EA),
+        ("Fittings (EA)", t.summary.fittings - sum(int(round(ln.quantity)) for ln in by_category.get("fitting", [])
+                                                 if getattr(ln, "group", None) == "valves_specialties"), _FMT_EA),
+        ("Valves & specialties (EA)", valves, _FMT_EA),
         ("Couplings, computed (EA)", t.summary.couplings, _FMT_EA),
-        ("Fixtures (EA)", t.summary.fixtures, _FMT_EA),
+        ("Fixtures and equipment (EA)", t.summary.fixtures - sum(
+            int(round(ln.quantity)) for ln in by_category.get("fixture", [])
+            if getattr(ln, "group", None) == "valves_specialties"), _FMT_EA),
         ("Hangers / supports (EA)", hangers, _FMT_EA),
     ]
+    if getattr(t.summary, "needs_data_lines", 0):
+        info.append(("Lines that need data", t.summary.needs_data_lines, _FMT_EA))
     if pricing and t.summary.total_cost is not None:
         info.append(("Total priced cost", t.summary.total_cost, _FMT_MONEY))
 
