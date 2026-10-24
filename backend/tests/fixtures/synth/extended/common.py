@@ -128,6 +128,22 @@ COUPLING_RULES: dict[str, tuple[float, bool]] = {
 }
 
 
+# ----------------------------------------------------------------------------- hangers
+#: Horizontal hanger spacing (ft) by material and size, the International Plumbing Code's
+#: maxima (Table 308.5): material -> [(largest size in that band, spacing)]. Pipe below grade
+#: (under the slab) is bedded, not hung. See the package docstring.
+HANGER_SPACING: dict[str, list[tuple[float, float]]] = {
+    "CI_NOHUB": [(99.0, 10.0)],
+    "PVC_SCH40": [(99.0, 4.0)],
+    "CU_L": [(1.25, 6.0), (99.0, 10.0)],
+    "STEEL_SCH40": [(99.0, 12.0)],
+}
+
+
+def hanger_spacing(material: str, size_in: float) -> float:
+    return next(sp for top, sp in HANGER_SPACING[material] if size_in <= top)
+
+
 def fitting_ends(ftype: str, size_in: float, size2_in: Optional[float]) -> list[float]:
     """Nominal size of every pipe end a fitting joins (one no-hub coupling each)."""
     s2 = size_in if size2_in is None else size2_in

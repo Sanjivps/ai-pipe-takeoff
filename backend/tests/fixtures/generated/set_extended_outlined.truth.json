@@ -827,7 +827,8 @@
       "cw_js",
       "cw_w"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 333.0,
@@ -843,7 +844,8 @@
       "san_bldg",
       "san_js"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 337.05,
@@ -859,7 +861,8 @@
       "hw_js",
       "hw_w"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 379.8,
@@ -875,7 +878,8 @@
       "gas_e",
       "gas_wh"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "STEEL_SCH40"
     },
     {
      "x": 387.0,
@@ -891,7 +895,8 @@
       "san_bldg",
       "san_fd1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 391.5,
@@ -907,7 +912,8 @@
       "cw_w",
       "cw_wh"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 396.0,
@@ -922,7 +928,8 @@
      "pipe_ids": [
       "gas_wh"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "STEEL_SCH40"
     },
     {
      "x": 400.5,
@@ -939,7 +946,8 @@
       "hw_e",
       "hw_w"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 417.6,
@@ -954,7 +962,8 @@
      "pipe_ids": [
       "hwr"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 417.6,
@@ -969,7 +978,8 @@
      "pipe_ids": [
       "hwr"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 432.0,
@@ -984,7 +994,8 @@
      "pipe_ids": [
       "hw_e"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 432.0,
@@ -999,7 +1010,8 @@
      "pipe_ids": [
       "hw_e"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 442.8,
@@ -1014,7 +1026,8 @@
      "pipe_ids": [
       "cw_rise"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 442.8,
@@ -1031,7 +1044,8 @@
       "cw_svc",
       "cw_w"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 453.6,
@@ -1046,7 +1060,8 @@
      "pipe_ids": [
       "cw_svc"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 601.2,
@@ -1061,7 +1076,8 @@
      "pipe_ids": [
       "st_main"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 601.2,
@@ -1076,7 +1092,8 @@
      "pipe_ids": [
       "st_main"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 630.0,
@@ -1091,7 +1108,8 @@
      "pipe_ids": [
       "san_bldg"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 720.0,
@@ -1106,7 +1124,8 @@
      "pipe_ids": [
       "st_main"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     }
    ],
    "fixtures": [
@@ -4772,7 +4791,8 @@
      "pipe_ids": [
       "cw_rr2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 308.2,
@@ -4788,7 +4808,8 @@
       "cw_rr2",
       "cw_wcw1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 308.2,
@@ -4804,7 +4825,8 @@
       "cw_rr2",
       "cw_ur"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 308.2,
@@ -4820,7 +4842,8 @@
       "cw_rr2",
       "cw_wcw2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 308.2,
@@ -4836,7 +4859,8 @@
       "cw_lvm",
       "cw_rr2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 308.2,
@@ -4852,7 +4876,8 @@
       "cw_lvw",
       "cw_rr2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 308.2,
@@ -4868,7 +4893,8 @@
       "cw_rr1",
       "cw_rr2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 312.7,
@@ -4883,7 +4909,8 @@
      "pipe_ids": [
       "hw_rr2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 312.7,
@@ -4899,7 +4926,8 @@
       "hw_lvw",
       "hw_rr2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 312.7,
@@ -4915,7 +4943,8 @@
       "hw_rr1",
       "hw_rr2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 320.8,
@@ -4930,7 +4959,8 @@
      "pipe_ids": [
       "san_stack"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -4946,7 +4976,8 @@
       "san_stack",
       "san_wcm1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -4962,7 +4993,8 @@
       "san_stack",
       "san_wcw1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -4978,7 +5010,8 @@
       "san_stack",
       "san_ur"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -4994,7 +5027,8 @@
       "san_fdm",
       "san_stack"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -5010,7 +5044,8 @@
       "san_stack",
       "san_wcw2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -5026,7 +5061,8 @@
       "san_fdw",
       "san_stack"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -5042,7 +5078,8 @@
       "san_lvm",
       "san_stack"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -5058,7 +5095,8 @@
       "san_lvw",
       "san_stack"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 320.8,
@@ -5073,7 +5111,8 @@
      "pipe_ids": [
       "san_stack"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 332.5,
@@ -5089,7 +5128,8 @@
       "vent_h1",
       "vent_wcm1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CI_NOHUB"
     },
     {
      "x": 332.5,
@@ -5105,7 +5145,8 @@
       "vent_h1",
       "vent_wcw1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CI_NOHUB"
     },
     {
      "x": 332.5,
@@ -5121,7 +5162,8 @@
       "vent_h1",
       "vent_ur"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CI_NOHUB"
     },
     {
      "x": 332.5,
@@ -5137,7 +5179,8 @@
       "vent_h1",
       "vent_wcw2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CI_NOHUB"
     },
     {
      "x": 332.5,
@@ -5153,7 +5196,8 @@
       "vent_h1",
       "vent_h2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CI_NOHUB"
     },
     {
      "x": 332.5,
@@ -5168,7 +5212,8 @@
      "pipe_ids": [
       "vent_h2"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CI_NOHUB"
     },
     {
      "x": 400.0,
@@ -5184,7 +5229,8 @@
       "san_ewc",
       "san_stack"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "PVC_SCH40"
     },
     {
      "x": 407.2,
@@ -5200,7 +5246,8 @@
       "cw_ewc",
       "cw_rr1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 522.4,
@@ -5215,7 +5262,8 @@
      "pipe_ids": [
       "hw_rr1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 522.4,
@@ -5231,7 +5279,8 @@
       "hw_rr1",
       "hwr_in"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 522.4,
@@ -5246,7 +5295,8 @@
      "pipe_ids": [
       "hw_rr1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 529.6,
@@ -5261,7 +5311,8 @@
      "pipe_ids": [
       "cw_rr1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 529.6,
@@ -5276,7 +5327,8 @@
      "pipe_ids": [
       "cw_rr1"
      ],
-     "level": "LEVEL 1"
+     "level": "LEVEL 1",
+     "material": "CU_L"
     },
     {
      "x": 838.2,
@@ -5291,7 +5343,8 @@
      "pipe_ids": [
       "cw2_rr2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 838.2,
@@ -5307,7 +5360,8 @@
       "cw2_rr2",
       "cw2_wcw1"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 838.2,
@@ -5323,7 +5377,8 @@
       "cw2_rr2",
       "cw2_ur"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 838.2,
@@ -5339,7 +5394,8 @@
       "cw2_rr2",
       "cw2_wcw2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 838.2,
@@ -5355,7 +5411,8 @@
       "cw2_lvm",
       "cw2_rr2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 838.2,
@@ -5371,7 +5428,8 @@
       "cw2_lvw",
       "cw2_rr2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 838.2,
@@ -5387,7 +5445,8 @@
       "cw2_rr1",
       "cw2_rr2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 842.7,
@@ -5402,7 +5461,8 @@
      "pipe_ids": [
       "hw2_rr2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 842.7,
@@ -5418,7 +5478,8 @@
       "hw2_lvw",
       "hw2_rr2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 842.7,
@@ -5434,7 +5495,8 @@
       "hw2_rr1",
       "hw2_rr2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 850.8,
@@ -5449,7 +5511,8 @@
      "pipe_ids": [
       "san2_stack"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 850.8,
@@ -5465,7 +5528,8 @@
       "san2_stack",
       "san2_wcm1"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 850.8,
@@ -5481,7 +5545,8 @@
       "san2_stack",
       "san2_wcw1"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 850.8,
@@ -5497,7 +5562,8 @@
       "san2_stack",
       "san2_ur"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 850.8,
@@ -5513,7 +5579,8 @@
       "san2_stack",
       "san2_wcw2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 850.8,
@@ -5529,7 +5596,8 @@
       "san2_lvm",
       "san2_stack"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 850.8,
@@ -5545,7 +5613,8 @@
       "san2_lvw",
       "san2_stack"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 862.5,
@@ -5560,7 +5629,8 @@
      "pipe_ids": [
       "vent2_h"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 862.5,
@@ -5576,7 +5646,8 @@
       "vent2_h",
       "vent2_wcm1"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 862.5,
@@ -5592,7 +5663,8 @@
       "vent2_h",
       "vent2_wcw1"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 862.5,
@@ -5608,7 +5680,8 @@
       "vent2_h",
       "vent2_ur"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     },
     {
      "x": 862.5,
@@ -5624,7 +5697,8 @@
       "vent2_h",
       "vent2_wcw2"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CI_NOHUB"
     }
    ],
    "fixtures": [
@@ -8123,7 +8197,8 @@
      "pipe_ids": [
       "hw2_m"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 432.0,
@@ -8138,7 +8213,8 @@
      "pipe_ids": [
       "hw2_m"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 442.8,
@@ -8153,7 +8229,8 @@
      "pipe_ids": [
       "cw2_m"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     },
     {
      "x": 442.8,
@@ -8168,7 +8245,8 @@
      "pipe_ids": [
       "cw2_m"
      ],
-     "level": "LEVEL 2"
+     "level": "LEVEL 2",
+     "material": "CU_L"
     }
    ],
    "fixtures": [],
@@ -9725,7 +9803,8 @@
       "riser_ws1",
       "riser_ws1_1"
      ],
-     "level": null
+     "level": null,
+     "material": "CI_NOHUB"
     },
     {
      "x": 246.0,
@@ -9741,7 +9820,8 @@
       "riser_ws1",
       "riser_ws1_2"
      ],
-     "level": null
+     "level": null,
+     "material": "CI_NOHUB"
     },
     {
      "x": 361.0,
@@ -9757,7 +9837,8 @@
       "riser_vs1",
       "riser_vs1_1"
      ],
-     "level": null
+     "level": null,
+     "material": "CI_NOHUB"
     },
     {
      "x": 476.0,
@@ -9773,7 +9854,8 @@
       "riser_vs2",
       "riser_vs2_2"
      ],
-     "level": null
+     "level": null,
+     "material": "CI_NOHUB"
     },
     {
      "x": 591.0,
@@ -9789,7 +9871,8 @@
       "riser_sr1",
       "riser_sr1_1"
      ],
-     "level": null
+     "level": null,
+     "material": "CI_NOHUB"
     },
     {
      "x": 706.0,
@@ -9805,7 +9888,8 @@
       "riser_wr1",
       "riser_wr1_1"
      ],
-     "level": null
+     "level": null,
+     "material": "CU_L"
     },
     {
      "x": 706.0,
@@ -9821,7 +9905,8 @@
       "riser_wr1",
       "riser_wr1_2"
      ],
-     "level": null
+     "level": null,
+     "material": "CU_L"
     },
     {
      "x": 821.0,
@@ -9837,7 +9922,8 @@
       "riser_wr2",
       "riser_wr2_1"
      ],
-     "level": null
+     "level": null,
+     "material": "CU_L"
     },
     {
      "x": 821.0,
@@ -9853,7 +9939,8 @@
       "riser_wr2",
       "riser_wr2_2"
      ],
-     "level": null
+     "level": null,
+     "material": "CU_L"
     }
    ],
    "fixtures": [],
@@ -11267,6 +11354,218 @@
     "STEEL_SCH40|GAS|0.75": 1
    },
    "total": 96
+  },
+  "fittings_by_material_type_system_size": {
+   "CI_NOHUB|elbow_90|SAN|4": 1,
+   "CI_NOHUB|elbow_90|VENT|2": 3,
+   "CI_NOHUB|elbow_90|VENT|3": 1,
+   "CI_NOHUB|reducer|VENT|3": 1,
+   "CI_NOHUB|tee|SAN|4": 6,
+   "CI_NOHUB|tee|VENT|2": 6,
+   "CU_L|elbow_90|CW|1": 2,
+   "CU_L|elbow_90|CW|1.25": 7,
+   "CU_L|elbow_90|CW|2": 1,
+   "CU_L|elbow_90|HWR|0.5": 2,
+   "CU_L|elbow_90|HW|0.5": 2,
+   "CU_L|elbow_90|HW|0.75": 8,
+   "CU_L|tee|CW|1": 10,
+   "CU_L|tee|CW|1.25": 3,
+   "CU_L|tee|CW|2": 1,
+   "CU_L|tee|HW|0.5": 2,
+   "CU_L|tee|HW|0.75": 3,
+   "PVC_SCH40|elbow_90|SAN|4": 3,
+   "PVC_SCH40|elbow_90|STORM|4": 3,
+   "PVC_SCH40|tee|SAN|4": 11,
+   "STEEL_SCH40|elbow_90|GAS|0.75": 1,
+   "STEEL_SCH40|elbow_90|GAS|1": 1
+  },
+  "hangers": {
+   "rule": {
+    "CI_NOHUB": [
+     {
+      "max_size_in": 99.0,
+      "spacing_ft": 10.0
+     }
+    ],
+    "CU_L": [
+     {
+      "max_size_in": 1.25,
+      "spacing_ft": 6.0
+     },
+     {
+      "max_size_in": 99.0,
+      "spacing_ft": 10.0
+     }
+    ],
+    "PVC_SCH40": [
+     {
+      "max_size_in": 99.0,
+      "spacing_ft": 4.0
+     }
+    ],
+    "STEEL_SCH40": [
+     {
+      "max_size_in": 99.0,
+      "spacing_ft": 12.0
+     }
+    ]
+   },
+   "below_grade_lf_not_hung": 208.19,
+   "rows": [
+    {
+     "material": "CI_NOHUB",
+     "system": "SAN",
+     "size_in": 2,
+     "lf": 6.5,
+     "spacing_ft": 10.0,
+     "hangers": 1,
+     "basis": "ceil(6.50 LF / 10 ft) = 1"
+    },
+    {
+     "material": "CI_NOHUB",
+     "system": "SAN",
+     "size_in": 3,
+     "lf": 8.1,
+     "spacing_ft": 10.0,
+     "hangers": 1,
+     "basis": "ceil(8.10 LF / 10 ft) = 1"
+    },
+    {
+     "material": "CI_NOHUB",
+     "system": "SAN",
+     "size_in": 4,
+     "lf": 9.8,
+     "spacing_ft": 10.0,
+     "hangers": 1,
+     "basis": "ceil(9.80 LF / 10 ft) = 1"
+    },
+    {
+     "material": "CI_NOHUB",
+     "system": "VENT",
+     "size_in": 1.5,
+     "lf": 4.7,
+     "spacing_ft": 10.0,
+     "hangers": 1,
+     "basis": "ceil(4.70 LF / 10 ft) = 1"
+    },
+    {
+     "material": "CI_NOHUB",
+     "system": "VENT",
+     "size_in": 2,
+     "lf": 21.92,
+     "spacing_ft": 10.0,
+     "hangers": 3,
+     "basis": "ceil(21.92 LF / 10 ft) = 3"
+    },
+    {
+     "material": "CI_NOHUB",
+     "system": "VENT",
+     "size_in": 3,
+     "lf": 4.6,
+     "spacing_ft": 10.0,
+     "hangers": 1,
+     "basis": "ceil(4.60 LF / 10 ft) = 1"
+    },
+    {
+     "material": "CU_L",
+     "system": "CW",
+     "size_in": 0.5,
+     "lf": 7.82,
+     "spacing_ft": 6.0,
+     "hangers": 2,
+     "basis": "ceil(7.82 LF / 6 ft) = 2"
+    },
+    {
+     "material": "CU_L",
+     "system": "CW",
+     "size_in": 0.75,
+     "lf": 16.764,
+     "spacing_ft": 6.0,
+     "hangers": 3,
+     "basis": "ceil(16.76 LF / 6 ft) = 3"
+    },
+    {
+     "material": "CU_L",
+     "system": "CW",
+     "size_in": 1,
+     "lf": 34.6,
+     "spacing_ft": 6.0,
+     "hangers": 6,
+     "basis": "ceil(34.60 LF / 6 ft) = 6"
+    },
+    {
+     "material": "CU_L",
+     "system": "CW",
+     "size_in": 1.25,
+     "lf": 78.0,
+     "spacing_ft": 6.0,
+     "hangers": 13,
+     "basis": "ceil(78.00 LF / 6 ft) = 13"
+    },
+    {
+     "material": "CU_L",
+     "system": "CW",
+     "size_in": 2,
+     "lf": 9.53,
+     "spacing_ft": 10.0,
+     "hangers": 1,
+     "basis": "ceil(9.53 LF / 10 ft) = 1"
+    },
+    {
+     "material": "CU_L",
+     "system": "HW",
+     "size_in": 0.5,
+     "lf": 13.0,
+     "spacing_ft": 6.0,
+     "hangers": 3,
+     "basis": "ceil(13.00 LF / 6 ft) = 3"
+    },
+    {
+     "material": "CU_L",
+     "system": "HW",
+     "size_in": 0.75,
+     "lf": 82.444,
+     "spacing_ft": 6.0,
+     "hangers": 14,
+     "basis": "ceil(82.44 LF / 6 ft) = 14"
+    },
+    {
+     "material": "CU_L",
+     "system": "HWR",
+     "size_in": 0.5,
+     "lf": 20.45,
+     "spacing_ft": 6.0,
+     "hangers": 4,
+     "basis": "ceil(20.45 LF / 6 ft) = 4"
+    },
+    {
+     "material": "STEEL_SCH40",
+     "system": "GAS",
+     "size_in": 0.75,
+     "lf": 2.65,
+     "spacing_ft": 12.0,
+     "hangers": 1,
+     "basis": "ceil(2.65 LF / 12 ft) = 1"
+    }
+   ],
+   "by_material_system_size": {
+    "CI_NOHUB|SAN|2": 1,
+    "CI_NOHUB|SAN|3": 1,
+    "CI_NOHUB|SAN|4": 1,
+    "CI_NOHUB|VENT|1.5": 1,
+    "CI_NOHUB|VENT|2": 3,
+    "CI_NOHUB|VENT|3": 1,
+    "CU_L|CW|0.5": 2,
+    "CU_L|CW|0.75": 3,
+    "CU_L|CW|1": 6,
+    "CU_L|CW|1.25": 13,
+    "CU_L|CW|2": 1,
+    "CU_L|HW|0.5": 3,
+    "CU_L|HW|0.75": 14,
+    "CU_L|HWR|0.5": 4,
+    "STEEL_SCH40|GAS|0.75": 1
+   },
+   "total": 55
   },
   "fixture_connection_count": 48,
   "schedule_mismatches": [

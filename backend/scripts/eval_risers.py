@@ -16,7 +16,11 @@ LLM disabled), lets the real pipeline analyze it, reads the results back through
   ``extended.vertical_lf_by_system_size``;
 * couplings per system / size and material family (takeoff lines of item type
   ``coupling``) vs. ``extended.couplings`` (the materials come from the drawings through
-  the material rules, so a family mismatch there shows here too).
+  the material rules, so a family mismatch there shows here too);
+* fittings per material family, type, system and size vs.
+  ``extended.fittings_by_material_type_system_size`` (each fitting has its pipe's material);
+* hangers per material family, system and size vs. ``extended.hangers`` (the default
+  per-material spacing, no hangers below grade).
 
     backend/.venv/bin/python backend/scripts/eval_risers.py                       # set_extended
     backend/.venv/bin/python backend/scripts/eval_risers.py set_extended_outlined --json out.json
@@ -150,6 +154,33 @@ def score(truth: dict, run) -> dict:
         "differences": {k: (want_cf.get(k, 0), got_cf.get(k, 0)) for k in set(want_cf) | set(got_cf)
                         if want_cf.get(k, 0) != got_cf.get(k, 0)},
     }
+    # Track I: fittings carry their pipe's material; hangers per material at its spacing, none below grade
+    ext = truth["extended"]
+    if "fittings_by_material_type_system_size" in ext:
+        want_f, got_f = Counter(), Counter()
+        for k, n in ext["fittings_by_material_type_system_size"].items():
+            mat, ftype, system, size = k.split("|")
+            want_f[_key(FAMILY[mat], ftype, system, float(size))] += n
+        for line in t["lines"]:
+            if line["category"] == "fitting" and line.get("item_type") not in COMPONENT_TYPES and not line.get("basis"):
+                got_f[_key(_family(line.get("material")), line["item_type"], line["system"],
+                           float(line["size_in"] or 0))] += int(line["quantity"])
+        matched = sum(min(n, got_f.get(k, 0)) for k, n in want_f.items())
+        out["fitting_materials"] = {"truth": sum(want_f.values()), "matching": matched,
+                                    "differences": {k: (want_f.get(k, 0), got_f.get(k, 0)) for k in set(want_f) | set(got_f)
+                                                    if want_f.get(k, 0) != got_f.get(k, 0)}}
+    if "hangers" in ext:
+        want_h, got_h = Counter(), Counter()
+        for row in ext["hangers"]["rows"]:
+            want_h[_key(FAMILY[row["material"]], row["system"], float(row["size_in"]))] += row["hangers"]
+        for line in t["lines"]:
+            if line["category"] == "hanger" and not line.get("existing"):
+                got_h[_key(_family(line.get("material")), line["system"], float(line["size_in"] or 0))] += int(
+                    line["quantity"])
+        out["hangers"] = {"truth_total": sum(want_h.values()), "takeoff_total": sum(got_h.values()),
+                          "rows_matching": sum(1 for k, v in want_h.items() if got_h.get(k) == v), "rows": len(want_h),
+                          "differences": {k: (want_h.get(k, 0), got_h.get(k, 0)) for k in set(want_h) | set(got_h)
+                                          if want_h.get(k, 0) != got_h.get(k, 0)}}
     out["seconds"] = round(run.seconds, 1)
     return out
 

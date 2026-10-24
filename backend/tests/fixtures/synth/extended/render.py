@@ -24,8 +24,8 @@ from ..context import SheetContext
 from ..frame import SHEET_SIZES
 from ..geom import r3
 from ..truth import PageTruth, set_truth, size_key
-from .common import (COUPLING_RULES, ELEVATION, LABEL_MATERIAL, LEVELS, MATERIAL_NAMES, MATERIAL_RULES, RISERS,
-                     fitting_ends, location_for, stick_count)
+from .common import (COUPLING_RULES, ELEVATION, HANGER_SPACING, LABEL_MATERIAL, LEVELS, MATERIAL_NAMES, MATERIAL_RULES,
+                     RISERS, fitting_ends, hanger_spacing, location_for, stick_count)
 
 SCHEMA = "synth-extended/1"
 
@@ -118,6 +118,9 @@ def _extend_page(pg: dict[str, Any], sd: ExtSheet, truth: PageTruth) -> None:
         lab["material"] = label_material(lab["text"])
     for f in pg["fittings"]:
         f["level"] = levels.get(f["view_index"])
+        # the material of the pipe it joins (riser views: the risers are above grade)
+        f["material"] = MATERIAL_RULES[(f["system"], location_for(f["level"], f["system"]) if f["level"]
+                                        else "above_grade")][0]
     for fx in pg["fixtures"]:
         fx["level"] = levels.get(fx["view_index"])
     ref = pg.get("extra", {}).get("reference_only")
@@ -189,6 +192,26 @@ def extended_block(pages: list[dict[str, Any]]) -> dict[str, Any]:
             "basis": (f"ceil({lf:.2f} LF / {stick:g} ft) = {sticks} stick(s)"
                       + (f" + {n_ends} fitting end(s)" if per_end else "")),
         })
+    # ---- hangers: counted new plan pipe above grade, per material, system and size
+    hung: dict[tuple[str, str, float], float] = defaultdict(float)
+    for pg in pages:
+        for p in pg["pipes"]:
+            if p["counted"] and not p["existing"] and p["location"] == "above_grade":
+                hung[(p["material"], p["system"], p["size_in"])] += p["length_ft"]
+    hanger_rows = []
+    for (mat, system, size), lf in sorted(hung.items()):
+        spacing = hanger_spacing(mat, size)
+        n = stick_count(lf, spacing)
+        hanger_rows.append({"material": mat, "system": system, "size_in": size, "lf": r3(lf), "spacing_ft": spacing,
+                            "hangers": n, "basis": f"ceil({round(lf, 2):.2f} LF / {spacing:g} ft) = {n}"})
+    below_lf = sum(p["length_ft"] for pg in pages for p in pg["pipes"]
+                   if p["counted"] and not p["existing"] and p["location"] == "below_grade")
+    # ---- fittings by material (counted new fittings)
+    fit_mat: dict[str, int] = defaultdict(int)
+    for pg in pages:
+        for f in pg["fittings"]:
+            if f["counted"] and not f["existing"]:
+                fit_mat[f"{f['material']}|{f['type']}|{f['system']}|{size_key(f['size_in'])}"] += 1
     lf_mss = {f"{m}|{s}|{size_key(z)}": r3(v) for (m, s, z), v in sorted(plan_lf.items())}
     lf_mat: dict[str, float] = defaultdict(float)
     for (m, _, _), v in plan_lf.items():
@@ -226,6 +249,16 @@ def extended_block(pages: list[dict[str, Any]]) -> dict[str, Any]:
             "by_material_system_size": {f"{r['material']}|{r['system']}|{size_key(r['size_in'])}": r["couplings"]
                                         for r in rows},
             "total": sum(r["couplings"] for r in rows),
+        },
+        "fittings_by_material_type_system_size": dict(sorted(fit_mat.items())),
+        "hangers": {
+            "rule": {m: [{"max_size_in": top, "spacing_ft": sp} for top, sp in bands]
+                     for m, bands in sorted(HANGER_SPACING.items())},
+            "below_grade_lf_not_hung": r3(below_lf),
+            "rows": hanger_rows,
+            "by_material_system_size": {f"{r['material']}|{r['system']}|{size_key(r['size_in'])}": r["hangers"]
+                                        for r in hanger_rows},
+            "total": sum(r["hangers"] for r in hanger_rows),
         },
         "fixture_connection_count": len(conns),
         "schedule_mismatches": mismatches,
