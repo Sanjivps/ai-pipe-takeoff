@@ -325,6 +325,53 @@ class TestHangers:
     def test_disabled_when_spacing_is_zero(self):
         s = sheet()
         assert _lines(build_takeoff("p", [s], [pipe(s.id, 50.0)], [], [], settings()), "hanger") == []
+        none = settings(hanger_spacing_ft=0.0, hanger_rules=None)  # 0 turns the material rules off too
+        assert _lines(build_takeoff("p", [s], [pipe(s.id, 50.0)], [], [], none), "hanger") == []
+
+    def test_spacing_per_material_and_size_by_default(self):
+        s = sheet()
+        pipes = [
+            pipe(s.id, 30.0, "VENT", 2.0, material="Cast Iron No-Hub (CISPI 301)"),  # 10 ft -> 3
+            pipe(s.id, 13.0, "CW", 0.5),  # Copper Type L (default catalog), 1/2": 6 ft -> 3
+            pipe(s.id, 21.0, "CW", 2.0),  # copper 2": 10 ft -> 3
+            pipe(s.id, 9.0, "SAN", 3.0),  # PVC DWV (default catalog): 4 ft -> 3
+            pipe(s.id, 25.0, "GAS", 1.0),  # steel: 12 ft -> 3
+            pipe(s.id, 5.0, "UNKNOWN", None),  # Unspecified: the project's 8 ft -> 1
+        ]
+        t = build_takeoff("p", [s], pipes, [], [], settings(hanger_spacing_ft=8.0, hanger_rules=None))
+        got = {(ln.system, ln.size_in): ln.quantity for ln in _lines(t, "hanger")}
+        assert got == {("VENT", 2.0): 3, ("CW", 0.5): 3, ("CW", 2.0): 3, ("SAN", 3.0): 3, ("GAS", 1.0): 3,
+                       ("UNKNOWN", None): 1}
+        vent = _one(t, "hanger", system="VENT")
+        assert vent.material == "Cast Iron No-Hub (CISPI 301)"
+        assert vent.basis == "30.00 LF at 1 per 10 ft (Cast iron), rounded up"
+        assert _one(t, "hanger", system="UNKNOWN").basis == "5.00 LF at 1 per 8 ft (project spacing), rounded up"
+
+    def test_no_hangers_below_the_slab(self):
+        s = sheet()
+        hub = "Cast Iron Hub & Spigot (ASTM A74)"
+        below = pipe(s.id, 40.0, "SAN", 4.0, material=hub).model_copy(update={"location": "below_grade"})
+        above = pipe(s.id, 12.0, "SAN", 4.0, material=hub)
+        t = build_takeoff("p", [s], [below, above], [], [], settings(hanger_spacing_ft=8.0, hanger_rules=None))
+        h = _one(t, "hanger", system="SAN")
+        assert h.quantity == 2 and h.basis == ("12.00 LF at 1 per 10 ft (Cast iron), rounded up; 40.00 LF below "
+                                               "the slab not hung")
+        only_below = build_takeoff("p", [s], [below], [], [], settings(hanger_spacing_ft=8.0, hanger_rules=None))
+        assert _lines(only_below, "hanger") == []
+        hung = build_takeoff("p", [s], [below], [], [],
+                             settings(hanger_spacing_ft=8.0, hanger_rules=None, hangers_below_slab=True))
+        assert _one(hung, "hanger", system="SAN").quantity == 4
+
+    def test_estimator_rules_win_and_an_empty_list_means_one_spacing(self):
+        from app.schemas import HangerRule
+
+        s = sheet()
+        cw = [pipe(s.id, 13.0, "CW", 0.5)]
+        mine = [HangerRule(name="Copper per spec", match=["COPPER"], spacing_ft=5.0)]
+        assert _one(build_takeoff("p", [s], cw, [], [], settings(hanger_spacing_ft=8.0, hanger_rules=mine)),
+                    "hanger").quantity == 3
+        assert _one(build_takeoff("p", [s], cw, [], [], settings(hanger_spacing_ft=8.0, hanger_rules=[])),
+                    "hanger").quantity == 2
 
 
 class TestFittingsAndFixtures:

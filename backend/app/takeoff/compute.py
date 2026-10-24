@@ -29,7 +29,10 @@ Counting rules
     :mod:`app.takeoff.catalog`).
 
 * **Hangers** (when ``hanger_spacing_ft > 0``): ``ceil(LF / spacing)`` per
-  ``(system, size, existing)``, based on LF *without* waste.
+  ``(system, size, existing, spacing rule)``, on LF *without* waste. The spacing is the first
+  hanger rule's for the pipe's material and size (``ProjectSettings.hanger_rules``, defaults
+  in :func:`app.takeoff.catalog.default_hanger_rules`), else ``hanger_spacing_ft``; pipe below
+  the slab is not hung unless ``hangers_below_slab``. The line's ``basis`` says how.
 * **Fittings** are counted per ``(type, system, size, size2, existing)``;
   existing fittings follow the same ``include_existing`` rule as pipe (separate
   ``(E)`` lines when included). **Fixtures** are counted per ``(type, tag)``. Riser diagrams and details repeat what the plans already
@@ -81,6 +84,7 @@ from shapely.geometry import LineString
 
 from app.schemas import (
     FittingOut,
+    HangerRule,
     ItemRef,
     FixtureOut,
     MaterialRule,
@@ -97,8 +101,10 @@ from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_
 from app.takeoff import vertical
 from app.takeoff.catalog import (
     DEFAULT_STICK_LENGTH_FT,
+    default_hanger_rules,
     default_materials,
     find_rule_by_material,
+    hanger_rule_for,
     material_for,
 )
 
@@ -480,11 +486,15 @@ class _PipeAcc:
     sheets: set[str] = field(default_factory=set)
     by_sheet: dict[str, float] = field(default_factory=lambda: defaultdict(float))
     refs: list[ItemRef] = field(default_factory=list)
+    #: The part below the slab (``PipeOut.location == "below_grade"``), per sheet: not hung.
+    below_by_sheet: dict[str, float] = field(default_factory=lambda: defaultdict(float))
 
-    def add(self, label: str, length: float, ref: Optional[ItemRef] = None) -> None:
+    def add(self, label: str, length: float, ref: Optional[ItemRef] = None, below: bool = False) -> None:
         self.length_ft += length
         self.sheets.add(label)
         self.by_sheet[label] += length
+        if below:
+            self.below_by_sheet[label] += length
         if ref is not None:
             self.refs.append(ref)
 
@@ -630,10 +640,10 @@ def build_takeoff(
         tallies=defaultdict(_SheetTally),
     )
     waste_pct = _clean_amount(settings.waste_factor_pct, upper=1000.0)
-    hanger_spacing = _clean_amount(settings.hanger_spacing_ft)
+    hangers = _HangerPolicy.of(settings)
     warnings = _Warnings()
 
-    pipe_lines, hanger_lines = _pipe_lines(ctx, pipes, waste_pct, hanger_spacing, warnings)
+    pipe_lines, hanger_lines = _pipe_lines(ctx, pipes, waste_pct, hangers, warnings)
     pipes = list(pipes)
     fitting_lines = _fitting_lines(ctx, fittings, pipes, settings, warnings)
     fixture_lines = _fixture_lines(ctx, fixtures, settings, warnings)
@@ -677,11 +687,35 @@ compute_takeoff = build_takeoff
 
 # ----------------------------------------------------------------------- pipe
 
+@dataclass(frozen=True)
+class _HangerPolicy:
+    """How many hangers a pipe line gets: the spacing of the first hanger rule for its material
+    and size (``app.takeoff.catalog.hanger_rule_for``), else the project's single spacing; pipe
+    below the slab is not hung unless the project says so. ``spacing <= 0``: no hangers."""
+
+    spacing: float
+    rules: tuple[HangerRule, ...] = ()
+    below_slab: bool = False
+
+    @classmethod
+    def of(cls, settings: ProjectSettings) -> "_HangerPolicy":
+        rules = default_hanger_rules() if settings.hanger_rules is None else list(settings.hanger_rules)
+        return cls(_clean_amount(settings.hanger_spacing_ft), tuple(r for r in rules if r.enabled),
+                   bool(settings.hangers_below_slab))
+
+    def rule(self, material: Optional[str], size: Optional[float]) -> tuple[float, str]:
+        """(spacing ft, the rule's name for the basis)."""
+        rule = hanger_rule_for(material, size, self.rules)
+        if rule is not None and _clean_amount(rule.spacing_ft) > 0:
+            return float(rule.spacing_ft), rule.name
+        return self.spacing, "project spacing"
+
+
 def _pipe_lines(
     ctx: _Context,
     pipes: Iterable[PipeOut],
     waste_pct: float,
-    hanger_spacing: float,
+    hangers: _HangerPolicy,
     warnings: _Warnings,
 ) -> tuple[list[TakeoffLine], list[TakeoffLine]]:
     groups: dict[tuple[str, Optional[float], Optional[str], bool], _PipeAcc] = {}
@@ -739,7 +773,8 @@ def _pipe_lines(
             acc = groups.get(key)
             if acc is None:
                 acc = groups[key] = _PipeAcc(material=material, stick_length_ft=stick, unit_cost=unit_cost)
-            acc.add(ctx.labels[pipe.sheet_id], length, ctx.ref("pipe", pipe))
+            acc.add(ctx.labels[pipe.sheet_id], length, ctx.ref("pipe", pipe),
+                    below=getattr(pipe, "location", None) == "below_grade")
             if system == "UNKNOWN":
                 unknown_runs += 1
                 unknown_ft += length
@@ -773,26 +808,54 @@ def _pipe_lines(
             "scale is not valid. Check the sheet scale and redraw the pipe."
         )
 
-    pipe_lines: list[TakeoffLine] = []
-    hanger_groups: dict[tuple[str, Optional[float], bool], _PipeAcc] = {}
-    for (system, size, _material, existing), acc in groups.items():
-        pipe_lines.append(_pipe_line(system, size, existing, acc, waste_pct))
-        if hanger_spacing > 0:
-            hanger = hanger_groups.setdefault(
-                (system, size, existing), _PipeAcc(material=None, stick_length_ft=0.0, unit_cost=None)
-            )
-            for label, lf in acc.by_sheet.items():
-                hanger.add(label, lf)
-            hanger.refs.extend(acc.refs)  # hangers are counted from these pipes
+    pipe_lines = [_pipe_line(system, size, existing, acc, waste_pct)
+                  for (system, size, _material, existing), acc in groups.items()]
+    return pipe_lines, _hanger_lines(groups, hangers)
 
-    hanger_lines: list[TakeoffLine] = []
-    for (system, size, existing), acc in hanger_groups.items():
-        count = _ceil(acc.length_ft / hanger_spacing)
-        if count > 0:
-            hanger_lines.append(
-                _hanger_line(system, size, existing, count, acc.sheets, _apportion(count, acc.by_sheet), acc.refs)
-            )
-    return pipe_lines, hanger_lines
+
+@dataclass
+class _HangerAcc:
+    spacing: float
+    rule: str
+    material: Optional[str]
+    hung: _PipeAcc = field(default_factory=lambda: _PipeAcc(material=None, stick_length_ft=0.0, unit_cost=None))
+    below_ft: float = 0.0
+
+
+def _hanger_lines(groups: Mapping[tuple[str, Optional[float], Optional[str], bool], _PipeAcc],
+                  hangers: _HangerPolicy) -> list[TakeoffLine]:
+    """Hanger lines per system, size, existing and spacing rule: ``ceil(hung LF / spacing)``
+    on the LF without waste, apportioned to the sheets by hung LF. Pipe of two materials with
+    the same spacing shares a line (one hanger size and spacing)."""
+    if hangers.spacing <= 0:
+        return []
+    out: dict[tuple[str, Optional[float], bool, float, str], _HangerAcc] = {}
+    for (system, size, material, existing), acc in groups.items():
+        spacing, rule = hangers.rule(material, size)
+        if spacing <= 0:
+            continue
+        h = out.setdefault((system, size, existing, spacing, rule), _HangerAcc(spacing, rule, material))
+        if h.material != material:
+            h.material = None  # mixed materials on one line: the rule says what was used
+        for label, lf in acc.by_sheet.items():
+            hung = lf if hangers.below_slab else max(0.0, lf - acc.below_by_sheet.get(label, 0.0))
+            if hung > _EPS:
+                h.hung.add(label, hung)
+        if not hangers.below_slab:
+            h.below_ft += sum(acc.below_by_sheet.values())
+        h.hung.refs.extend(acc.refs)  # hangers are counted from these pipes
+    lines: list[TakeoffLine] = []
+    for (system, size, existing, spacing, rule), h in out.items():
+        count = _ceil(h.hung.length_ft / spacing)
+        if count <= 0:
+            continue
+        basis = f"{h.hung.length_ft:,.2f} LF at 1 per {spacing:g} ft ({rule}), rounded up"
+        if h.below_ft > _EPS:
+            basis += f"; {h.below_ft:,.2f} LF below the slab not hung"
+        line = _hanger_line(system, size, existing, count, h.hung.sheets, _apportion(count, h.hung.by_sheet),
+                            h.hung.refs)
+        lines.append(line.model_copy(update={"material": h.material, "basis": basis}))
+    return lines
 
 
 def _resolve_material(

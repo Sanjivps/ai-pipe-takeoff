@@ -42,6 +42,9 @@ def validate(s: ProjectSettings) -> ProjectSettings:
         raise InvalidInput("waste_factor_pct must be between 0 and 100")
     if not math.isfinite(s.hanger_spacing_ft) or s.hanger_spacing_ft < 0:
         raise InvalidInput("hanger_spacing_ft must be >= 0")
+    for h in s.hanger_rules or []:
+        if h.min_size_in > h.max_size_in:
+            raise InvalidInput(f"Hanger rule '{h.name}': min_size_in > max_size_in")
     for m in s.materials:
         validation.system_code(m.system)
         if m.min_size_in > m.max_size_in:

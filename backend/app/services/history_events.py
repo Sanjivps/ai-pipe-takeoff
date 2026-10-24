@@ -351,6 +351,12 @@ def record_settings(session: Session, project: Project, before: Mapping[str, Any
         else:
             b = _ft(old["hanger_spacing_ft"]) if float(old["hanger_spacing_ft"] or 0) > 0 else "off"
             parts.append((f"Changed the hanger spacing from {b} to {_ft(a)}", f"hanger spacing {b} → {_ft(a)}"))
+    if "hanger_rules" in new:
+        parts.append(("Edited the hanger spacing per material", "hanger spacing per material edited"))
+    if "hangers_below_slab" in new:
+        on = bool(new["hangers_below_slab"])
+        parts.append(("Counted hangers on pipe below the slab" if on else "Left hangers off pipe below the slab",
+                      "hangers below the slab" if on else "no hangers below the slab"))
     if "use_llm" in new:
         on = bool(new["use_llm"])
         parts.append(("Turned on the AI assists" if on else "Turned off the AI assists",

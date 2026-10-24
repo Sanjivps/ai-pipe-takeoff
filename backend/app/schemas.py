@@ -42,11 +42,30 @@ class MaterialRule(BaseModel):
     unit_cost_per_ft: float = 0.0  # optional pricing, 0 = not priced
 
 
+class HangerRule(BaseModel):
+    """Hanger spacing for a material (first rule whose words appear in the pipe's material and
+    whose size range holds the pipe's size wins; see ``app.takeoff.catalog.default_hanger_rules``)."""
+
+    name: str = Field(min_length=1, max_length=80)  # "Copper, 1-1/4\" and smaller"
+    #: Words looked for in the pipe's material (case-insensitive); empty = every material.
+    match: list[str] = Field(default_factory=list, max_length=20)
+    min_size_in: float = Field(default=0.0, ge=0.0, le=99.0)
+    max_size_in: float = Field(default=99.0, ge=0.0, le=99.0)
+    spacing_ft: float = Field(gt=0.0, le=100.0)  # one hanger per this many feet (ceil, no waste)
+    enabled: bool = True
+
+
 class ProjectSettings(BaseModel):
     waste_factor_pct: float = 10.0  # applied to pipe LF
     include_existing: bool = False  # include "(E)" existing pipe in material totals
     use_llm: bool = True  # use vision LLM assists when an API key is configured
-    hanger_spacing_ft: float = 8.0  # 0 disables hanger line items
+    # Hangers: the first matching ``hanger_rules`` entry sets the spacing per material and size
+    # (None = the defaults in app.takeoff.catalog, [] = one spacing for all pipe); pipe no rule
+    # covers uses ``hanger_spacing_ft``. 0 disables hanger line items altogether. Pipe below the
+    # slab gets none unless ``hangers_below_slab``.
+    hanger_spacing_ft: float = 8.0
+    hanger_rules: Optional[list[HangerRule]] = Field(default=None, max_length=30)
+    hangers_below_slab: bool = False
     fitting_unit_cost: dict[str, float] = Field(default_factory=dict)  # fitting type -> $/ea (optional)
     fixture_unit_cost: dict[str, float] = Field(default_factory=dict)  # fixture type -> $/ea (optional)
     materials: list[MaterialRule] = Field(default_factory=list)  # empty -> app.takeoff.catalog defaults
