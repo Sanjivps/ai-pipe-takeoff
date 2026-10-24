@@ -307,8 +307,11 @@ def _endcap_valve(c: _Cluster, em: float) -> Optional[_Found]:
             near_c = [p for p in between if abs((p.s1 + p.s2) / 2 - sc) <= 0.3 * gap and abs((p.t1 + p.t2) / 2) <= 0.5 * L]
             centred = [p for p in near_c if p.filled]
             small = [p for p in near_c if p.length <= 0.6 * L]
-            if not centred and len(small) >= 4 and len({p.path for p in small}) >= 3:
-                centred = near_c  # a ball drawn as tiny stroked triangles (a CAD solid hatch, exploded)
+            if (not centred or not _ball_like(centred, sc, gap, L)) and len(small) >= 4 \
+                    and len({p.path for p in small}) >= 3:
+                # a ball drawn as tiny stroked triangles (a CAD solid hatch, exploded), of which
+                # only a few may carry a fill
+                centred = near_c
             # a check valve's flap: a diagonal across the pipe spanning much of the gap
             flaps = [p for p in between if not p.curve and not p.filled and p.t1 * p.t2 < 0
                      and p.ds >= 0.45 * gap and p.dt >= 0.5 * L
