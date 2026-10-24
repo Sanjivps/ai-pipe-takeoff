@@ -51,6 +51,7 @@ from app.pipeline import (
     pdf_extract,
     pipe_network,
     raster_extract,
+    reconcile,
     risers,
     scale_views,
     schedule_check,
@@ -281,7 +282,34 @@ def analyze_page(
         style_stats=list(detection.style_stats or []),
         warnings=[*warnings, *(str(w) for w in detection.warnings or [])],
         levels=list(levels),
+        label_digest=_label_digest(page, views, found_labels, meta),
     )
+
+
+def _label_digest(page: PageData, views: Sequence[View], found_labels: Sequence[Any], meta: SheetMeta
+                  ) -> dict[str, Any]:
+    """The sheet's labels as compared across the set (``reconcile.sheet_digest``); empty when
+    they cannot be read (the cross-sheet check then leaves the sheet alone)."""
+    try:
+        return reconcile.sheet_digest(page, views, found_labels, meta)
+    except Exception:  # noqa: BLE001 - a cross-check must never fail the sheet
+        log.warning("Could not digest the labels of page %s", getattr(page, "index", "?"), exc_info=True)
+        return {}
+
+
+def _store_digest(sheet: Sheet, analysis: SheetAnalysis) -> None:
+    stored = dict(sheet.meta or {})
+    stored[reconcile.DIGEST_KEY] = dict(getattr(analysis, "label_digest", None) or {})
+    sheet.meta = stored
+
+
+def _reconcile(document_id: str, only: Optional[Sequence[str]] = None) -> None:
+    """Labels repeated across the sheets of the set (``reconcile.apply_document``): a sheet that
+    copies existing work starts out of the takeoff, repeated runs go to review."""
+    try:
+        reconcile.apply_document(document_id, only=only)
+    except Exception:  # noqa: BLE001 - a cross-check must never fail the job
+        log.warning("Cross-sheet label check failed on %s", document_id, exc_info=True)
 
 
 def _detect_meta(page: PageData, image_path: Path, use_llm: bool, warnings: list[str]) -> SheetMeta:
@@ -680,6 +708,7 @@ def _analyze_pages(
     # 6. Done ----------------------------------------------------------------------------
     if _cleanup_if_deleted(project_id, document_id):
         return
+    _reconcile(document_id)
     with db.session_scope() as s:
         doc = s.get(Document, document_id)
         if doc is not None:
@@ -866,6 +895,7 @@ def _analyze_one(
             return
         previous = list(sheet.warnings or [])
         result = persistence.apply_analysis(s, sheet, analysis, keep_reviewed=True)
+        _store_digest(sheet, analysis)
         sheet.warnings = persistence.dedupe([*previous, *(sheet.warnings or [])])
         sheet.status = "ready"
     totals["ready"] += 1
@@ -991,6 +1021,7 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         if sheet is None:
             return
         persistence.apply_analysis(s, sheet, analysis, keep_reviewed=keep_reviewed)
+        _store_digest(sheet, analysis)
         spec_materials.store_sheet_text(sheet, sheet_text)
         sheet.status = "ready"
         # Sessions run with autoflush=False: flush so the COUNTs see the new detections
@@ -1000,6 +1031,7 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             name: s.scalar(select(func.count()).select_from(model).where(model.sheet_id == sheet_id)) or 0
             for name, model in (("pipes", Pipe), ("fittings", Fitting), ("fixtures", Fixture))
         }
+    _reconcile(document_id, only=[sheet_id])
     pipe_ft, n_fittings, n_fixtures = _counted_items(project_id, [sheet_id], (counts["fittings"], counts["fixtures"]))
     progress(1.0, f"Re-analyzed {label}: {_items_text(pipe_ft, n_fittings, n_fixtures)}.")
 

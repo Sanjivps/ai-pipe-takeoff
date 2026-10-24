@@ -340,6 +340,9 @@ class SheetAnalysis:
     warnings: list[str] = field(default_factory=list)
     #: Floor levels read on the sheet ({name, elevation_ft, text, bbox}; ``app.pipeline.risers``).
     levels: list[dict[str, Any]] = field(default_factory=list)
+    #: The sheet's pipe labels in plan views, as compared across the set (``app.pipeline.reconcile``
+    #: digest; JSON, kept on the sheet row). Empty when not read.
+    label_digest: dict[str, Any] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------- JSON cache
