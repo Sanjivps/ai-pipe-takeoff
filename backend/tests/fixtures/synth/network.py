@@ -90,6 +90,9 @@ class Network:
         self.label_size = label_size
         self._crossings: Optional[list[Crossing]] = None
         self._junction_ends: dict[tuple[int, str], bool] = {}
+        #: pen for this view's NEW runs instead of the system pens (a view drafted with other
+        #: pens, e.g. an enlarged plan in the existing-work weight); None: the system pens
+        self.new_pen = None
 
     # ---------------------------------------------------------------- definition
     def add(self, system: str, size_in: float, pts: Sequence[Sequence[float]], *, existing: bool = False,
@@ -412,6 +415,10 @@ class Network:
                 breaks[c.under].append(c.pos)
         for ri, run in enumerate(self.runs):
             pen = cv.opts.pen(f"pipe:{run.system}")
+            if run.existing and cv.opts.existing_pen == "thin":
+                pen = type(pen)(0.25, (0.0, 0.0, 0.0), pen.dashes, pen.layer)
+            elif not run.existing and self.new_pen is not None:
+                pen = type(pen)(self.new_pen.width, self.new_pen.color, pen.dashes, pen.layer)
             pts = self.sheet_pts(run)
             cum = cumulative(pts)
             total = cum[-1]

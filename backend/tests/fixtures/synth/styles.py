@@ -168,6 +168,10 @@ class RenderOptions:
     legend_pens_collapsed: bool = False
     electrical_one_line_view: bool = False
     looped_header: bool = False  # control: real labelled looped pipe
+    # New vs existing from the line weight (Track E); 'same' (the default) draws existing pipe
+    # in its system's pen. 'thin': existing pipe in one thin black existing-work pen (0.25 pt) that
+    # keeps its system's dash pattern, as on the client's tenant plans.
+    existing_pen: str = "same"
 
     def pen(self, role: str) -> Pen:
         if role.startswith("pipe:"):

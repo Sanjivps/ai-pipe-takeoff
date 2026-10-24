@@ -1143,7 +1143,8 @@ class _Detector:
         (a joint mark), +0.6 h when the leader arrives lying along it (a leader meets the pipe it
         names at an angle, or points on along it), +0.5 h when its pen's new / existing status
         contradicts the label; ties go to the edge nearest the tip. A winner by less than 0.5 h
-        is noted."""
+        is noted. When no pipe there is in a pen that can carry the label's system, the pipe it
+        names is not traced: None."""
         g = self.graph
         h = lb.size
         claims: dict[int, set[str]] = defaultdict(set)
@@ -1151,6 +1152,7 @@ class _Detector:
             if at.system:
                 claims[at.edge].add(at.system)
         scored = []
+        compatible = False
         for e in edges:
             e = int(e)
             if e in self.note_leaders:
@@ -1159,6 +1161,8 @@ class _Detector:
             p_sys = edge_sys[e]
             if lb.systems and ((p_sys and p_sys not in lb.systems) or not self._pen_allows(e, lb.systems)):
                 sc += 1.0 * h  # its pen is another system's
+            else:
+                compatible = True
             run = self._straight_run(e, nd) if nd in g.edges[e] else [e]
             if lb.systems and any(sy not in lb.systems for x in run for sy in claims.get(x, ())):
                 sc += 1.0 * h
@@ -1170,7 +1174,7 @@ class _Detector:
             if at_node and self._arm_length(e, nd, 1.0 * h) < 1.0 * h:
                 sc += 1.0 * h  # a stub shorter than the text: a joint mark or a symbol's scrap
             scored.append((sc, _point_seg_dist(tip, g.nodes[g.edges[e, 0]], g.nodes[g.edges[e, 1]]), e))
-        if not scored:
+        if not scored or not compatible:  # none of them can be the label's system: its pipe is not traced
             return None, ""
         scored.sort()
         note = ""
