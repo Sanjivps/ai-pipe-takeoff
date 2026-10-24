@@ -38,6 +38,8 @@ BLACK: RGB = (0.0, 0.0, 0.0)
 GRAY: RGB = hex_rgb("#7a7a7a")
 DARK: RGB = hex_rgb("#3c3c3c")
 VENT_DASH = (6.0, 3.0)
+#: RenderOptions.below_floor_linetype: sanitary below the floor.
+BELOW_FLOOR_DASH = (12.0, 1.6)
 GRID_DASH = (18.0, 4.0, 3.0, 4.0)
 HIDDEN_DASH = (4.0, 3.0)
 
@@ -167,6 +169,11 @@ class RenderOptions:
     schedule_paragraph: bool = False
     #: MP1.0 legend also lists indirect drain (ID), non-potable water (NPW) and steam (LPS)
     legend_extra_systems: bool = False
+    #: Sanitary waste drawn in a BELOW FLOOR linetype (long dashes, short breaks: one slab-on-grade
+    #: storey) next to a solid ABOVE FLOOR twin in the same pen in the MP1.0 legend (Track I; with
+    #: ``exploded`` the dashes are loose strokes, like the client's print). Every sanitary pipe of
+    #: the set is then below the floor (the truth files are unchanged: the option says it).
+    below_floor_linetype: bool = False
     # Non-pipe linework in piping pens (Track C, see synth/nonpipe.py); all off by default.
     grid_exploded: bool = False
     grid_beside_pipe: bool = False
@@ -203,6 +210,8 @@ class RenderOptions:
                 base = _MONO_PIPES.get(system, _SAME_PIPE)
             else:
                 base = Pen(_SAME_PIPE.width, _SAME_PIPE.color, VENT_DASH if system == "VENT" else ())
+            if self.below_floor_linetype and system == "SAN":
+                base = Pen(base.width, base.color, BELOW_FLOOR_DASH)
             if self.legend_pens_collapsed:
                 from .nonpipe import collapsed_pen
 

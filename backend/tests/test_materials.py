@@ -279,3 +279,46 @@ def test_a_pen_with_its_own_dash_array_is_the_below_floor_pen():
     page = PageData(index=0, width=10, height=10, rotation=0, has_vector=True, is_raster=False, image="",
                     image_dpi=0, thumb="")
     assert mat.mark_below_floor(pipes, page, lg) == 1 and pipes[0].meta["below_floor"] == "SANITARY BELOW GRADE"
+
+
+def _synth_below_floor(**opts):
+    """MP1.0 + P1.1 of the synthetic set with ``RenderOptions(**opts)``: (P1.1 pipes, page, legend)."""
+    from app.pipeline import pdf_engine
+    from app.pipeline import pdf_extract as pe
+    from app.pipeline.labels import find_pipe_labels
+    from app.pipeline.legend import build_legend
+    from app.pipeline.pipe_network import detect_pipes
+    from app.pipeline.scale_views import detect_views
+    from app.pipeline.sheet_meta import analyze_sheet_meta
+    from tests.fixtures.synth.build import Variant, render_variant
+    from tests.fixtures.synth.styles import RenderOptions
+
+    pdf, _truth = render_variant(Variant("below_floor", "MP1.0 + P1.1", ("MP1.0", "P1.1"), RenderOptions(**opts)))
+    with pe.PDF_LOCK, pdf_engine.PdfFile(pdf) as doc:
+        pages = [pe.extract_page(doc.load_page(i), i) for i in range(doc.page_count)]
+    legend = build_legend(pages, [analyze_sheet_meta(p) for p in pages])
+    plan = pages[1]
+    res = detect_pipes(plan, find_pipe_labels(plan, legend), list(detect_views(plan)), legend)
+    return list(res.pipes), plan, legend
+
+
+@pytest.mark.parametrize("exploded", [True, False], ids=["loose-dashes", "dash-array"])
+def test_synthetic_below_floor_linetype(exploded):
+    """The generator's below-floor convention (a dashed WASTE PIPING - BELOW FLOOR next to its
+    solid ABOVE FLOOR twin in one pen; printed as loose dashes or with a dash array): every
+    sanitary run is read below the floor, no vent or water run is."""
+    pipes, plan, legend = _synth_below_floor(below_floor_linetype=True, exploded=exploded)
+    assert mat.mark_below_floor(pipes, plan, legend) > 0
+    lf = {}
+    for p in pipes:
+        length = sum(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(p.points, p.points[1:]))
+        key = (p.system == "SAN", bool(p.meta.get("below_floor")))
+        lf[key] = lf.get(key, 0.0) + length
+    san = lf.get((True, True), 0.0) + lf.get((True, False), 0.0)
+    assert san > 0 and lf.get((True, True), 0.0) / san >= 0.9, lf
+    assert lf.get((False, True), 0.0) == 0.0, lf
+
+
+def test_synthetic_set_without_the_convention_has_no_below_floor_pipe():
+    pipes, plan, legend = _synth_below_floor(exploded=True)
+    assert mat.mark_below_floor(pipes, plan, legend) == 0
