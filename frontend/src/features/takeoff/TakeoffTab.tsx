@@ -333,6 +333,9 @@ function SummaryCard({
   const { summary } = takeoff;
   const pipe = pipeBreakdown(takeoff);
   const couplings = summary.couplings ?? 0;
+  const valves = summary.valves_specialties ?? 0;
+  const needsFt = summary.needs_data_pipe_ft ?? 0;
+  const needsLines = summary.needs_data_lines ?? 0;
   const priced = isPriced(takeoff);
   const hasLines = takeoff.lines.length > 0;
 
@@ -380,6 +383,24 @@ function SummaryCard({
                 format={formatInteger}
                 unit="EA"
                 note="Worked out per material"
+              />
+            ) : null}
+            {valves > 0 ? (
+              <StatTile
+                label="Valves & specialties"
+                value={valves}
+                format={formatInteger}
+                unit="EA"
+                note="Counted with fittings and fixtures"
+              />
+            ) : null}
+            {needsLines > 0 ? (
+              <StatTile
+                label="Needs data"
+                value={needsFt}
+                format={lf}
+                unit="LF"
+                note={`${lf(summary.confirmed_pipe_ft ?? pipe.measured - needsFt)} LF confirmed; ${pluralize(needsLines, 'line')} to complete`}
               />
             ) : null}
             {priced ? (

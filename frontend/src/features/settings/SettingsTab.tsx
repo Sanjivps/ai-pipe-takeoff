@@ -37,7 +37,7 @@ import { useHotkeys } from '@/lib/useHotkeys';
 import { useVocabulary } from '@/lib/systems';
 
 import { MaterialsTable } from './MaterialsTable';
-import { CouplingSettings, VerticalPipeSettings } from './RiserCouplingSettings';
+import { CouplingSettings, HangerSettings, VerticalPipeSettings } from './RiserCouplingSettings';
 import {
   deepEqual,
   errorCount,
@@ -57,6 +57,7 @@ type SectionKey =
   | 'specs'
   | 'vertical'
   | 'couplings'
+  | 'hangers'
   | 'template'
   | 'pricing';
 
@@ -67,6 +68,7 @@ const SECTIONS: { key: SectionKey; title: string; nav: string }[] = [
   { key: 'specs', title: 'Materials from specifications', nav: 'From specifications' },
   { key: 'vertical', title: 'Vertical pipe', nav: 'Vertical pipe' },
   { key: 'couplings', title: 'Couplings', nav: 'Couplings' },
+  { key: 'hangers', title: 'Hangers', nav: 'Hangers' },
   { key: 'template', title: 'Excel template', nav: 'Excel template' },
   { key: 'pricing', title: 'Pricing', nav: 'Pricing' },
 ];
@@ -80,6 +82,7 @@ const FIELDS: Partial<Record<SectionKey, (keyof ProjectSettings)[]>> = {
   materials: ['materials'],
   vertical: ['levels', 'typical_floor_height_ft'],
   couplings: ['couplings', 'coupling_rules'],
+  hangers: ['hanger_rules', 'hangers_below_slab'],
   pricing: ['show_pricing', 'fitting_unit_cost', 'fixture_unit_cost'],
 };
 
@@ -235,7 +238,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
               </Field>
               <Field
                 label="Hanger spacing"
-                hint="One hanger per this many feet of pipe. Enter 0 to leave hangers out."
+                hint="For pipe whose material has no rule under Hangers (or all pipe, when hangers are not spaced per material). Enter 0 to leave hangers out."
                 error={errors.hanger}
                 disabled={readOnly}
               >
@@ -382,6 +385,22 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
             readOnly={readOnly}
             onEnabled={(v) => set('couplings', v)}
             onRules={(rules) => set('coupling_rules', rules)}
+          />
+        </Section>
+
+        <Section
+          id="hangers"
+          title="Hangers"
+          description="Counted per material and size from the pipe length. Each hanger line in the takeoff shows how it was counted."
+          status={unsaved('hangers')}
+        >
+          <HangerSettings
+            rules={draft.hanger_rules}
+            belowSlab={Boolean(draft.hangers_below_slab)}
+            fallbackFt={draft.hanger_spacing_ft}
+            readOnly={readOnly}
+            onRules={(rules) => set('hanger_rules', rules)}
+            onBelowSlab={(v) => set('hangers_below_slab', v)}
           />
         </Section>
 

@@ -82,4 +82,22 @@ describe('Vertical pipe and coupling settings', () => {
       expect(copper?.match).not.toContain('COPPER');
     });
   });
+
+  it('shows the hanger spacing per material and can use one spacing for all pipe', async () => {
+    const { api } = setup();
+    const { user } = renderRoute(URL);
+    const section = await screen.findByRole('region', { name: 'Hangers' });
+    const rules = within(section).getByRole('table', { name: 'Hanger spacing rules' });
+    expect(within(rules).getByText('Copper, 1-1/4" and smaller')).toBeInTheDocument();
+    expect(within(rules).getAllByText('Up to 1-1/4"').length).toBeGreaterThan(0);
+    await user.click(within(section).getByRole('switch', { name: /Space hangers per material/ }));
+    expect(within(section).queryByRole('table', { name: 'Hanger spacing rules' })).toBeNull();
+    await user.click(within(section).getByRole('switch', { name: /Hang pipe below the slab/ }));
+    await user.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => {
+      const put = api.calls.find((c) => c.method === 'PUT')?.body as ProjectSettings | undefined;
+      expect(put?.hanger_rules).toEqual([]);
+      expect(put?.hangers_below_slab).toBe(true);
+    });
+  });
 });

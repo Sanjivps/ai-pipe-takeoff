@@ -38,6 +38,7 @@ import {
   lineSize,
   lineTag,
   sheetBreakdown,
+  SUBCATEGORY_LABELS,
   summarizeSheets,
   type CategoryGroup,
   type Subtotal,
@@ -230,6 +231,14 @@ function LineRow({
             </Badge>
           ) : null}
           {line.existing ? <Badge outline>Existing</Badge> : null}
+          {line.subcategory && SUBCATEGORY_LABELS[line.subcategory] ? (
+            <Badge outline>{SUBCATEGORY_LABELS[line.subcategory]}</Badge>
+          ) : null}
+          {line.needs_data ? (
+            <Badge tone="warning" title="Not confirmed: the quantity needs this before you price it">
+              Needs data: {line.needs_data}
+            </Badge>
+          ) : null}
         </span>
         {basis ? (
           // Derived quantities (couplings, vertical riser pipe): how the number was worked out,
