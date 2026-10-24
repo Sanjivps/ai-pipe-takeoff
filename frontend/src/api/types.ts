@@ -14,7 +14,13 @@
  * Keep this file in sync with `schemas.py`.
  */
 
-import type { CouplingRule, LevelOut, LevelSetting, RiserInfo } from './typesRisers';
+import type {
+  CouplingRule,
+  LevelOut,
+  LevelSetting,
+  RiserInfo,
+  VerticalHeights,
+} from './typesRisers';
 
 export type {
   CouplingRule,
@@ -23,6 +29,8 @@ export type {
   RiserInfo,
   RiserReport,
   RiserRunOut,
+  RoughIn,
+  VerticalHeights,
 } from './typesRisers';
 
 /** ISO-8601 datetime string as serialized by the backend. */
@@ -162,6 +170,8 @@ export interface ProjectSettings {
   levels?: LevelSetting[];
   /** Typical floor-to-floor height for levels neither the drawings nor `levels` give. */
   typical_floor_height_ft?: number | null;
+  /** Single-storey heights (piping elevation, roof deck, below slab, rough-in); null = not entered. */
+  vertical_heights?: VerticalHeights | null;
   /** Count couplings per material rule (default on). */
   couplings?: boolean;
   /** Empty -> the default rules (`DEFAULT_COUPLING_RULES`). */

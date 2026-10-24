@@ -47,6 +47,7 @@ import {
   newMaterialRule,
   validateSettings,
 } from './settingsModel';
+import { SingleStoreyHeights } from './SingleStoreyHeights';
 import { SpecMaterialsBody } from './SpecMaterials';
 import { UnitPrices } from './UnitPrices';
 
@@ -78,7 +79,7 @@ const FIELDS: Partial<Record<SectionKey, (keyof ProjectSettings)[]>> = {
   defaults: ['waste_factor_pct', 'hanger_spacing_ft', 'include_existing'],
   ai: ['use_llm'],
   materials: ['materials'],
-  vertical: ['levels', 'typical_floor_height_ft'],
+  vertical: ['levels', 'typical_floor_height_ft', 'vertical_heights'],
   couplings: ['couplings', 'coupling_rules'],
   pricing: ['show_pricing', 'fitting_unit_cost', 'fixture_unit_cost'],
 };
@@ -357,7 +358,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
         <Section
           id="vertical"
           title="Vertical pipe"
-          description="Risers are counted floor to floor from the riser marks on the plans (UP, DN, VTR) and these floor elevations."
+          description="Risers are counted floor to floor from the riser marks on the plans (UP, DN, VTR) and these floor elevations. On a one-storey job the riser diagrams are read with the heights below."
           status={unsaved('vertical')}
         >
           <VerticalPipeSettings
@@ -368,6 +369,13 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
             onLevels={(levels) => set('levels', levels)}
             onTypicalHeight={(v) => set('typical_floor_height_ft', v)}
           />
+          <div className="border-t border-line">
+            <SingleStoreyHeights
+              value={draft.vertical_heights ?? null}
+              readOnly={readOnly}
+              onChange={(v) => set('vertical_heights', v)}
+            />
+          </div>
         </Section>
 
         <Section

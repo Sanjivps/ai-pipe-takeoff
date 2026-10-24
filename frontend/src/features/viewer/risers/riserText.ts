@@ -25,3 +25,39 @@ export function riserLabel(
   const parts = [f.tag ?? '', arrow, verticalText(run)].filter(Boolean);
   return { text: parts.join(' '), ok: run?.vertical_ft != null };
 }
+
+const ROLE: Record<string, string> = {
+  supply: 'water connection',
+  drain: 'drain',
+  receptor: 'rim',
+};
+
+function feet(ft: number): string {
+  const total = Math.round(Math.abs(ft) * 12);
+  return `${ft < 0 ? '-' : ''}${Math.floor(total / 12)}'-${total % 12}"`;
+}
+
+/** 'fixture:lavatory:supply:LV' -> 'LV water connection'. */
+export function anchorText(anchor?: string | null): string {
+  const [kind, a, b, c] = (anchor ?? '').split(':');
+  switch (kind) {
+    case 'overhead':
+      return 'Overhead piping';
+    case 'roof':
+      return 'Through the roof';
+    case 'floor':
+      return 'Floor';
+    case 'below_slab':
+      return 'Below the slab';
+    case 'aff': {
+      const v = Number(a);
+      return `${b ? `${b} at ` : ''}${Number.isFinite(v) ? feet(v) : a} AFF (on the drawing)`;
+    }
+    case 'fixture':
+      return `${c || (a ?? '').replace(/_/g, ' ')} ${(b && ROLE[b]) ?? b ?? ''}`.trim();
+    case 'end':
+      return 'End of the drop';
+    default:
+      return '—';
+  }
+}
