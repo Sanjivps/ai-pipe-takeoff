@@ -160,14 +160,16 @@ diagonal passes work on schedule tables).
 
 The client scan subset (legend + P1.0A / P1.0B / P1.1, same input for every row, numbers only):
 
-| Sheet | Main: LF / covered / system / size | First pass | Now |
-|---|---|---|---|
-| P1.0A | 1.31x / 44 / 26 / 16 % | 1.43x / 48 / 31 / 20 % | 1.30x / 48 / 31 / 20 % |
-| P1.0B | 1.61x / 64 / 50 / 24 % | 0.59x / 54 / 39 / 23 % | 0.66x / 61 / 47 / 24 % |
-| P1.1 | 1.34x / 56 / 29 / 23 %, 29 tags | 1.30x / 54 / 35 / 26 %, 19 tags | 1.25x / 54 / 37 / 28 %, 31 tags |
+| Sheet | Main: LF / covered / system / size | First pass | Now | After Wave 1 (2026-10-23) |
+|---|---|---|---|---|
+| P1.0A | 1.31x / 44 / 26 / 16 % | 1.43x / 48 / 31 / 20 % | 1.30x / 48 / 31 / 20 % | 0.82x / 49 / 34 / 22 % |
+| P1.0B | 1.61x / 64 / 50 / 24 % | 0.59x / 54 / 39 / 23 % | 0.66x / 61 / 47 / 24 % | 0.69x / 83 / 67 / 39 % |
+| P1.1 | 1.34x / 56 / 29 / 23 %, 29 tags | 1.30x / 54 / 35 / 26 %, 19 tags | 1.25x / 54 / 37 / 28 %, 31 tags | 1.02x / 57 / 38 / 31 %, 31 tags |
 
-(LF is scan / vector reference; the reference has 37 fixture tags on P1.1.) P1.0B still covers 3
+(LF is scan / vector reference; the reference has 37 fixture tags on P1.1; Wave 1 note below.) P1.0B still covers 3
 points less of the reference than main: main's extra coverage came with 1.6x the reference LF.
+
+(After Wave 1 the vector reference is read at the true 0.367 reduction while the scan, which has no drawn paper outline, keeps the half-size fallback flagged to calibrate, so its LF ratio is not comparable with the earlier columns; covered / system / size and fixture tags are, with one caveat: the vector reference itself now carries less false pipe, which raises the covered share too, so part of P1.0B's gain is a cleaner reference.)
 
 Scans not used for any of this (generated after the fixes, scratch only; main → first pass →
 now, LF error / found / system / false pipe / fittings against truth):
