@@ -2103,6 +2103,14 @@ class _Detector:
 
     # ------------------------------------------------------------------ outputs
     def _view_of(self, p: Sequence[float]) -> Optional[View]:
+        """The view a point belongs to: the first whose box contains it, else the first
+        within 1 pt of it (a pipe end drawn on the frame line). View boxes can overlap by a
+        few points (a riser diagram's box over the plan's), so the tolerance never takes a
+        point from the view whose box holds it."""
+        for v in self.views:
+            x0, y0, x1, y1 = v.bbox
+            if x0 <= p[0] <= x1 and y0 <= p[1] <= y1:
+                return v
         for v in self.views:
             x0, y0, x1, y1 = v.bbox
             if x0 - 1 <= p[0] <= x1 + 1 and y0 - 1 <= p[1] <= y1 + 1:
@@ -2373,6 +2381,13 @@ class _Detector:
                 size2_in=min(sizes) if len(sizes) == 2 and sizes[0] != sizes[1] else None,
                 angle=round(_screen_angle(g.direction(ea, a)), 1), view_id=view.id if view is not None else None,
                 confidence=0.7, existing=bool(ra.existing) and bool(rb.existing)))
+        chains, gentle = self._bend_chains(in_bend)
+        for chain in chains:  # joints of one bend split by ticks or symbol scraps: one elbow
+            in_bend.update(chain)
+            fit = self._chain_elbow(chain)
+            if fit is not None:
+                out.append(fit)
+        in_bend |= gentle  # vertices of curved tubing: one run, no elbows
         for nd, es in enumerate(adj):
             if not es or self.edge_noise[es[0]] or nd in in_bend:
                 continue
@@ -2383,6 +2398,8 @@ class _Detector:
                 out.append(self._turn_fitting(kind, c, [(g.direction(e, nd), self._arm_run(e, nd)) for e in real],
                                               view))
                 continue
+            if len(es) == 4 and self._two_system_crossing(nd, es):
+                continue  # two pipes crossing (one drawn broken under the other): no fitting
             arms = [(g.direction(e, nd), self._arm_run(e, nd)) for e in es]
             fit = self._classify_node(nd, arms, view)
             if fit is not None:
@@ -2412,7 +2429,175 @@ class _Detector:
                         size_in=big.size, size2_in=small.size, angle=None,
                         view_id=view.id if view is not None else None, confidence=0.5,
                         existing=bool(a.existing) and bool(b.existing)))
+        out = self._fold_reducers(out)
         out.sort(key=lambda f: (f.y, f.x, f.type))
+        return out
+
+    def _two_system_crossing(self, nd: int, es: list[int]) -> bool:
+        """Four arms forming two straight lines, each traced as one line with one known
+        system, the two systems different: pipes crossing (the lower one drawn broken
+        around the upper), not a cross fitting. A drain cross (double sanitary tee) has
+        branches of one system meeting a stack whose system changes there, so it stays."""
+        g = self.graph
+        dirs = [g.direction(e, nd) for e in es]
+        pairs = None
+        for j in (1, 2, 3):
+            rest = [k for k in (1, 2, 3) if k != j]
+            if _angle_nd(dirs[0], dirs[j]) >= STRAIGHT_DEG and _angle_nd(dirs[rest[0]], dirs[rest[1]]) >= STRAIGHT_DEG:
+                pairs = ((0, j), tuple(rest))
+                break
+        if pairs is None:
+            return False
+        systems = []
+        for i, j in pairs:
+            if self.edge_line[es[i]] != self.edge_line[es[j]]:
+                return False  # one of the pairs is two pipes ending there
+            ri, rj = self._arm_run(es[i], nd), self._arm_run(es[j], nd)
+            if not ri.system or ri.system == "UNKNOWN" or ri.system != rj.system:
+                return False
+            systems.append(ri.system)
+        return systems[0] != systems[1]
+
+    def _bend_chains(self, done: set[int]) -> tuple[list[list[int]], set[int]]:
+        """Bends drawn as several joints: (chains, gentle).
+
+        * chains: plain bend nodes (two arms, turning) joined by edges shorter than
+          ``SCRAP_EM`` text heights - one bend split by a joint tick or a symbol scrap;
+        * gentle: bend nodes turning less than ``GENTLE_BEND_DEG`` whose next bend along the
+          pipe (within three text heights) turns gently too, or inside a dash - the vertices
+          of curved tubing drawn as a polyline."""
+        g = self.graph
+        h = self.tol.text
+        adj = g.adjacency()
+        elen = g.edge_length()
+        turn: dict[int, float] = {}
+        for nd, es in enumerate(adj):
+            if len(es) != 2 or nd in done or nd in getattr(self, "turns", {}) or self.edge_noise[es[0]]:
+                continue
+            d0, d1 = g.direction(es[0], nd), g.direction(es[1], nd)
+            defl = 180.0 - angle_deg(d0, d1)
+            if defl >= COLLINEAR_DEFLECTION_DEG:
+                turn[nd] = math.copysign(defl, d0[0] * d1[1] - d0[1] * d1[0])
+        parent = {nd: nd for nd in turn}
+
+        def find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        gentle: set[int] = set()
+        self._elen = elen
+        for nd in turn:
+            for e in adj[nd]:
+                o = g.other(e, nd)
+                if o in turn and elen[e] < SCRAP_EM * h:
+                    parent[find(nd)] = find(o)
+            if abs(turn[nd]) >= GENTLE_BEND_DEG:
+                continue
+            if all(self._is_stub(nd, e) for e in adj[nd]):
+                gentle.add(nd)  # a slight bend inside one dash of a dashed curve
+                continue
+            for e in adj[nd]:  # the next bend along the pipe turns gently too
+                cur, edge, walked = nd, e, 0.0
+                while walked < 3.0 * SCRAP_EM * h:
+                    walked += float(elen[edge])
+                    nxt = g.other(edge, cur)
+                    if nxt in turn:
+                        if abs(turn[nxt]) < GENTLE_BEND_DEG:
+                            gentle.update((nd, nxt))
+                        break
+                    if len(adj[nxt]) != 2:
+                        break
+                    edge = next(x for x in adj[nxt] if x != edge)
+                    cur = nxt
+        groups: dict[int, list[int]] = defaultdict(list)
+        for nd in turn:
+            groups[find(nd)].append(nd)
+        chains = []
+        for members in groups.values():
+            if len(members) < 2 or any(m in gentle for m in members):
+                continue
+            chains.append(self._order_chain(members))
+        return [c for c in chains if c], gentle
+
+    def _order_chain(self, members: list[int]) -> list[int]:
+        """The nodes of a simple chain of two-arm nodes, end to end ([] if not simple)."""
+        g = self.graph
+        adj = g.adjacency()
+        mset = set(members)
+        ends = [m for m in members if sum(1 for e in adj[m] if g.other(e, m) in mset) == 1]
+        if len(ends) != 2:
+            return []
+        path, prev, cur = [ends[0]], -1, ends[0]
+        while cur != ends[1]:
+            nxt = [g.other(e, cur) for e in adj[cur] if g.other(e, cur) in mset and g.other(e, cur) != prev]
+            if not nxt:
+                return []
+            prev, cur = cur, nxt[0]
+            path.append(cur)
+        return path if len(path) == len(members) else []
+
+    def _chain_elbow(self, chain: list[int]) -> Optional[DetectedFitting]:
+        """One elbow for a chain of joints, by the total turn between its two outer arms,
+        at the corner where those arms' lines meet (or the chain's middle)."""
+        g = self.graph
+        adj = g.adjacency()
+        a, b = chain[0], chain[-1]
+        ea = next(e for e in adj[a] if g.other(e, a) != chain[1])
+        eb = next(e for e in adj[b] if g.other(e, b) != chain[-2])
+        da, db = g.direction(ea, a), g.direction(eb, b)
+        defl = 180.0 - angle_deg(da, db)
+        if defl < COLLINEAR_DEFLECTION_DEG:
+            return None  # a jog that comes back in line: no fitting
+        pa, pb = g.nodes[a], g.nodes[b]
+        p = g.nodes[chain[len(chain) // 2]]
+        den = da[0] * db[1] - da[1] * db[0]
+        if abs(den) > 1e-6:
+            w = pb - pa
+            s_ = (w[0] * db[1] - w[1] * db[0]) / den
+            q = pa + np.array(da) * s_
+            if np.hypot(*(q - p)) <= SCRAP_EM * self.tol.text:
+                p = q
+        view = self._view_of(p)
+        ra, rb = self._arm_run(ea, a), self._arm_run(eb, b)
+        sizes = [r.size for r in (ra, rb) if r.size is not None]
+        named = [r for r in (ra, rb) if r.system and r.system != "UNKNOWN"]
+        system = max(named, key=lambda r: r.size or 0.0).system if named else (ra.system or rb.system)
+        return DetectedFitting(
+            x=round(float(p[0]), 3), y=round(float(p[1]), 3), type=_elbow_type(defl), system=system or "UNKNOWN",
+            size_in=max(sizes) if sizes else None,
+            size2_in=min(sizes) if len(sizes) == 2 and sizes[0] != sizes[1] else None,
+            angle=round(_screen_angle(da), 1), view_id=view.id if view is not None else None,
+            confidence=0.7, existing=bool(ra.existing) and bool(rb.existing))
+
+    def _fold_reducers(self, fits: list[DetectedFitting]) -> list[DetectedFitting]:
+        """A reducer within ``REDUCER_AT_FITTING_EM`` text heights of a tee, wye, cross or
+        elbow is that fitting's reducing outlet (the size label changes at the tick just past
+        it): no reducer of its own; the fitting keeps both sizes (``meta['reducing']``)."""
+        reach = REDUCER_AT_FITTING_EM * self.tol.text
+        hosts = [f for f in fits if f.type in ("tee", "wye", "cross", "elbow_90", "elbow_45", "elbow_other")]
+        if not hosts:
+            return fits
+        kd = cKDTree(np.array([(f.x, f.y) for f in hosts]))
+        out = []
+        for f in fits:
+            if f.type != "reducer":
+                out.append(f)
+                continue
+            d, k = kd.query((f.x, f.y))
+            if d > reach:
+                out.append(f)
+                continue
+            host = hosts[int(k)]
+            known = [v for v in (host.size_in, f.size_in) if v is not None]
+            big = max(known) if known else None
+            host.meta = {**(host.meta or {}), "reducing": [f.size_in, f.size2_in]}
+            if host.type.startswith("elbow"):
+                small = f.size2_in if f.size2_in is not None and f.size2_in != big else host.size2_in
+                host.size_in, host.size2_in = big, small
+            elif big is not None:
+                host.size_in = big
         return out
 
     def _turn_fitting(self, kind: str, c: np.ndarray, arms: list[tuple[tuple[float, float], _Run]],
@@ -2831,6 +3016,11 @@ TICK_MIN_SIDE = 0.2
 #: A mark beside a pipe whose nearest point stays this many text heights off it does not
 #: touch it (see ``_Detector._flag_marks``).
 MARK_TOUCH_EM = 0.1
+#: Neighbouring bend vertices each turning less than this (degrees) are a curve (flexible
+#: tubing drawn as a polyline): no elbows.
+GENTLE_BEND_DEG = 25.0
+#: A size change this many text heights from a tee or elbow belongs to that fitting.
+REDUCER_AT_FITTING_EM = 1.0
 #: Two collinear pieces both shorter than this many text heights are never bridged.
 SCRAP_EM = 1.0
 #: A turn symbol (elbow down / tee down: an open "C", or a circle drawn as two brackets)

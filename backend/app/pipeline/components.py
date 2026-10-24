@@ -434,6 +434,8 @@ class ComponentResult:
     components: list[DetectedFitting]
     fixtures: list[DetectedFixture]  # the fixtures, minus valves now counted as components
     warnings: list[str] = field(default_factory=list)
+    #: boxes of valve symbols counted as part of a fixture (a backflow assembly's check valves)
+    assembly_boxes: list[BBox] = field(default_factory=list)
 
 
 def _text_height(page: PageData) -> float:
@@ -745,10 +747,12 @@ def detect_components(
                   if ASSEMBLY_TAGS.fullmatch((f.tag or "").strip().upper())
                   for b in (f.bbox, *([f.meta["tag_bbox"]] if isinstance((f.meta or {}).get("tag_bbox"), list)
                                       and len(f.meta["tag_bbox"]) == 4 else []))]
+    assembly_boxes: list[BBox] = []
     if assemblies:
         keep_idx = [k for k, c in enumerate(comps)
                     if not (c.meta.get("detector") == "geometry"
                             and any(math.hypot(c.x - ax, c.y - ay) <= ASSEMBLY_REACH_EM * em for ax, ay in assemblies))]
+        assembly_boxes = [boxes[k] for k in range(len(comps)) if k not in set(keep_idx)]
         comps = [comps[k] for k in keep_idx]
         boxes = [boxes[k] for k in keep_idx]
 
@@ -793,7 +797,35 @@ def detect_components(
                   **({"tag": fx.tag} if fx.tag else {})},
         ))
         boxes.append(tuple(fx.bbox))  # type: ignore[arg-type]
-    return ComponentResult(comps, kept)
+    return ComponentResult(comps, kept, assembly_boxes=assembly_boxes)
+
+
+#: Pipe fittings and pipe scraps within this many text heights of a valve symbol's box are
+#: the symbol's own strokes (end bars, handle, body) traced as pipe.
+VALVE_BOX_MARGIN_EM = 0.3
+
+
+def reconcile_with_valves(fittings: Sequence[DetectedFitting], pipes: Sequence[DetectedPipe],
+                          result: ComponentResult, page: PageData
+                          ) -> tuple[list[DetectedFitting], list[DetectedPipe]]:
+    """Pipe fittings and stubs inside a valve's box are the valve's strokes, not fittings
+    or pipe: drop them (the valve itself is counted once, as its component or the fixture
+    whose assembly it belongs to). Returns (fittings, pipes)."""
+    em = _text_height(page)
+    m = VALVE_BOX_MARGIN_EM * em
+    boxes = [tuple(c.meta["bbox"]) for c in result.components
+             if isinstance(c.meta, dict) and isinstance(c.meta.get("bbox"), (list, tuple)) and len(c.meta["bbox"]) == 4]
+    boxes += [tuple(b) for b in result.assembly_boxes]
+    if not boxes:
+        return list(fittings), list(pipes)
+    grown = [(b[0] - m, b[1] - m, b[2] + m, b[3] + m) for b in boxes]
+
+    def inside(x: float, y: float) -> bool:
+        return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in grown)
+
+    kept_f = [f for f in fittings if f.type in COMPONENT_TYPES or not inside(f.x, f.y)]
+    kept_p = [p for p in pipes if not (p.points and all(inside(float(x), float(y)) for x, y in p.points))]
+    return kept_f, kept_p
 
 
 def _library_types(page: PageData, library: Sequence[Any]) -> list[tuple[BBox, str]]:
