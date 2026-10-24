@@ -52,7 +52,7 @@ import logging
 import math
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional, Sequence
 
 import numpy as np
@@ -97,6 +97,9 @@ RISER_NOTE_AMBIGUOUS_EM = 1.0
 #: A leader starts at its note: its free end lies within this many text heights of the text box
 #: (a line of a stacked note, e.g. the riser tag 'SR-1' above '4"ST UP TO ROOF').
 LEADER_START_EM = 2.0
+#: A leader tip this many text heights from a line's end lands at the end (see
+#: ``_Detector._without_end_leaders``).
+END_LEADER_EM = 1.0
 TEXT_BOX_ASCENT = 1.075  # span box above the baseline / font size (Helvetica, see pdf_engine)
 TEXT_BOX_DESCENT = 0.299
 
@@ -111,8 +114,9 @@ _ELECTRICAL_TOKEN_RE = re.compile(
     r"KVA|KAIC|AIC|AWG|KCMIL)$")
 
 # Systems that can physically connect (a branch of one tees into a main of the other).
-_FAMILY = {"CW": "water", "HW": "water", "HWR": "water", "SAN": "dwv", "VENT": "dwv", "STORM": "dwv", "CD": "dwv",
-           "GAS": "gas", "HHW": "hydronic", "CHW": "hydronic", "CNDW": "hydronic", "RL": "refrigerant"}
+_FAMILY = {"CW": "water", "HW": "water", "HWR": "water", "NPW": "water", "SAN": "dwv", "VENT": "dwv", "STORM": "dwv",
+           "CD": "dwv", "ID": "dwv", "GAS": "gas", "HHW": "hydronic", "CHW": "hydronic", "CNDW": "hydronic",
+           "RL": "refrigerant", "STEAM": "steam", "STEAMC": "steam"}
 
 # Typical domestic water connection sizes (in) per fixture, used ONLY for an unlabeled
 # branch when neither the drawing nor the fixture schedule gives one (design practice,
@@ -1434,12 +1438,34 @@ class _Detector:
         for at in attachments:
             ln = self.lines[self.edge_line[at.edge]]
             ln.attach.append((self._arc(at.edge, at.point), at))
+        self._rehome_end_leaders()
         for ln in self.lines:
             ln.attach.sort(key=lambda x: (x[0], x[1].label))
             self._split_line(ln)
         self._resolve_systems()
         self._resolve_existing()
         self._resolve_sizes()
+
+    def _rehome_end_leaders(self) -> None:
+        """Apply :meth:`_without_end_leaders` to every line. A leader taken off a line's end
+        goes to another line its tip lies along (the main passing through the corner where the
+        line ends), else it labels no traced pipe (a stack or riser drawn at the end)."""
+        dropped: list[tuple[int, _Attach]] = []
+        for ln in self.lines:
+            if len(ln.attach) > 1:
+                keep = self._without_end_leaders(ln)
+                dropped += [(ln.id, a) for s, a in ln.attach if not any(a is b for _t, b in keep)]
+                ln.attach = keep
+        reach = END_LEADER_EM * self.text_size
+        for line_id, a in dropped:
+            for e in self.edge_tree.query(shapely.Point(*a.point), predicate="dwithin", distance=0.5):
+                other = self.lines[self.edge_line[int(e)]]
+                if other.id == line_id:
+                    continue
+                s = self._arc(int(e), np.asarray(a.point))
+                if other.closed or reach < s < other.length - reach:
+                    other.attach.append((s, replace(a, edge=int(e))))
+                    break
 
     def _split_line(self, ln: _Line) -> None:
         if not ln.attach:
@@ -1488,6 +1514,29 @@ class _Detector:
                             setattr(r, src, "line")
                             break
         ln.runs = runs
+
+    def _without_end_leaders(self, ln: _Line) -> list[tuple[float, _Attach]]:
+        """``ln.attach`` without the leaders whose tip lands at an end of the line (within
+        :data:`END_LEADER_EM` text heights) when a label along the line names another system
+        and no joint (node) or inline device lies between them. A system cannot change on an
+        unbroken stretch of pipe: such a leader labels what is drawn at the end (a stack, a
+        riser, a receptor), and splitting the line between the two labels would cut a short
+        piece of it off under the wrong system."""
+        if ln.closed:
+            return ln.attach
+        along = [(s, a) for s, a in ln.attach if a.how == "parallel" and a.system]
+        if not along:
+            return ln.attach
+        joints = [float(v) for v in ln.cum[1:-1]] + [float(s) for s, _h in self.line_devices.get(ln.id, [])]
+        reach = END_LEADER_EM * self.text_size
+        keep = []
+        for s, a in ln.attach:
+            if a.how == "leader" and a.system and (s <= reach or s >= ln.length - reach):
+                lo_hi = [(min(s, t), max(s, t)) for t, b in along if b.system != a.system]
+                if any(not any(lo < j < hi for j in joints) for lo, hi in lo_hi):
+                    continue
+            keep.append((s, a))
+        return keep
 
     def _choose_cut(self, ln: _Line, left: list[tuple[float, _Attach]], right: list[tuple[float, _Attach]],
                     start: float, end: Optional[float]) -> tuple[float, float]:

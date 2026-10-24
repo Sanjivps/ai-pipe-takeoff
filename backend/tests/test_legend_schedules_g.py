@@ -87,3 +87,30 @@ def test_rule_free_header_walk_stops_at_a_paragraph():
     recs = L.parse_schedule_page(page)
     assert {t: r.connections for t, r in recs.items()} == {
         "WC": {"CW": 1.0, "SAN": 3.0, "VENT": 2.0}, "LV": {"CW": 0.5, "HW": 0.5, "SAN": 2.0, "VENT": 2.0}}
+
+
+@pytest.mark.parametrize("note, minimum", [
+    ("PIPE SIZES SHOWN ARE MINIMUM BRANCH SIZES TO EACH FIXTURE.", True),
+    ("CONNECTION SIZES INDICATED ARE MINIMUMS.", True),
+    ("MIN. BRANCH SIZE", True),
+    ("VERIFY SIZES OF EXISTING PIPING, MIN. 18 INCH COVER.", False),  # a minimum of something else
+    ("SIZE PER CODE. SLOPE AT MINIMUM 1/4 INCH PER FOOT.", False),  # another sentence
+])
+def test_minimum_note_is_about_the_sizes(note, minimum):
+    assert bool(L._MINIMUM_RE.search(note)) is minimum
+
+
+def test_wide_first_column_under_a_centred_header():
+    """Rule-free table whose 'FIXTURE' header is centred over a wide left-aligned column: the
+    short cells ('HB - HOSE BIBB'), which end left of the header, are still rows."""
+    base = PageData(0, 1224, 792, 0, True, False, "", 150, "")
+    page = _texts(base, [("FIXTURE", 120, 100, 3.5), ("CW", 200, 100, 3.5), ("HW", 230, 100, 3.5),
+                         ("W", 260, 100, 3.5), ("V", 290, 100, 3.5),
+                         ("WC - WATER CLOSET - FLOOR MOUNTED FLUSH VALVE", 50, 110, 3.5),
+                         ('1"', 200, 110, 3.5), ('3"', 260, 110, 3.5), ('2"', 290, 110, 3.5),
+                         ("UR - URINAL - WALL HUNG FLUSH VALVE", 50, 120, 3.5), ('3/4"', 200, 120, 3.5),
+                         ('2"', 260, 120, 3.5),
+                         ("HB - HOSE BIBB", 50, 130, 3.5), ('3/4"', 200, 130, 3.5)])
+    recs = L.parse_schedule_page(page)
+    assert {t: r.connections for t, r in recs.items()} == {
+        "WC": {"CW": 1.0, "SAN": 3.0, "VENT": 2.0}, "UR": {"CW": 0.75, "SAN": 2.0}, "HB": {"CW": 0.75}}
