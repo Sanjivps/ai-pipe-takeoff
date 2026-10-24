@@ -801,7 +801,7 @@ class _Detector:
         straight = ((pipe_style[t.style] | self.promoted) & t.inside & ~t.small_closed & ~t.curve
                     & ~self.leader_rows)
         chords, chord_style, used_rows = self._arc_chords(pipe_style)
-        straight &= ~self._flat_arcs(straight)
+        self._flat_arcs(straight)
         self.tick_rows = self._joint_ticks(straight)
         self.tick_rows |= self._flag_marks(straight & ~self.tick_rows)
         straight &= ~self.tick_rows
@@ -827,6 +827,7 @@ class _Detector:
         judge = _GapJudge(self, lines, pieces0)
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
         pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
+        self._tick_joints(lines, pieces)
         rank = np.array([-(v.label_hits + (100 if v.source in ("override", "legend", "layer") else 0))
                          for v in self.verdicts], dtype=float)
         # pens of different system families (water / drainage+vent / gas ...) never connect
@@ -888,6 +889,33 @@ class _Detector:
                 out[r] = True
         return out
 
+    def _tick_joints(self, lines, pieces) -> None:
+        """Where a joint tick crosses a pipe, the pipe has a joint (the end of a fitting):
+        a node of the graph (``Pieces.marks``), a run-boundary candidate like any drawn
+        joint where the size labels along the pipe change."""
+        pieces.marks = [[] for _ in range(len(pieces))]
+        rows = np.nonzero(self.tick_rows)[0]
+        if len(rows) == 0 or len(pieces) == 0:
+            return
+        t = self.table
+        xy = pieces.xy(lines)
+        tree = shapely.STRtree(shapely.linestrings(xy.reshape(-1, 2, 2)))
+        qi, qj = tree.query(shapely.linestrings(t.xy[rows].reshape(-1, 2, 2)), predicate="intersects")
+        join = self.tol.join
+        for i, p in zip(qi.tolist(), qj.tolist()):
+            a, b = t.xy[rows[i], :2], t.xy[rows[i], 2:]
+            ln = int(pieces.line[p])
+            u, o = lines.u[ln], lines.origin[ln]
+            nrm = np.array([-u[1], u[0]])
+            da, db = float(np.dot(a - o, nrm) - lines.rho[ln]), float(np.dot(b - o, nrm) - lines.rho[ln])
+            if da * db >= 0 or abs(da - db) < 1e-9:
+                continue
+            q = a + (b - a) * (da / (da - db))  # where the tick crosses the pipe's line
+            tt = float(np.dot(q - o, u))
+            if pieces.t0[p] + join < tt < pieces.t1[p] - join and \
+                    all(abs(tt - j) > join for j in pieces.joints[p] + pieces.marks[p]):
+                pieces.marks[p].append(tt)
+
     def _flag_marks(self, straight: np.ndarray) -> np.ndarray:
         """Small marks drawn beside a pipe: an open path of a piping pen of two or more
         strokes, under ``TICK_MAX_EM`` text heights across, lying within that distance of a
@@ -925,21 +953,22 @@ class _Detector:
                 out[rs] = True
         return out
 
-    def _flat_arcs(self, straight: np.ndarray) -> np.ndarray:
+    def _flat_arcs(self, straight: np.ndarray) -> None:
         """Small curves a driver flattened into straight pieces: an open path of a piping pen
         of at least four strokes, each under ``FLAT_ARC_SEG_EM`` text heights, the whole
-        under ``SYMBOL_ARC_EM`` across. Like a small arc, it is symbol work (a turn symbol's
-        halves, a pipe-break hook), never pipe; it joins ``self.symbol_arcs``."""
+        under ``SYMBOL_ARC_EM`` across (a turn symbol drawn as two brackets, a pipe-break
+        hook, a fan's blades). They join ``self.symbol_arcs`` for the turn-symbol rules but
+        stay in the linework, where the closed-figure rules expect them."""
         t = self.table
         h = self.tol.text
-        out = np.zeros(len(t), dtype=bool)
         rows = np.nonzero(straight & (t.length < FLAT_ARC_SEG_EM * h))[0]
         if len(rows) == 0:
-            return out
+            return
         by_path: dict[int, list[int]] = defaultdict(list)
         for r in rows.tolist():
             by_path[int(t.path[r])].append(r)
         n_in_path: Counter = Counter(int(p) for p in t.path[straight])
+        found: list[tuple[list[int], np.ndarray]] = []
         for pid, rs in by_path.items():
             if len(rs) < 4 or n_in_path[pid] != len(rs):
                 continue
@@ -951,9 +980,11 @@ class _Detector:
                 continue
             if np.any(np.hypot(*(t.xy[rs[1:], :2] - t.xy[rs[:-1], 2:]).T) > 0.05 * h):
                 continue  # not one chained stroke
-            out[rs] = True
-            self.symbol_arcs.append(pts)
-        return out
+            found.append((rs, pts))
+        ring = _ring_parts([pts for _rs, pts in found], h)
+        for (_rs, pts), closed_ring in zip(found, ring):
+            if not closed_ring:
+                self.symbol_arcs.append(pts)
 
     def _arc_chords(self, pipe_style: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """One chord per run of chained curve segments of an open pipe-pen path.
@@ -974,6 +1005,7 @@ class _Detector:
         h = self.tol.text
         straight = np.nonzero(pipe_style[t.style] & t.inside & ~t.curve & ~t.small_closed)[0]
         end_kd = cKDTree(np.vstack([t.xy[straight, :2], t.xy[straight, 2:]])) if len(straight) else None
+        runs: list[list[int]] = []
         for path_id in sorted({int(t.path[r]) for r in cand} - closed):
             if not (0 <= path_id < len(self.page.paths)):
                 continue
@@ -985,16 +1017,22 @@ class _Detector:
                     run.append(r)
                     continue
                 if run:
-                    a, b = t.xy[run[0], :2], t.xy[run[-1], 2:]
-                    pts = np.vstack([t.xy[run[0], :2], t.xy[run, 2:]])
-                    if _symbol_arc(pts, h, end_kd):
-                        self.symbol_arcs.append(pts)
-                    elif np.hypot(*(b - a)) > 1e-6:
-                        chords.append((float(a[0]), float(a[1]), float(b[0]), float(b[1])))
-                        styles.append(int(t.style[run[0]]))
-                        used.extend(run)
-                        self.chord_arcs.append(np.vstack([t.xy[run[0], :2], t.xy[run, 2:]]))
+                    runs.append(run)
                 run = [r] if r is not None else []
+        arcs = [np.vstack([t.xy[run[0], :2], t.xy[run, 2:]]) for run in runs]
+        small = [_symbol_arc(pts, h, end_kd) for pts in arcs]
+        ring = _ring_parts([pts for pts, sm in zip(arcs, small) if sm], h)
+        ring_of = iter(ring)
+        for run, pts, sm in zip(runs, arcs, small):
+            if sm and not next(ring_of):
+                self.symbol_arcs.append(pts)
+                continue
+            a, b = pts[0], pts[-1]
+            if np.hypot(*(b - a)) > 1e-6:
+                chords.append((float(a[0]), float(a[1]), float(b[0]), float(b[1])))
+                styles.append(int(t.style[run[0]]))
+                used.extend(run)
+                self.chord_arcs.append(pts)
         return (np.asarray(chords, dtype=float).reshape(-1, 4), np.asarray(styles, dtype=np.int64),
                 np.asarray(used, dtype=np.int64))
 
@@ -2567,10 +2605,11 @@ class _GapJudge:
             return "touch"
         a, b, u = np.array(gap.a), np.array(gap.b), np.array(gap.u)
         mid = 0.5 * (a + b)
-        # two scraps (both shorter than a text height) are joined only around an inline
-        # label: ticks and symbol strokes of neighbouring fittings line up (proven dash
-        # patterns are joined before this, see ``bridge_dash_runs``)
-        if self.plen[gap.before] < SCRAP_EM * tol.text and self.plen[gap.after] < SCRAP_EM * tol.text:
+        # two scraps (both shorter than a text height) are joined across more than a dash
+        # gap only around an inline label: ticks and symbol strokes of neighbouring fittings
+        # line up (proven dash patterns are joined before this, see ``bridge_dash_runs``)
+        if g > tol.dash_gap and self.plen[gap.before] < SCRAP_EM * tol.text \
+                and self.plen[gap.after] < SCRAP_EM * tol.text:
             return "label" if self._label_in_gap(a, u, g) else None
         # 1. a pipe crossing the gap: junction (refuse) or crossing break
         crossing = False
@@ -2833,6 +2872,24 @@ def _fit_circle(pts: np.ndarray) -> tuple[Optional[np.ndarray], float]:
     if not np.isfinite(r2) or r2 <= 0:
         return None, 0.0
     return np.array([cx, cy]), float(math.sqrt(r2))
+
+
+def _ring_parts(arcs: Sequence[np.ndarray], h: float) -> list[bool]:
+    """Per arc: both its ends meet ends of the other arcs (a small circle drawn in pieces,
+    such as a fan's rings: a closed figure, left to the closed-figure rules)."""
+    if len(arcs) < 2:
+        return [False] * len(arcs)
+    ends = np.vstack([np.vstack([p[0], p[-1]]) for p in arcs])
+    owner = np.repeat(np.arange(len(arcs)), 2)
+    kd = cKDTree(ends)
+    out = []
+    for i in range(len(arcs)):
+        ok = True
+        for k in (2 * i, 2 * i + 1):
+            hits = [j for j in kd.query_ball_point(ends[k], 0.05 * h) if owner[j] != i]
+            ok = ok and bool(hits)
+        out.append(ok)
+    return out
 
 
 def _symbol_groups(arcs: Sequence[np.ndarray], reach: float) -> list[np.ndarray]:

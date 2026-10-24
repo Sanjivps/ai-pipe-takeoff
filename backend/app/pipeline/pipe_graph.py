@@ -222,6 +222,9 @@ class Pieces:
     joints: list[list[float]]  # per piece: soft-joint parameters (t) strictly inside
     seg_piece: np.ndarray  # (n,) piece of every input segment
     bridged: list[list[tuple[float, float, str]]] = field(default_factory=list)  # per piece: (t0, t1, reason)
+    #: per piece: parameters of drawn joint marks (ticks across the pipe at a fitting's end):
+    #: nodes like ``joints``, but known joints of a fitting rather than polyline ends
+    marks: list[list[float]] = field(default_factory=list)
 
     def __len__(self) -> int:
         return len(self.line)
@@ -464,10 +467,17 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     end_piece = np.r_[np.arange(m), np.arange(m)]
     j_piece: list[int] = []
     j_t: list[float] = []
+    j_mark: list[bool] = []
     for p, ts in enumerate(pieces.joints):
         if ts and keep[p]:
             j_piece.extend([p] * len(ts))
             j_t.extend(ts)
+            j_mark.extend([False] * len(ts))
+    for p, ts in enumerate(pieces.marks or []):
+        if ts and keep[p]:
+            j_piece.extend([p] * len(ts))
+            j_t.extend(ts)
+            j_mark.extend([True] * len(ts))
     n_end = len(ends)
     if j_piece:
         jp = np.asarray(j_piece, dtype=np.int64)
@@ -526,7 +536,8 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     n_split = len(split_pt)
     pts_all = np.vstack([moved] + ([np.asarray(split_pt)] if n_split else []))
     owner = np.r_[probe_piece, np.asarray(split_piece, dtype=np.int64)].astype(np.int64)
-    is_soft_pt = np.r_[is_joint & ~junction_joint, np.zeros(n_split, bool)]
+    is_mark = np.r_[np.zeros(n_end, bool), np.asarray(j_mark, dtype=bool)]
+    is_soft_pt = np.r_[is_joint & ~junction_joint & ~is_mark, np.zeros(n_split, bool)]
     n_probe = len(probes)
 
     # --- cluster all node candidates
