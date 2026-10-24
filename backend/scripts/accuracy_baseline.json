@@ -32,6 +32,39 @@
     "system": "100.0%",
     "truth_lf": "601.2"
   },
+  "plan_nonpipe": {
+    "fittings": "72/72",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "100.0%",
+    "system": "100.0%",
+    "truth_lf": "637.2"
+  },
+  "plan_nonpipe_outlined": {
+    "fittings": "72/72",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "100.0%",
+    "system": "100.0%",
+    "truth_lf": "637.2"
+  },
+  "plan_nonpipe_same": {
+    "fittings": "74/72",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "-0.0%",
+    "recall": "100.0%",
+    "scale": "1/1",
+    "size": "99.7%",
+    "system": "100.0%",
+    "truth_lf": "637.2"
+  },
   "plan_outlined": {
     "fittings": "68/68",
     "fixtures": "100.0% / 100.0%",
@@ -100,12 +133,12 @@
   },
   "set_extended_outlined": {
     "fittings": "78/78",
-    "fixtures": "66.7% / 90.9%",
+    "fixtures": "100.0% / 90.9%",
     "fp": "0.0%",
     "lf_err": "+0.0%",
     "recall": "100.0%",
     "scale": "3/3",
-    "size": "99.7%",
+    "size": "100.0%",
     "system": "100.0%",
     "truth_lf": "530.4"
   },
@@ -119,6 +152,28 @@
     "size": "83.3%",
     "system": "93.9%",
     "truth_lf": "530.4"
+  },
+  "set_landlord": {
+    "fittings": "134/135",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "4/4",
+    "size": "99.6%",
+    "system": "100.0%",
+    "truth_lf": "1655.5"
+  },
+  "set_nonpipe": {
+    "fittings": "81/81",
+    "fixtures": "100.0% / 100.0%",
+    "fp": "0.0%",
+    "lf_err": "+0.0%",
+    "recall": "100.0%",
+    "scale": "2/2",
+    "size": "98.6%",
+    "system": "100.0%",
+    "truth_lf": "764.1"
   },
   "set_raster": {
     "fittings": "174/135",
