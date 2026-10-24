@@ -2458,9 +2458,9 @@ class _Detector:
 
     def _two_system_crossing(self, nd: int, es: list[int]) -> bool:
         """Four arms forming two straight lines, each traced as one line with one known
-        system, the two systems different: pipes crossing (the lower one drawn broken
-        around the upper), not a cross fitting. A drain cross (double sanitary tee) has
-        branches of one system meeting a stack whose system changes there, so it stays."""
+        system, the two systems different, one drawn through the point and the other broken
+        around it: pipes crossing, not a cross fitting. Branches meeting a stack end to end
+        from both sides, or of one system with the stack's, stay a cross."""
         g = self.graph
         dirs = [g.direction(e, nd) for e in es]
         pairs = None
@@ -2472,6 +2472,7 @@ class _Detector:
         if pairs is None:
             return False
         systems = []
+        drawn = []
         for i, j in pairs:
             if self.edge_line[es[i]] != self.edge_line[es[j]]:
                 return False  # one of the pairs is two pipes ending there
@@ -2479,7 +2480,30 @@ class _Detector:
             if not ri.system or ri.system == "UNKNOWN" or ri.system != rj.system:
                 return False
             systems.append(ri.system)
-        return systems[0] != systems[1]
+            drawn.append(self._drawn_through(nd, dirs[i]))
+        # one pipe drawn through the point, the other broken around it (two branches that
+        # meet the stack end to end are a cross)
+        return systems[0] != systems[1] and drawn[0] != drawn[1]
+
+    def _drawn_through(self, nd: int, d: tuple[float, float]) -> bool:
+        """A drawn pipe stroke along direction ``d`` covers node ``nd`` (the pipe is not
+        broken there)."""
+        if not hasattr(self, "_seg_tree"):
+            t = self.table
+            self._seg_rows = np.nonzero(self.pipe_seg & ~t.curve)[0]
+            self._seg_tree = shapely.STRtree(shapely.linestrings(t.xy[self._seg_rows].reshape(-1, 2, 2))) \
+                if len(self._seg_rows) else None
+        if self._seg_tree is None:
+            return False
+        t = self.table
+        p = self.graph.nodes[nd]
+        for k in self._seg_tree.query(shapely.Point(*p), predicate="dwithin", distance=0.1 * self.tol.text):
+            r = self._seg_rows[k]
+            v = t.xy[r, 2:] - t.xy[r, :2]
+            L = float(np.hypot(*v))
+            if L > 1e-9 and abs(v[0] * d[1] - v[1] * d[0]) / L < math.sin(math.radians(10)):
+                return True
+        return False
 
     def _bend_chains(self, done: set[int]) -> tuple[list[list[int]], set[int]]:
         """Bends drawn as several joints: (chains, gentle).
