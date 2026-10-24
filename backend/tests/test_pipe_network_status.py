@@ -158,6 +158,41 @@ def test_pen_status_is_per_view():
     assert _pipe_near(res, (900, 400)).existing is False
 
 
+def test_new_pipe_labelled_by_leaders_keeps_the_pen_from_reading_existing():
+    """One pen draws existing and new water: the (E) mains are labelled along the pipe, the new
+    branches by leaders. The leaders' new labels count against the pen's status, so an
+    unlabelled branch in that pen stays new (the soil pen elsewhere carries new labels only)."""
+    pb = PageBuilder()
+    labels = _existing_mains(pb)
+    for k, text in enumerate(['3"S', '4"S', '2"S']):
+        y = 100 + 40 * k
+        pb.add_line((700, y), (1100, y), HEAVY)
+        labels.append(label(pb, text, (900, y - 5.6)))
+    for k, (x, text) in enumerate([(200, '3/4"CW'), (300, '1"HW'), (400, '1/2"CW')]):
+        pb.add_line((x, 300), (x, 450), THIN)  # new branches in the same pen ...
+        pb.add_arrow((x + 30, 330), (x + 0.5, 380), LEADER)  # ... labelled by leaders
+        labels.append(label(pb, text, (x + 30 + 0.5 * text_width(text, 7.0) + 2.0, 327)))
+    pb.add_line((900, 300), (900, 450), THIN)  # unlabelled new branch
+    res = _run(pb, labels)
+    assert _pipe_near(res, (900, 400)).existing is False
+    assert _pipe_near(res, (300, 420)).existing is False
+
+
+def test_a_view_whose_own_labels_contradict_the_sheet_does_not_take_its_status():
+    """The sheet's labels make the thin pen 'existing' (the overall plan), but the enlarged plan's
+    only label on it is new: that view does not borrow the sheet's reading."""
+    pb = PageBuilder()
+    labels = _existing_mains(pb, 100) + _existing_mains(pb, 250) + _existing_mains(pb, 400) + _new_mains(pb, 100)
+    pb.add_line((700, 600), (1100, 600), THIN)
+    labels.append(label(pb, '2"CW', (900, 594.4)))
+    pb.add_line((700, 700), (1100, 700), THIN)  # unlabelled, enlarged plan
+    views = [plan_view((0, 0, 600, 792), vid=0), plan_view((620, 0, 1224, 792), vid=1)]
+    pb.add_line((100, 700), (500, 700), THIN)  # unlabelled, overall plan
+    res = _run(pb, labels, views)
+    assert _pipe_near(res, (300, 700)).existing is True
+    assert _pipe_near(res, (900, 700)).existing is False
+
+
 # =========================================================================== leaders
 
 def test_existing_leader_on_the_new_pen_moves_to_the_existing_pipe_beside_it():

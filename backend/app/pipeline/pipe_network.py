@@ -1248,7 +1248,10 @@ class _Detector:
         ``PEN_STATUS_SHARE`` of them are (E), they name two or more systems (a status pen, not
         one system's pen) and new work is drawn apart: another weight carries new labels only
         (``PEN_STATUS_SHARE``, any label), or the scope has no new label at all. NEW: as many
-        labels, that share plain. Anything else is MIXED (the label-by-label behaviour)."""
+        labels, that share plain. Leader labels landing on the weight must agree with that share
+        too (they do not make a status, but new pipe labelled by leaders unmakes 'existing').
+        Anything else is MIXED (the label-by-label behaviour). A view with too few labels takes
+        the sheet's reading unless its own labels on the weight mostly say the opposite."""
         g = self.graph
         self.style_class = cls = self._pen_class()
         self.edge_status = np.zeros(g.n_edges, dtype=np.int64)
@@ -1279,15 +1282,19 @@ class _Detector:
                             rec[2].add(at.system)
 
         def status(scope: object, c: int) -> int:
-            n, n_e, sys_e, _all, _all_e = tally[(scope, c)]
-            if n_e >= PEN_STATUS_MIN_LABELS and n_e >= PEN_STATUS_SHARE * n and len(sys_e) >= 2:
+            n, n_e, sys_e, n_all, n_all_e = tally[(scope, c)]
+            # leaders count against a status too: new pipe labelled by leaders in a pen whose
+            # inline labels are all (E) is drawn in that pen, so the pen says nothing
+            if (n_e >= PEN_STATUS_MIN_LABELS and n_e >= PEN_STATUS_SHARE * n and len(sys_e) >= 2
+                    and n_all_e >= PEN_STATUS_SHARE * n_all):
                 others = [k for (sc, k) in tally if sc == scope and k != c]
                 apart = any(tally[(scope, k)][3] > 0 and tally[(scope, k)][3] - tally[(scope, k)][4]
                             >= PEN_STATUS_SHARE * tally[(scope, k)][3] for k in others)
                 no_new = all(tally[(scope, k)][3] == tally[(scope, k)][4] for k in [c, *others])
                 if apart or no_new:
                     return EXISTING_PEN
-            if n >= PEN_STATUS_MIN_LABELS and n - n_e >= PEN_STATUS_SHARE * n:
+            if (n >= PEN_STATUS_MIN_LABELS and n - n_e >= PEN_STATUS_SHARE * n
+                    and n_all - n_all_e >= PEN_STATUS_SHARE * n_all):
                 return NEW_PEN
             return MIXED_PEN
 
@@ -1297,7 +1304,15 @@ class _Detector:
             sheet = status(("sheet",), c) if tally[(("sheet",), c)][0] >= PEN_STATUS_MIN_LABELS else MIXED_PEN
             for vid in views:
                 scope = ("view", vid)
-                self.pen_status[(vid, c)] = status(scope, c) if tally[scope, c][0] >= PEN_STATUS_MIN_LABELS else sheet
+                if tally[scope, c][0] >= PEN_STATUS_MIN_LABELS:
+                    self.pen_status[(vid, c)] = status(scope, c)
+                    continue
+                # too few labels here for its own reading: the sheet's, unless the view's own
+                # labels on the pen mostly say the opposite (an enlarged plan drafted in the
+                # weight the overall plan uses for existing work)
+                n_all, n_all_e = tally[scope, c][3], tally[scope, c][4]
+                against = (2 * n_all_e < n_all) if sheet == EXISTING_PEN else (2 * n_all_e > n_all)
+                self.pen_status[(vid, c)] = MIXED_PEN if sheet != MIXED_PEN and n_all and against else sheet
         mid = 0.5 * (g.nodes[g.edges[:, 0]] + g.nodes[g.edges[:, 1]])
         arcs = getattr(self, "arc_of_line", {})
         for e in range(g.n_edges):
