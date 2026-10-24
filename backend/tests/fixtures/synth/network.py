@@ -20,6 +20,7 @@ from .geom import (Pt, Vec, add, angle_between, bbox_of, cumulative, dist, mul, 
                    readable_angle, rotated_rect, segment_intersection, sub_polyline, text_axes)
 from .layout import HARD, Obstacles, rect_polygon
 from .model import DEFAULT_TOKENS, SYSTEM_RANK, Label, Run, View
+from .styles import EXISTING_PENS
 
 LABEL_SIZE = 7.0  # pt Helvetica (~5 pt cap height): the client's label height at full sheet size
 GAP_PAD = 2.5  # pt of clear space between a label and the broken pipe ends
@@ -415,8 +416,9 @@ class Network:
                 breaks[c.under].append(c.pos)
         for ri, run in enumerate(self.runs):
             pen = cv.opts.pen(f"pipe:{run.system}")
-            if run.existing and cv.opts.existing_pen == "thin":
-                pen = type(pen)(0.25, (0.0, 0.0, 0.0), pen.dashes, pen.layer)
+            if run.existing and cv.opts.existing_pen in EXISTING_PENS:
+                ex = EXISTING_PENS[cv.opts.existing_pen]
+                pen = type(pen)(ex.width, ex.color, pen.dashes, pen.layer)
             elif not run.existing and self.new_pen is not None:
                 pen = type(pen)(self.new_pen.width, self.new_pen.color, pen.dashes, pen.layer)
             pts = self.sheet_pts(run)

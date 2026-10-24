@@ -93,6 +93,15 @@ _MONO_PIPES: dict[str, Pen] = {
     "VENT": Pen(0.70, BLACK, VENT_DASH),
 }
 _SAME_PIPE = Pen(0.70, BLACK)
+#: The existing-work pen per ``RenderOptions.existing_pen`` (it keeps its system's dash pattern):
+#: 'thin' as on the client's tenant plans; 'heavy' (existing drawn heavier than new work),
+#: 'screened' (a halftone gray) and 'colour' (one coloured pen) are conventions of other offices.
+EXISTING_PENS: dict[str, Pen] = {
+    "thin": Pen(0.25, BLACK),
+    "heavy": Pen(1.0, BLACK),
+    "screened": Pen(0.5, hex_rgb("#8c8c8c")),
+    "colour": Pen(0.7, hex_rgb("#c8007a")),
+}
 
 _ROLE_PENS: dict[str, Pen] = {
     "riser": Pen(0.60, BLACK),

@@ -28,6 +28,14 @@ unlabelled existing branch; a new 1 1/2" CW main tying into the existing CW main
   new work: its three labelled pipes and an unlabelled branch are new (per-view pen status).
 * Control ``gas_control``: two more existing gas lines labelled (E) and an unconnected,
   unlabelled new gas line, all in the gas pen: one pen per system is not a status pen.
+* ``new_by_leaders`` (a plan of its own): existing CW, gas and condensate mains labelled (E)
+  along the pipe, new CW and vents in the same pen labelled by leaders, new soil labelled along
+  the pipe, an unlabelled new CW branch and an unlabelled new gas line. With one pen for water,
+  gas and vents (``pen_mode='mono'``) the (E) labels along that pen must not make it the
+  existing-work pen: the leaders' new labels say new work is drawn in it too.
+
+``RenderOptions.existing_pen`` 'heavy', 'screened' and 'colour' draw existing work heavier than
+new work, in a halftone gray, or in one coloured pen (conventions of other offices; not tuned on).
 """
 from __future__ import annotations
 
@@ -69,6 +77,7 @@ class ExistingOptions:
     tag_leader_near_landing: bool = False
     enlarged_plan: bool = False
     gas_control: bool = False
+    new_by_leaders: bool = False
 
 
 @dataclass(frozen=True)
@@ -98,6 +107,15 @@ EXISTING_VARIANTS: dict[str, ExistingVariant] = {v.name: v for v in [
                     RenderOptions(existing_pen="thin", scale=0.5), sheet_size="ANSI_D"),
     ExistingVariant("ex_thin_outlined", "As ex_thin, half size, text as glyph outlines (OCR).", ALL_ON,
                     RenderOptions(existing_pen="thin", scale=0.5, outlined=True), sheet_size="ANSI_D"),
+    ExistingVariant("ex_heavy", "As ex_thin with existing work drawn heavier than new work.", ALL_ON,
+                    RenderOptions(existing_pen="heavy")),
+    ExistingVariant("ex_screened", "As ex_thin with existing work in a halftone gray.", ALL_ON,
+                    RenderOptions(existing_pen="screened")),
+    ExistingVariant("ex_colour_mono", "As ex_thin, monochrome system pens, existing work in one coloured pen.",
+                    ALL_ON, RenderOptions(existing_pen="colour", pen_mode="mono")),
+    ExistingVariant("ex_mono_leaders", "Control: one pen for water, gas and vents; (E) mains labelled along the "
+                    "pipe, new work in that pen labelled by leaders.", ExistingOptions(new_by_leaders=True),
+                    RenderOptions(pen_mode="mono")),
     ExistingVariant("ex_all_existing", "An overall plan of existing work only, RTU outlines in the thin pen.",
                     ExistingOptions(all_existing=True), RenderOptions(existing_pen="thin")),
     ExistingVariant("ex_same", "Control: existing work in its system's pen (labels decide), every leader "
@@ -176,6 +194,10 @@ def _plan(sc: SheetContext, title: str, conv: ExistingOptions) -> None:
     _tiles(vc, 46.0, 20.0, 62.0, 32.0)
     vc.mline((0, 18), (16, 18), "wall", obstacle=1.0)
     vc.mline((48, 18), (66, 18), "wall", obstacle=1.0)
+    if conv.new_by_leaders:
+        _new_by_leaders(vc)
+        _finish(sc, vc, title)
+        return
 
     # existing mains, each labelled (E), with an unlabelled existing branch
     net.add("CW", 2.0, [(4.0, 4.0), (64.0, 4.0)], existing=True, name="e_cw", labels=Label(pref=0.1))
@@ -252,6 +274,22 @@ def _plan(sc: SheetContext, title: str, conv: ExistingOptions) -> None:
 
     vc.after_layout(annotate)
     _finish(sc, vc, title)
+
+
+def _new_by_leaders(vc: ViewContext) -> None:
+    net = vc.net
+    net.add("CW", 2.0, [(4.0, 4.0), (64.0, 4.0)], existing=True, name="e_cw", labels=Label(pref=0.1))
+    net.add("GAS", 1.0, [(4.0, 12.0), (36.0, 12.0)], existing=True, name="e_gas", labels=Label(pref=0.25))
+    net.add("CD", 0.75, [(40.0, 12.0), (62.0, 12.0)], existing=True, name="e_cd", labels=Label(pref=0.5))
+    net.add("CW", 1.5, [(24.0, 4.0), (24.0, 8.0), (60.0, 8.0)], name="n_cw", labels=Label(mode="leader", pref=0.6))
+    net.add("CW", 0.75, [(44.0, 8.0), (44.0, 11.0)], name="n_cw2", labels=Label(mode="leader", pref=0.5))
+    net.add("CW", 0.75, [(56.0, 8.0), (56.0, 10.5)], name="n_cw3", labels=False)  # unlabelled new branch
+    net.add("SAN", 3.0, [(44.0, 34.0), (44.0, 24.0), (16.0, 24.0)], name="n_san", labels=Label(pref=0.75))
+    net.add("SAN", 4.0, [(4.0, 34.0), (44.0, 34.0)], name="n_san4", labels=Label(pref=0.3))
+    net.add("SAN", 2.0, [(22.0, 24.0), (22.0, 29.0)], name="n_arm", labels=Label(pref=0.5))
+    for k, x in enumerate((30.0, 36.0, 40.0)):
+        net.add("VENT", 2.0, [(x, 24.0), (x, 16.0)], name=f"n_vent{k}", labels=Label(mode="leader", pref=0.5))
+    net.add("GAS", 1.0, [(8.0, 40.0), (30.0, 40.0)], name="n_gas", labels=False)  # unlabelled new gas
 
 
 def _finish(sc: SheetContext, vc: ViewContext, title: str) -> None:

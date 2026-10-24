@@ -8,7 +8,10 @@ in the thin pen for new work) is the drawing the rules were developed on; ``ex_t
 as glyph outlines, read back with OCR; slow) were not tuned on. ``ex_all_existing`` is an
 overall plan of existing work only (0 new LF), ``ex_same`` the control with existing work in its
 system's pen (labels decide; three (E) gas lines in the gas pen do not make it a status pen)
-and ``ex_none`` the plan with every option off.
+and ``ex_none`` the plan with every option off. Added in review, not tuned on: ``ex_heavy``,
+``ex_screened`` and ``ex_colour_mono`` (existing work heavier, halftone gray, one coloured pen) and
+the control ``ex_mono_leaders`` (one pen for water, gas and vents; new work in it labelled by
+leaders stays new).
 """
 from __future__ import annotations
 
@@ -65,12 +68,14 @@ def runs(tmp_path_factory):
     return done
 
 
-@pytest.mark.parametrize("name", ["ex_thin", "ex_thin_mono", "ex_thin_half", "ex_all_existing", "ex_same", "ex_none"])
+@pytest.mark.parametrize("name", ["ex_thin", "ex_thin_mono", "ex_thin_half", "ex_heavy", "ex_screened",
+                                  "ex_colour_mono", "ex_mono_leaders", "ex_all_existing", "ex_same", "ex_none"])
 def test_new_and_existing_follow_the_drawing(runs, name):
     run = runs[name]
     m = score_page(run)
-    # (unlabelled existing linework at the units has no system to read: only its status counts)
-    share = _status_share(run, system=name != "ex_all_existing")
+    # (unlabelled existing linework at the units, and the unlabelled new gas of ex_mono_leaders,
+    # have no system to read: only their status counts)
+    share = _status_share(run, system=name not in ("ex_all_existing", "ex_mono_leaders"))
     new_t = sum(v for k, v in m["truth_lf_by_key"].items() if k.endswith("|N"))
     new_d = sum(v for k, v in m["det_lf_by_key"].items() if k.endswith("|N"))
     if name in ("ex_same", "ex_none"):
