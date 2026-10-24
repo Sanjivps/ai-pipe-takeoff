@@ -76,11 +76,21 @@ class ScopeCues:
         return " ".join(self.title)
 
 
-def build(sc: "SheetContext", cues: ScopeCues = ScopeCues(), reference: bool = True) -> None:
+#: The loads lettered with the landlord's gas and condensate runs (run name -> second line).
+LOADS = {"ll_gas_main": "(306.0 CFH)", "ll_gas_rtu2": "(84.5 CFH)", "ll_gas_rtu1": "(137.0 CFH)",
+         "ll_gas_rtu3": "(84.5 CFH)", "ll_cd_rtu1": "(50 TON)"}
+
+
+def build(sc: "SheetContext", cues: ScopeCues = ScopeCues(), reference: bool = True,
+          loads: Optional[dict[str, str]] = None, title_override: Optional[str] = None) -> None:
     """Draw the landlord sheet. ``reference``: the sheet is expected to be read as not in the
-    contract (its view is then ``reference_only`` in the truth)."""
+    contract (its view is then ``reference_only`` in the truth). ``loads`` replaces some of
+    :data:`LOADS` (the cross-sheet label cases, ``synth/crosscheck``); ``title_override`` the
+    view title."""
+    load = {**LOADS, **(loads or {})}
     area = frame(sc, SHEET_NUMBER, list(cues.title))
-    vc = sc.view("MEP COORDINATION PLAN", "plan", ORIGIN, number="1", scale_text=SCALE_TEXT, pts_per_ft=PPF)
+    view_name = title_override or "MEP COORDINATION PLAN"
+    vc = sc.view(view_name, "plan", ORIGIN, number="1", scale_text=SCALE_TEXT, pts_per_ft=PPF)
     vc.view.reference_only = reference
     building_a.background(vc, dims=True)
     for num, b in RTUS.items():
@@ -89,13 +99,15 @@ def build(sc: "SheetContext", cues: ScopeCues = ScopeCues(), reference: bool = T
 
     # ---------------------------------------------------------------- landlord services (new work, with loads)
     net.add("GAS", 1.25, [(93.0, 22.6), (40.0, 22.6)], riser_start=True, name="ll_gas_main",
-            labels=[Label(pref=0.3, extra="(306.0 CFH)"), Label(pref=0.85)])
+            labels=[Label(pref=0.3, extra=load["ll_gas_main"]), Label(pref=0.85)])
     net.add("GAS", 1.0, [(40.0, 22.6), (20.0, 22.6), (20.0, 29.0)], name="ll_gas_rtu2",
-            labels=Label(pref=0.4, seg=0, extra="(84.5 CFH)"))
-    net.add("GAS", 1.0, [(68.0, 22.6), (68.0, 25.5)], name="ll_gas_rtu1", labels=Label(mode="leader", extra="(137.0 CFH)"))
-    net.add("GAS", 1.0, [(84.0, 22.6), (84.0, 14.5)], name="ll_gas_rtu3", labels=Label(pref=0.5, extra="(84.5 CFH)"))
+            labels=Label(pref=0.4, seg=0, extra=load["ll_gas_rtu2"]))
+    net.add("GAS", 1.0, [(68.0, 22.6), (68.0, 25.5)], name="ll_gas_rtu1",
+            labels=Label(mode="leader", extra=load["ll_gas_rtu1"]))
+    net.add("GAS", 1.0, [(84.0, 22.6), (84.0, 14.5)], name="ll_gas_rtu3",
+            labels=Label(pref=0.5, extra=load["ll_gas_rtu3"]))
     net.add("CD", 1.25, [(64.0, 28.0), (31.0, 28.0)], riser_end=True, name="ll_cd_rtu1",
-            labels=Label(pref=0.45, extra="(50 TON)"))
+            labels=Label(pref=0.45, extra=load["ll_cd_rtu1"]))
     net.add("CD", 0.75, [(16.0, 34.5), (16.0, 38.0), (4.0, 38.0)], riser_end=True, name="ll_cd_rtu2",
             labels=Label(pref=0.55, seg=1))
     net.add("CD", 0.75, [(86.0, 9.0), (86.0, 4.0), (70.0, 4.0)], riser_end=True, name="ll_cd_rtu3",
@@ -117,7 +129,7 @@ def build(sc: "SheetContext", cues: ScopeCues = ScopeCues(), reference: bool = T
 
     ext = vc.view.extent
     assert ext is not None
-    view_title(sc, ORIGIN[0], ext[3] + 34.0, "1", "MEP COORDINATION PLAN", SCALE_TEXT, north=True)
+    view_title(sc, ORIGIN[0], ext[3] + 34.0, "1", view_name, SCALE_TEXT, north=True)
     if cues.stamp:
         rotated = abs(cues.stamp_angle) % 180.0 > 45.0
         # rotated: in the strip right of the plan; level: centred under the view title

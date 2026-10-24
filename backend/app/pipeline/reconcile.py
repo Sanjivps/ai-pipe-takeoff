@@ -78,8 +78,9 @@ REVIEW_NOTE = "Drawn as existing on {where}: check that this run is new work in 
 
 _DEMO_TITLE_RE = re.compile(r"\b(?:DEMOLITION|DEMO|REMOVALS?)\b")
 _REMOVAL_RE = re.compile(r"\b(?:TO\s+BE\s+REMOVED|REMOVED?|DEMOLISH(?:ED)?|DEMO|ABANDON(?:ED)?)\b")
-#: Grid bubble text: a lettered (A, B, AA, A.1) or numbered (1, 12, 2.5) grid line.
-_GRID_RE = re.compile(r"^(?:(?P<letter>[A-Z]{1,2})|(?P<number>\d{1,2}))(?:\.\d)?$")
+#: Grid bubble text: a lettered (A, B, a doubled AA, A.1) or numbered (1, 12, 2.5) grid line
+#: (a tag such as WC in a circle beside a wall is not a grid name).
+_GRID_RE = re.compile(r"^(?:(?P<letter>([A-Z])\2?)|(?P<number>\d{1,2}))(?:\.\d)?$")
 _ORDINALS = {"FIRST": "1", "SECOND": "2", "THIRD": "3", "FOURTH": "4", "FIFTH": "5", "SIXTH": "6",
              "SEVENTH": "7", "EIGHTH": "8", "NINTH": "9", "TENTH": "10", "GROUND": "1", "BASEMENT": "B",
              "CELLAR": "B", "LOWER": "L", "MEZZANINE": "M", "ROOF": "R", "PENTHOUSE": "PH"}
