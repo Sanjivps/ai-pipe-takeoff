@@ -3010,8 +3010,8 @@ class _Detector:
         * chains: plain bend nodes (two arms, turning) joined by edges shorter than
           ``SCRAP_EM`` text heights - one bend split by a joint tick or a symbol scrap;
         * gentle: bend nodes turning less than ``GENTLE_BEND_DEG`` whose next bend along the
-          pipe (within three text heights) turns gently too, or inside a dash - the vertices
-          of curved tubing drawn as a polyline."""
+          pipe (within three text heights) turns gently the same way, or inside a dash - the
+          vertices of curved tubing drawn as a polyline (an offset turning back is fittings)."""
         g = self.graph
         h = self.tol.text
         adj = g.adjacency()
@@ -3050,7 +3050,13 @@ class _Detector:
                     walked += float(elen[edge])
                     nxt = g.other(edge, cur)
                     if nxt in turn:
-                        if abs(turn[nxt]) < GENTLE_BEND_DEG:
+                        # turning the same way: a curve; turning back within a text
+                        # height: a wobble; turning back further on: an offset made of two
+                        # real fittings (two 22-1/2 degree bends)
+                        first = next(x for x in adj[nd] if x != e)
+                        last = next(x for x in adj[nxt] if x != edge)
+                        if abs(turn[nxt]) < GENTLE_BEND_DEG and (walked < SCRAP_EM * h or
+                                _walk_turn(g, nd, first, e) * _walk_turn(g, nxt, edge, last) > 0):
                             gentle.update((nd, nxt))
                         break
                     if len(adj[nxt]) != 2:
@@ -3557,6 +3563,14 @@ TURN_STUB_EM = 1.0
 SYMBOL_ARC_EM = 1.0
 #: A fillet turns at most this much; a "C" turn symbol sweeps 180 degrees or more.
 FILLET_MAX_SWEEP_DEG = 100.0
+
+
+def _walk_turn(g: PipeGraph, nd: int, came: int, goes: int) -> float:
+    """Signed turn at ``nd`` walking in along edge ``came`` and out along ``goes`` (the sign
+    says left or right, the same for every node of one walk)."""
+    a = g.direction(came, nd)
+    b = g.direction(goes, nd)
+    return -a[0] * b[1] + a[1] * b[0]
 
 
 def arc_sweep(pts: np.ndarray) -> float:

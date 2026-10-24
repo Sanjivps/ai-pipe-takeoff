@@ -229,3 +229,14 @@ def test_sloppy_corners_close_the_same_way_whatever_else_is_drawn():
 
     base = build(0)
     assert all(build(n) == base for n in (1, 5, 17))
+
+
+def test_offset_of_two_gentle_bends_turning_back_keeps_its_fittings():
+    """Two 22-1/2 degree bends 15 pt apart that bring the pipe back parallel (a rolling
+    offset) are two fittings, not curved tubing (tubing curves the same way)."""
+    pb = PageBuilder()
+    d = math.radians(22.5)
+    p2 = (300 + 15 * math.cos(d), 300 + 15 * math.sin(d))
+    pb.add_polyline([(100, 300), (300, 300), p2, (p2[0] + 200, p2[1])], SAN)
+    res = _run(pb, [label(pb, '4"SAN', (170, 293)), label(pb, '4"SAN', (420, p2[1] - 7))])
+    assert sum(_types(res).values()) == 2
