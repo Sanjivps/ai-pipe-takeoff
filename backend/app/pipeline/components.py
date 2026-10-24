@@ -805,6 +805,46 @@ def detect_components(
 VALVE_BOX_MARGIN_EM = 0.3
 
 
+#: Drain bodies and cleanouts drawn on the pipe whose strokes, traced as pipe, made fittings.
+SYMBOL_MASK_TYPES = frozenset({"cleanout", "floor_drain"})
+
+
+def reconcile_with_symbols(fittings: Sequence[DetectedFitting], fixtures: Sequence[DetectedFixture],
+                           page: PageData) -> list[DetectedFitting]:
+    """Pipe fittings inside the symbol of a floor drain found on the sheet (its grate and
+    body traced as pipe) are the symbol, not fittings (the fixture is counted once, as a
+    fixture). A cleanout sits on a real junction (the cleanout tee of a stack): inside its
+    symbol only the fitting with the most outlets is kept, the rest are its bars. Only
+    symbols located on the drawing count (a fixture whose box is its tag says nothing about
+    the linework)."""
+    em = _text_height(page)
+    m = VALVE_BOX_MARGIN_EM * em
+    boxes: list[tuple[tuple[float, float, float, float], str]] = []
+    for fx in fixtures:
+        if fx.type not in SYMBOL_MASK_TYPES or not fx.bbox:
+            continue
+        meta = fx.meta or {}
+        if fx.source == "tag" and not isinstance(meta.get("tag_bbox"), (list, tuple)):
+            continue  # the box is the tag itself
+        b = fx.bbox
+        boxes.append(((b[0] - m, b[1] - m, b[2] + m, b[3] + m), fx.type))
+    if not boxes:
+        return list(fittings)
+    drop: set[int] = set()
+    for b, kind in boxes:
+        inside = [k for k, f in enumerate(fittings) if f.type not in COMPONENT_TYPES
+                  and b[0] <= f.x <= b[2] and b[1] <= f.y <= b[3]]
+        if kind == "cleanout" and inside:
+            keep = max(inside, key=lambda k: (_OUTLETS.get(fittings[k].type, 2), -k))
+            inside = [k for k in inside if k != keep]
+        drop.update(inside)
+    return [f for k, f in enumerate(fittings) if k not in drop]
+
+
+#: Outlets per fitting type (a cleanout tee on a stack is drawn square: a tee before a wye).
+_OUTLETS = {"cross": 4, "tee": 3.5, "wye": 3}
+
+
 def reconcile_with_valves(fittings: Sequence[DetectedFitting], pipes: Sequence[DetectedPipe],
                           result: ComponentResult, page: PageData
                           ) -> tuple[list[DetectedFitting], list[DetectedPipe]]:
@@ -824,7 +864,10 @@ def reconcile_with_valves(fittings: Sequence[DetectedFitting], pipes: Sequence[D
         return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in grown)
 
     kept_f = [f for f in fittings if f.type in COMPONENT_TYPES or not inside(f.x, f.y)]
-    kept_p = [p for p in pipes if not (p.points and all(inside(float(x), float(y)) for x, y in p.points))]
+    def within_one(pts) -> bool:
+        return any(all(b[0] <= x <= b[2] and b[1] <= y <= b[3] for x, y in pts) for b in grown)
+
+    kept_p = [p for p in pipes if not (p.points and within_one(p.points))]
     return kept_f, kept_p
 
 

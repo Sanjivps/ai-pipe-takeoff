@@ -827,7 +827,7 @@ class _Detector:
         judge = _GapJudge(self, lines, pieces0)
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
         pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
-        self._tick_joints(lines, pieces)
+        pieces.marks = [[] for _ in range(len(pieces))]  # self._tick_joints(lines, pieces)
         rank = np.array([-(v.label_hits + (100 if v.source in ("override", "legend", "layer") else 0))
                          for v in self.verdicts], dtype=float)
         # pens of different system families (water / drainage+vent / gas ...) never connect
@@ -918,7 +918,7 @@ class _Detector:
 
     def _flag_marks(self, straight: np.ndarray) -> np.ndarray:
         """Small marks drawn beside a pipe: an open path of a piping pen of two or more
-        strokes, under ``TICK_MAX_EM`` text heights across, lying within that distance of a
+        strokes turning at least 45 degrees (a flag, an L), under ``TICK_MAX_EM`` text heights across, lying within that distance of a
         longer pipe stroke without touching any (no end within ``MARK_TOUCH_EM``). A valve's
         handle flag is drawn so; traced as pipe it hid the valve and made tees and elbows.
         A real pipe, however short, ends on the pipe it joins."""
@@ -941,6 +941,11 @@ class _Detector:
             return out
         tree = shapely.STRtree(shapely.linestrings(t.xy[long_rows].reshape(-1, 2, 2)))
         for pid, rs in small.items():
+            d = t.xy[rs, 2:] - t.xy[rs, :2]
+            ang = np.degrees(np.arctan2(d[:, 1], d[:, 0])) % 180.0
+            diff = np.abs(ang[:, None] - ang[None, :])
+            if float(np.minimum(diff, 180.0 - diff).max()) < 45.0:
+                continue  # one straight stroke drawn in pieces: not a flag
             pts = np.vstack([t.xy[rs, :2], t.xy[rs, 2:]])
             geom = shapely.multipoints(pts)
             near = [int(long_rows[j]) for j in tree.query(geom, predicate="dwithin", distance=TICK_MAX_EM * h)
@@ -2398,6 +2403,7 @@ class _Detector:
                 out.append(self._turn_fitting(kind, c, [(g.direction(e, nd), self._arm_run(e, nd)) for e in real],
                                               view))
                 continue
+            es = self._without_symbol_stubs(nd, es)
             if len(es) == 4 and self._two_system_crossing(nd, es):
                 continue  # two pipes crossing (one drawn broken under the other): no fitting
             arms = [(g.direction(e, nd), self._arm_run(e, nd)) for e in es]
@@ -2432,6 +2438,23 @@ class _Detector:
         out = self._fold_reducers(out)
         out.sort(key=lambda f: (f.y, f.x, f.type))
         return out
+
+    def _without_symbol_stubs(self, nd: int, es: list[int]) -> list[int]:
+        """The arms of a junction without symbol strokes: a dead end shorter than a text
+        height drawn with a pen none of the other arms has (a cleanout's bar, a plug) is
+        not a pipe outlet of the fitting."""
+        if len(es) < 3:
+            return es
+        if not hasattr(self, "_elen"):
+            self._elen = self.graph.edge_length()
+        grp = self.graph.edge_group
+        stubs = [e for e in es if self._is_stub(nd, e)]
+        keep = list(es)
+        for e in stubs:
+            others = {int(grp[x]) for x in keep if x != e and x not in stubs}
+            if others and int(grp[e]) not in others and len(keep) > 2:
+                keep.remove(e)
+        return keep
 
     def _two_system_crossing(self, nd: int, es: list[int]) -> bool:
         """Four arms forming two straight lines, each traced as one line with one known

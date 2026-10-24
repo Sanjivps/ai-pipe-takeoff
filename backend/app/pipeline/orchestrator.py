@@ -264,6 +264,8 @@ def analyze_page(
         # the valves' own strokes traced as pipe are neither fittings nor pipe
         detection.fittings, detection.pipes = components.reconcile_with_valves(
             detection.fittings or [], detection.pipes or [], found, page)
+        # ... and a cleanout's or floor drain's strokes are that fixture, not fittings
+        detection.fittings = components.reconcile_with_symbols(detection.fittings, found_fixtures, page)
     extra_fittings += riser_marks
     levels = _guard(warnings, "reading the floor levels", lambda: risers.find_levels(page), [])
 

@@ -509,9 +509,26 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
         ok = (t > tol.snap) & (t < L[qj] - tol.snap) & (perp <= tol.snap) & (sin_ang >= math.sin(math.radians(15)))
         qi, qj, t, perp = qi[ok], qj[ok], t[ok], perp[ok]
         best: dict[int, tuple[float, int, float]] = {}
+        allc: dict[int, list[tuple[int, float]]] = {}
         for i, j, tt, pp in zip(qi.tolist(), qj.tolist(), t.tolist(), perp.tolist()):
+            allc.setdefault(i, []).append((j, tt))
             if i not in best or pp < best[i][0]:
                 best[i] = (pp, j, tt)
+        # a probe at the crossing point of two pipes (a branch starting where a stack crosses
+        # a main) joins both: the second pipe is split at the same point
+        second: list[tuple[int, int, np.ndarray]] = []
+        for i, (_pp, j, _tt) in best.items():
+            for j2, _t2 in allc[i]:
+                if j2 == j:
+                    continue
+                den = U[j, 0] * U[j2, 1] - U[j, 1] * U[j2, 0]
+                if abs(den) < math.sin(math.radians(30)):
+                    continue
+                w = A[j2] - A[j]
+                q = A[j] + U[j] * ((w[0] * U[j2, 1] - w[1] * U[j2, 0]) / den)
+                if np.hypot(*(q - probes[i])) <= tol.snap:
+                    second.append((i, j2, q))
+                    break
         for i, (_pp, j, tt) in sorted(best.items()):
             k = probe_piece[i]
             # exact intersection of the probe's line with the other piece's line
@@ -526,6 +543,10 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
             moved[i] = pnt
             split_piece.append(j)
             split_pt.append(pnt)
+            split_src.append(i)
+        for i, j2, q in second:
+            split_piece.append(j2)
+            split_pt.append(moved[i].copy())
             split_src.append(i)
     junction_joint = np.zeros(len(probes), dtype=bool)
     junction_joint[np.asarray(split_src, dtype=np.int64)] = True
