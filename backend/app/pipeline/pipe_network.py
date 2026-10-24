@@ -827,6 +827,7 @@ class _Detector:
         judge = _GapJudge(self, lines, pieces0)
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
         pieces = bridge_gaps(lines, pieces0, tol, judge, max_gap)
+        self.pieces_geom = pieces
         pieces.marks = [[] for _ in range(len(pieces))]  # self._tick_joints(lines, pieces)
         rank = np.array([-(v.label_hits + (100 if v.source in ("override", "legend", "layer") else 0))
                          for v in self.verdicts], dtype=float)
@@ -2415,6 +2416,7 @@ class _Detector:
             run = self._arm_run(e, n0)
             d = g.direction(e, n0)
             out.append(self._turn_fitting(kind, c, [(d, run), ((-d[0], -d[1]), run)], self._view_of(c)))
+        n_node_fittings = len(out)
         # size changes in the middle of an edge (no drawn node between two labels)
         for ln in self.lines:
             if self.edge_noise[ln.edges[0]]:
@@ -2435,7 +2437,7 @@ class _Detector:
                         size_in=big.size, size2_in=small.size, angle=None,
                         view_id=view.id if view is not None else None, confidence=0.5,
                         existing=bool(a.existing) and bool(b.existing)))
-        out = self._fold_reducers(out)
+        out = self._fold_reducers(out, n_node_fittings)
         out.sort(key=lambda f: (f.y, f.x, f.type))
         return out
 
@@ -2486,22 +2488,25 @@ class _Detector:
         return systems[0] != systems[1] and drawn[0] != drawn[1]
 
     def _drawn_through(self, nd: int, d: tuple[float, float]) -> bool:
-        """A drawn pipe stroke along direction ``d`` covers node ``nd`` (the pipe is not
-        broken there)."""
-        if not hasattr(self, "_seg_tree"):
-            t = self.table
-            self._seg_rows = np.nonzero(self.pipe_seg & ~t.curve)[0]
-            self._seg_tree = shapely.STRtree(shapely.linestrings(t.xy[self._seg_rows].reshape(-1, 2, 2))) \
-                if len(self._seg_rows) else None
-        if self._seg_tree is None:
+        """The pipe along direction ``d`` is drawn through node ``nd`` (the node lies inside
+        one of its pieces as joined after gap bridging, not where two pieces end)."""
+        if not hasattr(self, "_piece_tree"):
+            pc, ln = self.pieces_geom, self.lines_geom
+            xy = pc.xy(ln) if len(pc) else np.zeros((0, 4))
+            self._piece_xy = xy
+            self._piece_tree = shapely.STRtree(shapely.linestrings(xy.reshape(-1, 2, 2))) if len(xy) else None
+        if self._piece_tree is None:
             return False
-        t = self.table
         p = self.graph.nodes[nd]
-        for k in self._seg_tree.query(shapely.Point(*p), predicate="dwithin", distance=0.1 * self.tol.text):
-            r = self._seg_rows[k]
-            v = t.xy[r, 2:] - t.xy[r, :2]
+        snap = self.tol.snap
+        for k in self._piece_tree.query(shapely.Point(*p), predicate="dwithin", distance=0.5 * snap):
+            a, b = self._piece_xy[k, :2], self._piece_xy[k, 2:]
+            v = b - a
             L = float(np.hypot(*v))
-            if L > 1e-9 and abs(v[0] * d[1] - v[1] * d[0]) / L < math.sin(math.radians(10)):
+            if L < 1e-9 or abs(v[0] * d[1] - v[1] * d[0]) / L > math.sin(math.radians(10)):
+                continue
+            t = float(np.dot(p - a, v)) / L
+            if snap < t < L - snap:
                 return True
         return False
 
@@ -2618,18 +2623,20 @@ class _Detector:
             angle=round(_screen_angle(da), 1), view_id=view.id if view is not None else None,
             confidence=0.7, existing=bool(ra.existing) and bool(rb.existing))
 
-    def _fold_reducers(self, fits: list[DetectedFitting]) -> list[DetectedFitting]:
+    def _fold_reducers(self, fits: list[DetectedFitting], n_drawn: int) -> list[DetectedFitting]:
         """A reducer within ``REDUCER_AT_FITTING_EM`` text heights of a tee, wye, cross or
         elbow is that fitting's reducing outlet (the size label changes at the tick just past
-        it): no reducer of its own; the fitting keeps both sizes (``meta['reducing']``)."""
+        it): no reducer of its own; the fitting keeps both sizes (``meta['reducing']``).
+        Only reducers at a drawn joint (the first ``n_drawn`` fittings) fold; one placed
+        between two labels on an undivided edge has no drawn position to judge."""
         reach = REDUCER_AT_FITTING_EM * self.tol.text
         hosts = [f for f in fits if f.type in ("tee", "wye", "cross", "elbow_90", "elbow_45", "elbow_other")]
         if not hosts:
             return fits
         kd = cKDTree(np.array([(f.x, f.y) for f in hosts]))
         out = []
-        for f in fits:
-            if f.type != "reducer":
+        for i, f in enumerate(fits):
+            if f.type != "reducer" or i >= n_drawn:
                 out.append(f)
                 continue
             d, k = kd.query((f.x, f.y))

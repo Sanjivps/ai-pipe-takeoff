@@ -168,6 +168,18 @@ class RenderOptions:
     legend_pens_collapsed: bool = False
     electrical_one_line_view: bool = False
     looped_header: bool = False  # control: real labelled looped pipe
+    # Fitting drafting conventions (Track D, see synth/network.py); all off by default.
+    #: a short tick across every leg of every fitting, a little way from the fitting
+    fitting_end_ticks: bool = False
+    #: clear space (pt) each side of the over pipe where the lower pipe is broken at a
+    #: crossing (None: 3.2); ~0.6 is a broken line passing tight under the other
+    crossing_gap_pt: Optional[float] = None
+    #: how a riser (pipe turning vertical) is drawn in plans: "circle" (the pipe stops at
+    #: its edge) or "c_center" (an open C with the pipe running into its centre; every
+    #: other one has a short arrester stub beyond it)
+    elbow_down_style: str = "circle"
+    #: ball valves drawn with end ticks and a handle flag beside the pipe (set_extended)
+    valve_handle_flags: bool = False
 
     def pen(self, role: str) -> Pen:
         if role.startswith("pipe:"):

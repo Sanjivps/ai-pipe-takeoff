@@ -191,6 +191,8 @@ def component(vc: "ViewContext", kind: str, run: Run, at: Sequence[float], *, le
 
     def _draw() -> None:
         draw_symbol(vc.cv, kind, c, u, pen, side)
+        if kind == "ball_valve" and vc.cv.opts.valve_handle_flags:
+            _handle_flag(vc, run, c, u, side)
         if kind == "pt_port":
             rec["text_bbox"] = dbox(sc, vc.text(tp, "P/T", 5.0, anchor="l", valign="mid", role="anno"))
         if tag:
@@ -198,6 +200,22 @@ def component(vc: "ViewContext", kind: str, run: Run, at: Sequence[float], *, le
 
     vc.after_layout(_draw)
     return rec
+
+
+def _handle_flag(vc: "ViewContext", run: Run, c: Pt, u: Pt, side: float) -> None:
+    """A ball valve as some offices draw it (RenderOptions.valve_handle_flags): a tick
+    across the pipe at each end of the body and an L-shaped handle flag beside the pipe, all
+    in the pipe's own pen, not touching the pipe (not pipe, not fittings)."""
+    p0 = vc.pen(f"pipe:{run.system}")
+    pp = Pen(p0.width, p0.color, (), p0.layer)
+    n = (-u[1] * side, u[0] * side)
+
+    def p(a: float, h: float) -> Pt:
+        return (c[0] + u[0] * a + n[0] * h, c[1] + u[1] * a + n[1] * h)
+
+    for a in (-_A - 1.0, _A + 1.0):
+        vc.cv.line(p(a, -2.0), p(a, 2.0), pp)
+    vc.cv.polyline([p(-1.0, 1.4), p(-1.0, 2.8), p(3.6, 2.8)], pp)
 
 
 # ============================================================================ risers

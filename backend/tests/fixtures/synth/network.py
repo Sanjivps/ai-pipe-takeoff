@@ -25,6 +25,9 @@ LABEL_SIZE = 7.0  # pt Helvetica (~5 pt cap height): the client's label height a
 GAP_PAD = 2.5  # pt of clear space between a label and the broken pipe ends
 RISER_R = 3.4  # pt, radius of the riser circle
 ANGLE_TOL = 12.0  # deg, tolerance for 90/45 classification
+C_SYMBOL_R = 1.7  # pt, radius of an elbow-down "C" (RenderOptions.elbow_down_style="c_center")
+TICK_OFFSET = 2.9  # pt from a fitting to the tick across its leg (RenderOptions.fitting_end_ticks)
+TICK_HALF = 1.4  # pt, half length of that tick
 _KEY_DIGITS = 6
 
 
@@ -410,6 +413,7 @@ class Network:
         for c in crossings:
             if c.broken:
                 breaks[c.under].append(c.pos)
+        drawn: dict[str, tuple] = {}
         for ri, run in enumerate(self.runs):
             pen = cv.opts.pen(f"pipe:{run.system}")
             pts = self.sheet_pts(run)
@@ -426,13 +430,15 @@ class Network:
             for pos in breaks.get(ri, ()):
                 s = _arc_param(pts, cum, pos)
                 over_w = cv.opts.pen(f"pipe:{self.runs[_over_of(crossings, ri, pos)].system}").width
-                half = over_w / 2.0 + 3.2
+                half = over_w / 2.0 + (3.2 if cv.opts.crossing_gap_pt is None else cv.opts.crossing_gap_pt)
                 gaps.append((s - half, s + half))
-            start = RISER_R if run.riser_start else 0.0
-            end = total - (RISER_R if run.riser_end else 0.0)
+            c_style = cv.opts.elbow_down_style == "c_center" and self.view.kind == "plan"
+            start = RISER_R if run.riser_start and not c_style else 0.0
+            end = total - (RISER_R if run.riser_end and not c_style else 0.0)
             pieces = _subtract(start, end, gaps)
             # slivers left between a label gap and a crossing break are not drawn
             pieces = [(a, b) for a, b in pieces if b - a >= 4.0 or a == start or b == end]
+            drawn[run.name] = (pts, cum, pieces)
             for i, (s0, s1) in enumerate(pieces):
                 js = i == 0 and s0 == start and not run.riser_start and self.is_junction_end(ri, "start")
                 je = i == len(pieces) - 1 and s1 == end and not run.riser_end and self.is_junction_end(ri, "end")
@@ -440,10 +446,17 @@ class Network:
             riser_pen = cv.opts.pen(f"pipe:{run.system}")
             riser_pen = type(riser_pen)(riser_pen.width * 0.7 if riser_pen.width > 1 else riser_pen.width,
                                         riser_pen.color, (), riser_pen.layer)
-            if run.riser_start:
-                cv.circle(pts[0], RISER_R, riser_pen)
-            if run.riser_end:
-                cv.circle(pts[-1], RISER_R, riser_pen)
+            if c_style:
+                for flag, p, q in ((run.riser_start, pts[0], pts[1]), (run.riser_end, pts[-1], pts[-2])):
+                    if flag:
+                        self._c_symbol(cv, p, q, pen, stub=(ri % 2 == 0))
+            else:
+                if run.riser_start:
+                    cv.circle(pts[0], RISER_R, riser_pen)
+                if run.riser_end:
+                    cv.circle(pts[-1], RISER_R, riser_pen)
+        if cv.opts.fitting_end_ticks and self.view.kind == "plan":
+            self._draw_end_ticks(cv, drawn)
         leader_pen = cv.opts.pen("leader")
         for run in self.runs:
             for lab in run.labels:
@@ -457,6 +470,65 @@ class Network:
                     p, q = lab.leader[0], lab.leader[-1]
                     cv.line(q, p, leader_pen)
                     _arrowhead(cv, q, p, leader_pen)
+
+
+    # ---------------------------------------------------------------- Track D conventions
+    def _c_symbol(self, cv: Canvas, p: Pt, toward: Pt, pen, stub: bool) -> None:
+        """Elbow down drawn as an open C round the pipe's end, the pipe running into its
+        centre through the opening; with ``stub`` a water hammer arrester's short stub and
+        box beyond it (fixture trim: neither pipe nor a fitting in the truth)."""
+        r = C_SYMBOL_R
+        ux, uy = toward[0] - p[0], toward[1] - p[1]
+        L = math.hypot(ux, uy)
+        ux, uy = ux / L, uy / L
+        ang = math.degrees(math.atan2(-uy, ux))  # screen angle of the opening (toward the pipe)
+        solid = type(pen)(pen.width, pen.color, (), pen.layer)
+        cv.arc(p, r, ang + 45.0, ang + 315.0, pen)  # in the pipe's own pen
+        if stub:
+            a = (p[0] - ux * (r + 0.3), p[1] - uy * (r + 0.3))
+            b = (p[0] - ux * (r + 2.6), p[1] - uy * (r + 2.6))
+            cv.line(a, b, solid)
+            nx, ny = -uy, ux
+            box = [(b[0] + nx * 1.6, b[1] + ny * 1.6), (b[0] - nx * 1.6, b[1] - ny * 1.6),
+                   (b[0] - nx * 1.6 - ux * 3.0, b[1] - ny * 1.6 - uy * 3.0),
+                   (b[0] + nx * 1.6 - ux * 3.0, b[1] + ny * 1.6 - uy * 3.0)]
+            cv.polyline(box, solid, closed=True, fill=solid.color)
+
+    def _draw_end_ticks(self, cv: Canvas, drawn: dict[str, tuple]) -> None:
+        """A short tick across each leg of every fitting, ``TICK_OFFSET`` from it (the
+        fitting's joints; not pipe, not fittings)."""
+        by_name = {r.name: r for r in self.runs}
+        for f in self.fittings():
+            c = self.view.P(f.pos)
+            seen: set[tuple[float, float]] = set()
+            for name in f.runs:
+                run = by_name[name]
+                pts = self.sheet_pts(run)
+                for i in range(len(pts) - 1):
+                    a, b = pts[i], pts[i + 1]
+                    t, d = project_on_segment(c, a, b)
+                    if d > 1e-3:
+                        continue
+                    for q in (a, b):
+                        L = dist(c, q)
+                        if L < TICK_OFFSET + RISER_R + 1.0:
+                            continue
+                        u = ((q[0] - c[0]) / L, (q[1] - c[1]) / L)
+                        key = (round(u[0], 3), round(u[1], 3))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        off = TICK_OFFSET + (RISER_R if f.type == "elbow_90" and len(f.runs) == 1 and (
+                            run.riser_start or run.riser_end) and dist(c, pts[0]) * dist(c, pts[-1]) < 1e-6 else 0.0)
+                        m = (c[0] + u[0] * off, c[1] + u[1] * off)
+                        rp, rc, rpieces = drawn[name]
+                        sm = _arc_param(rp, rc, m)
+                        if not any(a0 + 1.0 <= sm <= b0 - 1.0 for a0, b0 in rpieces):
+                            continue  # never in a label gap or a crossing break
+                        pen = cv.opts.pen(f"pipe:{run.system}")
+                        pen = type(pen)(pen.width, pen.color, (), pen.layer)
+                        cv.line((m[0] - u[1] * TICK_HALF, m[1] + u[0] * TICK_HALF),
+                                (m[0] + u[1] * TICK_HALF, m[1] - u[0] * TICK_HALF), pen)
 
 
 def _arrowhead(cv: Canvas, tail: Pt, tip: Pt, pen) -> None:

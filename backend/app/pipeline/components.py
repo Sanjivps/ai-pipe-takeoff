@@ -802,11 +802,13 @@ def detect_components(
 
 #: Pipe fittings and pipe scraps within this many text heights of a valve symbol's box are
 #: the symbol's own strokes (end bars, handle, body) traced as pipe.
-VALVE_BOX_MARGIN_EM = 0.3
+VALVE_BOX_MARGIN_EM = 0.1
 
 
-#: Drain bodies and cleanouts drawn on the pipe whose strokes, traced as pipe, made fittings.
+#: Drain bodies and cleanouts drawn on the pipe whose strokes, traced as pipe, made fittings,
+#: and how far (text heights) beyond the symbol's box their strokes reach.
 SYMBOL_MASK_TYPES = frozenset({"cleanout", "floor_drain"})
+SYMBOL_BOX_MARGIN_EM = 0.3
 
 
 def reconcile_with_symbols(fittings: Sequence[DetectedFitting], fixtures: Sequence[DetectedFixture],
@@ -818,7 +820,7 @@ def reconcile_with_symbols(fittings: Sequence[DetectedFitting], fixtures: Sequen
     symbols located on the drawing count (a fixture whose box is its tag says nothing about
     the linework)."""
     em = _text_height(page)
-    m = VALVE_BOX_MARGIN_EM * em
+    m = SYMBOL_BOX_MARGIN_EM * em
     boxes: list[tuple[tuple[float, float, float, float], str]] = []
     for fx in fixtures:
         if fx.type not in SYMBOL_MASK_TYPES or not fx.bbox:
@@ -863,7 +865,16 @@ def reconcile_with_valves(fittings: Sequence[DetectedFitting], pipes: Sequence[D
     def inside(x: float, y: float) -> bool:
         return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in grown)
 
-    kept_f = [f for f in fittings if f.type in COMPONENT_TYPES or not inside(f.x, f.y)]
+    # a junction (three or more outlets) next to a valve is often real: a tick between the
+    # tee and the valve can join the valve's cluster, so only the valve's core counts there
+    cores = [(b[0] + 0.25 * (b[2] - b[0]), b[1] + 0.25 * (b[3] - b[1]), b[2] - 0.25 * (b[2] - b[0]),
+              b[3] - 0.25 * (b[3] - b[1])) for b in boxes]
+
+    def in_core(x: float, y: float) -> bool:
+        return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in cores)
+
+    kept_f = [f for f in fittings if f.type in COMPONENT_TYPES
+              or not (in_core(f.x, f.y) if f.type in ("tee", "wye", "cross") else inside(f.x, f.y))]
     def within_one(pts) -> bool:
         return any(all(b[0] <= x <= b[2] and b[1] <= y <= b[3] for x, y in pts) for b in grown)
 
