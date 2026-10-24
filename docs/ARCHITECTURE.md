@@ -88,6 +88,12 @@ upload PDF ─► documents row + job ─► worker: orchestrator.analyze_docume
      then raster_extract.add_detected_symbols() (only with a detector model installed) and
      raster_extract.adjust_analysis() (every item below the review bar)
   5. persist → sheets / pipes / fittings / fixtures rows (sheet by sheet; UI fills in live)
+  6. services/label_check.apply_document() → the cross-sheet label check (pipeline.reconcile):
+                                           each sheet's plan labels (system, size, load) against
+                                           the existing (E) labels of the other sheets of the same
+                                           area (grid intersection / matchline); a sheet copying
+                                           existing work starts out of the takeoff, repeated runs
+                                           go to review (also after a re-analysis)
 UI review/edit ─► REST CRUD ─► services/takeoff.build: spec_materials.prepare_takeoff (materials)
               ─► takeoff.compute.build_takeoff() (+ takeoff.vertical: vertical pipe per riser,
                  couplings per material rule) ─► exports
@@ -158,6 +164,7 @@ the orchestrator is the only pipeline file that touches the database.
 | `specs.py` | Specification sheets: `page_lines(spans)`, `reading_order(lines)` (columns, title block left out), `parse_specs(page, sheet, *, use_llm=False) -> {sections, rules, unstructured}` (CSI `SECTION 22 13 16 - TITLE` / `221316`, PART, nested `2.1` / `A.` / `1.` paragraphs; rules per system / location / size range from each clause's lead-in, parent lead-ins, the section title or CSI number), `rules_from_section(...)`, `systems_in(text)`, `size_range_in(text)`, `structure_with_llm(...)` (optional Claude Haiku assist for piping sections the parser cannot structure; cached, budgeted, off without the AI) |
 | `notes.py` | `extract_notes(page) -> {blocks, markers}` (headed note blocks, numbered items; keyed-note numbers in hexagons / circles / diamonds from closed paths or polygonized strokes, mapped to the keyed block's item; grid bubbles, revision triangles and detail bubbles left out); `read_sheet_text(page, sheet_number, sheet_type, *, use_llm=False)` (notes + specs for `sheets.meta`) |
 | `schedule_check.py` | `check_connections(pipes, fixtures, legend, views, sheet=None, page=None, risers=()) -> list[Check]` (labelled branch ending within 3.5 ft of a scheduled fixture tag vs its schedule size; riser / detail / reference views skipped, and so are pipe ends at a riser mark: a stack's end is not a fixture branch), `flag_pipes(pipes, checks)` (confidence capped at 0.55, reason in notes / meta; size never changed), `warning_for(n)` |
+| `reconcile.py` | Cross-sheet label reconciliation (Track A2): `label_key(system, size_in, extra)` (`("GAS", '1"', "84.5 CFH")`), `sheet_digest(page, views, labels, meta)` (plan-view labels with existing / demolition flags, grid bubbles, matchline sheets, floor level; JSON kept in `sheets.meta.label_digest`), `same_area(a, b)`, `reconcile(digests)` (whole-sheet rule: >= 5 loaded new labels, >= 80 % repeating existing labels of the area, none repeating new work), `runs_to_review(pipes, digest, result)` (per-run rule; not on sheets that mark existing pipe themselves). Demolition views / titles, "(D)" labels and labels beside TO BE REMOVED are left out. The DB side is `services/label_check.py` |
 | `orchestrator.py` | `analyze_document(document_id: str, progress: Callable[[float,str],None]) -> None`; `reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progress) -> None`; `analyze_page(page, meta, legend, settings, *, symbol_library=None, progress=None) -> SheetAnalysis`; `build_project_legend(pages, metas, doc_dir, use_llm) -> Legend` — the only pipeline file that touches the DB. Pipeline modules are plain imports (a broken module fails loudly); tests swap them by patching the orchestrator's module attributes |
 
 ### `backend/app/` (service)

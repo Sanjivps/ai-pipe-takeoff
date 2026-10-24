@@ -37,12 +37,12 @@ A load is what makes a label specific: ``1"G (84.5 CFH)`` names one branch to on
 ``4"S`` appears on every plan. So the whole-sheet rule counts loaded labels only, exact
 matches only (an existing ``(E)2"G`` with no load does not confirm ``2"G (383.5 CFH)``).
 
-Pure functions over digests and plain item objects; :func:`apply_document` is the DB hook the
-orchestrator calls after every sheet of a document is analysed (and after a re-analysis).
+Pure functions over digests and plain item objects; ``app.services.label_check.apply_document``
+is the DB hook the orchestrator calls after every sheet of a document is analysed (and after a
+re-analysis).
 """
 from __future__ import annotations
 
-import logging
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -51,8 +51,6 @@ from statistics import median
 from typing import Any, Optional
 
 from app.systems import size_label
-
-log = logging.getLogger(__name__)
 
 DIGEST_VERSION = 1
 #: Sheet.meta keys: the digest of the sheet's labels and the last reconciliation result.
@@ -447,7 +445,7 @@ def runs_to_review(pipes: Sequence[Any], digest: Mapping[str, Any], result: Shee
     return out
 
 
-def _join(names: Sequence[str]) -> str:
+def join_names(names: Sequence[str]) -> str:
     names = list(names)
     if len(names) <= 1:
         return "".join(names)
@@ -456,57 +454,11 @@ def _join(names: Sequence[str]) -> str:
 
 def whole_sheet_warning(result: SheetResult) -> str:
     return (f"Not in the takeoff: {result.matched_loaded} of the {result.loaded} labels with a load on this sheet "
-            f"are drawn as existing (E) on {_join(result.others)}, and none as new work elsewhere, so this "
+            f"are drawn as existing (E) on {join_names(result.others)}, and none as new work elsewhere, so this "
             "sheet reads as existing or landlord work shown for coordination. Its drawing and detected items are "
             "still shown. If the work is in your scope, turn on In takeoff on the Sheets tab.")
 
 
-# ===================================================================== DB hook
-
-def apply_document(document_id: str, only: Optional[Sequence[str]] = None) -> dict[str, SheetResult]:
-    """Reconcile the analysed sheets of a document and record the outcome: every sheet's
-    numbers in ``Sheet.meta["reconcile"]``; a sheet the whole-sheet rule reads as existing
-    work starts out of the takeoff (unless the estimator set In takeoff) with a warning; on
-    included sheets, each run the per-run rule finds is flagged for review. ``only`` limits the
-    changes to those sheets (a re-analysis); every sheet's digest is still compared."""
-    from sqlalchemy import select
-
-    from app import db
-    from app.models import Pipe, Sheet
-    from app.services import persistence
-
-    with db.session_scope() as s:
-        sheets = list(s.scalars(select(Sheet).where(Sheet.document_id == document_id)))
-        digests = {sh.id: (sh.meta or {}).get(DIGEST_KEY) for sh in sheets if sh.status == "ready"}
-        results = reconcile({k: v for k, v in digests.items() if v})
-        for sh in sheets:
-            res = results.get(sh.id)
-            if res is None or (only is not None and sh.id not in only):
-                continue
-            stored = dict(sh.meta or {})
-            stored[RESULT_KEY] = {**res.summary(), "flagged_pipes": 0}
-            locked = "included" in persistence.user_fields(sh)
-            already_out = bool(((stored.get("detected") or {}).get("reference")))
-            if res.whole_sheet and not already_out and not locked:
-                sh.included = False
-                sh.warnings = persistence.dedupe([*(sh.warnings or []), whole_sheet_warning(res)])
-            elif sh.included and not res.whole_sheet:
-                pipes = list(s.scalars(select(Pipe).where(Pipe.sheet_id == sh.id)))
-                flagged = 0
-                for run, where in runs_to_review(pipes, digests[sh.id] or {}, res):
-                    note = REVIEW_NOTE.format(where=_join(where))
-                    for i in run:
-                        p = pipes[i]
-                        if persistence.is_reviewed(p) or p.source != "auto":
-                            continue
-                        p.confidence = min(float(p.confidence or 0.0), REVIEW_CONFIDENCE)
-                        p.notes = f"{p.notes} {note}" if p.notes and note not in p.notes else (p.notes or note)
-                        flagged += 1
-                stored[RESULT_KEY]["flagged_pipes"] = flagged
-            sh.meta = stored
-    return results
-
-
-__all__ = ["DIGEST_KEY", "RESULT_KEY", "LabelMatch", "SheetResult", "apply_document", "connected_runs",
+__all__ = ["DIGEST_KEY", "REVIEW_CONFIDENCE", "REVIEW_NOTE", "RESULT_KEY", "LabelMatch", "SheetResult", "connected_runs",
            "grid_bubbles", "is_demolition_title", "key_text", "label_key", "level_of", "load_of", "reconcile",
-           "runs_to_review", "same_area", "sheet_digest", "whole_sheet_warning"]
+           "join_names", "runs_to_review", "same_area", "sheet_digest", "whole_sheet_warning"]

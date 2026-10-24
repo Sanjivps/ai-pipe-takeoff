@@ -37,7 +37,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Optional
 
 from . import building_a
-from .build import SheetDef, _sheet_defs
+from .build import SheetDef
 from .frame import frame
 from .landlord import LandlordVariant, _with
 from .model import Label

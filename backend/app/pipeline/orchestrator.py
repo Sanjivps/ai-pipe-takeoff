@@ -72,7 +72,7 @@ from app.pipeline.types import (
 )
 from app.services import persistence, project_settings, spec_materials, validation
 from app.services import risers as riser_service
-from app.services import history_events, stats
+from app.services import history_events, label_check, stats
 
 log = logging.getLogger(__name__)
 
@@ -304,10 +304,10 @@ def _store_digest(sheet: Sheet, analysis: SheetAnalysis) -> None:
 
 
 def _reconcile(document_id: str, only: Optional[Sequence[str]] = None) -> None:
-    """Labels repeated across the sheets of the set (``reconcile.apply_document``): a sheet that
+    """Labels repeated across the sheets of the set (``label_check.apply_document``): a sheet that
     copies existing work starts out of the takeoff, repeated runs go to review."""
     try:
-        reconcile.apply_document(document_id, only=only)
+        label_check.apply_document(document_id, only=only)
     except Exception:  # noqa: BLE001 - a cross-check must never fail the job
         log.warning("Cross-sheet label check failed on %s", document_id, exc_info=True)
 
