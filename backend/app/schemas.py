@@ -500,6 +500,16 @@ class TakeoffLine(BaseModel):
     # How a derived quantity was worked out: couplings ("ceil(23.80 LF / 10 ft) = 3 sticks + 14 fitting
     # ends"), vertical riser pipe ("WS-1: LEVEL 1 0'-0\" to LEVEL 2 14'-0\" = 14 LF").
     basis: Optional[str] = None
+    # Where an estimator lists the line when it is not its category's own list:
+    # "valves_specialties" (valves, unions and other in-line components; cleanouts, arresters,
+    # trap primers, mixing valves, backflow preventers ...). None = its category.
+    group: Optional[Literal["valves_specialties"]] = None
+    # Fixture lines: "fixture" | "equipment" | "specialty" | "by_others" (a connection to
+    # equipment furnished or installed by others).
+    subcategory: Optional[Literal["fixture", "equipment", "specialty", "by_others"]] = None
+    # Why the quantity is not confirmed yet ("no system", "no size", "height assumed" ...);
+    # None = confirmed. The summary totals the two apart.
+    needs_data: Optional[str] = None
 
 
 class TakeoffSummary(BaseModel):
@@ -508,6 +518,12 @@ class TakeoffSummary(BaseModel):
     fittings: int = 0  # counted fittings and components (computed couplings not included)
     fixtures: int = 0
     couplings: int = 0  # computed couplings (item_type "coupling" lines with a basis)
+    # valves and specialties (lines of group "valves_specialties"), counted within fittings / fixtures
+    valves_specialties: int = 0
+    # measured pipe whose lines need no more data, and the rest (no system, no size, assumed heights)
+    confirmed_pipe_ft: float = 0.0
+    needs_data_pipe_ft: float = 0.0
+    needs_data_lines: int = 0  # lines of any category with ``needs_data``
     by_system_ft: dict[str, float] = Field(default_factory=dict)
     total_cost: Optional[float] = None
     # counted items the viewer still flags (the takeoff's "items still need review" warning and

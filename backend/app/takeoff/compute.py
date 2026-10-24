@@ -614,6 +614,7 @@ def build_takeoff(
     *,
     filenames: Mapping[str, str] | None = None,
     context_sheets: Sequence[SheetOut] | None = None,
+    fixture_descriptions: Mapping[str, str] | None = None,
 ) -> Takeoff:
     """Compute the project takeoff (see module docstring for the rules).
 
@@ -621,6 +622,8 @@ def build_takeoff(
     ``context_sheets``: every sheet of the project when ``sheets`` is a selection (a
     sheet-filtered takeoff): the floor elevations and riser-diagram labels of the vertical
     pipe come from the whole set, the riser marks from the selected sheets only.
+    ``fixture_descriptions``: fixture tag -> its schedule description ('WATER HAMMER
+    ARRESTER'), which names the fixture lines (:func:`_present_fixture_lines`).
     Never raises on bad item data: an item that cannot be interpreted is skipped
     and reported in ``Takeoff.warnings``.
     """
@@ -649,6 +652,10 @@ def build_takeoff(
     pipes = list(pipes)
     fitting_lines = _fitting_lines(ctx, fittings, pipes, settings, warnings)
     fixture_lines = _fixture_lines(ctx, fixtures, settings, warnings)
+    try:
+        fixture_lines = _present_fixture_lines(fixture_lines, fixtures, fixture_descriptions or {})
+    except Exception:  # names and sub-categories are presentation: never sink the takeoff
+        log.exception("takeoff: fixture names failed")
     # vertical riser pipe and couplings (app.takeoff.vertical): derived lines with their basis
     derived: list[TakeoffLine] = []
     try:
@@ -666,6 +673,7 @@ def build_takeoff(
                      "floor elevations.")
     lines = _unique_descriptions(sorted(pipe_lines + fitting_lines + fixture_lines + hanger_lines + derived,
                                         key=_line_sort_key))
+    lines = [_with_group_and_data(line) for line in lines]
 
     sheet_warnings = _Warnings()
     _sheet_warnings(ctx, sheets, sheet_warnings)
@@ -1059,6 +1067,7 @@ def _fitting_lines(
                 sheets=sorted_sheet_labels(acc.sheets),
                 by_sheet=_by_sheet(acc.by_sheet, 0),
                 item_refs=list(acc.refs),
+                needs_data="angle not standard" if name == fitting_name("elbow_other") else None,
             )
         )
     return lines
@@ -1369,6 +1378,137 @@ def _fixture_lines(
     return lines
 
 
+# ------------------------------------------------- fixture names, groups, needs data
+
+#: Sub-category of each fixture type: plumbing fixtures, equipment, specialties (Div 22
+#: specialties: drains, cleanouts, arresters, trap primers, backflow preventers, mixing valves,
+#: hose bibbs) and connections to equipment furnished or installed by others (a humidifier is
+#: HVAC equipment the plumbing only connects). A type not listed is a specialty.
+FIXTURE_SUBCATEGORY: dict[str, str] = {
+    **{t: "fixture" for t in ("water_closet", "urinal", "lavatory", "sink", "mop_sink", "drinking_fountain",
+                              "shower", "bathtub")},
+    **{t: "equipment" for t in ("water_heater", "expansion_tank", "pump")},
+    **{t: "specialty" for t in ("floor_drain", "floor_sink", "cleanout", "hose_bibb", "roof_drain", "trap_primer",
+                                "backflow_preventer", "mixing_valve", "valve")},
+    "humidifier": "by_others",
+}
+#: Words of a schedule description that make an 'other' fixture equipment.
+_EQUIPMENT_WORDS = re.compile(r"\b(HEATER|PUMP|TANK|BOOSTER|SOFTENER|FILTER|COMPRESSOR|BOILER|INTERCEPTOR|"
+                              r"SEPARATOR|HUMIDIFIER|CHILLER|EJECTOR)\b")
+#: A description saying someone else furnishes or installs it: a connection by others.
+_BY_OTHERS = re.compile(r"\b(BY OTHERS|BY OWNER|FURNISHED BY|INSTALLED BY|BY DIV(?:ISION)?\.?\s*\d+|"
+                        r"N\.?I\.?C\.?|NOT IN CONTRACT|BY (?:THE )?(?:MECHANICAL|ELECTRICAL|GENERAL) CONTRACTOR)\b")
+#: The words a fixture or specialty name ends on ('WATER HAMMER ARRESTER', 'TIME SWITCH'):
+#: a schedule description is cut after the last of these in its first clause, so a maker and
+#: model number after it ('TIME SWITCH INTERMATIC #ET1705') stay out of the line.
+_NAME_HEADS = frozenset("""
+ARRESTER ARRESTOR SWITCH VALVE VALVES PRIMER HEATER TANK PUMP DRAIN DRAINS CLEANOUT METER GAUGE HYDRANT BIBB BOX
+STATION UNIT PREVENTER FOUNTAIN COOLER SINK LAVATORY CLOSET URINAL SHOWER HEAD TUB BATHTUB BASIN GRATE CARRIER
+SENSOR THERMOMETER REGULATOR TRAP MIXER BREAKER INTERCEPTOR FILTER SOFTENER STRAINER HUMIDIFIER EYEWASH
+""".split())
+_CLAUSE_END = re.compile(r"[:;,#(]|\s-\s|\s/\s")
+
+
+def schedule_name(description: Optional[str]) -> Optional[str]:
+    """The item name in a schedule description, as an estimator lists it: 'WATER HAMMER
+    ARRESTER' -> 'Water hammer arrester'; 'TIME SWITCH INTERMATIC #ET1705CSPST, 7 DAY' ->
+    'Time switch'; 'RECIRCULATION PUMP: BELL & GOSSETT # NBF-9U' -> 'Recirculation pump'.
+    ``None`` when its first clause names nothing (a maker and model: 'A.O. SMITH # DEL-10')."""
+    text = " ".join((description or "").upper().split())
+    clause = _CLAUSE_END.split(text, maxsplit=1)[0].strip()
+    words = clause.split()
+    last = max((i for i, w in enumerate(words) if w.strip(".") in _NAME_HEADS), default=None)
+    if last is None:
+        return None
+    name = " ".join(words[: last + 1])
+    return name[:1] + name[1:].lower() if name else None
+
+
+def _present_fixture_lines(lines: list[TakeoffLine], fixtures: Iterable[FixtureOut],
+                           descriptions: Mapping[str, str]) -> list[TakeoffLine]:
+    """Fixture lines as an estimator lists them: named from the schedule description of their
+    tag when it names the item ('Water hammer arrester (WHA)', 'Time switch (TS)'; the type's
+    name otherwise), split by size code where the plan gives one (an arrester's PDI size 'A'),
+    and given their sub-category (:data:`FIXTURE_SUBCATEGORY`; a description saying 'by
+    others' makes it a connection by others)."""
+    by_id = {f.id: f for f in fixtures}
+    desc = {str(k).strip().upper(): v for k, v in descriptions.items() if k and v}
+    out: list[TakeoffLine] = []
+    for line in lines:
+        if line.category != "fixture":
+            out.append(line)
+            continue
+        type_code = line.item_type or "other"
+        raw = desc.get((line.tag or "").upper())
+        name = schedule_name(raw) or fixture_name(type_code)
+        if type_code == "other" and raw is None and line.tag:
+            name = fixture_name(type_code)
+        sub = FIXTURE_SUBCATEGORY.get(type_code) or (
+            "equipment" if _EQUIPMENT_WORDS.search((raw or "").upper()) else "specialty")
+        if _BY_OTHERS.search((raw or "").upper()):
+            sub = "by_others"
+        for part in _split_by_size_code(line, by_id):
+            code = part[0]
+            label = line.size_label
+            head = f"{name} ({line.tag})" if line.tag and not _names_tag(name, line.tag) else name
+            if code:
+                head = f"{head}, size {code}"
+            if label:
+                head = f"{label} {head}"
+            out.append(part[1].model_copy(update={"description": head, "subcategory": sub}))
+    return out
+
+
+def _split_by_size_code(line: TakeoffLine, by_id: Mapping[str, FixtureOut]) -> list[tuple[Optional[str], TakeoffLine]]:
+    """A fixture line split by the size code at its tags ('"A"', a water hammer arrester's PDI
+    size): one line per code, when every occurrence it lists is counted (no other discipline's
+    copies) and they carry more than one code or one at all."""
+    codes = [((getattr(by_id.get(r.id), "size_code", None) or "").strip().strip('"\u201c\u201d') or None, r)
+             for r in line.item_refs]
+    if not codes or not any(c for c, _ in codes) or len(codes) != int(round(line.quantity)):
+        return [(None, line)]
+    groups: dict[Optional[str], list[ItemRef]] = {}
+    for c, r in codes:
+        groups.setdefault(c, []).append(r)
+    out = []
+    for c in sorted(groups, key=lambda x: (x is None, x or "")):
+        refs = groups[c]
+        by_sheet: dict[str, float] = defaultdict(float)
+        for r in refs:
+            by_sheet[r.sheet_label] += 1
+        unit_cost = line.unit_cost
+        out.append((c, line.model_copy(update={
+            "quantity": float(len(refs)), "quantity_with_waste": float(len(refs)), "item_refs": refs,
+            "sheets": sorted_sheet_labels(by_sheet), "by_sheet": _by_sheet(by_sheet, 0),
+            "extended_cost": round(len(refs) * unit_cost, 2) if unit_cost else None})))
+    return out
+
+
+def _with_group_and_data(line: TakeoffLine) -> TakeoffLine:
+    """The line with its list (valves and specialties apart) and what it still needs."""
+    group = None
+    if line.category == "fitting" and (line.item_type or "") in COMPONENT_TYPES:
+        group = "valves_specialties"
+    elif line.category == "fixture" and line.subcategory == "specialty":
+        group = "valves_specialties"
+    need = line.needs_data
+    if need is None:
+        if line.category in ("pipe", "fitting", "hanger") and (line.system or "UNKNOWN") == "UNKNOWN":
+            need = "no system"
+        elif line.category in ("pipe", "hanger") and line.size_in is None:
+            need = "no size"
+        elif line.category == "fitting" and line.size_in is None and line.size2_label is None:
+            need = "no size"
+        elif line.category == "fixture" and (line.item_type or "other") == "other" and line.description.startswith(
+                fixture_name("other")):
+            need = "type not known"
+        elif line.basis and re.search(r"\bassum", line.basis, re.I):
+            need = "height assumed" if line.item_type == RISER_TYPE else "assumed"
+    if group == line.group and need == line.needs_data:
+        return line
+    return line.model_copy(update={"group": group, "needs_data": need})
+
+
 # --------------------------------------------------------------- sheet checks
 
 def items_to_review(ctx: _Context) -> int:
@@ -1592,12 +1732,18 @@ def _summary(lines: Sequence[TakeoffLine]) -> TakeoffSummary:
             counts["coupling"] += int(round(line.quantity))  # computed, reported apart (like hangers)
         elif line.category in ("fitting", "fixture"):
             counts[line.category] += int(round(line.quantity))
+            if line.group == "valves_specialties":
+                counts["valves_specialties"] += int(round(line.quantity))
     return TakeoffSummary(
         total_pipe_ft=round(sum(line.quantity for line in pipe), 2),
         total_pipe_ft_with_waste=round(sum(line.quantity_with_waste for line in pipe), 2),
         fittings=counts["fitting"],
         fixtures=counts["fixture"],
         couplings=counts["coupling"],
+        valves_specialties=counts["valves_specialties"],
+        confirmed_pipe_ft=round(sum(line.quantity for line in pipe if not line.needs_data), 2),
+        needs_data_pipe_ft=round(sum(line.quantity for line in pipe if line.needs_data), 2),
+        needs_data_lines=sum(1 for line in lines if line.needs_data),
         by_system_ft={code: round(by_system[code], 2) for code in ordered},
         total_cost=round(sum(priced), 2) if priced else None,
     )

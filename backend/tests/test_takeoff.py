@@ -1179,3 +1179,65 @@ def test_inline_cleanouts_are_listed_by_system_and_size():
     got = sorted((ln.system or "", ln.size_label or "", ln.quantity) for ln in _lines(t, "fixture"))
     assert got == [("", "", 1.0), ("SAN", '2"', 2.0), ("SAN", '4"', 1.0)]
     assert all("Cleanout" in ln.description for ln in _lines(t, "fixture"))
+
+
+class TestEstimatorOutput:
+    """Track I: fixture lines from the schedule, valves & specialties, confirmed vs needs data."""
+
+    @pytest.mark.parametrize("text, name", [
+        ("WATER HAMMER ARRESTER", "Water hammer arrester"),
+        ("TIME SWITCH INTERMATIC #ET1705CSPST, 7 DAY, ONE CIRCUIT", "Time switch"),
+        ("RECIRCULATION PUMP: BELL & GOSSETT # NBF-9U", "Recirculation pump"),
+        ("DOUBLE CHECK VALVE BACKFLOW PREVENTER", "Double check valve backflow preventer"),
+        ("A.O. SMITH # DEL-10", None),
+        ("NORTEC NH-EL 010", None),
+        ("", None),
+    ])
+    def test_schedule_names(self, text, name):
+        from app.takeoff.compute import schedule_name
+
+        assert schedule_name(text) == name
+
+    def test_fixture_lines_read_like_an_estimators_list(self):
+        s = sheet()
+        fx = [fixture(s.id, "other", "WHA", bbox=(i * 50.0, 0.0, i * 50.0 + 10, 10.0)) for i in range(3)]
+        fx += [fixture(s.id, "other", "TS"), fixture(s.id, "water_heater", "WH"), fixture(s.id, "humidifier", "HU-1"),
+               fixture(s.id, "lavatory", "LV"), fixture(s.id, "other", "XYZ"), fixture(s.id, "pump", "P-1")]
+        fx[0] = fx[0].model_copy(update={"size_code": '"A"'})
+        fx[1] = fx[1].model_copy(update={"size_code": '"A"'})
+        fx[2] = fx[2].model_copy(update={"size_code": '"B"'})
+        desc = {"WHA": "WATER HAMMER ARRESTER", "TS": "TIME SWITCH INTERMATIC #ET1705", "WH": "A.O. SMITH # DEL-10",
+                "LV": "LAVATORY", "P-1": "SUMP PUMP, FURNISHED BY OWNER"}
+        t = build_takeoff("p", [s], [], [], fx, settings(), fixture_descriptions=desc)
+        got = {ln.description: (ln.quantity, ln.subcategory, ln.group, ln.needs_data) for ln in _lines(t, "fixture")}
+        assert got == {
+            "Water hammer arrester (WHA), size A": (2.0, "specialty", "valves_specialties", None),
+            "Water hammer arrester (WHA), size B": (1.0, "specialty", "valves_specialties", None),
+            "Time switch (TS)": (1.0, "specialty", "valves_specialties", None),
+            "Water heater (WH)": (1.0, "equipment", None, None),
+            "Humidifier (HU-1)": (1.0, "by_others", None, None),
+            "Lavatory (LV)": (1.0, "fixture", None, None),
+            "Other (XYZ)": (1.0, "specialty", "valves_specialties", "type not known"),
+            "Sump pump (P-1)": (1.0, "by_others", None, None),
+        }
+        assert t.summary.fixtures == 9 and t.summary.valves_specialties == 5
+
+    def test_valves_are_listed_with_the_specialties(self):
+        s = sheet()
+        fits = [fitting(s.id, "ball_valve", "CW", 0.75, x=10.0), fitting(s.id, "union", "CW", 0.75, x=20.0),
+                fitting(s.id, "elbow_90", "CW", 0.75, x=30.0)]
+        t = build_takeoff("p", [s], [], fits, [fixture(s.id, "cleanout", "WCO")], settings())
+        groups = {ln.item_type: ln.group for ln in t.lines}
+        assert groups == {"ball_valve": "valves_specialties", "union": "valves_specialties", "elbow_90": None,
+                          "cleanout": "valves_specialties"}
+        assert t.summary.fittings == 3 and t.summary.valves_specialties == 3  # still counted as fittings
+
+    def test_confirmed_and_needs_data_totals(self):
+        s = sheet()
+        pipes = [pipe(s.id, 10.0, "CW", 0.5), pipe(s.id, 4.0, "UNKNOWN", 1.0), pipe(s.id, 3.0, "SAN", None)]
+        t = build_takeoff("p", [s], pipes, [fitting(s.id, "tee", "UNKNOWN", None)], [], settings())
+        need = {(ln.category, ln.system): ln.needs_data for ln in t.lines}
+        assert need == {("pipe", "CW"): None, ("pipe", "UNKNOWN"): "no system", ("pipe", "SAN"): "no size",
+                        ("fitting", "UNKNOWN"): "no system"}
+        assert (t.summary.confirmed_pipe_ft, t.summary.needs_data_pipe_ft, t.summary.needs_data_lines) == (
+            10.0, 7.0, 3)
