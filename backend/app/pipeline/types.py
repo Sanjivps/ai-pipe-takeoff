@@ -176,6 +176,11 @@ class LegendLineType:
     style: Optional[str] = None  # matched Style.key of the sample linework
     abbreviation: Optional[str] = None  # inline text in the sample, e.g. "CW", "G"
     page: Optional[int] = None  # PageData.index of the page the sample is on
+    #: The sample's breaks outside its inline text (pt, in order): [] = drawn solid, None = not
+    #: measured (an older legend, an AI-read one). A linetype printed as loose pieces (every dash
+    #: its own stroke) keeps its pattern here; a PDF dash array is in the style key instead.
+    dash_gaps: Optional[list[float]] = None
+    dash_pieces: Optional[list[float]] = None  # lengths of the drawn pieces between those breaks
 
 
 @dataclass

@@ -219,7 +219,10 @@ def resolve_takeoff_pipes(pipes: Sequence[PipeOut], sheets: Sequence[SheetOut], 
     for p in pipes:
         sheet = by_id.get(p.sheet_id)
         view_title = next((v.title for v in (sheet.views if sheet else []) if v.id == p.view_id), None)
-        location, _why = mat.pipe_location(p.system, [view_title, sheet.title if sheet else None], lowest)
+        if p.location == "below_grade":  # drawn in the legend's below-floor line type
+            location = p.location
+        else:
+            location, _why = mat.pipe_location(p.system, [view_title, sheet.title if sheet else None], lowest)
         if p.material:
             out.append(p.model_copy(update={"location": location, "material_source": "Estimator"}))
             continue

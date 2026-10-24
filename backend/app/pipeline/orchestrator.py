@@ -244,6 +244,9 @@ def analyze_page(
     )
     # pipe materials named in labels
     _guard(warnings, "reading the pipe materials", lambda: materials.annotate_pipes(detection.pipes or [], page), 0)
+    # runs drawn in the legend's below-floor line type (material and hangers follow the location)
+    _guard(warnings, "reading the below-floor pipe",
+           lambda: materials.mark_below_floor(detection.pipes or [], page, legend), 0)
     # riser marks before the schedule check: a pipe turning up / down at one is a stack, not a
     # fixture branch (fixture schedule tags and riser notes often sit side by side)
     report(0.92, f"Finding valves and risers on {label}")

@@ -26,10 +26,14 @@ Pure functions; no database access. :func:`resolve_material` is what the takeoff
 """
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
+
+import numpy as np
+from shapely.geometry import LineString
 
 __all__ = [
     "MATERIALS",
@@ -38,6 +42,7 @@ __all__ = [
     "family_of",
     "level_of",
     "material_code",
+    "mark_below_floor",
     "material_name",
     "parse_label_material",
     "parse_material_phrase",
@@ -329,6 +334,197 @@ def _label_groups(ids: Sequence[int], texts: Mapping[int, Any]) -> list[list[int
         else:
             groups.append([s])
     return [[s.id for s in g] for g in groups]
+
+
+# ------------------------------------------------------------------ below-floor linetypes
+
+#: A legend line type for pipe under the floor ('WASTE PIPING - BELOW FLOOR', 'VENT BELOW GRADE').
+_BELOW_TYPE_RE = re.compile(r"\b(?:BELOW|UNDER)\s*-?\s*(?:THE\s+)?(?:FINISHED\s+)?(?:FLOOR|FLR|GRADE|SLAB)\b|"
+                            r"\bUNDER\s*-?\s*(?:GROUND|SLAB)\b|\bUNDERSLAB\b|\bU/[GS]\b|\bBURIED\b")
+#: Breaks that differ from the legend's by up to this much (pt, or half the break) match it:
+#: the plans and the legend sheet share the linetype's break, not always its dash length.
+_GAP_TOL_PT = 0.5
+#: A run whose drawn pieces bounded by the pattern's breaks cover this share of it is in that
+#: linetype; shorter runs (under about two dashes) take it from a run of it they join.
+_DASHED_SHARE = 0.5
+_JOIN_PT = 1.0
+#: Breaks of the pattern a run must show before it is read as that linetype on its own.
+_MIN_BREAKS = 3
+
+
+def _dashes_of(style: Optional[str]) -> str:
+    parts = (style or "").split("|")
+    return parts[2].strip() if len(parts) >= 3 else ""
+
+
+@dataclass(frozen=True)
+class _BelowPattern:
+    system: str
+    style: str
+    label: str
+    gap: Optional[float]  # loose-dash break (pt); None = the pen's own dash array says it
+
+
+def below_floor_patterns(legend: Any) -> list[_BelowPattern]:
+    """The legend's below-floor line types that can be told apart from the same system's other
+    line types in the same pen: a dashed sample (a PDF dash array, or loose dashes with a
+    regular break) whose above-floor siblings are drawn solid or in another pen."""
+    lts = [lt for lt in (getattr(legend, "line_types", None) or []) if getattr(lt, "style", None)]
+    out: list[_BelowPattern] = []
+    for lt in lts:
+        if not _BELOW_TYPE_RE.search((lt.label or "").upper()):
+            continue
+        siblings = [o for o in lts if o is not lt and o.system == lt.system and not _BELOW_TYPE_RE.search(
+            (o.label or "").upper())]
+        if _dashes_of(lt.style):  # a real dash array: the pen itself is the pattern
+            if any(o.style == lt.style for o in siblings):
+                continue
+            out.append(_BelowPattern(lt.system, lt.style, lt.label, None))
+            continue
+        gaps = list(lt.dash_gaps or [])
+        if not gaps:
+            continue  # solid, or not measured
+        gap = sorted(gaps)[len(gaps) // 2]
+        same_pen = [o for o in siblings if o.style == lt.style]
+        if any(o.dash_gaps is None or any(_gap_match(g, gap) for g in o.dash_gaps) for o in same_pen):
+            continue  # an above-floor sibling with the same break (or one not measured): ambiguous
+        out.append(_BelowPattern(lt.system, lt.style, lt.label, gap))
+    return out
+
+
+def _gap_match(g: float, gap: float) -> bool:
+    return abs(g - gap) <= max(_GAP_TOL_PT, 0.5 * gap)
+
+
+def _run_pieces(pts: Sequence[tuple[float, float]], segs: Sequence[Any]) -> list[tuple[list[float], list[float], float]]:
+    """Per leg of a polyline: (drawn pieces, breaks between them, leg length) from the page
+    segments lying on it."""
+    out = []
+    for a, b in zip(pts, pts[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        if length < 1e-6:
+            continue
+        ux, uy = dx / length, dy / length
+        spans = []
+        for s in segs:
+            t = []
+            for x, y in ((s.x1, s.y1), (s.x2, s.y2)):
+                rx, ry = x - a[0], y - a[1]
+                if abs(rx * uy - ry * ux) > 0.4:
+                    break
+                t.append(rx * ux + ry * uy)
+            if len(t) == 2 and max(t) >= -0.5 and min(t) <= length + 0.5:
+                spans.append((max(0.0, min(t)), min(length, max(t))))
+        spans.sort()
+        merged: list[list[float]] = []
+        for x0, x1 in spans:
+            if merged and x0 <= merged[-1][1] + 0.05:
+                merged[-1][1] = max(merged[-1][1], x1)
+            else:
+                merged.append([x0, x1])
+        pieces = [m[1] - m[0] for m in merged]
+        gaps = [merged[i + 1][0] - merged[i][1] for i in range(len(merged) - 1)]
+        out.append((pieces, gaps, length))
+    return out
+
+
+def _dashed_share(legs: list[tuple[list[float], list[float], float]], gap: float) -> tuple[float, int, float]:
+    """(share of the run drawn as dashes bounded by the pattern's break, how many such breaks,
+    run length)."""
+    hit = total = 0.0
+    breaks = 0
+    for pieces, gaps, length in legs:
+        total += length
+        breaks += sum(1 for g in gaps if _gap_match(g, gap))
+        for i, p in enumerate(pieces):
+            left = i > 0 and _gap_match(gaps[i - 1], gap)
+            right = i < len(gaps) and _gap_match(gaps[i], gap)
+            if (left or right) and p > 2.0 * gap:  # a dash, not a dot (dash-dot water lines)
+                hit += p + (gaps[i] if right else 0.0)
+    return (hit / total if total > 0 else 0.0), breaks, total
+
+
+def mark_below_floor(pipes: Sequence[Any], page: Any, legend: Any) -> int:
+    """Record ``meta["below_floor"]`` (the legend line type's name) on pipes drawn in a legend
+    line type for pipe under the floor (:func:`below_floor_patterns`), new or existing.
+
+    * A pen with a dash array of its own: the pipe's pen is that line type's pen.
+    * Loose dashes: the run, measured on the page in its own pen (an existing run is often the
+      same line type in a lighter pen), shows the pattern's break at least
+      :data:`_MIN_BREAKS` times and is mostly dashes between such breaks.
+    * A run too short to show the pattern for sure takes it from a below-floor run of its
+      system it joins (a stub off a below-floor main).
+
+    Returns how many pipes were marked."""
+    patterns = below_floor_patterns(legend)
+    if not patterns or not pipes:
+        return 0
+    by_pen = {(p.system, p.style): p for p in patterns if p.gap is None}
+    loose: dict[str, list[_BelowPattern]] = {}
+    for p in patterns:
+        if p.gap is not None:
+            loose.setdefault(p.system, []).append(p)
+    segs_by_style: dict[str, list[Any]] = {}
+    if loose:
+        for s in getattr(page, "segments", None) or []:
+            if not getattr(s, "curve", False):
+                segs_by_style.setdefault(s.style, []).append(s)
+    boxes: dict[str, np.ndarray] = {}
+    found: dict[int, str] = {}
+    short: list[int] = []
+    for i, pipe in enumerate(pipes):
+        system = getattr(pipe, "system", None)
+        if len(getattr(pipe, "points", None) or []) < 2:
+            continue
+        pen = by_pen.get((system, getattr(pipe, "style", None)))
+        if pen is not None:
+            found[i] = pen.label
+            continue
+        pats = loose.get(system or "")
+        if not pats:
+            continue
+        pts = [(float(q[0]), float(q[1])) for q in pipe.points]
+        x0, x1 = min(q[0] for q in pts) - 1, max(q[0] for q in pts) + 1
+        y0, y1 = min(q[1] for q in pts) - 1, max(q[1] for q in pts) + 1
+        style = getattr(pipe, "style", None) or ""
+        segs = segs_by_style.get(style, [])
+        if style not in boxes:
+            boxes[style] = np.array([(min(q.x1, q.x2), min(q.y1, q.y2), max(q.x1, q.x2), max(q.y1, q.y2))
+                                     for q in segs], dtype=float).reshape(-1, 4)
+        b = boxes[style]
+        keep = np.flatnonzero((b[:, 0] >= x0) & (b[:, 2] <= x1) & (b[:, 1] >= y0) & (b[:, 3] <= y1))
+        near = [segs[k] for k in keep.tolist()]
+        legs = _run_pieces(pts, near)
+        length = sum(leg[2] for leg in legs)
+        most = 0
+        for pat in pats:
+            share, breaks, _ = _dashed_share(legs, float(pat.gap or 0.0))
+            most = max(most, breaks)
+            if share >= _DASHED_SHARE and breaks >= _MIN_BREAKS:
+                found[i] = pat.label
+                break
+        else:
+            if most < _MIN_BREAKS and length < 6.0 * max(float(p.gap or 0.0) for p in pats) + 12.0:
+                short.append(i)  # too short to show its pattern for sure
+    changed = True
+    while changed and short:  # short pieces off below-floor runs of their system
+        changed = False
+        for i in list(short):
+            mine = LineString([tuple(q) for q in pipes[i].points])
+            for j, label in list(found.items()):
+                if pipes[j].system != pipes[i].system:
+                    continue
+                if mine.distance(LineString([tuple(q) for q in pipes[j].points])) <= _JOIN_PT:
+                    found[i] = label
+                    short.remove(i)
+                    changed = True
+                    break
+    for i, label in found.items():
+        meta = getattr(pipes[i], "meta", None)
+        if isinstance(meta, dict):
+            meta["below_floor"] = label
+    return len(found)
 
 
 # ------------------------------------------------------------------ takeoff resolution
