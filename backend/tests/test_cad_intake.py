@@ -20,7 +20,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app import jobs
+import sandbox_faults as F
+from app import jobs, sandbox
 from app.main import create_app
 from app.pipeline import dxf_extract
 from app.pipeline.pdf_extract import load_page
@@ -566,7 +567,8 @@ def test_upload_refusals(client, cad_dir, monkeypatch):
 
 
 def test_dxf_sheet_limit(client, cad_dir, monkeypatch):
-    monkeypatch.setattr(dxf_extract, "count_sheets", lambda path: 9999)
+    # the DXF is read in a child process at upload (app.sandbox): count there
+    monkeypatch.setattr(sandbox, "CHILD_HOOKS", [(F.set_attr, ("app.pipeline.dxf_extract", "count_sheets", F.many_sheets))])
     _, r = _upload(client, cad_dir / "cad_layout.dxf", "big.dxf")
     assert r.status_code == 413 and "sheets" in r.json()["detail"]
 

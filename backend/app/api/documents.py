@@ -7,17 +7,15 @@ import os
 import shutil
 from pathlib import Path
 
-from fastapi import APIRouter, File, Response, UploadFile, status
+from fastapi import APIRouter, File, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 
-from app import jobs, storage, timefmt
+from app import jobs, sandbox, storage, timefmt
 from app.api.deps import DB, get_or_404
 from app.config import get_settings
 from app.models import Document, Job, Project, new_id
-from app.pipeline import orchestrator
-from app.pipeline import pdf_engine
-from app.pipeline.pdf_extract import PDF_LOCK
+from app.pipeline import orchestrator, upload_check
 from app.schemas import DocumentOut, JobOut, UploadResult
 from app.services import cad_intake, history_events
 from app.services.errors import Conflict, InvalidInput, NotFound, ServiceError, too_large_message
@@ -82,33 +80,40 @@ def _has_copy(session, doc: Document) -> bool:
     ) is not None
 
 
+UNREADABLE_PDF = ("Couldn’t read this PDF. It may be damaged. Check that it opens in a PDF viewer, "
+                  "then upload it again.")
+
+
 def _inspect_pdf(path: Path, max_pages: int) -> int:
     """Open the PDF once to reject encrypted / unreadable / oversized files early.
 
     Returns the page count. Only the page tree is read (no page content), so this stays
-    cheap even for a file at the upload size limit.
+    cheap even for a file at the upload size limit. The file is opened in a short-lived
+    child process with a time and memory limit (``app.sandbox``): a file that crashes or
+    hangs the PDF reader is refused, and the server is not affected.
     """
-    with PDF_LOCK:  # PDFium is not thread-safe; analysis jobs use it concurrently
-        try:
-            doc = pdf_engine.PdfFile(path)
-        except pdf_engine.PdfPasswordError as exc:
-            raise InvalidInput("This PDF is password-protected. Remove the password, or print it to a new PDF, "
-                               "and upload that copy.") from exc
-        except Exception as exc:
-            raise InvalidInput("Couldn’t read this PDF. It may be damaged. Check that it opens in a PDF viewer, "
-                               "then upload it again.") from exc
-        try:
-            pages = int(doc.page_count)
-            if pages < 1:
-                raise InvalidInput("This PDF has no sheets. Check that it opens in a PDF viewer, then upload it again.")
-            if pages > max_pages:
-                raise PayloadTooLarge(
-                    f"This PDF has {pages:,} sheets, more than the {max_pages:,} allowed in one upload. "
-                    "Split the set into smaller PDFs and upload them separately."
-                )
-            return pages
-        finally:
-            doc.close()
+    settings = get_settings()
+    try:
+        status, pages = sandbox.run_isolated(
+            upload_check.inspect_pdf, str(path), timeout=float(settings.UPLOAD_CHECK_TIMEOUT_S),
+            limits=sandbox.Limits(memory_mb=int(settings.UPLOAD_CHECK_MEMORY_MB)), name="upload-check")
+    except sandbox.SandboxError as exc:
+        log.warning("Upload check failed: %s (%s)", exc.reason, exc.detail)
+        raise InvalidInput(f"Couldn’t read this PDF ({exc.reason}). It may be damaged. Check that it opens in a "
+                           "PDF viewer, or print it to a new PDF, and upload that copy.") from exc
+    if status == "password":
+        raise InvalidInput("This PDF is password-protected. Remove the password, or print it to a new PDF, "
+                           "and upload that copy.")
+    if status != "ok":
+        raise InvalidInput(UNREADABLE_PDF)
+    if pages < 1:
+        raise InvalidInput("This PDF has no sheets. Check that it opens in a PDF viewer, then upload it again.")
+    if pages > max_pages:
+        raise PayloadTooLarge(
+            f"This PDF has {pages:,} sheets, more than the {max_pages:,} allowed in one upload. "
+            "Split the set into smaller PDFs and upload them separately."
+        )
+    return int(pages)
 
 
 def _start_analysis(document_id: str):
@@ -239,6 +244,27 @@ def document_file(document_id: str, session: DB) -> FileResponse:
 
 @router.get("/jobs/{job_id}", response_model=JobOut, tags=["jobs"])
 def get_job(job_id: str, session: DB) -> JobOut:
+    return job_out(get_or_404(session, Job, job_id))
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=JobOut, tags=["jobs"])
+def cancel_job(job_id: str, session: DB, request: Request) -> JobOut:
+    """Stop a queued or running job (an analysis that takes too long, or the wrong file).
+
+    The job ends as failed with "<name> stopped the analysis."; the processes reading its
+    file are killed. A stopped document analysis can be run again (``/reanalyze``).
+    """
+    job = get_or_404(session, Job, job_id)
+    if job.status not in jobs.ACTIVE_STATUSES:
+        raise Conflict("This analysis has already finished.")
+    user = getattr(request.state, "user", None)
+    name = (getattr(user, "name", "") or getattr(user, "email", "") or "").strip()
+    message = f"{name} stopped the analysis." if name else jobs.CANCELLED_MESSAGE
+    if jobs.cancel(job.id, message) == "unknown":  # not running in this server process (left over)
+        jobs.fail_job(job.id, message, "Stopped")
+    else:
+        jobs.wait_job(job.id, timeout=5.0)  # usually ends within a second
+    session.expire_all()
     return job_out(get_or_404(session, Job, job_id))
 
 

@@ -86,6 +86,27 @@ class Settings(BaseSettings):
     #: estimator accepts them; turn on only after the model is validated on held-out projects.
     DETECTOR_AUTO_COUNT: bool = False
 
+    # ---- Reading uploaded files in child processes (app/sandbox.py, docs/OPERATIONS.md) ----
+    # PDFium, qpdf and the OCR read what users upload in separate processes with these
+    # limits: a file that crashes, hangs or floods a reader fails its sheet or its job with
+    # a message, and the API and the other users' jobs carry on. Memory is the address
+    # space of each reader process on Linux (``RLIMIT_AS``; on macOS the resident memory is
+    # watched instead); 0 = no limit.
+    #: The upload check (page count, password): seconds and memory of its process.
+    UPLOAD_CHECK_TIMEOUT_S: int = 60
+    UPLOAD_CHECK_MEMORY_MB: int = 2048
+    #: Reading and drawing one sheet (the analysis job's reader process).
+    PAGE_TIMEOUT_S: int = 300
+    #: OCR / tracing of one sheet (the page-reading worker processes, ``OCR_WORKERS``).
+    OCR_PAGE_TIMEOUT_S: int = 900
+    #: Memory of each reader process (the job's reader and each page-reading worker).
+    READER_MEMORY_MB: int = 4096
+    #: A whole analysis job, in minutes (0 = no limit). Estimators can also stop a job.
+    JOB_TIMEOUT_MIN: int = 240
+    #: Sheets of one file that may fail to read (crash, time limit, memory) before the
+    #: whole file is given up.
+    MAX_FAILED_PAGES: int = 5
+
     @field_validator("DATA_DIR", "FRONTEND_DIST", mode="after")
     @classmethod
     def _absolute(cls, v: Path) -> Path:
@@ -124,6 +145,20 @@ class Settings(BaseSettings):
     def _positive(cls, v: int) -> int:
         if v < 1:
             raise ValueError("must be >= 1")
+        return v
+
+    @field_validator("UPLOAD_CHECK_TIMEOUT_S", "PAGE_TIMEOUT_S", "OCR_PAGE_TIMEOUT_S", "MAX_FAILED_PAGES")
+    @classmethod
+    def _positive_reader(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("must be >= 1")
+        return v
+
+    @field_validator("UPLOAD_CHECK_MEMORY_MB", "READER_MEMORY_MB", "JOB_TIMEOUT_MIN")
+    @classmethod
+    def _limit_or_zero(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("must be >= 0 (0 = no limit)")
         return v
 
     @property

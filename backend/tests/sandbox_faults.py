@@ -53,7 +53,7 @@ def install_fault(module: str, function: str, kind: str, position: int = -1, mat
 
     mod = importlib.import_module(module)
     real = getattr(mod, function)
-    action = {"segfault": segfault, "hang": hang, "hog": hog}[kind]
+    action = {"segfault": segfault, "hang": hang, "hog": hog, "raise": simulated_failure}[kind]
 
     def wrapper(*args, **kwargs):
         if match is None or (len(args) > position >= 0 and args[position] == match):
@@ -61,6 +61,21 @@ def install_fault(module: str, function: str, kind: str, position: int = -1, mat
         return real(*args, **kwargs)
 
     setattr(mod, function, wrapper)
+
+
+def simulated_failure(*_a, **_k):
+    raise RuntimeError("simulated failure")
+
+
+def set_attr(module: str, name: str, value) -> None:
+    """Child hook: ``module.name = value`` (a constant the test lowers)."""
+    import importlib
+
+    setattr(importlib.import_module(module), name, value)
+
+
+def many_sheets(*_a, **_k) -> int:
+    return 9999
 
 
 def mark_child(path: str) -> None:
