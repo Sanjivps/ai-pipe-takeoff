@@ -1,3 +1,5 @@
 -r requirements.txt
 pytest==9.1.1
 httpx==0.28.1
+# Known-vulnerability check of the Python dependencies (`make ci` audit job, CI). Apache-2.0.
+pip-audit==2.10.1

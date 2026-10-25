@@ -38,7 +38,7 @@ backend: ## Run only the API (:8000, auto-reload)
 frontend: ## Run only the web app dev server (:5173)
 	cd frontend && VITE_API_PROXY=http://localhost:$(API_PORT) VITE_PORT=$(WEB_PORT) npm run dev
 
-ci: ## Every CI check on this machine (backend, postgres, accuracy, frontend, licences, docker); run before pushing
+ci: ## Every CI check on this machine (backend, postgres, accuracy, frontend, licences, audit, docker); run before pushing
 	scripts/ci_local.sh
 
 test: test-backend test-frontend ## Run every test suite

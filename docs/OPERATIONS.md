@@ -14,7 +14,7 @@ All commands run from the checkout on the server (e.g. `/opt/estimator`).
 | `app` | `estimator:latest` (built from this repo) | FastAPI API + web app + background analysis (in-process thread pool, `WORKERS` jobs at a time) + local OCR | volume `estimator_data` → `/data`: `app.db` (SQLite), `projects/` (uploaded drawings, sheet images, page caches), LLM cache and daily counter |
 | `caddy` | `caddy:2.11.7-alpine` | HTTPS termination, certificates, HSTS, compression, upload limit | volumes `estimator_caddy_data` (certificates, keys), `estimator_caddy_config` |
 | `backup` | same as `app` | nightly backup loop (`deploy/backup/backup-loop.sh`) | `estimator_data` (read), `estimator_backups` → `/backups` |
-| `db` (optional) | `postgres:17.8-alpine` | PostgreSQL when `COMPOSE_PROFILES=postgres` | `estimator_pgdata` |
+| `db` (optional) | `postgres:17.10-alpine` | PostgreSQL when `COMPOSE_PROFILES=postgres` | `estimator_pgdata` |
 
 The app is a **single process by design**: analysis jobs, their progress, the approval-hash
 cache and the sign-in rate limiter live in that process. Run one `app` container (see

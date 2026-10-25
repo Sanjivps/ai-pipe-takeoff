@@ -142,7 +142,7 @@ services:
   #   COMPOSE_PROFILES=postgres in deploy/.env, and
   #   DATABASE_URL=postgresql+psycopg://estimator:${POSTGRES_PASSWORD}@db:5432/estimator
   db:
-    image: postgres:17.8-alpine
+    image: postgres:17.10-alpine
     profiles: ["postgres"]
     environment:
       POSTGRES_USER: estimator

@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # The CI checks on this machine, so GitHub Actions minutes are not needed for every change.
 #
-#   scripts/ci_local.sh            everything: backend, postgres, accuracy, frontend, licences, docker
+#   scripts/ci_local.sh            everything: backend, postgres, accuracy, frontend, licences, audit, docker
 #   scripts/ci_local.sh backend frontend     only the named jobs
+#
+# audit: known vulnerabilities in the dependencies. pip-audit (backend/requirements-dev.txt;
+# PIP_AUDIT overrides the command) on the Python requirements the image and the tests install,
+# and `npm audit` on the web app: high or critical in what the built app ships fails, the full
+# report (build and test tooling too) is printed for information.
 #
 # Same commands as .github/workflows/ci.yml. The postgres and docker jobs need Docker running
 # (skipped with a note otherwise); shellcheck runs when it is installed. Run from anywhere; `make ci`.
@@ -11,7 +16,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="$ROOT/backend/.venv/bin/python"
 JOBS=("$@")
-[ ${#JOBS[@]} -eq 0 ] && JOBS=(backend postgres accuracy frontend licences docker)
+[ ${#JOBS[@]} -eq 0 ] && JOBS=(backend postgres accuracy frontend licences audit docker)
 
 export LLM_DISABLED=1 ANTHROPIC_API_KEY="" PYTHONUNBUFFERED=1 OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 
@@ -54,6 +59,19 @@ frontend_job() {
 
 licences_job() { (cd "$ROOT" && "$PY" scripts/generate_licenses.py --check); }
 
+audit_job() {
+  local pip_audit=${PIP_AUDIT:-"$PY -m pip_audit"} ok=1
+  if ! $pip_audit --version >/dev/null 2>&1; then
+    echo "pip-audit is not installed: $PY -m pip install -r backend/requirements-dev.txt"; return 1
+  fi
+  (cd "$ROOT/backend" && $pip_audit --progress-spinner off \
+    -r requirements-dev.txt -r requirements-postgres.txt -r requirements-monitoring.txt) || ok=0
+  (cd "$ROOT/frontend" && npm audit --omit=dev --audit-level=high) || ok=0
+  echo "--- full npm audit, build and test tooling included (information only) ---"
+  (cd "$ROOT/frontend" && npm audit) || true
+  [ $ok = 1 ]
+}
+
 docker_job() {
   (
     set -e
@@ -87,8 +105,9 @@ for job in "${JOBS[@]}"; do
     accuracy) run accuracy accuracy_job ;;
     frontend) run frontend frontend_job ;;
     licences) run licences licences_job ;;
+    audit)    run audit audit_job ;;
     docker)   if have_docker; then run docker docker_job; else skip docker "Docker is not running"; fi ;;
-    *) echo "unknown job: $job (backend postgres accuracy frontend licences docker)"; exit 2 ;;
+    *) echo "unknown job: $job (backend postgres accuracy frontend licences audit docker)"; exit 2 ;;
   esac
 done
 

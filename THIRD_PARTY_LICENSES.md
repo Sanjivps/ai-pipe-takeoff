@@ -1,7 +1,7 @@
 # Third-party licences
 
 Every third-party component the Estimator product ships or runs, with its licence. Generated
-by `scripts/generate_licenses.py` on 2026-10-21 (re-run it after changing
+by `scripts/generate_licenses.py` on 2026-10-25 (re-run it after changing
 `backend/requirements*.txt` or `frontend/package.json`; CI runs its policy check).
 
 Estimator's own source code is proprietary and is not covered here. Copies of each
@@ -31,7 +31,7 @@ Flagged for awareness (all allowed under the policy above unless marked otherwis
 * **GEOS**: LGPL-2.1-or-later (allowed: used unmodified / dynamically linked and replaceable)
 * **libgfortran, libquadmath, libgcc_s**: GPL-3.0-with-GCC-exception (allowed: used unmodified / dynamically linked and replaceable)
 
-## Python packages (backend runtime, 73)
+## Python packages (backend runtime, 74)
 
 Installed from `backend/requirements-postgres.txt` and `backend/requirements-monitoring.txt`
 (the Docker image's set; `psycopg` and `sentry-sdk` are optional at run time).
@@ -45,7 +45,7 @@ Installed from `backend/requirements-postgres.txt` and `backend/requirements-mon
 | anyio | 4.15.1 | MIT | ok | https://anyio.readthedocs.io/en/stable/versionhistory.html |
 | argon2-cffi | 25.1.0 | MIT | ok | https://github.com/hynek/argon2-cffi/blob/main/CHANGELOG.md |
 | argon2-cffi-bindings | 26.1.0 | MIT | ok | https://github.com/hynek/argon2-cffi-bindings/blob/main/CHANGELOG.md |
-| certifi | 2026.10.19 | MPL-2.0 | allowed: used unmodified / dynamically linked and replaceable | https://github.com/certifi/python-certifi |
+| certifi | 2026.10.23 | MPL-2.0 | allowed: used unmodified / dynamically linked and replaceable | https://github.com/certifi/python-certifi |
 | cffi | 2.1.1 | MIT-0 | ok | https://cffi.readthedocs.io/en/latest/whatsnew.html |
 | charset-normalizer | 3.5.2 | MIT | ok | https://github.com/jawah/charset_normalizer/blob/master/CHANGELOG.md |
 | click | 8.5.0 | BSD-3-Clause | ok | https://github.com/pallets/click/ |
@@ -63,7 +63,7 @@ Installed from `backend/requirements-postgres.txt` and `backend/requirements-mon
 | httptools | 0.9.0 | MIT | ok | https://github.com/MagicStack/httptools |
 | httpx2 | 2.16.0 | BSD-3-Clause | ok | https://github.com/pydantic/httpx2 |
 | idna | 3.20 | BSD-3-Clause | ok | https://github.com/kjd/idna |
-| jiter | 0.17.0 | MIT | ok | https://github.com/pydantic/jiter/ |
+| jiter | 0.18.0 | MIT | ok | https://github.com/pydantic/jiter/ |
 | kiwisolver | 1.5.1 | BSD-3-Clause | ok | https://github.com/nucleic/kiwi |
 | lxml | 6.1.3 | BSD-3-Clause | ok | https://lxml.de/ |
 | Mako | 1.4.3 | MIT | ok | https://www.makotemplates.org/ |
@@ -82,13 +82,13 @@ Installed from `backend/requirements-postgres.txt` and `backend/requirements-mon
 | psycopg | 3.3.6 | LGPL-3.0-only | allowed: used unmodified / dynamically linked and replaceable | https://psycopg.org/ |
 | psycopg-binary | 3.3.6 | LGPL-3.0-only | allowed: used unmodified / dynamically linked and replaceable | https://psycopg.org/ |
 | pyclipper | 1.4.0 | MIT | ok | https://github.com/fonttools/pyclipper |
-| pycparser | 3.11 | BSD-3-Clause | ok | https://github.com/eliben/pycparser |
+| pycparser | 3.12 | BSD-3-Clause | ok | https://github.com/eliben/pycparser |
 | pydantic | 2.14.1 | MIT | ok | https://github.com/pydantic/pydantic |
 | pydantic-settings | 2.16.1 | MIT | ok | https://github.com/pydantic/pydantic-settings |
 | pydantic_core | 2.50.1 | MIT | ok | https://github.com/pydantic |
 | pyparsing | 3.3.3 | MIT | ok | https://github.com/pyparsing/pyparsing/ |
 | pypdfium2 | 5.14.0 | BSD-3-Clause OR Apache-2.0 | ok | https://github.com/pypdfium2-team/pypdfium2 |
-| python-dateutil | 2.9.0.post0 | Apache-2.0 OR BSD-3-Clause | ok | https://github.com/dateutil/dateutil |
+| python-dateutil | 3.0.0 | Apache-2.0 OR BSD-3-Clause | ok | https://github.com/dateutil/dateutil |
 | python-dotenv | 1.2.4 | BSD-3-Clause | ok | https://github.com/theskumar/python-dotenv |
 | python-multipart | 0.0.32 | Apache-2.0 | ok | https://github.com/Kludex/python-multipart |
 | PyYAML | 6.0.3 | MIT | ok | https://pyyaml.org/ |
@@ -96,16 +96,17 @@ Installed from `backend/requirements-postgres.txt` and `backend/requirements-mon
 | reportlab | 5.0.1 | BSD-3-Clause | ok | https://www.reportlab.com/ |
 | requests | 2.34.2 | Apache-2.0 | ok | https://github.com/psf/requests |
 | scipy | 1.18.1 | BSD-3-Clause | ok | https://scipy.org/ |
-| sentry-sdk | 2.71.0 | MIT | ok | https://github.com/getsentry/sentry-python |
+| sentry-sdk | 2.72.0 | MIT | ok | https://github.com/getsentry/sentry-python |
 | shapely | 2.2.0 | BSD-3-Clause | ok | https://github.com/shapely/shapely |
 | six | 1.17.0 | MIT | ok | https://github.com/benjaminp/six |
 | sniffio | 1.3.1 | Apache-2.0 OR MIT | ok | https://github.com/python-trio/sniffio |
 | SQLAlchemy | 2.1.5 | MIT | ok | https://www.sqlalchemy.org |
-| starlette | 1.9.0 | BSD-3-Clause | ok | https://github.com/Kludex/starlette |
+| starlette | 1.10.0 | BSD-3-Clause | ok | https://github.com/Kludex/starlette |
 | tqdm | 4.70.1 | MPL-2.0 AND MIT | allowed: used unmodified / dynamically linked and replaceable | https://tqdm.github.io |
 | truststore | 0.10.5 | MIT | ok | https://github.com/sethmlarson/truststore |
 | typing-inspection | 0.4.4 | MIT | ok | https://github.com/pydantic/typing-inspection |
 | typing_extensions | 4.16.0 | PSF-2.0 | ok | https://github.com/python/typing_extensions |
+| tzdata | 2026.5 | Apache-2.0 | ok | https://github.com/python/tzdata |
 | urllib3 | 2.8.0 | MIT | ok | https://github.com/urllib3/urllib3/blob/main/CHANGES.rst |
 | uvicorn | 0.54.0 | BSD-3-Clause | ok | https://uvicorn.dev/ |
 | uvloop | 0.23.0 | Apache-2.0 OR MIT | ok | https://pypi.org/project/uvloop/ |
@@ -123,42 +124,40 @@ The production dependency tree of `frontend/package.json`, bundled into the buil
 | @floating-ui/react-dom | 2.1.9 | MIT | ok | https://github.com/floating-ui/floating-ui |
 | @floating-ui/utils | 0.2.12 | MIT | ok | https://github.com/floating-ui/floating-ui |
 | @fontsource-variable/inter | 5.3.0 | OFL-1.1 | ok | https://github.com/fontsource/font-files |
-| @radix-ui/number | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/primitive | 1.1.3 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-arrow | 1.1.7 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-collection | 1.1.7 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-compose-refs | 1.1.2 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-context | 1.1.2 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-dialog | 1.1.15 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-direction | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-dismissable-layer | 1.1.11 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-dropdown-menu | 2.1.16 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-focus-guards | 1.1.3 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-focus-scope | 1.1.7 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-id | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-menu | 2.1.16 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-popover | 1.1.15 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-popper | 1.2.8 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-portal | 1.1.9 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-presence | 1.1.5 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-primitive | 2.1.3 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-roving-focus | 1.1.11 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-select | 2.2.6 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-slot | 1.2.3 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-switch | 1.2.6 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-tabs | 1.1.13 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-tooltip | 1.2.8 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-use-callback-ref | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-use-controllable-state | 1.2.2 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-use-effect-event | 0.0.2 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-use-escape-keydown | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-use-layout-effect | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-use-previous | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-use-rect | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-use-size | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/react-visually-hidden | 1.2.3 | MIT | ok | https://github.com/radix-ui/primitives |
-| @radix-ui/rect | 1.1.1 | MIT | ok | https://github.com/radix-ui/primitives |
-| @remix-run/router | 1.23.4 | MIT | ok | https://github.com/remix-run/react-router |
+| @radix-ui/number | 1.1.3 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/primitive | 1.2.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-arrow | 1.1.17 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-collection | 1.2.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-compose-refs | 1.1.5 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-context | 1.3.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-dialog | 1.3.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-direction | 1.2.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-dismissable-layer | 1.2.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-dropdown-menu | 2.2.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-focus-guards | 1.2.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-focus-scope | 1.3.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-id | 1.1.4 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-menu | 2.2.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-popover | 1.3.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-popper | 1.4.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-portal | 1.2.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-presence | 1.1.11 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-primitive | 2.2.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-roving-focus | 1.2.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-select | 2.4.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-slot | 1.5.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-switch | 1.4.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-tabs | 1.2.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-tooltip | 1.4.1 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-use-callback-ref | 1.1.5 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-use-controllable-state | 1.3.0 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-use-effect-event | 0.0.5 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-use-is-hydrated | 0.1.3 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-use-layout-effect | 1.1.4 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-use-rect | 1.1.4 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-use-size | 1.1.5 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/react-visually-hidden | 1.2.13 | MIT | ok | https://github.com/radix-ui/primitives |
+| @radix-ui/rect | 1.1.3 | MIT | ok | https://github.com/radix-ui/primitives |
 | @tanstack/query-core | 5.104.5 | MIT | ok | https://github.com/TanStack/query |
 | @tanstack/react-query | 5.104.5 | MIT | ok | https://github.com/TanStack/query |
 | @types/prop-types | 15.7.15 | MIT | ok | https://github.com/DefinitelyTyped/DefinitelyTyped |
@@ -167,6 +166,7 @@ The production dependency tree of `frontend/package.json`, bundled into the buil
 | aria-hidden | 1.2.6 | MIT | ok | https://github.com/theKashey/aria-hidden |
 | clsx | 2.1.1 | MIT | ok | https://github.com/lukeed/clsx |
 | cmdk | 1.1.1 | MIT | ok | https://github.com/pacocoursey/cmdk |
+| cookie | 1.1.1 | MIT | ok | https://github.com/jshttp/cookie |
 | csstype | 3.2.3 | MIT | ok | https://github.com/frenic/csstype |
 | detect-node-es | 1.1.0 | MIT | ok | https://github.com/thekashey/detect-node |
 | get-nonce | 1.0.1 | MIT | ok | git@github.com:theKashey/get-nonce |
@@ -177,10 +177,11 @@ The production dependency tree of `frontend/package.json`, bundled into the buil
 | react-dom | 18.3.1 | MIT | ok | https://github.com/facebook/react |
 | react-remove-scroll | 2.7.2 | MIT | ok | https://github.com/theKashey/react-remove-scroll |
 | react-remove-scroll-bar | 2.3.8 | MIT | ok | https://github.com/theKashey/react-remove-scroll-bar |
-| react-router | 6.30.6 | MIT | ok | https://github.com/remix-run/react-router |
-| react-router-dom | 6.30.6 | MIT | ok | https://github.com/remix-run/react-router |
+| react-router | 7.18.4 | MIT | ok | https://github.com/remix-run/react-router |
+| react-router-dom | 7.18.4 | MIT | ok | https://github.com/remix-run/react-router |
 | react-style-singleton | 2.2.3 | MIT | ok | https://github.com/theKashey/react-style-singleton |
 | scheduler | 0.23.2 | MIT | ok | https://github.com/facebook/react |
+| set-cookie-parser | 2.7.3 | MIT | ok | https://github.com/nfriedly/set-cookie-parser |
 | tailwind-merge | 2.6.1 | MIT | ok | https://github.com/dcastil/tailwind-merge |
 | tslib | 2.8.1 | 0BSD | ok | https://github.com/Microsoft/tslib |
 | use-callback-ref | 1.3.3 | MIT | ok | https://github.com/theKashey/use-callback-ref/ |
