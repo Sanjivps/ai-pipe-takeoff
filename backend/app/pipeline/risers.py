@@ -36,6 +36,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 import numpy as np
 
 from app.pipeline import labels as label_parser
+from app.pipeline.iso_risers import leader_ends
 from app.pipeline.pipe_graph import find_circles
 from app.pipeline.types import BBox, DetectedFitting, DetectedPipe, PageData, SheetMeta, TextSpan, View
 from app.systems import SYSTEMS
@@ -339,6 +340,7 @@ def direction_of(note: str) -> Optional[str]:
 def _note_label(note: str) -> Optional[Any]:
     """Size / system / material written in a riser note ('4"S UP', '3"V UP TO ROOF (VTR)')."""
     s = re.sub(r"\(\s*V\.?T\.?R\.?\s*\)", " ", note.upper())
+    s = re.sub(r"\([^()0-9]*\)", " ", s)  # '(UP)', '(ON ROOF)': direction words, not the label
     s = re.sub(r"\b(?:UP|DN|DOWN|DWN)\s+(?:TO|THRU|THROUGH)\s+(?:ROOF|ABOVE|BELOW|LEVEL\s*\d+|FLOOR)\b", " ", s)
     s = " ".join(s.split())
     for cand in (s, re.sub(r"(?<![A-Z0-9])(?:UP|DN|DOWN|DWN|VTR)(?![A-Z0-9])", " ", s)):
@@ -368,19 +370,55 @@ def _is_paragraph(ln: _Line, lines: Sequence[_Line]) -> bool:
 
 
 def _leader_target(page: PageData, block: BBox, circles: Sequence[Any], em: float) -> Optional[int]:
-    """Index of the circle a leader line from the note block points at, if any."""
-    reach = 1.2 * em
+    """Index of the circle a leader from the note block points at (a polyline of up to three
+    segments), if any."""
     best = None
-    for s in page.segments:
-        for (ax, ay), (bx, by) in (((s.x1, s.y1), (s.x2, s.y2)), ((s.x2, s.y2), (s.x1, s.y1))):
-            if _bbox_dist(block, (ax, ay)) > reach:
-                continue
-            for i, c in enumerate(circles):
-                d = math.hypot(bx - c.cx, by - c.cy)
-                if d <= c.r + 0.6 * em and math.hypot(ax - c.cx, ay - c.cy) > c.r + 0.5 * em:
-                    if best is None or d < best[0]:
-                        best = (d, i)
+    for bx, by in leader_ends(page, block, em):
+        for i, c in enumerate(circles):
+            d = math.hypot(bx - c.cx, by - c.cy)
+            if d <= c.r + 0.6 * em and _bbox_dist(block, (c.cx, c.cy)) > c.r + 0.5 * em:
+                if best is None or d < best[0]:
+                    best = (d, i)
     return best[1] if best else None
+
+
+def _plain_circle(page: PageData, c: Any) -> bool:
+    """A riser circle is empty: no text inside (a keyed-note, detail or section bubble) and no
+    straight line across its centre (a section cut's diameter line)."""
+    for t in page.texts:
+        b = t.bbox
+        if t.text and t.text.strip() and math.hypot((b[0] + b[2]) / 2 - c.cx, (b[1] + b[3]) / 2 - c.cy) < 0.8 * c.r:
+            return False
+    r2 = (1.2 * c.r) ** 2
+    for s in page.segments:
+        if s.curve or s.path_id == c.path_id:
+            continue
+        if (min(s.x1, s.x2) > c.cx + c.r or max(s.x1, s.x2) < c.cx - c.r or min(s.y1, s.y2) > c.cy + c.r
+                or max(s.y1, s.y2) < c.cy - c.r):
+            continue
+        if (s.x1 - c.cx) ** 2 + (s.y1 - c.cy) ** 2 > r2 or (s.x2 - c.cx) ** 2 + (s.y2 - c.cy) ** 2 > r2:
+            continue  # a pipe ending at the circle, or running past it: not inside
+        if math.hypot(s.x2 - s.x1, s.y2 - s.y1) >= 1.4 * c.r and _seg_point_dist((c.cx, c.cy), s) <= 0.25 * c.r:
+            return False
+    return True
+
+
+def _seg_point_dist(p: Sequence[float], s: Any) -> float:
+    dx, dy = s.x2 - s.x1, s.y2 - s.y1
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - s.x1) * dx + (p[1] - s.y1) * dy) / L2))
+    return math.hypot(p[0] - (s.x1 + t * dx), p[1] - (s.y1 + t * dy))
+
+
+def _near_pipe(pipes: Sequence[DetectedPipe], c: Any, reach: float) -> bool:
+    for p in pipes:
+        for a, b in zip(p.points, p.points[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L2 = dx * dx + dy * dy
+            t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((c.cx - a[0]) * dx + (c.cy - a[1]) * dy) / L2))
+            if math.hypot(c.cx - (a[0] + t * dx), c.cy - (a[1] + t * dy)) <= reach:
+                return True
+    return False
 
 
 @dataclass
@@ -428,7 +466,7 @@ def find_riser_marks(
         return []
 
     circles = [c for c in find_circles(page, CIRCLE_R_EM[0] * em, CIRCLE_R_EM[1] * em)
-               if page.paths[c.path_id].fill is None] if page.paths else []
+               if page.paths[c.path_id].fill is None and _plain_circle(page, c)] if page.paths else []
     if not circles:
         return []
     ends = [(p, pt) for p in pipes for pt in (p.points[0], p.points[-1])] if pipes else []
@@ -452,6 +490,10 @@ def find_riser_marks(
         v = view_at(views, c.cx, c.cy)
         if not _measurable(v):
             continue
+        if v is not None and not any(p.view_id == v.id for p in pipes or []):
+            continue  # a view without piping (a duct or architectural plan): no riser there
+        if cand.tag is None and not _near_pipe(pipes or [], c, c.r + 1.0 * em):
+            continue  # an untagged note's circle must sit on piping (not a duct riser or a bubble)
         used.add(target)
         note = cand.line.text.strip()
         turning = [p for p, pt in ends if math.hypot(pt[0] - c.cx, pt[1] - c.cy) <= c.r + 0.5 * em]

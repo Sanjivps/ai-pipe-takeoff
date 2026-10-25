@@ -16,6 +16,7 @@ import { Facts } from '../inspector/Facts';
 import { InspectorSection } from '../inspector/InspectorSection';
 import { formatLengthFtIn } from '../lib/measure';
 import { useViewerServices } from '../state/context';
+import { DropFields } from './DropFields';
 import { verticalText } from './riserText';
 
 const NONE = '__none';
@@ -94,6 +95,11 @@ const DIRECTIONS = [
 ];
 
 export function RiserFields({ fitting }: { fitting: FittingOut }) {
+  if (fitting.riser?.kind === 'drop') return <DropFields fitting={fitting} />;
+  return <PlanRiserFields fitting={fitting} />;
+}
+
+function PlanRiserFields({ fitting }: { fitting: FittingOut }) {
   const { editor, readOnly = false, projectId } = useViewerServices();
   const report = useRiserReport(projectId);
   const run = runForMark(report.data, fitting.id);

@@ -48,7 +48,7 @@ from app import pdfdraw, timefmt
 from app.pipeline import pdf_engine
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
 from app.schemas_views import REPEAT_VIEW_KINDS
-from app.systems import SYSTEMS
+from app.systems import RISER_TYPE, SYSTEMS
 from app.takeoff.compute import fitting_name, natural_sort_key, report_note, sheet_label, sheet_labels, system_name
 from app.takeoff.export_items import ItemRow, write_items_sheet
 from app.takeoff.report import ApprovalStamp, approval_stamp
@@ -1345,7 +1345,7 @@ class _PageMarker:
                              width=0.6 * self.k, fill_opacity=0.92 if counted else 0.35,
                              stroke_opacity=0.9 if counted else 0.35, close_path=True)
                 self.overlay_boxes.append((x - r, y - r, x + r, y + r))
-                if counted:
+                if counted and (ft.type or "") != RISER_TYPE:  # a riser mark: vertical pipe, not a fitting
                     self.stats.fittings[kind] = self.stats.fittings.get(kind, 0) + 1
                 elif in_view:
                     self.stats.not_counted += 1

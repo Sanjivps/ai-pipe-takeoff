@@ -255,11 +255,13 @@ def test_conflicting_printed_elevations_warn():
 
 def test_no_riser_marks_on_the_base_sets():
     """The older synthetic sets have VTR notes in sentences and riser circles without notes:
-    nothing there is a riser mark (so their takeoffs are unchanged)."""
+    nothing there is a plan riser mark (their isometric riser diagrams give single-storey drops,
+    tests/test_iso_risers.py)."""
     for name in ("set_basic", "plan_halfsize"):
         _, analyses = analyze_set(name)
         for sheet, analysis in analyses.items():
-            assert not [f for f in analysis.fittings if f.type == "riser"], (name, sheet)
+            assert not [f for f in analysis.fittings if f.type == "riser"
+                        and (f.meta.get("riser") or {}).get("kind") != "drop"], (name, sheet)
             assert analysis.levels == []
 
 

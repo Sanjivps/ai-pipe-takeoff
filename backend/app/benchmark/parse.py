@@ -614,8 +614,12 @@ def _exclude_unrecognized(grids: Sequence[Grid], mappings: list[WorksheetMapping
 
 
 #: A worksheet repeats the ones before it when at least this share of its comparison keys
-#: (and at least REPEAT_MIN_KEYS of them) carry the same total as those worksheets together.
+#: (and at least REPEAT_MIN_KEYS of them) carry the same total as those worksheets together,
+#: or when every key is covered by them (no more than their total) and at least
+#: REPEAT_SUBSET_SHARE carry the same total: a per-item listing that leaves out calculated
+#: lines (vertical pipe worked out from heights has no drawing item of its own).
 REPEAT_MIN_SHARE = 0.9
+REPEAT_SUBSET_SHARE = 0.5
 REPEAT_MIN_KEYS = 3
 
 
@@ -642,7 +646,9 @@ def _exclude_repeats(grids: Sequence[Grid], mappings: list[WorksheetMapping]) ->
         same = sum(
             1 for k, q in totals.items() if k in kept and abs(kept[k] - q) <= max(0.02 * abs(q), 0.51)
         )
-        if kept and same >= REPEAT_MIN_KEYS and same >= REPEAT_MIN_SHARE * len(totals):
+        covered = all(k in kept and q <= kept[k] + max(0.02 * abs(kept[k]), 0.51) for k, q in totals.items())
+        if kept and same >= REPEAT_MIN_KEYS and (same >= REPEAT_MIN_SHARE * len(totals)
+                                                 or (covered and same >= REPEAT_SUBSET_SHARE * len(totals))):
             mapping.included = False
             mapping.note = (
                 f"Repeats the quantities of {', '.join(kept_names)}, so it is not read (they would count twice). "

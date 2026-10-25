@@ -10,7 +10,9 @@ Rows are keyed by ``(category, system, item type, size, existing)``:
 * **fixture** — EA by fixture type.
 
 Hangers are not compared (the takeoff derives them from pipe length), nor are computed
-couplings unless the manual takeoff lists couplings. Each row gets a
+couplings unless the manual takeoff lists couplings, nor the vertical pipe, riser-only
+fittings and VTRs read from single-storey riser diagrams (``app.takeoff.vertical_drops``,
+heights assumed until entered) unless the manual takeoff lists vertical pipe. Each row gets a
 status: ``match`` (within tolerance), ``over`` / ``under`` (ours more / less than the
 manual takeoff), ``missing`` (only in the manual takeoff) or ``extra`` (only in ours).
 
@@ -19,12 +21,14 @@ Pure functions over schema objects; no DB access.
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Iterable, Optional, Sequence
 
 from app.schemas import Takeoff, TakeoffLine
+from app.takeoff import vertical_drops
 from app.schemas_audit import ItemRef
 from app.schemas_benchmark import (
     AcceptanceCheck,
@@ -259,6 +263,10 @@ def _sort_key(key: Key) -> tuple:
     )
 
 
+#: A manual takeoff row naming vertical pipe.
+_VERTICAL_RE = re.compile(r"\b(?:VERTICAL|VERT|RISERS?|STACKS?|DROPS?|VTR)\b")
+
+
 def compare(
     lines: Sequence[ManualLine],
     takeoff: Takeoff,
@@ -274,9 +282,13 @@ def compare(
     notes: list[str] = []
     # Computed couplings (app.takeoff.vertical) are compared only when the manual takeoff lists couplings.
     manual_couplings = any(line.compared and line.item_type == "coupling" for line in lines)
+    # ... and so is the vertical pipe read from single-storey riser diagrams (app.takeoff.vertical_drops)
+    manual_vertical = any(line.compared and _VERTICAL_RE.search((line.text or "").upper()) for line in lines)
 
     for tl in takeoff.lines:
         if tl.item_type == "coupling" and getattr(tl, "basis", None) and not manual_couplings:
+            continue
+        if not manual_vertical and vertical_drops.is_drop_line(tl):
             continue
         key = _our_key(tl, gran)
         if key is None:

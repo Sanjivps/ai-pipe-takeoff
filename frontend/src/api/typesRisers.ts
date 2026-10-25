@@ -17,8 +17,11 @@ export interface RiserInfo {
   /** As written: '4"S UP', '3"V UP TO ROOF (VTR)'. */
   note?: string | null;
   direction?: RiserDirection | null;
-  /** `turn`: the plan pipe turns vertical here; `pass`: the riser only passes this level. */
-  kind?: 'turn' | 'pass';
+  /**
+   * `turn`: the plan pipe turns vertical here; `pass`: the riser only passes this level; `drop`:
+   * one vertical piece of a single-storey isometric riser diagram (or of a DOWN WALL note).
+   */
+  kind?: 'turn' | 'pass' | 'drop';
   /** Level of the plan the mark is on, e.g. "LEVEL 1". */
   level?: string | null;
   /** Goes up to / through the roof (UP TO ROOF, VTR). */
@@ -28,7 +31,63 @@ export interface RiserInfo {
   bottom_level?: string | null;
   top_level?: string | null;
   length_ft?: number | null;
+  /**
+   * `drop` only: what the piece runs between, read off the drawing (heights come from the
+   * settings, AFF notes and the rough-in table): 'overhead', 'roof', 'floor', 'below_slab',
+   * 'fixture:<type>:<supply|drain|receptor>[:<tag>]', 'aff:<feet>[:<tag>]', 'end'.
+   */
+  top?: string | null;
+  bottom?: string | null;
+  top_tag?: string | null;
+  bottom_tag?: string | null;
+  /** The piece ends in a vent through the roof of this size (inches). */
+  vtr?: number | null;
 }
+
+/** Rough-in heights of one fixture type (feet AFF); empty keeps the built-in table. */
+export interface RoughIn {
+  fixture_type: string;
+  supply_ft?: number | null;
+  drain_ft?: number | null;
+}
+
+/** Heights for vertical pipe on a single-storey job (feet AFF); empty values use the defaults. */
+export interface VerticalHeights {
+  piping_elevation_ft?: number | null;
+  roof_deck_ft?: number | null;
+  below_slab_ft?: number | null;
+  vtr_above_roof_ft?: number | null;
+  drop_end_ft?: number | null;
+  rough_in?: RoughIn[];
+}
+
+/** Mirror of `app.takeoff.vertical_drops.DEFAULTS`: shown as placeholders. */
+export const VERTICAL_DEFAULTS = {
+  piping_elevation_ft: 10,
+  roof_deck_ft: 16,
+  below_slab_ft: 2,
+  vtr_above_roof_ft: 1,
+  drop_end_ft: 2,
+} as const;
+
+/** Mirror of `app.takeoff.vertical_drops.ROUGH_IN` (supply, drain; null = none / floor outlet). */
+export const ROUGH_IN_DEFAULTS: {
+  fixture_type: string;
+  name: string;
+  supply: number | null;
+  drain: number | null;
+}[] = [
+  { fixture_type: 'water_closet', name: 'Water closet', supply: 1.0, drain: null },
+  { fixture_type: 'urinal', name: 'Urinal', supply: 3.75, drain: 1.75 },
+  { fixture_type: 'lavatory', name: 'Lavatory', supply: 1.75, drain: 1.5 },
+  { fixture_type: 'sink', name: 'Sink', supply: 1.75, drain: 1.5 },
+  { fixture_type: 'mop_sink', name: 'Mop / janitor sink', supply: 3.0, drain: null },
+  { fixture_type: 'drinking_fountain', name: 'Drinking fountain / EWC', supply: 2.5, drain: 1.5 },
+  { fixture_type: 'shower', name: 'Shower', supply: 4.0, drain: null },
+  { fixture_type: 'water_heater', name: 'Water heater', supply: 5.0, drain: null },
+  { fixture_type: 'hose_bibb', name: 'Hose bibb / wall hydrant', supply: 2.0, drain: null },
+  { fixture_type: 'backflow_preventer', name: 'Backflow preventer', supply: 4.0, drain: null },
+];
 
 /** A floor level and its elevation (feet; only differences matter). */
 export interface LevelOut {

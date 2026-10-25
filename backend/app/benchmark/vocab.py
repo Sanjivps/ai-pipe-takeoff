@@ -302,6 +302,7 @@ _FITTING_WORDS: dict[str, list[str]] = {
     "elbow_other": ["22.5", "22-1/2", "22 1/2", "1/16 BEND", "11.25", "1/32 BEND", "60 ELL", "1/6 BEND", "1/5 BEND"],
     "coupling": ["COUPLING", "COUPLINGS", "CPLG", "CPLGS", "UNION", "UNIONS", "NO-HUB COUPLING", "NO HUB COUPLING", "BAND"],
     "cap": ["CAP", "CAPS", "PLUG", "PLUGS", "TEST CAP", "END CAP"],
+    "vtr": ["VTR", "V.T.R.", "VENT THROUGH ROOF", "VENT THRU ROOF", "VENT TERMINAL"],
     "transition": [
         "TRANSITION", "TRANSITIONS", "ADAPTER", "ADAPTERS", "ADAPTOR", "FEMALE ADAPTER", "MALE ADAPTER", "FA", "MA",
         "DIELECTRIC UNION", "DIELECTRIC", "FLANGE", "FLANGES", "NIPPLE", "NIPPLES",
@@ -309,7 +310,7 @@ _FITTING_WORDS: dict[str, list[str]] = {
 }
 FITTING_PHRASES = _phrases(_FITTING_WORDS)
 _ELBOW_WORDS = frozenset({"ELBOW", "ELBOWS", "ELL", "ELLS", "EL", "BEND", "BENDS", "SWEEP"})
-_FITTING_PRIORITY = ("tee", "cross", "wye", "reducer", "elbow_other", "elbow_45", "elbow_90", "coupling", "cap", "transition")
+_FITTING_PRIORITY = ("vtr", "tee", "cross", "wye", "reducer", "elbow_other", "elbow_45", "elbow_90", "coupling", "cap", "transition")
 
 
 def without_fitting_names(ws: list[str]) -> list[str]:
