@@ -20,9 +20,9 @@ seeded only with the synthetic fixtures:
 Accounts: Avery Admin, Erin Estimator, Vic Viewer and Pat Newhire (temporary password).
 First-run setup was captured on the empty install. Loading, error, stale-approval and
 session-expired states were forced with Playwright route interception. More than 120 states
-were captured at 1440×900 and 1280×800 (deviceScaleFactor 2). They are kept outside the repo
-in the auditor's scratch directory (`…/scratchpad/audit/shots/`, index at the end of this
-document). No client drawings were used.
+were captured at 1440×900 and 1280×800 (deviceScaleFactor 2). They were kept outside the repo
+in the auditor's working directory and are not part of the handover (the index at the end of
+this document lists what was captured). No client drawings were used.
 
 **Severity.**
 - **P0**: hurts trust in the numbers, or confuses users enough to cause a wrong takeoff.
@@ -473,9 +473,9 @@ Keep `prefers-reduced-motion` (already global in `index.css`). Prefer CSS and
 
 ## 9. Screenshot index
 
-All shots are in `/private/tmp/claude-501/-Users-sanjiv-Documents-estimator/6771b73d-0290-41d2-a05b-9b4a3108993a/scratchpad/audit/shots/`,
-each as `<name>@1440.png` and `<name>@1280.png` (2× density). Full-page variants end in
-`-full@1440.png`, and `cs*.png` / `contact-q.png` are contact sheets.
+The shots were kept in the auditor's working directory, outside the repository (they are not
+part of the handover), each as `<name>@1440.png` and `<name>@1280.png` (2× density). Full-page
+variants end in `-full@1440.png`, and `cs*.png` / `contact-q.png` are contact sheets.
 
 | Prefix | States |
 |---|---|
