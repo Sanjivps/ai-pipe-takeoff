@@ -452,6 +452,27 @@ def test_floor_by_floor_worksheets_are_all_read():
     assert [m.included for m in detect_mappings([level1, level2])] == [True, True]
 
 
+def test_a_smaller_typical_floor_worksheet_is_still_read():
+    """Level 2 repeats most of Level 1 and has less of the rest: a floor of its own, not a repeat."""
+    level1 = _grid("Level 1", [['2" CW', 10, "LF"], ['3" SAN', 20, "LF"], ['4" SAN', 30, "LF"],
+                               ["WATER CLOSET", 3, "EA"]])
+    level2 = _grid("Level 2", [['2" CW', 10, "LF"], ['3" SAN', 18, "LF"], ['4" SAN', 30, "LF"],
+                               ["WATER CLOSET", 3, "EA"]])
+    assert [m.included for m in detect_mappings([level1, level2])] == [True, True]
+
+
+def test_an_item_listing_without_the_calculated_lines_is_a_repeat():
+    """The app's own Items tab lists drawn items only: vertical pipe worked out from heights is
+    in the takeoff tab's pipe totals but has no item row."""
+    takeoff = _grid("Takeoff", [['2" CW', 14, "LF"], ['3" SAN', 26, "LF"], ['4" SAN', 30, "LF"],
+                                ["WATER CLOSET", 3, "EA"], ["LAVATORY", 2, "EA"]])
+    items = Grid("Items", [["Item ID", "Description", "Qty", "Unit"],
+                           ["p1", '2" CW', 10, "LF"], ["p2", '3" SAN', 20, "LF"], ["p3", '4" SAN', 30, "LF"],
+                           ["x1", "WATER CLOSET", 3, "EA"], ["x2", "LAVATORY", 2, "EA"]])
+    mappings = detect_mappings([takeoff, items])
+    assert [m.included for m in mappings] == [True, False]
+
+
 def test_worksheets_with_nothing_to_compare_are_left_out():
     takeoff = _grid("Takeoff", [['2" CW', 10, "LF"]])
     sheets = _grid("Drawings", [["PLUMBING PLAN", 120, "LF"], ["MECHANICAL PLAN", 40, "LF"]])

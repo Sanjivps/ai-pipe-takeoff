@@ -615,9 +615,10 @@ def _exclude_unrecognized(grids: Sequence[Grid], mappings: list[WorksheetMapping
 
 #: A worksheet repeats the ones before it when at least this share of its comparison keys
 #: (and at least REPEAT_MIN_KEYS of them) carry the same total as those worksheets together,
-#: or when every key is covered by them (no more than their total) and at least
-#: REPEAT_SUBSET_SHARE carry the same total: a per-item listing that leaves out calculated
-#: lines (vertical pipe worked out from heights has no drawing item of its own).
+#: or, for a per-item listing (an "Item ID" column, like the app's own Items tab), when every key
+#: is covered by them (no more than their total) and at least REPEAT_SUBSET_SHARE carry the same
+#: total: it leaves out calculated lines (vertical pipe worked out from heights has no drawing
+#: item of its own). A floor-by-floor tab that is smaller than the one before it is still read.
 REPEAT_MIN_SHARE = 0.9
 REPEAT_SUBSET_SHARE = 0.5
 REPEAT_MIN_KEYS = 3
@@ -625,6 +626,14 @@ REPEAT_MIN_KEYS = 3
 
 def _line_key(line: ManualLine) -> tuple:
     return (line.category, line.system, line.item_type, line.size_in, line.existing, line.unit)
+
+
+def _per_item(grid: Grid, mapping: WorksheetMapping) -> bool:
+    """The worksheet lists drawing items one per row (its header names an item ID column)."""
+    if not mapping.header_row or mapping.header_row > len(grid.rows):
+        return False
+    head = {" ".join(str(c or "").upper().replace("_", " ").split()) for c in grid.rows[mapping.header_row - 1]}
+    return bool(head & {"ITEM ID", "ITEM IDS"})
 
 
 def _exclude_repeats(grids: Sequence[Grid], mappings: list[WorksheetMapping]) -> None:
@@ -646,7 +655,8 @@ def _exclude_repeats(grids: Sequence[Grid], mappings: list[WorksheetMapping]) ->
         same = sum(
             1 for k, q in totals.items() if k in kept and abs(kept[k] - q) <= max(0.02 * abs(q), 0.51)
         )
-        covered = all(k in kept and q <= kept[k] + max(0.02 * abs(kept[k]), 0.51) for k, q in totals.items())
+        covered = _per_item(grid, mapping) and all(
+            k in kept and q <= kept[k] + max(0.02 * abs(kept[k]), 0.51) for k, q in totals.items())
         if kept and same >= REPEAT_MIN_KEYS and (same >= REPEAT_MIN_SHARE * len(totals)
                                                  or (covered and same >= REPEAT_SUBSET_SHARE * len(totals))):
             mapping.included = False
