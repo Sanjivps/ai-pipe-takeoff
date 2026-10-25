@@ -462,6 +462,18 @@ class TestFittingsAndFixtures:
         names = sorted(ln.description for ln in _lines(t, "fitting"))
         assert names == ['3" 1/16 bend — Sanitary / Waste', '3" Elbow (other angle) — Sanitary / Waste']
         assert any("1 elbow on P1.0 turns at an angle no standard fitting makes" in w for w in t.warnings)
+        assert _one(t, "fitting", description='3" Elbow (other angle) — Sanitary / Waste').needs_data == \
+            "angle not standard"
+
+    def test_an_elbow_whose_angle_cannot_be_measured_is_not_called_non_standard(self):
+        """No pipe arms at it (or more than two): the angle is not known, which is not the same as
+        a turn no standard fitting makes; no warning claims one."""
+        s = sheet()
+        t = build_takeoff("p", [s], [], [fitting(s.id, "elbow_other", "SAN", 3.0, x=100.0, y=0.0)], [], settings())
+        line = _one(t, "fitting")
+        assert line.description == '3" Elbow (other angle) — Sanitary / Waste'
+        assert line.needs_data == "angle not known"
+        assert not any("no standard fitting makes" in w for w in t.warnings)
 
     def test_fitting_with_only_a_branch_size_names_no_run_size(self):
         """A tee whose run size is unknown but whose branch is 2": the description does not
