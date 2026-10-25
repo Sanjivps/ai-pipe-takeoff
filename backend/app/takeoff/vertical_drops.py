@@ -42,7 +42,8 @@ from app.schemas import FittingOut, ItemRef, PipeOut, ProjectSettings, SheetOut,
 from app.schemas_risers import VerticalHeights
 from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 
-__all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "drop_lines", "is_drop_line", "single_storey"]
+__all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "diagrams_carry_vertical", "drop_lines", "is_drop_line",
+           "single_storey"]
 
 Resolve = Callable[[str, Optional[float], Optional[str]], tuple[Optional[str], float, Optional[float]]]
 
@@ -146,6 +147,14 @@ def named_levels(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], set
 
 def single_storey(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], settings: ProjectSettings) -> bool:
     return len(named_levels(sheets, fittings, settings)) < 2
+
+
+def diagrams_carry_vertical(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], settings: ProjectSettings,
+                            included: Any) -> bool:
+    """A single-storey job whose isometric riser diagrams (or DOWN WALL notes) give pieces on the
+    ``included`` sheets: they carry its vertical pipe, so a plan riser mark measured floor to
+    floor (one named level and the roof, or a typical floor height) is the same pipe."""
+    return any(_is_drop(f) and f.sheet_id in included for f in fittings) and single_storey(sheets, fittings, settings)
 
 
 class _Heights:
