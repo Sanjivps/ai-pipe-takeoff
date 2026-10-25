@@ -16,12 +16,15 @@
 {$DOMAIN} {
 	encode zstd gzip
 
+	# The app itself sends Content-Security-Policy, Permissions-Policy, Cross-Origin-Opener-Policy,
+	# nosniff, Referrer-Policy and X-Frame-Options on every response (app/security_headers.py;
+	# the comparison report keeps its stricter policy). Caddy adds HSTS, and the basic headers
+	# below as defaults (`?`: only when the app did not answer, e.g. while it restarts).
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		?X-Content-Type-Options "nosniff"
+		?X-Frame-Options "DENY"
+		?Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
 

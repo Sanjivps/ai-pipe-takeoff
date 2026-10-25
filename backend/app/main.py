@@ -15,6 +15,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,7 +30,8 @@ from app import db, jobs, observability, storage
 from app.api import api_router
 from app.auth import service as auth_service
 from app.auth.middleware import AuthMiddleware
-from app.config import APP_NAME, APP_VERSION, get_settings, reset_settings
+from app.config import APP_NAME, APP_VERSION, Settings, get_settings, reset_settings
+from app.security_headers import SecurityHeaders, csp_from_setting
 from app.services import approval
 from app.services.errors import ServiceError, too_large_message
 
@@ -87,6 +89,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
     db.init_db()
     auth_service.bootstrap_admin_from_env(settings)
+    _warn_about_dev_origins(settings)
     recovered = jobs.recover_interrupted_jobs()
     log.info("%s %s started (data: %s, recovered jobs: %d)", APP_NAME, APP_VERSION, settings.DATA_DIR, recovered)
     # Project figures (measured pipe, approval) come from each project's takeoff: prepare them
@@ -98,6 +101,19 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         jobs.shutdown(wait=False)
         approval.stop_warmer()
         _stop_page_readers()
+
+
+def _warn_about_dev_origins(settings: Settings) -> None:
+    """A hosted install (sign-in required) should not trust a development server's origin."""
+    if settings.AUTH_REQUIRED is not True:
+        return
+    dev = [o for o in settings.cors_origins if urlsplit(o).hostname in ("localhost", "127.0.0.1", "::1")]
+    if dev:
+        log.warning(
+            "CORS_ORIGINS trusts development origin(s) %s on an install that requires sign-in: "
+            "pages there may use the API as the signed-in user. Leave CORS_ORIGINS empty in production.",
+            ", ".join(dev),
+        )
 
 
 def _stop_page_readers() -> None:
@@ -178,10 +194,14 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(UploadSizeLimit, max_bytes=settings.max_upload_bytes)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
-    # Starlette runs the last-added middleware first: host check, then sign-in (accounts, or the
-    # legacy APP_PASSWORD while no account exists; sets request.state.user), then CORS.
+    # Starlette runs the last-added middleware first: security headers, host check, then sign-in
+    # (accounts, or the legacy APP_PASSWORD while no account exists; sets request.state.user),
+    # then CORS.
     app.add_middleware(AuthMiddleware)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+    # Content-Security-Policy and the other browser security headers, on every response
+    # (refusals from the host and sign-in checks included).
+    app.add_middleware(SecurityHeaders, csp=csp_from_setting(settings.CONTENT_SECURITY_POLICY))
     # Outermost: JSON logs, the per-request log line and optional Sentry (all opt-in by env).
     observability.setup(app)
     app.include_router(api_router, prefix="/api")
