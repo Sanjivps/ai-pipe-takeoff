@@ -26,6 +26,8 @@ from openpyxl import load_workbook
 
 from app import jobs, systems
 from app.main import create_app
+from app.schemas import TakeoffLine
+from app.takeoff.vertical_drops import is_drop_line
 from app.pipeline.ocr_text import WARN_OCR_USED
 from app.pipeline.orchestrator import NO_SCALE_WARNING, RASTER_WARNING
 from app.takeoff.compute import needs_review
@@ -124,11 +126,16 @@ def test_set_basic_skips_non_plan_sheets_with_reason(runs):
         assert s["status"] == "skipped" and not s["included"]
         assert any(w.startswith("Not analyzed automatically") for w in s["warnings"])
     # the cover, legend and schedule sheets were skipped on purpose: not "4 of 7 analyzed"
-    assert run.job["message"].startswith("Analysis finished: 7 sheets (4 with piping), 1,4"), run.job["message"]
+    # its LF is the takeoff's (plan pipe plus the vertical pipe read from the riser diagrams)
+    lf = f"{round(run.takeoff['summary']['total_pipe_ft']):,} LF of pipe"
+    assert run.job["message"].startswith("Analysis finished: 7 sheets (4 with piping), " + lf), run.job["message"]
     assert " LF of pipe, " in run.job["message"] and run.job["message"].endswith(" fixtures.")
     # the takeoff's figures, as the project header shows them, not every detected fitting
     summary = run.takeoff["summary"]
-    assert (summary["fittings"], summary["fixtures"]) == (124, 47)
+    from_risers = sum(line["quantity"] for line in run.takeoff["lines"]
+                      if line["category"] == "fitting" and is_drop_line(TakeoffLine(**line)))
+    assert from_risers > 0  # riser-only fittings and the VTR read from the isometric diagrams
+    assert (summary["fittings"] - from_risers, summary["fixtures"]) == (124, 47)
     assert run.job["message"].endswith(f", {summary['fittings']} fittings and {summary['fixtures']} fixtures."), \
         run.job["message"]
 
@@ -331,7 +338,10 @@ def test_couplings_match_the_extended_truth_row_by_row(runs, name):
 def test_project_stats_split_new_and_existing(client, runs):
     run = runs("set_basic")
     stats = client.get(f"/api/projects/{run.project_id}").json()["stats"]
-    assert stats["total_pipe_ft"] == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], rel=1e-3)
+    # measured plan pipe; with the vertical pipe read from the riser diagrams, the takeoff's total
+    assert stats["total_pipe_ft"] + stats["vertical_pipe_ft"] == pytest.approx(run.takeoff["summary"]["total_pipe_ft"],
+                                                                           rel=1e-3)
+    assert stats["vertical_pipe_ft"] > 0
     assert stats["existing_pipe_ft"] > 0
     assert stats["sheets"] == 7 and stats["sheets_analyzed"] == 4
 
@@ -392,7 +402,8 @@ def test_exports_are_valid(client, runs):
     head = [c.value for c in items_ws[1]]
     items = [dict(zip(head, row)) for row in items_ws.iter_rows(min_row=2, values_only=True) if row[head.index("Item ID")]]
     item_lf = sum(i["Quantity"] for i in items if i["Category"] == "Pipe")
-    assert item_lf == pytest.approx(run.takeoff["summary"]["total_pipe_ft"], abs=0.1)
+    vertical = sum(line["quantity"] for line in run.takeoff["lines"] if line["item_type"] == "riser")
+    assert item_lf == pytest.approx(run.takeoff["summary"]["total_pipe_ft"] - vertical, abs=0.1)  # no item: worked out
     assert sum(1 for i in items if i["Category"] == "Fitting") == run.takeoff["summary"]["fittings"]
     assert sum(1 for i in items if i["Category"] == "Fixture") == run.takeoff["summary"]["fixtures"]
     assert {i["Sheet"] for i in items} <= {"P1.0A", "P1.0B", "P1.1", "M1.0"}
@@ -419,6 +430,8 @@ def test_marked_pdf_page_counts_match_the_takeoff(client, runs, include_existing
     for line in tk["lines"]:
         if line.get("basis") and line.get("item_type") in ("coupling", "riser"):
             continue  # computed couplings / vertical pipe: not drawn items, not in the page footers
+        if is_drop_line(TakeoffLine(**line)):
+            continue  # riser-only fittings and VTRs: drawn in the riser diagrams, which the footers leave out
         for label, qty in line["by_sheet"].items():
             if line["category"] == "fitting":
                 fittings[label] += qty

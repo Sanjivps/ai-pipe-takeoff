@@ -339,7 +339,7 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
     for m in drops:
         r = _riser(m)
         lines_by_chain[(m.sheet_id, m.view_id, r.chain if r.chain is not None else round(m.x, 1))].append(m)
-    vtrs: dict[tuple, float] = {}
+    vtrs: dict[tuple, tuple[float, FittingOut]] = {}
     for key, marks in lines_by_chain.items():
         for piece in _pieces(marks, heights):
             m = piece.mark
@@ -360,7 +360,7 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
         for m in marks:
             r = _riser(m)
             if r.vtr and not (m.existing and not ctx.include_existing):
-                vtrs[key] = float(r.vtr)
+                vtrs[key] = (float(r.vtr), m)
     for (system, size, material, existing), g in groups.items():
         lf = round(g["lf"], 2)
         if lf <= 0:
@@ -399,10 +399,12 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
     return res
 
 
-def _vtr_lines(ctx: Any, vtrs: dict[tuple, float]) -> list[TakeoffLine]:
+def _vtr_lines(ctx: Any, vtrs: dict[tuple, tuple[float, FittingOut]]) -> list[TakeoffLine]:
     by_size: dict[float, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for (sheet_id, _view, _chain), size in vtrs.items():
+    refs: dict[float, list[ItemRef]] = defaultdict(list)
+    for (sheet_id, _view, _chain), (size, mark) in vtrs.items():
         by_size[size][ctx.labels[sheet_id]] += 1.0
+        refs[size].append(ItemRef(sheet_id=sheet_id, sheet_label=ctx.labels[sheet_id], kind="fitting", id=mark.id))
     out = []
     for size, by_sheet in sorted(by_size.items()):
         n = sum(by_sheet.values())
@@ -411,7 +413,7 @@ def _vtr_lines(ctx: Any, vtrs: dict[tuple, float]) -> list[TakeoffLine]:
             category="fitting", system="VENT", system_name=SYSTEMS["VENT"].name if "VENT" in SYSTEMS else "Vent",
             description=f"{label + ' ' if label else ''}Vent through roof (VTR) — Vent", item_type=VTR_TYPE,
             size_in=size or None, size_label=label, quantity=n, unit="EA", quantity_with_waste=n,
-            sheets=sorted(by_sheet), by_sheet=dict(sorted(by_sheet.items())),
+            sheets=sorted(by_sheet), by_sheet=dict(sorted(by_sheet.items())), item_refs=refs[size],
             basis="A VTR note at the top of a stack on the riser diagram: roof penetration, flashing and the vent "
                   "termination",
         ))
