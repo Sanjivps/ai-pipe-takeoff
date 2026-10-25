@@ -84,7 +84,12 @@ export const ROUGH_IN_DEFAULTS: {
   { fixture_type: 'mop_sink', name: 'Mop / janitor sink', supply: 3.0, drain: null },
   { fixture_type: 'drinking_fountain', name: 'Drinking fountain / EWC', supply: 2.5, drain: 1.5 },
   { fixture_type: 'shower', name: 'Shower', supply: 4.0, drain: null },
+  { fixture_type: 'bathtub', name: 'Bathtub', supply: 2.5, drain: null },
   { fixture_type: 'water_heater', name: 'Water heater', supply: 5.0, drain: null },
+  { fixture_type: 'expansion_tank', name: 'Expansion tank', supply: 5.0, drain: null },
+  { fixture_type: 'mixing_valve', name: 'Mixing valve (TMV)', supply: 1.75, drain: null },
+  { fixture_type: 'trap_primer', name: 'Trap primer', supply: 1.5, drain: null },
+  { fixture_type: 'pump', name: 'Pump', supply: 5.0, drain: null },
   { fixture_type: 'hose_bibb', name: 'Hose bibb / wall hydrant', supply: 2.0, drain: null },
   { fixture_type: 'backflow_preventer', name: 'Backflow preventer', supply: 4.0, drain: null },
 ];

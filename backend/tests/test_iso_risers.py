@@ -94,6 +94,34 @@ def test_heights_come_from_settings_then_notes_then_the_rough_in_table():
     assert "height assumed" not in next(x for x in t.lines if x.item_type == "riser").basis
 
 
+def test_settings_offer_every_height_the_takeoff_can_assume():
+    """Each built-in rough-in height and default has a field in Settings > Vertical pipe
+    (frontend/src/api/typesRisers.ts mirrors them), so "height assumed" can always be cleared."""
+    import re
+    from pathlib import Path
+
+    ts = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "typesRisers.ts"
+    if not ts.exists():
+        pytest.skip("no frontend checkout")
+    text = ts.read_text(encoding="utf-8")
+    rows = {m["t"]: (m["s"], m["d"]) for m in re.finditer(
+        r"fixture_type: '(?P<t>\w+)', name: '[^']*', supply: (?P<s>[\d.]+|null), drain: (?P<d>[\d.]+|null)", text)}
+    for ftype, (supply, drain) in vertical_drops.ROUGH_IN.items():
+        numeric = [v for v in (supply, drain) if isinstance(v, (int, float))]
+        if not numeric:
+            continue  # on the overhead piping, or a floor outlet: no rough-in height of its own
+        assert ftype in rows, ftype
+        assert [float(rows[ftype][0]) if rows[ftype][0] != "null" else None,
+                float(rows[ftype][1]) if rows[ftype][1] != "null" else None] == [
+            float(v) if isinstance(v, (int, float)) else None for v in (supply, drain)], ftype
+    defaults = text.split("VERTICAL_DEFAULTS = {")[1].split("}")[0]
+    for name, value in vertical_drops.DEFAULTS.items():
+        assert re.search(rf"{name}: {value:g}\b", defaults), name
+    form = (ts.parents[1] / "features" / "settings" / "SingleStoreyHeights.tsx").read_text(encoding="utf-8")
+    for name in vertical_drops.DEFAULTS:
+        assert f"key: '{name}'" in form, name
+
+
 def test_a_stack_is_never_longer_than_the_heights_it_runs_between():
     """A water closet drawn joining the stack above the floor ellipse joins it at the floor."""
     s = _riser_sheet()
