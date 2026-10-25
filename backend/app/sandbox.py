@@ -560,9 +560,8 @@ class Worker:
             return reason
         if code is not None and code < 0:
             sig = -code
-            if sig == getattr(signal, "SIGXCPU", None):
-                return ChildTimedOut(f"it used more than {duration_text(self.limits.cpu_seconds)} of processor time"
-                                     if self.limits.cpu_seconds else None, detail)
+            if sig == getattr(signal, "SIGXCPU", None):  # the CPU-time limit (one-shot children)
+                return timed_out(self.limits.cpu_seconds, f"{detail} (processor time limit)")
             if sig == signal.SIGKILL:  # not sent by us: the kernel's OOM killer (container memory limit)
                 return ChildOutOfMemory("the server ran out of memory", detail)
         log.warning("%s child process died (%s)", self.name, detail)
