@@ -116,13 +116,34 @@ describe('groupTakeoffLines: valves and specialties', () => {
   it('lists valves and specialties apart, after fittings and couplings', () => {
     const lines = [
       line({ category: 'fitting', item_type: 'elbow_90', unit: 'EA' }),
-      line({ category: 'fitting', item_type: 'ball_valve', unit: 'EA', group: 'valves_specialties' }),
-      line({ category: 'fitting', item_type: 'coupling', unit: 'EA', basis: '2 for 20.00 LF of pipe' }),
-      line({ category: 'fixture', item_type: 'cleanout', unit: 'EA', system: null, group: 'valves_specialties' }),
+      line({
+        category: 'fitting',
+        item_type: 'ball_valve',
+        unit: 'EA',
+        group: 'valves_specialties',
+      }),
+      line({
+        category: 'fitting',
+        item_type: 'coupling',
+        unit: 'EA',
+        basis: '2 for 20.00 LF of pipe',
+      }),
+      line({
+        category: 'fixture',
+        item_type: 'cleanout',
+        unit: 'EA',
+        system: null,
+        group: 'valves_specialties',
+      }),
       line({ category: 'fixture', item_type: 'water_closet', unit: 'EA', system: null }),
     ];
     const groups = groupTakeoffLines(lines);
-    expect(groups.map((g) => g.key)).toEqual(['fitting', 'coupling', 'valves_specialties', 'fixture']);
+    expect(groups.map((g) => g.key)).toEqual([
+      'fitting',
+      'coupling',
+      'valves_specialties',
+      'fixture',
+    ]);
     const valves = groups.find((g) => g.key === 'valves_specialties')!;
     expect(valves.label).toBe('Valves & specialties');
     expect(valves.totalLabel).toBe('Total valves & specialties');

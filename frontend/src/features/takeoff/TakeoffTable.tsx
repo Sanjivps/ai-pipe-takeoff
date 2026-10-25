@@ -235,7 +235,10 @@ function LineRow({
             <Badge outline>{SUBCATEGORY_LABELS[line.subcategory]}</Badge>
           ) : null}
           {line.needs_data ? (
-            <Badge tone="warning" title="Not confirmed: the quantity needs this before you price it">
+            <Badge
+              tone="warning"
+              title="Not confirmed: the quantity needs this before you price it"
+            >
               Needs data: {line.needs_data}
             </Badge>
           ) : null}

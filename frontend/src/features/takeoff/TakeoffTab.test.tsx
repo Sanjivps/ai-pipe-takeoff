@@ -248,6 +248,53 @@ describe('TakeoffTab', () => {
     expect(within(popover).getByText('How this was worked out')).toBeInTheDocument();
   });
 
+  it('totals what still needs data: pipe in LF, else the lines', async () => {
+    const base = takeoff();
+    const unsized = line({
+      description: 'Pipe — Unclassified',
+      system: 'UNKNOWN',
+      quantity: 25,
+      quantity_with_waste: 27.5,
+      needs_data: 'no system',
+    });
+    mockProjectServer({
+      sheets,
+      takeoff: {
+        ...base,
+        lines: [...base.lines, unsized],
+        summary: {
+          ...base.summary,
+          confirmed_pipe_ft: 190,
+          needs_data_pipe_ft: 25,
+          needs_data_lines: 1,
+        },
+      },
+    });
+    renderRoute(URL);
+    await screen.findByLabelText('Takeoff totals');
+    expect(tile('Needs data')).toHaveTextContent('25 LF190 LF confirmed; 1 line to complete');
+    expect(screen.getByText('Needs data: no system')).toBeInTheDocument();
+  });
+
+  it('counts lines that need data when all the pipe is confirmed', async () => {
+    const base = takeoff();
+    mockProjectServer({
+      sheets,
+      takeoff: {
+        ...base,
+        summary: {
+          ...base.summary,
+          confirmed_pipe_ft: 190,
+          needs_data_pipe_ft: 0,
+          needs_data_lines: 2,
+        },
+      },
+    });
+    renderRoute(URL);
+    await screen.findByLabelText('Takeoff totals');
+    expect(tile('Needs data')).toHaveTextContent('2 linesAll measured pipe confirmed');
+  });
+
   it('narrows the table to one system from the bars', async () => {
     mockProjectServer({ sheets, takeoff: takeoff() });
     const { user } = renderRoute(URL);
