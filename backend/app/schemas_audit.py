@@ -16,6 +16,7 @@ AuditEntityType = Literal[
     "pipe", "fitting", "fixture", "sheet", "scale", "project", "settings", "document", "approval",
     "benchmark",  # a manual takeoff uploaded on the Compare tab
     "user",  # an account (install-wide: no project)
+    # "project" with no project_id: a deleted project (install-wide, kept after the deletion)
 ]
 AuditAction = Literal[
     "create",
@@ -33,6 +34,11 @@ AuditAction = Literal[
     "unapprove",
     "deactivate",
     "reactivate",
+    # Sign-in activity (``entity_type="user"``, install-wide).
+    "sign_in",
+    "sign_out",
+    "sign_in_failed",
+    "lock",
 ]
 
 

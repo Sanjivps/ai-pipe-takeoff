@@ -52,7 +52,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | POST | `/auth/setup` | `{"email", "name", "password"}` | `AuthUserOut` (201) + session cookie: creates the first account (an admin). 409 once any account exists |
 | GET | `/users` | | `UserOut[]` `{id, email, name, role, active, must_change_password, locked_until, created_at, last_login_at}` (admins) |
 | POST | `/users` | `{"email", "name", "role"="estimator", "password"?}` | `UserResult` `{"user": UserOut, "temporary_password": str\|null}` (201). Without `password` a temporary one is generated and returned once; the user must choose their own at first sign-in. 409 email taken |
-| GET | `/users/history` | `limit` (1–200, default 50), `before` (event id) | `AuditEventOut[]` (admins), newest first: account changes (`entity_type` `user`, `project_id` null; actions `create`, `update` (name, role, password reset), `deactivate`, `reactivate`). Never holds a password. A database created before install-wide events cannot hold them until upgraded (`audit_events.project_id` NOT NULL): they are then skipped and logged |
+| GET | `/users/history` | `limit` (1–200, default 50), `before` (event id), `kind` (comma-separated `accounts`, `sign_ins`, `projects`; default all) | `AuditEventOut[]` (admins), newest first, every install-wide event (`project_id` null): account changes (`entity_type` `user`; actions `create`, `update` (name, role, password reset), `deactivate`, `reactivate`), sign-in activity (`user`; `sign_in`, `sign_out`, `sign_in_failed` (an existing account: wrong password or deactivated; `after` has `ip`, `user_agent`, `reason`), `lock` (the attempt that locked the account); unknown emails and attempts refused while locked are only logged) and deleted projects (`entity_type` `project`, `action` `delete`, `entity_id` the old project id; `before` has `name`, `client`, `created_at` and the counts `drawing_sets`, `sheets`, `pipes`, `fittings`, `fixtures`, `manual_takeoffs`, `history_events`). Never holds a password. A database created before install-wide events cannot hold them until upgraded (`audit_events.project_id` NOT NULL): they are then skipped and logged |
 | GET | `/users/{uid}` | | `UserOut` |
 | PATCH | `/users/{uid}` | `{"name"?, "role"?, "active"?, "reset_password"?: bool, "password"?}` | `UserResult`. A reset (generated or given password) unlocks the account and signs it out everywhere. Admins can't demote, deactivate or reset themselves (403); the last active admin can't be removed (409) |
 | DELETE | `/users/{uid}` | | 204 — deactivates (signs out everywhere, blocks sign-in; the account is kept for history). `PATCH {"active": true}` restores it |
@@ -64,7 +64,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 | POST | `/projects` | `ProjectCreate` | `ProjectOut` (201) |
 | GET | `/projects/{pid}` | | `ProjectOut` |
 | PATCH | `/projects/{pid}` | `ProjectUpdate` | `ProjectOut` |
-| DELETE | `/projects/{pid}` | | 204 (removes files too) |
+| DELETE | `/projects/{pid}` | | 204 (removes files and the project's own history too). **Admins only** once user accounts exist (403 *"Only an admin can delete a project. Ask an admin to delete it."* for estimators; 401 signed out); anyone on an install without accounts. Records an install-wide `project` / `delete` event (see `/users/history`) that outlives the project |
 | GET | `/projects/{pid}/settings` | | `ProjectSettings` (materials filled with defaults when empty) |
 | PUT | `/projects/{pid}/settings` | `ProjectSettings` | `ProjectSettings` (the stored `export_template` and `spec_rule_edits` are always kept; they are managed by `/export-template` and `/material-rules`) |
 | GET | `/projects/{pid}/material-rules` | | `SpecMaterialRulesOut` (`app/schemas_specs.py`): `rules` — pipe material rules read from the project's specification sheets, specific first (location / size-limited before general): `key` (`section\|paragraph\|system\|location\|min-max`), `system`, `location` (`above_grade` / `below_grade` / null = any), `min_size_in` / `max_size_in`, `material` (edited), `material_code` (`CI_NOHUB`, `PVC_SCH40`, `CU_L` …), `stick_length_ft`, `enabled`, `edited`, `derived_material` / `derived_stick_length_ft` (as read), `source` {`sheet_id`, `sheet_number`, `section`, `section_title`, `paragraph`, `text`, `bbox`, `read_by` `parser`/`ai`}; `sections` — every CSI section found (number, title, paragraphs, sheet); `unstructured` — piping sections that name a material but could not be read as rules |
@@ -256,12 +256,13 @@ In production the backend also serves the built SPA from `frontend/dist` with an
   count-by-example event touched (`item_ids`, `item_count`) and who did it (`actor_name` from
   the signed-in user; `Unknown user` without accounts, `System` for automatic analysis; a
   re-analysis is attributed to whoever asked for it). Recording never blocks the change. History
-  outlives deleted sheets and items; deleting the project deletes it. Besides drawing items,
+  outlives deleted sheets and items; deleting the project deletes it (an install-wide event
+  recording the deletion is kept). Besides drawing items,
   sheets, scales, files, settings and approvals it records the Excel template (`settings`:
   `upload` new or replaced, `update` remap, `delete`) and manual takeoffs on the Compare tab
   (`benchmark`: `upload`, `update` name / column mapping / tolerances, `delete`), one event per
-  request (`app/services/history_admin.py`). Account administration is install-wide
-  (`project_id` null) and listed only by `GET /users/history`.
+  request (`app/services/history_admin.py`). Account administration, sign-in activity and
+  project deletions are install-wide (`project_id` null) and listed only by `GET /users/history`.
 * **Approval** (`ProjectOut.approval`, `Takeoff.approval`; `null` = not approved): who
   approved, when, the note and a SHA-256 fingerprint of the project's default takeoff (every
   sheet, the project's include-existing setting): lines, quantities with waste, sticks and

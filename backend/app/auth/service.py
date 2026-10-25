@@ -57,10 +57,18 @@ class TooManyAttempts(ServiceError):
     def __init__(self, detail: str, retry_after_s: float) -> None:
         super().__init__(detail)
         self.retry_after_s = int(max(1, retry_after_s))
+        #: Set when this attempt is the one that locked ``account`` (for the history).
+        self.locked_account: Optional[User] = None
 
 
 class BadCredentials(ServiceError):
     status_code = 401
+
+    def __init__(self, detail: str, *, account: Optional[User] = None, deactivated: bool = False) -> None:
+        super().__init__(detail)
+        #: The existing account the attempt was for (None for an unknown email).
+        self.account = account
+        self.deactivated = deactivated
 
 
 class Forbidden(ServiceError):
@@ -385,16 +393,18 @@ def authenticate(session: Session, email: str, password: str, client_ip: str) ->
     if not ok or not user.active:
         ip_failures.add(client_ip)
         if ok:  # right password for a deactivated account: don't count it toward a lockout
-            raise BadCredentials(INVALID_CREDENTIALS)
+            raise BadCredentials(INVALID_CREDENTIALS, account=user, deactivated=True)
         user.failed_logins = (user.failed_logins or 0) + 1
         if user.failed_logins >= settings.LOGIN_MAX_FAILURES:
             user.failed_logins = 0
             user.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
             session.commit()
             log.warning("Account locked after repeated failed sign-ins: %s", user.email)
-            raise too_many_attempts(settings.LOGIN_LOCKOUT_MINUTES * 60)
+            locked = too_many_attempts(settings.LOGIN_LOCKOUT_MINUTES * 60)
+            locked.locked_account = user
+            raise locked
         session.commit()
-        raise BadCredentials(INVALID_CREDENTIALS)
+        raise BadCredentials(INVALID_CREDENTIALS, account=user)
 
     user.failed_logins = 0
     user.locked_until = None

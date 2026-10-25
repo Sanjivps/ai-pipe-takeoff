@@ -1,14 +1,22 @@
-"""Projects, project statistics and project settings."""
+"""Projects, project statistics and project settings.
+
+Deleting a project is for admins only (and for anyone on an install without user accounts): it
+removes the drawings, takeoff and the project's own change history. An install-wide history
+event (who, when, the project's name and what it held) is kept and listed for admins
+(``GET /users/history``).
+"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Request, Response, status
 from sqlalchemy import select
 
 from app import storage
 from app.api.deps import DB, get_or_404
+from app.auth import Unauthorized, current_user
+from app.auth.service import Forbidden, auth_mode
 from app.models import Project
 from app.schemas import ProjectCreate, ProjectOut, ProjectSettings, ProjectStats, ProjectUpdate
-from app.services import approval, history_events, project_settings, validation
+from app.services import approval, history_admin, history_events, project_settings, validation
 from app.services.errors import InvalidInput
 from app.services.serializers import project_out
 from app.services.stats import project_stats
@@ -88,9 +96,27 @@ def update_project(project_id: str, body: ProjectUpdate, session: DB) -> Project
     return _out(session, project)
 
 
-@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_project(project_id: str, session: DB) -> Response:
+#: What an estimator (or a viewer) is told when trying to delete a project.
+DELETE_ADMINS_ONLY = "Only an admin can delete a project. Ask an admin to delete it."
+
+
+def _check_can_delete(request: Request) -> None:
+    """Admins only once user accounts exist; an install without accounts has one user."""
+    user = current_user(request)
+    if user is None:
+        if auth_mode() == "accounts":
+            raise Unauthorized("Sign in as an admin to delete a project.")
+        return
+    if user.role != "admin":
+        raise Forbidden(DELETE_ADMINS_ONLY)
+
+
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT,
+               responses={403: {"description": "Not an admin"}})
+def delete_project(project_id: str, request: Request, session: DB) -> Response:
+    _check_can_delete(request)
     project = get_or_404(session, Project, project_id)
+    history_admin.record_project_delete(session, project, history_admin.project_contents(session, project.id))
     session.delete(project)
     session.commit()
     storage.delete_project_dir(project_id)

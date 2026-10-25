@@ -1,14 +1,15 @@
 """User management for admins (``/api/users``).
 
 Every change is recorded in the history (``app.services.history_admin``, install-wide events
-with no project) and listed for admins by ``GET /users/history``.
+with no project) and listed for admins by ``GET /users/history``, together with sign-in
+activity and deleted projects.
 """
 from __future__ import annotations
 
 from typing import Optional
 
 from fastapi import APIRouter, Response, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import DB
@@ -52,13 +53,32 @@ def create_user(body: UserCreate, _: AdminUser, session: DB) -> UserResult:
     return UserResult(user=user_out(user), temporary_password=None if body.password else temporary)
 
 
+#: ``kind`` filters of ``GET /users/history``.
+HISTORY_KINDS = {
+    "accounts": (AuditEvent.entity_type == "user") & AuditEvent.action.not_in(history_admin.SIGN_IN_ACTIONS),
+    "sign_ins": (AuditEvent.entity_type == "user") & AuditEvent.action.in_(history_admin.SIGN_IN_ACTIONS),
+    "projects": AuditEvent.entity_type == "project",
+}
+
+
 @router.get("/history", response_model=list[AuditEventOut])
-def account_history(_: AdminUser, session: DB, limit: int = 50, before: Optional[int] = None) -> list[AuditEventOut]:
-    """Account changes (added, role or name changed, password reset, deactivated, reactivated),
-    newest first. Page with ``before`` = the id of the last event received."""
+def account_history(
+    _: AdminUser, session: DB, limit: int = 50, before: Optional[int] = None, kind: Optional[str] = None
+) -> list[AuditEventOut]:
+    """Install-wide history, newest first: account changes (added, role or name changed,
+    password reset, deactivated, reactivated), sign-in activity (signed in / out, failed
+    sign-ins, lockouts) and deleted projects. ``kind``: comma-separated ``accounts``,
+    ``sign_ins``, ``projects`` (default: all). Page with ``before`` = the id of the last event
+    received."""
     if not 1 <= limit <= MAX_HISTORY:
         raise InvalidInput(f"limit must be between 1 and {MAX_HISTORY}")
-    q = select(AuditEvent).where(AuditEvent.project_id.is_(None), AuditEvent.entity_type == "user")
+    q = select(AuditEvent).where(AuditEvent.project_id.is_(None))
+    if kind is not None and kind.strip():
+        kinds = [k.strip() for k in kind.split(",") if k.strip()]
+        unknown = [k for k in kinds if k not in HISTORY_KINDS]
+        if unknown:
+            raise InvalidInput(f"Unknown history kind '{unknown[0]}' (accounts, sign_ins, projects)")
+        q = q.where(or_(*(HISTORY_KINDS[k] for k in kinds)))
     if before is not None:
         q = q.where(AuditEvent.id < before)
     q = q.order_by(AuditEvent.id.desc()).limit(limit).options(selectinload(AuditEvent.items))

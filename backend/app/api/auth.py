@@ -11,7 +11,9 @@ from app.auth import SignedInUser, Unauthorized, current_user
 from app.auth import service
 from app.auth.middleware import SESSION_COOKIE, cookie_secure, session_max_age
 from app.auth.schemas import AuthStatus, AuthUserOut, LoginRequest, PasswordChange, SetupRequest
-from app.auth.service import AuthUser, TooManyAttempts
+from app.auth.service import AuthUser, BadCredentials, TooManyAttempts
+from app.config import get_settings
+from app.services import history_admin
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -68,17 +70,27 @@ def me(user: SignedInUser) -> AuthUserOut:
 def login(body: LoginRequest, request: Request, response: Response, session: DB):
     if service.auth_mode() != "accounts":
         raise Unauthorized("No accounts exist yet. Create the first admin account instead.")
+    ip, agent = _client_ip(request), request.headers.get("user-agent")
     try:
-        user = service.authenticate(session, body.email, body.password, _client_ip(request))
+        user = service.authenticate(session, body.email, body.password, ip)
     except TooManyAttempts as exc:
+        if exc.locked_account is not None:
+            history_admin.record_lockout(session, exc.locked_account, ip=ip, user_agent=agent,
+                                         minutes=get_settings().LOGIN_LOCKOUT_MINUTES)
+            session.commit()
         return _too_many(exc)
+    except BadCredentials as exc:
+        if exc.account is not None:
+            history_admin.record_sign_in_failed(session, exc.account, ip=ip, user_agent=agent,
+                                                deactivated=exc.deactivated)
+            session.commit()
+        raise
     # A sign-in replaces any session this browser already had.
     old: Optional[str] = getattr(request.state, "auth_session_id", None)
     if old:
         service.revoke_session(session, old)
-    token = service.create_session(
-        session, user, ip=_client_ip(request), user_agent=request.headers.get("user-agent")
-    )
+    token = service.create_session(session, user, ip=ip, user_agent=agent)
+    history_admin.record_sign_in(session, user, ip=ip, user_agent=agent)
     session.commit()
     _set_session_cookie(request, response, token)
     return _user_out(service.auth_user(user))
@@ -89,6 +101,9 @@ def logout(request: Request, session: DB) -> Response:
     sid: Optional[str] = getattr(request.state, "auth_session_id", None)
     if sid:
         service.revoke_session(session, sid)
+        user = current_user(request)
+        if user is not None:
+            history_admin.record_sign_out(session, user)
         session.commit()
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     _clear_session_cookie(request, response)

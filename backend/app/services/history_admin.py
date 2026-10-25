@@ -9,8 +9,16 @@ helpers they never raise: a failure to describe an event is logged and the chang
 * Manual takeoffs uploaded on the Compare tab (``entity_type="benchmark"``): ``upload``,
   ``update`` (name, how the columns are read, tolerances and thresholds), ``delete``.
 * User accounts (``entity_type="user"``, no project): ``create``, ``update`` (name, role,
-  password reset), ``deactivate``, ``reactivate``. Listed for admins by ``GET /users/history``.
-  Passwords and password hashes are never written to the history.
+  password reset), ``deactivate``, ``reactivate``; and sign-in activity: ``sign_in``,
+  ``sign_out``, ``sign_in_failed`` (wrong password for an existing account, or a deactivated
+  one), ``lock`` (locked after repeated failures). Attempts on unknown emails and attempts
+  refused while an account or address is already locked are not recorded (only logged), so a
+  password-guessing run cannot flood the history. Passwords and password hashes are never
+  written to the history.
+* Deleted projects (``entity_type="project"``, ``action="delete"``, no project): who deleted
+  which project and what it held. Kept after the project and its own history are gone.
+
+Install-wide events (no project) are listed for admins by ``GET /users/history``.
 """
 from __future__ import annotations
 
@@ -290,4 +298,110 @@ def record_user_update(
     audit.record(
         session, project_id=None, entity_type="user", entity_id=user.id, action="update",
         summary=summary, before=old or None, after=new or None,
+    )
+
+
+# ------------------------------------------------------------------ sign-in activity
+
+#: Actions of sign-in activity (``entity_type="user"``); the other user actions are account changes.
+SIGN_IN_ACTIONS: tuple[str, ...] = ("sign_in", "sign_out", "sign_in_failed", "lock")
+
+
+def _client(ip: Optional[str], user_agent: Optional[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if ip:
+        out["ip"] = str(ip)[:64]
+    if user_agent:
+        out["user_agent"] = str(user_agent)[:300]
+    return out
+
+
+def _self(user: Any) -> audit.Actor:
+    return audit.actor_from_user(user)
+
+
+@_safe
+def record_sign_in(session: Session, user: Any, *, ip: Optional[str], user_agent: Optional[str]) -> None:
+    audit.record(
+        session, project_id=None, entity_type="user", entity_id=user.id, action="sign_in",
+        summary=f"{user.name} signed in", after=_client(ip, user_agent) or None, actor=_self(user),
+    )
+
+
+@_safe
+def record_sign_out(session: Session, user: Any) -> None:
+    audit.record(
+        session, project_id=None, entity_type="user", entity_id=user.id, action="sign_out",
+        summary=f"{user.name} signed out", actor=_self(user),
+    )
+
+
+@_safe
+def record_sign_in_failed(session: Session, user: Any, *, ip: Optional[str], user_agent: Optional[str],
+                          deactivated: bool = False) -> None:
+    why = "the account is deactivated" if deactivated else "wrong password"
+    audit.record(
+        session, project_id=None, entity_type="user", entity_id=user.id, action="sign_in_failed",
+        summary=f"Failed sign-in to {user.name}'s account ({why})",
+        after={**_client(ip, user_agent), "reason": "deactivated" if deactivated else "wrong_password"},
+        actor=audit.UNKNOWN,
+    )
+
+
+@_safe
+def record_lockout(session: Session, user: Any, *, ip: Optional[str], user_agent: Optional[str], minutes: int) -> None:
+    audit.record(
+        session, project_id=None, entity_type="user", entity_id=user.id, action="lock",
+        summary=f"Locked {user.name}'s account for {audit.plural(minutes, 'minute')} after repeated failed sign-ins",
+        after={**_client(ip, user_agent), "locked_minutes": minutes}, actor=audit.UNKNOWN,
+    )
+
+
+# ------------------------------------------------------------------ deleted projects
+
+def project_contents(session: Session, project_id: str) -> dict[str, int]:
+    """What a project holds, counted before it is deleted (for its deletion event)."""
+    from sqlalchemy import func, select
+
+    from app.models import Document, Fitting, Fixture, Pipe, Sheet
+    from app.models_audit import AuditEvent
+    from app.models_benchmark import Benchmark
+
+    def count(model: Any, *where: Any) -> int:
+        return int(session.scalar(select(func.count()).select_from(model).where(*where)) or 0)
+
+    in_project = Sheet.project_id == project_id
+    return {
+        "drawing_sets": count(Document, Document.project_id == project_id),
+        "sheets": count(Sheet, in_project),
+        "pipes": count(Pipe, Pipe.sheet_id.in_(select(Sheet.id).where(in_project))),
+        "fittings": count(Fitting, Fitting.sheet_id.in_(select(Sheet.id).where(in_project))),
+        "fixtures": count(Fixture, Fixture.sheet_id.in_(select(Sheet.id).where(in_project))),
+        "manual_takeoffs": count(Benchmark, Benchmark.project_id == project_id),
+        "history_events": count(AuditEvent, AuditEvent.project_id == project_id),
+    }
+
+
+_CONTENT_WORDS = (
+    ("drawing_sets", "drawing set"), ("sheets", "sheet"), ("pipes", "pipe"), ("fittings", "fitting"),
+    ("fixtures", "fixture"), ("manual_takeoffs", "manual takeoff"),
+)
+
+
+@_safe
+def record_project_delete(session: Session, project: Any, contents: Mapping[str, int]) -> None:
+    """Install-wide (no ``project_id``), so it survives the project's own history."""
+    held = [audit.plural(int(contents.get(key) or 0), word) for key, word in _CONTENT_WORDS if contents.get(key)]
+    client = f" (client {_quoted(project.client)})" if project.client else ""
+    summary = f"Deleted the project {_quoted(project.name)}{client}"
+    summary += f" with {audit.join_words(held)}" if held else " (it was empty)"
+    created = getattr(project, "created_at", None)
+    audit.record(
+        session, project_id=None, entity_type="project", entity_id=project.id, action="delete",
+        summary=summary,
+        before={
+            "name": project.name, "client": project.client,
+            "created_at": created.isoformat() if created is not None else None,
+            **{k: int(v) for k, v in contents.items()},
+        },
     )
