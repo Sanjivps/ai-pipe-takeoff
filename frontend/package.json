@@ -1,7 +1,7 @@
 {
   "name": "estimator-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Estimator web app: AI-assisted quantity takeoff for plumbing & mechanical piping drawings.",
   "engines": {
