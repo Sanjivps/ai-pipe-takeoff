@@ -362,3 +362,26 @@ def test_row_labels_lower_case_the_type_after_a_size():
     for label in (compare.row_label("fitting", None, code, 2.0, False) for code in
                   ("tee", "wye", "cross", "reducer", "union", "strainer", "coupling", "cap")):
         assert re.fullmatch(r'2" [a-z].*', label), label
+
+
+# =========================================================================== single-storey vertical pipe
+
+def _with_vertical():
+    from app.takeoff import vertical_drops
+
+    vert = line("pipe", 12.0, system="CW", size=0.5, item="riser").model_copy(
+        update={"basis": "P1.1 riser diagram: overhead piping 10'-0\" to LV supply 1'-9\", 8.25 LF"})
+    elbow = line("fitting", 2, system="SAN", item="elbow_90", size=2.0).model_copy(
+        update={"basis": vertical_drops.FITTING_BASIS})
+    vtr = line("fitting", 1, system="VENT", item="vtr", size=3.0)
+    return takeoff([line("pipe", 40.0, system="CW", size=0.5), vert, elbow, vtr])
+
+
+@pytest.mark.parametrize("text, compared", [
+    ('1/2" CW', False), ('1/2" DROP EAR 90', False), ('2" RISER CLAMP', False),
+    ('1/2" CW VERTICAL', True), ('4" CI STACK', True), ('3" VTR', True)])
+def test_riser_diagram_lines_are_compared_only_when_the_manual_lists_vertical_pipe(text, compared):
+    c = run([ml("pipe", 40, system="CW", size=0.5, text=text)], _with_vertical())
+    rows = by_key(c)
+    assert rows["pipe|CW||0.5|N"].ours == (52.0 if compared else 40.0)
+    assert any("vtr" in k for k in rows) == compared

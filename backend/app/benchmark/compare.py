@@ -263,8 +263,13 @@ def _sort_key(key: Key) -> tuple:
     )
 
 
-#: A manual takeoff row naming vertical pipe.
-_VERTICAL_RE = re.compile(r"\b(?:VERTICAL|VERT|RISERS?|STACKS?|DROPS?|VTR)\b")
+#: A manual takeoff row naming vertical pipe (not a drop-ear elbow, a riser clamp or a stack fitting).
+_VERTICAL_RE = re.compile(r"\b(?:VERTICAL|VERT|RISERS?(?![\s-]*CLAMPS?)|STACKS?|DROPS?(?![\s-]*EARS?)|VTR)\b")
+
+
+def names_vertical(text: Optional[str]) -> bool:
+    """A manual takeoff row that names vertical pipe ('4" CI STACK', 'VERTICAL', 'VTR')."""
+    return bool(_VERTICAL_RE.search((text or "").upper()))
 
 
 def compare(
@@ -283,7 +288,7 @@ def compare(
     # Computed couplings (app.takeoff.vertical) are compared only when the manual takeoff lists couplings.
     manual_couplings = any(line.compared and line.item_type == "coupling" for line in lines)
     # ... and so is the vertical pipe read from single-storey riser diagrams (app.takeoff.vertical_drops)
-    manual_vertical = any(line.compared and _VERTICAL_RE.search((line.text or "").upper()) for line in lines)
+    manual_vertical = any(line.compared and names_vertical(line.text) for line in lines)
 
     for tl in takeoff.lines:
         if tl.item_type == "coupling" and getattr(tl, "basis", None) and not manual_couplings:

@@ -18,7 +18,7 @@ from app.pipeline import iso_risers, risers
 from app.pipeline.pipe_graph import Circle
 from app.pipeline.types import PageData, Segment, TextSpan
 from app.schemas_risers import LevelSetting, RiserInfo, RoughIn, VerticalHeights
-from app.takeoff import vertical_drops
+from app.takeoff import vertical, vertical_drops
 from app.takeoff.compute import build_takeoff
 from tests.fixtures.synth import iso_nts, render_variant
 
@@ -94,6 +94,34 @@ def test_heights_come_from_settings_then_notes_then_the_rough_in_table():
     assert "height assumed" not in next(x for x in t.lines if x.item_type == "riser").basis
 
 
+def test_settings_offer_every_height_the_takeoff_can_assume():
+    """Each built-in rough-in height and default has a field in Settings > Vertical pipe
+    (frontend/src/api/typesRisers.ts mirrors them), so "height assumed" can always be cleared."""
+    import re
+    from pathlib import Path
+
+    ts = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "typesRisers.ts"
+    if not ts.exists():
+        pytest.skip("no frontend checkout")
+    text = ts.read_text(encoding="utf-8")
+    rows = {m["t"]: (m["s"], m["d"]) for m in re.finditer(
+        r"fixture_type: '(?P<t>\w+)', name: '[^']*', supply: (?P<s>[\d.]+|null), drain: (?P<d>[\d.]+|null)", text)}
+    for ftype, (supply, drain) in vertical_drops.ROUGH_IN.items():
+        numeric = [v for v in (supply, drain) if isinstance(v, (int, float))]
+        if not numeric:
+            continue  # on the overhead piping, or a floor outlet: no rough-in height of its own
+        assert ftype in rows, ftype
+        assert [float(rows[ftype][0]) if rows[ftype][0] != "null" else None,
+                float(rows[ftype][1]) if rows[ftype][1] != "null" else None] == [
+            float(v) if isinstance(v, (int, float)) else None for v in (supply, drain)], ftype
+    defaults = text.split("VERTICAL_DEFAULTS = {")[1].split("}")[0]
+    for name, value in vertical_drops.DEFAULTS.items():
+        assert re.search(rf"{name}: {value:g}\b", defaults), name
+    form = (ts.parents[1] / "features" / "settings" / "SingleStoreyHeights.tsx").read_text(encoding="utf-8")
+    for name in vertical_drops.DEFAULTS:
+        assert f"key: '{name}'" in form, name
+
+
 def test_a_stack_is_never_longer_than_the_heights_it_runs_between():
     """A water closet drawn joining the stack above the floor ellipse joins it at the floor."""
     s = _riser_sheet()
@@ -132,6 +160,31 @@ def test_multi_storey_jobs_leave_the_diagram_pieces_out():
                                                                   LevelSetting(name="LEVEL 2", elevation_ft=14)]))
     assert not _vertical(t)
     assert any("more than one floor level" in w for w in t.warnings)
+
+
+@pytest.mark.parametrize("extra", [
+    dict(levels=[LevelSetting(name="LEVEL 1", elevation_ft=0), LevelSetting(name="ROOF", elevation_ft=16)]),
+    dict(typical_floor_height_ft=14.0),
+])
+def test_one_level_and_the_roof_count_the_vtr_stack_once(extra):
+    """A single-storey job naming its one level (FIRST FLOOR PLAN) with a roof elevation or a
+    typical floor height: the plan's VTR riser mark measures LEVEL 1 to ROOF, the diagram the same
+    stack. The diagram carries it; the floor-to-floor run is not added again."""
+    s = sheet("P1.1", views=[view(1), view(2, "riser")], title="FIRST FLOOR PLUMBING PLAN")
+    kw = dict(system="VENT", size=3.0, chain=0)
+    plan_vtr = fitting(s.id, "riser", "VENT", 3.0, x=300.0, y=300.0, view_id=1).model_copy(update={
+        "riser": RiserInfo(kind="turn", roof=True, direction="up", level="LEVEL 1", note='3"VTR')})
+    fits = [_drop(s.id, "roof", "overhead", order=0, y=(10, 20), vtr=3.0, roof=True, **kw),
+            _drop(s.id, "overhead", "below_slab", order=1, y=(20, 50), **kw), plan_vtr]
+    t = build_takeoff("p", [s], [], fits, [], settings(**extra))
+    assert _vertical(t) == {("VENT", 3.0): pytest.approx(7.0 + 12.0)}
+    assert any("riser diagrams give its vertical pipe" in w for w in t.warnings)
+    report = vertical.riser_report([s], fits, settings(**extra))
+    assert report.runs and not any(r.counted for r in report.runs)
+    # a length the estimator entered on the plan mark still counts
+    entered = plan_vtr.model_copy(update={"riser": plan_vtr.riser.model_copy(update={"length_ft": 5.0})})
+    t = build_takeoff("p", [s], [], fits[:2] + [entered], [], settings(**extra))
+    assert _vertical(t) == {("VENT", 3.0): pytest.approx(7.0 + 12.0 + 5.0)}
 
 
 def test_missing_vertical_pipe_is_reported():

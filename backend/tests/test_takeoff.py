@@ -809,6 +809,19 @@ class TestMarkedPdf:
         else:
             assert "Pipe 20.0 LF (1 pipe)" in footer and "Existing 5.0 LF not counted" in footer
 
+    def test_footer_leaves_riser_marks_out_of_the_fittings(self, tmp_path):
+        """A riser mark on a plan (a DOWN WALL note's drop, an UP) is vertical pipe: neither a
+        fitting nor an existing fitting in the page footer."""
+        src = make_source_pdf(tmp_path / "src.pdf", [(600, 400, 0)])
+        s = sheet("P1.0")
+        new = pipe(s.id, 20.0, "CW", 1.0, points=[(60.0, 100.0), (340.0, 100.0)])
+        tee = fitting(s.id, "tee", "CW", 1.0, x=200.0, y=100.0)
+        mark = fitting(s.id, "riser", "CD", 0.75, x=300.0, y=200.0)
+        t = build_takeoff("p", [s], [new], [tee, mark], [], settings())
+        out = kit.Document(to_marked_pdf([MarkedPage(str(src), 0, s, [new], [tee, mark])], t, "R"))
+        footer = " ".join(out[1].get_text().split())
+        assert "Fittings 1" in footer and "Existing fittings" not in footer, footer
+
     @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
     def test_overlay_follows_source_linework_on_cropped_rotated_pages(self, tmp_path, rotation):
         """CropBox not at the origin + /Rotate: the overlay must follow the page transform."""

@@ -1406,7 +1406,9 @@ class _PageMarker:
                              width=0.6 * self.k, fill_opacity=0.92 if counted else 0.35,
                              stroke_opacity=0.9 if counted else 0.35, close_path=True)
                 self.overlay_boxes.append((x - r, y - r, x + r, y + r))
-                if counted and (ft.type or "") != RISER_TYPE:  # a riser mark: vertical pipe, not a fitting
+                if counted and (ft.type or "") == RISER_TYPE:
+                    pass  # a riser mark: vertical pipe, not a fitting (nor an existing one)
+                elif counted:
                     self.stats.fittings[kind] = self.stats.fittings.get(kind, 0) + 1
                 elif in_view:
                     self.stats.not_counted += 1

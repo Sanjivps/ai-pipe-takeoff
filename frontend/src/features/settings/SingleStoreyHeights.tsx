@@ -20,6 +20,7 @@ const FIELDS: { key: HeightKey; label: string; hint: string }[] = [
   { key: 'roof_deck_ft', label: 'Roof deck', hint: 'Above the floor' },
   { key: 'below_slab_ft', label: 'Below the slab', hint: 'Drainage depth at the stack bases' },
   { key: 'vtr_above_roof_ft', label: 'Vent above the roof', hint: 'Vent through roof extension' },
+  { key: 'drop_end_ft', label: 'Drop to no fixture', hint: 'A drop ending at nothing readable' },
 ];
 
 export function SingleStoreyHeights({

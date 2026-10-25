@@ -172,6 +172,21 @@ def _diagram_labels(sheets: Sequence[SheetOut]) -> dict[str, str]:
     return out
 
 
+def _in_diagrams(runs: Sequence[riser_rules.RiserRun], sheets: Sequence[SheetOut], fittings: Sequence[FittingOut],
+                 settings: ProjectSettings, included: Any) -> list[riser_rules.RiserRun]:
+    """Plan risers measured floor to floor that the single-storey riser diagrams already carry
+    (one named level and the roof, or a typical floor height: the VTR stack or an UP drawn in the
+    diagram). A length the estimator entered on the mark still counts."""
+    if not vertical_drops.diagrams_carry_vertical(sheets, fittings, settings, included):
+        return []
+    return [r for r in runs if r.vertical_ft is not None and not r.basis.endswith("entered by the estimator")]
+
+
+def _in_diagrams_warnings(runs: Sequence[riser_rules.RiserRun]) -> list[str]:
+    return [f"{r.basis.split(':')[0]} is not counted floor to floor: on this single-storey job the riser diagrams "
+            "give its vertical pipe. Enter a length on the riser mark to count it on its own." for r in runs]
+
+
 def riser_report(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], settings: ProjectSettings,
                  include_existing: Optional[bool] = None) -> RiserReport:
     """Every riser of the included sheets, measured (``GET /projects/{pid}/risers``)."""
@@ -182,10 +197,12 @@ def riser_report(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], set
     ctx = _Ctx(included, {sid: _label(s) for sid, s in included.items()},
                lambda sid, vid, src: src != "manual" and vid is not None and vid in repeat.get(sid, set()))
     runs, levels, warnings = _runs(ctx, sheets, fittings, settings)
+    in_diagrams = _in_diagrams(runs, sheets, fittings, settings, included)
+    warnings += _in_diagrams_warnings(in_diagrams)
     with_existing = settings.include_existing if include_existing is None else bool(include_existing)
     out_runs = []
     for r in runs:
-        counted = r.vertical_ft is not None and (with_existing or not r.existing)
+        counted = r.vertical_ft is not None and (with_existing or not r.existing) and r not in in_diagrams
         out_runs.append(RiserRunOut(
             key=r.key, tag=r.tag, system=r.system, size_in=r.size_in, size_label=size_label(r.size_in),
             existing=r.existing, material=r.material, bottom_level=r.bottom_level, top_level=r.top_level,
@@ -243,11 +260,16 @@ def riser_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[Fitting
     rctx = _Ctx(ctx.sheets, ctx.labels, lambda sid, vid, src: ctx.in_repeat_view(sid, vid, src))
     runs, _levels_map, warnings = _runs(rctx, sheets, fittings, settings)
     drops = vertical_drops.drop_lines(ctx, sheets, fittings, pipes, settings, waste_pct, resolve, _material_for_run)
+    # a plan riser of a single-storey job (its VTR stack measured to the roof) is in the diagrams
+    in_diagrams = _in_diagrams(runs, sheets, fittings, settings, ctx.sheets)
+    runs = [r for r in runs if r not in in_diagrams]
+    warnings = warnings + _in_diagrams_warnings(in_diagrams)
     if drops.lines:
         ctx.counted_fittings.extend(drops.fittings)
         # on a single-storey job the riser diagram carries the vertical pipe: a plan's riser note
-        # (a VTR, an UP) needs no floor level
-        warnings = [w for w in warnings if "is on a plan whose floor level is not known" not in w]
+        # (a VTR, an UP) needs no floor level, nor a level above it
+        warnings = [w for w in warnings if "is on a plan whose floor level is not known" not in w
+                    and "but no level above it has an elevation" not in w]
     warnings = warnings + drops.warnings
     if not runs:
         return drops.lines, warnings
