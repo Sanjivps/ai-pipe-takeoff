@@ -177,12 +177,42 @@ open project shows a progress bar under its tabs while one is). The app updates 
 itself when it starts. An analysis that was running when the app stopped is marked *The server
 restarted before the analysis finished*; the estimator clicks **Analyze again** on the file.
 
+**What an update can change in existing projects.** The database update keeps the quantities
+of existing projects where a new rule would otherwise move them silently. For example, when
+hangers became spaced per material, projects that already existed kept their one hanger spacing
+(and their hangers below the slab), so approved takeoffs did not turn to *Changed since
+approval*; an estimator switches **Settings › Hangers › Space hangers per material** on per
+project when they want it. Improvements to how drawings are read apply only when a file or
+sheet is analyzed again; analyzed sheets keep their items until then. Corrections that change
+a computed quantity (for example no couplings on hub-and-spigot pipe) apply at once and are
+listed in the version's change notes: tell estimators to re-check and re-approve the projects they are
+pricing.
+
 ## AI settings and spend caps
 
 The AI assists (Anthropic Claude) read what drawing geometry alone can't: title blocks of
-scanned or unreadable sheets, legends and schedules the parser couldn't read. Everything else
-is measured from the drawing, and the AI never overrides what is drawn. On a clean vector set
-the analysis makes no AI calls at all.
+scanned or unreadable sheets, legends and schedules the parser couldn't read, and specification
+sections it couldn't turn into material rules. Everything else is measured from the drawing,
+and the AI never overrides what is drawn. On a clean vector set the analysis usually makes no
+AI calls at all.
+
+**What leaves the server.** Only while a drawing set is analyzed, and only for those sheets:
+
+- a scanned sheet, or a sheet whose title block couldn't be read: the sheet reduced to 1,200 px
+  plus crops of its right-hand and bottom edges (Claude Haiku 5.5);
+- a legend sheet with no readable legend: up to 4 image tiles of it (Claude Opus 5.5);
+- a schedule sheet with no readable fixture rows: up to 6 image tiles of it (Claude Haiku 5.5);
+- a specification section naming a pipe material the parser couldn't structure: its text, at
+  most 6,000 characters (Claude Haiku 5.5).
+
+A failed or unsure image request is repeated once on the next model up. Never sent: the
+uploaded file itself, other sheets, project, client, file or user names, takeoffs, templates or
+prices. Answers (not images) are cached in `DATA_DIR/llm_cache`. Re-analyzing one sheet,
+reviewing, exports and the Compare tab never call the AI. How Anthropic keeps and may use API
+inputs and outputs is governed by the agreement of the account that owns the key (Anthropic's
+Commercial Terms of Service and its data-retention documentation): have the account owner
+confirm it suits the client's drawings before you set a key. The full list, with image sizes
+and the models: [LLM.md › What leaves the server](LLM.md#what-leaves-the-server).
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -200,6 +230,13 @@ the analysis makes no AI calls at all.
   (check the key and the Anthropic account).
 - Reaching a cap is never an error: the analysis carries on as if the AI were off, and the
   server logs it once (`llm: daily AI call cap reached`).
+- **Turning it off** for everyone: `LLM_DISABLED=1` (or remove the key) and restart
+  (`deploy/ctl.sh up` on the production install). Nothing is sent to Anthropic then, and
+  everything else keeps working: vector sets, the local OCR for outlined and scanned sheets,
+  the legend, schedule and specification parsers, review, exports and Compare. What is lost is
+  the fallback reading of title blocks, legends and schedules the parsers can't read; the
+  estimator types a missing sheet number with **Edit sheet details…** and checks systems and
+  sizes as usual.
 - Answers are cached, so re-analyzing the same file costs nothing extra. Measured cost: about
   $0.35–0.56 for a scanned project, $0 for a clean vector set ([LLM.md](LLM.md)).
 
@@ -230,6 +267,8 @@ PDF. To test, upload a small DWG to a scratch project.
 | `MAX_PAGES` | `500` | Most pages (or CAD sheets) in one file. |
 | `WORKERS` | `2` | Files analyzed at the same time. More uses more memory and CPU. |
 | `OCR_ENABLED` | `1` | Reads text drawn as shapes ("Print to PDF" sets) with local OCR, about 15 s per sheet. Nothing is sent anywhere. |
+| `OCR_WORKERS`, `OCR_THREADS` | auto | Processes that read and trace pages in parallel (min(4, cores − 2)) and threads in each. Each worker can take 1–3.5 GB on large sheets: lower it on a small server. |
+| `SCAN_DETECTION` | `1` | Traces scanned sheets automatically (every item goes to review). `0` leaves scans for manual takeoff. |
 | `RENDER_DPI` | `150` | Resolution of the sheet images in the viewer. |
 
 Oversized files are refused at upload with a plain message. A page with an unreasonable amount
@@ -250,6 +289,12 @@ backups all live there.
   `docker compose logs -f estimator` or the terminal running `make dev` elsewhere. Technical
   details of errors go to the log, not to the estimator's screen; every response carries an
   `X-Request-ID` that matches its log line.
+- **Slow analysis:** each finished drawing-set analysis records how long each step took, in
+  total and per sheet (reading the file, title blocks, legend, detection; per sheet: views and
+  scale, labels, pipes, fixtures, valves and risers, saving). Read it from the API while signed
+  in (in the browser is fine): `https://<your host>/api/projects/<project id>/jobs` lists the jobs, each with `timings`
+  (the project id is in the address bar). Text drawn as outlines and scans spend most of their
+  time in OCR.
 - **What to watch weekly:** the status, free disk space, that last night's backup was copied
   off the machine, and the AI spend on the Anthropic console. Review the user list every
   quarter and deactivate leavers.
