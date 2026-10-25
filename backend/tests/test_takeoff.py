@@ -1247,6 +1247,21 @@ class TestEstimatorOutput:
         }
         assert t.summary.fixtures == 9 and t.summary.valves_specialties == 5
 
+    @pytest.mark.parametrize("description, by_others", [
+        ("SUMP PUMP, FURNISHED BY OWNER", True),
+        ("RECIRCULATION PUMP, INSTALLED BY DIV 23", True),
+        ("BOOSTER PUMP (N.I.C.)", True),
+        ("SUMP PUMP, FURNISHED BY PLUMBING CONTRACTOR", False),  # this trade's own
+        ("SUMP PUMP, FURNISHED AND INSTALLED BY DIV 22", False),
+        ("SUMP PUMP, PROVIDED BY P.C.", False),
+        ("SUMP PUMP: ZOELLER", False),
+    ])
+    def test_only_someone_else_furnishing_it_makes_a_connection_by_others(self, description, by_others):
+        s = sheet()
+        t = build_takeoff("p", [s], [], [], [fixture(s.id, "pump", "P-1")], settings(),
+                          fixture_descriptions={"P-1": description})
+        assert _one(t, "fixture").subcategory == ("by_others" if by_others else "equipment")
+
     def test_valves_are_listed_with_the_specialties(self):
         s = sheet()
         fits = [fitting(s.id, "ball_valve", "CW", 0.75, x=10.0), fitting(s.id, "union", "CW", 0.75, x=20.0),

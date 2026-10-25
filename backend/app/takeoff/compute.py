@@ -1403,8 +1403,13 @@ FIXTURE_SUBCATEGORY: dict[str, str] = {
 _EQUIPMENT_WORDS = re.compile(r"\b(HEATER|PUMP|TANK|BOOSTER|SOFTENER|FILTER|COMPRESSOR|BOILER|INTERCEPTOR|"
                               r"SEPARATOR|HUMIDIFIER|CHILLER|EJECTOR)\b")
 #: A description saying someone else furnishes or installs it: a connection by others.
-_BY_OTHERS = re.compile(r"\b(BY OTHERS|BY OWNER|FURNISHED BY|INSTALLED BY|BY DIV(?:ISION)?\.?\s*\d+|"
-                        r"N\.?I\.?C\.?|NOT IN CONTRACT|BY (?:THE )?(?:MECHANICAL|ELECTRICAL|GENERAL) CONTRACTOR)\b")
+#: 'Furnished / installed by' and 'by Div. NN' name someone else unless they name the plumbing
+#: contractor or Division 22 ('FURNISHED BY P.C.', 'INSTALLED BY DIV 22' are this trade's own).
+_PLUMBING_TRADE = r"(?:THE\s+)?(?:PLUMB|P\.?\s?C\b\.?|THIS\s+CONTRACTOR|CONTRACTOR\b|DIV(?:ISION)?\.?\s*22|SECTION\s*22)"
+_BY_OTHERS = re.compile(r"\b(?:BY OTHERS|BY OWNER|NOT IN CONTRACT|N\.?I\.?C\b|"
+                        r"(?:FURNISHED|INSTALLED|PROVIDED|SUPPLIED) BY (?!" + _PLUMBING_TRADE + r")|"
+                        r"BY DIV(?:ISION)?\.?\s*(?!22\b)\d+|"
+                        r"BY (?:THE )?(?:MECHANICAL|ELECTRICAL|GENERAL|HVAC) CONTRACTOR)")
 #: The words a fixture or specialty name ends on ('WATER HAMMER ARRESTER', 'TIME SWITCH'):
 #: a schedule description is cut after the last of these in its first clause, so a maker and
 #: model number after it ('TIME SWITCH INTERMATIC #ET1705') stay out of the line.
