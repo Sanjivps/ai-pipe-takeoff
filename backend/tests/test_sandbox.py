@@ -1,0 +1,167 @@
+"""app.sandbox: work on untrusted files runs in child processes; a crash, a hang or a
+runaway allocation there raises in the caller (and only for that call), never takes the
+calling process down."""
+from __future__ import annotations
+
+import os
+import threading
+import time
+
+import pytest
+
+import sandbox_faults as F
+from app import sandbox
+
+
+def _gone(pid: int, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_run_isolated_returns_plain_data_from_a_child_that_is_then_gone():
+    pid = sandbox.run_isolated(F.getpid, timeout=60)
+    assert pid != os.getpid()
+    assert _gone(pid)
+    assert sandbox.run_isolated(F.echo, 1, "a", x=[2], timeout=60) == ((1, "a"), {"x": [2]})
+
+
+def test_the_functions_own_errors_come_back_as_they_are():
+    with pytest.raises(ValueError, match="this file is odd"):
+        sandbox.run_isolated(F.fail, "this file is odd", timeout=60)
+
+
+def test_a_segfault_fails_the_call_and_the_worker_starts_a_fresh_child():
+    with sandbox.Worker(name="test") as w:
+        first = w.call(F.getpid, timeout=60)
+        with pytest.raises(sandbox.ChildCrashed) as info:
+            w.call(F.segfault, timeout=60)
+        assert "SIGSEGV" in info.value.detail or "signal" in info.value.detail
+        assert info.value.reason == "the reader crashed"
+        second = w.call(F.getpid, timeout=60)
+        assert second != first and w.started == 2
+
+
+def test_a_hang_is_stopped_at_the_timeout():
+    with sandbox.Worker(name="test") as w:
+        pid = w.call(F.getpid, timeout=60)
+        t0 = time.monotonic()
+        with pytest.raises(sandbox.ChildTimedOut) as info:
+            w.call(F.hang, timeout=1.0)
+        assert time.monotonic() - t0 < 10
+        assert "longer than 1 second" in info.value.reason
+        assert _gone(pid)
+        assert w.call(F.echo, 3, timeout=60) == ((3,), {})
+
+
+def test_one_shot_children_have_a_cpu_limit():
+    t0 = time.monotonic()
+    with pytest.raises((sandbox.ChildTimedOut,)):
+        sandbox.run_isolated(F.hang, timeout=2.0)
+    assert time.monotonic() - t0 < 15
+
+
+def test_a_runaway_allocation_is_stopped_at_the_memory_limit():
+    limits = sandbox.Limits(memory_mb=400)
+    with sandbox.Worker(limits, name="test") as w:
+        t0 = time.monotonic()
+        with pytest.raises(sandbox.ChildOutOfMemory) as info:
+            w.call(F.hog, timeout=120)
+        assert time.monotonic() - t0 < 60
+        assert "400 MB" in info.value.reason
+        assert w.call(F.echo, "next", timeout=60) == (("next",), {})
+
+
+def test_pool_failures_stay_with_their_task():
+    pool = sandbox.WorkerPool(2, name="test")
+    try:
+        slow = pool.submit(F.sleep, 1.5)
+        crash = pool.submit(F.segfault)
+        assert slow.result(timeout=60) == 1.5
+        with pytest.raises(sandbox.ChildCrashed):
+            crash.result(timeout=60)
+        hung = pool.submit(F.hang, timeout=1.0)
+        ok = pool.submit(F.echo, "fine")
+        with pytest.raises(sandbox.ChildTimedOut):
+            hung.result(timeout=60)
+        assert ok.result(timeout=60) == (("fine",), {})
+        assert pool.submit(F.echo, 1).result(timeout=60) == ((1,), {})  # recovered
+    finally:
+        pool.shutdown(kill=True)
+
+
+def test_pool_cancel_kills_only_that_callers_tasks():
+    pool = sandbox.WorkerPool(2, name="test")
+    try:
+        mine = pool.submit(F.sleep, 30, tag="job-a")
+        other = pool.submit(F.sleep, 1.0, tag="job-b")
+        queued = pool.submit(F.sleep, 30, tag="job-a")
+        time.sleep(1.0)  # both started
+        assert pool.cancel("job-a") == 1
+        with pytest.raises(sandbox.TaskCancelled):
+            mine.result(timeout=10)
+        assert queued.cancelled() or isinstance(queued.exception(timeout=10), sandbox.TaskCancelled)
+        assert other.result(timeout=30) == 1.0
+    finally:
+        pool.shutdown(kill=True)
+
+
+def test_pool_shutdown_kills_busy_children():
+    pool = sandbox.WorkerPool(1, name="test")
+    pid = pool.submit(F.getpid).result(timeout=60)
+    busy = pool.submit(F.sleep, 60)
+    time.sleep(0.5)
+    assert pool.shutdown(wait=True, kill=True) == 1
+    assert _gone(pid)
+    with pytest.raises(sandbox.PoolStopped):
+        busy.result(timeout=10)
+    with pytest.raises(sandbox.PoolStopped):
+        pool.submit(F.echo)
+
+
+def test_a_cancelled_job_stops_waiting_and_kills_its_child():
+    token = sandbox.StopToken()
+    w = sandbox.Worker(name="test")
+    pid = w.call(F.getpid, timeout=60)
+    threading.Timer(0.5, token.cancel, args=("Stopped by Pat.",)).start()
+    t0 = time.monotonic()
+    with sandbox.stop_scope(token), pytest.raises(sandbox.JobCancelled, match="Stopped by Pat."):
+        w.call(F.hang, timeout=60)
+    assert time.monotonic() - t0 < 5
+    assert _gone(pid)
+    w.close()
+
+
+def test_a_job_past_its_deadline_stops():
+    token = sandbox.StopToken(deadline_s=0.5)
+    with sandbox.Worker(name="test") as w, sandbox.stop_scope(token):
+        with pytest.raises(sandbox.JobTimedOut, match="took longer than"):
+            w.call(F.hang, timeout=60)
+        with pytest.raises(sandbox.JobTimedOut):
+            sandbox.check_stop()
+    sandbox.check_stop()  # outside the scope: no token
+
+
+def test_stop_is_not_an_exception_the_pipeline_guards_swallow():
+    assert not issubclass(sandbox.Stopped, Exception)
+    assert issubclass(sandbox.ChildCrashed, RuntimeError)
+
+
+def test_child_hooks_run_in_every_new_child(tmp_path, monkeypatch):
+    marks = tmp_path / "marks.txt"
+    monkeypatch.setattr(sandbox, "CHILD_HOOKS", [(F.mark_child, (str(marks),))])
+    pid = sandbox.run_isolated(F.getpid, timeout=60)
+    assert marks.read_text().split() == [str(pid)]
+
+
+def test_duration_text():
+    assert sandbox.duration_text(1) == "1 second"
+    assert sandbox.duration_text(45) == "45 seconds"
+    assert sandbox.duration_text(300) == "5 minutes"
+    assert sandbox.duration_text(7200) == "2 hours"
+    assert sandbox.duration_text(5400) == "1.5 hours"

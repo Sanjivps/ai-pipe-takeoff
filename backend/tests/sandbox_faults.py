@@ -1,0 +1,68 @@
+"""Misbehaving functions for the sandbox tests, run in child processes (importable by
+reference: keep this module light). See tests/test_sandbox.py and tests/test_isolation_e2e.py."""
+from __future__ import annotations
+
+import ctypes
+import os
+import time
+
+
+def segfault(*_a, **_k):
+    """Crash the process the way a bug in a C library does (SIGSEGV)."""
+    ctypes.string_at(0)
+
+
+def hang(*_a, **_k):
+    """Never return (an endless parse loop)."""
+    while True:
+        pass
+
+
+def hog(*_a, step_mb: int = 64, **_k):
+    """Allocate and touch memory without bound."""
+    chunks = []
+    while True:
+        chunks.append(b"\x01" * (step_mb * 1024 * 1024))
+        time.sleep(0.01)
+
+
+def getpid() -> int:
+    return os.getpid()
+
+
+def echo(*args, **kwargs):
+    return args, kwargs
+
+
+def fail(message: str):
+    raise ValueError(message)
+
+
+def sleep(seconds: float) -> float:
+    time.sleep(seconds)
+    return seconds
+
+
+# ------------------------------------------------------------------ child hooks
+# Installed with ``sandbox.CHILD_HOOKS = [(install_fault, (target, kind, arg))]``: in every
+# child started afterwards, ``module.function`` misbehaves when its ``arg``-th positional
+# argument equals ``match`` (or always when ``match`` is None).
+
+def install_fault(module: str, function: str, kind: str, position: int = -1, match=None) -> None:
+    import importlib
+
+    mod = importlib.import_module(module)
+    real = getattr(mod, function)
+    action = {"segfault": segfault, "hang": hang, "hog": hog}[kind]
+
+    def wrapper(*args, **kwargs):
+        if match is None or (len(args) > position >= 0 and args[position] == match):
+            action()
+        return real(*args, **kwargs)
+
+    setattr(mod, function, wrapper)
+
+
+def mark_child(path: str) -> None:
+    with open(path, "a") as fh:
+        fh.write(f"{os.getpid()}\n")
