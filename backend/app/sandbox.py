@@ -222,6 +222,11 @@ class StopToken:
         self.limit_s = deadline_s
         self.deadline = time.monotonic() + deadline_s if deadline_s else None
 
+    def set_deadline(self, limit_s: Optional[float]) -> None:
+        """Start the clock: the job may run ``limit_s`` seconds from now (None/0 = no limit)."""
+        self.limit_s = limit_s
+        self.deadline = time.monotonic() + limit_s if limit_s else None
+
     def cancel(self, message: str) -> None:
         self._message = message
         self._event.set()
@@ -675,10 +680,12 @@ class WorkerPool:
     def pids(self) -> list[int]:
         return [p for p in (w.pid for w in self._slots) if p is not None]
 
-    def shutdown(self, wait: bool = True, cancel_futures: bool = False, kill: bool = False) -> int:
+    def shutdown(self, wait: bool = True, cancel_futures: bool = False, kill: bool = False,
+                 timeout: Optional[float] = None) -> int:
         """Stop the pool. ``cancel_futures`` drops queued tasks; ``kill`` also kills the
-        children now (running tasks fail with :class:`PoolStopped`). Returns how many child
-        processes were alive when it was called."""
+        children now (running tasks fail with :class:`PoolStopped`); ``wait`` waits (up to
+        ``timeout`` seconds) for the children to exit. Returns how many child processes
+        were alive when it was called."""
         self._closed = True
         alive = len(self.pids())
         if cancel_futures or kill:
@@ -695,14 +702,9 @@ class WorkerPool:
         for _ in self._threads:
             self._queue.put(None)
         if wait:
+            deadline = None if timeout is None else time.monotonic() + timeout
             for t in self._threads:
-                t.join()
-        if kill:
-            for w in self._slots:
-                proc = w._proc
-                if proc is not None:
-                    with contextlib.suppress(Exception):
-                        proc.join(5)
+                t.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
         return alive
 
 
