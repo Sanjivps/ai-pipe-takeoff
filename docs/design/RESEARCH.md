@@ -23,15 +23,16 @@ mapped to our stack (React, Tailwind tokens in `frontend/tailwind.config.ts` and
   the computed styles of every visible element: font sizes and weights, tracking, colors, radii,
   borders, shadows, and transition durations and easings. Results are in the Appendix.
 
-Reference crops of the public pages are in [`references/`](references/), about 300 KB in total:
+The public pages studied for the patterns below are cited by name and address. No captures of
+them are kept in this repository; open the pages to see the patterns:
 
-| File | Shows |
-| --- | --- |
-| `stripe-docs-layout.jpg` | Stripe docs app shell: top bar with `/` search hint, product tabs, left section nav, breadcrumb, sentence-case headings, segmented control, "On this page" rail |
-| `stripe-table.jpg` | Stripe's Dashboard-style table: quiet 12-13px medium headers, unit in the header ("Payment balance (USD)"), hairline row dividers, no zebra striping, no vertical rules |
-| `stripe-confirmation.jpg` | A form card with an elevated success confirmation ("Subscription created") layered over it |
-| `ramp-bill-cards.jpg` | Ramp bill cards: small grey label above each value ("Total amt", "Due date"), right-aligned numbers, one high-contrast batch action ("Release all") |
-| `apple-hig-sidebar.jpg` | Apple HIG shell: filter field at the top of the sidebar, two-level disclosure, monochrome icons, the current item marked by weight and not by color |
+| Reference | Page | Shows |
+| --- | --- | --- |
+| Stripe docs layout | Stripe Docs, "Accept a payment" (https://docs.stripe.com/payments/accept-a-payment) | Docs app shell: top bar with `/` search hint, product tabs, left section nav, breadcrumb, sentence-case headings, segmented control, "On this page" rail |
+| Stripe table | Product illustrations on stripe.com and Stripe Billing (https://stripe.com, https://stripe.com/billing) | Dashboard-style table: quiet 12-13px medium headers, unit in the header ("Payment balance (USD)"), hairline row dividers, no zebra striping, no vertical rules |
+| Stripe confirmation | Product illustrations on Stripe Billing (https://stripe.com/billing) | A form card with an elevated success confirmation ("Subscription created") layered over it |
+| Ramp bill cards | Ramp Accounts Payable (https://ramp.com/accounts-payable) | Bill cards: small grey label above each value ("Total amt", "Due date"), right-aligned numbers, one high-contrast batch action ("Release all") |
+| Apple HIG sidebar | Apple Human Interface Guidelines (https://developer.apple.com/design/human-interface-guidelines/) | Site shell: filter field at the top of the sidebar, two-level disclosure, monochrome icons, the current item marked by weight and not by color |
 
 ---
 
@@ -76,7 +77,7 @@ them.
   - Create and edit flows use a **drawer** (FocusView) over the current page.
 - **Stripe action buttons:** "Place action buttons in the header to make sure they're visible
   to users, even when content flows off-screen."
-- **Stripe docs shell** (`stripe-docs-layout.jpg`): a 64px top bar with search showing a `/` key
+- **Stripe docs shell** (Stripe Docs, "Accept a payment"): a 64px top bar with search showing a `/` key
   hint, product tabs, a left section nav with uppercase group labels, a breadcrumb above the H1,
   and a right "On this page" rail.
 - **Apple, on sidebars and tabs:** "Consider using a tab bar first" when there are few areas. In
@@ -128,7 +129,7 @@ them.
   and its headline style is 13 pt bold. Desktop B2B density sits at **13-14px**, not the 16px
   used on marketing pages.
 - Ramp's metadata is stacked: an 11-12px grey label above a 14px value, right-aligned
-  (`ramp-bill-cards.jpg`). This is the densest legible way to show "label: number" pairs.
+  (Ramp Accounts Payable page). This is the densest legible way to show "label: number" pairs.
 - **For Estimator:**
   - 14px is the default body size (it already is).
   - **13px** for table cells, inspector fields and secondary meta.
@@ -285,7 +286,7 @@ them.
 
 **What they do**
 
-- Stripe's table (`stripe-table.jpg`):
+- Stripe's table (product illustrations on stripe.com and stripe.com/billing):
   - Header text is 12-13px medium in ink, sentence case.
   - Units sit in the header ("Payment balance (USD)", "Volume (USD)").
   - **Hairline horizontal dividers only.** No zebra striping, no vertical rules.
