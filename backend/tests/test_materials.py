@@ -150,3 +150,194 @@ def test_catalog_knows_drawing_material_stick_lengths():
     assert catalog.known_material_rule("Unobtainium", "SAN") is None
     # the catalog lookup itself is unchanged: only listed materials
     assert catalog.find_rule_by_material("Cast Iron No-Hub (CISPI 301)", catalog.default_materials(), "SAN") is None
+
+
+# ============================================================ below-floor line types (Track I)
+
+def _legend_page_with_loose_dashes():
+    """A legend sheet: SOIL ABOVE FLOOR solid, SOIL BELOW FLOOR printed as loose dashes (every
+    dash its own stroke, 9 pt dashes with 1.2 pt breaks), VENT PIPING solid, each broken by its
+    letter."""
+    from tests import pdf_testkit as kit
+    from tests.legend_helpers import extract, put_centered, put_text, text_width
+
+    doc = kit.Document()
+    page = doc.new_page(width=1224.0, height=792.0)
+
+    def sample(y, desc, abbr, dashed):
+        x, length = 60.0, 70.0
+        tw = text_width(abbr)
+        g0, g1 = x + (length - tw) / 2.0 - 2.5, x + (length + tw) / 2.0 + 2.5
+        for a, b in ((x, g0), (g1, x + length)):
+            if not dashed:
+                page.draw_line((a, y), (b, y), width=0.6)
+                continue
+            t = a
+            while t < b - 0.5:
+                page.draw_line((t, y), (min(b, t + 9.0), y), width=0.6)
+                t += 10.2
+        put_centered(page, x + length / 2.0, y, abbr)
+        put_text(page, x + length + 8.0, y, desc)
+
+    put_text(page, 60, 50, "PIPING", 8)
+    sample(70, "SOIL PIPING - ABOVE FLOOR (S)", "S", False)
+    sample(82, "SOIL PIPING - BELOW FLOOR (S)", "S", True)
+    sample(94, "VENT PIPING (V)", "V", False)
+    return extract(page, 0)
+
+
+def test_legend_records_the_break_pattern_of_loose_dash_samples():
+    from app.pipeline.legend import parse_legend_page
+
+    lg = parse_legend_page(_legend_page_with_loose_dashes())
+    by_label = {lt.label: lt for lt in lg.line_types}
+    above, below = by_label["SOIL PIPING - ABOVE FLOOR (S)"], by_label["SOIL PIPING - BELOW FLOOR (S)"]
+    assert above.dash_gaps == [] and below.dash_gaps and all(abs(g - 1.2) < 0.05 for g in below.dash_gaps)
+    assert above.style == below.style  # same pen: only the breaks tell them apart
+    pats = mat.below_floor_patterns(lg)
+    assert [(p.system, p.label) for p in pats] == [("SAN", "SOIL PIPING - BELOW FLOOR (S)")]
+    assert abs(pats[0].gap - 1.2) < 0.05
+
+
+def _plan(pipes_spec):
+    """PageData with loose-dash or solid runs (pen w0.60) and DetectedPipes on them."""
+    from app.pipeline.types import Segment, Style
+
+    style = "w0.60|#000000||"
+    segs, pipes = [], []
+    for system, pts, dashed in pipes_spec:
+        for a, b in zip(pts, pts[1:]):
+            length = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+            ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+            if dashed:
+                t = 0.0
+                while t < length - 0.5:
+                    e = min(length, t + 7.4)
+                    segs.append(Segment(len(segs), a[0] + ux * t, a[1] + uy * t, a[0] + ux * e, a[1] + uy * e, style, 0))
+                    t += 8.6
+            else:
+                segs.append(Segment(len(segs), a[0], a[1], b[0], b[1], style, 0))
+        pipes.append(DetectedPipe(points=list(pts), system=system, style=style))
+    page = PageData(index=0, width=1000, height=800, rotation=0, has_vector=True, is_raster=False, image="",
+                    image_dpi=0, thumb="", styles={style: Style(key=style, width=0.6, color="#000000", dashes="")},
+                    segments=segs)
+    return page, pipes
+
+
+def _below_legend():
+    from app.pipeline.types import Legend, LegendLineType
+
+    pen = "w0.60|#000000||"
+    return Legend(line_types=[
+        LegendLineType("SAN", "WASTE PIPING - ABOVE FLOOR (W)", (0, 0, 70, 1), pen, "W", 0, [], [32.0, 32.0]),
+        LegendLineType("SAN", "WASTE PIPING - BELOW FLOOR (W)", (0, 10, 70, 11), pen, "W", 0, [1.2, 1.2],
+                       [9.4, 5.6, 9.4, 5.6]),
+        LegendLineType("VENT", "VENT PIPING (V)", (0, 20, 70, 21), pen, "V", 0, [], [32.0, 32.0]),
+    ])
+
+
+def test_dashed_runs_in_the_below_floor_linetype_are_marked_below_floor():
+    page, pipes = _plan([
+        ("SAN", [(100, 100), (300, 100)], True),  # dashed: below floor
+        ("SAN", [(100, 200), (300, 200)], False),  # solid: above floor
+        ("SAN", [(300, 100), (300, 108)], False),  # a stub off the dashed main (too short to tell)
+        ("SAN", [(100, 200), (100, 208)], False),  # a stub off the solid run stays above
+        ("VENT", [(100, 300), (300, 300)], True),  # dashed vent: no below-floor vent type in the legend
+    ])
+    assert mat.mark_below_floor(pipes, page, _below_legend()) == 2
+    assert [bool(p.meta.get("below_floor")) for p in pipes] == [True, False, True, False, False]
+    assert pipes[0].meta["below_floor"] == "WASTE PIPING - BELOW FLOOR (W)"
+
+
+def test_a_solid_run_broken_where_it_crosses_other_pipes_stays_above_floor():
+    """Drafters break a pipe where it crosses another; breaks as wide as the below-floor
+    pattern's do not make a solid run dashed: the pieces between them are far longer than a dash."""
+    from app.pipeline.types import Segment, Style
+
+    style = "w0.60|#000000||"
+    segs, x = [], 100.0
+    for cut in (150.0, 220.0, 300.0, 350.0):  # four crossings, 1.2 pt breaks like the legend's
+        segs.append(Segment(len(segs), x, 100, cut, 100, style, 0))
+        x = cut + 1.2
+    segs.append(Segment(len(segs), x, 100, 400, 100, style, 0))
+    page = PageData(index=0, width=1000, height=800, rotation=0, has_vector=True, is_raster=False, image="",
+                    image_dpi=0, thumb="", styles={style: Style(key=style, width=0.6, color="#000000", dashes="")},
+                    segments=segs)
+    pipes = [DetectedPipe(points=[(100, 100), (400, 100)], system="SAN", style=style)]
+    assert mat.mark_below_floor(pipes, page, _below_legend()) == 0
+    assert not pipes[0].meta.get("below_floor")
+
+
+def test_below_floor_needs_a_legend_that_tells_the_linetypes_apart():
+    from app.pipeline.types import Legend, LegendLineType
+
+    page, pipes = _plan([("SAN", [(100, 100), (300, 100)], True)])
+    pen = "w0.60|#000000||"
+    same = Legend(line_types=[  # the above-floor type has the same break: ambiguous
+        LegendLineType("SAN", "WASTE PIPING - ABOVE FLOOR (W)", (0, 0, 70, 1), pen, "W", 0, [1.2], [9.0, 9.0]),
+        LegendLineType("SAN", "WASTE PIPING - BELOW FLOOR (W)", (0, 10, 70, 11), pen, "W", 0, [1.2], [9.0, 9.0]),
+    ])
+    assert mat.mark_below_floor(pipes, page, same) == 0
+    unmeasured = Legend(line_types=[  # an AI-read legend: no pattern measured
+        LegendLineType("SAN", "WASTE PIPING - BELOW FLOOR (W)", (0, 10, 70, 11), pen, "W", 0),
+    ])
+    assert mat.mark_below_floor(pipes, page, unmeasured) == 0
+    assert mat.mark_below_floor(pipes, page, None) == 0
+
+
+def test_a_pen_with_its_own_dash_array_is_the_below_floor_pen():
+    from app.pipeline.types import Legend, LegendLineType
+
+    dashed, solid = "w0.60|#000000|6 2|", "w0.60|#000000||"
+    lg = Legend(line_types=[
+        LegendLineType("SAN", "SANITARY ABOVE FLOOR", (0, 0, 70, 1), solid, None, 0, [], [70.0]),
+        LegendLineType("SAN", "SANITARY BELOW GRADE", (0, 10, 70, 11), dashed, None, 0, [], [70.0]),
+    ])
+    pipes = [DetectedPipe(points=[(0, 0), (100, 0)], system="SAN", style=dashed),
+             DetectedPipe(points=[(0, 50), (100, 50)], system="SAN", style=solid)]
+    page = PageData(index=0, width=10, height=10, rotation=0, has_vector=True, is_raster=False, image="",
+                    image_dpi=0, thumb="")
+    assert mat.mark_below_floor(pipes, page, lg) == 1 and pipes[0].meta["below_floor"] == "SANITARY BELOW GRADE"
+
+
+def _synth_below_floor(**opts):
+    """MP1.0 + P1.1 of the synthetic set with ``RenderOptions(**opts)``: (P1.1 pipes, page, legend)."""
+    from app.pipeline import pdf_engine
+    from app.pipeline import pdf_extract as pe
+    from app.pipeline.labels import find_pipe_labels
+    from app.pipeline.legend import build_legend
+    from app.pipeline.pipe_network import detect_pipes
+    from app.pipeline.scale_views import detect_views
+    from app.pipeline.sheet_meta import analyze_sheet_meta
+    from tests.fixtures.synth.build import Variant, render_variant
+    from tests.fixtures.synth.styles import RenderOptions
+
+    pdf, _truth = render_variant(Variant("below_floor", "MP1.0 + P1.1", ("MP1.0", "P1.1"), RenderOptions(**opts)))
+    with pe.PDF_LOCK, pdf_engine.PdfFile(pdf) as doc:
+        pages = [pe.extract_page(doc.load_page(i), i) for i in range(doc.page_count)]
+    legend = build_legend(pages, [analyze_sheet_meta(p) for p in pages])
+    plan = pages[1]
+    res = detect_pipes(plan, find_pipe_labels(plan, legend), list(detect_views(plan)), legend)
+    return list(res.pipes), plan, legend
+
+
+@pytest.mark.parametrize("exploded", [True, False], ids=["loose-dashes", "dash-array"])
+def test_synthetic_below_floor_linetype(exploded):
+    """The generator's below-floor convention (a dashed WASTE PIPING - BELOW FLOOR next to its
+    solid ABOVE FLOOR twin in one pen; printed as loose dashes or with a dash array): every
+    sanitary run is read below the floor, no vent or water run is."""
+    pipes, plan, legend = _synth_below_floor(below_floor_linetype=True, exploded=exploded)
+    assert mat.mark_below_floor(pipes, plan, legend) > 0
+    lf = {}
+    for p in pipes:
+        length = sum(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(p.points, p.points[1:]))
+        key = (p.system == "SAN", bool(p.meta.get("below_floor")))
+        lf[key] = lf.get(key, 0.0) + length
+    san = lf.get((True, True), 0.0) + lf.get((True, False), 0.0)
+    assert san > 0 and lf.get((True, True), 0.0) / san >= 0.9, lf
+    assert lf.get((False, True), 0.0) == 0.0, lf
+
+
+def test_synthetic_set_without_the_convention_has_no_below_floor_pipe():
+    pipes, plan, legend = _synth_below_floor(exploded=True)
+    assert mat.mark_below_floor(pipes, plan, legend) == 0

@@ -204,7 +204,7 @@ class TestExistingFittings:
         assert "1 existing fitting is not included." in t.warnings
         t = build_takeoff("p", [s], [], fits, [], settings(), include_existing=True)
         old = _one(t, "fitting", existing=True)
-        assert old.description == '(E) 4" Tee — Sanitary / Waste' and old.quantity == 1
+        assert old.description == '(E) 4" Combination wye & 1/8 bend — Sanitary / Waste' and old.quantity == 1
         assert t.summary.fittings == 2
 
 
@@ -325,6 +325,53 @@ class TestHangers:
     def test_disabled_when_spacing_is_zero(self):
         s = sheet()
         assert _lines(build_takeoff("p", [s], [pipe(s.id, 50.0)], [], [], settings()), "hanger") == []
+        none = settings(hanger_spacing_ft=0.0, hanger_rules=None)  # 0 turns the material rules off too
+        assert _lines(build_takeoff("p", [s], [pipe(s.id, 50.0)], [], [], none), "hanger") == []
+
+    def test_spacing_per_material_and_size_by_default(self):
+        s = sheet()
+        pipes = [
+            pipe(s.id, 30.0, "VENT", 2.0, material="Cast Iron No-Hub (CISPI 301)"),  # 10 ft -> 3
+            pipe(s.id, 13.0, "CW", 0.5),  # Copper Type L (default catalog), 1/2": 6 ft -> 3
+            pipe(s.id, 21.0, "CW", 2.0),  # copper 2": 10 ft -> 3
+            pipe(s.id, 9.0, "SAN", 3.0),  # PVC DWV (default catalog): 4 ft -> 3
+            pipe(s.id, 25.0, "GAS", 1.0),  # steel: 12 ft -> 3
+            pipe(s.id, 5.0, "UNKNOWN", None),  # Unspecified: the project's 8 ft -> 1
+        ]
+        t = build_takeoff("p", [s], pipes, [], [], settings(hanger_spacing_ft=8.0, hanger_rules=None))
+        got = {(ln.system, ln.size_in): ln.quantity for ln in _lines(t, "hanger")}
+        assert got == {("VENT", 2.0): 3, ("CW", 0.5): 3, ("CW", 2.0): 3, ("SAN", 3.0): 3, ("GAS", 1.0): 3,
+                       ("UNKNOWN", None): 1}
+        vent = _one(t, "hanger", system="VENT")
+        assert vent.material == "Cast Iron No-Hub (CISPI 301)"
+        assert vent.basis == "30.00 LF at 1 per 10 ft (Cast iron), rounded up"
+        assert _one(t, "hanger", system="UNKNOWN").basis == "5.00 LF at 1 per 8 ft (project spacing), rounded up"
+
+    def test_no_hangers_below_the_slab(self):
+        s = sheet()
+        hub = "Cast Iron Hub & Spigot (ASTM A74)"
+        below = pipe(s.id, 40.0, "SAN", 4.0, material=hub).model_copy(update={"location": "below_grade"})
+        above = pipe(s.id, 12.0, "SAN", 4.0, material=hub)
+        t = build_takeoff("p", [s], [below, above], [], [], settings(hanger_spacing_ft=8.0, hanger_rules=None))
+        h = _one(t, "hanger", system="SAN")
+        assert h.quantity == 2 and h.basis == ("12.00 LF at 1 per 10 ft (Cast iron), rounded up; 40.00 LF below "
+                                               "the slab not hung")
+        only_below = build_takeoff("p", [s], [below], [], [], settings(hanger_spacing_ft=8.0, hanger_rules=None))
+        assert _lines(only_below, "hanger") == []
+        hung = build_takeoff("p", [s], [below], [], [],
+                             settings(hanger_spacing_ft=8.0, hanger_rules=None, hangers_below_slab=True))
+        assert _one(hung, "hanger", system="SAN").quantity == 4
+
+    def test_estimator_rules_win_and_an_empty_list_means_one_spacing(self):
+        from app.schemas import HangerRule
+
+        s = sheet()
+        cw = [pipe(s.id, 13.0, "CW", 0.5)]
+        mine = [HangerRule(name="Copper per spec", match=["COPPER"], spacing_ft=5.0)]
+        assert _one(build_takeoff("p", [s], cw, [], [], settings(hanger_spacing_ft=8.0, hanger_rules=mine)),
+                    "hanger").quantity == 3
+        assert _one(build_takeoff("p", [s], cw, [], [], settings(hanger_spacing_ft=8.0, hanger_rules=[])),
+                    "hanger").quantity == 2
 
 
 class TestFittingsAndFixtures:
@@ -340,11 +387,68 @@ class TestFittingsAndFixtures:
             [], settings(),
         )
         tee = _one(t, "fitting", item_type="tee", system="SAN", size2_label='2"')
-        assert tee.description == '3" x 2" Tee — Sanitary / Waste' and tee.quantity == 2 and tee.unit == "EA"
-        assert _one(t, "fitting", item_type="elbow_90").description == '2" 90° elbow — Vent'
+        assert tee.description == '3" x 2" Combination wye & 1/8 bend — Sanitary / Waste' and tee.quantity == 2 and tee.unit == "EA"
+        assert _one(t, "fitting", item_type="elbow_90").description == '2" 1/4 bend — Vent'
         assert _one(t, "fitting", item_type="tee", system="CW").description == "Tee — Domestic Cold Water"
         assert _one(t, "fitting", item_type="flange_adapter").description == '1" Flange Adapter — Natural Gas'
         assert t.summary.fittings == 6
+        # no pipe at them: the project's material for their system and size (default catalog)
+        assert tee.material == "PVC DWV Sch 40" and _one(t, "fitting", item_type="tee", system="CW").material == (
+            "Copper Type L (ASTM B88)")
+
+    def test_fittings_take_the_material_of_the_pipe_they_join(self):
+        s = sheet()
+        hub, nohub = "Cast Iron Hub & Spigot (ASTM A74)", "Cast Iron No-Hub (CISPI 301)"
+        pipes = [pipe(s.id, 10.0, "SAN", 4.0, material=hub, points=((0.0, 0.0), (100.0, 0.0))),
+                 pipe(s.id, 10.0, "SAN", 4.0, material=nohub, points=((0.0, 50.0), (100.0, 50.0)))]
+        fits = [fitting(s.id, "elbow_90", "SAN", 4.0, x=100.0, y=0.0), fitting(s.id, "elbow_90", "SAN", 4.0, x=100.0,
+                                                                                 y=50.0),
+                fitting(s.id, "ball_valve", "SAN", 4.0, x=50.0, y=50.0)]
+        t = build_takeoff("p", [s], pipes, fits, [], settings())
+        bends = {ln.material: ln for ln in _lines(t, "fitting") if ln.item_type == "elbow_90"}
+        assert set(bends) == {hub, nohub} and all(ln.quantity == 1 for ln in bends.values())
+        assert _one(t, "fitting", item_type="ball_valve").material is None  # valves are bought by type
+
+    def test_descriptions_are_unique(self):
+        s = sheet()
+        hub, nohub = "Cast Iron Hub & Spigot (ASTM A74)", "Cast Iron No-Hub (CISPI 301)"
+        pipes = [pipe(s.id, 10.0, "SAN", 4.0, material=hub, points=((0.0, 0.0), (100.0, 0.0))),
+                 pipe(s.id, 10.0, "SAN", 4.0, material=nohub, points=((0.0, 50.0), (100.0, 50.0)))]
+        fits = [fitting(s.id, "elbow_90", "SAN", 4.0, x=100.0, y=0.0),
+                fitting(s.id, "elbow_90", "SAN", 4.0, x=100.0, y=50.0)]
+        t = build_takeoff("p", [s], pipes, fits, [], settings())
+        assert sorted(ln.description for ln in _lines(t, "fitting")) == [
+            f'4" 1/4 bend, {hub} — Sanitary / Waste', f'4" 1/4 bend, {nohub} — Sanitary / Waste']
+        assert len({ln.description for ln in t.lines}) == len(t.lines)
+
+    def test_drainage_fittings_are_named_by_flow(self):
+        s = sheet()
+        fits = [fitting(s.id, "tee", "SAN", 4.0, 2.0, x=10.0, y=10.0),  # horizontal branch: combination
+                fitting(s.id, "tee", "SAN", 4.0, 2.0, x=200.0, y=10.0),  # at a stack: sanitary tee
+                fitting(s.id, "riser", "SAN", 4.0, x=203.0, y=12.0),
+                fitting(s.id, "tee", "VENT", 2.0, x=300.0, y=10.0),
+                fitting(s.id, "elbow_45", "STORM", 4.0, x=400.0, y=10.0),
+                fitting(s.id, "cross", "SAN", 4.0, 2.0, x=500.0, y=10.0),
+                fitting(s.id, "elbow_45", "CW", 1.0, x=600.0, y=10.0)]
+        t = build_takeoff("p", [s], [], fits, [], settings())
+        names = sorted(ln.description for ln in _lines(t, "fitting"))
+        assert names == ['1" 45° elbow — Domestic Cold Water', '2" Sanitary tee — Vent',
+                         '4" 1/8 bend — Storm / Roof Drain',
+                         '4" x 2" Combination wye & 1/8 bend — Sanitary / Waste',
+                         '4" x 2" Double combination wye & 1/8 bend — Sanitary / Waste',
+                         '4" x 2" Sanitary tee — Sanitary / Waste']
+
+    def test_elbows_of_other_angles_are_snapped_or_flagged(self):
+        s = sheet()
+        # a 22-1/2 degree turn at (100, 0); a 30 degree turn at (100, 100)
+        pipes = [pipe(s.id, 5.0, "SAN", 3.0, points=((0.0, 0.0), (100.0, 0.0), (192.39, 38.27))),
+                 pipe(s.id, 5.0, "SAN", 3.0, points=((0.0, 100.0), (100.0, 100.0), (186.6, 150.0)))]
+        fits = [fitting(s.id, "elbow_other", "SAN", 3.0, x=100.0, y=0.0),
+                fitting(s.id, "elbow_other", "SAN", 3.0, x=100.0, y=100.0)]
+        t = build_takeoff("p", [s], pipes, fits, [], settings())
+        names = sorted(ln.description for ln in _lines(t, "fitting"))
+        assert names == ['3" 1/16 bend — Sanitary / Waste', '3" Elbow (other angle) — Sanitary / Waste']
+        assert any("1 elbow on P1.0 turns at an angle no standard fitting makes" in w for w in t.warnings)
 
     def test_fitting_with_only_a_branch_size_names_no_run_size(self):
         """A tee whose run size is unknown but whose branch is 2": the description does not
@@ -352,7 +456,7 @@ class TestFittingsAndFixtures:
         s = sheet()
         t = build_takeoff("p", [s], [], [fitting(s.id, "tee", "SAN", None, 2.0)], [], settings())
         tee = _one(t, "fitting", item_type="tee")
-        assert tee.description == "Tee — Sanitary / Waste"
+        assert tee.description == "Combination wye & 1/8 bend — Sanitary / Waste"
         assert tee.size_label is None and tee.size2_label == '2"'
 
     def test_fixtures_grouped_by_type_and_tag(self):
@@ -563,7 +667,7 @@ class TestXlsx:
     def test_workbook_structure_and_values(self, sample):
         t = sample["takeoff"]
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Client TI", sample["sheets"])))
-        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
+        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Valves & Specialties", "Fixtures", "Hangers", "By Sheet", "Sheets"]
 
         pipe_ws = wb["Pipe"]
         headers = [c.value for c in pipe_ws[1]]
@@ -624,7 +728,7 @@ class TestXlsx:
     def test_empty_takeoff_still_has_every_tab(self):
         t = build_takeoff("p", [], [], [], [], settings())
         wb = load_workbook(io.BytesIO(to_xlsx(t, "Empty", [])))
-        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets"]
+        assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Valves & Specialties", "Fixtures", "Hangers", "By Sheet", "Sheets"]
         assert wb["Pipe"]["A2"].value == "No items"
 
 
@@ -1075,3 +1179,65 @@ def test_inline_cleanouts_are_listed_by_system_and_size():
     got = sorted((ln.system or "", ln.size_label or "", ln.quantity) for ln in _lines(t, "fixture"))
     assert got == [("", "", 1.0), ("SAN", '2"', 2.0), ("SAN", '4"', 1.0)]
     assert all("Cleanout" in ln.description for ln in _lines(t, "fixture"))
+
+
+class TestEstimatorOutput:
+    """Track I: fixture lines from the schedule, valves & specialties, confirmed vs needs data."""
+
+    @pytest.mark.parametrize("text, name", [
+        ("WATER HAMMER ARRESTER", "Water hammer arrester"),
+        ("TIME SWITCH INTERMATIC #ET1705CSPST, 7 DAY, ONE CIRCUIT", "Time switch"),
+        ("RECIRCULATION PUMP: BELL & GOSSETT # NBF-9U", "Recirculation pump"),
+        ("DOUBLE CHECK VALVE BACKFLOW PREVENTER", "Double check valve backflow preventer"),
+        ("A.O. SMITH # DEL-10", None),
+        ("NORTEC NH-EL 010", None),
+        ("", None),
+    ])
+    def test_schedule_names(self, text, name):
+        from app.takeoff.compute import schedule_name
+
+        assert schedule_name(text) == name
+
+    def test_fixture_lines_read_like_an_estimators_list(self):
+        s = sheet()
+        fx = [fixture(s.id, "other", "WHA", bbox=(i * 50.0, 0.0, i * 50.0 + 10, 10.0)) for i in range(3)]
+        fx += [fixture(s.id, "other", "TS"), fixture(s.id, "water_heater", "WH"), fixture(s.id, "humidifier", "HU-1"),
+               fixture(s.id, "lavatory", "LV"), fixture(s.id, "other", "XYZ"), fixture(s.id, "pump", "P-1")]
+        fx[0] = fx[0].model_copy(update={"size_code": '"A"'})
+        fx[1] = fx[1].model_copy(update={"size_code": '"A"'})
+        fx[2] = fx[2].model_copy(update={"size_code": '"B"'})
+        desc = {"WHA": "WATER HAMMER ARRESTER", "TS": "TIME SWITCH INTERMATIC #ET1705", "WH": "A.O. SMITH # DEL-10",
+                "LV": "LAVATORY", "P-1": "SUMP PUMP, FURNISHED BY OWNER"}
+        t = build_takeoff("p", [s], [], [], fx, settings(), fixture_descriptions=desc)
+        got = {ln.description: (ln.quantity, ln.subcategory, ln.group, ln.needs_data) for ln in _lines(t, "fixture")}
+        assert got == {
+            "Water hammer arrester (WHA), size A": (2.0, "specialty", "valves_specialties", None),
+            "Water hammer arrester (WHA), size B": (1.0, "specialty", "valves_specialties", None),
+            "Time switch (TS)": (1.0, "specialty", "valves_specialties", None),
+            "Water heater (WH)": (1.0, "equipment", None, None),
+            "Humidifier (HU-1)": (1.0, "by_others", None, None),
+            "Lavatory (LV)": (1.0, "fixture", None, None),
+            "Other (XYZ)": (1.0, "specialty", "valves_specialties", "type not known"),
+            "Sump pump (P-1)": (1.0, "by_others", None, None),
+        }
+        assert t.summary.fixtures == 9 and t.summary.valves_specialties == 5
+
+    def test_valves_are_listed_with_the_specialties(self):
+        s = sheet()
+        fits = [fitting(s.id, "ball_valve", "CW", 0.75, x=10.0), fitting(s.id, "union", "CW", 0.75, x=20.0),
+                fitting(s.id, "elbow_90", "CW", 0.75, x=30.0)]
+        t = build_takeoff("p", [s], [], fits, [fixture(s.id, "cleanout", "WCO")], settings())
+        groups = {ln.item_type: ln.group for ln in t.lines}
+        assert groups == {"ball_valve": "valves_specialties", "union": "valves_specialties", "elbow_90": None,
+                          "cleanout": "valves_specialties"}
+        assert t.summary.fittings == 3 and t.summary.valves_specialties == 3  # still counted as fittings
+
+    def test_confirmed_and_needs_data_totals(self):
+        s = sheet()
+        pipes = [pipe(s.id, 10.0, "CW", 0.5), pipe(s.id, 4.0, "UNKNOWN", 1.0), pipe(s.id, 3.0, "SAN", None)]
+        t = build_takeoff("p", [s], pipes, [fitting(s.id, "tee", "UNKNOWN", None)], [], settings())
+        need = {(ln.category, ln.system): ln.needs_data for ln in t.lines}
+        assert need == {("pipe", "CW"): None, ("pipe", "UNKNOWN"): "no system", ("pipe", "SAN"): "no size",
+                        ("fitting", "UNKNOWN"): "no system"}
+        assert (t.summary.confirmed_pipe_ft, t.summary.needs_data_pipe_ft, t.summary.needs_data_lines) == (
+            10.0, 7.0, 3)

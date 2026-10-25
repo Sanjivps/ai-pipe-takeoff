@@ -45,8 +45,18 @@ MAX_NOTE = 2000
 LF_TOLERANCE = 0.05
 
 
-def takeoff_rows(t: Takeoff) -> list[list[Any]]:
-    """The approval fingerprint's rows: one per line, quantities rounded, sorted."""
+#: How takeoff lines are told apart in the approval rows. 1: before Track I (fittings and
+#: hangers without a material, one fixture line per type and tag); 2: fittings and hangers
+#: carry their material, fixture lines split by size code. An approval keeps the version it
+#: was made with (``totals["rows_version"]``, absent = 1), and the current takeoff is compared
+#: with it in that version, so a release that only regroups lines does not void an approval
+#: whose quantities are unchanged.
+ROWS_VERSION = 2
+
+
+def takeoff_rows(t: Takeoff, version: int = ROWS_VERSION) -> list[list[Any]]:
+    """The approval fingerprint's rows: one per line, quantities rounded, sorted (in the line
+    identity of ``version``, see :data:`ROWS_VERSION`)."""
     rows = []
     for line in t.lines:
         rows.append([
@@ -64,8 +74,33 @@ def takeoff_rows(t: Takeoff) -> list[list[Any]]:
             line.sticks,
             sorted((k, round(float(v), 2)) for k, v in line.by_sheet.items()),
         ])
+    if version < 2:
+        rows = _rows_v1(t, rows)
     rows.sort(key=lambda r: json.dumps(r, sort_keys=True, default=str))
     return rows
+
+
+def _rows_v1(t: Takeoff, rows: list[list[Any]]) -> list[list[Any]]:
+    """Rows as release 1 told lines apart: no material on fittings (computed couplings had
+    one) and hangers, fixture lines of one type and tag together; lines that now differ only
+    by that are summed back into one."""
+    merged: dict[str, list[Any]] = {}
+    for line, row in zip(t.lines, rows):
+        computed_coupling = line.category == "fitting" and line.item_type == "coupling" and bool(line.basis)
+        if line.category == "hanger" or (line.category == "fitting" and not computed_coupling):
+            row[5] = None
+        key = json.dumps(row[:9], default=str)
+        if key not in merged:
+            merged[key] = row
+            continue
+        old = merged[key]
+        by_sheet: dict[str, float] = dict(old[12])
+        for k, v in row[12]:
+            by_sheet[k] = round(by_sheet.get(k, 0.0) + v, 2)
+        merged[key] = old[:9] + [round(old[9] + row[9], 2), round(old[10] + row[10], 2),
+                                 None if old[11] is None and row[11] is None else (old[11] or 0) + (row[11] or 0),
+                                 sorted(by_sheet.items())]
+    return list(merged.values())
 
 
 def takeoff_hash(t: Takeoff) -> str:
@@ -108,9 +143,16 @@ def effective_hash(session: Session, project: Project, t: Takeoff) -> str:
     digest = takeoff_hash(t)
     row = current(session, project.id)
     if row is not None and digest != row.takeoff_hash and isinstance(row.totals, dict) \
-            and _same_quantities(row.totals.get("rows"), takeoff_rows(t)):
+            and _same_quantities(row.totals.get("rows"), takeoff_rows(t, _rows_version(row.totals))):
         return row.takeoff_hash
     return digest
+
+
+def _rows_version(totals: dict) -> int:
+    try:
+        return int(totals.get("rows_version") or 1)
+    except (TypeError, ValueError):
+        return 1
 
 
 def current(session: Session, project_id: str) -> Optional[TakeoffApproval]:
@@ -388,7 +430,8 @@ def approve(session: Session, project: Project, note: Optional[str]) -> ApproveR
         note=clean_note,
         takeoff_hash=digest,
         # rows: see effective_hash
-        totals={**totals, "rows": takeoff_rows(takeoff), "open_sheets": open_sheets, "open_items": open_items},
+        totals={**totals, "rows": takeoff_rows(takeoff), "rows_version": ROWS_VERSION, "open_sheets": open_sheets,
+                "open_items": open_items},
     )
     session.add(row)
     warnings = open_issues(items, takeoff)

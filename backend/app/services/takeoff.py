@@ -90,10 +90,28 @@ def build(session: Session, project: Project, include_existing: Optional[bool], 
     takeoff = compute.build_takeoff(
         project.id, items.sheets, items.pipes, items.fittings, items.fixtures, settings,
         include_existing=include_existing, filenames=items.filenames, context_sheets=project_sheets,
+        fixture_descriptions=fixture_descriptions(project, project_sheets),
     )
     if not settings.show_pricing:  # pricing is outside the takeoff scope unless the project turns it on
         takeoff = report.without_pricing(takeoff)
     return takeoff, items
+
+
+def fixture_descriptions(project: Project, sheets: list[SheetOut]) -> dict[str, str]:
+    """Fixture tag -> its schedule description, from the legends of the project's documents
+    (the first document that describes a tag wins). Never raises."""
+    from app.pipeline import orchestrator  # heavy pipeline imports stay out of the API's import path
+
+    out: dict[str, str] = {}
+    for doc_id in dict.fromkeys(s.document_id for s in sheets):
+        try:
+            legend = orchestrator.load_legend(project.id, doc_id)
+        except Exception:  # noqa: BLE001 - a missing legend only loses the names
+            continue
+        for tag, info in (legend.fixture_tags.items() if legend is not None else ()):
+            if getattr(info, "description", None):
+                out.setdefault(str(tag).upper(), str(info.description))
+    return out
 
 
 def export_csv(session: Session, project: Project, include_existing: Optional[bool], sheet_ids: Optional[list[str]]) -> bytes:

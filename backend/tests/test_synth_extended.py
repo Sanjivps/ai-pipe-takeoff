@@ -16,7 +16,9 @@ import pytest
 from tests import pdf_testkit as kit
 from tests.fixtures.synth import VARIANTS
 from tests.fixtures.synth.extended import EXTENDED_VARIANTS
-from tests.fixtures.synth.extended.common import CALLOUT, COUPLING_RULES, MATERIAL_RULES, RISERS, SCHEDULE_BY_TAG
+from tests.fixtures.synth.extended.common import (CALLOUT, COUPLING_RULES, MATERIAL_RULES, RISERS, SCHEDULE_BY_TAG,
+                                                  location_for)
+from tests.fixtures.synth.truth import size_key
 from tests.fixtures.synth.extended.piping import level_model
 from tests.fixtures.synth.geom import polyline_length as model_length
 from tests.synth_helpers import (GENERATED, dark_hits, distance_to_polyline, load_truth, polyline_length,
@@ -486,3 +488,23 @@ def test_labels_are_real_text_at_truth_bbox(truth, spans):
     for pg in truth["pages"]:
         for lab in pg["labels"]:
             assert _text_at(spans[pg["index"]], lab["text"], lab["bbox"]), (pg["sheet_number"], lab["text"])
+
+
+def test_fittings_and_hangers_carry_their_material(truth):
+    """Track I truth: every fitting has its pipe's material; hangers are counted per material
+    and size at the documented spacing on above-grade pipe only (none under the slab)."""
+    from tests.fixtures.synth.extended.common import hanger_spacing
+
+    for pg in truth["pages"]:
+        for f in pg["fittings"]:
+            loc = location_for(f["level"], f["system"]) if f["level"] else "above_grade"
+            assert f["material"] == MATERIAL_RULES[(f["system"], loc)][0], f
+    lf: dict = defaultdict(float)
+    for pg in truth["pages"]:
+        for p in pg["pipes"]:
+            if p["counted"] and not p["existing"] and p["location"] == "above_grade":
+                lf[(p["material"], p["system"], float(p["size_in"]))] += p["length_ft"]
+    want = {f"{m}|{s}|{size_key(z)}": math.ceil(round(v, 2) / hanger_spacing(m, z) - 1e-9) for (m, s, z), v in lf.items()}
+    got = truth["extended"]["hangers"]["by_material_system_size"]
+    assert got == want and not any(k.startswith("PVC_SCH40|") for k in got)  # PVC is all below grade here
+    assert truth["extended"]["hangers"]["below_grade_lf_not_hung"] > 0

@@ -29,10 +29,15 @@ Counting rules
     :mod:`app.takeoff.catalog`).
 
 * **Hangers** (when ``hanger_spacing_ft > 0``): ``ceil(LF / spacing)`` per
-  ``(system, size, existing)``, based on LF *without* waste.
-* **Fittings** are counted per ``(type, system, size, size2, existing)``;
-  existing fittings follow the same ``include_existing`` rule as pipe (separate
-  ``(E)`` lines when included). **Fixtures** are counted per ``(type, tag)``. Riser diagrams and details repeat what the plans already
+  ``(system, size, existing, spacing rule)``, on LF *without* waste. The spacing is the first
+  hanger rule's for the pipe's material and size (``ProjectSettings.hanger_rules``, defaults
+  in :func:`app.takeoff.catalog.default_hanger_rules`), else ``hanger_spacing_ft``; pipe below
+  the slab is not hung unless ``hangers_below_slab``. The line's ``basis`` says how.
+* **Fittings** are counted per ``(type, system, size, size2, existing, material, name)``: they
+  carry the material of the pipe they join, and drainage fittings are named by flow (1/4 bend,
+  combination wye & 1/8 bend, sanitary tee; see :func:`_fitting_facts`). Existing fittings
+  follow the same ``include_existing`` rule as pipe (separate ``(E)`` lines when included).
+  **Fixtures** are counted per ``(type, tag)``. Riser diagrams and details repeat what the plans already
   show, so *auto-detected* fittings and fixtures inside ``riser``/``detail``
   views are not counted. Items an estimator placed by hand (``source="manual"``)
   always count — that is how vertical fittings seen only on a riser get in.
@@ -81,6 +86,7 @@ from shapely.geometry import LineString
 
 from app.schemas import (
     FittingOut,
+    HangerRule,
     ItemRef,
     FixtureOut,
     MaterialRule,
@@ -93,12 +99,14 @@ from app.schemas import (
 )
 from app.sheet_labels import unnumbered_sheet_label
 from app.schemas_views import fixture_repeats, reference_view_ids, uncounted_pipe_view_ids
-from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
+from app.systems import COMPONENT_TYPES, FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 from app.takeoff import vertical
 from app.takeoff.catalog import (
     DEFAULT_STICK_LENGTH_FT,
+    default_hanger_rules,
     default_materials,
     find_rule_by_material,
+    hanger_rule_for,
     material_for,
 )
 
@@ -480,11 +488,15 @@ class _PipeAcc:
     sheets: set[str] = field(default_factory=set)
     by_sheet: dict[str, float] = field(default_factory=lambda: defaultdict(float))
     refs: list[ItemRef] = field(default_factory=list)
+    #: The part below the slab (``PipeOut.location == "below_grade"``), per sheet: not hung.
+    below_by_sheet: dict[str, float] = field(default_factory=lambda: defaultdict(float))
 
-    def add(self, label: str, length: float, ref: Optional[ItemRef] = None) -> None:
+    def add(self, label: str, length: float, ref: Optional[ItemRef] = None, below: bool = False) -> None:
         self.length_ft += length
         self.sheets.add(label)
         self.by_sheet[label] += length
+        if below:
+            self.below_by_sheet[label] += length
         if ref is not None:
             self.refs.append(ref)
 
@@ -602,6 +614,7 @@ def build_takeoff(
     *,
     filenames: Mapping[str, str] | None = None,
     context_sheets: Sequence[SheetOut] | None = None,
+    fixture_descriptions: Mapping[str, str] | None = None,
 ) -> Takeoff:
     """Compute the project takeoff (see module docstring for the rules).
 
@@ -609,6 +622,8 @@ def build_takeoff(
     ``context_sheets``: every sheet of the project when ``sheets`` is a selection (a
     sheet-filtered takeoff): the floor elevations and riser-diagram labels of the vertical
     pipe come from the whole set, the riser marks from the selected sheets only.
+    ``fixture_descriptions``: fixture tag -> its schedule description ('WATER HAMMER
+    ARRESTER'), which names the fixture lines (:func:`_present_fixture_lines`).
     Never raises on bad item data: an item that cannot be interpreted is skipped
     and reported in ``Takeoff.warnings``.
     """
@@ -630,13 +645,17 @@ def build_takeoff(
         tallies=defaultdict(_SheetTally),
     )
     waste_pct = _clean_amount(settings.waste_factor_pct, upper=1000.0)
-    hanger_spacing = _clean_amount(settings.hanger_spacing_ft)
+    hangers = _HangerPolicy.of(settings)
     warnings = _Warnings()
 
-    pipe_lines, hanger_lines = _pipe_lines(ctx, pipes, waste_pct, hanger_spacing, warnings)
+    pipe_lines, hanger_lines = _pipe_lines(ctx, pipes, waste_pct, hangers, warnings)
     pipes = list(pipes)
     fitting_lines = _fitting_lines(ctx, fittings, pipes, settings, warnings)
     fixture_lines = _fixture_lines(ctx, fixtures, settings, warnings)
+    try:
+        fixture_lines = _present_fixture_lines(fixture_lines, fixtures, fixture_descriptions or {})
+    except Exception:  # names and sub-categories are presentation: never sink the takeoff
+        log.exception("takeoff: fixture names failed")
     # vertical riser pipe and couplings (app.takeoff.vertical): derived lines with their basis
     derived: list[TakeoffLine] = []
     try:
@@ -652,7 +671,9 @@ def build_takeoff(
         log.exception("takeoff: vertical pipe / couplings failed")
         warnings.add("Vertical riser pipe and couplings could not be worked out. Check the riser marks and the "
                      "floor elevations.")
-    lines = sorted(pipe_lines + fitting_lines + fixture_lines + hanger_lines + derived, key=_line_sort_key)
+    lines = _unique_descriptions(sorted(pipe_lines + fitting_lines + fixture_lines + hanger_lines + derived,
+                                        key=_line_sort_key))
+    lines = [_with_group_and_data(line) for line in lines]
 
     sheet_warnings = _Warnings()
     _sheet_warnings(ctx, sheets, sheet_warnings)
@@ -677,11 +698,35 @@ compute_takeoff = build_takeoff
 
 # ----------------------------------------------------------------------- pipe
 
+@dataclass(frozen=True)
+class _HangerPolicy:
+    """How many hangers a pipe line gets: the spacing of the first hanger rule for its material
+    and size (``app.takeoff.catalog.hanger_rule_for``), else the project's single spacing; pipe
+    below the slab is not hung unless the project says so. ``spacing <= 0``: no hangers."""
+
+    spacing: float
+    rules: tuple[HangerRule, ...] = ()
+    below_slab: bool = False
+
+    @classmethod
+    def of(cls, settings: ProjectSettings) -> "_HangerPolicy":
+        rules = default_hanger_rules() if settings.hanger_rules is None else list(settings.hanger_rules)
+        return cls(_clean_amount(settings.hanger_spacing_ft), tuple(r for r in rules if r.enabled),
+                   bool(settings.hangers_below_slab))
+
+    def rule(self, material: Optional[str], size: Optional[float]) -> tuple[float, str]:
+        """(spacing ft, the rule's name for the basis)."""
+        rule = hanger_rule_for(material, size, self.rules)
+        if rule is not None and _clean_amount(rule.spacing_ft) > 0:
+            return float(rule.spacing_ft), rule.name
+        return self.spacing, "project spacing"
+
+
 def _pipe_lines(
     ctx: _Context,
     pipes: Iterable[PipeOut],
     waste_pct: float,
-    hanger_spacing: float,
+    hangers: _HangerPolicy,
     warnings: _Warnings,
 ) -> tuple[list[TakeoffLine], list[TakeoffLine]]:
     groups: dict[tuple[str, Optional[float], Optional[str], bool], _PipeAcc] = {}
@@ -739,7 +784,8 @@ def _pipe_lines(
             acc = groups.get(key)
             if acc is None:
                 acc = groups[key] = _PipeAcc(material=material, stick_length_ft=stick, unit_cost=unit_cost)
-            acc.add(ctx.labels[pipe.sheet_id], length, ctx.ref("pipe", pipe))
+            acc.add(ctx.labels[pipe.sheet_id], length, ctx.ref("pipe", pipe),
+                    below=getattr(pipe, "location", None) == "below_grade")
             if system == "UNKNOWN":
                 unknown_runs += 1
                 unknown_ft += length
@@ -773,26 +819,54 @@ def _pipe_lines(
             "scale is not valid. Check the sheet scale and redraw the pipe."
         )
 
-    pipe_lines: list[TakeoffLine] = []
-    hanger_groups: dict[tuple[str, Optional[float], bool], _PipeAcc] = {}
-    for (system, size, _material, existing), acc in groups.items():
-        pipe_lines.append(_pipe_line(system, size, existing, acc, waste_pct))
-        if hanger_spacing > 0:
-            hanger = hanger_groups.setdefault(
-                (system, size, existing), _PipeAcc(material=None, stick_length_ft=0.0, unit_cost=None)
-            )
-            for label, lf in acc.by_sheet.items():
-                hanger.add(label, lf)
-            hanger.refs.extend(acc.refs)  # hangers are counted from these pipes
+    pipe_lines = [_pipe_line(system, size, existing, acc, waste_pct)
+                  for (system, size, _material, existing), acc in groups.items()]
+    return pipe_lines, _hanger_lines(groups, hangers)
 
-    hanger_lines: list[TakeoffLine] = []
-    for (system, size, existing), acc in hanger_groups.items():
-        count = _ceil(acc.length_ft / hanger_spacing)
-        if count > 0:
-            hanger_lines.append(
-                _hanger_line(system, size, existing, count, acc.sheets, _apportion(count, acc.by_sheet), acc.refs)
-            )
-    return pipe_lines, hanger_lines
+
+@dataclass
+class _HangerAcc:
+    spacing: float
+    rule: str
+    material: Optional[str]
+    hung: _PipeAcc = field(default_factory=lambda: _PipeAcc(material=None, stick_length_ft=0.0, unit_cost=None))
+    below_ft: float = 0.0
+
+
+def _hanger_lines(groups: Mapping[tuple[str, Optional[float], Optional[str], bool], _PipeAcc],
+                  hangers: _HangerPolicy) -> list[TakeoffLine]:
+    """Hanger lines per system, size, existing and spacing rule: ``ceil(hung LF / spacing)``
+    on the LF without waste, apportioned to the sheets by hung LF. Pipe of two materials with
+    the same spacing shares a line (one hanger size and spacing)."""
+    if hangers.spacing <= 0:
+        return []
+    out: dict[tuple[str, Optional[float], bool, float, str], _HangerAcc] = {}
+    for (system, size, material, existing), acc in groups.items():
+        spacing, rule = hangers.rule(material, size)
+        if spacing <= 0:
+            continue
+        h = out.setdefault((system, size, existing, spacing, rule), _HangerAcc(spacing, rule, material))
+        if h.material != material:
+            h.material = None  # mixed materials on one line: the rule says what was used
+        for label, lf in acc.by_sheet.items():
+            hung = lf if hangers.below_slab else max(0.0, lf - acc.below_by_sheet.get(label, 0.0))
+            if hung > _EPS:
+                h.hung.add(label, hung)
+        if not hangers.below_slab:
+            h.below_ft += sum(acc.below_by_sheet.values())
+        h.hung.refs.extend(acc.refs)  # hangers are counted from these pipes
+    lines: list[TakeoffLine] = []
+    for (system, size, existing, spacing, rule), h in out.items():
+        count = _ceil(h.hung.length_ft / spacing)
+        if count <= 0:
+            continue
+        basis = f"{h.hung.length_ft:,.2f} LF at 1 per {spacing:g} ft ({rule}), rounded up"
+        if h.below_ft > _EPS:
+            basis += f"; {h.below_ft:,.2f} LF below the slab not hung"
+        line = _hanger_line(system, size, existing, count, h.hung.sheets, _apportion(count, h.hung.by_sheet),
+                            h.hung.refs)
+        lines.append(line.model_copy(update={"material": h.material, "basis": basis}))
+    return lines
 
 
 def _resolve_material(
@@ -894,7 +968,9 @@ def _fitting_lines(
     settings: ProjectSettings,
     warnings: _Warnings,
 ) -> list[TakeoffLine]:
-    groups: dict[tuple[str, str, Optional[float], Optional[float], bool], _CountAcc] = {}
+    """One line per fitting type, system, size(s), material, name and existing flag (see
+    :func:`_fitting_facts` for the material and the name)."""
+    fittings = list(fittings)
     bad = 0
     existing_skipped = 0
     counted: list[FittingOut] = []
@@ -917,12 +993,7 @@ def _fitting_lines(
             if existing and not ctx.include_existing:
                 existing_skipped += 1
                 continue
-            type_code = (fitting.type or "").strip() or "other"
-            key = (
-                type_code, _system_code(fitting.system), _clean_size(fitting.size_in), _clean_size(fitting.size2_in),
-                existing,
-            )
-            groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id], ctx.ref("fitting", fitting))
+            _clean_size(fitting.size_in), _clean_size(fitting.size2_in)  # noqa: B018 - fail early on bad data
             counted.append(fitting)
             ctx.counted_fittings.append(fitting)
             if ctx.review_flagged("fitting", fitting):
@@ -945,14 +1016,34 @@ def _fitting_lines(
         _check_fittings_on_pipes(ctx, counted, pipes)
     except Exception:  # a sanity check must never sink the takeoff
         log.exception("takeoff: fitting/pipe check failed")
+    try:
+        facts = _fitting_facts(ctx, counted, pipes, fittings)
+    except Exception:  # materials and names are presentation: never sink the takeoff
+        log.exception("takeoff: fitting materials / names failed")
+        facts = {}
+
+    groups: dict[tuple[str, str, Optional[float], Optional[float], bool, Optional[str], str], _CountAcc] = {}
+    odd_elbows: dict[str, None] = {}
+    for fitting in counted:
+        type_code = (fitting.type or "").strip() or "other"
+        fact = facts.get(fitting.id) or _FittingFact(None, fitting_name(type_code))
+        if fact.odd_angle:
+            odd_elbows.setdefault(ctx.labels[fitting.sheet_id], None)
+        key = (type_code, _system_code(fitting.system), _clean_size(fitting.size_in), _clean_size(fitting.size2_in),
+               bool(getattr(fitting, "existing", False)), fact.material, fact.name)
+        groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id], ctx.ref("fitting", fitting))
+    if odd_elbows:
+        n = sum(1 for f in facts.values() if f.odd_angle)
+        warnings.add(f"{_plural(n, 'elbow')} on {_sheet_list(odd_elbows)} {_verb(n, 'turns', 'turn')} at an angle "
+                     "no standard fitting makes (11-1/4, 22-1/2, 45, 60 or 90°). Check the pipe on the drawing.")
 
     lines = []
-    for (type_code, system, size, size2, existing), acc in groups.items():
+    for (type_code, system, size, size2, existing, material, name), acc in groups.items():
         # The run size leads; a branch size alone (run size unknown) stays out of the name, so the
         # description never claims a run size it does not know ('Tee', Size '— x 2"').
         sizes = (f"{_size_text(size)} x {_size_text(size2)}" if size is not None and size2 is not None
                  else _size_text(size))
-        head = f"{sizes} {fitting_name(type_code)}" if sizes else fitting_name(type_code)
+        head = f"{sizes} {name}" if sizes else name
         if existing:
             head = f"(E) {head}"
         unit_cost = _price(settings.fitting_unit_cost.get(type_code))
@@ -966,6 +1057,7 @@ def _fitting_lines(
                 size_in=size,
                 size_label=size_label(size),
                 size2_label=size_label(size2),
+                material=material,
                 quantity=float(acc.count),
                 unit="EA",
                 quantity_with_waste=float(acc.count),
@@ -975,9 +1067,153 @@ def _fitting_lines(
                 sheets=sorted_sheet_labels(acc.sheets),
                 by_sheet=_by_sheet(acc.by_sheet, 0),
                 item_refs=list(acc.refs),
+                needs_data="angle not standard" if name == fitting_name("elbow_other") else None,
             )
         )
     return lines
+
+
+# ------------------------------------------------------- fitting materials and names
+
+#: Gravity drainage and vent systems: their fittings are named by flow (bends, sanitary tees,
+#: combination wyes), as cast iron / PVC DWV fittings are bought.
+_DWV_SYSTEMS = frozenset({"SAN", "VENT", "STORM"})
+#: Standard bends (deflection in degrees) and their DWV names; elbows within
+#: :data:`_ANGLE_SNAP_DEG` of one are that bend.
+_BENDS: tuple[tuple[float, str, str], ...] = (
+    (90.0, "1/4 bend", "90° elbow"), (60.0, "1/6 bend", "60° elbow"), (45.0, "1/8 bend", "45° elbow"),
+    (22.5, "1/16 bend", "22-1/2° elbow"), (11.25, "1/32 bend", "11-1/4° elbow"),
+)
+_ANGLE_SNAP_DEG = 5.0
+#: A riser mark this close to a drainage tee: the tee joins a stack (a sanitary tee).
+_AT_STACK_PT = 12.0
+
+
+@dataclass(frozen=True)
+class _FittingFact:
+    material: Optional[str]
+    name: str
+    odd_angle: bool = False
+
+
+def _fitting_facts(ctx: _Context, counted: Sequence[FittingOut], pipes: Sequence[PipeOut],
+                   all_fittings: Sequence[FittingOut]) -> dict[str, _FittingFact]:
+    """Per counted fitting: the material of the pipe it joins and the name it is bought by.
+
+    * **Material**: the run pipe through it (its system and run size, else its system), as the
+      takeoff resolves that pipe's material; no pipe there: the project rule for its system and
+      size. Valves and other in-line components keep no material (they are bought by type).
+    * **Name**: on sanitary, vent and storm pipe a 90° elbow is a 1/4 bend, a 45° a 1/8 bend; a
+      tee is a sanitary tee where it joins a stack (a riser mark at it) or on vent pipe, else a
+      combination wye & 1/8 bend (a horizontal branch on a horizontal drain); a cross likewise
+      doubled. An elbow of another angle is named by the standard bend its two pipes make, or
+      flagged when they make none.
+    """
+    joins = _pipes_at(counted, pipes)
+    risers: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for f in all_fittings:
+        if (f.type or "") == RISER_TYPE and math.isfinite(f.x) and math.isfinite(f.y):
+            risers[f.sheet_id].append((f.x, f.y))
+    cache: dict[tuple[str, Optional[float], Optional[str]], Optional[str]] = {}
+
+    def material(system: str, size: Optional[float], p: Optional[PipeOut]) -> Optional[str]:
+        k = (system, size, p.material if p is not None else None)
+        if k not in cache:
+            cache[k] = _resolve_material(ctx.rules, system, size, k[2])[0]
+        return cache[k]
+
+    out: dict[str, _FittingFact] = {}
+    seen: dict[tuple, _FittingFact] = {}
+    for f in counted:
+        type_code = (f.type or "").strip() or "other"
+        system = _system_code(f.system)
+        size = _clean_size(f.size_in)
+        name = fitting_name(type_code)
+        odd = False
+        if type_code in COMPONENT_TYPES or type_code == vertical.COUPLING:
+            out[f.id] = _FittingFact(None, name)
+            continue
+        where = _point_key(f)
+        same_key = (where, type_code, system, size)
+        if same_key in seen:  # the same fitting drawn twice at one spot: same answer
+            out[f.id] = seen[same_key]
+            continue
+        near = joins.get(where, [])
+        same = [p for p in near if _system_code(p.system) == system]
+        run = [p for p in same if _clean_size(p.size_in) == size] or same
+        mat = material(system, size, run[0] if run else None)
+        dwv = system in _DWV_SYSTEMS
+        if type_code.startswith("elbow"):
+            angle = 90.0 if type_code == "elbow_90" else 45.0 if type_code == "elbow_45" else _deflection(f, near)
+            bend = next((b for b in _BENDS if angle is not None and abs(angle - b[0]) <= _ANGLE_SNAP_DEG), None)
+            if bend is not None:
+                name = bend[1] if dwv else bend[2]
+            else:
+                odd = True
+        elif dwv and type_code in ("tee", "cross"):
+            at_stack = system == "VENT" or any(
+                math.hypot(f.x - x, f.y - y) <= _AT_STACK_PT for x, y in risers.get(f.sheet_id, ()))
+            if type_code == "tee":
+                name = "Sanitary tee" if at_stack else "Combination wye & 1/8 bend"
+            else:
+                name = "Double sanitary tee" if at_stack else "Double combination wye & 1/8 bend"
+        out[f.id] = seen[same_key] = _FittingFact(mat, name, odd)
+    return out
+
+
+def _point_key(f: FittingOut) -> tuple[str, float, float]:
+    return (f.sheet_id, round(float(f.x), 2), round(float(f.y), 2))
+
+
+def _pipes_at(fittings: Sequence[FittingOut], pipes: Sequence[PipeOut]
+              ) -> dict[tuple[str, float, float], list[PipeOut]]:
+    """Pipes through or ending at each fitting position (within :data:`_JOIN_TOL_PT`, else
+    :data:`_NEAR_PIPE_PT`: a riser-centre elbow sits inside the riser circle), by
+    :func:`_point_key`."""
+    by_sheet: dict[str, list[PipeOut]] = defaultdict(list)
+    for p in pipes:
+        if len(p.points) >= 2 and all(math.isfinite(c) for pt in p.points for c in pt):
+            by_sheet[p.sheet_id].append(p)
+    spots: dict[str, dict[tuple[str, float, float], None]] = defaultdict(dict)
+    for f in fittings:
+        if math.isfinite(f.x) and math.isfinite(f.y):
+            spots[f.sheet_id].setdefault(_point_key(f), None)
+    out: dict[tuple[str, float, float], list[PipeOut]] = {}
+    for sid, keys in spots.items():
+        sp = by_sheet.get(sid, [])
+        if not sp:
+            continue
+        ks = list(keys)
+        tree = STRtree([LineString(p.points) for p in sp])
+        where = shapely_points(np.array([(k[1], k[2]) for k in ks], dtype=float))
+        for dist in (_JOIN_TOL_PT, _NEAR_PIPE_PT):
+            found: dict[tuple[str, float, float], list[PipeOut]] = defaultdict(list)
+            hits = tree.query(where, predicate="dwithin", distance=dist)
+            for fi, pi in zip(hits[0].tolist(), hits[1].tolist()):
+                found[ks[fi]].append(sp[pi])
+            for k, ps in found.items():
+                out.setdefault(k, ps)
+    return out
+
+
+def _deflection(f: FittingOut, near: Sequence[PipeOut]) -> Optional[float]:
+    """How far the pipe turns at an elbow (degrees, 0 = straight on), from the two pipe arms
+    leaving it; ``None`` when there are not exactly two."""
+    arms: list[tuple[float, float]] = []
+    for p in near:
+        pts = p.points
+        for a, b in zip(pts, pts[1:]):
+            for here, there in ((a, b), (b, a)):
+                if math.hypot(here[0] - f.x, here[1] - f.y) <= _JOIN_TOL_PT * 2:
+                    dx, dy = there[0] - here[0], there[1] - here[1]
+                    n = math.hypot(dx, dy)
+                    if n > _EPS and not any(abs(dx / n * u + dy / n * v - 1.0) < 1e-3 for u, v in arms):
+                        arms.append((dx / n, dy / n))
+    if len(arms) != 2:
+        return None
+    (u1, v1), (u2, v2) = arms
+    between = math.degrees(math.acos(max(-1.0, min(1.0, u1 * u2 + v1 * v2))))
+    return 180.0 - between
 
 
 #: A pipe passing this close to a fitting joins it (the detector puts fittings on the line).
@@ -1140,6 +1376,137 @@ def _fixture_lines(
             )
         )
     return lines
+
+
+# ------------------------------------------------- fixture names, groups, needs data
+
+#: Sub-category of each fixture type: plumbing fixtures, equipment, specialties (Div 22
+#: specialties: drains, cleanouts, arresters, trap primers, backflow preventers, mixing valves,
+#: hose bibbs) and connections to equipment furnished or installed by others (a humidifier is
+#: HVAC equipment the plumbing only connects). A type not listed is a specialty.
+FIXTURE_SUBCATEGORY: dict[str, str] = {
+    **{t: "fixture" for t in ("water_closet", "urinal", "lavatory", "sink", "mop_sink", "drinking_fountain",
+                              "shower", "bathtub")},
+    **{t: "equipment" for t in ("water_heater", "expansion_tank", "pump")},
+    **{t: "specialty" for t in ("floor_drain", "floor_sink", "cleanout", "hose_bibb", "roof_drain", "trap_primer",
+                                "backflow_preventer", "mixing_valve", "valve")},
+    "humidifier": "by_others",
+}
+#: Words of a schedule description that make an 'other' fixture equipment.
+_EQUIPMENT_WORDS = re.compile(r"\b(HEATER|PUMP|TANK|BOOSTER|SOFTENER|FILTER|COMPRESSOR|BOILER|INTERCEPTOR|"
+                              r"SEPARATOR|HUMIDIFIER|CHILLER|EJECTOR)\b")
+#: A description saying someone else furnishes or installs it: a connection by others.
+_BY_OTHERS = re.compile(r"\b(BY OTHERS|BY OWNER|FURNISHED BY|INSTALLED BY|BY DIV(?:ISION)?\.?\s*\d+|"
+                        r"N\.?I\.?C\.?|NOT IN CONTRACT|BY (?:THE )?(?:MECHANICAL|ELECTRICAL|GENERAL) CONTRACTOR)\b")
+#: The words a fixture or specialty name ends on ('WATER HAMMER ARRESTER', 'TIME SWITCH'):
+#: a schedule description is cut after the last of these in its first clause, so a maker and
+#: model number after it ('TIME SWITCH INTERMATIC #ET1705') stay out of the line.
+_NAME_HEADS = frozenset("""
+ARRESTER ARRESTOR SWITCH VALVE VALVES PRIMER HEATER TANK PUMP DRAIN DRAINS CLEANOUT METER GAUGE HYDRANT BIBB BOX
+STATION UNIT PREVENTER FOUNTAIN COOLER SINK LAVATORY CLOSET URINAL SHOWER HEAD TUB BATHTUB BASIN GRATE CARRIER
+SENSOR THERMOMETER REGULATOR TRAP MIXER BREAKER INTERCEPTOR FILTER SOFTENER STRAINER HUMIDIFIER EYEWASH
+""".split())
+_CLAUSE_END = re.compile(r"[:;,#(]|\s-\s|\s/\s")
+
+
+def schedule_name(description: Optional[str]) -> Optional[str]:
+    """The item name in a schedule description, as an estimator lists it: 'WATER HAMMER
+    ARRESTER' -> 'Water hammer arrester'; 'TIME SWITCH INTERMATIC #ET1705CSPST, 7 DAY' ->
+    'Time switch'; 'RECIRCULATION PUMP: BELL & GOSSETT # NBF-9U' -> 'Recirculation pump'.
+    ``None`` when its first clause names nothing (a maker and model: 'A.O. SMITH # DEL-10')."""
+    text = " ".join((description or "").upper().split())
+    clause = _CLAUSE_END.split(text, maxsplit=1)[0].strip()
+    words = clause.split()
+    last = max((i for i, w in enumerate(words) if w.strip(".") in _NAME_HEADS), default=None)
+    if last is None:
+        return None
+    name = " ".join(words[: last + 1])
+    return name[:1] + name[1:].lower() if name else None
+
+
+def _present_fixture_lines(lines: list[TakeoffLine], fixtures: Iterable[FixtureOut],
+                           descriptions: Mapping[str, str]) -> list[TakeoffLine]:
+    """Fixture lines as an estimator lists them: named from the schedule description of their
+    tag when it names the item ('Water hammer arrester (WHA)', 'Time switch (TS)'; the type's
+    name otherwise), split by size code where the plan gives one (an arrester's PDI size 'A'),
+    and given their sub-category (:data:`FIXTURE_SUBCATEGORY`; a description saying 'by
+    others' makes it a connection by others)."""
+    by_id = {f.id: f for f in fixtures}
+    desc = {str(k).strip().upper(): v for k, v in descriptions.items() if k and v}
+    out: list[TakeoffLine] = []
+    for line in lines:
+        if line.category != "fixture":
+            out.append(line)
+            continue
+        type_code = line.item_type or "other"
+        raw = desc.get((line.tag or "").upper())
+        name = schedule_name(raw) or fixture_name(type_code)
+        if type_code == "other" and raw is None and line.tag:
+            name = fixture_name(type_code)
+        sub = FIXTURE_SUBCATEGORY.get(type_code) or (
+            "equipment" if _EQUIPMENT_WORDS.search((raw or "").upper()) else "specialty")
+        if _BY_OTHERS.search((raw or "").upper()):
+            sub = "by_others"
+        for part in _split_by_size_code(line, by_id):
+            code = part[0]
+            label = line.size_label
+            head = f"{name} ({line.tag})" if line.tag and not _names_tag(name, line.tag) else name
+            if code:
+                head = f"{head}, size {code}"
+            if label:
+                head = f"{label} {head}"
+            out.append(part[1].model_copy(update={"description": head, "subcategory": sub}))
+    return out
+
+
+def _split_by_size_code(line: TakeoffLine, by_id: Mapping[str, FixtureOut]) -> list[tuple[Optional[str], TakeoffLine]]:
+    """A fixture line split by the size code at its tags ('"A"', a water hammer arrester's PDI
+    size): one line per code, when every occurrence it lists is counted (no other discipline's
+    copies) and they carry more than one code or one at all."""
+    codes = [((getattr(by_id.get(r.id), "size_code", None) or "").strip().strip('"\u201c\u201d') or None, r)
+             for r in line.item_refs]
+    if not codes or not any(c for c, _ in codes) or len(codes) != int(round(line.quantity)):
+        return [(None, line)]
+    groups: dict[Optional[str], list[ItemRef]] = {}
+    for c, r in codes:
+        groups.setdefault(c, []).append(r)
+    out = []
+    for c in sorted(groups, key=lambda x: (x is None, x or "")):
+        refs = groups[c]
+        by_sheet: dict[str, float] = defaultdict(float)
+        for r in refs:
+            by_sheet[r.sheet_label] += 1
+        unit_cost = line.unit_cost
+        out.append((c, line.model_copy(update={
+            "quantity": float(len(refs)), "quantity_with_waste": float(len(refs)), "item_refs": refs,
+            "sheets": sorted_sheet_labels(by_sheet), "by_sheet": _by_sheet(by_sheet, 0),
+            "extended_cost": round(len(refs) * unit_cost, 2) if unit_cost else None})))
+    return out
+
+
+def _with_group_and_data(line: TakeoffLine) -> TakeoffLine:
+    """The line with its list (valves and specialties apart) and what it still needs."""
+    group = None
+    if line.category == "fitting" and (line.item_type or "") in COMPONENT_TYPES:
+        group = "valves_specialties"
+    elif line.category == "fixture" and line.subcategory == "specialty":
+        group = "valves_specialties"
+    need = line.needs_data
+    if need is None:
+        if line.category in ("pipe", "fitting", "hanger") and (line.system or "UNKNOWN") == "UNKNOWN":
+            need = "no system"
+        elif line.category in ("pipe", "hanger") and line.size_in is None:
+            need = "no size"
+        elif line.category == "fitting" and line.size_in is None and line.size2_label is None:
+            need = "no size"
+        elif line.category == "fixture" and (line.item_type or "other") == "other" and line.description.startswith(
+                fixture_name("other")):
+            need = "type not known"
+        elif line.basis and re.search(r"\bassum", line.basis, re.I):
+            need = "height assumed" if line.item_type == RISER_TYPE else "assumed"
+    if group == line.group and need == line.needs_data:
+        return line
+    return line.model_copy(update={"group": group, "needs_data": need})
 
 
 # --------------------------------------------------------------- sheet checks
@@ -1323,6 +1690,35 @@ def _line_sort_key(line: TakeoffLine) -> tuple:
     return (category, system_rank, size_rank, line.existing, description)
 
 
+def _unique_descriptions(lines: list[TakeoffLine]) -> list[TakeoffLine]:
+    """Every line's description names it alone: lines that would read the same (a 4" 1/4 bend
+    in hub-and-spigot and one in no-hub cast iron; two hanger spacings on one pipe size) add
+    what tells them apart, the material first, then the size, the type and the tag, before
+    the system name."""
+    seen: dict[str, list[int]] = defaultdict(list)
+    for i, line in enumerate(lines):
+        seen[line.description].append(i)
+    out = list(lines)
+    for desc, idx in seen.items():
+        if len(idx) < 2:
+            continue
+        head, sep, tail = desc.rpartition(" — ")
+        if not sep:
+            head, tail = desc, ""
+        for parts in (("material",), ("material", "size2_label"), ("material", "size2_label", "item_type", "tag")):
+            texts = []
+            for i in idx:
+                extra = [str(getattr(lines[i], a)).replace("_", " ") for a in parts if getattr(lines[i], a, None)]
+                texts.append(", ".join([head, *extra]) + (f" — {tail}" if tail else ""))
+            if len(set(texts)) == len(texts):
+                break
+        else:
+            texts = [f"{t} ({k})" for k, t in enumerate(texts, start=1)]
+        for i, text in zip(idx, texts):
+            out[i] = lines[i].model_copy(update={"description": text})
+    return out
+
+
 def _summary(lines: Sequence[TakeoffLine]) -> TakeoffSummary:
     pipe = [line for line in lines if line.category == "pipe"]
     by_system: dict[str, float] = defaultdict(float)
@@ -1336,12 +1732,18 @@ def _summary(lines: Sequence[TakeoffLine]) -> TakeoffSummary:
             counts["coupling"] += int(round(line.quantity))  # computed, reported apart (like hangers)
         elif line.category in ("fitting", "fixture"):
             counts[line.category] += int(round(line.quantity))
+            if line.group == "valves_specialties":
+                counts["valves_specialties"] += int(round(line.quantity))
     return TakeoffSummary(
         total_pipe_ft=round(sum(line.quantity for line in pipe), 2),
         total_pipe_ft_with_waste=round(sum(line.quantity_with_waste for line in pipe), 2),
         fittings=counts["fitting"],
         fixtures=counts["fixture"],
         couplings=counts["coupling"],
+        valves_specialties=counts["valves_specialties"],
+        confirmed_pipe_ft=round(sum(line.quantity for line in pipe if not line.needs_data), 2),
+        needs_data_pipe_ft=round(sum(line.quantity for line in pipe if line.needs_data), 2),
+        needs_data_lines=sum(1 for line in lines if line.needs_data),
         by_system_ft={code: round(by_system[code], 2) for code in ordered},
         total_cost=round(sum(priced), 2) if priced else None,
     )

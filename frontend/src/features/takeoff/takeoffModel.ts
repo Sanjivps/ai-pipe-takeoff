@@ -106,6 +106,21 @@ export function isComputedCoupling(line: Pick<TakeoffLine, 'category' | 'item_ty
 }
 
 const COUPLING_KEY = 'coupling';
+/** Valves, unions and other in-line components, and specialties (cleanouts, drains, arresters). */
+export const VALVES_KEY = 'valves_specialties';
+
+/** Words for a fixture line's sub-category, where it is not a plain fixture. */
+export const SUBCATEGORY_LABELS: Record<string, string> = {
+  equipment: 'Equipment',
+  by_others: 'By others',
+};
+
+/** The group a line is listed in: computed couplings and valves & specialties apart. */
+function groupKey(line: TakeoffLine): string {
+  if (isComputedCoupling(line)) return COUPLING_KEY;
+  if (line.group === VALVES_KEY) return VALVES_KEY;
+  return line.category;
+}
 
 /** The footer of a category group: the glossary's "Measured pipe", else "Total <label>". */
 function totalLabel(key: string, label: string): string {
@@ -114,21 +129,23 @@ function totalLabel(key: string, label: string): string {
 
 /**
  * Group lines Category -> System. Categories follow `CATEGORY_ORDER` (unknown ones after,
- * in order of appearance); computed couplings get their own group right after Fittings, so
- * "Total fittings" and "Total couplings" match the project's Fittings and Couplings figures.
+ * in order of appearance); computed couplings get their own group right after Fittings, then
+ * Valves & specialties (valves and in-line components from the fittings, specialties such as
+ * cleanouts, drains and arresters from the fixtures: the server's `group`). The project's
+ * Fittings and Fixtures figures count the valves and specialties too.
  * Systems and lines keep the server's order.
  */
 export function groupTakeoffLines(lines: readonly TakeoffLine[]): CategoryGroup[] {
   const byKey = new Map<string, TakeoffLine[]>();
   for (const line of lines) {
-    const key = isComputedCoupling(line) ? COUPLING_KEY : line.category;
+    const key = groupKey(line);
     const bucket = byKey.get(key);
     if (bucket) bucket.push(line);
     else byKey.set(key, [line]);
   }
 
   const order: string[] = CATEGORY_ORDER.flatMap((c) =>
-    c === 'fitting' ? [c, COUPLING_KEY] : [c],
+    c === 'fitting' ? [c, COUPLING_KEY, VALVES_KEY] : [c],
   );
   const keys = [
     ...order.filter((k) => byKey.has(k)),
@@ -138,7 +155,12 @@ export function groupTakeoffLines(lines: readonly TakeoffLine[]): CategoryGroup[
   return keys.map((key) => {
     const categoryLines = byKey.get(key) ?? [];
     const category = categoryLines[0]!.category;
-    const label = key === COUPLING_KEY ? 'Couplings' : categoryLabel(category);
+    const label =
+      key === COUPLING_KEY
+        ? 'Couplings'
+        : key === VALVES_KEY
+          ? 'Valves & specialties'
+          : categoryLabel(category);
     const systems = new Map<string, SystemGroup>();
     for (const line of categoryLines) {
       const key = line.system ?? 'none';

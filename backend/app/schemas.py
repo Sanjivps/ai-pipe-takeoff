@@ -7,7 +7,7 @@ The frontend mirrors these in frontend/src/api/types.ts — keep them in sync.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -42,11 +42,30 @@ class MaterialRule(BaseModel):
     unit_cost_per_ft: float = 0.0  # optional pricing, 0 = not priced
 
 
+class HangerRule(BaseModel):
+    """Hanger spacing for a material (first rule whose words appear in the pipe's material and
+    whose size range holds the pipe's size wins; see ``app.takeoff.catalog.default_hanger_rules``)."""
+
+    name: str = Field(min_length=1, max_length=80)  # "Copper, 1-1/4\" and smaller"
+    #: Words looked for in the pipe's material (case-insensitive); empty = every material.
+    match: list[str] = Field(default_factory=list, max_length=20)
+    min_size_in: float = Field(default=0.0, ge=0.0, le=99.0)
+    max_size_in: float = Field(default=99.0, ge=0.0, le=99.0)
+    spacing_ft: float = Field(gt=0.0, le=100.0)  # one hanger per this many feet (ceil, no waste)
+    enabled: bool = True
+
+
 class ProjectSettings(BaseModel):
     waste_factor_pct: float = 10.0  # applied to pipe LF
     include_existing: bool = False  # include "(E)" existing pipe in material totals
     use_llm: bool = True  # use vision LLM assists when an API key is configured
-    hanger_spacing_ft: float = 8.0  # 0 disables hanger line items
+    # Hangers: the first matching ``hanger_rules`` entry sets the spacing per material and size
+    # (None = the defaults in app.takeoff.catalog, [] = one spacing for all pipe); pipe no rule
+    # covers uses ``hanger_spacing_ft``. 0 disables hanger line items altogether. Pipe below the
+    # slab gets none unless ``hangers_below_slab``.
+    hanger_spacing_ft: float = 8.0
+    hanger_rules: Optional[list[HangerRule]] = Field(default=None, max_length=30)
+    hangers_below_slab: bool = False
     fitting_unit_cost: dict[str, float] = Field(default_factory=dict)  # fitting type -> $/ea (optional)
     fixture_unit_cost: dict[str, float] = Field(default_factory=dict)  # fixture type -> $/ea (optional)
     materials: list[MaterialRule] = Field(default_factory=list)  # empty -> app.takeoff.catalog defaults
@@ -156,6 +175,10 @@ class JobOut(ORM):
     error: Optional[str] = None
     created_at: datetime
     finished_at: Optional[datetime] = None
+    # A finished drawing-set analysis: seconds per step ({"stages": {extract, title_blocks,
+    # legend, detect}, "sheets": [{sheet, page, seconds, stages: {views_scale, labels, pipes,
+    # fixtures, valves_risers, save}}], "seconds"}). None for other jobs and older runs.
+    timings: Optional[dict[str, Any]] = None
 
     @model_validator(mode="after")
     def _derive_step(self) -> "JobOut":
@@ -484,6 +507,16 @@ class TakeoffLine(BaseModel):
     # How a derived quantity was worked out: couplings ("ceil(23.80 LF / 10 ft) = 3 sticks + 14 fitting
     # ends"), vertical riser pipe ("WS-1: LEVEL 1 0'-0\" to LEVEL 2 14'-0\" = 14 LF").
     basis: Optional[str] = None
+    # Where an estimator lists the line when it is not its category's own list:
+    # "valves_specialties" (valves, unions and other in-line components; cleanouts, arresters,
+    # trap primers, mixing valves, backflow preventers ...). None = its category.
+    group: Optional[Literal["valves_specialties"]] = None
+    # Fixture lines: "fixture" | "equipment" | "specialty" | "by_others" (a connection to
+    # equipment furnished or installed by others).
+    subcategory: Optional[Literal["fixture", "equipment", "specialty", "by_others"]] = None
+    # Why the quantity is not confirmed yet ("no system", "no size", "height assumed" ...);
+    # None = confirmed. The summary totals the two apart.
+    needs_data: Optional[str] = None
 
 
 class TakeoffSummary(BaseModel):
@@ -492,6 +525,12 @@ class TakeoffSummary(BaseModel):
     fittings: int = 0  # counted fittings and components (computed couplings not included)
     fixtures: int = 0
     couplings: int = 0  # computed couplings (item_type "coupling" lines with a basis)
+    # valves and specialties (lines of group "valves_specialties"), counted within fittings / fixtures
+    valves_specialties: int = 0
+    # measured pipe whose lines need no more data, and the rest (no system, no size, assumed heights)
+    confirmed_pipe_ft: float = 0.0
+    needs_data_pipe_ft: float = 0.0
+    needs_data_lines: int = 0  # lines of any category with ``needs_data``
     by_system_ft: dict[str, float] = Field(default_factory=dict)
     total_cost: Optional[float] = None
     # counted items the viewer still flags (the takeoff's "items still need review" warning and

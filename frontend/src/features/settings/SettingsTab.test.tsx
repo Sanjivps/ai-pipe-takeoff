@@ -235,6 +235,7 @@ describe('SettingsTab', () => {
       specs: 1400,
       vertical: 1700,
       couplings: 2050,
+      hangers: 2300,
       template: 2500,
       pricing: 2800,
     };

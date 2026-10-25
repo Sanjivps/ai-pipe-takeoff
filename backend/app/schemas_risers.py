@@ -112,9 +112,13 @@ class CouplingRule(BaseModel):
 
 
 def default_coupling_rules() -> list[CouplingRule]:
-    """No-hub cast iron: one band per stick plus one per fitting end; copper, steel and
-    plastic: one coupling per stick (sticks = ceil(LF / stick), no waste factor)."""
+    """Hub-and-spigot cast iron: none (its joints are gaskets in the hubs, priced with the pipe and
+    fittings; it comes first because its name also says cast iron); no-hub cast iron: one band
+    per stick plus one per fitting end; copper, steel and plastic: one coupling per stick
+    (sticks = ceil(LF / stick), no waste factor)."""
     return [
+        CouplingRule(name="Hub-and-spigot cast iron (gasket joints)",
+                     match=["HUB & SPIGOT", "HUB AND SPIGOT", "HUB-AND-SPIGOT", "CI_HUB"], per_stick=False),
         CouplingRule(name="No-hub cast iron", match=["NO-HUB", "NO HUB", "NOHUB", "CISPI", "CAST IRON", "CI_NOHUB"],
                      stick_length_ft=10.0, per_fitting_end=True),
         CouplingRule(name="Copper", match=["COPPER", "CU_", "TYPE L", "TYPE K", "TYPE M", "ACR"]),

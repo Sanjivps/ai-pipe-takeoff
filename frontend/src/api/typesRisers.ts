@@ -116,6 +116,18 @@ export interface CouplingRule {
   enabled?: boolean;
 }
 
+/** Hanger spacing for a material (first rule whose words appear in the material and whose size range holds the pipe wins). */
+export interface HangerRule {
+  name: string;
+  /** Words looked for in the pipe's material; empty = every material. */
+  match: string[];
+  min_size_in?: number;
+  max_size_in?: number;
+  /** One hanger per this many feet (rounded up, no waste). */
+  spacing_ft: number;
+  enabled?: boolean;
+}
+
 /** One riser measured floor to floor (`GET /projects/{pid}/risers`). */
 export interface RiserRunOut {
   key: string;
@@ -150,6 +162,15 @@ export interface RiserReport {
 /** Default coupling rules (mirror of `default_coupling_rules()`), shown when a project has none. */
 export const DEFAULT_COUPLING_RULES: CouplingRule[] = [
   {
+    // gasket joints in the hubs, priced with the pipe and fittings: no couplings
+    name: 'Hub-and-spigot cast iron (gasket joints)',
+    match: ['HUB & SPIGOT', 'HUB AND SPIGOT', 'HUB-AND-SPIGOT', 'CI_HUB'],
+    stick_length_ft: null,
+    per_stick: false,
+    per_fitting_end: false,
+    enabled: true,
+  },
+  {
     name: 'No-hub cast iron',
     match: ['NO-HUB', 'NO HUB', 'NOHUB', 'CISPI', 'CAST IRON', 'CI_NOHUB'],
     stick_length_ft: 10,
@@ -182,6 +203,25 @@ export const DEFAULT_COUPLING_RULES: CouplingRule[] = [
     enabled: true,
   },
 ];
+
+const COPPER_WORDS = ['COPPER', 'CU_', 'TYPE L', 'TYPE K', 'TYPE M', 'ACR'];
+
+/**
+ * Default hanger spacing (mirror of `catalog.default_hanger_rules()`): the International
+ * Plumbing Code's maximum horizontal spacing (Table 308.5), shown when a project has none.
+ */
+export const DEFAULT_HANGER_RULES: HangerRule[] = [
+  { name: 'Cast iron', match: ['CAST IRON', 'CISPI', 'NO-HUB', 'CI_'], spacing_ft: 10 },
+  { name: 'Copper, 1-1/4" and smaller', match: COPPER_WORDS, max_size_in: 1.25, spacing_ft: 6 },
+  { name: 'Copper, 1-1/2" and larger', match: COPPER_WORDS, min_size_in: 1.25, spacing_ft: 10 },
+  { name: 'CPVC, 1" and smaller', match: ['CPVC'], max_size_in: 1, spacing_ft: 3 },
+  { name: 'CPVC, 1-1/4" and larger', match: ['CPVC'], min_size_in: 1, spacing_ft: 4 },
+  { name: 'PVC and ABS', match: ['PVC', 'ABS'], spacing_ft: 4 },
+  { name: 'Steel', match: ['STEEL', 'STL', 'GALV'], spacing_ft: 12 },
+  { name: 'PEX', match: ['PEX'], spacing_ft: 2.67 },
+  { name: 'Polypropylene, 1" and smaller', match: ['POLYPROPYLENE', 'PP-R'], max_size_in: 1, spacing_ft: 2.67 },
+  { name: 'Polypropylene, 1-1/4" and larger', match: ['POLYPROPYLENE', 'PP-R'], min_size_in: 1, spacing_ft: 4 },
+].map((r) => ({ min_size_in: 0, max_size_in: 99, enabled: true, ...r }));
 
 /** Fitting types that are in-line components (mirror of `app.systems.COMPONENT_TYPES`). */
 export const COMPONENT_TYPES: readonly string[] = [

@@ -16,6 +16,7 @@
 
 import type {
   CouplingRule,
+  HangerRule,
   LevelOut,
   LevelSetting,
   RiserInfo,
@@ -24,6 +25,7 @@ import type {
 
 export type {
   CouplingRule,
+  HangerRule,
   LevelOut,
   LevelSetting,
   RiserInfo,
@@ -138,8 +140,15 @@ export interface ProjectSettings {
   include_existing: boolean;
   /** Use vision-LLM assists when an API key is configured. */
   use_llm: boolean;
-  /** 0 disables hanger line items. */
+  /** Spacing for pipe no hanger rule covers; 0 disables hanger line items altogether. */
   hanger_spacing_ft: number;
+  /**
+   * Hanger spacing per material and size (first match wins). null / absent = the defaults
+   * (`DEFAULT_HANGER_RULES`); [] = `hanger_spacing_ft` for all pipe.
+   */
+  hanger_rules?: HangerRule[] | null;
+  /** Count hangers on pipe below the slab (default off: buried pipe is bedded, not hung). */
+  hangers_below_slab?: boolean;
   /** fitting type -> $/ea */
   fitting_unit_cost: Record<string, number>;
   /** fixture type -> $/ea */
@@ -321,6 +330,15 @@ export interface JobOut {
   steps?: number | null;
   created_at: IsoDateTime;
   finished_at: IsoDateTime | null;
+  /** A finished drawing-set analysis: seconds per step and per sheet (diagnostics). */
+  timings?: JobTimings | null;
+}
+
+export interface JobTimings {
+  /** extract, title_blocks, legend, detect */
+  stages: Record<string, number>;
+  sheets: { sheet: string; page: number; seconds: number; stages: Record<string, number> }[];
+  seconds?: number;
 }
 
 export interface UploadResult {
@@ -703,7 +721,16 @@ export interface TakeoffLine {
    * fitting ends"), vertical riser pipe ("WS-1: LEVEL 1 0'-0\" to LEVEL 2 14'-0\" = 14 LF").
    */
   basis?: string | null;
+  /** The list an estimator puts the line in when not its category's: valves and specialties. */
+  group?: TakeoffGroup | null;
+  /** Fixture lines: fixture, equipment, specialty or a connection to equipment by others. */
+  subcategory?: FixtureSubcategory | null;
+  /** Why the quantity is not confirmed yet ("no system", "no size", "height assumed"). */
+  needs_data?: string | null;
 }
+
+export type TakeoffGroup = 'valves_specialties';
+export type FixtureSubcategory = 'fixture' | 'equipment' | 'specialty' | 'by_others';
 
 /** One drawing item behind a takeoff line (traceability). */
 export interface ItemRef {
@@ -726,6 +753,13 @@ export interface TakeoffSummary {
   total_cost: number | null;
   /** Counted items the viewer still flags (the "items still need review" warning). */
   items_to_review?: number;
+  /** Valves and specialties (lines of group `valves_specialties`), within fittings / fixtures. */
+  valves_specialties?: number;
+  /** Measured pipe on lines that need no more data, and the rest. */
+  confirmed_pipe_ft?: number;
+  needs_data_pipe_ft?: number;
+  /** Lines of any category with `needs_data`. */
+  needs_data_lines?: number;
 }
 
 export interface Takeoff {

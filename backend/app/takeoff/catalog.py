@@ -35,6 +35,32 @@ UNKNOWN                Unspecified                            20          Classi
 No prices are shipped (``unit_cost_per_ft = 0`` means "not priced"): material
 pricing is volatile and regional, so the estimator enters it per project.
 
+Hanger spacing (:func:`default_hanger_rules`)
+---------------------------------------------
+Horizontal hanger spacing per material, from the International Plumbing Code (Table 308.5,
+maximum horizontal spacing). They are code maxima, so a project specification that hangs pipe
+closer (MSS SP-58 tables, "within 18 inches of each joint") is entered in Settings; the
+client's own rule is client question Q12. Pipe below the slab is bedded, not hung: it gets
+no hangers unless ``ProjectSettings.hangers_below_slab``. A hanger line is
+``ceil(LF / spacing)`` per system, size and material, on the LF without waste.
+
+=================================  ===========  ==============================================
+Material (words in its name)       Spacing      Notes
+=================================  ===========  ==============================================
+Cast iron (no-hub, hub & spigot)   10 ft        IPC: 5 ft, 10 ft where 10 ft lengths are
+                                                installed (CISPI 301 / ASTM A74 come in 10 ft)
+Copper, 1-1/4" and smaller         6 ft         Copper and copper-alloy tubing
+Copper, 1-1/2" and larger          10 ft
+CPVC, 1" and smaller               3 ft
+CPVC, 1-1/4" and larger            4 ft
+PVC, ABS                           4 ft
+Steel (black, galvanized)          12 ft
+PEX                                2.67 ft      32 inches
+Polypropylene, 1" and smaller      2.67 ft
+Polypropylene, 1-1/4" and larger   4 ft
+anything else                      ``hanger_spacing_ft`` (8 ft by default)
+=================================  ===========  ==============================================
+
 Matching semantics (:func:`material_for`)
 -----------------------------------------
 * Rules are scanned in order and the **first match wins**, so specific rules go
@@ -53,13 +79,15 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from app.schemas import MaterialRule
+from app.schemas import HangerRule, MaterialRule
 
 __all__ = [
     "DEFAULT_STICK_LENGTH_FT",
     "UNSPECIFIED_MATERIAL",
+    "default_hanger_rules",
     "default_materials",
     "find_rule_by_material",
+    "hanger_rule_for",
     "known_material_rule",
     "material_for",
 ]
@@ -166,3 +194,43 @@ def known_material_rule(material: str, system: str | None = None) -> MaterialRul
     if code is None or stick is None:
         return None
     return MaterialRule(system=_norm(system) or "UNKNOWN", material=material.strip(), stick_length_ft=stick)
+
+
+def default_hanger_rules() -> list[HangerRule]:
+    """A fresh copy of the default hanger spacing rules (see the module docstring); CPVC comes
+    before PVC because its name contains PVC."""
+    return [
+        HangerRule(name="Cast iron", match=["CAST IRON", "CISPI", "NO-HUB", "CI_"], spacing_ft=10.0),
+        HangerRule(name='Copper, 1-1/4" and smaller', match=["COPPER", "CU_", "TYPE L", "TYPE K", "TYPE M", "ACR"],
+                   max_size_in=1.25, spacing_ft=6.0),
+        HangerRule(name='Copper, 1-1/2" and larger', match=["COPPER", "CU_", "TYPE L", "TYPE K", "TYPE M", "ACR"],
+                   min_size_in=1.25, spacing_ft=10.0),
+        HangerRule(name='CPVC, 1" and smaller', match=["CPVC"], max_size_in=1.0, spacing_ft=3.0),
+        HangerRule(name='CPVC, 1-1/4" and larger', match=["CPVC"], min_size_in=1.0, spacing_ft=4.0),
+        HangerRule(name="PVC and ABS", match=["PVC", "ABS"], spacing_ft=4.0),
+        HangerRule(name="Steel", match=["STEEL", "STL", "GALV"], spacing_ft=12.0),
+        HangerRule(name="PEX", match=["PEX"], spacing_ft=2.67),
+        HangerRule(name='Polypropylene, 1" and smaller', match=["POLYPROPYLENE", "PP-R"], max_size_in=1.0,
+                   spacing_ft=2.67),
+        HangerRule(name='Polypropylene, 1-1/4" and larger', match=["POLYPROPYLENE", "PP-R"], min_size_in=1.0,
+                   spacing_ft=4.0),
+    ]
+
+
+def hanger_rule_for(material: str | None, size_in: float | None,
+                    rules: Sequence[HangerRule]) -> HangerRule | None:
+    """The first enabled rule whose words appear in ``material`` (a rule without words takes
+    every material) and whose size range holds ``size_in`` (an unsized pipe takes the first
+    rule of its material). A size on a boundary belongs to the first rule that lists it, so a
+    split is written as ``max_size_in=1.25`` then ``min_size_in=1.25``."""
+    name = (material or "").upper()
+    size = size_in if size_in is not None and math.isfinite(size_in) and size_in > 0 else None
+    for rule in rules:
+        if not rule.enabled:
+            continue
+        words = [w.strip().upper() for w in rule.match if w.strip()]
+        if words and not any(w in name for w in words):
+            continue
+        if size is None or rule.min_size_in <= size <= rule.max_size_in:
+            return rule
+    return None

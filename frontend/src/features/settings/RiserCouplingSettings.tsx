@@ -7,12 +7,14 @@
  *   gives. Every riser that still cannot be measured is listed with the reason.
  * - `CouplingSettings`: couplings on / off and the rule per material (words to look for in
  *   the material, stick length, one per stick, plus one per fitting end).
+ * - `HangerSettings`: hanger spacing per material and size (code maxima by default), or one
+ *   spacing for all pipe; hangers on pipe below the slab on / off.
  */
 import { Plus, Trash2, X } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
 
-import type { CouplingRule, LevelSetting } from '@/api/types';
-import { DEFAULT_COUPLING_RULES } from '@/api/typesRisers';
+import type { CouplingRule, HangerRule, LevelSetting } from '@/api/types';
+import { DEFAULT_COUPLING_RULES, DEFAULT_HANGER_RULES } from '@/api/typesRisers';
 import { Button, Callout, Field, IconButton, Input, NumberInput, Switch } from '@/components/ui';
 import { useRiserReport } from '@/features/risers/api';
 import { cn } from '@/lib/cn';
@@ -286,6 +288,136 @@ export function CouplingSettings({
           <p className="border-t border-line px-4 py-3 text-xs text-ink-subtle">
             A rule applies to materials containing any of its words. An empty stick length (—) uses
             the stick length from Materials. A material that no rule matches gets no couplings.
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const sizeText = (inches: number) => {
+  const whole = Math.floor(inches);
+  const frac = inches - whole;
+  const eighths = Math.round(frac * 8);
+  const part = eighths === 0 ? '' : eighths % 2 === 0 ? (eighths % 4 === 0 ? '1/2' : `${eighths / 2}/4`) : `${eighths}/8`;
+  return whole && part ? `${whole}-${part}"` : whole ? `${whole}"` : `${part}"`;
+};
+
+/** "All sizes", "Up to 1-1/4"", "Over 1-1/4"", "1" to 2"". */
+function sizeRange(r: HangerRule): string {
+  const lo = r.min_size_in ?? 0;
+  const hi = r.max_size_in ?? 99;
+  if (lo <= 0 && hi >= 99) return 'All sizes';
+  if (lo <= 0) return `Up to ${sizeText(hi)}`;
+  if (hi >= 99) return `Over ${sizeText(lo)}`;
+  return `${sizeText(lo)} to ${sizeText(hi)}`;
+}
+
+export function HangerSettings({
+  rules,
+  belowSlab,
+  fallbackFt,
+  readOnly,
+  onRules,
+  onBelowSlab,
+}: {
+  /** null / undefined = the defaults; [] = one spacing for all pipe. */
+  rules: HangerRule[] | null | undefined;
+  belowSlab: boolean;
+  /** The project's single spacing (Takeoff defaults): pipe no rule covers. */
+  fallbackFt: number;
+  readOnly: boolean;
+  onRules: (rules: HangerRule[] | null) => void;
+  onBelowSlab: (on: boolean) => void;
+}) {
+  const perMaterial = rules == null || rules.length > 0;
+  const shown = rules == null || rules.length === 0 ? DEFAULT_HANGER_RULES : rules;
+  const edit = (i: number, patch: Partial<HangerRule>) =>
+    onRules(shown.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  const fallback = fallbackFt > 0 ? `${formatNumber(fallbackFt)} ft` : 'none (hangers off)';
+  return (
+    <div className="flex flex-col">
+      <div className="flex flex-col gap-4 p-4">
+        <Switch
+          checked={perMaterial}
+          onCheckedChange={(on) => onRules(on ? null : [])}
+          disabled={readOnly}
+          label="Space hangers per material"
+          description={`Code maximum spacing per material and size (International Plumbing Code, Table 308.5) unless you change it. Off: every pipe at the hanger spacing in Takeoff defaults (${fallback}).`}
+        />
+        <Switch
+          checked={belowSlab}
+          onCheckedChange={onBelowSlab}
+          disabled={readOnly}
+          label="Hang pipe below the slab"
+          description="Off: pipe drawn below the floor (the legend’s below-floor line type, or a plan titled below grade) is bedded and gets no hangers."
+        />
+      </div>
+      {perMaterial ? (
+        <div className="overflow-x-auto border-t border-line duration-base animate-in fade-in-0">
+          <table className="w-full text-sm" aria-label="Hanger spacing rules">
+            <thead>
+              <tr className="whitespace-nowrap bg-subtle text-left text-xs text-ink-muted">
+                <th className="h-8 px-4 font-medium">Rule</th>
+                <th className="h-8 px-2 font-medium">Material contains</th>
+                <th className="h-8 px-2 font-medium">Sizes</th>
+                <th className="h-8 px-2 font-medium">Spacing</th>
+                <th className="h-8 px-4 font-medium">On</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r, i) => (
+                <tr
+                  key={i}
+                  className="border-t border-line align-top [&:hover>td]:bg-subtle [&>td]:transition-colors [&>td]:duration-fast"
+                >
+                  <td className="whitespace-nowrap px-4 pb-2 pt-3 font-medium leading-5 text-ink">
+                    {r.name}
+                  </td>
+                  <td className="min-w-64 px-2 py-2">
+                    <KeywordsInput
+                      label={`${r.name}: words in the material`}
+                      words={r.match}
+                      disabled={readOnly}
+                      onChange={(match) => edit(i, { match })}
+                    />
+                  </td>
+                  <td className="whitespace-nowrap px-2 pb-2 pt-3 leading-5 text-ink-muted">
+                    {sizeRange(r)}
+                  </td>
+                  <td className="w-32 px-2 py-2">
+                    <NumberInput
+                      size="sm"
+                      aria-label={`${r.name}: spacing`}
+                      disabled={readOnly}
+                      value={r.spacing_ft}
+                      min={0.5}
+                      max={100}
+                      precision={2}
+                      suffix="ft"
+                      allowEmpty={false}
+                      onChange={(v) => edit(i, { spacing_ft: v ?? r.spacing_ft })}
+                    />
+                  </td>
+                  <td className="px-4 py-2">
+                    <div className="flex h-7 items-center">
+                      <Switch
+                        size="sm"
+                        aria-label={`${r.name}: on`}
+                        checked={r.enabled !== false}
+                        disabled={readOnly}
+                        onCheckedChange={(v) => edit(i, { enabled: v })}
+                      />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="border-t border-line px-4 py-3 text-xs text-ink-subtle">
+            The first rule whose words are in the pipe’s material and whose sizes hold its size sets
+            the spacing: one hanger per that many feet of pipe, rounded up, before waste. A
+            material no rule matches uses the hanger spacing in Takeoff defaults ({fallback}).
           </p>
         </div>
       ) : null}

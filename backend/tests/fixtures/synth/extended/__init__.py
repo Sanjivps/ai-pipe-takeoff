@@ -86,6 +86,13 @@ Conventions
   elbows included). ``extended.couplings {rule, rows[{material, system, size_in, plan_lf,
   vertical_lf, total_lf, stick_ft, sticks, fitting_ends, couplings, basis}],
   by_material_system_size, total}``; ``basis`` is the human-readable derivation.
+* **Fitting materials and hangers** (Track I). Every fitting has ``material``: its pipe's (the
+  P3.0 rule at its level; riser-view fittings above grade); ``extended
+  .fittings_by_material_type_system_size`` counts the counted new ones. ``extended.hangers``:
+  counted new plan pipe ABOVE grade per (material, system, size), ``ceil(LF / spacing)`` with
+  ``common.HANGER_SPACING`` (IPC Table 308.5 maxima: cast iron 10 ft, PVC 4 ft, copper 6 ft to
+  1-1/4" and 10 ft above, steel 12 ft); pipe below grade (under the slab) gets none
+  (``below_grade_lf_not_hung``); vertical risers get none (riser clamps, client Q10).
 * **Notes.** ``extra.notes_blocks[] {heading, kind ('general'|'keyed'), bbox, items[{number,
   text}]}`` and ``extra.keyed_notes[] {number, text, view_index, hex_bbox, target}``: the
   hexagon ``number`` on the plan maps to the keyed block item with the same number on the

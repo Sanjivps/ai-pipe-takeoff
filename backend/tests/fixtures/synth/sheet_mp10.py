@@ -76,11 +76,21 @@ EXTRA_LINE_TYPES: list[tuple[str, str, Optional[str]]] = [
 ]
 
 
+#: The sanitary rows with RenderOptions.below_floor_linetype.
+BELOW_FLOOR_TYPES: list[tuple[str, str, Optional[str]]] = [
+    ("SAN", "WASTE PIPING - ABOVE FLOOR (W)", None),
+    ("SAN", "WASTE PIPING - BELOW FLOOR (W)", None),
+]
+
+
 def build(sc: "SheetContext") -> None:
     area = frame(sc, SHEET_NUMBER, TITLE_LINES)
     x0, y0 = area[0] + 40.0, area[1] + 40.0
     extra = EXTRA_LINE_TYPES if sc.opts.legend_extra_systems else []
-    line_types = _line_types(sc, x0, y0, LINE_TYPES + extra)
+    types = LINE_TYPES
+    if sc.opts.below_floor_linetype:  # the sanitary row as an above / below floor pair, one pen
+        types = [r for t in LINE_TYPES for r in (BELOW_FLOOR_TYPES if t[0] == "SAN" else [t])]
+    line_types = _line_types(sc, x0, y0, types + extra)
     _materials(sc, x0, y0 + 330.0 + 26.0 * len(extra))
     symbols = _symbols(sc, x0 + 560.0, y0)
     _mounting_heights(sc, x0 + 560.0, y0 + 360.0)
@@ -113,12 +123,16 @@ def _line_types(sc: "SheetContext", x: float, y: float,
     sample_len = 96.0
     for system, label, abbr in types:
         pen = sc.pen(f"pipe:{system}")
+        if "ABOVE FLOOR" in label:  # the same pen, solid
+            pen = type(pen)(pen.width, pen.color, (), pen.layer)
         if abbr:
             tw = text_width(abbr, 7.0) + 6.0
             mid = x + sample_len / 2
             cv.polyline([(x, y), (mid - tw / 2, y)], pen)
             cv.polyline([(mid + tw / 2, y), (x + sample_len, y)], pen)
             cv.text((mid, y), abbr, 7.0, anchor="c", valign="mid", role="label", real=True)
+        elif sc.opts.below_floor_linetype and sc.opts.exploded and pen.dashes:
+            cv.pipe([(x, y), (x + sample_len, y)], pen)  # printed like the plans: loose dashes
         else:
             cv.polyline([(x, y), (x + sample_len, y)], pen)
         cv.text((x + sample_len + 16.0, y), label, 7.0, valign="mid", role="legend")

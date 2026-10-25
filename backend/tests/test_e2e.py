@@ -392,7 +392,7 @@ def test_exports_are_valid(client, runs):
     r = client.get(f"/api/projects/{pid}/export.xlsx")
     assert r.status_code == 200
     wb = load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Fixtures", "Hangers", "By Sheet", "Sheets", "Items"]
+    assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Valves & Specialties", "Fixtures", "Hangers", "By Sheet", "Sheets", "Items"]
     by_sheet = [row for row in wb["By Sheet"].iter_rows(min_row=2, values_only=True) if row[0]]
     assert {row[0] for row in by_sheet} == {"P1.0A", "P1.0B", "P1.1", "M1.0"}
     pipe_rows = sum(row[7] for row in by_sheet if row[2] == "Pipe")

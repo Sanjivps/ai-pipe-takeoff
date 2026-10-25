@@ -223,6 +223,8 @@ def pipe_out(p: Pipe) -> PipeOut:
         # drawing-derived material: the label as written (resolved in the takeoff, app.services.materials)
         material_label=(p.meta or {}).get("material_text") if isinstance(p.meta, dict) else None,
         material_source="Estimator" if p.material else None,
+        # drawn in the legend's below-floor line type (app.pipeline.materials.mark_below_floor)
+        location="below_grade" if isinstance(p.meta, dict) and p.meta.get("below_floor") else None,
     )
 
 

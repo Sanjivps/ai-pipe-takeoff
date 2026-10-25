@@ -471,11 +471,41 @@ def _line_types(ctx: _Ctx, regions: Optional[Sequence[BBox]], used_runs: set[int
         style = _dominant_style(ctx, p.seg_ids)
         width = ctx.page.styles.get(style).width if style in (ctx.page.styles or {}) else 1.0
         hw = max(float(width or 0.0) / 2.0, 0.5)
+        gaps, drawn = _sample_dashes(ctx, p)
         out.append(LegendLineType(system=system, label=desc, bbox=_rb((p.x0, p.y - hw, p.x1, p.y + hw)), style=style,
-                                  abbreviation=abbr, page=ctx.page.index))
+                                  abbreviation=abbr, page=ctx.page.index, dash_gaps=gaps, dash_pieces=drawn))
         used_runs.add(di)
         used_runs.update(p.inline)
     return out
+
+
+def _sample_dashes(ctx: _Ctx, p: _Piece) -> tuple[list[float], list[float]]:
+    """(breaks, drawn pieces) along a sample, in pt from left to right, leaving out the break its
+    inline abbreviation sits in: ``([], [35.0])`` for a solid sample, ``([1.2, 1.2], [9.4, 5.6, 9.4])``
+    for a linetype printed as loose dashes (app.pipeline.materials reads below-floor runs by it)."""
+    spans = sorted((min(float(ctx.seg_xy[k][0]), float(ctx.seg_xy[k][2])),
+                    max(float(ctx.seg_xy[k][0]), float(ctx.seg_xy[k][2]))) for k in p.seg_ids)
+    merged: list[list[float]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1] + 0.05:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    text = [(ctx.runs[i].bbox[0] - 0.5, ctx.runs[i].bbox[2] + 0.5) for i in p.inline]
+    gaps: list[float] = []
+    pieces: list[float] = []
+    run = merged[0][1] - merged[0][0] if merged else 0.0
+    for (a0, a1), (b0, b1) in zip(merged, merged[1:]):
+        if any(t0 < b0 and t1 > a1 for t0, t1 in text):  # the abbreviation's break: not the pattern
+            pieces.append(run)
+            run = b1 - b0
+            continue
+        pieces.append(run)
+        gaps.append(round(b0 - a1, 2))
+        run = b1 - b0
+    if merged:
+        pieces.append(run)
+    return gaps, [round(x, 2) for x in pieces]
 
 
 def _dominant_style(ctx: _Ctx, seg_ids: Sequence[int]) -> Optional[str]:
