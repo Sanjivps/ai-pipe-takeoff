@@ -8,8 +8,10 @@
 #   deploy/ctl.sh backups            list the backups on the server
 #   deploy/ctl.sh fetch <archive>    copy an archive back from the off-site remote
 #   deploy/ctl.sh restore <archive>  replace ALL data with a backup (asks first; backs up first)
-#   deploy/ctl.sh upgrade [--pull]   backup, (git pull), rebuild, restart; keeps the old image
-#   deploy/ctl.sh rollback           go back to the image from before the last upgrade
+#   deploy/ctl.sh upgrade [<tag>]    backup, check out the latest release tag (or <tag>), rebuild,
+#                                    restart; keeps the old image (--no-checkout: rebuild as is)
+#   deploy/ctl.sh releases           list the release tags (newest first) and the one running
+#   deploy/ctl.sh rollback           go back to the image (and code) from before the last upgrade
 #   deploy/ctl.sh reset-password <email>   temporary password for a locked-out user
 #   deploy/ctl.sh down               stop everything (data volumes are kept)
 #   deploy/ctl.sh compose <args...>  any other docker compose command
@@ -63,6 +65,35 @@ build() {
     APP_REVISION="$rev" compose build app
 }
 
+# --- releases (git tags vMAJOR.MINOR.PATCH on the checkout in $ROOT) -------------------------
+is_git() { git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
+# Where the upgrade records the code it replaced, for rollback (inside .git: never committed).
+prev_ref_file() {
+    local p
+    p="$(git -C "$ROOT" rev-parse --git-path estimator-previous-ref)"
+    case "$p" in /*) echo "$p" ;; *) echo "$ROOT/$p" ;; esac
+}
+current_release() { git -C "$ROOT" describe --tags --always 2>/dev/null || echo unknown; }
+# Release tags, newest first; pre-releases (v1.2.0-rc1) are left out of the default.
+release_tags() { git -C "$ROOT" tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- '-' || true; }
+require_clean() {
+    local changed
+    changed="$(git -C "$ROOT" status --porcelain --untracked-files=no)"
+    [ -z "$changed" ] || die "the checkout in $ROOT has local changes to tracked files; commit, stash or discard them first:
+$changed"
+}
+# Check out a tag or commit (detached) or a branch name, as recorded by upgrade.
+checkout_ref() {
+    if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$1"; then
+        git -C "$ROOT" checkout --quiet "$1"
+    else
+        git -C "$ROOT" -c advice.detachedHead=false checkout --quiet --detach "$1"
+    fi
+}
+
+# One block, parsed in full before it runs: upgrade and rollback check out other code, which
+# rewrites this file while it runs.
+{
 cmd="${1:-help}"; shift || true
 case "$cmd" in
     up)
@@ -123,27 +154,83 @@ case "$cmd" in
         wait_healthy
         echo "Restored $archive. Everyone signs in again."
         ;;
+    releases)
+        is_git || die "$ROOT is not a git checkout: releases are git tags"
+        git -C "$ROOT" fetch --quiet --tags || echo "warning: could not fetch tags; showing the local ones" >&2
+        echo "running code: $(current_release)"
+        git -C "$ROOT" tag -l 'v[0-9]*' --sort=-v:refname | head -n 20
+        ;;
     upgrade)
-        if [ "${1:-}" = "--pull" ]; then
-            git -C "$ROOT" pull --ff-only
+        target="" checkout=1
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --no-checkout) checkout=0 ;;
+                --pull) ;;  # older name for the default (latest release tag)
+                -*) die "usage: ctl.sh upgrade [<tag>] [--no-checkout]" ;;
+                *) [ -z "$target" ] || die "usage: ctl.sh upgrade [<tag>] [--no-checkout]"; target="$1" ;;
+            esac
+            shift
+        done
+        if [ "$checkout" = 1 ] && ! is_git; then
+            echo "$ROOT is not a git checkout: rebuilding the files as they are (--no-checkout)."
+            [ -z "$target" ] || die "cannot check out $target without git; copy that release here and run 'ctl.sh upgrade --no-checkout'"
+            checkout=0
+        fi
+        [ "$checkout" = 1 ] || [ -z "$target" ] || die "--no-checkout and a tag cannot be combined"
+        prev_ref=""
+        if [ "$checkout" = 1 ]; then
+            # Resolve the release before anything changes, so a typo or no network costs nothing.
+            require_clean
+            git -C "$ROOT" fetch --quiet --tags || die "could not fetch release tags from $(git -C "$ROOT" remote get-url origin 2>/dev/null || echo 'the remote'): nothing was changed"
+            if [ -z "$target" ]; then
+                target="$(release_tags | head -n 1)"
+                [ -n "$target" ] || die "no release tags (v1.2.3) found: nothing was changed. 'ctl.sh upgrade --no-checkout' rebuilds the current code"
+            fi
+            git -C "$ROOT" rev-parse --quiet --verify "refs/tags/$target^{commit}" >/dev/null \
+                || die "no release tag '$target' (ctl.sh releases lists them): nothing was changed"
+            prev_ref="$(git -C "$ROOT" symbolic-ref --quiet --short HEAD || git -C "$ROOT" rev-parse HEAD)"
+            echo "Upgrading $(current_release) -> $target"
+            if [ "$(git -C "$ROOT" rev-parse "refs/tags/$target^{commit}")" != "$(git -C "$ROOT" rev-parse HEAD)" ] \
+                && git -C "$ROOT" merge-base --is-ancestor "refs/tags/$target" HEAD; then
+                echo "warning: $target is older than the running code. The database is not migrated back:" \
+                     "if the older version does not start, restore a backup from when it ran." >&2
+            fi
         fi
         echo "Backup before upgrading ..."
         compose run --rm --no-deps -e BACKUP_KEEP=0 backup estimator-backup-loop once || die "backup failed: not upgrading"
         if docker image inspect "$(image)" >/dev/null 2>&1; then
             docker tag "$(image)" "${ESTIMATOR_PREVIOUS_IMAGE:-estimator:previous}"
         fi
-        build
+        if [ -n "$prev_ref" ]; then
+            echo "$prev_ref" > "$(prev_ref_file)"
+            checkout_ref "refs/tags/$target^{commit}"
+        fi
+        if ! build; then
+            if [ -n "$prev_ref" ]; then
+                checkout_ref "$prev_ref"
+                rm -f "$(prev_ref_file)"
+            fi
+            die "the build failed: the site still runs the previous version, the code is back on $(current_release)"
+        fi
         compose up -d --remove-orphans
         if wait_healthy; then
-            echo "Upgraded to $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'the new build')."
+            echo "Upgraded to $(current_release)."
             docker image prune -f >/dev/null || true
         else
-            die "the new version is not healthy: 'deploy/ctl.sh rollback' returns to the previous image"
+            die "the new version is not healthy: 'deploy/ctl.sh rollback' returns to the previous image and code"
         fi
         ;;
     rollback)
         prev="${ESTIMATOR_PREVIOUS_IMAGE:-estimator:previous}"
         docker image inspect "$prev" >/dev/null 2>&1 || die "no previous image ($prev) to roll back to"
+        if is_git && [ -f "$(prev_ref_file)" ]; then
+            # Put the code back too, so compose file and a later 'ctl.sh up' match the old image.
+            require_clean
+            prev_ref="$(cat "$(prev_ref_file)")"
+            checkout_ref "$prev_ref"
+            rm -f "$(prev_ref_file)"
+            echo "Code back on $(current_release)."
+        fi
         docker tag "$prev" "$(image)"
         compose up -d --no-build --remove-orphans
         wait_healthy
@@ -157,6 +244,8 @@ case "$cmd" in
         compose "$@"
         ;;
     help|-h|--help|*)
-        sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
         ;;
 esac
+exit
+}
