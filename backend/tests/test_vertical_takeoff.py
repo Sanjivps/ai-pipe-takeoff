@@ -170,12 +170,15 @@ def test_fitting_totals_agree_with_computed_couplings_reported_apart():
     ws = wb["Fittings"]
     total = next(row for row in ws.iter_rows() if row[0].value == "Total")
     qty_col = next(c for c in range(1, ws.max_column + 1) if ws.cell(row=1, column=c).value == "Qty (EA)")
-    assert summary["Fittings (EA)"] + summary["Couplings, computed (EA)"] == total[qty_col - 1].value == 10
+    # the ball valve is listed on the Valves & Specialties tab (still a fitting in the summary)
+    assert summary["Fittings (EA)"] + summary["Couplings, computed (EA)"] == total[qty_col - 1].value == 9
+    assert summary["Valves & specialties (EA)"] == 1
     ws = wb["Sheets"]
     head = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
     rows = [dict(zip(head, (ws.cell(row=r, column=c).value for c in range(1, ws.max_column + 1))))
             for r in range(2, ws.max_row + 1)]
-    assert sum(r["Takeoff Fittings"] for r in rows) == summary["Fittings (EA)"] == 2
+    assert sum(r["Takeoff Fittings"] for r in rows) == summary["Fittings (EA)"] + summary[
+        "Valves & specialties (EA)"] == t.summary.fittings == 2
     assert sum(r["Takeoff Couplings"] for r in rows) == summary["Couplings, computed (EA)"] == 8
 
 

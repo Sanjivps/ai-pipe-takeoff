@@ -284,12 +284,16 @@ _FITTING_WORDS: dict[str, list[str]] = {
     "tee": [
         "TEE", "TEES", "SANITARY TEE", "SAN TEE", "REDUCING TEE", "TEST TEE", "STRAIGHT TEE", "T-Y", "TY", "TEE WYE",
         "BULLHEAD TEE",
+        # the full combination fitting is how a horizontal drainage branch drawn as a tee is
+        # bought (the takeoff's own name for it); a bare 'combo wye' stays a wye
+        "COMBINATION WYE & 1/8 BEND", "COMBINATION WYE AND 1/8 BEND",
     ],
     "wye": [
         "WYE", "WYES", "Y", "COMBO", "COMBINATION", "COMBINATION WYE", "WYE AND 1/8 BEND", "WYE & 1/8 BEND",
         "COMBO WYE", "LATERAL", "REDUCING WYE",
     ],
-    "cross": ["CROSS", "CROSSES", "DOUBLE SANITARY TEE", "DOUBLE TEE", "DOUBLE WYE", "DOUBLE COMBO", "DOUBLE COMBINATION"],
+    "cross": ["CROSS", "CROSSES", "DOUBLE SANITARY TEE", "DOUBLE TEE", "DOUBLE WYE", "DOUBLE COMBO", "DOUBLE COMBINATION",
+              "DOUBLE COMBINATION WYE & 1/8 BEND", "DOUBLE COMBINATION WYE AND 1/8 BEND"],
     "reducer": [
         "REDUCER", "REDUCERS", "REDUCING COUPLING", "REDUCING ADAPTER", "INCREASER", "INCREASERS", "INCREASER REDUCER",
         "BUSHING", "BUSHINGS", "ECCENTRIC REDUCER", "CONCENTRIC REDUCER", "REDUCING BUSHING",
