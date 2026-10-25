@@ -36,7 +36,10 @@ name, and the floor level its title names. :func:`reconcile` compares the digest
     existing on purpose, as for the per-run rule below);
   - no PHASE or ALTERNATE in the titles of the sheet or of the sheets of its area: a phase 2
     plan draws phase 1 as existing, an alternate draws the base bid as existing, and both
-    phases or the alternate can be in the estimate.
+    phases or the alternate can be in the estimate;
+  - the sheet not to be an ENLARGED or PARTIAL plan (sheet or plan view title): an enlarged
+    plan often re-letters the existing mains of the overall plan without "(E)" around new
+    work of its own that carries no load.
 * **Per-run rule.** Otherwise a connected new run goes to review (its pipes' confidence drops
   below the review bar and the note says why) when one of its labels with a load repeats an
   existing label, or two different labels without a load do (``4"S`` lettered twice on one
@@ -91,6 +94,7 @@ _DEMO_TITLE_RE = re.compile(r"\b(?:DEMOLITION|DEMO|REMOVALS?)\b")
 _EXISTING_TITLE_RE = re.compile(r"\bEXIST(?:ING)?\b")
 _NEW_TITLE_RE = re.compile(r"\bNEW\b")
 #: Phased work or bid alternates in a title: the whole-sheet rule stays off (see the docstring).
+_ENLARGED_RE = re.compile(r"\b(?:ENLARGED|PARTIAL)\b")
 _PHASED_RE = re.compile(r"\b(?:PHASES?|PHASED|ALTERNATES?|ALT\.?\s*#?\s*\d+)\b")
 _REMOVAL_RE = re.compile(
     r"\b(?:TO\s+BE\s+REMOVED|REMOVED?|DEMOLISH(?:ED)?|DEMO|ABANDON(?:ED)?|REPLACED?\s+IN\s+KIND)\b")
@@ -104,6 +108,7 @@ _LEVEL_RE = re.compile(
     r"\b(?:(?P<word>FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|SEVENTH|EIGHTH|NINTH|TENTH|GROUND|LOWER)\s+(?:FLOOR|LEVEL)"
     r"|(?P<ord>\d{1,2})(?:ST|ND|RD|TH)\s+(?:FLOOR|LEVEL)"
     r"|(?:LEVEL|FLOOR)\s+(?P<num>\d{1,2}|[A-Z]\d?)"
+    r"|(?P<typ>TYPICAL)\s+(?:FLOOR|LEVEL)"
     r"|(?P<named>BASEMENT|CELLAR|MEZZANINE|ROOF|PENTHOUSE))\b")
 
 
@@ -172,6 +177,8 @@ def level_of(title: Optional[str]) -> Optional[str]:
         return _ORDINALS[m.group("word")]
     if m.group("ord"):
         return str(int(m.group("ord")))
+    if m.group("typ"):
+        return "TYP"  # typical floors: never the same area as a numbered floor's own plan
     if m.group("num"):
         n = m.group("num")
         return str(int(n)) if n.isdigit() else n
@@ -236,6 +243,7 @@ def sheet_digest(page: Any, views: Sequence[Any], labels: Iterable[Any], meta: A
     demo_sheet = is_demolition_title(sheet_title)
     record_sheet = is_existing_title(sheet_title)
     phased = is_phased_title(sheet_title)
+    enlarged = bool(_ENLARGED_RE.search((sheet_title or "").upper()))
     labs = [lb for lb in labels if label_key(lb.system, lb.size_in, lb.extra) is not None]
     heights = [min(lb.bbox[2] - lb.bbox[0], lb.bbox[3] - lb.bbox[1]) for lb in labs]
     text_h = float(median([h for h in heights if h > 0])) if any(h > 0 for h in heights) else 6.0
@@ -249,6 +257,7 @@ def sheet_digest(page: Any, views: Sequence[Any], labels: Iterable[Any], meta: A
         demo = (demo_sheet or bool(lb.extra.get("demolish")) or is_demolition_title(view.title)
                 or any(_box_gap(lb.bbox, b) <= 2.5 * text_h for b in removal))
         phased = phased or is_phased_title(view.title)
+        enlarged = enlarged or bool(_ENLARGED_RE.search((view.title or "").upper()))
         out_labels.append({
             "key": list(label_key(lb.system, lb.size_in, lb.extra) or ()),
             "existing": bool(lb.existing),
@@ -266,6 +275,7 @@ def sheet_digest(page: Any, views: Sequence[Any], labels: Iterable[Any], meta: A
         "number": (str(getattr(meta, "sheet_number", None) or "").strip().upper() or None),
         "level": level_of(sheet_title),
         "phased": bool(phased),
+        "enlarged": bool(enlarged),
         "removal": bool(removal),
         "grids": grid_bubbles(page),
         "matchlines": matchlines,
@@ -326,7 +336,7 @@ class SheetResult:
     others: list[str] = field(default_factory=list)  # sheets the matched existing labels are on
     whole_sheet: bool = False
     #: why the whole-sheet rule did not hold although the labels repeat existing work
-    #: ("own_existing", "phased", or "replacement": the repeats are on existing-conditions or
+    #: ("own_existing", "phased", "enlarged", or "replacement": the repeats are on existing-conditions or
     #: removal plans), or None
     held: Optional[str] = None
     matches: list[LabelMatch] = field(default_factory=list)
@@ -414,6 +424,8 @@ def reconcile(digests: Mapping[str, Mapping[str, Any]]) -> dict[str, SheetResult
             res.held, res.others = "own_existing", sorted(others)
         elif d.get("phased") or any(ok[t].get("phased") for t in areas):
             res.held, res.others = "phased", sorted(others)
+        elif d.get("enlarged"):
+            res.held, res.others = "enlarged", sorted(others)
         elif res.confirmed < MIN_SHARE * res.loaded:
             res.held, res.others = "replacement", sorted(others)
         else:

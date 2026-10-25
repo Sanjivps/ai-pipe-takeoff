@@ -59,6 +59,7 @@ def test_label_key_keeps_size_system_and_load_apart():
 @pytest.mark.parametrize("title, level", [
     ("FIRST FLOOR PLUMBING PLAN", "1"), ("2ND FLOOR PLAN", "2"), ("PLUMBING PLAN - LEVEL 3", "3"),
     ("ROOF PLAN", "R"), ("BASEMENT PLUMBING PLAN", "B"), ("PLUMBING PLAN", None), (None, None),
+    ("TYPICAL FLOOR PLUMBING PLAN", "TYP"),
 ])
 def test_level_of_titles(title, level):
     assert reconcile.level_of(title) == level
@@ -141,6 +142,8 @@ def test_whole_sheet_rule_never_takes_out_a_sheet_that_may_be_in_scope():
     # phased work or a bid alternate, named on the sheet or on another sheet of its area
     assert held(_digest("L", landlord["labels"], phased=True), _digest("T", tenant)) == "phased"
     assert held(landlord, _digest("T", tenant, phased=True)) == "phased"
+    # an enlarged plan re-lettering the overall plan's existing mains without "(E)"
+    assert held(_digest("L", landlord["labels"], enlarged=True), _digest("T", tenant)) == "enlarged"
     # the landlord case itself still holds
     r = reconcile.reconcile({"l": landlord, "t": _digest("T", tenant)})["l"]
     assert r.whole_sheet and r.held is None and r.confirmed == 4
