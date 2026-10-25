@@ -182,6 +182,36 @@ def test_baseline_downgrades_and_upgrades_again():
     _assert_schema_matches_models()
 
 
+def test_projects_from_before_per_material_hangers_keep_their_spacing():
+    """Revision 0002: a project that existed before hangers were spaced per material keeps one
+    spacing for all pipe and hangers on all of it (its hanger quantities and its approval do
+    not change on upgrade); one created afterwards gets the per-material defaults."""
+    import json
+
+    from alembic import command
+
+    from app.models import Project
+    from app.services import project_settings
+
+    command.upgrade(db.alembic_config(), "0001")
+    with db.get_engine().begin() as conn:
+        for pid, settings in (("p1", "{}"), ("p2", json.dumps({"hanger_spacing_ft": 10.0, "waste_factor_pct": 5})),
+                              ("p3", json.dumps({"hanger_rules": None, "hangers_below_slab": False}))):
+            conn.execute(text("INSERT INTO projects (id, name, settings, created_at, updated_at) "
+                              "VALUES (:id, 'Clinic', :s, :ts, :ts)"), {"id": pid, "s": settings, "ts": TS})
+    assert db.upgrade_db() == ("0001", db.head_revision())
+    with db.session_scope() as s:
+        loaded = {p.id: project_settings.load(p) for p in s.query(Project).all()}
+        s.add(Project(id="p5", name="New job", settings={}))
+    for pid in ("p1", "p2"):
+        assert loaded[pid].hanger_rules == [] and loaded[pid].hangers_below_slab is True, pid
+    assert loaded["p2"].hanger_spacing_ft == 10.0 and loaded["p2"].waste_factor_pct == 5  # the rest kept
+    assert loaded["p3"].hanger_rules is None and loaded["p3"].hangers_below_slab is False  # already chosen
+    with db.session_scope() as s:
+        new = project_settings.load(s.get(Project, "p5"))
+    assert new.hanger_rules is None and new.hangers_below_slab is False
+
+
 # ------------------------------------------------------------------------ pre-Alembic databases
 
 @pytest.mark.parametrize("commit", LEGACY_COMMITS)

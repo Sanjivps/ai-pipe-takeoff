@@ -394,13 +394,22 @@ function SummaryCard({
                 note="Counted with fittings and fixtures"
               />
             ) : null}
-            {needsLines > 0 ? (
+            {needsLines > 0 && needsFt > 0 ? (
               <StatTile
                 label="Needs data"
                 value={needsFt}
                 format={lf}
                 unit="LF"
                 note={`${lf(summary.confirmed_pipe_ft ?? pipe.measured - needsFt)} LF confirmed; ${pluralize(needsLines, 'line')} to complete`}
+              />
+            ) : needsLines > 0 ? (
+              // only counted items (an elbow's angle, a fixture's type): no pipe to call unconfirmed
+              <StatTile
+                label="Needs data"
+                value={needsLines}
+                format={formatInteger}
+                unit={needsLines === 1 ? 'line' : 'lines'}
+                note="All measured pipe confirmed"
               />
             ) : null}
             {priced ? (

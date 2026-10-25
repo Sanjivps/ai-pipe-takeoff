@@ -374,6 +374,19 @@ class TestHangers:
                     "hanger").quantity == 2
 
 
+    def test_a_project_from_before_per_material_spacing_counts_hangers_as_it_did(self):
+        """What alembic revision 0002 writes into an existing project (one spacing, below-slab
+        pipe hung): hangers per system and size over every material, as release 1 counted them."""
+        s = sheet()
+        hub, nohub = "Cast Iron Hub & Spigot (ASTM A74)", "Cast Iron No-Hub (CISPI 301)"
+        pipes = [pipe(s.id, 41.0, "SAN", 4.0, material=hub).model_copy(update={"location": "below_grade"}),
+                 pipe(s.id, 12.0, "SAN", 4.0, material=nohub)]
+        t = build_takeoff("p", [s], pipes, [], [],
+                          settings(hanger_spacing_ft=8.0, hanger_rules=[], hangers_below_slab=True))
+        h = _one(t, "hanger", system="SAN")
+        assert h.quantity == 7 and h.material is None  # ceil(53 / 8), both materials on one line
+
+
 class TestFittingsAndFixtures:
     def test_fitting_grouping_and_descriptions(self):
         s = sheet()
@@ -449,6 +462,18 @@ class TestFittingsAndFixtures:
         names = sorted(ln.description for ln in _lines(t, "fitting"))
         assert names == ['3" 1/16 bend — Sanitary / Waste', '3" Elbow (other angle) — Sanitary / Waste']
         assert any("1 elbow on P1.0 turns at an angle no standard fitting makes" in w for w in t.warnings)
+        assert _one(t, "fitting", description='3" Elbow (other angle) — Sanitary / Waste').needs_data == \
+            "angle not standard"
+
+    def test_an_elbow_whose_angle_cannot_be_measured_is_not_called_non_standard(self):
+        """No pipe arms at it (or more than two): the angle is not known, which is not the same as
+        a turn no standard fitting makes; no warning claims one."""
+        s = sheet()
+        t = build_takeoff("p", [s], [], [fitting(s.id, "elbow_other", "SAN", 3.0, x=100.0, y=0.0)], [], settings())
+        line = _one(t, "fitting")
+        assert line.description == '3" Elbow (other angle) — Sanitary / Waste'
+        assert line.needs_data == "angle not known"
+        assert not any("no standard fitting makes" in w for w in t.warnings)
 
     def test_fitting_with_only_a_branch_size_names_no_run_size(self):
         """A tee whose run size is unknown but whose branch is 2": the description does not
@@ -1221,6 +1246,21 @@ class TestEstimatorOutput:
             "Sump pump (P-1)": (1.0, "by_others", None, None),
         }
         assert t.summary.fixtures == 9 and t.summary.valves_specialties == 5
+
+    @pytest.mark.parametrize("description, by_others", [
+        ("SUMP PUMP, FURNISHED BY OWNER", True),
+        ("RECIRCULATION PUMP, INSTALLED BY DIV 23", True),
+        ("BOOSTER PUMP (N.I.C.)", True),
+        ("SUMP PUMP, FURNISHED BY PLUMBING CONTRACTOR", False),  # this trade's own
+        ("SUMP PUMP, FURNISHED AND INSTALLED BY DIV 22", False),
+        ("SUMP PUMP, PROVIDED BY P.C.", False),
+        ("SUMP PUMP: ZOELLER", False),
+    ])
+    def test_only_someone_else_furnishing_it_makes_a_connection_by_others(self, description, by_others):
+        s = sheet()
+        t = build_takeoff("p", [s], [], [], [fixture(s.id, "pump", "P-1")], settings(),
+                          fixture_descriptions={"P-1": description})
+        assert _one(t, "fixture").subcategory == ("by_others" if by_others else "equipment")
 
     def test_valves_are_listed_with_the_specialties(self):
         s = sheet()

@@ -299,7 +299,14 @@ const sizeText = (inches: number) => {
   const whole = Math.floor(inches);
   const frac = inches - whole;
   const eighths = Math.round(frac * 8);
-  const part = eighths === 0 ? '' : eighths % 2 === 0 ? (eighths % 4 === 0 ? '1/2' : `${eighths / 2}/4`) : `${eighths}/8`;
+  const part =
+    eighths === 0
+      ? ''
+      : eighths % 2 === 0
+        ? eighths % 4 === 0
+          ? '1/2'
+          : `${eighths / 2}/4`
+        : `${eighths}/8`;
   return whole && part ? `${whole}-${part}"` : whole ? `${whole}"` : `${part}"`;
 };
 
@@ -350,7 +357,7 @@ export function HangerSettings({
           onCheckedChange={onBelowSlab}
           disabled={readOnly}
           label="Hang pipe below the slab"
-          description="Off: pipe drawn below the floor (the legend’s below-floor line type, or a plan titled below grade) is bedded and gets no hangers."
+          description="Off: pipe below the floor is bedded and gets no hangers: runs drawn in the legend’s below-floor line type, pipe on a plan titled below grade or underground, and sanitary and storm on the lowest floor’s plan."
         />
       </div>
       {perMaterial ? (
@@ -416,8 +423,8 @@ export function HangerSettings({
           </table>
           <p className="border-t border-line px-4 py-3 text-xs text-ink-subtle">
             The first rule whose words are in the pipe’s material and whose sizes hold its size sets
-            the spacing: one hanger per that many feet of pipe, rounded up, before waste. A
-            material no rule matches uses the hanger spacing in Takeoff defaults ({fallback}).
+            the spacing: one hanger per that many feet of pipe, rounded up, before waste. A material
+            no rule matches uses the hanger spacing in Takeoff defaults ({fallback}).
           </p>
         </div>
       ) : null}

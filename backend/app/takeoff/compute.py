@@ -1024,6 +1024,7 @@ def _fitting_lines(
 
     groups: dict[tuple[str, str, Optional[float], Optional[float], bool, Optional[str], str], _CountAcc] = {}
     odd_elbows: dict[str, None] = {}
+    odd_groups: set[tuple] = set()
     for fitting in counted:
         type_code = (fitting.type or "").strip() or "other"
         fact = facts.get(fitting.id) or _FittingFact(None, fitting_name(type_code))
@@ -1032,13 +1033,16 @@ def _fitting_lines(
         key = (type_code, _system_code(fitting.system), _clean_size(fitting.size_in), _clean_size(fitting.size2_in),
                bool(getattr(fitting, "existing", False)), fact.material, fact.name)
         groups.setdefault(key, _CountAcc()).add(ctx.labels[fitting.sheet_id], ctx.ref("fitting", fitting))
+        if fact.odd_angle:
+            odd_groups.add(key)
     if odd_elbows:
         n = sum(1 for f in facts.values() if f.odd_angle)
         warnings.add(f"{_plural(n, 'elbow')} on {_sheet_list(odd_elbows)} {_verb(n, 'turns', 'turn')} at an angle "
                      "no standard fitting makes (11-1/4, 22-1/2, 45, 60 or 90°). Check the pipe on the drawing.")
 
     lines = []
-    for (type_code, system, size, size2, existing, material, name), acc in groups.items():
+    for key, acc in groups.items():
+        type_code, system, size, size2, existing, material, name = key
         # The run size leads; a branch size alone (run size unknown) stays out of the name, so the
         # description never claims a run size it does not know ('Tee', Size '— x 2"').
         sizes = (f"{_size_text(size)} x {_size_text(size2)}" if size is not None and size2 is not None
@@ -1067,7 +1071,10 @@ def _fitting_lines(
                 sheets=sorted_sheet_labels(acc.sheets),
                 by_sheet=_by_sheet(acc.by_sheet, 0),
                 item_refs=list(acc.refs),
-                needs_data="angle not standard" if name == fitting_name("elbow_other") else None,
+                # an elbow whose pipes turn at no standard angle, or whose angle cannot be measured
+                # (not exactly two pipe arms at it)
+                needs_data=("angle not standard" if key in odd_groups
+                            else "angle not known" if name == fitting_name("elbow_other") else None),
             )
         )
     return lines
@@ -1149,7 +1156,7 @@ def _fitting_facts(ctx: _Context, counted: Sequence[FittingOut], pipes: Sequence
             if bend is not None:
                 name = bend[1] if dwv else bend[2]
             else:
-                odd = True
+                odd = angle is not None  # measured, and no standard bend: flagged (unmeasured: angle not known)
         elif dwv and type_code in ("tee", "cross"):
             at_stack = system == "VENT" or any(
                 math.hypot(f.x - x, f.y - y) <= _AT_STACK_PT for x, y in risers.get(f.sheet_id, ()))
@@ -1396,8 +1403,13 @@ FIXTURE_SUBCATEGORY: dict[str, str] = {
 _EQUIPMENT_WORDS = re.compile(r"\b(HEATER|PUMP|TANK|BOOSTER|SOFTENER|FILTER|COMPRESSOR|BOILER|INTERCEPTOR|"
                               r"SEPARATOR|HUMIDIFIER|CHILLER|EJECTOR)\b")
 #: A description saying someone else furnishes or installs it: a connection by others.
-_BY_OTHERS = re.compile(r"\b(BY OTHERS|BY OWNER|FURNISHED BY|INSTALLED BY|BY DIV(?:ISION)?\.?\s*\d+|"
-                        r"N\.?I\.?C\.?|NOT IN CONTRACT|BY (?:THE )?(?:MECHANICAL|ELECTRICAL|GENERAL) CONTRACTOR)\b")
+#: 'Furnished / installed by' and 'by Div. NN' name someone else unless they name the plumbing
+#: contractor or Division 22 ('FURNISHED BY P.C.', 'INSTALLED BY DIV 22' are this trade's own).
+_PLUMBING_TRADE = r"(?:THE\s+)?(?:PLUMB|P\.?\s?C\b\.?|THIS\s+CONTRACTOR|CONTRACTOR\b|DIV(?:ISION)?\.?\s*22|SECTION\s*22)"
+_BY_OTHERS = re.compile(r"\b(?:BY OTHERS|BY OWNER|NOT IN CONTRACT|N\.?I\.?C\b|"
+                        r"(?:FURNISHED|INSTALLED|PROVIDED|SUPPLIED) BY (?!" + _PLUMBING_TRADE + r")|"
+                        r"BY DIV(?:ISION)?\.?\s*(?!22\b)\d+|"
+                        r"BY (?:THE )?(?:MECHANICAL|ELECTRICAL|GENERAL|HVAC) CONTRACTOR)")
 #: The words a fixture or specialty name ends on ('WATER HAMMER ARRESTER', 'TIME SWITCH'):
 #: a schedule description is cut after the last of these in its first clause, so a maker and
 #: model number after it ('TIME SWITCH INTERMATIC #ET1705') stay out of the line.
