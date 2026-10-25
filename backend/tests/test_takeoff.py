@@ -374,6 +374,19 @@ class TestHangers:
                     "hanger").quantity == 2
 
 
+    def test_a_project_from_before_per_material_spacing_counts_hangers_as_it_did(self):
+        """What alembic revision 0002 writes into an existing project (one spacing, below-slab
+        pipe hung): hangers per system and size over every material, as release 1 counted them."""
+        s = sheet()
+        hub, nohub = "Cast Iron Hub & Spigot (ASTM A74)", "Cast Iron No-Hub (CISPI 301)"
+        pipes = [pipe(s.id, 41.0, "SAN", 4.0, material=hub).model_copy(update={"location": "below_grade"}),
+                 pipe(s.id, 12.0, "SAN", 4.0, material=nohub)]
+        t = build_takeoff("p", [s], pipes, [], [],
+                          settings(hanger_spacing_ft=8.0, hanger_rules=[], hangers_below_slab=True))
+        h = _one(t, "hanger", system="SAN")
+        assert h.quantity == 7 and h.material is None  # ceil(53 / 8), both materials on one line
+
+
 class TestFittingsAndFixtures:
     def test_fitting_grouping_and_descriptions(self):
         s = sheet()
