@@ -249,6 +249,25 @@ def test_dashed_runs_in_the_below_floor_linetype_are_marked_below_floor():
     assert pipes[0].meta["below_floor"] == "WASTE PIPING - BELOW FLOOR (W)"
 
 
+def test_a_solid_run_broken_where_it_crosses_other_pipes_stays_above_floor():
+    """Drafters break a pipe where it crosses another; breaks as wide as the below-floor
+    pattern's do not make a solid run dashed: the pieces between them are far longer than a dash."""
+    from app.pipeline.types import Segment, Style
+
+    style = "w0.60|#000000||"
+    segs, x = [], 100.0
+    for cut in (150.0, 220.0, 300.0, 350.0):  # four crossings, 1.2 pt breaks like the legend's
+        segs.append(Segment(len(segs), x, 100, cut, 100, style, 0))
+        x = cut + 1.2
+    segs.append(Segment(len(segs), x, 100, 400, 100, style, 0))
+    page = PageData(index=0, width=1000, height=800, rotation=0, has_vector=True, is_raster=False, image="",
+                    image_dpi=0, thumb="", styles={style: Style(key=style, width=0.6, color="#000000", dashes="")},
+                    segments=segs)
+    pipes = [DetectedPipe(points=[(100, 100), (400, 100)], system="SAN", style=style)]
+    assert mat.mark_below_floor(pipes, page, _below_legend()) == 0
+    assert not pipes[0].meta.get("below_floor")
+
+
 def test_below_floor_needs_a_legend_that_tells_the_linetypes_apart():
     from app.pipeline.types import Legend, LegendLineType
 

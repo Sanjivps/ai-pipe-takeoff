@@ -363,6 +363,9 @@ class _BelowPattern:
     style: str
     label: str
     gap: Optional[float]  # loose-dash break (pt); None = the pen's own dash array says it
+    #: The longest stretch between two such breaks that is still a dash (pt): a solid run broken
+    #: where it crosses other pipes has breaks like the pattern's, but long pieces between them.
+    max_dash: float = math.inf
 
 
 def below_floor_patterns(legend: Any) -> list[_BelowPattern]:
@@ -388,8 +391,19 @@ def below_floor_patterns(legend: Any) -> list[_BelowPattern]:
         same_pen = [o for o in siblings if o.style == lt.style]
         if any(o.dash_gaps is None or any(_gap_match(g, gap) for g in o.dash_gaps) for o in same_pen):
             continue  # an above-floor sibling with the same break (or one not measured): ambiguous
-        out.append(_BelowPattern(lt.system, lt.style, lt.label, gap))
+        out.append(_BelowPattern(lt.system, lt.style, lt.label, gap, _max_dash(lt.dash_pieces, gap)))
     return out
+
+
+#: A plan's dashes may be drawn longer than the legend sample's (another linetype scale), up to
+#: this many times its longest piece, or this many breaks long.
+_DASH_SCALE = 4.0
+_DASH_GAPS = 12.0
+
+
+def _max_dash(pieces: Optional[Sequence[float]], gap: float) -> float:
+    longest = max((float(x) for x in pieces or () if x and math.isfinite(x)), default=0.0)
+    return max(_DASH_SCALE * longest, _DASH_GAPS * gap)
 
 
 def _gap_match(g: float, gap: float) -> bool:
@@ -429,18 +443,23 @@ def _run_pieces(pts: Sequence[tuple[float, float]], segs: Sequence[Any]) -> list
     return out
 
 
-def _dashed_share(legs: list[tuple[list[float], list[float], float]], gap: float) -> tuple[float, int, float]:
+def _dashed_share(legs: list[tuple[list[float], list[float], float]], gap: float,
+                  max_dash: float = math.inf) -> tuple[float, int, float]:
     """(share of the run drawn as dashes bounded by the pattern's break, how many such breaks,
-    run length)."""
+    run length). A piece longer than ``max_dash`` is solid pipe, not a dash, and its breaks
+    (where it crosses other pipes) are not the pattern's."""
     hit = total = 0.0
     breaks = 0
     for pieces, gaps, length in legs:
         total += length
-        breaks += sum(1 for g in gaps if _gap_match(g, gap))
+        dash = [2.0 * gap < p <= max_dash for p in pieces]  # not a dot (dash-dot water lines), not solid
+        for i, g in enumerate(gaps):
+            if _gap_match(g, gap) and (dash[i] or dash[i + 1]):
+                breaks += 1
         for i, p in enumerate(pieces):
             left = i > 0 and _gap_match(gaps[i - 1], gap)
             right = i < len(gaps) and _gap_match(gaps[i], gap)
-            if (left or right) and p > 2.0 * gap:  # a dash, not a dot (dash-dot water lines)
+            if (left or right) and dash[i]:
                 hit += p + (gaps[i] if right else 0.0)
     return (hit / total if total > 0 else 0.0), breaks, total
 
@@ -499,7 +518,7 @@ def mark_below_floor(pipes: Sequence[Any], page: Any, legend: Any) -> int:
         length = sum(leg[2] for leg in legs)
         most = 0
         for pat in pats:
-            share, breaks, _ = _dashed_share(legs, float(pat.gap or 0.0))
+            share, breaks, _ = _dashed_share(legs, float(pat.gap or 0.0), pat.max_dash)
             most = max(most, breaks)
             if share >= _DASHED_SHARE and breaks >= _MIN_BREAKS:
                 found[i] = pat.label
