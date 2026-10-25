@@ -9,11 +9,7 @@ import { renderWithProviders } from '@/test/utils';
 import { ErrorPanel } from './ErrorPanel';
 
 function renderPanel(ui: React.ReactElement) {
-  return renderWithProviders(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      {ui}
-    </MemoryRouter>,
-  );
+  return renderWithProviders(<MemoryRouter>{ui}</MemoryRouter>);
 }
 
 describe('ErrorPanel', () => {

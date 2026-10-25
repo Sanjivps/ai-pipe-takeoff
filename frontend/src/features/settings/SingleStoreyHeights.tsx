@@ -60,7 +60,7 @@ export function SingleStoreyHeights({
               max={200}
               precision={2}
               suffix="ft"
-              placeholder={String(VERTICAL_DEFAULTS[f.key as keyof typeof VERTICAL_DEFAULTS])}
+              placeholder={String(VERTICAL_DEFAULTS[f.key])}
               onChange={(x) => onChange({ ...v, [f.key]: x })}
             />
           </Field>

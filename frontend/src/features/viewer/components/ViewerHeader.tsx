@@ -445,10 +445,10 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
                 : 'Every takeoff sheet is reviewed';
           toast.success('Sheet reviewed', description, {
             action: nextHref
-              ? { label: 'Review next sheet', onClick: () => navigate(nextHref) }
+              ? { label: 'Review next sheet', onClick: () => void navigate(nextHref) }
               : {
                   label: 'View takeoff',
-                  onClick: () => navigate(`/projects/${sheet.project_id}/takeoff`),
+                  onClick: () => void navigate(`/projects/${sheet.project_id}/takeoff`),
                 },
           });
         },

@@ -459,7 +459,7 @@ function SheetsOverview({
       setReturnedTo(fromSheet);
     }
     // Not on screen (filtered out, or in a closed group): the page opens as usual.
-    navigate(`${location.pathname}${location.search}`, {
+    void navigate(`${location.pathname}${location.search}`, {
       replace: true,
       state: null,
       preventScrollReset: true,

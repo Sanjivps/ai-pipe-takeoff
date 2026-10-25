@@ -9,7 +9,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router-dom';
 
 import { AppProviders } from '@/app/AppProviders';
-import { routerFuture, routes as appRoutes } from '@/app/routes';
+import { routes as appRoutes } from '@/app/routes';
 
 /** QueryClient for tests: no retries, no garbage collection during the test. */
 export function createTestQueryClient(): QueryClient {
@@ -52,11 +52,11 @@ export function renderRoute(
     queryClient = createTestQueryClient(),
   }: ProvidersOptions & { routes?: RouteObject[] } = {},
 ) {
-  const router = createMemoryRouter(routes, { initialEntries: [path], future: routerFuture });
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
   const user = userEvent.setup();
   const result = render(
     <AppProviders queryClient={queryClient}>
-      <RouterProvider router={router} future={{ v7_startTransition: true }} />
+      <RouterProvider router={router} />
     </AppProviders>,
   );
   return { ...result, user, router, queryClient };

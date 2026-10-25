@@ -163,7 +163,7 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
   const close = () => setCommandPaletteOpen(false);
   const go = (to: string) => {
     close();
-    navigate(to);
+    void navigate(to);
   };
 
   const sheetList: SheetOut[] = useMemo(() => sheets.data ?? [], [sheets.data]);

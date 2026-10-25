@@ -28,13 +28,10 @@ import {
 import type {
   BulkItems,
   FittingCreate,
-  FittingUpdate,
   FixtureCreate,
-  FixtureUpdate,
   ItemKind,
   ItemsRestore,
   PipeCreate,
-  PipeUpdate,
 } from '@/api/types';
 import { errorMessage } from '@/api/queryClient';
 import { toast } from '@/components/ui';
@@ -113,13 +110,13 @@ export function useItemOps(sheetId: string, projectId: string): ItemOps {
       const m = ref.current;
       switch (kind) {
         case 'pipe':
-          await m.updatePipe.mutateAsync({ id, patch: patch as PipeUpdate });
+          await m.updatePipe.mutateAsync({ id, patch });
           return;
         case 'fitting':
-          await m.updateFitting.mutateAsync({ id, patch: patch as FittingUpdate });
+          await m.updateFitting.mutateAsync({ id, patch });
           return;
         default:
-          await m.updateFixture.mutateAsync({ id, patch: patch as FixtureUpdate });
+          await m.updateFixture.mutateAsync({ id, patch });
       }
     };
 

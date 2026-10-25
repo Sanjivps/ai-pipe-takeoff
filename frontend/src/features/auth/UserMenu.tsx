@@ -46,7 +46,7 @@ const triggerClass =
 export function UserMenu({ className }: { className?: string }) {
   const auth = useAuth();
   const navigate = useNavigate();
-  const logout = useLogout({ onSignedOut: () => navigate('/', { replace: true }) });
+  const logout = useLogout({ onSignedOut: () => void navigate('/', { replace: true }) });
   const [changing, setChanging] = useState(false);
   const [settingUp, setSettingUp] = useState(false);
 

@@ -240,12 +240,7 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
             await editor.updateItem('fixture', only.item.id, { type: fields.type }, label);
             return;
           }
-          await editor.updateItem(
-            only.kind,
-            only.item.id,
-            patch as UpdateBodies[typeof only.kind],
-            label,
-          );
+          await editor.updateItem(only.kind, only.item.id, patch, label);
           return;
         }
         const ids = splitKeys(keys);

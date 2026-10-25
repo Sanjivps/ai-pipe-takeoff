@@ -46,17 +46,20 @@ if (!window.matchMedia) {
   });
 }
 
-const elementProto = Element.prototype as Element & {
-  hasPointerCapture?: (id: number) => boolean;
-  setPointerCapture?: (id: number) => void;
-  releasePointerCapture?: (id: number) => void;
+// jsdom has no pointer capture (Radix and the viewer call it).
+const pointerCaptureStubs = {
+  hasPointerCapture: () => false,
+  setPointerCapture: () => {},
+  releasePointerCapture: () => {},
 };
-elementProto.hasPointerCapture ??= () => false;
-elementProto.setPointerCapture ??= () => {};
-elementProto.releasePointerCapture ??= () => {};
+for (const [name, value] of Object.entries(pointerCaptureStubs)) {
+  if (!(name in Element.prototype)) {
+    Object.defineProperty(Element.prototype, name, { value, writable: true, configurable: true });
+  }
+}
 if (!('scrollIntoView' in Element.prototype)) {
   Object.defineProperty(Element.prototype, 'scrollIntoView', { value: () => {}, writable: true });
 }
 
 // jsdom doesn't implement scrolling; React Router's <ScrollRestoration> calls it.
-window.scrollTo = (() => {}) as typeof window.scrollTo;
+window.scrollTo = () => {};

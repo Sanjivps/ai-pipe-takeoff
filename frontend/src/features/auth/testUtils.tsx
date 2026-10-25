@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 
 import { AppProviders } from '@/app/AppProviders';
-import { routerFuture, routes } from '@/app/routes';
+import { routes } from '@/app/routes';
 import { mockApi, type MockReply, type MockRequest } from '@/test/mockApi';
 import { createTestQueryClient } from '@/test/utils';
 
@@ -34,12 +34,12 @@ export function makeAuthStatus(overrides: Partial<AuthStatus> = {}): AuthStatus 
 
 export function renderApp(path = '/') {
   const queryClient = createTestQueryClient();
-  const router = createMemoryRouter(routes, { initialEntries: [path], future: routerFuture });
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
   const user = userEvent.setup();
   const result = render(
     <AppProviders queryClient={queryClient}>
       <AuthGate>
-        <RouterProvider router={router} future={{ v7_startTransition: true }} />
+        <RouterProvider router={router} />
       </AuthGate>
     </AppProviders>,
   );

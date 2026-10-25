@@ -272,7 +272,7 @@ function ProjectsTable({
     onSort: () => setSort((s) => nextSort(s, key)),
   });
 
-  const open = (project: ProjectOut) => navigate(`/projects/${project.id}`);
+  const open = (project: ProjectOut) => void navigate(`/projects/${project.id}`);
   const onRowClick = (event: MouseEvent<HTMLTableRowElement>, project: ProjectOut) => {
     // Links, buttons and menus inside the row handle their own clicks.
     if ((event.target as HTMLElement).closest('a,button,[role="menuitem"]')) return;

@@ -44,7 +44,7 @@ export function NewProjectDialog({ open, onOpenChange }: NewProjectDialogProps) 
         onSuccess: (project) => {
           onOpenChange(false);
           reset();
-          navigate(`/projects/${project.id}/sheets`);
+          void navigate(`/projects/${project.id}/sheets`);
         },
       },
     );

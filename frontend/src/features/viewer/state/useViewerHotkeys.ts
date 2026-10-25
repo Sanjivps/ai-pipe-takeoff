@@ -34,7 +34,7 @@ export function useViewerHotkeys(services: ViewerServices, nav: HotkeyNav): void
     if (!sheets) return;
     const { prev, next } = adjacentSheets(sheets, sheetId);
     const target = offset < 0 ? prev : next;
-    if (target) navigate(nav.sheetHref(target.id));
+    if (target) void navigate(nav.sheetHref(target.id));
   };
 
   const toolKeys = Object.fromEntries(TOOLS.map((t) => [t.key, () => actions.setTool(t.id)]));

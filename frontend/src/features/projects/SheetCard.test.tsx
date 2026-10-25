@@ -11,7 +11,7 @@ const noop = vi.fn();
 
 function renderCard(sheet: ReturnType<typeof makeSheet>) {
   return renderWithProviders(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <SheetCard
         sheet={sheet}
         href="/x"
@@ -238,7 +238,7 @@ describe('SheetCard keyboard', () => {
       warnings: ['Pipe on the left wing has no size.', 'Two fixtures overlap.'],
     });
     const { user } = renderWithProviders(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <SheetCard
           sheet={sheet}
           href="/x"

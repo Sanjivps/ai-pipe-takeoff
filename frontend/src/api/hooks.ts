@@ -555,8 +555,7 @@ export function useUpdateSheet(projectId: string) {
 
 /** A new scale (`scale`), or an earlier scale state put back exactly (`restore`, undo). */
 export type SetScaleVariables =
-  | { sheetId: string; scale: ScaleSet }
-  | { sheetId: string; restore: ScaleRestore };
+  { sheetId: string; scale: ScaleSet } | { sheetId: string; restore: ScaleRestore };
 
 /**
  * Set a sheet's scale (preset, direct, or two-point calibration), or put back an earlier
@@ -781,7 +780,7 @@ function useUpdateItem<C extends ItemCollection, TPatch extends object>(
       refreshFittingsWhenIdle(
         qc,
         sheetId,
-        !error && collection === 'pipes' && pipePatchMovesFittings(patch as PipeUpdate),
+        !error && collection === 'pipes' && pipePatchMovesFittings(patch),
       );
     },
   });

@@ -117,7 +117,7 @@ export function inversePatch<K extends ItemKind>(
     out[key] = Array.isArray(prev) ? structuredClone(prev) : prev;
   }
   out.status = item.status;
-  return out as UpdateBodies[K];
+  return out;
 }
 
 /** Fields of a bulk update that apply to each kind (mirrors the server's bulk semantics). */
@@ -134,7 +134,7 @@ export function bulkPatchFor<K extends ItemKind>(kind: K, body: BulkItems): Upda
     const value = body[field];
     if (value !== undefined && value !== null) out[field] = value;
   }
-  return out as UpdateBodies[K];
+  return out;
 }
 
 // ------------------------------------------------------------------ labels
@@ -226,7 +226,7 @@ async function recreate(ctx: CommandContext, entry: AnyItem): Promise<void> {
   // Restore the review state too: a verified item should come back verified.
   const status: ItemStatus = entry.item.status;
   if (status === 'verified') {
-    await ctx.ops.update(entry.kind, created.id, { status } as UpdateBodies[ItemKind]);
+    await ctx.ops.update(entry.kind, created.id, { status });
   }
 }
 

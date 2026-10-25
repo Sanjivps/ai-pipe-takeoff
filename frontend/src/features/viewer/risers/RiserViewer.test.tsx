@@ -89,10 +89,8 @@ function setup(fittings?: FittingOut[]) {
     'GET /api/projects/proj/risers': REPORT,
     [`GET /api/sheets/${SHEET_ID}/history`]: [],
     'PATCH /api/fittings/:id': ({ params, body }) => {
-      const fittings = state.detail.fittings.map((f) =>
-        f.id === params.id
-          ? ({ ...f, ...(body as Partial<FittingOut>), status: 'edited' } as FittingOut)
-          : f,
+      const fittings = state.detail.fittings.map<FittingOut>((f) =>
+        f.id === params.id ? { ...f, ...(body as Partial<FittingOut>), status: 'edited' } : f,
       );
       state.detail = { ...state.detail, fittings };
       return fittings.find((f) => f.id === params.id);
