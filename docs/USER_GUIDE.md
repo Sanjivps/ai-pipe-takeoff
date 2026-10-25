@@ -150,6 +150,8 @@ turn **In takeoff** on: your choice is kept, also when the sheet is re-analyzed.
 stamp that appears on most sheets of the set is read as the set's status: every sheet stays in,
 with a note saying so.
 
+![A landlord sheet stamped FOR REFERENCE ONLY, left out of the takeoff with the reason](screenshots/guide/sheets-reference.png)
+
 ## 3. Work through the review queue
 
 Click a sheet to open it in the viewer. Every detected pipe, fitting and fixture is drawn over
@@ -280,6 +282,8 @@ In the takeoff, valves and in-line components, and specialties such as floor dra
 drains, cleanouts, hose bibbs, backflow preventers, water hammer arresters (by their PDI size)
 and trap primers, are listed together under **Valves & specialties**, with their own tab in the
 Excel export. They still count in the project's *Fittings* and *Fixtures* figures.
+
+![The Valves & specialties and Fixtures groups of the takeoff](screenshots/guide/takeoff-valves.png)
 
 ## 5. Check the scale
 
@@ -516,7 +520,9 @@ Select a riser-diagram piece on the drawing to see what it runs between (*From: 
 10'-0"*, *To: WC supply 1'-0"*) and, if you know better, type its **Vertical length**; leave it
 empty to use the heights again. A length you type is never an assumption. Do this for a drop
 that ends at a receptor's rim (a condensate drop to a mop sink, for example): rim heights have
-no field in Settings yet, so such a drop stays *height assumed* until you type its length. A set that names two or more levels uses the floor-to-floor
+no field in Settings yet, so such a drop stays *height assumed* until you type its length.
+
+![A riser-diagram piece selected: what it runs between, and its vertical length](screenshots/guide/riser-piece.png) A set that names two or more levels uses the floor-to-floor
 method instead, so the same pipe is never counted twice.
 
 ## 10. Compare with a manual takeoff
@@ -613,12 +619,15 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 They are taken from a test install holding only synthetic drawings, with
 `frontend/scripts/screenshots.js` (`--guide` for the ones in `screenshots/guide/`; see the
 comment at the top of the script), at 1440×900 and twice the pixel density, and reduced to a
-256-color palette to keep the repository small. The install has three projects: *Meridian
-Music, Store 214* (client *Bayside Mechanical*) with `set_basic.pdf` uploaded as
+256-color palette to keep the repository small. The install runs with the AI off
+(`LLM_DISABLED=1`) and has four projects, all from `backend/tests/fixtures/`: *Meridian Music,
+Store 214* (client *Bayside Mechanical*) with `set_basic.pdf` uploaded as
 `Meridian_Music_MEP_Set.pdf`, the Excel template `acme_material_takeoff.xlsx` and the manual
 takeoff `estimator_a_single_sheet.xlsx`; *Harbor Point Medical Office* (client *Northwind
-Plumbing*, `set_extended.pdf`, every sheet reviewed and every item verified, then approved) and
-*Lakeview Library addition* (client *Summit Construction*, `plan_samestyle.pdf`, its sheet
-marked reviewed), all from `backend/tests/fixtures/`. The README set is taken first, before accounts are turned on; the
-guide set then runs on the same install. Never take screenshots of client drawings for the
-documentation.
+Plumbing*, `set_extended.pdf`, every sheet reviewed and every item verified, then approved);
+*Bayview Plaza tenant fit-out* (client *Northwind Plumbing*, `set_landlord.pdf`, whose landlord
+sheet is stamped for reference only; passed to the script with `--landlord=<project id>`) and
+*Lakeview Library addition* (client *Summit Construction*, `plan_samestyle.pdf`, its sheet marked
+reviewed). The riser-diagram shot uses P1.1 of the first project (`--riser-sheet=<sheet id>`).
+The README set is taken first, before accounts are turned on; the guide set then runs on the
+same install. Never take screenshots of client drawings for the documentation.
