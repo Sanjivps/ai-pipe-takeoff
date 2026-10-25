@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,6 +20,18 @@ APP_VERSION = "0.1.0"
 #: service behaves the same no matter which working directory uvicorn is started from.
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = BACKEND_DIR.parent
+
+
+def _is_origin(value: str) -> bool:
+    """``scheme://host[:port]`` with an http(s) scheme and nothing after the host."""
+    try:
+        parts = urlsplit(value.rstrip("/"))
+        parts.port  # noqa: B018 - raises ValueError on a bad port
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname) and not (
+        parts.path or parts.query or parts.fragment or parts.username or parts.password
+    )
 
 
 class Settings(BaseSettings):
@@ -50,7 +63,17 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 200
     #: Pages per uploaded PDF (checked at upload, before any analysis starts).
     MAX_PAGES: int = 500
-    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    #: Other web origins whose pages may call the API with the user's session (CORS), comma-
+    #: separated, e.g. ``http://localhost:5173`` for a dev server that does not proxy ``/api``.
+    #: Empty (the default): only the site itself. ``make dev`` sets the Vite dev server's origin.
+    CORS_ORIGINS: str = ""
+    #: The address people open the app at (``https://takeoff.example.com``; the deploy kit sets
+    #: it from DOMAIN). A change (POST/PUT/PATCH/DELETE) is accepted from a page on this origin,
+    #: on the request's own host, or on a CORS_ORIGINS entry (CSRF check, app/auth/middleware.py).
+    PUBLIC_ORIGIN: str = ""
+    #: Content-Security-Policy of the web app and API responses. Empty = the built-in policy
+    #: (app/security_headers.py); ``off`` sends none (only to debug a proxy that sets its own).
+    CONTENT_SECURITY_POLICY: str = ""
     WORKERS: int = 2
     #: Shared password (HTTP Basic, any user name) — set it for any install others can reach.
     APP_PASSWORD: str = ""
@@ -91,6 +114,25 @@ class Settings(BaseSettings):
     def _absolute(cls, v: Path) -> Path:
         v = v.expanduser()
         return v if v.is_absolute() else (BACKEND_DIR / v).resolve()
+
+    @field_validator("CORS_ORIGINS")
+    @classmethod
+    def _cors(cls, v: str) -> str:
+        for origin in (o.strip() for o in v.split(",")):
+            if origin == "*":
+                # With credentials, a wildcard would let any site read the API as the signed-in user.
+                raise ValueError("CORS_ORIGINS cannot be *: list the origins (scheme://host[:port])")
+            if origin and not _is_origin(origin):
+                raise ValueError(f"CORS_ORIGINS entry {origin!r} is not an origin like https://app.example.com")
+        return v
+
+    @field_validator("PUBLIC_ORIGIN")
+    @classmethod
+    def _public_origin(cls, v: str) -> str:
+        v = v.strip().rstrip("/")
+        if v and not _is_origin(v):
+            raise ValueError("PUBLIC_ORIGIN must be an origin like https://takeoff.example.com (no path)")
+        return v.lower()
 
     @field_validator("RENDER_DPI")
     @classmethod
@@ -133,6 +175,13 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def trusted_origins(self) -> frozenset[str]:
+        """Origins (lower case, no trailing slash) whose pages may make changes: PUBLIC_ORIGIN
+        and the CORS_ORIGINS entries."""
+        origins = [self.PUBLIC_ORIGIN, *self.cors_origins]
+        return frozenset(o.rstrip("/").lower() for o in origins if o)
 
     @property
     def allowed_hosts(self) -> list[str]:

@@ -347,7 +347,9 @@ def test_tampered_or_garbage_cookies_are_refused(client):
 
 # ------------------------------------------------------------------------ CSRF
 
-def test_csrf_origin_check(client):
+def test_csrf_origin_check(client, monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173")
+    reset_settings()
     _setup(client)
     evil = {"Origin": "https://evil.example"}
     r = client.post("/api/projects", json={"name": "x"}, headers=evil)
@@ -709,11 +711,12 @@ def test_cli_create_admin_and_reset(capsys):
         assert c.get("/api/auth/status").json()["mode"] == "accounts"
 
 
-def test_cors_preflight_is_not_blocked_by_sign_in(client):
-    _setup(client)
-    anon = TestClient(client.app)
-    r = anon.options("/api/projects", headers={
-        "Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
-    })
+def test_cors_preflight_is_not_blocked_by_sign_in(monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173")
+    with TestClient(_app()) as client:
+        _setup(client)
+        r = TestClient(client.app).options("/api/projects", headers={
+            "Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
+        })
     assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "http://localhost:5173"
     assert r.headers["access-control-allow-credentials"] == "true"

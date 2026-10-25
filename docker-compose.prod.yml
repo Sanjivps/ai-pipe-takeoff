@@ -34,6 +34,10 @@ services:
       DATA_DIR: /data
       BACKUP_DIR: /backups
       ALLOWED_HOSTS: ${DOMAIN:?set DOMAIN in deploy/.env},localhost,127.0.0.1
+      # The site's own address: changes are accepted from pages on it (CSRF check). No other
+      # site may call the API with a user's session unless listed in CORS_ORIGINS (empty).
+      PUBLIC_ORIGIN: https://${DOMAIN}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       AUTH_REQUIRED: "true"
       SESSION_COOKIE_SECURE: "true"
       API_DOCS: ${API_DOCS:-0}

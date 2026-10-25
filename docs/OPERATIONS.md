@@ -190,7 +190,8 @@ OCR; normal CAD PDFs do not.
 |---|---|
 | Upload fails "File exceeds the 200 MB upload limit" | Raise `MAX_UPLOAD_MB` and `MAX_REQUEST_BODY` together. |
 | A user is locked out ("Too many failed sign-ins") | Wait `LOGIN_LOCKOUT_MINUTES` (15) or an admin resets the password (Users page); no admin left: `deploy/ctl.sh reset-password <email>`. |
-| "Request blocked: it didn't come from this site" | The site is opened under a host name other than `DOMAIN`. Use the configured name (or add the other name to `DOMAIN`'s certificate and `ALLOWED_HOSTS`). |
+| "Request blocked: it didn't come from this site" | The site is opened under a host name other than `DOMAIN` (`PUBLIC_ORIGIN` is `https://$DOMAIN`). Use the configured name (or add the other name to `DOMAIN`'s certificate and `ALLOWED_HOSTS`). Another site's page calling the API is refused on purpose: `CORS_ORIGINS` stays empty unless you integrate a trusted internal site. |
+| Blank page or missing styles; the browser console says "Refused to … because it violates the Content Security Policy" | A proxy, CDN or "optimiser" in front of the app injected a script or rewrote the page, or a second `Content-Security-Policy` is added in front. Remove the injection (the app needs nothing from other sites). To confirm, set `CONTENT_SECURITY_POLICY=off` in `deploy/.env`, `deploy/ctl.sh up`, retest, then remove it again. The policy itself: [`DEPLOYMENT.md`](DEPLOYMENT.md) › Browser security headers. |
 | DWG upload refused | No DWG converter in the image (licensing decision pending): ask for DXF or PDF. |
 | Everything slow while a big set is analysed | Expected on small servers: OCR uses the CPU. Raise `APP_CPUS` / the server size, or keep `WORKERS` low so estimators' requests stay responsive. |
 
@@ -235,7 +236,7 @@ Keep a copy of `deploy/.env` in your password manager: it is needed to rebuild t
 |---|---|
 | Daily (automatic) | Backup at 02:30 UTC, verified, copied off-site; health checked by the uptime monitor. |
 | Weekly | Glance at `deploy/ctl.sh status`; `apt` security updates install themselves (`unattended-upgrades`); reboot when `/var/run/reboot-required` exists (containers come back on their own). |
-| Monthly | `deploy/ctl.sh upgrade --pull` when there is a new release; `docker image prune -a` to reclaim space. |
+| Monthly | `deploy/ctl.sh upgrade --pull` when there is a new release; `docker image prune -a` to reclaim space. Developers: `scripts/ci_local.sh audit` (also in CI on every pull request) lists known vulnerabilities in the Python and web-app dependencies; anything high or critical in what ships fails the check and gets upgraded before the next release. |
 | Quarterly | Test a restore from the off-site copy on a scratch machine (deploy/README.md). Review user accounts (deactivate leavers). |
 
 ## 8. Upgrades and database migrations

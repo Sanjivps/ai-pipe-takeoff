@@ -6,6 +6,8 @@ PY     := $(VENV)/bin/python
 API_PORT ?= 8000
 WEB_PORT ?= 5173
 IMAGE  ?= estimator:latest
+# The dev server's origin, trusted by the API in development only (production trusts none).
+DEV_CORS := CORS_ORIGINS="$${CORS_ORIGINS-http://localhost:$(WEB_PORT),http://127.0.0.1:$(WEB_PORT)}"
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-backend install-frontend dev backend frontend ci test test-backend test-frontend eval realset build docker docker-run up clean
@@ -28,12 +30,12 @@ dev: ## Run API (:8000, auto-reload) and web app (:5173) together; Ctrl-C stops 
 	@echo "API  http://localhost:$(API_PORT)/api/docs"
 	@echo "App  http://localhost:$(WEB_PORT)"
 	@trap 'kill 0' INT TERM EXIT; \
-	  (cd backend && .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port $(API_PORT)) & \
+	  (cd backend && $(DEV_CORS) .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port $(API_PORT)) & \
 	  (cd frontend && VITE_API_PROXY=http://localhost:$(API_PORT) VITE_PORT=$(WEB_PORT) npm run dev) & \
 	  wait
 
 backend: ## Run only the API (:8000, auto-reload)
-	cd backend && .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port $(API_PORT)
+	cd backend && $(DEV_CORS) .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port $(API_PORT)
 
 frontend: ## Run only the web app dev server (:5173)
 	cd frontend && VITE_API_PROXY=http://localhost:$(API_PORT) VITE_PORT=$(WEB_PORT) npm run dev

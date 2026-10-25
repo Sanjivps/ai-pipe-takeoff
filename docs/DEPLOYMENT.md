@@ -16,7 +16,8 @@ PostgreSQL and the backup tool.
 
 1. **Host name and HTTPS.** Put the app behind an HTTPS reverse proxy (Caddy, nginx, a cloud
    load balancer) and set `ALLOWED_HOSTS=takeoff.example.com` (every name the app is reached
-   by). Uvicorn trusts the proxy's forwarded headers (`--proxy-headers`, already in the
+   by) and `PUBLIC_ORIGIN=https://takeoff.example.com` (the address people open; changes are
+   accepted only from pages on it). Leave `CORS_ORIGINS` empty. Uvicorn trusts the proxy's forwarded headers (`--proxy-headers`, already in the
    Docker image), so the app knows the request came over HTTPS and marks the session cookie
    `Secure`. Set the proxy body limit a little above `MAX_UPLOAD_MB` (nginx
    `client_max_body_size 201m`).
@@ -31,6 +32,7 @@ A minimal `backend/.env` for a hosted install:
 
 ```ini
 ALLOWED_HOSTS=takeoff.example.com
+PUBLIC_ORIGIN=https://takeoff.example.com
 AUTH_REQUIRED=true
 API_DOCS=0
 # Optional headless bootstrap (remove after the first start and change the password in the app):
@@ -84,9 +86,13 @@ be reactivated.
   A session lasts `SESSION_DAYS` (14) days from its last use. Changing your password signs
   out your other sessions; an admin reset or deactivation signs out all of them.
 - **Cross-site request forgery:** a state-changing request carrying a session must come from
-  the app's own origin (`Origin`/`Referer` matching the `Host` the request was sent to, an
-  entry in `CORS_ORIGINS`, or loopback-to-loopback for the Vite dev proxy). Together with the
-  `SameSite=Lax` cookie this needs no token handling in the web app.
+  the app's own origin (`Origin`/`Referer` matching the `Host` the request was sent to,
+  `PUBLIC_ORIGIN`, an entry in `CORS_ORIGINS`, or loopback-to-loopback for the Vite dev proxy).
+  Together with the `SameSite=Lax` cookie this needs no token handling in the web app.
+- **Other sites:** `CORS_ORIGINS` is empty by default, so no other web site can call the API
+  with a user's session. `make dev` allows the Vite dev server (`http://localhost:5173`) for
+  development only; a server that requires sign-in logs a warning if `CORS_ORIGINS` still
+  lists a `localhost` address, and `*` is refused at start-up.
 - **Password guessing:** after `LOGIN_MAX_FAILURES` (5) wrong passwords an account is locked
   for `LOGIN_LOCKOUT_MINUTES` (15); unknown emails behave the same so accounts can't be
   discovered. Each client address is also limited to 30 failed attempts per 15 minutes (per
@@ -107,6 +113,30 @@ be reactivated.
 | `SESSION_DAYS` | `14` | Sessions end after this many days without use. |
 | `SESSION_COOKIE_SECURE` | empty (auto) | Force the cookie's `Secure` flag on/off; auto = on for HTTPS requests. |
 | `LOGIN_MAX_FAILURES`, `LOGIN_LOCKOUT_MINUTES` | `5`, `15` | Account lockout after repeated failed sign-ins. |
+| `PUBLIC_ORIGIN` | empty | The address people open the app at (`https://takeoff.example.com`, no path). Changes are accepted from pages on it, on the request's own host, or on a `CORS_ORIGINS` entry. The deploy kit sets it to `https://$DOMAIN`. |
+| `CORS_ORIGINS` | empty | Other origins whose pages may call the API with the user's session (comma-separated `scheme://host[:port]`). Production: empty. |
+| `CONTENT_SECURITY_POLICY` | empty (built-in) | Replace the browser security policy (below); `off` sends none — only to debug a proxy that sets its own. |
+
+### Browser security headers
+
+The app sends these on every response (`app/security_headers.py`); the deploy kit's Caddy adds
+HSTS. Nothing is loaded from other sites, so the policy only allows the app's own origin:
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none';
+  base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=() ... (all off)
+Cross-Origin-Opener-Policy: same-origin
+X-Content-Type-Options: nosniff · Referrer-Policy: strict-origin-when-cross-origin · X-Frame-Options: DENY
+```
+
+No inline or third-party scripts can run, and no other site can frame the app. Inline *styles*
+are allowed: dialogs and menus add small style elements at run time, and the comparison
+report preview carries its own stylesheet (the report keeps its own, stricter policy). The
+interactive API docs (`/api/docs`, `API_DOCS=1`, off in production) get no policy because
+Swagger UI loads from a CDN. If you put another proxy in front that sets its own
+`Content-Security-Policy`, browsers apply both: keep it at least as permissive as the one above.
 
 ### The old shared password (`APP_PASSWORD`)
 

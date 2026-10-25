@@ -9,8 +9,8 @@ gets the deep report's details. It also enforces, in this order:
 2. sign-in for every ``/api`` route except the public auth endpoints and ``/api/health``
    (the built web app's files stay public so the sign-in page can load);
 3. CSRF: a state-changing request carrying credentials (or signing in) must come from this
-   site: its ``Origin`` (or ``Referer``) must match the ``Host`` it was sent to, a configured
-   ``CORS_ORIGINS`` entry, or be loopback-to-loopback (the Vite dev proxy). Browsers always
+   site: its ``Origin`` (or ``Referer``) must match the ``Host`` it was sent to, the configured
+   ``PUBLIC_ORIGIN``, a ``CORS_ORIGINS`` entry, or be loopback-to-loopback (the Vite dev proxy). Browsers always
    send ``Origin`` on cross-site POST/PUT/PATCH/DELETE; together with the ``SameSite=Lax``
    session cookie that stops cross-site request forgery without any token plumbing in the SPA;
 4. an account still on a temporary password (new account, or reset by an admin) must choose
@@ -99,7 +99,7 @@ def same_site_request(headers: Headers) -> bool:
     for host in (headers.get("host"), headers.get("x-forwarded-host")):
         if host and netloc == host.split(",")[0].strip().lower():
             return True
-    if f"{parsed.scheme}://{netloc}" in {o.rstrip("/").lower() for o in get_settings().cors_origins}:
+    if f"{parsed.scheme.lower()}://{netloc}" in get_settings().trusted_origins:
         return True
     request_host = _hostname(headers.get("host") or "")
     return _hostname(netloc) in _LOOPBACK and request_host in _LOOPBACK

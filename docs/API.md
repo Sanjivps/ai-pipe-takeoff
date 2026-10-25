@@ -19,8 +19,8 @@ while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
   prompt). `APP_PASSWORD` is then ignored. The built web app's files stay public.
 - **CSRF:** a POST/PUT/PATCH/DELETE sent with a session (or Basic credentials), and any
   sign-in/setup request, gets 403 when its `Origin` (or `Referer`) is another site: it must
-  match the request's `Host` (or `X-Forwarded-Host`), an entry of `CORS_ORIGINS`, or be
-  loopback-to-loopback. Requests with neither header (scripts) are allowed.
+  match the request's `Host` (or `X-Forwarded-Host`), `PUBLIC_ORIGIN`, an entry of `CORS_ORIGINS`
+  (empty by default: no cross-site access), or be loopback-to-loopback. Requests with neither header (scripts) are allowed.
 - **Temporary password:** a signed-in account with `must_change_password` (new account, or
   reset by an admin) gets 403 `{"detail":"Choose your own password before continuing."}` for
   every `/api` route (reads included) except `/health` and `/auth/status|me|password|logout|login`,
