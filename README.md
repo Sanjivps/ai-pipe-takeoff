@@ -11,12 +11,20 @@ Excel, CSV or a marked-up PDF.
 - **Reads the set.** PDF (CAD exports, "Print to PDF" sets whose text is drawn as outlines —
   read back with local OCR — and scans), DXF, and DWG with a converter. Sheet number, title,
   discipline and type come from each title block; legends, schedules and abbreviations from
-  the set; views and scales from the drawing, checked against dimensions.
+  the set; views and scales from the drawing, checked against dimensions. A sheet printed to
+  fit smaller paper is read at its true reduction from its paper outline (half size, flagged,
+  when there is none). Sheets stamped for reference only, or noted or drawn as landlord /
+  by-others work, start out of the takeoff with the reason.
 - **Traces the piping.** Pipe with its system and size from the drawing's labels, line styles
-  and CAD layers; fittings, in-line valves and components, fixtures, riser marks with vertical
-  pipe floor to floor, couplings per material rule, and the pipe material from labels or the
-  specification sheets. Existing work (marked `(E)` on the drawing) is kept apart; reference-only views (enlarged-plan
-  callouts, a second plan of the same rooms, isometric risers) are not counted twice.
+  and CAD layers, with grid lines, equipment outlines and other non-pipe linework set aside;
+  fittings with drainage names and the pipe's material, in-line valves and components,
+  fixtures and specialties; vertical pipe floor to floor from riser marks, or on one-storey
+  jobs from the isometric riser diagrams at heights from Settings (flagged *height assumed*
+  until entered); couplings and hangers per material rule; the pipe material from labels, the
+  specification sheets and the legend's below-floor line type. Existing work (`(E)` labels or
+  the existing-work line weight) is kept apart; reference-only views (enlarged-plan callouts,
+  the strip beyond a matchline, a second plan of the same rooms, isometric risers) are not
+  counted twice.
 - **Scanned sheets** are traced from the image and every item goes to review. At the client's
   ~170 dpi they are a starting point, not a takeoff (see [Accuracy and limits](#accuracy-and-limits)).
 - **Review on the drawing.** Every item is drawn over the sheet, coloured by system: verify,
@@ -25,9 +33,10 @@ Excel, CSV or a marked-up PDF.
   differ from the fixture schedule are marked *Needs review*. A pipe with no system shows as
   *No system*.
 - **Takeoff and exports.** Measured pipe by system, size and material with waste and sticks, fittings,
-  valves, fixtures, hangers and couplings, per sheet and in total — as a formatted Excel
-  workbook, the company's own Excel template, CSV, or the drawings marked up. Pricing is off unless
-  a project turns it on.
+  couplings, a Valves & Specialties list, fixtures (named from the schedule; equipment and
+  by-others connections marked) and hangers, per sheet and in total, with confirmed and
+  *needs data* quantities apart — as a formatted Excel workbook, the company's own Excel
+  template, CSV, or the drawings marked up. Pricing is off unless a project turns it on.
 - **Approval and history.** Approve the takeoff (it says *Changed since approval* as soon as a
   quantity moves); every change is recorded with who, when, before and after; every line opens
   on the drawing.
@@ -35,7 +44,8 @@ Excel, CSV or a marked-up PDF.
   layout), compares it line by line (pipe by system and size, fittings, valves, fixtures) and
   exports a comparison report with an acceptance checklist.
 - **Accounts** for admins, estimators and view-only users (role *View only*); optional vision-AI assists
-  (Anthropic Claude) only where geometry cannot read the sheet, cached and capped.
+  (Anthropic Claude) only where geometry cannot read the sheet, cached and capped; what they
+  send is listed in [docs/LLM.md](docs/LLM.md#what-leaves-the-server).
 
 ![Sheet viewer](docs/screenshots/viewer.png)
 
@@ -53,8 +63,9 @@ make dev         # API on http://localhost:8000, web app on http://localhost:517
 ```
 
 Open **http://localhost:5173**, create a project and add a drawing set (try
-`backend/tests/fixtures/generated/set_basic.pdf`, or `set_extended.pdf` for risers, valves and
-specifications). If `python3.12` is not on your PATH: `make install PYTHON=/path/to/python3.12`.
+`backend/tests/fixtures/generated/set_basic.pdf`, a one-storey store whose vertical pipe comes
+from its riser diagrams; `set_extended.pdf` for two floors of risers, valves and
+specifications; `set_landlord.pdf` for a landlord sheet that starts out of the takeoff). If `python3.12` is not on your PATH: `make install PYTHON=/path/to/python3.12`.
 Other ports: `make dev API_PORT=8100 WEB_PORT=5180`. The AI assists are optional: put
 `ANTHROPIC_API_KEY` in `backend/.env`, or `LLM_DISABLED=1` to keep them off.
 
@@ -98,9 +109,9 @@ never committed). The ones most installs touch:
 
 Every variable, with the production-only ones (`DOMAIN`, backups, off-site copy): the
 [settings reference](docs/ARCHITECTURE.md#settings-reference) and `deploy/env.example`.
-Per-project options — waste, existing work, hanger spacing, materials and specification rules,
-floor levels and typical floor height, coupling rules, AI on/off, the Excel template, pricing —
-are in each project's **Settings** tab.
+Per-project options — waste, existing work, materials and specification rules, floor levels
+and typical floor height, single-storey heights and rough-ins, coupling rules, hanger spacing
+per material, AI on/off, the Excel template, pricing — are in each project's **Settings** tab.
 
 ## Deploying
 
@@ -126,8 +137,11 @@ nightly verified backups, an optional off-site copy, health checks and JSON logs
   enlarged-plan fixtures are dependable
   ([docs/SCANNED.md](docs/SCANNED.md)). The symbol detector is parked until it is retrained on
   reviewed client sheets ([docs/DETECTOR.md](docs/DETECTOR.md)).
-- **Reduced prints** without dimensions get an inferred scale with a warning; the estimator
-  calibrates.
+- **Reduced prints** are read at their true reduction when the paper outline is drawn;
+  without one, half size is assumed at low confidence. Either way the sheet says so and the
+  estimator confirms the scale against a dimension.
+- **Vertical pipe on one-storey jobs** depends on heights the drawings rarely print; until the
+  job's heights are entered in Settings those lines are marked *height assumed*.
 - **Not yet measured against an estimator's manual takeoff** of the client's drawings; that
   comparison is the real acceptance test ([docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).
 - Piping only; ductwork is excluded. Text drawn as stroked SHX lines or glyph outlines is read
