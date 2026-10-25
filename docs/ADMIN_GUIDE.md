@@ -160,12 +160,15 @@ project in the restored copy.
 
 ```bash
 cd /opt/estimator
-deploy/ctl.sh upgrade --pull     # backup, build the new version, restart, wait until healthy
+deploy/ctl.sh releases           # the release tags available, and the one running
+deploy/ctl.sh upgrade            # backup, install the newest release, restart, wait until healthy
+deploy/ctl.sh upgrade v1.0.1     # or a named release (example tag)
 deploy/ctl.sh rollback           # if the new version is not healthy: back to the previous one
 ```
 
-`upgrade` stops before changing anything if its backup fails, and keeps the running version
-so `rollback` can return to it. If the failed version had already changed the database,
+Versions are released as tags (the first is 1.0.0); the running version is shown at the foot of
+the account menu. `upgrade` stops before changing anything if its backup fails, and keeps the
+running version so `rollback` can return to it (its code and its image). If the failed version had already changed the database,
 restore the backup `upgrade` took (`deploy/ctl.sh backups` lists it).
 
 **Other installs:** take a backup, install the new source, `make install` and `make build`
