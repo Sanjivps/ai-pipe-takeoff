@@ -514,7 +514,9 @@ add the drops and stacks by hand (a riser mark with its length).
 
 Select a riser-diagram piece on the drawing to see what it runs between (*From: overhead piping
 10'-0"*, *To: WC supply 1'-0"*) and, if you know better, type its **Vertical length**; leave it
-empty to use the heights again. A set that names two or more levels uses the floor-to-floor
+empty to use the heights again. A length you type is never an assumption. Do this for a drop
+that ends at a receptor's rim (a condensate drop to a mop sink, for example): rim heights have
+no field in Settings yet, so such a drop stays *height assumed* until you type its length. A set that names two or more levels uses the floor-to-floor
 method instead, so the same pipe is never counted twice.
 
 ## 10. Compare with a manual takeoff
