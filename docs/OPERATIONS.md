@@ -271,7 +271,7 @@ Database migrations): nothing to run by hand.
 
 ## 9. Capacity and sizing (measured)
 
-Measured on 26 October 2026 with the production compose file and the documented defaults
+Measured on 25–26 October 2026 with the production compose file and the documented defaults
 (`APP_CPUS=4`, `APP_MEMORY=6g`, `WORKERS=2`, `OCR_WORKERS=2`; Caddy 1 CPU / 256 MB, backup
 1 CPU / 1 GB), behind Caddy over HTTPS, AI off. While the analyses ran, three simulated
 estimators each signed in and looped every 1–3 s over: their account, the project list, a
