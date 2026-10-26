@@ -20,8 +20,9 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
 * **Ubuntu 22.04 or 24.04** (any Linux with Docker Engine 24+ and Compose v2.20+ works with
   the manual route).
 * **4 vCPU, 8 GB RAM, 80 GB SSD** recommended for a team analysing 10–20 sheet sets. The
-  minimum is 2 vCPU / 4 GB (the bootstrap then adds 4 GB swap; analysis of large outlined-text
-  sets is slower). Drawings, sheet images and backups grow by roughly 50–150 MB per project.
+  minimum is 2 vCPU / 4 GB (analysis of large outlined-text sets is slower). The bootstrap
+  adds a 4 GB swap file on servers with 8 GB RAM or less that have no swap yet (`--no-swap`
+  skips it): two large sets analysed at once can use more than 6 GB (docs/OPERATIONS.md §9). Drawings, sheet images and backups grow by roughly 50–150 MB per project.
 * A **host name** (for example `takeoff.yourcompany.com`) with a DNS **A** (and AAAA, if the
   server has IPv6) record pointing at the server, and **ports 80 and 443** open to the internet
   (Let's Encrypt validates over them; port 80 then only redirects to HTTPS).
