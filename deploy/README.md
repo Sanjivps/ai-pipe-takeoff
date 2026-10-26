@@ -7,7 +7,7 @@ Everything needed to run Estimator for a team on a single Linux server:
 | `docker-compose.prod.yml` | Three containers: **app** (the Estimator image: API, web app, analysis workers; reachable only from Caddy), **caddy** (HTTPS reverse proxy on ports 80/443 with automatic Let's Encrypt certificates, HSTS, compression, upload size limit) and **backup** (nightly backup, verification, retention, optional off-site copy). Optional **db** (PostgreSQL) profile. |
 | `deploy/env.example` | Every setting, commented. Copied to `deploy/.env` (git-ignored, secrets). |
 | `deploy/bootstrap.sh` | One command from a fresh Ubuntu server to a running HTTPS site. |
-| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `restore`, `upgrade`, `rollback`, `reset-password`. |
+| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `restore`, `upgrade`, `releases`, `rollback`, `reset-password`. |
 | `deploy/caddy/Caddyfile` | The proxy configuration. |
 | `deploy/backup/backup-loop.sh` | The backup schedule (runs inside the backup container). |
 
@@ -39,6 +39,7 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
    sudo mkdir -p /opt/estimator && sudo chown "$USER" /opt/estimator
    git clone git@github.com:<org>/estimator.git /opt/estimator      # or: scp/rsync a release
    cd /opt/estimator
+   git checkout "$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- - | head -n 1)"  # latest release
    ```
 3. **Bootstrap** (installs Docker, a firewall allowing only SSH/80/443, automatic security
    updates, swap on small servers; writes `deploy/.env`; builds and starts everything):
@@ -86,7 +87,7 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
 `deploy/ctl.sh status` shows the containers and every health check:
 
 ```
-overall: OK  (version 0.1.0, up 0.4 h)
+overall: OK  (version 1.0.0, up 0.4 h)
   database  ok    sqlite answered in 0.9 ms
   disk      ok    71.3 GB free (89%) on the data disk
   ocr       ok    OCR engine and 3 models present
@@ -137,23 +138,37 @@ The compose file fixes the security settings for a hosted install: `AUTH_REQUIRE
 
 ## Upgrade
 
+Releases are git tags named `vMAJOR.MINOR.PATCH` (for example `v1.0.0`); what changed in each
+is in [`CHANGELOG.md`](../CHANGELOG.md). The server runs a release tag, not the tip of `main`.
+
 ```bash
 cd /opt/estimator
-deploy/ctl.sh upgrade --pull     # git pull --ff-only, then the steps below
+deploy/ctl.sh releases           # the release tags, newest first, and the code running now
+deploy/ctl.sh upgrade            # the latest release (pre-releases such as v1.2.0-rc1 are skipped)
+deploy/ctl.sh upgrade v1.0.1     # a named release instead (also a pre-release, or an older one)
 ```
 
-`upgrade` takes a backup first (and stops if that fails), keeps the running image as
-`estimator:previous`, builds the new one, restarts and waits for the health check. The new
-version migrates the database at start-up (docs/DEPLOYMENT.md › Database migrations; check
-with `deploy/ctl.sh compose exec app python -m app.db current`). If it is not healthy:
+`upgrade` first fetches the tags and checks that the release exists and that nobody edited
+tracked files on the server (it stops, changing nothing, otherwise; `deploy/.env` is not
+tracked). Then it takes a backup (and stops if that fails), keeps the running image as
+`estimator:previous`, checks out the release, builds the new image, restarts and waits for the
+health check. If the build fails the code goes back to what was running and the site is not
+touched. The new version migrates the database at start-up (docs/DEPLOYMENT.md › Database
+migrations; check with `deploy/ctl.sh compose exec app python -m app.db current`). If it is not
+healthy:
 
 ```bash
-deploy/ctl.sh rollback           # back to estimator:previous
+deploy/ctl.sh rollback           # back to estimator:previous and the code it was built from
 ```
 
 If the failed version had already changed the database, restore the backup `upgrade` took
-(next section). Without git on the server, copy the new release over the checkout (keep
-`deploy/.env`) and run `deploy/ctl.sh upgrade`.
+(next section). Choosing an older tag is allowed and `upgrade` warns about it: the database is
+not migrated back, so if the older version does not start, restore a backup from when it ran.
+
+`upgrade --pull` (the older spelling) does the same as `upgrade`. Without git on the server,
+copy the new release over the checkout (keep `deploy/.env`) and run
+`deploy/ctl.sh upgrade --no-checkout`, which rebuilds the files as they are (also the default
+when the folder is not a git checkout).
 
 ## Backups and restore
 
