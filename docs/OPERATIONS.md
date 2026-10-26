@@ -129,8 +129,11 @@ deploy/ctl.sh compose logs --no-log-prefix app | jq -c 'select(.event=="job_done
 
 Uploads and analysis fail when the disk is full. Find what grew: `docker system df -v`
 (volumes), `deploy/ctl.sh backups` (archive sizes). Then: delete finished projects in the app
-(deletes their drawings and images), lower `BACKUP_KEEP` (off-site copies stay), prune
-unused images (`docker image prune -a` keeps the running ones), or grow the disk. Docker
+(deletes their drawings and images), lower `BACKUP_KEEP` (off-site copies stay), delete
+unused images, or grow the disk. For images use `docker image prune` (untagged leftovers
+only; `upgrade` already removes its own) and `docker builder prune` (build cache; the next
+build is slower). Not `docker image prune -a`: it also deletes `estimator:previous`, the
+image `deploy/ctl.sh rollback` returns to. Docker
 logs are capped (section 3).
 
 ### 4.3 HTTPS certificate not issued or not renewing
@@ -143,10 +146,13 @@ delete it casually: re-issuing too often hits Let's Encrypt limits).
 
 ### 4.4 Backups (`backups` warn/fail, or the heartbeat monitor fires)
 
-* `deploy/ctl.sh backups` shows the archives and `last-run.json` (`ok`, `offsite`, `error`).
+* `deploy/ctl.sh backups` shows the archives and `last-run.json` (`ok`, `offsite`, `error`);
+  `deploy/ctl.sh offsite` lists the off-site copies. `offsite: empty` means the (SQLite) install
+  has no projects yet, so the backup was not copied off-site (`deploy/ctl.sh backup` copies it
+  anyway).
 * `deploy/ctl.sh logs backup` shows the run. Re-run now: `deploy/ctl.sh backup`.
 * **Off-site failed:** credentials expired/rotated, bucket policy, or network; fix the
-  `RCLONE_CONFIG_OFFSITE_*` values in `deploy/.env.backup`, `deploy/ctl.sh up`,
+  `RCLONE_CONFIG_OFFSITE_*` values in `deploy/.env.backup`, `deploy/ctl.sh up backup`,
   `deploy/ctl.sh backup`.
 * **No recent backup** but no failure recorded: the backup container is not running
   (`deploy/ctl.sh status`); `deploy/ctl.sh up` starts it.
@@ -154,9 +160,11 @@ delete it casually: re-issuing too often hits Let's Encrypt limits).
 
 ### 4.5 Analysis queue (`jobs` warn)
 
-* *Waited N min for a free worker*: all `WORKERS` are busy (large outlined-text sets take
-  12–20 s of OCR per sheet). Wait, or raise `WORKERS` if the server has spare CPU and RAM
-  (each worker ~1–2 GB on a big set).
+* *Waited N min for a free worker*: all `WORKERS` are busy (on 4 vCPU a large high-resolution
+  set reads at about a minute per page, ~20–25 min for an 18-page set; section 9). Wait, or
+  raise `WORKERS` if the server has spare CPU and RAM: a large set needs up to ~4 GB of the
+  app's memory while it is analysed, and on 4 vCPU a second job at once does not finish the
+  pair any sooner (section 9).
 * *Running for N min*: a job is stuck or very slow. Check `deploy/ctl.sh logs app` for that
   `job_id`. A restart of `app` fails it cleanly; the estimator re-runs it.
 * *failed in the last 24 h* is informational; the reason is on the document/sheet in the app
@@ -175,7 +183,7 @@ section 8.
 ### 4.7 `ocr` fail
 
 The image was built without the OCR models (should be impossible: the build runs an OCR
-self-check). Rebuild: `deploy/ctl.sh up`. Outlined-text drawings ("Print to PDF" sets) need
+self-check). Rebuild: `deploy/ctl.sh up --build`. Outlined-text drawings ("Print to PDF" sets) need
 OCR; normal CAD PDFs do not.
 
 ### 4.8 `ai` warn
@@ -198,9 +206,10 @@ OCR; normal CAD PDFs do not.
 ## 5. Scaling
 
 * **Vertical first.** More CPU speeds up OCR and analysis (set `APP_CPUS`), more RAM allows
-  more parallel jobs (`WORKERS`, `APP_MEMORY`). A 4 vCPU / 8 GB server handles a team of
-  estimators with a couple of concurrent analyses; 8 vCPU / 16 GB with `WORKERS=4` for heavier
-  use.
+  more parallel jobs (`WORKERS`, `APP_MEMORY`). A 4 vCPU / 8 GB server (with swap) handles a
+  team of estimators with one large set and smaller ones analysed at a time; teams that
+  routinely analyse several large sets at once want 8 vCPU / 16 GB. Measured numbers and the
+  recommended settings per size: section 9.
 * **One app container.** Jobs run inside the app process, so do not run several `app`
   replicas behind the proxy: a second replica would not see the first one's running jobs.
   Scaling out needs an external job queue (a future change); until then, scale up.
@@ -213,14 +222,21 @@ OCR; normal CAD PDFs do not.
 
 ## 6. Rotating keys and secrets
 
-All secrets live in `deploy/.env` (mode 600, never in git). After editing, apply with
-`deploy/ctl.sh up` (recreates only the containers whose settings changed).
+All secrets live in `deploy/.env` (mode 600, never in git), the off-site bucket keys and the
+backup heartbeat in `deploy/.env.backup`. After editing, apply with `deploy/ctl.sh up`. It
+starts the image as built (no rebuild) and recreates the containers whose settings changed:
+any edit to `deploy/.env` recreates the **app** (every value is passed to it), which fails
+analyses that are running, so `up` first asks (or stops, when not run from a terminal) while
+analyses run; `--force` skips the question. An edit to `deploy/.env.backup` alone recreates
+only the backup service; `deploy/ctl.sh up backup` applies backup settings (`BACKUP_TIME`,
+`BACKUP_KEEP`, `RCLONE_REMOTE`, `OFFSITE_KEEP_DAYS`) to the backup service without restarting
+the app; `BACKUP_MAX_AGE_HOURS` is read by the app's health check, so it needs a full `up`.
 
 | Secret | Rotate how | Effect |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | Create a new key in the Anthropic console, replace it, `deploy/ctl.sh up`, then revoke the old key. | AI assists continue with the new key; cached AI answers stay valid. |
 | `HEALTH_TOKEN` | `openssl rand -hex 24`, replace, `deploy/ctl.sh up`, update the uptime monitor's header. | Old token stops unlocking details immediately. |
-| `RCLONE_CONFIG_OFFSITE_*` (bucket keys, `deploy/.env.backup`) | Create the new key, replace, `deploy/ctl.sh up && deploy/ctl.sh backup`, check `offsite: ok`, delete the old key. | — |
+| `RCLONE_CONFIG_OFFSITE_*` (bucket keys, `deploy/.env.backup`) | Create the new key, replace, `deploy/ctl.sh up backup && deploy/ctl.sh backup`, check `offsite: ok`, delete the old key. | — |
 | `SENTRY_DSN` | Replace (new client key in the Sentry project), `deploy/ctl.sh up`. | — |
 | `POSTGRES_PASSWORD` + `DATABASE_URL` | `deploy/ctl.sh compose exec db psql -U estimator -c "ALTER USER estimator PASSWORD '<new>'"`, update both values, `deploy/ctl.sh up`. | Brief reconnect. |
 | User passwords | Each user: account menu › Change password. Admin: Users › Reset password (signs that user out everywhere). | — |
@@ -236,13 +252,13 @@ Keep a copy of `deploy/.env` in your password manager: it is needed to rebuild t
 |---|---|
 | Daily (automatic) | Backup at 02:30 UTC, verified, copied off-site; health checked by the uptime monitor. |
 | Weekly | Glance at `deploy/ctl.sh status`; `apt` security updates install themselves (`unattended-upgrades`); reboot when `/var/run/reboot-required` exists (containers come back on their own). |
-| Monthly | `deploy/ctl.sh upgrade --pull` when there is a new release; `docker image prune -a` to reclaim space. Developers: `scripts/ci_local.sh audit` (also in CI on every pull request) lists known vulnerabilities in the Python and web-app dependencies; anything high or critical in what ships fails the check and gets upgraded before the next release. |
+| Monthly | `deploy/ctl.sh releases`, and `deploy/ctl.sh upgrade` when there is a new release (it removes the app's old untagged images itself); `docker system df` to see what Docker uses. Don't run `docker image prune -a` (it deletes `estimator:previous`, which `rollback` needs; see 4.2). Developers: `scripts/ci_local.sh audit` (also in CI on every pull request) lists known vulnerabilities in the Python and web-app dependencies; anything high or critical in what ships fails the check and gets upgraded before the next release. |
 | Quarterly | Test a restore from the off-site copy on a scratch machine (deploy/README.md). Review user accounts (deactivate leavers). |
 
 ## 8. Upgrades and database migrations
 
-`deploy/ctl.sh upgrade [--pull]` (procedure in [`deploy/README.md`](../deploy/README.md) ›
-Upgrade) backs up first, then starts the new image. The new app migrates the database
+`deploy/ctl.sh upgrade [<tag>]` (procedure in [`deploy/README.md`](../deploy/README.md) ›
+Upgrade; `deploy/ctl.sh releases` lists the tags) backs up first, then starts the new image. The new app migrates the database
 itself before it serves requests (Alembic revisions, [`DEPLOYMENT.md`](DEPLOYMENT.md) ›
 Database migrations): nothing to run by hand.
 
@@ -266,3 +282,111 @@ Database migrations): nothing to run by hand.
   started). It waits up to 10 minutes; check `deploy/ctl.sh status` for duplicates.
 * **Restoring an older backup** into a newer version is fine: the database is migrated
   forward at the next start.
+
+## 9. Capacity and sizing (measured)
+
+Measured on 25–26 October 2026 with the production compose file and the documented defaults
+(`APP_CPUS=4`, `APP_MEMORY=6g`, `WORKERS=2`, `OCR_WORKERS=2`; Caddy 1 CPU / 256 MB, backup
+1 CPU / 1 GB), behind Caddy over HTTPS, AI off. While the analyses ran, three simulated
+estimators each signed in and looped every 1–3 s over: their account, the project list, a
+project's sheets, one sheet, its image and thumbnail, the takeoff, and every third loop the
+Excel and CSV exports (a fresh sign-in every tenth loop); a monitor called both health
+endpoints every 10 s. Memory is the container's peak from `docker stats`; the cgroup's own
+peak (which also counts reclaimable file cache) is 0.3–0.9 GB higher.
+
+| Analyses at once | Job time | App memory peak | API p50 / p95 / max during (idle) | Errors |
+|---|---|---|---|---|
+| 2 synthetic outlined-text sets (3 + 2 sheets) | 111 s, 54 s | 2.3 GB | 17 / 175 / 723 ms (10 / 129 ms) | 0 |
+| client set (18 pages, 34 MB, high-res) + synthetic raster set (4 sheets) | 22 min, 9 min | 4.4 GB | 28 / 255 / 3,946 ms (20 / 166 ms) | 0 |
+| client set alone (two runs) | 20 min, 24 min | 4.1–4.2 GB | 31–40 / 284–311 / ~3,000 ms (18–20 / 126–210 ms) | 0 |
+| client set twice at once | 44 min each | **6.0 GB = the limit** (hit 218 times, ~200 MB swapped) | 46 / 380 / 7,282 ms (21 / 201 ms) | 0 |
+
+* **Memory is what limits `WORKERS`.** One large high-resolution set takes the app to about
+  4 GB; two at once reached the 6 GB limit and only got through because the test machine
+  had swap (Docker lets a container swap as much again as its limit when the host has swap).
+  On a server without swap that run is an out-of-memory kill of the app, which fails both
+  analyses. Idle, the app uses ~0.2 GB; Caddy peaked at 30 MB, the backup container at a few
+  MB between runs.
+* **CPU is what limits speed.** The app sat at 3.5–3.7 of its 4 CPUs throughout. Two large
+  sets at once took 44 min for the pair, no faster than one after the other (20–24 min each):
+  on 4 vCPU a second worker only lets small jobs through while a big one runs (no 20-minute
+  wait behind it). `OCR_WORKERS=2` is what the app picks by itself for 4 CPUs (2 onnxruntime
+  threads each); more reading processes cannot go faster on 4 CPUs and cost memory.
+* **The site stays usable.** No request failed in any run; the median stayed under 50 ms and
+  95 % of requests under 400 ms even with two large sets; under 1 % took over a second (the
+  Excel export and the project list are the slowest, up to a few seconds at the worst moment).
+  The health endpoints never failed.
+* **Test conditions.** Docker Desktop on Apple silicon (arm64 image), so absolute times will
+  differ on an x86 server; the host was shared with other heavy jobs (load average 20–90), so
+  the job times are on the pessimistic side, while the memory figures do not depend on it. The
+  container limits above were applied; the host itself could not be shrunk to 4 vCPU / 8 GB
+  (Docker Desktop's VM size is global and had swap).
+
+**Recommended settings**
+
+| Server | `APP_CPUS` | `APP_MEMORY` | `WORKERS` | `OCR_WORKERS` | Notes |
+|---|---|---|---|---|---|
+| 4 vCPU / 8 GB (recommended minimum for large sets) | 4 | 6g | 2 | 2 (or empty) | **Needs swap** (bootstrap adds 4 GB on servers with 8 GB or less). Without swap, or when two large high-resolution sets are often uploaded at the same moment, use `WORKERS=1`: the pair finishes as fast, at the cost of small sets waiting behind a big one. Don't raise `APP_MEMORY` above 6g: the OS, Docker, Caddy and backups need the rest. |
+| 2 vCPU / 4 GB (minimum) | 2 | 3g | 1 | 1 (or empty) | Not measured. Small and medium sets only; one large set needs ~4 GB and would swap heavily. Bootstrap adds 4 GB swap. |
+| 8 vCPU / 16 GB (several large sets a day) | 8 | 12g | 2–3 | empty (= 4) | Not measured; extrapolated from the above (~4 GB per large set, roughly linear speed-up with CPUs). |
+
+Watch `docker stats` (or `deploy/ctl.sh status` and the `OOMKilled` check in 4.1) for the
+first weeks; if the app's memory goes above ~5 GB regularly, lower `WORKERS` or grow the
+server.
+
+## 10. Operations rehearsal (results)
+
+Rehearsed on 26 October 2026 on a local Docker with stand-ins: `DOMAIN=estimator.localhost`
+(Caddy issues it from its internal CA, no ACME; HTTP redirects to HTTPS), the off-site bucket
+replaced by an rclone WebDAV server on the same machine (`RCLONE_CONFIG_OFFSITE_TYPE=webdav`),
+AI off. Times are wall-clock with the image already built unless stated.
+
+| Step | Command | Time | Site down | Result |
+|---|---|---|---|---|
+| Install (manual route) | `cp deploy/env.example deploy/.env`, edit, `deploy/ctl.sh up` | 94 s incl. build (warm cache) | — | Admin created from `ADMIN_EMAIL`/`ADMIN_PASSWORD`; status all ok. |
+| Bootstrap script | `deploy/bootstrap.sh` with apt, ufw, systemd, DNS and Docker stubbed | seconds | — | Arguments checked, `deploy/.env` + `.env.backup` written mode 600, password shown once and removed, re-run keeps `.env`. |
+| Status | `deploy/ctl.sh status` | 1 s | no | All 7 checks; backups "copied off-site" once configured. |
+| Nightly backup | backup service at 02:30 UTC | 3 s (67 MB) | no | Ran on schedule. |
+| Off-site set up | `RCLONE_REMOTE` + `.env.backup`, `deploy/ctl.sh up` | 117 s (rebuilt the image) | app restarted (not timed) | App **and** backup recreated: a running analysis would fail (see notes; now `deploy/ctl.sh up backup`). |
+| Backup now | `deploy/ctl.sh backup` | 6 s (16 MB, 105 files) | no | Verified, copied off-site, `last-run.json` ok. |
+| Lose the server | `deploy/ctl.sh compose down -v` | 2 s | — | All volumes gone; off-site copy kept. |
+| Fresh install | new admin password in `deploy/.env`, `deploy/ctl.sh up` | 10 s | 12 s in all | New empty site. |
+| List off-site archives | `deploy/ctl.sh compose run --rm --no-deps --entrypoint rclone backup lsl offsite:estimator` (now `deploy/ctl.sh offsite`) | 1 s | no | Names, sizes, dates. |
+| Fetch | `deploy/ctl.sh fetch <archive>` | 2 s | no | Archive in the backups volume. |
+| Restore | `deploy/ctl.sh restore <archive>`, type `RESTORE` | 16 s + typing | ~8 s (502) | Safety backup, verify, restore, restart. Projects, sheets, sheet images, takeoff lines, history and accounts identical to before; the old admin password works, the fresh install's admin is gone. |
+| Upgrade | `deploy/ctl.sh upgrade` (to a new commit) | 119 s (backup ~5 s, image build ~110 s) | ~5 s (502) | New revision running, old image kept as `previous`, data unchanged. |
+| Roll back | `deploy/ctl.sh rollback` | 9 s | ~6 s (502) | Previous revision running again, data unchanged. |
+
+Notes for whoever does this next:
+
+* **Answering `restore` from a script** (`echo RESTORE | deploy/ctl.sh restore ...`) did not
+  work in the rehearsal (a `docker compose run` inside it swallowed the piped answer and the
+  command exited with status 1 and no message). Fixed: the containers `ctl.sh` starts no
+  longer read its input, and a missing answer says "cancelled".
+* **Which archive to fetch after losing a server:** in the rehearsal a fresh install backed
+  itself up at its first start and `restore` took a safety backup first; both were copied
+  off-site, so right after a recovery the newest off-site archives were small empty ones.
+  Fixed: an empty install's backup is named `...-empty` and not copied off-site (except by
+  `deploy/ctl.sh backup`), safety backups are named `...-pre-restore` / `...-pre-upgrade`,
+  and `deploy/ctl.sh offsite` lists the remote with notes on each.
+* **`deploy/ctl.sh up` rebuilt and restarted** in the rehearsal: every change to
+  `deploy/.env` (off-site, backup or monitoring settings included) recreated the app
+  container, failing running analyses, and `up` after a `git pull` deployed the new code
+  without the backup `upgrade` takes. Fixed: `up` no longer rebuilds (`up --build` does),
+  refuses when the checkout is not the commit the image was built from (pointing to
+  `upgrade --no-checkout`), asks before restarting the app while analyses run, and
+  `up backup` applies backup settings without touching the app (section 6).
+* **A rollback lasted until the next `deploy/ctl.sh up` or `upgrade`**, which rebuilt the
+  version rolled back from. Fixed: `rollback` puts the code back with the image when the
+  upgrade recorded it, `up` keeps the rolled-back image, and `upgrade` refuses to install the
+  rolled-back version again until it is given `--force` (another release is fine).
+* **Every build re-installed the system and Python packages** in the rehearsal (about
+  2 minutes, needing the Debian and PyPI mirrors), even when only documentation changed: the
+  image's revision label was set at the top of the Dockerfile. Fixed: it is set last, so a new
+  commit reuses the cached packages (a rebuild with only a new revision takes ~1 s; changed app
+  code re-runs the OCR self-check and the steps after it). Changed `requirements*.txt` or a
+  new base image still re-install.
+* `DOMAIN=localhost` style test installs: use a name under `.localhost` (Caddy's internal CA,
+  nothing leaves the machine); `bootstrap.sh` refuses single-label names, so use the manual
+  route. Ports 80/443 are fixed in `docker-compose.prod.yml` (a different port needs an
+  override file).

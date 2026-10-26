@@ -7,7 +7,7 @@ Everything needed to run Estimator for a team on a single Linux server:
 | `docker-compose.prod.yml` | Three containers: **app** (the Estimator image: API, web app, analysis workers; reachable only from Caddy), **caddy** (HTTPS reverse proxy on ports 80/443 with automatic Let's Encrypt certificates, HSTS, compression, upload size limit) and **backup** (nightly backup, verification, retention, optional off-site copy). Optional **db** (PostgreSQL) profile. |
 | `deploy/env.example` | Every setting, commented. Copied to `deploy/.env` (git-ignored, secrets). |
 | `deploy/bootstrap.sh` | One command from a fresh Ubuntu server to a running HTTPS site. |
-| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `restore`, `upgrade`, `releases`, `rollback`, `reset-password`. |
+| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `offsite`, `fetch`, `restore`, `upgrade`, `releases`, `rollback`, `reset-password`. |
 | `deploy/caddy/Caddyfile` | The proxy configuration. |
 | `deploy/backup/backup-loop.sh` | The backup schedule (runs inside the backup container). |
 
@@ -20,8 +20,9 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
 * **Ubuntu 22.04 or 24.04** (any Linux with Docker Engine 24+ and Compose v2.20+ works with
   the manual route).
 * **4 vCPU, 8 GB RAM, 80 GB SSD** recommended for a team analysing 10–20 sheet sets. The
-  minimum is 2 vCPU / 4 GB (the bootstrap then adds 4 GB swap; analysis of large outlined-text
-  sets is slower). Drawings, sheet images and backups grow by roughly 50–150 MB per project.
+  minimum is 2 vCPU / 4 GB (analysis of large outlined-text sets is slower). The bootstrap
+  adds a 4 GB swap file on servers with 8 GB RAM or less that have no swap yet (`--no-swap`
+  skips it): two large sets analysed at once can use more than 6 GB (docs/OPERATIONS.md §9). Drawings, sheet images and backups grow by roughly 50–150 MB per project.
 * A **host name** (for example `takeoff.yourcompany.com`) with a DNS **A** (and AAAA, if the
   server has IPv6) record pointing at the server, and **ports 80 and 443** open to the internet
   (Let's Encrypt validates over them; port 80 then only redirects to HTTPS).
@@ -74,7 +75,8 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
    # RCLONE_CONFIG_OFFSITE_ENDPOINT=https://<account>.r2.cloudflarestorage.com   # R2 / MinIO / Wasabi
    ```
 
-   then `deploy/ctl.sh up` and `deploy/ctl.sh backup` to test it (`deploy/ctl.sh status`
+   then `deploy/ctl.sh up backup` (applies them to the backup service only) and
+   `deploy/ctl.sh backup` to test it (`deploy/ctl.sh status`
    then shows "copied off-site"). Use a key that can only write to that bucket; bucket
    versioning or object lock protects against a compromised server deleting backups.
 6. **Uptime monitor.** Point any external monitor (Uptime Kuma, UptimeRobot, Better Stack,
@@ -102,7 +104,7 @@ overall: OK  (version 1.0.0, up 0.4 h)
 ```bash
 cp deploy/env.example deploy/.env && chmod 600 deploy/.env
 $EDITOR deploy/.env          # DOMAIN, ACME_EMAIL, ADMIN_EMAIL, ADMIN_PASSWORD, HEALTH_TOKEN (openssl rand -hex 24)
-deploy/ctl.sh up             # builds, starts, waits until healthy
+deploy/ctl.sh up             # builds the image (first time), starts, waits until healthy
 # after the first start: blank ADMIN_PASSWORD in deploy/.env (the account exists now)
 cp deploy/env.backup.example deploy/.env.backup && chmod 600 deploy/.env.backup   # off-site keys
 ```
@@ -119,7 +121,12 @@ production file, e.g. `deploy/ctl.sh compose ps`.
 
 All in `deploy/.env` (documented in `deploy/env.example`), except the backup service's
 secrets in `deploy/.env.backup` (`deploy/env.backup.example`); apply changes with
-`deploy/ctl.sh up`.
+`deploy/ctl.sh up`. It starts the image as built (`up --build` rebuilds it from the checkout,
+e.g. for a new base image), and refuses when the checkout is not the commit the image was
+built from (new code goes in with `upgrade`, which backs up first). A change to `deploy/.env`
+restarts the app, so `up` asks first while analyses are running (`--force` skips the
+question); `deploy/ctl.sh up backup` applies backup and off-site settings without restarting
+the app.
 
 | Setting | Default | |
 |---|---|---|
@@ -132,6 +139,7 @@ secrets in `deploy/.env.backup` (`deploy/env.backup.example`); apply changes wit
 | `SENTRY_DSN` | empty | Error reporting (Sentry or GlitchTip). |
 | `COMPOSE_PROFILES=postgres`, `POSTGRES_PASSWORD`, `DATABASE_URL` | off | PostgreSQL instead of SQLite. |
 | `API_DOCS` | 0 | 1 serves the interactive API docs at `/api/docs`. |
+| `ESTIMATOR_IMAGE`, `ESTIMATOR_PREVIOUS_IMAGE` | `estimator:latest`, `estimator:previous` | The image the app and backups run, and the name `upgrade` gives the image it replaces (what `rollback` returns to). `ESTIMATOR_IMAGE` is in `env.example`; add `ESTIMATOR_PREVIOUS_IMAGE` to `deploy/.env` only to use another name. |
 
 The compose file fixes the security settings for a hosted install: `AUTH_REQUIRED=true`,
 `ALLOWED_HOSTS=$DOMAIN`, secure cookies, the app's port not published, JSON logs.
@@ -151,8 +159,10 @@ deploy/ctl.sh upgrade v1.0.1     # a named release instead (also a pre-release, 
 `upgrade` first fetches the tags and checks that the release exists and that nobody edited
 tracked files on the server (it stops, changing nothing, otherwise; `deploy/.env` is not
 tracked). Then it takes a backup (and stops if that fails), keeps the running image as
-`estimator:previous`, checks out the release, builds the new image, restarts and waits for the
-health check. If the build fails the code goes back to what was running and the site is not
+`estimator:previous` (`ESTIMATOR_PREVIOUS_IMAGE`), checks out the release, builds the new
+image, restarts and waits for the health check. Once the new version is healthy it deletes
+this app's untagged old images (never other images on the host, and never
+`estimator:previous`). If the build fails the code goes back to what was running and the site is not
 touched. The new version migrates the database at start-up (docs/DEPLOYMENT.md › Database
 migrations; check with `deploy/ctl.sh compose exec app python -m app.db current`). If it is not
 healthy:
@@ -162,10 +172,13 @@ deploy/ctl.sh rollback           # back to estimator:previous and the code it wa
 ```
 
 If the failed version had already changed the database, restore the backup `upgrade` took
-(next section). Choosing an older tag is allowed and `upgrade` warns about it: the database is
+(next section). After a rollback, `deploy/ctl.sh up` keeps the rolled-back version, and
+`upgrade` refuses to install the version you rolled back from again until you add `--force`
+(a different release installs normally). `upgrade` also asks first, or stops when not run
+from a terminal, while analyses are running (the restart fails them); `--force` skips that. Choosing an older tag is allowed and `upgrade` warns about it: the database is
 not migrated back, so if the older version does not start, restore a backup from when it ran.
 
-`upgrade --pull` (the older spelling) does the same as `upgrade`. Without git on the server,
+`upgrade --pull` (an older spelling) does the same as `upgrade`. Without git on the server,
 copy the new release over the checkout (keep `deploy/.env`) and run
 `deploy/ctl.sh upgrade --no-checkout`, which rebuilds the files as they are (also the default
 when the folder is not a git checkout).
@@ -180,17 +193,25 @@ when the folder is not a git checkout).
   before every upgrade and restore, and on demand with `deploy/ctl.sh backup`.
 * **Where:** the `estimator_backups` Docker volume (newest `BACKUP_KEEP` kept), and the
   off-site remote when configured (older than `OFFSITE_KEEP_DAYS` pruned).
+* **Names:** `estimator-backup-<UTC time>.tar.gz`; the backups `upgrade` and `restore` take
+  end in `-pre-upgrade` and `-pre-restore` (a restore's is the data it replaced, not the
+  latest real backup). A SQLite install with no projects and at most one account (a fresh
+  install) is backed up as `...-empty.tar.gz` and not copied off-site, except by `deploy/ctl.sh backup`,
+  so after a disaster recovery the off-site copies still end with the last real backup
+  (a PostgreSQL install's backups are always copied).
 * **Checked:** each archive is re-read and verified after writing; the result (and the
   off-site copy's) is in `last-run.json`, which the health check reads: a missing or
   stale backup or a failed off-site copy raises an alert.
 
 ```bash
 deploy/ctl.sh backups                                    # list archives + last run
+deploy/ctl.sh offsite                                    # list the off-site archives (name, size, date)
 deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 ```
 
 `restore` asks for confirmation, takes a safety backup of the current data (without pruning,
-so the archive being restored is never deleted), stops the app, verifies the archive, checks
+so the archive being restored is never deleted; if that backup fails it stops unless you type
+`RESTORE` a second time), stops the app, verifies the archive, checks
 there is room to unpack it next to the current data, restores it and starts the app again.
 Everyone signs in again. If the restore step fails the site is started again on the data it
 had (nothing is deleted before the archive is verified and unpacked).
@@ -198,18 +219,29 @@ had (nothing is deleted before the archive is verified and unpacked).
 **From off-site** (the server's own copies are gone):
 
 ```bash
+deploy/ctl.sh offsite                                           # pick the archive: newest first
 deploy/ctl.sh fetch estimator-backup-20261021-023000.tar.gz     # rclone copy into the backups volume
 deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 ```
 
-**Disaster recovery on a new server:** install with `bootstrap.sh` as above (same domain,
-re-point DNS), copy the old `deploy/.env` values you need (off-site remote, keys), then
-`fetch` and `restore`. The restored database replaces the bootstrap admin with the old
-accounts.
+**Disaster recovery on a new server:**
+
+1. Install with `bootstrap.sh` as above (same domain, re-point DNS).
+2. Put the old off-site settings back: `RCLONE_REMOTE` in `deploy/.env`, the bucket keys in
+   `deploy/.env.backup` (from your password manager), then `deploy/ctl.sh up backup`.
+3. `deploy/ctl.sh offsite` lists the archives, newest first, with sizes and dates. Take the
+   newest one from before the loss; skip names ending in `-empty` (a fresh install) and
+   be sure you want a `-pre-restore` one (the data a restore replaced).
+4. `deploy/ctl.sh fetch <name>`, then `deploy/ctl.sh restore <name>` (type `RESTORE`). The
+   restored database replaces the bootstrap admin with the old accounts.
 
 **Test a restore** every few months: on a scratch machine, run the manual route with a
-throw-away domain (or `DOMAIN=localhost` behind `-p 8443:443`), `fetch` + `restore` the
-latest archive, and open a project.
+throw-away domain, or with a name under `.localhost` (e.g. `DOMAIN=estimator.localhost`:
+Caddy issues it from its own internal CA, nothing is requested from Let's Encrypt, and
+browsers resolve `*.localhost` to the machine itself; accept the certificate warning or
+trust Caddy's root). Ports 80 and 443 must be free on that machine (they are fixed in
+`docker-compose.prod.yml`). Then `offsite`, `fetch` + `restore` the latest archive, and open
+a project.
 
 ## Uninstall
 

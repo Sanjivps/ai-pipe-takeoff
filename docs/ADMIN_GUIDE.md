@@ -11,7 +11,8 @@ troubleshooting. It is the everyday companion to the technical references:
 Two kinds of install appear below:
 
 - **Production install** (the deploy kit in `deploy/`: one server, HTTPS through Caddy,
-  nightly backups). Settings live in `deploy/.env`; apply a change with `deploy/ctl.sh up`.
+  nightly backups). Settings live in `deploy/.env`; apply a change with `deploy/ctl.sh up`
+  (it restarts the app, so it asks first while analyses are running).
   Commands run from the checkout on the server, e.g. `/opt/estimator`.
 - **Other installs** (a laptop with `make dev`, plain `docker compose up`). Settings live in
   `backend/.env`; restart the app after a change.

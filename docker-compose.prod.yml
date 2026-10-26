@@ -1,6 +1,6 @@
 # Production: Estimator + Caddy (automatic HTTPS) + nightly backups, on one server.
 #
-#   deploy/ctl.sh up          # = docker compose --env-file deploy/.env -f docker-compose.prod.yml up -d --build
+#   deploy/ctl.sh up          # ~ docker compose --env-file deploy/.env -f docker-compose.prod.yml up -d (plus checks)
 #
 # Settings live in deploy/.env (copy deploy/env.example; deploy/bootstrap.sh does it for you).
 # Full install, upgrade and restore steps: deploy/README.md. Day-2 operations: docs/OPERATIONS.md.

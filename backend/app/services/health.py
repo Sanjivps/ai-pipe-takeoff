@@ -171,7 +171,8 @@ def check_backups(s: OpsSettings) -> HealthCheck:
         return HealthCheck(status=_worst([p[0] for p in problems]),
                            detail="Backups: " + "; ".join(p[1] for p in problems) + ".", data=data)
     offsite = status_file.get("offsite")
-    where = {"ok": ", copied off-site", "skipped": ", no off-site copy configured"}.get(str(offsite), "")
+    where = {"ok": ", copied off-site", "skipped": ", no off-site copy configured",
+             "empty": ", not copied off-site: nothing in the install yet"}.get(str(offsite), "")
     return HealthCheck(status="ok", detail=f"Newest backup {age_h:.1f} h old ({len(archives)} kept{where})", data=data)
 
 
