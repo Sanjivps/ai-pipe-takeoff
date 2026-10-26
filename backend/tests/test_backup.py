@@ -290,6 +290,7 @@ def _run_loop(out: Path, rclone_log: Path, tmp_path: Path, *args: str, **extra: 
     rclone.write_text(
         "#!/bin/sh\n"
         "echo \"rclone $*\" >> \"$RCLONE_LOG\"\n"
+        "[ -z \"$RCLONE_FAIL\" ] || exit 3\n"
         "case \"$*\" in *lsjson*) cat <<'J'\n"
         '[{"Name":"estimator-backup-20261020-023000.tar.gz","Size":73400320,"ModTime":"2026-10-20T02:30:05Z"},'
         '{"Name":"estimator-backup-20261026-101500-pre-restore.tar.gz","Size":5120,"ModTime":"2026-10-26T10:15:01Z"}]\n'
@@ -339,3 +340,10 @@ def test_backup_loop_lists_off_site_archives_newest_first(tmp_path):
     assert "-pre-restore.tar.gz" in lines[1] and "safety backup taken by a restore" in lines[1]
     assert "estimator-backup-20261020-023000.tar.gz" in lines[2] and "70.0 MB" in lines[2]
     assert "2026-10-20 02:30 UTC" in lines[2]
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs a POSIX shell")
+def test_backup_loop_says_why_the_off_site_listing_failed(tmp_path):
+    run = _run_loop(tmp_path / "backups", tmp_path / "rclone.log", tmp_path, "offsite", RCLONE_FAIL="1")
+    assert run.returncode != 0
+    assert "could not list offsite:bucket/estimator" in run.stderr and "nothing has been copied there yet" in run.stderr

@@ -156,8 +156,11 @@ seconds_until_next() {
 list_offsite() {
     [ -n "$RCLONE_REMOTE" ] || { echo "RCLONE_REMOTE is not set (deploy/.env): no off-site copies" >&2; return 1; }
     listing="$(mktemp)"
-    rclone -q lsjson --files-only --include "estimator-backup-*.tar.gz" "$RCLONE_REMOTE" > "$listing" \
-        || { rm -f "$listing"; return 1; }
+    if ! rclone -q lsjson --files-only --include "estimator-backup-*.tar.gz" "$RCLONE_REMOTE" > "$listing"; then
+        rm -f "$listing"
+        echo "could not list $RCLONE_REMOTE (rclone's message above): nothing has been copied there yet, or RCLONE_REMOTE or the keys in deploy/.env.backup are wrong" >&2
+        return 1
+    fi
     python - "$RCLONE_REMOTE" "$listing" <<'PY'
 import json, sys
 remote, listing = sys.argv[1], json.load(open(sys.argv[2]))

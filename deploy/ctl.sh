@@ -236,7 +236,7 @@ case "$cmd" in
         [ $# -eq 1 ] || die "usage: ctl.sh fetch <estimator-backup-YYYYMMDD-HHMMSS.tar.gz> (ctl.sh offsite lists them)"
         remote="$(env_value RCLONE_REMOTE)"
         [ -n "$remote" ] || die "RCLONE_REMOTE is not set in deploy/.env"
-        run_once --entrypoint rclone backup copy "$remote/$1" /backups/
+        run_once --entrypoint rclone backup -q copy "$remote/$1" /backups/
         ;;
     restore)
         [ $# -eq 1 ] || die "usage: ctl.sh restore <archive name in the backups volume>"
