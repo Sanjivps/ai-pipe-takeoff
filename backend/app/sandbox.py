@@ -83,6 +83,9 @@ class SandboxError(RuntimeError):
     estimator ("the reader crashed"); ``str()`` is a complete sentence."""
 
     reason = "the reader stopped unexpectedly"
+    #: The child was killed from outside (the kernel's OOM killer when the container ran out
+    #: of memory), maybe for another process's memory: the call is worth running once more.
+    transient = False
 
     def __init__(self, reason: Optional[str] = None, detail: str = "") -> None:
         if reason:
@@ -487,23 +490,37 @@ class Worker:
         :class:`ChildTimedOut` (after ``timeout`` seconds), :class:`ChildOutOfMemory`,
         :class:`PoolStopped` / the ``kill`` reason; with ``watch_stop`` also
         :class:`Stopped` when the calling thread's job is stopped (the child is killed).
+        A child killed from outside (:attr:`SandboxError.transient`: the kernel's OOM killer)
+        runs the call once more in a fresh child before the error is raised.
         """
         with self._call_lock:
-            if watch_stop:
-                check_stop()
-            for attempt in (1, 2):
-                if self._proc is None or not self._proc.is_alive():
-                    if self._proc is not None:
-                        self._reap()
-                    self._start()
-                try:
-                    self._conn.send((fn, args, kwargs))
-                    break
-                except (BrokenPipeError, ConnectionResetError, EOFError, OSError):
-                    self._reap()  # died while idle: start a fresh one once
-                    if attempt == 2:
-                        raise ChildCrashed(detail="could not start the reader") from None
-            return self._wait(timeout, watch_stop)
+            try:
+                return self._call(fn, args, kwargs, timeout, watch_stop)
+            except SandboxError as exc:
+                if not exc.transient:
+                    raise
+                log.warning("%s child process was killed from outside (%s); running the call once more",
+                            self.name, exc.detail)
+            return self._call(fn, args, kwargs, timeout, watch_stop)
+
+    def _call(self, fn: Callable[..., Any], args: tuple, kwargs: dict, timeout: Optional[float],
+              watch_stop: bool) -> Any:
+        if watch_stop:
+            check_stop()
+        for attempt in (1, 2):
+            # a child we killed (kill() between calls) may not be dead yet: never reuse it
+            if self._proc is None or self._killed_by_us or not self._proc.is_alive():
+                if self._proc is not None:
+                    self._reap()
+                self._start()
+            try:
+                self._conn.send((fn, args, kwargs))
+                break
+            except (BrokenPipeError, ConnectionResetError, EOFError, OSError):
+                self._reap()  # died while idle: start a fresh one once
+                if attempt == 2:
+                    raise ChildCrashed(detail="could not start the reader") from None
+        return self._wait(timeout, watch_stop)
 
     def _wait(self, timeout: Optional[float], watch_stop: bool) -> Any:
         t0 = time.monotonic()
@@ -569,7 +586,9 @@ class Worker:
             if sig == getattr(signal, "SIGXCPU", None):  # the CPU-time limit (one-shot children)
                 return timed_out(self.limits.cpu_seconds, f"{detail} (processor time limit)")
             if sig == signal.SIGKILL:  # not sent by us: the kernel's OOM killer (container memory limit)
-                return ChildOutOfMemory("the server ran out of memory", detail)
+                exc = ChildOutOfMemory("the server ran out of memory", detail)
+                exc.transient = True
+                return exc
         log.warning("%s child process died (%s)", self.name, detail)
         return ChildCrashed(detail=detail)
 
@@ -578,11 +597,11 @@ def run_isolated(fn: Callable[..., Any], *args: Any, timeout: float, limits: Lim
                  name: str = "reader", **kwargs: Any) -> Any:
     """``fn(*args, **kwargs)`` in a fresh child process that is gone when this returns.
 
-    ``limits.cpu_seconds`` defaults to the timeout (rounded up). Raises like
-    :meth:`Worker.call`.
+    ``limits.cpu_seconds`` defaults to the timeout (rounded up) times the CPUs (processor time
+    of all threads counts: OCR runs several). Raises like :meth:`Worker.call`.
     """
     if not limits.cpu_seconds:
-        limits = dataclasses.replace(limits, cpu_seconds=max(1, math.ceil(timeout)))
+        limits = dataclasses.replace(limits, cpu_seconds=max(1, math.ceil(timeout)) * max(1, os.cpu_count() or 1))
     worker = Worker(limits, name=name)
     try:
         return worker.call(fn, *args, timeout=timeout, **kwargs)
@@ -675,11 +694,10 @@ class WorkerPool:
         for t in kept:
             self._queue.put(t)
         n = 0
-        with self._lock:
-            running = [(i, t) for i, t in self._running.items() if t.tag == tag]
-        for i, _t in running:
-            if self._slots[i].kill(TaskCancelled()):
-                n += 1
+        with self._lock:  # held while killing: the worker cannot move on to another caller's task
+            for i, t in list(self._running.items()):
+                if t.tag == tag and self._slots[i].kill(TaskCancelled()):
+                    n += 1
         return n
 
     def pids(self) -> list[int]:

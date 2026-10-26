@@ -81,3 +81,21 @@ def many_sheets(*_a, **_k) -> int:
 def mark_child(path: str) -> None:
     with open(path, "a") as fh:
         fh.write(f"{os.getpid()}\n")
+
+
+def killed_once(marker: str) -> str:
+    """SIGKILL this process the first time (the way the kernel's OOM killer takes a reader
+    when the container runs out of memory), succeed when called again."""
+    import signal
+
+    if not os.path.exists(marker):
+        with open(marker, "w") as fh:
+            fh.write(str(os.getpid()))
+        os.kill(os.getpid(), signal.SIGKILL)
+    return "read"
+
+
+def cpu_limit() -> int:
+    import resource
+
+    return resource.getrlimit(resource.RLIMIT_CPU)[0]

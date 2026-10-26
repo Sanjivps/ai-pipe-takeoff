@@ -165,3 +165,56 @@ def test_duration_text():
     assert sandbox.duration_text(300) == "5 minutes"
     assert sandbox.duration_text(7200) == "2 hours"
     assert sandbox.duration_text(5400) == "1.5 hours"
+
+
+def test_a_child_killed_from_outside_is_retried_once_in_a_fresh_child(tmp_path):
+    """The kernel's OOM killer (container out of memory) may take a reader that was not the
+    cause: its call runs once more. A crash of its own (SIGSEGV) is not retried."""
+    marker = tmp_path / "killed"
+    with sandbox.Worker(name="test") as w:
+        assert w.call(F.killed_once, str(marker), timeout=60) == "read"
+        assert marker.exists() and w.started == 2
+    marker.unlink()
+    pool = sandbox.WorkerPool(1, name="test")
+    try:
+        assert pool.submit(F.killed_once, str(marker)).result(timeout=60) == "read"
+    finally:
+        pool.shutdown(kill=True)
+    with sandbox.Worker(name="test") as w:
+        with pytest.raises(sandbox.ChildCrashed):
+            w.call(F.segfault, timeout=60)
+        assert w.started == 1
+
+
+def test_pool_cancel_never_kills_another_callers_task(monkeypatch):
+    """A task of the cancelled caller that ends while ``cancel`` runs: the worker has moved on
+    to another caller's task, which must not be killed."""
+    pool = sandbox.WorkerPool(1, name="test")
+    try:
+        assert pool.submit(F.echo, 0).result(timeout=60) == ((0,), {})  # child started
+        slot = pool._slots[0]
+        real_kill = slot.kill
+
+        def slow_kill(reason=None):
+            time.sleep(1.0)  # the pool thread runs on meanwhile
+            return real_kill(reason)
+
+        monkeypatch.setattr(slot, "kill", slow_kill)
+        mine = pool.submit(F.sleep, 0.3, tag="job-a")
+        other = pool.submit(F.sleep, 2.0, tag="job-b")
+        time.sleep(0.1)
+        pool.cancel("job-a")
+        try:
+            mine.result(timeout=30)
+        except sandbox.TaskCancelled:
+            pass
+        assert other.result(timeout=30) == 2.0
+    finally:
+        pool.shutdown(kill=True)
+
+
+def test_one_shot_cpu_limit_allows_every_core_for_the_whole_timeout():
+    """OCR in a one-shot child runs several threads: the processor-time limit must not stop
+    it before its wall-clock timeout."""
+    assert sandbox.run_isolated(F.cpu_limit, timeout=10) >= 10 * (os.cpu_count() or 1)
+
