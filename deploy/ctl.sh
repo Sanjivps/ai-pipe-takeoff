@@ -355,6 +355,13 @@ case "$cmd" in
     rollback)
         prev="$(prev_image)"
         docker image inspect "$prev" >/dev/null 2>&1 || die "no previous image ($prev) to roll back to"
+        if [ "$(docker image inspect -f '{{.Id}}' "$prev")" = "$(docker image inspect -f '{{.Id}}' "$(image)" 2>/dev/null || true)" ]; then
+            # Already rolled back (e.g. run twice): keep the record of what was rolled back from.
+            echo "$(image) already is the previous image ($prev): nothing to roll back; making sure it runs."
+            compose up -d --no-build --remove-orphans
+            wait_healthy
+            exit
+        fi
         if is_git && [ -f "$(prev_ref_file)" ]; then
             # Put the code back too, so compose file and a later 'ctl.sh up' match the old image.
             require_clean

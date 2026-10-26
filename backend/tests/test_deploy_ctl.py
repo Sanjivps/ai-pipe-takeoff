@@ -85,6 +85,8 @@ if args[:1] == ["compose"]:
             print(state["jobs"])
     elif sub == "run":
         sys.stdin.read()
+        if "once" in rest and Path(root, "..", "FAIL_BACKUP").exists():
+            sys.exit(1)
     save()
     sys.exit(0)
 if args[:1] == ["inspect"]:
@@ -188,6 +190,10 @@ def server(tmp_path):
         @staticmethod
         def fail_build() -> None:
             (tmp_path / "FAIL_BUILD").touch()
+
+        @staticmethod
+        def fail_backup() -> None:
+            (tmp_path / "FAIL_BACKUP").touch()
 
     return Server
 
@@ -400,3 +406,16 @@ def test_offsite_lists_through_the_backup_container_and_backups_are_labelled(ser
     assert any("BACKUP_LABEL=pre-restore" in c for c in server.calls())
     assert server.ctl("upgrade").returncode == 0
     assert any("BACKUP_LABEL=pre-upgrade" in c for c in server.calls())
+
+
+def test_a_second_rollback_keeps_the_record_of_the_rolled_back_version(server):
+    assert server.ctl("upgrade").returncode == 0  # v1.0.0 -> v1.1.0
+    assert server.ctl("rollback").returncode == 0
+    run = server.ctl("rollback")  # run again (e.g. the first one seemed to hang)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "nothing to roll back" in run.stdout
+    assert server.state()["images"]["estimator:latest"]["rev"] == _rev(server, "v1.0.0")[:7]
+    run = server.ctl("upgrade")  # v1.1.0 is still the version rolled back from
+    assert run.returncode != 0 and "rollback" in run.stderr
+    assert server.at() == "v1.0.0"
+
