@@ -319,7 +319,7 @@ def test_report_limitations_traced_scans_and_assumed_heights():
     md = report.to_markdown(*report.build(inp))
     assert "1 scanned sheet was traced from the image: every item found there is flagged for review" in md
     assert "nothing traced automatically" not in md and "170 dpi" not in md
-    assert "9.0 LF of vertical pipe uses assumed heights" in md
+    assert "9.0 LF of vertical pipe is on lines with at least one assumed height" in md
     assert "Scanned (traced)" in md and "Read from the image" in md
     # a scan that could not be traced is not called traced, even with items drawn on it by hand
     inp.sheets[1] = scan.model_copy(update={"has_vector": False})

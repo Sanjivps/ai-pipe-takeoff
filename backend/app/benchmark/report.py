@@ -580,8 +580,9 @@ def _limitations(inp: ReportInput) -> list[Block]:
     if assumed:
         lf = sum(ln.quantity for ln in assumed if ln.unit == "LF")
         items.append(
-            f"{_num(lf, 1)} LF of vertical pipe uses assumed heights (piping elevation, roof, depth below the slab "
-            "or fixture rough-in) until the job's heights are entered in the project settings."
+            f"{_num(lf, 1)} LF of vertical pipe is on lines with at least one assumed height (piping elevation, "
+            "roof, depth below the slab, fixture rough-in or receptor rim) until the job's heights are entered in "
+            "the project settings."
         )
     if any(r.category == "valve" and r.ours == 0 and r.theirs for r in c.rows):
         items.append(
