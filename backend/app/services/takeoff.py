@@ -5,6 +5,7 @@ docs/ARCHITECTURE.md.
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Optional
@@ -12,15 +13,17 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import storage
+from app import sandbox, storage
+from app.config import get_settings
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff
 from app.services import project_settings, spec_materials
-from app.pipeline.pdf_extract import PDF_LOCK
 from app.schemas_views import uncounted_pipe_view_ids
 from app.services.errors import InvalidInput
 from app.services.serializers import fitting_out, fixture_out, pipe_out, sheet_out, sheets_out
 from app.takeoff import compute, export, report
+
+log = logging.getLogger(__name__)
 
 
 def parse_sheet_ids(raw: Optional[str]) -> Optional[list[str]]:
@@ -165,8 +168,22 @@ def export_pdf(session: Session, project: Project, include_existing: Optional[bo
                 uncounted_views=uncounted_pipe_view_ids(sheet.views, sheet.sheet_number, numbers),
             )
         )
-    with PDF_LOCK:  # PDFium is not thread-safe; analysis jobs may be running
+    if not pages:  # summary only: no uploaded drawing is opened
         return export.to_marked_pdf(pages, takeoff, project.name, include_existing=effective_existing)
+    # The uploaded drawings are opened (pikepdf, PDFium) in a short-lived child process with a
+    # time and memory limit (app.sandbox): a file that crashes or hangs them fails this export
+    # with a message, never the server.
+    settings = get_settings()
+    try:
+        return sandbox.run_isolated(
+            export.to_marked_pdf, pages, takeoff, project.name, include_existing=effective_existing,
+            timeout=float(settings.EXPORT_PDF_TIMEOUT_S),
+            limits=sandbox.Limits(memory_mb=int(settings.reader_memory_mb),
+                                  address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)), name="pdf-export")
+    except sandbox.SandboxError as exc:
+        log.warning("Marked-up PDF export failed: %s (%s)", exc.reason, exc.detail)
+        raise InvalidInput(f"The marked-up PDF couldn’t be made ({exc.reason}). A drawing set in this project may be "
+                           "damaged: upload a new copy of it, or export the takeoff to Excel or CSV.") from exc
 
 
 def slug(name: str) -> str:

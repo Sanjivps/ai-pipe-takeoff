@@ -916,8 +916,8 @@ def to_marked_pdf(
 
     ``include_existing`` must be the setting the takeoff was built with (when omitted it is
     inferred from the takeoff lines). Pages whose source cannot be read are listed on the
-    summary instead of aborting the export. Uses the PDF engine: call under
-    ``pdf_extract.PDF_LOCK`` when other threads may be analyzing.
+    summary instead of aborting the export. Uses the PDF engine on the uploaded drawings:
+    the server calls it in a child process (``services.takeoff.export_pdf``, ``app.sandbox``).
     """
     fonts = _Fonts()
     out = pikepdf.new()

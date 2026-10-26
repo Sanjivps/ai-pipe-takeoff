@@ -277,6 +277,48 @@ def test_the_api_process_never_opens_the_pdf(client, monkeypatch, tmp_path):
     assert pe.WARN_READER_FAILED  # (the message the reader's failures use)
 
 
+# --------------------------------------------------------------------------- export
+
+
+def test_the_marked_up_pdf_export_opens_the_drawings_in_a_child_process(client, monkeypatch, tmp_path):
+    """The export opens the uploaded drawings (pikepdf, PDFium) in a short-lived child: the
+    API process never does, and a drawing that crashes the export fails only the export."""
+    import pikepdf
+
+    from app.pipeline import pdf_engine
+
+    pid = _project(client)
+    r = upload(client, pid, (GENERATED / "set_basic.pdf").read_bytes())
+    assert wait_job(client, r.json()["job"]["id"], timeout=300)["status"] == "done"
+    assert client.get(f"/api/projects/{pid}/takeoff").json()["lines"], "the set has takeoff items"
+
+    opened: list = []
+    real_engine, real_pike = pdf_engine.PdfFile.__init__, pikepdf.open
+
+    def spy_engine(self, *a, **k):
+        opened.append(a)
+        real_engine(self, *a, **k)
+
+    def spy_pike(*a, **k):
+        opened.append(a)
+        return real_pike(*a, **k)
+
+    monkeypatch.setattr(pdf_engine.PdfFile, "__init__", spy_engine)
+    monkeypatch.setattr(pikepdf, "open", spy_pike)
+    pdf = client.get(f"/api/projects/{pid}/export.pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+    assert opened == []
+    monkeypatch.setattr(pikepdf, "open", real_pike)
+    assert len(kit.Document(pdf.content)) >= 2  # summary + marked drawing pages
+
+    monkeypatch.setattr(sandbox, "CHILD_HOOKS", _fault("app.takeoff.export", "to_marked_pdf", "segfault"))
+    r = client.get(f"/api/projects/{pid}/export.pdf")
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"].startswith("The marked-up PDF couldn’t be made (the reader crashed).")
+    _alive(client)
+    assert client.get(f"/api/projects/{pid}/export.csv").status_code == 200
+
+
 def test_a_late_stop_does_not_fail_an_analysis_that_has_finished(client, monkeypatch, tmp_path):
     """Stop pressed as the job ends: the job is no longer this runner's ("unknown"), and the
     finished analysis is left as it is."""

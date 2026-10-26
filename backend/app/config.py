@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     #: Sheets of one file that may fail to read (crash, time limit, memory) before the
     #: whole file is given up.
     MAX_FAILED_PAGES: int = 5
+    #: Drawing the marked-up PDF export (it opens the uploaded drawings in a child process).
+    EXPORT_PDF_TIMEOUT_S: int = 600
 
     @field_validator("DATA_DIR", "FRONTEND_DIST", mode="after")
     @classmethod
@@ -152,7 +154,8 @@ class Settings(BaseSettings):
             raise ValueError("must be >= 1")
         return v
 
-    @field_validator("UPLOAD_CHECK_TIMEOUT_S", "PAGE_TIMEOUT_S", "OCR_PAGE_TIMEOUT_S", "MAX_FAILED_PAGES")
+    @field_validator("UPLOAD_CHECK_TIMEOUT_S", "PAGE_TIMEOUT_S", "OCR_PAGE_TIMEOUT_S", "MAX_FAILED_PAGES",
+                     "EXPORT_PDF_TIMEOUT_S")
     @classmethod
     def _positive_reader(cls, v: int) -> int:
         if v < 1:
