@@ -196,6 +196,12 @@ def test_vtr_and_riser_only_fittings():
     assert len(vtr) == 1 and vtr[0].quantity == 1 and vtr[0].size_in == 3.0
     riser_only = [x for x in t.lines if x.basis == vertical_drops.FITTING_BASIS]
     assert sorted((x.item_type, x.quantity) for x in riser_only) == [("elbow_90", 1.0), ("tee", 1.0)]
+    # named and given a material like plan fittings: drainage fittings by flow, the vertical pipe's material
+    vent = next(x for x in t.lines if x.item_type == "riser" and x.system == "VENT")
+    tee = next(x for x in riser_only if x.item_type == "tee")
+    assert tee.description == '2" Sanitary tee — Vent, vertical' and tee.material and tee.material == vent.material
+    bend = next(x for x in riser_only if x.item_type == "elbow_90")
+    assert bend.description == '4" 1/4 bend — Sanitary / Waste, vertical' and bend.material
     assert _vertical(t) == {("VENT", 2.0): pytest.approx(7.0 + 10.0 + 2.0)}
 
 

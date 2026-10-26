@@ -1164,14 +1164,28 @@ def _fitting_facts(ctx: _Context, counted: Sequence[FittingOut], pipes: Sequence
             else:
                 odd = angle is not None  # measured, and no standard bend: flagged (unmeasured: angle not known)
         elif dwv and type_code in ("tee", "cross"):
-            at_stack = system == "VENT" or any(
-                math.hypot(f.x - x, f.y - y) <= _AT_STACK_PT for x, y in risers.get(f.sheet_id, ()))
-            if type_code == "tee":
-                name = "Sanitary tee" if at_stack else "Combination wye & 1/8 bend"
-            else:
-                name = "Double sanitary tee" if at_stack else "Double combination wye & 1/8 bend"
+            at_stack = any(math.hypot(f.x - x, f.y - y) <= _AT_STACK_PT for x, y in risers.get(f.sheet_id, ()))
+            name = flow_fitting_name(type_code, system, at_stack=at_stack)
         out[f.id] = seen[same_key] = _FittingFact(mat, name, odd)
     return out
+
+
+def flow_fitting_name(type_code: str, system: str, *, at_stack: bool) -> str:
+    """The name a fitting of a standard angle is bought by (:func:`_fitting_facts`): on sanitary,
+    vent and storm pipe a 90° elbow is a 1/4 bend, a 45° a 1/8 bend, a tee a sanitary tee where it
+    joins a stack (``at_stack``) or on vent pipe, else a combination wye & 1/8 bend, a cross
+    likewise doubled; on other systems the plain name ("90° elbow", "Tee")."""
+    if system not in _DWV_SYSTEMS:
+        return fitting_name(type_code)
+    if type_code in ("elbow_90", "elbow_45"):
+        angle = 90.0 if type_code == "elbow_90" else 45.0
+        return next(b[1] for b in _BENDS if b[0] == angle)
+    stack = at_stack or system == "VENT"
+    if type_code == "tee":
+        return "Sanitary tee" if stack else "Combination wye & 1/8 bend"
+    if type_code == "cross":
+        return "Double sanitary tee" if stack else "Double combination wye & 1/8 bend"
+    return fitting_name(type_code)
 
 
 def _point_key(f: FittingOut) -> tuple[str, float, float]:

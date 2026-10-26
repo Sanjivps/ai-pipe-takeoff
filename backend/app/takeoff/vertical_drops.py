@@ -40,7 +40,7 @@ from typing import Any, Optional
 from app.pipeline.risers import format_elevation, level_name
 from app.schemas import FittingOut, ItemRef, PipeOut, ProjectSettings, SheetOut, TakeoffLine
 from app.schemas_risers import VerticalHeights
-from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
+from app.systems import FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 
 __all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "diagram_vertical", "diagrams_carry_vertical", "drop_lines",
            "is_drop_line", "single_storey"]
@@ -396,7 +396,11 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
             item_refs=g["refs"], basis=basis,
         ))
     res.lines += _vtr_lines(ctx, vtrs)
-    fit_lines, counted = _riser_fittings(ctx, lines_by_chain, fittings)
+    def fitting_material(system: str, size: Optional[float]) -> Optional[str]:
+        """The material of the vertical pipe the fitting sits on (as its pipe line resolves it)."""
+        return material_for(_Run(system, size), None, plan, ctx.rules, resolve)[0]
+
+    fit_lines, counted = _riser_fittings(ctx, lines_by_chain, fittings, fitting_material)
     res.lines += fit_lines
     res.fittings = counted
     if heights.assumed:
@@ -451,9 +455,14 @@ def _vtr_lines(ctx: Any, vtrs: dict[tuple, tuple[float, FittingOut]]) -> list[Ta
     return out
 
 
-def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: Sequence[FittingOut]
+def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: Sequence[FittingOut],
+                    material: Callable[[str, Optional[float]], Optional[str]] = lambda _s, _z: None,
                     ) -> tuple[list[TakeoffLine], list[FittingOut]]:
-    """Fittings the pipe network found on the vertical lines read from the riser diagrams."""
+    """Fittings the pipe network found on the vertical lines read from the riser diagrams, named
+    and given a material like plan fittings (``app.takeoff.compute.flow_fitting_name``: on a
+    stack a drainage tee is a sanitary tee, an elbow a bend; the material of the vertical pipe of
+    their system and size)."""
+    from app.takeoff.compute import flow_fitting_name  # compute imports this module
     by_view: dict[tuple, list[FittingOut]] = defaultdict(list)
     for f in fittings:
         if (f.type or "") in _FITTINGS and f.source != "manual" and f.view_id is not None:
@@ -496,7 +505,8 @@ def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: S
     for (ftype, system, size, size2, existing), fs in sorted(groups.items(), key=lambda kv: str(kv[0])):
         sizes = (f"{size_label(size)} x {size_label(size2)}" if size and size2 and size2 != size
                  else (size_label(size) or ""))
-        head = f"{sizes} {FITTING_TYPES.get(ftype, ftype)}".strip()
+        name = flow_fitting_name(ftype, system, at_stack=True)
+        head = f"{sizes} {name}".strip()
         if existing:
             head = f"(E) {head}"
         name = SYSTEMS[system].name if system in SYSTEMS else system
@@ -506,7 +516,8 @@ def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: S
         lines.append(TakeoffLine(
             category="fitting", system=system, system_name=name, description=f"{head} — {name}, vertical",
             item_type=ftype, size_in=size, size_label=size_label(size), size2_label=size_label(size2),
-            quantity=float(len(fs)), unit="EA", quantity_with_waste=float(len(fs)), existing=existing,
+            material=material(system, size), quantity=float(len(fs)), unit="EA", quantity_with_waste=float(len(fs)),
+            existing=existing,
             sheets=sorted(by_sheet), by_sheet=dict(sorted(by_sheet.items())),
             item_refs=[ItemRef(sheet_id=f.sheet_id, sheet_label=ctx.labels[f.sheet_id], kind="fitting", id=f.id)
                        for f in fs],
