@@ -204,6 +204,10 @@ case "$cmd" in
         if [ -n "$prev_ref" ]; then
             echo "$prev_ref" > "$(prev_ref_file)"
             checkout_ref "refs/tags/$target^{commit}"
+        elif is_git; then
+            # Rebuilding the code as it is: estimator:previous is now built from this same
+            # checkout, so a code ref left by an earlier upgrade must not be restored by rollback.
+            rm -f "$(prev_ref_file)"
         fi
         if ! build; then
             if [ -n "$prev_ref" ]; then

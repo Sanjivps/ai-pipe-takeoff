@@ -161,3 +161,19 @@ def test_downgrade_warns_about_the_database(server):
     assert run.returncode == 0, run.stdout + run.stderr
     assert "older than the running code" in run.stderr
     assert server.at() == "v1.0.0"
+
+
+def test_no_fetch_changes_nothing(server):
+    _git(server.root, "remote", "set-url", "origin", str(server.root.parent / "gone"), env=os.environ)
+    run = server.ctl("upgrade")
+    assert run.returncode != 0 and "could not fetch release tags" in run.stderr
+    assert server.at() == "v1.0.0"
+    assert not any("backup" in c for c in server.calls())
+
+
+def test_rollback_after_a_rebuild_in_place_keeps_the_code(server):
+    assert server.ctl("upgrade").returncode == 0  # v1.0.0 -> v1.1.0
+    assert server.ctl("upgrade", "--no-checkout").returncode == 0  # previous image = v1.1.0 now
+    run = server.ctl("rollback")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert server.at() == "v1.1.0"  # the code the previous image was built from
