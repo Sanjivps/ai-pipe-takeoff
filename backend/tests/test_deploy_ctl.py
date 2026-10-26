@@ -275,3 +275,24 @@ def test_restore_without_an_answer_says_cancelled(server):
     run = server.ctl("restore", "estimator-backup-20261021-023000.tar.gz", input="")
     assert run.returncode != 0 and "cancelled" in run.stderr
     assert not any("backup-loop" in c or "backup.py" in c for c in server.calls())
+
+
+def test_previous_image_name_comes_from_deploy_env_and_pruning_is_limited_to_this_app(server):
+    with (server.root / "deploy" / ".env").open("a") as f:
+        f.write("ESTIMATOR_PREVIOUS_IMAGE=registry.example.com/estimator:before\n")
+    assert server.ctl("upgrade").returncode == 0
+    calls = server.calls()
+    assert any(c.startswith("docker tag estimator:latest registry.example.com/estimator:before") for c in calls)
+    prunes = [c for c in calls if "image prune" in c]
+    assert prunes and all("label=org.opencontainers.image.title=Estimator" in c for c in prunes)
+    run = server.ctl("rollback")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert any(c.startswith("docker tag registry.example.com/estimator:before estimator:latest")
+               for c in server.calls())
+
+
+def test_help_prints_the_whole_command_list(server):
+    run = server.ctl("help")
+    assert run.returncode == 0
+    assert run.stdout.startswith("Day-to-day control") and "docs/OPERATIONS.md (runbook)" in run.stdout
+    assert "set -euo" not in run.stdout

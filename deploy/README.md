@@ -132,6 +132,7 @@ secrets in `deploy/.env.backup` (`deploy/env.backup.example`); apply changes wit
 | `SENTRY_DSN` | empty | Error reporting (Sentry or GlitchTip). |
 | `COMPOSE_PROFILES=postgres`, `POSTGRES_PASSWORD`, `DATABASE_URL` | off | PostgreSQL instead of SQLite. |
 | `API_DOCS` | 0 | 1 serves the interactive API docs at `/api/docs`. |
+| `ESTIMATOR_IMAGE`, `ESTIMATOR_PREVIOUS_IMAGE` | `estimator:latest`, `estimator:previous` | The image the app and backups run, and the name `upgrade` gives the image it replaces (what `rollback` returns to). Not in `env.example`: add them to `deploy/.env` only to use other names. |
 
 The compose file fixes the security settings for a hosted install: `AUTH_REQUIRED=true`,
 `ALLOWED_HOSTS=$DOMAIN`, secure cookies, the app's port not published, JSON logs.
@@ -151,8 +152,10 @@ deploy/ctl.sh upgrade v1.0.1     # a named release instead (also a pre-release, 
 `upgrade` first fetches the tags and checks that the release exists and that nobody edited
 tracked files on the server (it stops, changing nothing, otherwise; `deploy/.env` is not
 tracked). Then it takes a backup (and stops if that fails), keeps the running image as
-`estimator:previous`, checks out the release, builds the new image, restarts and waits for the
-health check. If the build fails the code goes back to what was running and the site is not
+`estimator:previous` (`ESTIMATOR_PREVIOUS_IMAGE`), checks out the release, builds the new
+image, restarts and waits for the health check. Once the new version is healthy it deletes
+this app's untagged old images (never other images on the host, and never
+`estimator:previous`). If the build fails the code goes back to what was running and the site is not
 touched. The new version migrates the database at start-up (docs/DEPLOYMENT.md › Database
 migrations; check with `deploy/ctl.sh compose exec app python -m app.db current`). If it is not
 healthy:

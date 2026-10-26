@@ -12,6 +12,7 @@
 #                                    restart; keeps the old image (--no-checkout: rebuild as is)
 #   deploy/ctl.sh releases           list the release tags (newest first) and the one running
 #   deploy/ctl.sh rollback           go back to the image (and code) from before the last upgrade
+#                                    (image names: ESTIMATOR_IMAGE, ESTIMATOR_PREVIOUS_IMAGE in deploy/.env)
 #   deploy/ctl.sh reset-password <email>   temporary password for a locked-out user
 #   deploy/ctl.sh down               stop everything (data volumes are kept)
 #   deploy/ctl.sh compose <args...>  any other docker compose command
@@ -30,7 +31,16 @@ compose() { docker compose --project-directory "$ROOT" --env-file "$ENV_FILE" -f
 # A one-off container that never reads this script's stdin (a piped answer stays for 'read').
 run_once() { compose run --rm --no-deps -T "$@" </dev/null; }
 env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '"'"'"; }
-image() { local v; v="$(env_value ESTIMATOR_IMAGE)"; echo "${v:-estimator:latest}"; }
+# Image names: the shell's value, else deploy/.env's, else the default (as docker compose does).
+image() { local v="${ESTIMATOR_IMAGE:-}"; [ -n "$v" ] || v="$(env_value ESTIMATOR_IMAGE)"; echo "${v:-estimator:latest}"; }
+prev_image() {
+    local v="${ESTIMATOR_PREVIOUS_IMAGE:-}"
+    [ -n "$v" ] || v="$(env_value ESTIMATOR_PREVIOUS_IMAGE)"
+    echo "${v:-estimator:previous}"
+}
+# Untagged leftovers of this app's own builds only (the Dockerfile labels every image), never
+# other projects' images on the same host.
+prune_old_images() { docker image prune -f --filter "label=org.opencontainers.image.title=Estimator" >/dev/null || true; }
 
 wait_healthy() {
     local id state
@@ -202,7 +212,7 @@ case "$cmd" in
         echo "Backup before upgrading ..."
         run_once -e BACKUP_KEEP=0 backup estimator-backup-loop once || die "backup failed: not upgrading"
         if docker image inspect "$(image)" >/dev/null 2>&1; then
-            docker tag "$(image)" "${ESTIMATOR_PREVIOUS_IMAGE:-estimator:previous}"
+            docker tag "$(image)" "$(prev_image)"
         fi
         if [ -n "$prev_ref" ]; then
             echo "$prev_ref" > "$(prev_ref_file)"
@@ -222,13 +232,13 @@ case "$cmd" in
         compose up -d --remove-orphans
         if wait_healthy; then
             echo "Upgraded to $(current_release)."
-            docker image prune -f >/dev/null || true
+            prune_old_images
         else
             die "the new version is not healthy: 'deploy/ctl.sh rollback' returns to the previous image and code"
         fi
         ;;
     rollback)
-        prev="${ESTIMATOR_PREVIOUS_IMAGE:-estimator:previous}"
+        prev="$(prev_image)"
         docker image inspect "$prev" >/dev/null 2>&1 || die "no previous image ($prev) to roll back to"
         if is_git && [ -f "$(prev_ref_file)" ]; then
             # Put the code back too, so compose file and a later 'ctl.sh up' match the old image.
@@ -251,7 +261,8 @@ case "$cmd" in
         compose "$@"
         ;;
     help|-h|--help|*)
-        sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+        # The comment block at the top of this file.
+        awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
         ;;
 esac
 exit
