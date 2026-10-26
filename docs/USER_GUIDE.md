@@ -179,7 +179,8 @@ The fastest way through a sheet is the review queue:
    scheduled, 3" drawn*). Items drawn in an enlarged-plan area that is counted on another sheet
    say so (*Reference only, counted on P1.1*), are dimmed in the items table and never read
    *Needs review*. The same goes for the strip of a plan beyond a **matchline** when the sheet
-   that continues the plan is in the takeoff (*Beyond the matchline, counted on P1.0B*): it is
+   that continues the plan is in the takeoff (a view titled *Beyond the matchline (see
+   P1.0B)*, whose items say *Reference only, counted on P1.0B*): it is
    counted once, on that sheet. If you take that sheet out of the takeoff, the strip counts here
    again.
 2. Compare it with the drawing. If it is right, press **Enter** (or click **Mark verified**):

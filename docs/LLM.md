@@ -17,7 +17,7 @@ it.
 
 | When | Model | What is sent |
 |---|---|---|
-| A **scanned** sheet, or a vector sheet whose title block the parser read with low confidence (below 0.5) | Claude Haiku 5.5 (`claude-haiku-5-5`) | Three images of that sheet: the whole sheet reduced to 1,200 px on its long edge, and full-resolution crops of its right-hand and bottom edge strips (where title blocks sit), each at most 1,568 px |
+| A **scanned** sheet, or a vector sheet whose title block the parser read with low confidence (below 0.5) | Claude Haiku 5.5 (`claude-haiku-5-5`) | Two or three images of that sheet: the whole sheet reduced to 1,200 px on its long edge, and crops of its right-hand edge strip and (unless a right-hand title block was found alone) its bottom edge strip, where title blocks sit, each reduced to at most 1,568 px on its long edge |
 | A **legend** sheet (or the cover, when the set has no legend sheet) on which the parser found no legend | Claude Opus 5.5 (`claude-opus-5-5`) | Up to 4 overlapping image tiles of the sheet's drawn area (frame and title block trimmed off), each at most 1,568 px, upsampled towards 220 dpi so small lettering stays legible |
 | A **schedule** sheet on which the parser found no fixture rows with sizes | Claude Haiku 5.5 | Up to 6 image tiles of the sheet's drawn area, each at most 1,568 px |
 | A piping section on a **specification** sheet that names a material the parser could not turn into rules | Claude Haiku 5.5 | Text only: that section's number, title and paragraphs (at most 6,000 characters), no image |
@@ -37,8 +37,8 @@ the project: a title block names the project, its address and the design firm.
 **Kept on the server:** each answer (the model's JSON, with the model name and token counts) is
 cached in `$DATA_DIR/llm_cache/` so analyzing the same file again sends nothing; the images are
 not stored there. The daily call count lives in `$DATA_DIR/llm_cache/usage/`. The key is never
-logged; the log records each call's task, model, sheet image name and token use (`llm.*`
-events).
+logged; the log records each call's task, model, timing and token use, and the sheet image's
+file name for tiled legend and schedule requests (`llm.*` events), never the images or the prompts.
 
 **At Anthropic:** how API inputs and outputs are retained, and whether they may be used, is set
 by the agreement of the Anthropic account whose key is configured: Anthropic's **Commercial
