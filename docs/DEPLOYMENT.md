@@ -46,8 +46,8 @@ Everyone signs in with their own email and password. There are three roles:
 
 | Role | Can |
 |---|---|
-| **Admin** | Everything, plus managing users (Users page in the account menu). |
-| **Estimator** | Add drawings, review and correct takeoffs, approve, export. |
+| **Admin** | Everything, plus managing users and deleting projects (Users page in the account menu: users and the install's activity). |
+| **Estimator** | Create projects, add drawings, review and correct takeoffs, approve, export. Cannot delete a project (*"Only an admin can delete a project."*). |
 | **View only** | Read and export only. Every change is refused by the server ("View-only accounts can't make changes."); the app shows a *View only* badge. |
 
 **First admin.** While no account exists the app runs as before. With `AUTH_REQUIRED=true`
@@ -55,6 +55,13 @@ the app shows a *Set up Estimator* page instead, where the first admin is create
 signed in). Without it, an admin can be created any time from **Set up sign-in** in the top
 bar. For a headless deploy set `ADMIN_EMAIL` and `ADMIN_PASSWORD`: the account is created at
 start-up when no account exists yet, and the variables are ignored afterwards.
+
+**Activity (audit log).** Users page › *Activity*, for admins: accounts added or changed,
+sign-ins and sign-outs, failed sign-ins to existing accounts (with address and browser) and
+lockouts, and deleted projects (who, when, the project's name and client and what it held).
+These events are install-wide: deleting a project removes its own change history but not
+the record of its deletion. Attempts on unknown emails and attempts while an account is
+locked are only written to the server log (`Account locked …` warnings), not to the activity.
 
 **Adding people.** Admin > account menu > **Manage users** > **Add user** (name, email,
 role). The app shows a temporary password once; give it to the person. They choose their own
