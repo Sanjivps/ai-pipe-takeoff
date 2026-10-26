@@ -146,7 +146,7 @@ delete it casually: re-issuing too often hits Let's Encrypt limits).
 * `deploy/ctl.sh backups` shows the archives and `last-run.json` (`ok`, `offsite`, `error`).
 * `deploy/ctl.sh logs backup` shows the run. Re-run now: `deploy/ctl.sh backup`.
 * **Off-site failed:** credentials expired/rotated, bucket policy, or network; fix the
-  `RCLONE_CONFIG_OFFSITE_*` values in `deploy/.env.backup`, `deploy/ctl.sh up`,
+  `RCLONE_CONFIG_OFFSITE_*` values in `deploy/.env.backup`, `deploy/ctl.sh up backup`,
   `deploy/ctl.sh backup`.
 * **No recent backup** but no failure recorded: the backup container is not running
   (`deploy/ctl.sh status`); `deploy/ctl.sh up` starts it.
@@ -177,7 +177,7 @@ section 8.
 ### 4.7 `ocr` fail
 
 The image was built without the OCR models (should be impossible: the build runs an OCR
-self-check). Rebuild: `deploy/ctl.sh up`. Outlined-text drawings ("Print to PDF" sets) need
+self-check). Rebuild: `deploy/ctl.sh up --build`. Outlined-text drawings ("Print to PDF" sets) need
 OCR; normal CAD PDFs do not.
 
 ### 4.8 `ai` warn
@@ -215,14 +215,20 @@ OCR; normal CAD PDFs do not.
 
 ## 6. Rotating keys and secrets
 
-All secrets live in `deploy/.env` (mode 600, never in git). After editing, apply with
-`deploy/ctl.sh up` (recreates only the containers whose settings changed).
+All secrets live in `deploy/.env` (mode 600, never in git), the off-site bucket keys and the
+backup heartbeat in `deploy/.env.backup`. After editing, apply with `deploy/ctl.sh up`. It
+starts the image as built (no rebuild) and recreates the containers whose settings changed:
+any edit to `deploy/.env` recreates the **app** (every value is passed to it), which fails
+analyses that are running, so `up` first asks (or stops, when not run from a terminal) while
+analyses run; `--force` skips the question. An edit to `deploy/.env.backup` alone recreates
+only the backup service; `deploy/ctl.sh up backup` applies backup settings (`BACKUP_*`,
+`RCLONE_REMOTE`, `OFFSITE_KEEP_DAYS`) to the backup service without restarting the app.
 
 | Secret | Rotate how | Effect |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | Create a new key in the Anthropic console, replace it, `deploy/ctl.sh up`, then revoke the old key. | AI assists continue with the new key; cached AI answers stay valid. |
 | `HEALTH_TOKEN` | `openssl rand -hex 24`, replace, `deploy/ctl.sh up`, update the uptime monitor's header. | Old token stops unlocking details immediately. |
-| `RCLONE_CONFIG_OFFSITE_*` (bucket keys, `deploy/.env.backup`) | Create the new key, replace, `deploy/ctl.sh up && deploy/ctl.sh backup`, check `offsite: ok`, delete the old key. | — |
+| `RCLONE_CONFIG_OFFSITE_*` (bucket keys, `deploy/.env.backup`) | Create the new key, replace, `deploy/ctl.sh up backup && deploy/ctl.sh backup`, check `offsite: ok`, delete the old key. | — |
 | `SENTRY_DSN` | Replace (new client key in the Sentry project), `deploy/ctl.sh up`. | — |
 | `POSTGRES_PASSWORD` + `DATABASE_URL` | `deploy/ctl.sh compose exec db psql -U estimator -c "ALTER USER estimator PASSWORD '<new>'"`, update both values, `deploy/ctl.sh up`. | Brief reconnect. |
 | User passwords | Each user: account menu › Change password. Admin: Users › Reset password (signs that user out everywhere). | — |
@@ -333,7 +339,7 @@ AI off. Times are wall-clock with the image already built unless stated.
 | Bootstrap script | `deploy/bootstrap.sh` with apt, ufw, systemd, DNS and Docker stubbed | seconds | — | Arguments checked, `deploy/.env` + `.env.backup` written mode 600, password shown once and removed, re-run keeps `.env`. |
 | Status | `deploy/ctl.sh status` | 1 s | no | All 7 checks; backups "copied off-site" once configured. |
 | Nightly backup | backup service at 02:30 UTC | 3 s (67 MB) | no | Ran on schedule. |
-| Off-site set up | `RCLONE_REMOTE` + `.env.backup`, `deploy/ctl.sh up` | 117 s (rebuilt the image) | app restarted (not timed) | App **and** backup recreated: a running analysis would fail (see notes). |
+| Off-site set up | `RCLONE_REMOTE` + `.env.backup`, `deploy/ctl.sh up` | 117 s (rebuilt the image) | app restarted (not timed) | App **and** backup recreated: a running analysis would fail (see notes; now `deploy/ctl.sh up backup`). |
 | Backup now | `deploy/ctl.sh backup` | 6 s (16 MB, 105 files) | no | Verified, copied off-site, `last-run.json` ok. |
 | Lose the server | `deploy/ctl.sh compose down -v` | 2 s | — | All volumes gone; off-site copy kept. |
 | Fresh install | new admin password in `deploy/.env`, `deploy/ctl.sh up` | 10 s | 12 s in all | New empty site. |
@@ -353,13 +359,17 @@ Notes for whoever does this next:
   first start, and `restore` takes a safety backup first; both are copied off-site, so right
   after a recovery the newest off-site archives are small empty ones. List them (command
   above) and pick the last large one from before the loss.
-* **`deploy/ctl.sh up` rebuilds and restarts.** Every change to `deploy/.env` (off-site,
-  backup or monitoring settings included) recreates the app container, failing analyses that
-  are running; and `up` after a `git pull` deploys the new code without the backup `upgrade`
-  takes. Apply settings when nobody is analysing, and update with `upgrade`.
-* **A rollback lasts until the next `deploy/ctl.sh up` or `upgrade`**: both build the
-  checkout as it is, i.e. the version you rolled back from. Check out the previous release
-  (`git checkout <tag>`) before running either again.
+* **`deploy/ctl.sh up` rebuilt and restarted** in the rehearsal: every change to
+  `deploy/.env` (off-site, backup or monitoring settings included) recreated the app
+  container, failing running analyses, and `up` after a `git pull` deployed the new code
+  without the backup `upgrade` takes. Fixed: `up` no longer rebuilds (`up --build` does),
+  refuses when the checkout is not the commit the image was built from (pointing to
+  `upgrade --no-checkout`), asks before restarting the app while analyses run, and
+  `up backup` applies backup settings without touching the app (section 6).
+* **A rollback lasted until the next `deploy/ctl.sh up` or `upgrade`**, which rebuilt the
+  version rolled back from. Fixed: `rollback` puts the code back with the image when the
+  upgrade recorded it, `up` keeps the rolled-back image, and `upgrade` refuses to install the
+  rolled-back version again until it is given `--force` (another release is fine).
 * **Every build re-installed the system and Python packages** in the rehearsal (about
   2 minutes, needing the Debian and PyPI mirrors), even when only documentation changed: the
   image's revision label was set at the top of the Dockerfile. Fixed: it is set last, so a new

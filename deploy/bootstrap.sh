@@ -170,7 +170,7 @@ if [ "$FIRST_RUN" -eq 1 ]; then
 
 Next steps (deploy/README.md):
   * off-site backups: set RCLONE_REMOTE in deploy/.env and the bucket keys (RCLONE_CONFIG_OFFSITE_*)
-                      in deploy/.env.backup, then deploy/ctl.sh up
+                      in deploy/.env.backup, then deploy/ctl.sh up backup
   * uptime monitor:   https://$DOMAIN/api/health?deep=1  (alert on non-200)
   * status:           deploy/ctl.sh status
 EOF

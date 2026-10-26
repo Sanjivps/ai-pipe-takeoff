@@ -22,7 +22,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 # A stand-in for ``docker`` with just enough state for ctl.sh: images (tag -> id, revision
-# label), the app container (image id, compose config hash), and running analyses. Logs every
+# label), the app container (image id, config hash: "config_hash" stands for deploy/.env's
+# contents), and running analyses. Logs every
 # call; "builds" record which code they saw; FAIL_BUILD makes the build fail. ``compose run``
 # reads its stdin to the end, as the real one does unless told not to.
 DOCKER_STUB = r"""#!PYTHON
@@ -54,6 +55,12 @@ if args[:1] == ["compose"]:
     rest = args[1:]
     while rest and rest[0] in ("--project-directory", "--env-file", "-f"):
         rest = rest[2:]
+    if rest[:1] == ["--dry-run"]:
+        img = state["images"].get(image_tag()) or {}
+        c = state["container"] or {}
+        same = c.get("hash") == state["config_hash"] and c.get("image") == img.get("id")
+        print(" DRY-RUN MODE -  Container estimator-app-1  " + ("Running" if same else "Recreate"))
+        sys.exit(0)
     sub = rest[0] if rest else ""
     if sub == "build":
         desc = subprocess.run(["git", "-C", root, "describe", "--tags", "--always"],
@@ -72,8 +79,6 @@ if args[:1] == ["compose"]:
         if img is None:
             sys.exit(1)
         state["container"] = {"image": img["id"], "hash": state["config_hash"]}
-    elif sub == "config":
-        print("app " + state["config_hash"])
     elif sub == "exec":
         script = sys.stdin.read()
         if "jobs" in script:
@@ -83,9 +88,7 @@ if args[:1] == ["compose"]:
     save()
     sys.exit(0)
 if args[:1] == ["inspect"]:
-    fmt = args[2]
-    c = state["container"] or {}
-    print("healthy" if "Health" in fmt else c.get("hash", "") if "config-hash" in fmt else c.get("image", ""))
+    print("healthy")
     sys.exit(0)
 if args[:2] == ["image", "inspect"]:
     img = state["images"].get(args[-1])
@@ -296,3 +299,88 @@ def test_help_prints_the_whole_command_list(server):
     assert run.returncode == 0
     assert run.stdout.startswith("Day-to-day control") and "docs/OPERATIONS.md (runbook)" in run.stdout
     assert "set -euo" not in run.stdout
+
+
+def _rev(server, ref: str = "HEAD") -> str:
+    return _git(server.root, "rev-parse", ref, env=os.environ)
+
+
+def test_up_starts_the_built_image_without_rebuilding(server):
+    run = server.ctl("up")
+    assert run.returncode == 0, run.stdout + run.stderr
+    calls = server.calls()
+    assert not any(c.startswith("built") for c in calls)
+    assert any(" up -d --no-build --remove-orphans" in c for c in calls)
+
+
+def test_up_builds_when_asked_or_when_there_is_no_image_yet(server):
+    assert server.ctl("up", "--build").returncode == 0
+    assert "built v1.0.0" in server.calls()
+    server.set_state(images={}, container=None)  # a fresh server
+    run = server.ctl("up")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert server.calls().count("built v1.0.0") == 2
+
+
+def test_up_refuses_code_the_image_was_not_built_from(server):
+    _git(server.root, "pull", "-q", "--ff-only", "origin", "main", env=os.environ)  # a manual pull
+    for args in (["up"], ["up", "--build"]):
+        run = server.ctl(*args)
+        assert run.returncode != 0 and "upgrade --no-checkout" in run.stderr, run.stderr
+    assert not any(c.startswith("built") or " up -d" in c for c in server.calls())
+    run = server.ctl("up", "--force")
+    assert run.returncode == 0 and "warning" in run.stderr
+
+
+def test_up_asks_before_restarting_the_app_while_analyses_run(server):
+    server.set_state(jobs=2)
+    assert server.ctl("up").returncode == 0  # nothing changed: the app is not restarted
+    server.set_state(config_hash="h2")  # deploy/.env edited
+    run = server.ctl("up")
+    assert run.returncode != 0 and "2 analyses are running" in run.stderr
+    assert server.state()["container"]["hash"] == "h1"
+    run = server.ctl("up", "backup")  # backup settings only: the app is left alone
+    assert run.returncode == 0, run.stderr
+    assert any(" up -d --no-build --no-deps backup" in c for c in server.calls())
+    run = server.ctl("up", "--force")
+    assert run.returncode == 0 and server.state()["container"]["hash"] == "h2"
+    server.set_state(jobs=0, config_hash="h3")
+    assert server.ctl("up").returncode == 0
+
+
+def test_upgrade_waits_for_running_analyses_unless_forced(server):
+    server.set_state(jobs=1)
+    run = server.ctl("upgrade")
+    assert run.returncode != 0 and "analyses are running" in run.stderr
+    assert server.at() == "v1.0.0" and not any("backup-loop" in c for c in server.calls())
+    assert server.ctl("upgrade", "--force").returncode == 0
+    assert server.at() == "v1.1.0"
+
+
+def test_after_a_rollback_up_keeps_it_and_upgrade_needs_force_to_reinstall(server):
+    assert server.ctl("upgrade").returncode == 0  # v1.0.0 -> v1.1.0
+    run = server.ctl("rollback")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert server.at() == "v1.0.0"
+    assert server.state()["images"]["estimator:latest"]["rev"] == _rev(server, "v1.0.0")[:7]
+    run = server.ctl("up")  # keeps the rolled-back version, no rebuild
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert server.state()["images"]["estimator:latest"]["rev"] == _rev(server, "v1.0.0")[:7]
+    run = server.ctl("upgrade")  # the latest release is the one rolled back from
+    assert run.returncode != 0 and "rollback" in run.stderr
+    assert server.at() == "v1.0.0"
+    assert server.ctl("upgrade", "--force").returncode == 0
+    assert server.at() == "v1.1.0"
+    assert server.ctl("upgrade", "v1.2.0-rc1").returncode == 0  # the record is cleared
+
+
+def test_after_a_rollback_without_code_up_refuses_the_newer_checkout(server):
+    assert server.ctl("upgrade").returncode == 0  # v1.1.0 running
+    assert server.ctl("upgrade", "--no-checkout").returncode == 0  # previous = v1.1.0 as well
+    _git(server.root, "checkout", "-q", "v1.2.0-rc1", env=os.environ)
+    assert server.ctl("upgrade", "--no-checkout").returncode == 0  # rc1 built in place
+    assert server.ctl("rollback").returncode == 0  # image back to v1.1.0, code stays at rc1
+    run = server.ctl("up")
+    assert run.returncode != 0 and "built from" in run.stderr
+    run = server.ctl("upgrade", "--no-checkout")  # rc1 is what was rolled back from
+    assert run.returncode != 0 and "rollback" in run.stderr

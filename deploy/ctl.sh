@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Day-to-day control of a production install (docker-compose.prod.yml + deploy/.env).
 #
-#   deploy/ctl.sh up                 build the image and start everything (waits until healthy)
+#   deploy/ctl.sh up [service ...]   start everything, or apply deploy/.env changes, with the
+#                                    image as built (waits until healthy); refuses when the
+#                                    checkout is not the code the image was built from (use
+#                                    upgrade) and asks before restarting the app while analyses
+#                                    run. --build: rebuild the image from the checkout first;
+#                                    --force: skip both checks. 'up backup' leaves the app alone
 #   deploy/ctl.sh status             containers + the detailed health report
 #   deploy/ctl.sh logs [service]     follow logs (app, caddy, backup)
 #   deploy/ctl.sh backup             take a backup now (also copied off-site when configured)
@@ -9,7 +14,8 @@
 #   deploy/ctl.sh fetch <archive>    copy an archive back from the off-site remote
 #   deploy/ctl.sh restore <archive>  replace ALL data with a backup (asks first; backs up first)
 #   deploy/ctl.sh upgrade [<tag>]    backup, check out the latest release tag (or <tag>), rebuild,
-#                                    restart; keeps the old image (--no-checkout: rebuild as is)
+#                                    restart; keeps the old image (--no-checkout: rebuild as is;
+#                                    --force: even while analyses run, or the rolled-back version)
 #   deploy/ctl.sh releases           list the release tags (newest first) and the one running
 #   deploy/ctl.sh rollback           go back to the image (and code) from before the last upgrade
 #                                    (image names: ESTIMATOR_IMAGE, ESTIMATOR_PREVIOUS_IMAGE in deploy/.env)
@@ -103,15 +109,105 @@ checkout_ref() {
     fi
 }
 
+# Where rollback records the revision it rolled back from, so 'upgrade' does not silently
+# install it again (inside .git: never committed).
+rolled_back_file() {
+    local p
+    p="$(git -C "$ROOT" rev-parse --git-path estimator-rolled-back)"
+    case "$p" in /*) echo "$p" ;; *) echo "$ROOT/$p" ;; esac
+}
+# The commit an image was built from (its revision label); empty when it has none.
+image_revision() {
+    local rev
+    rev="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null || true)"
+    case "$rev" in ''|unknown|'<no value>') echo "" ;; *) echo "$rev" ;; esac
+}
+# Does commit $1 (full) match revision $2 (full or abbreviated)?
+same_commit() { [ -n "$2" ] && case "$1" in "$2"*) true ;; *) false ;; esac; }
+
+# Would 'compose up' replace the running app container (changed settings or image)? Asks
+# compose itself (a dry run); when it cannot tell, assume yes.
+app_would_restart() {
+    local out
+    [ -n "$(compose ps -q app 2>/dev/null || true)" ] || return 1
+    out="$(compose --dry-run up -d --no-build --no-deps app 2>&1)" || return 0
+    printf '%s\n' "$out" | grep -Eq -- '-app-[0-9]+ +Recreate'
+}
+# Analyses running or queued in the app (empty when it cannot say, e.g. not running).
+active_jobs() {
+    compose exec -T app python - 2>/dev/null <<'PY' || true
+import json, urllib.request, urllib.error
+try:
+    body = urllib.request.urlopen("http://127.0.0.1:8000/api/health?deep=1", timeout=20).read()
+except urllib.error.HTTPError as e:
+    body = e.read()
+jobs = (json.loads(body).get("checks", {}).get("jobs") or {}).get("data") or {}
+print(int(jobs.get("running", 0)) + int(jobs.get("queued", 0)))
+PY
+}
+# Restarting the app fails the analyses in it: stop unless --force ($1 = 1) or the operator
+# says yes at the prompt. $2 names the command.
+guard_running_jobs() {
+    local n answer=""
+    n="$(active_jobs)"
+    case "$n" in ''|*[!0-9]*|0) return 0 ;; esac
+    echo "warning: $n analyses are running or queued; '$2' restarts the app and they fail (estimators then re-run them)." >&2
+    [ "$1" = 1 ] && return 0
+    if [ -t 0 ]; then
+        read -r -p "Restart the app anyway? [y/N] " answer || true
+        case "$answer" in y|Y|yes|YES) return 0 ;; esac
+    fi
+    die "nothing was changed: run it again when the analyses have finished (deploy/ctl.sh status shows them), or add --force"
+}
+
 # One block, parsed in full before it runs: upgrade and rollback check out other code, which
 # rewrites this file while it runs.
 {
 cmd="${1:-help}"; shift || true
 case "$cmd" in
     up)
-        build
-        compose up -d --remove-orphans
-        wait_healthy
+        do_build=0 force=0 services=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --build) do_build=1 ;;
+                --force) force=1 ;;
+                -*) die "usage: ctl.sh up [--build] [--force] [service ...]" ;;
+                *) services+=("$1") ;;
+            esac
+            shift
+        done
+        if ! docker image inspect "$(image)" >/dev/null 2>&1; then
+            echo "No $(image) image yet: building it from the checkout (a few minutes)."
+            do_build=1
+        elif is_git; then
+            # 'up' applies settings; new code goes in with 'upgrade' (which backs up first and
+            # keeps the old image for rollback).
+            built_from="$(image_revision "$(image)")"
+            head="$(git -C "$ROOT" rev-parse HEAD)"
+            if [ -n "$built_from" ] && ! same_commit "$head" "$built_from"; then
+                msg="the checkout is at $(current_release) but $(image) was built from $built_from"
+                [ "$force" = 1 ] || die "$msg: nothing was changed.
+  To install the checked-out code: deploy/ctl.sh upgrade --no-checkout (backs up first, keeps the old image)
+  To go back to the running code:  git checkout $built_from   (e.g. after a manual 'git pull' or a rollback)
+  To start anyway: add --force"
+                echo "warning: $msg (--force)" >&2
+            fi
+        fi
+        [ "$do_build" = 0 ] || build
+        with_app=1
+        if [ ${#services[@]} -gt 0 ]; then
+            with_app=0
+            for s in "${services[@]}"; do [ "$s" = app ] && with_app=1; done
+        fi
+        if [ "$with_app" = 1 ] && app_would_restart; then
+            guard_running_jobs "$force" "ctl.sh up"
+        fi
+        if [ ${#services[@]} -gt 0 ]; then
+            compose up -d --no-build --no-deps "${services[@]}"
+        else
+            compose up -d --no-build --remove-orphans
+        fi
+        [ "$with_app" = 0 ] || wait_healthy
         ;;
     down)
         compose down
@@ -174,13 +270,14 @@ case "$cmd" in
         git -C "$ROOT" tag -l 'v[0-9]*' --sort=-v:refname | head -n 20
         ;;
     upgrade)
-        target="" checkout=1
+        target="" checkout=1 force=0
         while [ $# -gt 0 ]; do
             case "$1" in
                 --no-checkout) checkout=0 ;;
+                --force) force=1 ;;
                 --pull) ;;  # older name for the default (latest release tag)
-                -*) die "usage: ctl.sh upgrade [<tag>] [--no-checkout]" ;;
-                *) [ -z "$target" ] || die "usage: ctl.sh upgrade [<tag>] [--no-checkout]"; target="$1" ;;
+                -*) die "usage: ctl.sh upgrade [<tag>] [--no-checkout] [--force]" ;;
+                *) [ -z "$target" ] || die "usage: ctl.sh upgrade [<tag>] [--no-checkout] [--force]"; target="$1" ;;
             esac
             shift
         done
@@ -209,6 +306,17 @@ case "$cmd" in
                      "if the older version does not start, restore a backup from when it ran." >&2
             fi
         fi
+        if is_git && [ -f "$(rolled_back_file)" ]; then
+            rolled_from="$(cut -d' ' -f1 < "$(rolled_back_file)")"
+            new_ref="HEAD"
+            [ -z "$target" ] || new_ref="refs/tags/$target^{commit}"
+            new_commit="$(git -C "$ROOT" rev-parse "$new_ref")"
+            if same_commit "$new_commit" "$rolled_from"; then
+                [ "$force" = 1 ] || die "this is the version 'ctl.sh rollback' left ($rolled_from, $(cut -d' ' -f2- < "$(rolled_back_file)")): nothing was changed. Fix what made you roll back (or choose another release), then run it again with --force to install it anyway"
+                echo "warning: installing $rolled_from again, which was rolled back (--force)" >&2
+            fi
+        fi
+        guard_running_jobs "$force" "ctl.sh upgrade"
         echo "Backup before upgrading ..."
         run_once -e BACKUP_KEEP=0 backup estimator-backup-loop once || die "backup failed: not upgrading"
         if docker image inspect "$(image)" >/dev/null 2>&1; then
@@ -232,6 +340,7 @@ case "$cmd" in
         compose up -d --remove-orphans
         if wait_healthy; then
             echo "Upgraded to $(current_release)."
+            ! is_git || rm -f "$(rolled_back_file)"
             prune_old_images
         else
             die "the new version is not healthy: 'deploy/ctl.sh rollback' returns to the previous image and code"
@@ -248,10 +357,15 @@ case "$cmd" in
             rm -f "$(prev_ref_file)"
             echo "Code back on $(current_release)."
         fi
+        rolled_from="$(image_revision "$(image)")"
         docker tag "$prev" "$(image)"
+        if is_git && [ -n "$rolled_from" ]; then
+            echo "$rolled_from $(date -u +%Y-%m-%dT%H:%MZ)" > "$(rolled_back_file)"
+        fi
         compose up -d --no-build --remove-orphans
         wait_healthy
         echo "Rolled back. If the database was changed by the failed version, restore the pre-upgrade backup (ctl.sh backups)."
+        echo "'ctl.sh up' keeps this version; 'ctl.sh upgrade' will not install ${rolled_from:-the rolled-back version} again without --force."
         ;;
     reset-password)
         [ $# -eq 1 ] || die "usage: ctl.sh reset-password <email>"

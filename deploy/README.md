@@ -74,7 +74,8 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
    # RCLONE_CONFIG_OFFSITE_ENDPOINT=https://<account>.r2.cloudflarestorage.com   # R2 / MinIO / Wasabi
    ```
 
-   then `deploy/ctl.sh up` and `deploy/ctl.sh backup` to test it (`deploy/ctl.sh status`
+   then `deploy/ctl.sh up backup` (applies them to the backup service only) and
+   `deploy/ctl.sh backup` to test it (`deploy/ctl.sh status`
    then shows "copied off-site"). Use a key that can only write to that bucket; bucket
    versioning or object lock protects against a compromised server deleting backups.
 6. **Uptime monitor.** Point any external monitor (Uptime Kuma, UptimeRobot, Better Stack,
@@ -102,7 +103,7 @@ overall: OK  (version 1.0.0, up 0.4 h)
 ```bash
 cp deploy/env.example deploy/.env && chmod 600 deploy/.env
 $EDITOR deploy/.env          # DOMAIN, ACME_EMAIL, ADMIN_EMAIL, ADMIN_PASSWORD, HEALTH_TOKEN (openssl rand -hex 24)
-deploy/ctl.sh up             # builds, starts, waits until healthy
+deploy/ctl.sh up             # builds the image (first time), starts, waits until healthy
 # after the first start: blank ADMIN_PASSWORD in deploy/.env (the account exists now)
 cp deploy/env.backup.example deploy/.env.backup && chmod 600 deploy/.env.backup   # off-site keys
 ```
@@ -119,7 +120,12 @@ production file, e.g. `deploy/ctl.sh compose ps`.
 
 All in `deploy/.env` (documented in `deploy/env.example`), except the backup service's
 secrets in `deploy/.env.backup` (`deploy/env.backup.example`); apply changes with
-`deploy/ctl.sh up`.
+`deploy/ctl.sh up`. It starts the image as built (`up --build` rebuilds it from the checkout,
+e.g. for a new base image), and refuses when the checkout is not the commit the image was
+built from (new code goes in with `upgrade`, which backs up first). A change to `deploy/.env`
+restarts the app, so `up` asks first while analyses are running (`--force` skips the
+question); `deploy/ctl.sh up backup` applies backup and off-site settings without restarting
+the app.
 
 | Setting | Default | |
 |---|---|---|
@@ -165,10 +171,13 @@ deploy/ctl.sh rollback           # back to estimator:previous and the code it wa
 ```
 
 If the failed version had already changed the database, restore the backup `upgrade` took
-(next section). Choosing an older tag is allowed and `upgrade` warns about it: the database is
+(next section). After a rollback, `deploy/ctl.sh up` keeps the rolled-back version, and
+`upgrade` refuses to install the version you rolled back from again until you add `--force`
+(a different release installs normally). `upgrade` also asks first, or stops when not run
+from a terminal, while analyses are running (the restart fails them); `--force` skips that. Choosing an older tag is allowed and `upgrade` warns about it: the database is
 not migrated back, so if the older version does not start, restore a backup from when it ran.
 
-`upgrade --pull` (the older spelling) does the same as `upgrade`. Without git on the server,
+`upgrade --pull` (an older spelling) does the same as `upgrade`. Without git on the server,
 copy the new release over the checkout (keep `deploy/.env`) and run
 `deploy/ctl.sh upgrade --no-checkout`, which rebuilds the files as they are (also the default
 when the folder is not a git checkout).
