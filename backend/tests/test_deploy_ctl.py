@@ -5,9 +5,11 @@ what it was asked to do (no containers are started).
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,17 +21,84 @@ pytestmark = pytest.mark.skipif(
     not (shutil.which("git") and shutil.which("bash")), reason="needs git and bash"
 )
 
-# Logs every call; "builds" record which code they saw; FAIL_BUILD makes the build fail.
-DOCKER_STUB = r"""#!/usr/bin/env bash
-echo "docker $*" >> "$STUB_LOG"
-case "$*" in
-  *" build app"*)
-    echo "built $(git -C "$STUB_ROOT" describe --tags --always)" >> "$STUB_LOG"
-    [ -f "$STUB_ROOT/../FAIL_BUILD" ] && exit 1 ;;
-  *" ps -q app"*) echo cid ;;
-  "inspect -f"*) echo healthy ;;
-esac
-exit 0
+# A stand-in for ``docker`` with just enough state for ctl.sh: images (tag -> id, revision
+# label), the app container (image id, compose config hash), and running analyses. Logs every
+# call; "builds" record which code they saw; FAIL_BUILD makes the build fail. ``compose run``
+# reads its stdin to the end, as the real one does unless told not to.
+DOCKER_STUB = r"""#!PYTHON
+import json, os, subprocess, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+state_file = Path(os.environ["STUB_STATE"])
+state = json.loads(state_file.read_text())
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write("docker " + " ".join(args) + "\n")
+root = os.environ["STUB_ROOT"]
+
+def save():
+    state_file.write_text(json.dumps(state))
+
+def note(line):
+    with open(os.environ["STUB_LOG"], "a") as log:
+        log.write(line + "\n")
+
+def image_tag():
+    tag = "estimator:latest"
+    for line in Path(root, "deploy", ".env").read_text().splitlines():
+        if line.startswith("ESTIMATOR_IMAGE=") and line.split("=", 1)[1]:
+            tag = line.split("=", 1)[1]
+    return tag
+
+if args[:1] == ["compose"]:
+    rest = args[1:]
+    while rest and rest[0] in ("--project-directory", "--env-file", "-f"):
+        rest = rest[2:]
+    sub = rest[0] if rest else ""
+    if sub == "build":
+        desc = subprocess.run(["git", "-C", root, "describe", "--tags", "--always"],
+                              capture_output=True, text=True).stdout.strip()
+        note("built " + desc)
+        if Path(root, "..", "FAIL_BUILD").exists():
+            sys.exit(1)
+        state["n"] += 1
+        state["images"][image_tag()] = {"id": "sha256:%d" % state["n"],
+                                        "rev": os.environ.get("APP_REVISION", "")}
+    elif sub == "ps":
+        if state["container"]:
+            print("cid")
+    elif sub == "up":
+        img = state["images"].get(image_tag())
+        if img is None:
+            sys.exit(1)
+        state["container"] = {"image": img["id"], "hash": state["config_hash"]}
+    elif sub == "config":
+        print("app " + state["config_hash"])
+    elif sub == "exec":
+        script = sys.stdin.read()
+        if "jobs" in script:
+            print(state["jobs"])
+    elif sub == "run":
+        sys.stdin.read()
+    save()
+    sys.exit(0)
+if args[:1] == ["inspect"]:
+    fmt = args[2]
+    c = state["container"] or {}
+    print("healthy" if "Health" in fmt else c.get("hash", "") if "config-hash" in fmt else c.get("image", ""))
+    sys.exit(0)
+if args[:2] == ["image", "inspect"]:
+    img = state["images"].get(args[-1])
+    if img is None:
+        sys.exit(1)
+    if "-f" in args:
+        fmt = args[args.index("-f") + 1]
+        print(img["rev"] if "revision" in fmt else img["id"])
+    sys.exit(0)
+if args[:1] == ["tag"]:
+    state["images"][args[2]] = dict(state["images"][args[1]])
+    save()
+sys.exit(0)
 """
 
 
@@ -77,18 +146,33 @@ def server(tmp_path):
     (srv / "deploy" / ".env").write_text("DOMAIN=example.com\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "docker").write_text(DOCKER_STUB)
+    (bin_dir / "docker").write_text(DOCKER_STUB.replace("#!PYTHON", "#!" + sys.executable, 1))
     (bin_dir / "docker").chmod(0o755)
     log = tmp_path / "docker.log"
-    env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", STUB_LOG=str(log), STUB_ROOT=str(srv))
+    state = tmp_path / "docker-state.json"
+    # Running v1.0.0: its image (labelled with its revision, as ctl.sh builds it) and the app.
+    rev = _git(srv, "rev-parse", "--short", "HEAD", env=env)
+    state.write_text(json.dumps({"n": 1, "images": {"estimator:latest": {"id": "sha256:1", "rev": rev}},
+                                 "container": {"image": "sha256:1", "hash": "h1"},
+                                 "config_hash": "h1", "jobs": 0}))
+    env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", STUB_LOG=str(log), STUB_ROOT=str(srv),
+               STUB_STATE=str(state))
 
     class Server:
         root = srv
 
         @staticmethod
-        def ctl(*args: str) -> subprocess.CompletedProcess:
+        def ctl(*args: str, input: str = "") -> subprocess.CompletedProcess:
             return subprocess.run(["bash", str(srv / "deploy" / "ctl.sh"), *args], env=env,
-                                  capture_output=True, text=True, timeout=60)
+                                  input=input, capture_output=True, text=True, timeout=60)
+
+        @staticmethod
+        def state() -> dict:
+            return json.loads(state.read_text())
+
+        @staticmethod
+        def set_state(**changes) -> None:
+            state.write_text(json.dumps({**json.loads(state.read_text()), **changes}))
 
         @staticmethod
         def at() -> str:
@@ -177,3 +261,17 @@ def test_rollback_after_a_rebuild_in_place_keeps_the_code(server):
     run = server.ctl("rollback")
     assert run.returncode == 0, run.stdout + run.stderr
     assert server.at() == "v1.1.0"  # the code the previous image was built from
+
+
+def test_restore_reads_the_answer_from_a_pipe(server):
+    run = server.ctl("restore", "estimator-backup-20261021-023000.tar.gz", input="RESTORE\n")
+    assert run.returncode == 0, run.stdout + run.stderr
+    calls = server.calls()
+    assert _index(calls, "estimator-backup-loop once") < _index(calls, "scripts/backup.py restore")
+    assert "Restored estimator-backup-20261021-023000.tar.gz" in run.stdout
+
+
+def test_restore_without_an_answer_says_cancelled(server):
+    run = server.ctl("restore", "estimator-backup-20261021-023000.tar.gz", input="")
+    assert run.returncode != 0 and "cancelled" in run.stderr
+    assert not any("backup-loop" in c or "backup.py" in c for c in server.calls())

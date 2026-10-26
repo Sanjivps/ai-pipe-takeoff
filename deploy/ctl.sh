@@ -27,6 +27,8 @@ die() { echo "error: $*" >&2; exit 1; }
 [ -f "$ENV_FILE" ] || die "deploy/.env is missing: copy deploy/env.example to deploy/.env and edit it (or run deploy/bootstrap.sh)"
 
 compose() { docker compose --project-directory "$ROOT" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
+# A one-off container that never reads this script's stdin (a piped answer stays for 'read').
+run_once() { compose run --rm --no-deps -T "$@" </dev/null; }
 env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '"'"'"; }
 image() { local v; v="$(env_value ESTIMATOR_IMAGE)"; echo "${v:-estimator:latest}"; }
 
@@ -113,37 +115,38 @@ case "$cmd" in
         compose logs -f --tail 200 "$@"
         ;;
     backup)
-        compose run --rm --no-deps backup estimator-backup-loop once
+        run_once backup estimator-backup-loop once
         ;;
     backups)
-        compose run --rm --no-deps --entrypoint sh backup -c 'ls -lh /backups; echo; cat /backups/last-run.json 2>/dev/null || true'
+        run_once --entrypoint sh backup -c 'ls -lh /backups; echo; cat /backups/last-run.json 2>/dev/null || true'
         ;;
     fetch)
         [ $# -eq 1 ] || die "usage: ctl.sh fetch <estimator-backup-YYYYMMDD-HHMMSS.tar.gz>"
         remote="$(env_value RCLONE_REMOTE)"
         [ -n "$remote" ] || die "RCLONE_REMOTE is not set in deploy/.env"
-        compose run --rm --no-deps --entrypoint rclone backup copy "$remote/$1" /backups/
+        run_once --entrypoint rclone backup copy "$remote/$1" /backups/
         ;;
     restore)
         [ $# -eq 1 ] || die "usage: ctl.sh restore <archive name in the backups volume>"
         archive="$(basename "$1")"
-        compose run --rm --no-deps --entrypoint sh backup -c "test -f '/backups/$archive'" \
+        run_once --entrypoint sh backup -c "test -f '/backups/$archive'" \
             || die "/backups/$archive not found (deploy/ctl.sh backups lists them; fetch one from off-site first)"
         echo "This REPLACES all current data (projects, drawings, accounts) with $archive."
-        read -r -p "Type RESTORE to continue: " answer
-        [ "$answer" = "RESTORE" ] || die "cancelled"
+        answer=""
+        read -r -p "Type RESTORE to continue: " answer || true
+        [ "$answer" = "RESTORE" ] || die "cancelled: nothing was changed"
         echo "Safety backup of the current data first ..."
         # BACKUP_KEEP=0: this backup must not prune old archives (the one being restored may
         # be the oldest); the next nightly run prunes back to BACKUP_KEEP.
-        compose run --rm --no-deps -e BACKUP_KEEP=0 backup estimator-backup-loop once \
+        run_once -e BACKUP_KEEP=0 backup estimator-backup-loop once \
             || echo "warning: safety backup failed" >&2
-        compose run --rm --no-deps --entrypoint sh backup -c "test -f '/backups/$archive'" \
+        run_once --entrypoint sh backup -c "test -f '/backups/$archive'" \
             || die "/backups/$archive disappeared during the safety backup: nothing was changed"
         compose stop app backup
         # As root: restore stages files inside /data (cheap renames, checks free space first); then
         # hands them back. On failure bring the site back up (the archive is verified before
         # anything is touched, so that is normally the pre-restore data).
-        if ! compose run --rm --no-deps -T --user root app \
+        if ! run_once --user root app \
             sh -c "python scripts/backup.py restore '/backups/$archive' --force && chown -R estimator:estimator /data"; then
             echo "error: restore failed; restarting the site (safety backup: see 'deploy/ctl.sh backups')" >&2
             compose up -d
@@ -197,7 +200,7 @@ case "$cmd" in
             fi
         fi
         echo "Backup before upgrading ..."
-        compose run --rm --no-deps -e BACKUP_KEEP=0 backup estimator-backup-loop once || die "backup failed: not upgrading"
+        run_once -e BACKUP_KEEP=0 backup estimator-backup-loop once || die "backup failed: not upgrading"
         if docker image inspect "$(image)" >/dev/null 2>&1; then
             docker tag "$(image)" "${ESTIMATOR_PREVIOUS_IMAGE:-estimator:previous}"
         fi

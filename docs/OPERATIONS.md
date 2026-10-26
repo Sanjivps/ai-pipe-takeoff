@@ -345,9 +345,10 @@ AI off. Times are wall-clock with the image already built unless stated.
 
 Notes for whoever does this next:
 
-* **Answering `restore` from a script** (`echo RESTORE | deploy/ctl.sh restore ...`) does not
-  work: the first `docker compose run` inside it swallows the piped answer and the command
-  exits with status 1 and no message. Type the answer at the prompt.
+* **Answering `restore` from a script** (`echo RESTORE | deploy/ctl.sh restore ...`) did not
+  work in the rehearsal (a `docker compose run` inside it swallowed the piped answer and the
+  command exited with status 1 and no message). Fixed: the containers `ctl.sh` starts no
+  longer read its input, and a missing answer says "cancelled".
 * **Which archive to fetch after losing a server:** a fresh install backs itself up at its
   first start, and `restore` takes a safety backup first; both are copied off-site, so right
   after a recovery the newest off-site archives are small empty ones. List them (command
