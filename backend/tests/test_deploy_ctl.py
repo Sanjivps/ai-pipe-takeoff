@@ -419,3 +419,18 @@ def test_a_second_rollback_keeps_the_record_of_the_rolled_back_version(server):
     assert run.returncode != 0 and "rollback" in run.stderr
     assert server.at() == "v1.0.0"
 
+
+def test_restore_stops_when_the_safety_backup_fails_unless_confirmed_again(server):
+    server.fail_backup()
+    name = "estimator-backup-20261021-023000.tar.gz"
+    run = server.ctl("restore", name, input="RESTORE\n")
+    assert run.returncode != 0 and "safety backup FAILED" in run.stderr and "cancelled" in run.stderr
+    assert not any("scripts/backup.py restore" in c or " stop " in c for c in server.calls())
+    run = server.ctl("restore", name, input="RESTORE\nRESTORE\n")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert any("scripts/backup.py restore" in c for c in server.calls())
+
+
+def test_restore_warns_about_an_empty_install_backup(server):
+    run = server.ctl("restore", "estimator-backup-20261026-132809-empty.tar.gz", input="")
+    assert "EMPTY install" in run.stderr and "cancelled" in run.stderr

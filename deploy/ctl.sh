@@ -244,14 +244,22 @@ case "$cmd" in
         run_once --entrypoint sh backup -c "test -f '/backups/$archive'" \
             || die "/backups/$archive not found (deploy/ctl.sh backups lists them; fetch one from off-site first)"
         echo "This REPLACES all current data (projects, drawings, accounts) with $archive."
+        case "$archive" in
+            *-empty.tar.gz) echo "warning: $archive is the backup of an EMPTY install (no projects, at most one account)." >&2 ;;
+        esac
         answer=""
         read -r -p "Type RESTORE to continue: " answer || true
         [ "$answer" = "RESTORE" ] || die "cancelled: nothing was changed"
         echo "Safety backup of the current data first ..."
         # BACKUP_KEEP=0: this backup must not prune old archives (the one being restored may
         # be the oldest); the next nightly run prunes back to BACKUP_KEEP.
-        run_once -e BACKUP_KEEP=0 -e BACKUP_LABEL=pre-restore backup estimator-backup-loop once \
-            || echo "warning: safety backup failed" >&2
+        if ! run_once -e BACKUP_KEEP=0 -e BACKUP_LABEL=pre-restore backup estimator-backup-loop once; then
+            # The current data may be what is broken, so this can be overridden, but not by default.
+            echo "warning: the safety backup FAILED (output above): the current data would not be kept anywhere." >&2
+            answer=""
+            read -r -p "Type RESTORE again to replace it without a safety backup: " answer || true
+            [ "$answer" = "RESTORE" ] || die "cancelled: nothing was changed"
+        fi
         run_once --entrypoint sh backup -c "test -f '/backups/$archive'" \
             || die "/backups/$archive disappeared during the safety backup: nothing was changed"
         compose stop app backup
