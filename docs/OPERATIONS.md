@@ -147,8 +147,8 @@ delete it casually: re-issuing too often hits Let's Encrypt limits).
 ### 4.4 Backups (`backups` warn/fail, or the heartbeat monitor fires)
 
 * `deploy/ctl.sh backups` shows the archives and `last-run.json` (`ok`, `offsite`, `error`);
-  `deploy/ctl.sh offsite` lists the off-site copies. `offsite: empty` means the install has
-  no projects yet, so the backup was not copied off-site (`deploy/ctl.sh backup` copies it
+  `deploy/ctl.sh offsite` lists the off-site copies. `offsite: empty` means the (SQLite) install
+  has no projects yet, so the backup was not copied off-site (`deploy/ctl.sh backup` copies it
   anyway).
 * `deploy/ctl.sh logs backup` shows the run. Re-run now: `deploy/ctl.sh backup`.
 * **Off-site failed:** credentials expired/rotated, bucket policy, or network; fix the

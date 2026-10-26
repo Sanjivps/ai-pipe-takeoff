@@ -139,7 +139,7 @@ the app.
 | `SENTRY_DSN` | empty | Error reporting (Sentry or GlitchTip). |
 | `COMPOSE_PROFILES=postgres`, `POSTGRES_PASSWORD`, `DATABASE_URL` | off | PostgreSQL instead of SQLite. |
 | `API_DOCS` | 0 | 1 serves the interactive API docs at `/api/docs`. |
-| `ESTIMATOR_IMAGE`, `ESTIMATOR_PREVIOUS_IMAGE` | `estimator:latest`, `estimator:previous` | The image the app and backups run, and the name `upgrade` gives the image it replaces (what `rollback` returns to). Not in `env.example`: add them to `deploy/.env` only to use other names. |
+| `ESTIMATOR_IMAGE`, `ESTIMATOR_PREVIOUS_IMAGE` | `estimator:latest`, `estimator:previous` | The image the app and backups run, and the name `upgrade` gives the image it replaces (what `rollback` returns to). `ESTIMATOR_IMAGE` is in `env.example`; add `ESTIMATOR_PREVIOUS_IMAGE` to `deploy/.env` only to use another name. |
 
 The compose file fixes the security settings for a hosted install: `AUTH_REQUIRED=true`,
 `ALLOWED_HOSTS=$DOMAIN`, secure cookies, the app's port not published, JSON logs.
@@ -195,9 +195,10 @@ when the folder is not a git checkout).
   off-site remote when configured (older than `OFFSITE_KEEP_DAYS` pruned).
 * **Names:** `estimator-backup-<UTC time>.tar.gz`; the backups `upgrade` and `restore` take
   end in `-pre-upgrade` and `-pre-restore` (a restore's is the data it replaced, not the
-  latest real backup). An install with no projects and at most one account (a fresh install)
-  is backed up as `...-empty.tar.gz` and not copied off-site, except by `deploy/ctl.sh backup`,
-  so after a disaster recovery the off-site copies still end with the last real backup.
+  latest real backup). A SQLite install with no projects and at most one account (a fresh
+  install) is backed up as `...-empty.tar.gz` and not copied off-site, except by `deploy/ctl.sh backup`,
+  so after a disaster recovery the off-site copies still end with the last real backup
+  (a PostgreSQL install's backups are always copied).
 * **Checked:** each archive is re-read and verified after writing; the result (and the
   off-site copy's) is in `last-run.json`, which the health check reads: a missing or
   stale backup or a failed off-site copy raises an alert.
@@ -209,7 +210,8 @@ deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 ```
 
 `restore` asks for confirmation, takes a safety backup of the current data (without pruning,
-so the archive being restored is never deleted), stops the app, verifies the archive, checks
+so the archive being restored is never deleted; if that backup fails it stops unless you type
+`RESTORE` a second time), stops the app, verifies the archive, checks
 there is room to unpack it next to the current data, restores it and starts the app again.
 Everyone signs in again. If the restore step fails the site is started again on the data it
 had (nothing is deleted before the archive is verified and unpacked).

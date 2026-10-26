@@ -164,9 +164,9 @@ cd backend
 .venv/bin/python scripts/backup.py verify /srv/backups/estimator-backup-20261021-020000.tar.gz
 ```
 
-`--label <word>` adds a word to the archive name (`...-pre-restore.tar.gz`). An install with
-no projects and at most one account is written as `...-empty.tar.gz`, so a fresh install's
-backup is never taken for the latest real one.
+`--label <word>` adds a word to the archive name (`...-pre-restore.tar.gz`). A SQLite install
+with no projects and at most one account is written as `...-empty.tar.gz` (PostgreSQL
+installs never are), so a fresh install's backup is never taken for the latest real one.
 
 The production kit schedules this for you (the `backup` container: nightly at
 `BACKUP_TIME`, verified, `BACKUP_KEEP` kept, copied off-site with rclone when

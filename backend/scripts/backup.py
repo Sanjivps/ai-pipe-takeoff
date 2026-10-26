@@ -13,8 +13,8 @@ Backups are safe to take while the server runs: SQLite is copied with its online
 (a consistent snapshot even mid-write), and PostgreSQL with ``pg_dump`` (must be on PATH).
 Uploaded files are only ever added or deleted whole, so a file copied mid-backup is complete.
 
-An install with no projects and at most one account (a fresh install's first admin) is
-backed up as ``...-empty.tar.gz``, so it is never mistaken for the latest real backup (the
+A SQLite install with no projects and at most one account (a fresh install's first admin)
+is backed up as ``...-empty.tar.gz``, so it is never mistaken for the latest real backup (the
 nightly loop does not copy those off-site).
 
 Restore: stop the server first. ``restore`` refuses to overwrite a non-empty DATA_DIR or an
