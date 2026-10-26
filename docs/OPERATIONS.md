@@ -101,7 +101,7 @@ or switch the `x-logging` block in `docker-compose.prod.yml` to `journald`.
 
 App log fields: `ts` (UTC), `level`, `logger`, `msg`, `request_id`; request lines
 (`logger: app.request`) add `method`, `path`, `status`, `duration_ms`, `client`,
-`user_id`; job lines add `event` (`job_started`/`job_done`/`job_failed`), `job_id`,
+`user_id`; job lines add `event` (`job_started`/`job_done`/`job_failed`/`job_stopped`), `job_id`,
 `job_kind`, `project_id`, `duration_s`, `queued_s`; errors add `exc` (traceback). Every
 response carries `X-Request-ID`, the same id as its log line (send your own
 `X-Request-ID` to correlate). `/api/health` and static files log at DEBUG (set
@@ -115,7 +115,7 @@ deploy/ctl.sh compose logs --since 24h --no-log-prefix app | jq -c 'select(.logg
 # one request end to end
 deploy/ctl.sh compose logs --no-log-prefix app | jq -c 'select(.request_id=="<id from the X-Request-ID header>")'
 # analysis jobs and how long they took
-deploy/ctl.sh compose logs --no-log-prefix app | jq -c 'select(.event=="job_done" or .event=="job_failed") | [.ts,.job_kind,.duration_s,.event]'
+deploy/ctl.sh compose logs --no-log-prefix app | jq -c 'select(.event=="job_done" or .event=="job_failed" or .event=="job_stopped") | [.ts,.job_kind,.duration_s,.event]'
 ```
 
 ## 4. Alerts and common failures
@@ -137,7 +137,7 @@ deploy/ctl.sh compose logs --no-log-prefix app | jq -c 'select(.event=="job_done
 
 Uploads and analysis fail when the disk is full. Find what grew: `docker system df -v`
 (volumes), `deploy/ctl.sh backups` (archive sizes). Then: delete finished projects in the app
-(deletes their drawings and images), lower `BACKUP_KEEP` (off-site copies stay), delete
+(an admin, from the project's `…` menu on Projects; deletes their drawings and images), lower `BACKUP_KEEP` (off-site copies stay), delete
 unused images, or grow the disk. For images use `docker image prune` (untagged leftovers
 only; `upgrade` already removes its own) and `docker builder prune` (build cache; the next
 build is slower). Not `docker image prune -a`: it also deletes `estimator:previous`, the
@@ -174,7 +174,10 @@ delete it casually: re-issuing too often hits Let's Encrypt limits).
   app's memory while it is analysed, and on 4 vCPU a second job at once does not finish the
   pair any sooner (section 9).
 * *Running for N min*: a job is stuck or very slow. Check `deploy/ctl.sh logs app` for that
-  `job_id`. A restart of `app` fails it cleanly; the estimator re-runs it.
+  `job_id`. Stop it with the **Stop** button on the project's analysis progress line (an
+  estimator or admin; see 4.10, *Stopping an analysis*): only that job ends, the others carry
+  on. A job still running after `JOB_TIMEOUT_MIN` (240 min) stops by itself. Restarting `app`
+  also ends it, but fails every running analysis.
 * *failed in the last 24 h* is informational; the reason is on the document/sheet in the app
   and in the log (`event: job_failed`, with traceback).
 
@@ -331,7 +334,8 @@ Database migrations): nothing to run by hand.
   exits 1 when it is behind the code.
 * **The new version doesn't become healthy and the log shows a migration error.** The
   migration ran in one transaction and was rolled back, so the database is as before. Run
-  `deploy/ctl.sh rollback` (previous image) and report the error with the log lines. If the
+  `deploy/ctl.sh rollback` (previous image, and the code it was built from) and report the
+  error with the log lines. If the
   log shows the migration completed but the new version still fails, the database is at the
   new revision: roll back *and* restore the backup the upgrade took (`deploy/ctl.sh
   backups`, then the restore steps in `deploy/README.md`), since the previous version may
@@ -352,6 +356,13 @@ project's sheets, one sheet, its image and thumbnail, the takeoff, and every thi
 Excel and CSV exports (a fresh sign-in every tenth loop); a monitor called both health
 endpoints every 10 s. Memory is the container's peak from `docker stats`; the cgroup's own
 peak (which also counts reclaimable file cache) is 0.3–0.9 GB higher.
+
+These runs predate the reader processes (section 1, 4.10): the drawings were still read
+inside the API process. Reading in separate processes moves the page geometry out of the API
+process (~0.6 GB instead of ~2 GB while it analyses) but each reader has its own memory, so
+the container totals stay of the same order (4.10 measured ~2.5–3.5 GB for one job on the
+client's vector set). The settings below stand; repeat this test on the first production
+server.
 
 | Analyses at once | Job time | App memory peak | API p50 / p95 / max during (idle) | Errors |
 |---|---|---|---|---|
@@ -413,7 +424,7 @@ AI off. Times are wall-clock with the image already built unless stated.
 | List off-site archives | `deploy/ctl.sh compose run --rm --no-deps --entrypoint rclone backup lsl offsite:estimator` (now `deploy/ctl.sh offsite`) | 1 s | no | Names, sizes, dates. |
 | Fetch | `deploy/ctl.sh fetch <archive>` | 2 s | no | Archive in the backups volume. |
 | Restore | `deploy/ctl.sh restore <archive>`, type `RESTORE` | 16 s + typing | ~8 s (502) | Safety backup, verify, restore, restart. Projects, sheets, sheet images, takeoff lines, history and accounts identical to before; the old admin password works, the fresh install's admin is gone. |
-| Upgrade | `deploy/ctl.sh upgrade` (to a new commit) | 119 s (backup ~5 s, image build ~110 s) | ~5 s (502) | New revision running, old image kept as `previous`, data unchanged. |
+| Upgrade | `deploy/ctl.sh upgrade` (to a new commit; it now installs a release tag) | 119 s (backup ~5 s, image build ~110 s) | ~5 s (502) | New revision running, old image kept as `previous`, data unchanged. |
 | Roll back | `deploy/ctl.sh rollback` | 9 s | ~6 s (502) | Previous revision running again, data unchanged. |
 
 Notes for whoever does this next:
