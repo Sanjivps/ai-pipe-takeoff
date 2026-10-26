@@ -524,8 +524,10 @@ empty to use the heights again. A length you type is never an assumption. Do thi
 that ends at a receptor's rim (a condensate drop to a mop sink, for example): rim heights have
 no field in Settings yet, so such a drop stays *height assumed* until you type its length.
 
-![A riser-diagram piece selected: what it runs between, and its vertical length](screenshots/guide/riser-piece.png) A set that names two or more levels uses the floor-to-floor
-method instead, so the same pipe is never counted twice.
+![A riser-diagram piece selected: what it runs between, and its vertical length](screenshots/guide/riser-piece.png)
+
+A set that names two or more levels uses the floor-to-floor method instead, so the same pipe is
+never counted twice.
 
 ## 10. Compare with a manual takeoff
 
