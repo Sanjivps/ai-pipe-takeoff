@@ -124,6 +124,18 @@ def test_riser_report_includes_the_diagrams_vertical_pipe():
     assert vertical.riser_report([s], fits, multi).diagram_vertical_ft == 0
 
 
+def test_diagram_pipe_counted_as_vertical_is_not_called_without_length():
+    """The checklist does not say a riser diagram's pipes "have no length" while the same diagram
+    gives the job's vertical pipe; a diagram nothing is read from still says so."""
+    s = _riser_sheet()
+    nts = [pipe(s.id, None, "CW", 0.5, view_id=2) for _ in range(3)]
+    fits = [_drop(s.id, "overhead", "fixture:lavatory:supply:LV")]
+    t = build_takeoff("p", [s], nts, fits, [], settings())
+    assert _vertical(t) and not any("not-to-scale views" in w for w in t.warnings)
+    t = build_takeoff("p", [s], nts, [], [], settings())
+    assert "P1.1: 3 pipes are in not-to-scale views (risers, details) and have no length." in t.warnings
+
+
 def test_settings_offer_every_height_the_takeoff_can_assume():
     """Each built-in rough-in height and default has a field in Settings > Vertical pipe
     (frontend/src/api/typesRisers.ts mirrors them), so "height assumed" can always be cleared."""
