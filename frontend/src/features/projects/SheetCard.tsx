@@ -431,8 +431,11 @@ function SheetCardImpl({
   );
   const showChecks = warnings.length > 0 && sheet.status !== 'skipped';
   // The viewer's "Needs review" count, once the sheet is analyzed (an older server sends none).
+  // A sheet left out of the takeoff has nothing to review for it (the takeoff counts none of it).
   const toReview =
-    !busy && sheet.status === 'ready' ? Math.max(0, sheet.counts.needs_review ?? 0) : 0;
+    !busy && sheet.status === 'ready' && sheet.included
+      ? Math.max(0, sheet.counts.needs_review ?? 0)
+      : 0;
   // A scan traced from its image (has_vector) re-analyzes like a vector sheet.
   const canReanalyze = !busy && (!sheet.is_raster || sheet.has_vector);
   const typeLabel =

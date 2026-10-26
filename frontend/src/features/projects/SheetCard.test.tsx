@@ -192,6 +192,24 @@ describe('SheetCard review work', () => {
     );
   });
 
+  it('shows no review count on a sheet left out of the takeoff', () => {
+    renderCard(
+      makeSheet({
+        sheet_number: 'P1.1',
+        included: false,
+        counts: {
+          pipes: 1,
+          fittings: 0,
+          fixtures: 0,
+          pipe_ft: 9,
+          existing_pipe_ft: 0,
+          needs_review: 1,
+        },
+      }),
+    );
+    expect(screen.queryByText(/need(s)? review/)).not.toBeInTheDocument();
+  });
+
   it('shows no review chip when nothing needs review or the sheet is still being analyzed', () => {
     const { unmount } = renderCard(
       makeSheet({
