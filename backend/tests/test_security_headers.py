@@ -137,14 +137,21 @@ def test_built_web_app_needs_no_inline_script():
 
 def test_cors_trusts_no_other_site_by_default(monkeypatch):
     monkeypatch.delenv("CORS_ORIGINS", raising=False)
-    assert Settings(_env_file=None).cors_origins == []
-    with _client() as c:
-        r = c.options("/api/projects", headers={
-            "Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
-        })
-        assert "access-control-allow-origin" not in r.headers
-        r = c.get("/api/health", headers={"Origin": "http://localhost:5173"})
-        assert "access-control-allow-origin" not in r.headers
+    # The default on a server, which has no backend/.env: a developer's .env copied from
+    # .env.example trusts the Vite dev server on purpose, so the app here must not read it.
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    reset_settings()
+    try:
+        assert Settings().cors_origins == []
+        with _client() as c:
+            r = c.options("/api/projects", headers={
+                "Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
+            })
+            assert "access-control-allow-origin" not in r.headers
+            r = c.get("/api/health", headers={"Origin": "http://localhost:5173"})
+            assert "access-control-allow-origin" not in r.headers
+    finally:
+        reset_settings()
 
 
 def test_dev_env_example_keeps_the_vite_origin():
