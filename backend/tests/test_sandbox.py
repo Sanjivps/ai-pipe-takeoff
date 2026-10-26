@@ -218,3 +218,29 @@ def test_one_shot_cpu_limit_allows_every_core_for_the_whole_timeout():
     it before its wall-clock timeout."""
     assert sandbox.run_isolated(F.cpu_limit, timeout=10) >= 10 * (os.cpu_count() or 1)
 
+
+def test_container_memory_limit_is_read_from_the_cgroup(tmp_path, monkeypatch):
+    v2 = tmp_path / "memory.max"
+    v1 = tmp_path / "memory.limit_in_bytes"
+    monkeypatch.setattr(sandbox, "CGROUP_MEMORY_FILES", (str(v2), str(v1)))
+    assert sandbox.container_memory_mb() is None  # no cgroup files
+    v2.write_text("max\n")
+    assert sandbox.container_memory_mb() is None
+    v2.write_text(f"{6 * 1024**3}\n")
+    assert sandbox.container_memory_mb() == 6144
+    v2.unlink()
+    v1.write_text("9223372036854771712\n")  # cgroup v1 "no limit"
+    assert sandbox.container_memory_mb() is None
+    v1.write_text(f"{2 * 1024**3}\n")
+    assert sandbox.container_memory_mb() == 2048
+
+
+def test_reader_memory_limit_stays_below_the_container(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setattr(sandbox, "container_memory_mb", lambda: 6144)
+    assert Settings(READER_MEMORY_MB=6144).reader_memory_mb == 4608
+    assert Settings(READER_MEMORY_MB=3000).reader_memory_mb == 3000
+    assert Settings(READER_MEMORY_MB=0).reader_memory_mb == 0  # no limit, as set
+    monkeypatch.setattr(sandbox, "container_memory_mb", lambda: None)
+    assert Settings(READER_MEMORY_MB=6144).reader_memory_mb == 6144

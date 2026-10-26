@@ -89,8 +89,8 @@ class Settings(BaseSettings):
     # ---- Reading uploaded files in child processes (app/sandbox.py, docs/OPERATIONS.md) ----
     # PDFium, qpdf and the OCR read what users upload in separate processes with these
     # limits: a file that crashes, hangs or floods a reader fails its sheet or its job with
-    # a message, and the API and the other users' jobs carry on. Memory is the address
-    # resident memory the server watches (plus an address-space cap on Linux); 0 = no limit.
+    # a message, and the API and the other users' jobs carry on. Memory is the resident
+    # memory the server watches (plus an address-space cap on Linux); 0 = no limit.
     #: The upload check (page count, password): seconds and memory of its process.
     UPLOAD_CHECK_TIMEOUT_S: int = 60
     UPLOAD_CHECK_MEMORY_MB: int = 2048
@@ -99,7 +99,9 @@ class Settings(BaseSettings):
     #: OCR / tracing of one sheet (the page-reading worker processes, ``OCR_WORKERS``).
     OCR_PAGE_TIMEOUT_S: int = 900
     #: Resident memory of each reader process (the job's reader and each page-reading
-    #: worker); the server kills a reader that goes past it.
+    #: worker); the server kills a reader that goes past it. In a container the limit used is
+    #: at most 3/4 of the container's memory (:attr:`reader_memory_mb`), so one runaway reader
+    #: is stopped before it fills the container.
     READER_MEMORY_MB: int = 6144
     #: Address space of every reader process on Linux (``RLIMIT_AS``): a single absurd
     #: allocation fails at once. Keep it far above READER_MEMORY_MB (OCR maps ~2.5x what it uses).
@@ -163,6 +165,19 @@ class Settings(BaseSettings):
         if v < 0:
             raise ValueError("must be >= 0 (0 = no limit)")
         return v
+
+    @property
+    def reader_memory_mb(self) -> int:
+        """``READER_MEMORY_MB``, capped at 3/4 of the container's memory limit when there is one
+        (cgroup ``memory.max``): with the default 6 GB in a 6 GB container the limit would
+        otherwise never be reached before the kernel's OOM killer acts."""
+        from app import sandbox
+
+        configured = int(self.READER_MEMORY_MB)
+        container = sandbox.container_memory_mb()
+        if not container or not configured:  # 0 = no limit, as set
+            return configured
+        return min(configured, max(512, container * 3 // 4))
 
     @property
     def database_url(self) -> str:

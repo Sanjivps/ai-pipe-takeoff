@@ -196,6 +196,29 @@ def _apply_limits(limits: Limits) -> None:
             pass
 
 
+#: cgroup v2, then v1: the memory limit of the container this process runs in.
+CGROUP_MEMORY_FILES = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
+
+
+def container_memory_mb() -> Optional[int]:
+    """The memory limit of this process's container (cgroup) in MB, or None (no limit / not
+    in a container / not Linux)."""
+    for path in CGROUP_MEMORY_FILES:
+        try:
+            with open(path) as fh:
+                raw = fh.read().strip()
+        except OSError:
+            continue
+        if not raw or raw == "max":
+            return None
+        try:
+            value = int(raw)
+        except ValueError:
+            return None
+        return value // 2**20 if 0 < value < 2**60 else None  # v1 reports "no limit" as ~2**63
+    return None
+
+
 def _rss_mb(pid: int) -> Optional[float]:
     """Resident memory of ``pid`` in MB, or None if unknown."""
     try:
@@ -734,5 +757,5 @@ class WorkerPool:
 __all__ = [
     "Limits", "Worker", "WorkerPool", "run_isolated", "SandboxError", "ChildCrashed", "ChildTimedOut",
     "ChildOutOfMemory", "PoolStopped", "TaskCancelled", "Stopped", "JobCancelled", "JobTimedOut", "StopToken",
-    "stop_scope", "check_stop", "current_token", "duration_text", "main_module_hidden",
+    "stop_scope", "check_stop", "current_token", "duration_text", "main_module_hidden", "container_memory_mb",
 ]

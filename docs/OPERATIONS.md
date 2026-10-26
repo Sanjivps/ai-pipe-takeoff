@@ -211,16 +211,23 @@ variables, `backend/app/config.py`):
 | `UPLOAD_CHECK_TIMEOUT_S` / `UPLOAD_CHECK_MEMORY_MB` | 60 s / 2048 MB | The upload is refused (422 "Couldn’t read this PDF (it took longer than 1 minute)…"). |
 | `PAGE_TIMEOUT_S` | 300 s | Reading and drawing one sheet: the sheet is shown blank with a warning ("This sheet couldn’t be read (…)"), the reader restarts for the next sheet. |
 | `OCR_PAGE_TIMEOUT_S` | 900 s | OCR / scan tracing of one sheet: the sheet keeps its linework with a warning that its drawn text (or the scan) could not be read. |
-| `READER_MEMORY_MB` | 6144 MB | Resident memory of each reader process (the job's reader and every page-reading worker), checked 4× a second: same outcome as a time-out, "it needed more than 6,144 MB of memory". Measured peaks per reader: ~1.9 GB on the client's 18-sheet vector set, ~3.1 GB tracing the client's scanned set. |
+| `READER_MEMORY_MB` | 6144 MB | Resident memory of each reader process (the job's reader and every page-reading worker), checked 4× a second: same outcome as a time-out, "it needed more than 4,608 MB of memory". In a container the limit used is at most 3/4 of the container's memory limit (cgroup `memory.max`): 4,608 MB with `APP_MEMORY=6g`, so one runaway reader is stopped before it fills the container. Measured peaks per reader: ~1.9 GB on the client's 18-sheet vector set, ~3.1 GB tracing the client's scanned set. |
 | `READER_ADDRESS_SPACE_MB` | 24576 MB | Linux `RLIMIT_AS` of every reader: a single absurd allocation fails at once. Keep it well above `READER_MEMORY_MB` (onnxruntime maps ~2.5× the memory it uses). |
 | `MAX_FAILED_PAGES` | 5 | Sheets of one file that may fail as above before the whole analysis stops ("5 sheets of this drawing set couldn’t be read…"). A file whose every sheet fails stops at once. |
 | `JOB_TIMEOUT_MIN` | 240 | A whole analysis job: it stops with "The analysis took longer than the 4 hours limit…". 0 = no limit. |
 
 Readers also get no core dumps, a 4 GB cap on any file they write, and on Linux
 `oom_score_adj=1000`: if the container itself runs out of memory (`APP_MEMORY`), the kernel
-kills a reader, not the API. Each failure is logged with its technical cause
-(`the reader failed (the reader crashed; killed by SIGSEGV)`, `… killed by SIGKILL` for the
-kernel's OOM killer).
+kills a reader, not the API (checked in a memory-limited container: the kernel took the
+reader that allocated, a sibling reader and the API process carried on). A reader killed
+that way gets one more try in a fresh process, since it may have been killed for another
+process's memory; if it is killed again its sheet gets the warning ("the server ran out of
+memory"). The memory watch samples 4× a second, so a reader that allocates very fast can
+reach the container limit first; the kernel then takes it as above. Each failure is logged
+with its technical cause (`the reader failed (the reader crashed; killed by SIGSEGV)`,
+`… killed by SIGKILL` for the kernel's OOM killer). Do not run the app under an orchestrator
+that kills the whole container on any out-of-memory event (Kubernetes with cgroup v2 sets
+`memory.oom.group`): the readers' `oom_score_adj` only helps when the kernel picks one process.
 
 Memory budget per `app` container: the API process (~0.5 GB while it analyses; the page
 geometry stays in the readers and the page cache) + one reader per running job (`WORKERS`)

@@ -590,7 +590,7 @@ def _read_options(doc_dir: Optional[Path] = None) -> "ocr_text.ReadOptions":
         cache_dir=str(storage.data_dir() / "ocr_cache"), workdir=str(doc_dir) if doc_dir else None,
         image_regions=bool(getattr(settings, "OCR_IMAGE_REGIONS", False)),
         page_timeout_s=float(getattr(settings, "OCR_PAGE_TIMEOUT_S", 900)),
-        memory_mb=int(getattr(settings, "READER_MEMORY_MB", 6144)),
+        memory_mb=int(getattr(settings, "reader_memory_mb", getattr(settings, "READER_MEMORY_MB", 6144))),
         address_space_mb=int(getattr(settings, "READER_ADDRESS_SPACE_MB", 24576)),
     )
 
@@ -598,7 +598,7 @@ def _read_options(doc_dir: Optional[Path] = None) -> "ocr_text.ReadOptions":
 def _reader_limits() -> ReaderLimits:
     """Limits of the process that reads a document's pages (pdf_extract.extract_document)."""
     settings = get_settings()
-    return ReaderLimits(page_timeout_s=float(settings.PAGE_TIMEOUT_S), memory_mb=int(settings.READER_MEMORY_MB),
+    return ReaderLimits(page_timeout_s=float(settings.PAGE_TIMEOUT_S), memory_mb=int(settings.reader_memory_mb),
                         address_space_mb=int(settings.READER_ADDRESS_SPACE_MB),
                         max_failed_pages=int(settings.MAX_FAILED_PAGES))
 
@@ -1038,7 +1038,7 @@ def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageD
     try:
         return sandbox.run_isolated(ocr_text.read_page_from_pdf, pdf_path, page_index, options,
                                     timeout=float(settings.PAGE_TIMEOUT_S + settings.OCR_PAGE_TIMEOUT_S),
-                                    limits=sandbox.Limits(memory_mb=int(settings.READER_MEMORY_MB),
+                                    limits=sandbox.Limits(memory_mb=int(settings.reader_memory_mb),
                                                           address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)),
                                     name="pdf-reader")
     except sandbox.SandboxError as exc:
