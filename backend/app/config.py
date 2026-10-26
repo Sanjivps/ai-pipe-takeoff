@@ -100,10 +100,10 @@ class Settings(BaseSettings):
     OCR_PAGE_TIMEOUT_S: int = 900
     #: Resident memory of each reader process (the job's reader and each page-reading
     #: worker); the server kills a reader that goes past it.
-    READER_MEMORY_MB: int = 4096
+    READER_MEMORY_MB: int = 6144
     #: Address space of every reader process on Linux (``RLIMIT_AS``): a single absurd
     #: allocation fails at once. Keep it far above READER_MEMORY_MB (OCR maps ~2.5x what it uses).
-    READER_ADDRESS_SPACE_MB: int = 16384
+    READER_ADDRESS_SPACE_MB: int = 24576
     #: A whole analysis job, in minutes (0 = no limit). Estimators can also stop a job.
     JOB_TIMEOUT_MIN: int = 240
     #: Sheets of one file that may fail to read (crash, time limit, memory) before the

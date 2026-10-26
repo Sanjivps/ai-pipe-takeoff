@@ -213,8 +213,8 @@ class ReaderLimits:
     """Limits of the process that reads a document's pages (see :func:`extract_document`)."""
 
     page_timeout_s: float = 300.0  # opening the file, then each page (extract + render)
-    memory_mb: int = 4096  # resident memory of the reader process
-    address_space_mb: int = 16384  # its address space (Linux)
+    memory_mb: int = 6144  # resident memory of the reader process
+    address_space_mb: int = 24576  # its address space (Linux)
     max_failed_pages: int = 5  # pages that may fail before the whole file is given up
 
 

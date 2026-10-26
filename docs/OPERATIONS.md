@@ -211,8 +211,8 @@ variables, `backend/app/config.py`):
 | `UPLOAD_CHECK_TIMEOUT_S` / `UPLOAD_CHECK_MEMORY_MB` | 60 s / 2048 MB | The upload is refused (422 "Couldn’t read this PDF (it took longer than 1 minute)…"). |
 | `PAGE_TIMEOUT_S` | 300 s | Reading and drawing one sheet: the sheet is shown blank with a warning ("This sheet couldn’t be read (…)"), the reader restarts for the next sheet. |
 | `OCR_PAGE_TIMEOUT_S` | 900 s | OCR / scan tracing of one sheet: the sheet keeps its linework with a warning that its drawn text (or the scan) could not be read. |
-| `READER_MEMORY_MB` | 4096 MB | Resident memory of each reader process (the job's reader and every page-reading worker), checked 4× a second: same outcome as a time-out, "it needed more than 4,096 MB of memory". The client's 18-sheet set peaks at ~1.7 GB per reader. |
-| `READER_ADDRESS_SPACE_MB` | 16384 MB | Linux `RLIMIT_AS` of every reader: a single absurd allocation fails at once. Keep it ~4× `READER_MEMORY_MB` (onnxruntime maps ~2.5× the memory it uses). |
+| `READER_MEMORY_MB` | 6144 MB | Resident memory of each reader process (the job's reader and every page-reading worker), checked 4× a second: same outcome as a time-out, "it needed more than 6,144 MB of memory". Measured peaks per reader: ~1.9 GB on the client's 18-sheet vector set, ~3.1 GB tracing the client's scanned set. |
+| `READER_ADDRESS_SPACE_MB` | 24576 MB | Linux `RLIMIT_AS` of every reader: a single absurd allocation fails at once. Keep it well above `READER_MEMORY_MB` (onnxruntime maps ~2.5× the memory it uses). |
 | `MAX_FAILED_PAGES` | 5 | Sheets of one file that may fail as above before the whole analysis stops ("5 sheets of this drawing set couldn’t be read…"). A file whose every sheet fails stops at once. |
 | `JOB_TIMEOUT_MIN` | 240 | A whole analysis job: it stops with "The analysis took longer than the 4 hours limit…". 0 = no limit. |
 
@@ -225,9 +225,11 @@ kernel's OOM killer).
 Memory budget per `app` container: the API process (~0.5 GB while it analyses; the page
 geometry stays in the readers and the page cache) + one reader per running job (`WORKERS`)
 + `OCR_WORKERS` page-reading workers, each up to `READER_MEMORY_MB`. On the default
-`APP_MEMORY=6g`, `WORKERS=2`, `OCR_WORKERS=2` the measured peak is ~2.6 GB for one job on the
-client's set; lower `READER_MEMORY_MB` (e.g. 2048) on smaller servers so a runaway reader is
-stopped before the container limit.
+`APP_MEMORY=6g`, `WORKERS=2`, `OCR_WORKERS=2` the measured peak is ~2.5–3.5 GB for one job on
+the client's vector set (the API process itself stays under ~0.6 GB, it was ~2 GB before the
+readers moved out), more while scans are traced (each tracing worker up to ~3 GB). Should
+two big jobs push the container to its limit, the kernel kills a reader (its sheet gets the
+warning) rather than the API.
 
 **Stopping an analysis.** An estimator or admin can stop a queued or running job:
 `POST /api/jobs/{job_id}/cancel` (viewers cannot). It ends as failed ("<name> stopped the
