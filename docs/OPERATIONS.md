@@ -227,8 +227,9 @@ starts the image as built (no rebuild) and recreates the containers whose settin
 any edit to `deploy/.env` recreates the **app** (every value is passed to it), which fails
 analyses that are running, so `up` first asks (or stops, when not run from a terminal) while
 analyses run; `--force` skips the question. An edit to `deploy/.env.backup` alone recreates
-only the backup service; `deploy/ctl.sh up backup` applies backup settings (`BACKUP_*`,
-`RCLONE_REMOTE`, `OFFSITE_KEEP_DAYS`) to the backup service without restarting the app.
+only the backup service; `deploy/ctl.sh up backup` applies backup settings (`BACKUP_TIME`,
+`BACKUP_KEEP`, `RCLONE_REMOTE`, `OFFSITE_KEEP_DAYS`) to the backup service without restarting
+the app; `BACKUP_MAX_AGE_HOURS` is read by the app's health check, so it needs a full `up`.
 
 | Secret | Rotate how | Effect |
 |---|---|---|
