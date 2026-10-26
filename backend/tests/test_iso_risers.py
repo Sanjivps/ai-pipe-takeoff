@@ -203,6 +203,11 @@ def test_vtr_and_riser_only_fittings():
     bend = next(x for x in riser_only if x.item_type == "elbow_90")
     assert bend.description == '4" 1/4 bend — Sanitary / Waste, vertical' and bend.material
     assert _vertical(t) == {("VENT", 2.0): pytest.approx(7.0 + 10.0 + 2.0)}
+    assert tee.unit_cost is None and tee.extended_cost is None
+    # priced like plan fittings: the project's unit cost of the fitting type
+    t = build_takeoff("p", [s], [], fits, [], settings(fitting_unit_cost={"tee": 12.5}))
+    tee = next(x for x in t.lines if x.basis == vertical_drops.FITTING_BASIS and x.item_type == "tee")
+    assert tee.unit_cost == 12.5 and tee.extended_cost == 12.5
 
 
 def test_multi_storey_jobs_leave_the_diagram_pieces_out():

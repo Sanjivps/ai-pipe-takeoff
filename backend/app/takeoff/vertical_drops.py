@@ -400,7 +400,12 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
         """The material of the vertical pipe the fitting sits on (as its pipe line resolves it)."""
         return material_for(_Run(system, size), None, plan, ctx.rules, resolve)[0]
 
-    fit_lines, counted = _riser_fittings(ctx, lines_by_chain, fittings, fitting_material)
+    def fitting_cost(type_code: str) -> Optional[float]:
+        """The project's unit cost of the fitting type, as a plan fitting line takes it."""
+        from app.takeoff.compute import _price  # compute imports this module
+        return _price(settings.fitting_unit_cost.get(type_code))
+
+    fit_lines, counted = _riser_fittings(ctx, lines_by_chain, fittings, fitting_material, fitting_cost)
     res.lines += fit_lines
     res.fittings = counted
     if heights.assumed:
@@ -457,11 +462,12 @@ def _vtr_lines(ctx: Any, vtrs: dict[tuple, tuple[float, FittingOut]]) -> list[Ta
 
 def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: Sequence[FittingOut],
                     material: Callable[[str, Optional[float]], Optional[str]] = lambda _s, _z: None,
+                    unit_cost: Callable[[str], Optional[float]] = lambda _t: None,
                     ) -> tuple[list[TakeoffLine], list[FittingOut]]:
-    """Fittings the pipe network found on the vertical lines read from the riser diagrams, named
-    and given a material like plan fittings (``app.takeoff.compute.flow_fitting_name``: on a
-    stack a drainage tee is a sanitary tee, an elbow a bend; the material of the vertical pipe of
-    their system and size)."""
+    """Fittings the pipe network found on the vertical lines read from the riser diagrams, named,
+    given a material and priced like plan fittings (``app.takeoff.compute.flow_fitting_name``: on
+    a stack a drainage tee is a sanitary tee, an elbow a bend; the material of the vertical pipe of
+    their system and size; the project's unit cost of their type)."""
     from app.takeoff.compute import flow_fitting_name  # compute imports this module
     by_view: dict[tuple, list[FittingOut]] = defaultdict(list)
     for f in fittings:
@@ -513,11 +519,12 @@ def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: S
         by_sheet: dict[str, float] = defaultdict(float)
         for f in fs:
             by_sheet[ctx.labels[f.sheet_id]] += 1.0
+        cost = unit_cost(ftype)
         lines.append(TakeoffLine(
             category="fitting", system=system, system_name=name, description=f"{head} — {name}, vertical",
             item_type=ftype, size_in=size, size_label=size_label(size), size2_label=size_label(size2),
             material=material(system, size), quantity=float(len(fs)), unit="EA", quantity_with_waste=float(len(fs)),
-            existing=existing,
+            unit_cost=cost, extended_cost=round(len(fs) * cost, 2) if cost else None, existing=existing,
             sheets=sorted(by_sheet), by_sheet=dict(sorted(by_sheet.items())),
             item_refs=[ItemRef(sheet_id=f.sheet_id, sheet_label=ctx.labels[f.sheet_id], kind="fitting", id=f.id)
                        for f in fs],
