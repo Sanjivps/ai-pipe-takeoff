@@ -161,8 +161,14 @@ def test_reads_the_scope_examples():
         ('4" 1/4 BEND', "EA", "fitting", None, 4.0, "elbow_90"),
         ('2" 1/8 BEND', "EA", "fitting", None, 2.0, "elbow_45"),
         ('4" x 2" SANITARY TEE', "EA", "fitting", None, 4.0, "tee"),
-        ('4" COMBO WYE', "EA", "fitting", None, 4.0, "wye"),
+        # an estimator's combo wye is the takeoff's "Combination wye & 1/8 bend" (a tee), however written
+        ('4" COMBO WYE', "EA", "fitting", None, 4.0, "tee"),
+        ('4" x 2" COMBO', "EA", "fitting", None, 4.0, "tee"),
+        ('4" WYE & 1/8 BEND', "EA", "fitting", None, 4.0, "tee"),
         ('4" x 2" Combination wye & 1/8 bend', "EA", "fitting", None, 4.0, "tee"),  # the takeoff's DWV names
+        ('4" DOUBLE COMBO WYE', "EA", "fitting", None, 4.0, "cross"),
+        ('4" x 2" WYE', "EA", "fitting", None, 4.0, "wye"),
+        ('4" LATERAL', "EA", "fitting", None, 4.0, "wye"),
         ('4" x 2" Double combination wye & 1/8 bend', "EA", "fitting", None, 4.0, "cross"),
         ('4" Sanitary tee', "EA", "fitting", None, 4.0, "tee"),
         ('4" 1/4 bend', "EA", "fitting", None, 4.0, "elbow_90"),
