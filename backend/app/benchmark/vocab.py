@@ -284,16 +284,17 @@ _FITTING_WORDS: dict[str, list[str]] = {
     "tee": [
         "TEE", "TEES", "SANITARY TEE", "SAN TEE", "REDUCING TEE", "TEST TEE", "STRAIGHT TEE", "T-Y", "TY", "TEE WYE",
         "BULLHEAD TEE",
-        # the full combination fitting is how a horizontal drainage branch drawn as a tee is
-        # bought (the takeoff's own name for it); a bare 'combo wye' stays a wye
-        "COMBINATION WYE & 1/8 BEND", "COMBINATION WYE AND 1/8 BEND",
+        # The combination wye & 1/8 bend is how a horizontal drainage branch drawn as a tee is
+        # bought: the takeoff names its tees so (app.takeoff.compute.flow_fitting_name) and the
+        # export reads that name back as a tee. An estimator's 'combo wye' / 'wye & 1/8 bend' is the
+        # same fitting, so every spelling of it is a tee too; a plain wye or lateral stays a wye.
+        "COMBINATION WYE & 1/8 BEND", "COMBINATION WYE AND 1/8 BEND", "COMBO WYE & 1/8 BEND", "COMBO WYE AND 1/8 BEND",
+        "COMBINATION WYE", "COMBO WYE", "COMBINATION", "COMBO", "WYE AND 1/8 BEND", "WYE & 1/8 BEND",
     ],
-    "wye": [
-        "WYE", "WYES", "Y", "COMBO", "COMBINATION", "COMBINATION WYE", "WYE AND 1/8 BEND", "WYE & 1/8 BEND",
-        "COMBO WYE", "LATERAL", "REDUCING WYE",
-    ],
+    "wye": ["WYE", "WYES", "Y", "LATERAL", "REDUCING WYE"],
     "cross": ["CROSS", "CROSSES", "DOUBLE SANITARY TEE", "DOUBLE TEE", "DOUBLE WYE", "DOUBLE COMBO", "DOUBLE COMBINATION",
-              "DOUBLE COMBINATION WYE & 1/8 BEND", "DOUBLE COMBINATION WYE AND 1/8 BEND"],
+              "DOUBLE COMBINATION WYE & 1/8 BEND", "DOUBLE COMBINATION WYE AND 1/8 BEND", "DOUBLE COMBINATION WYE",
+              "DOUBLE COMBO WYE", "DOUBLE COMBO WYE & 1/8 BEND", "DOUBLE WYE & 1/8 BEND", "DOUBLE WYE AND 1/8 BEND"],
     "reducer": [
         "REDUCER", "REDUCERS", "REDUCING COUPLING", "REDUCING ADAPTER", "INCREASER", "INCREASERS", "INCREASER REDUCER",
         "BUSHING", "BUSHINGS", "ECCENTRIC REDUCER", "CONCENTRIC REDUCER", "REDUCING BUSHING",

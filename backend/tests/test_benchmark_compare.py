@@ -293,14 +293,38 @@ def test_report_follows_phase_1_structure():
     md = report.to_markdown(title, blocks)
     for text in ("Missed items", "Possible false positives", "Ambiguous labels", "Repeated details",
                  "Manual takeoff lines not compared", "Scanned (image)", "Outlined (no text layer)", "Text layer",
-                 "Valves are not detected automatically", "1 scanned sheet:", "riser diagrams", "To confirm"):
+                 "Valves are detected from their symbols", "1 scanned sheet has nothing traced automatically",
+                 "riser diagrams", "To confirm"):
         assert text in md, text
+    # The limitations describe what the app does now (no stale "not detected yet" / "not from the specifications").
+    assert "not detected automatically" not in md and "not from the specifications" not in md
+    assert "Hangers and couplings are calculated by rule" in md and "specification sheets" in md
     assert "PIPE \\| INSULATION" in md  # table cells escape pipes
     assert "<script>" not in md and "<b>" not in md
     # Client-facing words: how the set was made, no in-app instructions, true minus signs.
     assert "Drawn in CAD (1), scanned (1), little linework (1); text readable on 1 of 3 sheets" in md
     assert "Open the sheet" not in md and "3 items are still flagged for review (P1: 3)." in md
     assert not re.search(r"(?<![\w-])-\d[\d,]*\.?\d*%", md)
+
+
+def test_report_limitations_traced_scans_and_assumed_heights():
+    inp = _report_input()
+    # a traced scan keeps is_raster and gets has_vector (app.pipeline.raster_extract)
+    scan = _sheet("s1", None, raster=True, vector=True, scale=None).model_copy(
+        update={"counts": SheetCounts(pipes=12, pipe_ft=40.0)})
+    vertical = line("pipe", 9, system="CD", size=0.75, by_sheet={"P1": 9})
+    vertical.basis = "P1 keyed note: overhead piping 10'-0\" to MS rim 1'-0\", 9 LF (height assumed: enter the job's heights in Settings)"
+    inp.sheets = [inp.sheets[0], scan, inp.sheets[2]]
+    inp.takeoff.lines.append(vertical)
+    md = report.to_markdown(*report.build(inp))
+    assert "1 scanned sheet was traced from the image: every item found there is flagged for review" in md
+    assert "nothing traced automatically" not in md and "170 dpi" not in md
+    assert "9.0 LF of vertical pipe is on lines with at least one assumed height" in md
+    assert "Scanned (traced)" in md and "Read from the image" in md
+    # a scan that could not be traced is not called traced, even with items drawn on it by hand
+    inp.sheets[1] = scan.model_copy(update={"has_vector": False})
+    md = report.to_markdown(*report.build(inp))
+    assert "1 scanned sheet has nothing traced automatically" in md and "traced from the image:" not in md
 
 
 def test_report_html_escapes_uploaded_text():
@@ -385,3 +409,19 @@ def test_riser_diagram_lines_are_compared_only_when_the_manual_lists_vertical_pi
     rows = by_key(c)
     assert rows["pipe|CW||0.5|N"].ours == (52.0 if compared else 40.0)
     assert any("vtr" in k for k in rows) == compared
+    # what is left out is said in "How lines are matched", not silently dropped
+    note = next((n for n in c.notes if n.startswith("Lines read from the riser diagrams")), None)
+    assert (note is None) == compared
+    if note:
+        assert "12.0 LF of vertical pipe and 3 fittings and VTRs" in note
+
+
+def test_computed_couplings_left_out_are_noted():
+    cpl = line("fitting", 7, system="SAN", item="coupling", size=4.0).model_copy(
+        update={"basis": "7 for 130.00 LF of pipe at 1 per 20 LF, rounded up (Plastic rule)"})
+    tk = takeoff([line("pipe", 130.0, system="SAN", size=4.0), cpl])
+    c = run([ml("pipe", 130, system="SAN", size=4.0)], tk)
+    assert not any("coupling" in k for k in by_key(c))
+    assert any(n.startswith("Couplings are not compared") and "7 couplings" in n for n in c.notes)
+    c = run([ml("pipe", 130, system="SAN", size=4.0), ml("fitting", 6, system="SAN", size=4.0, item="coupling", row=3)], tk)
+    assert any("coupling" in k for k in by_key(c)) and not any(n.startswith("Couplings are not") for n in c.notes)

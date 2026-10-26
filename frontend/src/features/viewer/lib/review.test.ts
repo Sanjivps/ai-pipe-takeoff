@@ -69,8 +69,19 @@ describe('reviewReasons', () => {
       sheet: 'P2.0',
       schedule: '1"',
       drawn: '3/4"',
+      minimum: false,
     });
     expect(scheduleMismatch(item)).toMatchObject({ tag: 'WCO', sheet: null });
+    // A schedule of minimum sizes: 'at least 4"', not 'minimum scheduled'.
+    const least = makePipe({
+      size_in: 3,
+      confidence: 0.55,
+      notes: 'Fixture schedule: WCO Sanitary / Waste 4" minimum; drawn 3". Check the branch size.',
+    });
+    expect(scheduleMismatch(least)).toMatchObject({ schedule: '4"', drawn: '3"', minimum: true });
+    expect(reviewReasonLabels({ kind: 'pipe', item: least })).toEqual([
+      'Size differs from the fixture schedule (WCO): at least 4" scheduled, 3" drawn',
+    ]);
   });
 
   it('keeps the detection notes apart from the schedule check’s sentence', () => {

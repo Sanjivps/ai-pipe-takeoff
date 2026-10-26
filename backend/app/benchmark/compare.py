@@ -290,10 +290,17 @@ def compare(
     # ... and so is the vertical pipe read from single-storey riser diagrams (app.takeoff.vertical_drops)
     manual_vertical = any(line.compared and names_vertical(line.text) for line in lines)
 
+    left_couplings = 0.0  # what is left out, so the notes can say so
+    left_vertical_lf, left_vertical_ea = 0.0, 0.0
     for tl in takeoff.lines:
         if tl.item_type == "coupling" and getattr(tl, "basis", None) and not manual_couplings:
+            left_couplings += float(tl.quantity or 0.0)
             continue
         if not manual_vertical and vertical_drops.is_drop_line(tl):
+            if tl.unit == "LF":
+                left_vertical_lf += float(tl.quantity or 0.0)
+            else:
+                left_vertical_ea += float(tl.quantity or 0.0)
             continue
         key = _our_key(tl, gran)
         if key is None:
@@ -381,6 +388,24 @@ def compare(
         notes.append(
             "Pipe without a system (in either takeoff) is compared on the No system rows. "
             "Set the system on the drawing or in the manual takeoff to compare it by system."
+        )
+    if left_couplings:
+        n = int(round(left_couplings))
+        notes.append(
+            f"Couplings are not compared: the manual takeoff lists none, and the takeoff's {n} "
+            f"{'coupling is' if n == 1 else 'couplings are'} calculated by rule (per stick and fitting end). "
+            "List couplings in the manual takeoff to compare them."
+        )
+    if left_vertical_lf or left_vertical_ea:
+        parts = []
+        if left_vertical_lf:
+            parts.append(f"{left_vertical_lf:,.1f} LF of vertical pipe")
+        if left_vertical_ea:
+            n = int(round(left_vertical_ea))
+            parts.append(f"{n} {'fitting or VTR' if n == 1 else 'fittings and VTRs'}")
+        notes.append(
+            f"Lines read from the riser diagrams ({' and '.join(parts)}) are not compared: the manual takeoff "
+            "names no vertical pipe. Write it as vertical, riser, stack or VTR in the manual takeoff to compare it."
         )
     notes.append("Hangers are not compared: the takeoff calculates them from pipe length and spacing.")
 

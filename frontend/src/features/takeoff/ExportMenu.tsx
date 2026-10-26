@@ -138,7 +138,7 @@ export function ExportMenu({ projectId, query, template, primary }: ExportMenuPr
               >
                 <ItemText
                   title="Export standard Excel workbook"
-                  hint="Summary, pipe, fittings, fixtures and hangers on separate tabs"
+                  hint="Summary, pipe, fittings, valves & specialties, fixtures and hangers on separate tabs, plus a by-sheet breakdown"
                 />
               </DropdownMenuItem>
               <DropdownMenuSeparator />

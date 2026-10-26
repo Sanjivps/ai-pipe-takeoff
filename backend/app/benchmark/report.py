@@ -136,7 +136,7 @@ def _status(s: str) -> str:
 
 def _sheet_kind(s: SheetOut) -> str:
     if s.is_raster and s.has_vector:
-        return "Mixed"
+        return "Scanned (traced)"
     if s.is_raster:
         return "Scanned (image)"
     if s.has_vector:
@@ -145,7 +145,9 @@ def _sheet_kind(s: SheetOut) -> str:
 
 
 def text_kind(s: SheetOut, t: Optional[SheetText]) -> str:
-    if s.is_raster and not s.has_vector:
+    if s.is_raster and s.has_vector:  # traced from its image: no text layer, its text read from the picture
+        return "Read from the image"
+    if s.is_raster:
         return "None (image only)"
     if t is None:
         return "Not checked"
@@ -260,13 +262,14 @@ _KIND_WORDS = {
     "Vector": "drawn in CAD",
     "Vector, little linework": "little linework",
     "Scanned (image)": "scanned",
-    "Mixed": "scanned with CAD linework",
+    "Scanned (traced)": "scanned, traced from the image",
 }
 
 
 #: How readable each sheet's text is, in plain words.
 _TEXT_WORDS = {
     "None (image only)": "image only, no text",
+    "Read from the image": "text read from the scanned image",
     "Outlined (no text layer)": "text drawn as outlines",
     "Mostly outlined (very little text)": "text mostly drawn as outlines",
     "Outlined SHX text, read from CAD comments": "CAD (SHX) text read from comments",
@@ -544,11 +547,20 @@ def _effort(c: Comparison) -> list[Block]:
 def _limitations(inp: ReportInput) -> list[Block]:
     c = inp.comparison
     items: list[str] = []
-    raster = [s for s in inp.sheets if s.is_raster and not s.has_vector]
-    if raster:
+    # A scan traced from its image keeps is_raster and gets has_vector (app.pipeline.raster_extract);
+    # one that could not be traced has no linework, so nothing on it is detected.
+    traced = [s for s in inp.sheets if s.is_raster and s.has_vector]
+    untraced = [s for s in inp.sheets if s.is_raster and not s.has_vector]
+    if traced:
         items.append(
-            f"{_plural(len(raster), 'scanned sheet')}: listed and available for manual takeoff (calibrate, draw, count); "
-            "automatic detection works on vector (CAD-exported) sheets."
+            f"{_plural(len(traced), 'scanned sheet was', 'scanned sheets were')} traced from the image: every item "
+            "found there is flagged for review, and at scan resolution the trace is a starting point the estimator "
+            "checks and completes, not a finished takeoff."
+        )
+    if untraced:
+        items.append(
+            f"{_plural(len(untraced), 'scanned sheet has', 'scanned sheets have')} nothing traced automatically: "
+            "available for manual takeoff (calibrate, draw, count)."
         )
     outlined = [s for s in inp.sheets if text_kind(s, inp.sheet_text.get(s.id)).startswith(("Outlined", "Mostly"))]
     if outlined:
@@ -559,11 +571,24 @@ def _limitations(inp: ReportInput) -> list[Block]:
     nts = sum(1 for s in inp.sheets if any(v.kind in ("riser", "detail") for v in s.views))
     if nts:
         items.append(
-            f"{_plural(nts, 'sheet carries', 'sheets carry')} riser diagrams or details: these are not measured "
-            "(not to scale) and not counted twice."
+            f"{_plural(nts, 'sheet carries', 'sheets carry')} riser diagrams or details: they are not to scale, so "
+            "their pipe is not measured and plan pipe is not counted twice. Vertical pipe is measured floor to floor "
+            "from riser marks and level elevations; on a single-storey job it is read from the riser diagrams with "
+            "heights from the project settings, and riser-only fittings found there are listed on their own."
         )
-    if any(r.category == "valve" and r.ours == 0 for r in c.rows):
-        items.append("Valves are not detected automatically yet; count them with the count tools or by example.")
+    assumed = [ln for ln in inp.takeoff.lines if "height assumed" in (ln.basis or "")]
+    if assumed:
+        lf = sum(ln.quantity for ln in assumed if ln.unit == "LF")
+        items.append(
+            f"{_num(lf, 1)} LF of vertical pipe is on lines with at least one assumed height (piping elevation, "
+            "roof, depth below the slab, fixture rough-in or receptor rim) until the job's heights are entered in "
+            "the project settings."
+        )
+    if any(r.category == "valve" and r.ours == 0 and r.theirs for r in c.rows):
+        items.append(
+            "Valves are detected from their symbols on the pipe; a valve drawn with a symbol the set's legend does "
+            "not explain can be missed: count it with the count tools or by example."
+        )
     no_scale = [s for s in inp.sheets if s.included and s.status == "ready" and not s.scale.pts_per_ft and not s.scale.nts]
     if no_scale:
         items.append(
@@ -571,8 +596,10 @@ def _limitations(inp: ReportInput) -> list[Block]:
             "length until the sheet is calibrated."
         )
     items += [
-        "Pipe material comes from the project’s material settings by system and size, not from the specifications.",
-        "Hangers are calculated from pipe length and spacing, not counted.",
+        "Pipe material comes from the drawing’s pipe labels, the specification sheets and the legend’s below-floor "
+        "line type where the set gives them; otherwise from the project’s material settings by system and size.",
+        "Hangers and couplings are calculated by rule (hangers from pipe length and spacing, couplings per stick and "
+        "fitting end for each material), not counted on the drawings.",
         "Results describe this drawing set only; they are not an accuracy guarantee for other sets.",
         "The estimator reviews and approves every takeoff; the tool flags uncertainty instead of inventing quantities.",
     ]

@@ -125,6 +125,9 @@ describe('SettingsTab', () => {
     await waitFor(() => expect(ai).toBeEnabled());
     expect(ai).toBeChecked();
     expect(screen.queryByText('AI assist is off on this server')).not.toBeInTheDocument();
+    // says what the AI is actually asked to read (the label-review assist is never called)
+    expect(screen.getByText(/title block of scanned or unclear sheets/)).toBeInTheDocument();
+    expect(screen.queryByText(/double-checks pipe labels/)).not.toBeInTheDocument();
     await user.click(ai);
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(lastPut(api)?.use_llm).toBe(false));

@@ -213,8 +213,12 @@ def riser_report(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], set
     lv_out = [LevelOut(name=lv.name, elevation_ft=lv.elevation_ft, text=lv.text, source=lv.source,  # type: ignore[arg-type]
                        sheet=lv.sheet)
               for lv in sorted(levels.values(), key=lambda lv: lv.elevation_ft) if lv.name != "__typical__"]
+    diagram_ft, diagram_pieces, assumed = vertical_drops.diagram_vertical(sheets, fittings, settings, included,
+                                                                          with_existing)
     return RiserReport(levels=lv_out, runs=out_runs, warnings=warnings,
-                       total_vertical_ft=round(sum(r.vertical_ft or 0.0 for r in out_runs if r.counted), 2))
+                       total_vertical_ft=round(sum(r.vertical_ft or 0.0 for r in out_runs if r.counted), 2),
+                       diagram_vertical_ft=diagram_ft, diagram_pieces=diagram_pieces,
+                       diagram_heights_assumed=assumed)
 
 
 def _material_for_run(run: riser_rules.RiserRun, label: Optional[str], plan: Sequence[PipeOut],

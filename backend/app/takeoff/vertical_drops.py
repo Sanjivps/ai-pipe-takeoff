@@ -8,7 +8,7 @@ height and each piece a length. **Heights come from data, never from the drawn l
 order:
 
 1. the project settings (``ProjectSettings.vertical_heights``: piping elevation, roof deck, depth
-   below the slab, rough-in heights per fixture type);
+   below the slab, rough-in and receptor rim heights per fixture type);
 2. AFF notes on the drawing ('(4'-0" AFF)' next to the fixture's tag), already in the anchor;
 3. the built-in rough-in table (:data:`ROUGH_IN`) and defaults (:data:`DEFAULTS`), each such
    piece flagged "height assumed" in its line's basis and a warning naming the assumptions.
@@ -40,10 +40,10 @@ from typing import Any, Optional
 from app.pipeline.risers import format_elevation, level_name
 from app.schemas import FittingOut, ItemRef, PipeOut, ProjectSettings, SheetOut, TakeoffLine
 from app.schemas_risers import VerticalHeights
-from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
+from app.systems import FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 
-__all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "diagrams_carry_vertical", "drop_lines", "is_drop_line",
-           "single_storey"]
+__all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "diagram_vertical", "diagrams_carry_vertical", "drop_lines",
+           "is_drop_line", "single_storey"]
 
 Resolve = Callable[[str, Optional[float], Optional[str]], tuple[Optional[str], float, Optional[float]]]
 
@@ -209,6 +209,9 @@ class _Heights:
     def fixture(self, ftype: str, role: str, tag: str) -> _Z:
         name = tag or (FIXTURE_TYPES[ftype].name if ftype in FIXTURE_TYPES else ftype)
         if role == "receptor":
+            own = self.rough.get(ftype)
+            if own is not None and own.rim_ft is not None:
+                return _Z(float(own.rim_ft), f"{name} rim {format_elevation(own.rim_ft)}", structural=False)
             v = RECEPTOR.get(ftype)
             if v is not None:
                 self.assumed.setdefault("the rough-in table", None)
@@ -344,10 +347,7 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
     heights = _Heights(settings.vertical_heights)
     plan = [p for p in pipes if p.sheet_id in ctx.sheets]
     groups: dict[tuple, dict[str, Any]] = {}
-    lines_by_chain: dict[tuple, list[FittingOut]] = defaultdict(list)
-    for m in drops:
-        r = _riser(m)
-        lines_by_chain[(m.sheet_id, m.view_id, r.chain if r.chain is not None else round(m.x, 1))].append(m)
+    lines_by_chain = _chains(drops)
     vtrs: dict[tuple, tuple[float, FittingOut]] = {}
     for key, marks in lines_by_chain.items():
         for piece in _pieces(marks, heights):
@@ -396,7 +396,16 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
             item_refs=g["refs"], basis=basis,
         ))
     res.lines += _vtr_lines(ctx, vtrs)
-    fit_lines, counted = _riser_fittings(ctx, lines_by_chain, fittings)
+    def fitting_material(system: str, size: Optional[float]) -> Optional[str]:
+        """The material of the vertical pipe the fitting sits on (as its pipe line resolves it)."""
+        return material_for(_Run(system, size), None, plan, ctx.rules, resolve)[0]
+
+    def fitting_cost(type_code: str) -> Optional[float]:
+        """The project's unit cost of the fitting type, as a plan fitting line takes it."""
+        from app.takeoff.compute import _price  # compute imports this module
+        return _price(settings.fitting_unit_cost.get(type_code))
+
+    fit_lines, counted = _riser_fittings(ctx, lines_by_chain, fittings, fitting_material, fitting_cost)
     res.lines += fit_lines
     res.fittings = counted
     if heights.assumed:
@@ -404,8 +413,30 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
         res.warnings.append(
             f"Vertical pipe from the riser diagrams on {where} uses assumed heights ({', '.join(heights.assumed)}). "
             "Enter the job's heights in Settings (piping elevation, roof deck, depth below the slab, rough-in "
-            "heights) to replace them.")
+            "and receptor rim heights) to replace them.")
     return res
+
+
+def _chains(drops: Sequence[FittingOut]) -> dict[tuple, list[FittingOut]]:
+    """The drop pieces by vertical line of a diagram (sheet, view, chain)."""
+    out: dict[tuple, list[FittingOut]] = defaultdict(list)
+    for m in drops:
+        r = _riser(m)
+        out[(m.sheet_id, m.view_id, r.chain if r.chain is not None else round(m.x, 1))].append(m)
+    return out
+
+
+def diagram_vertical(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], settings: ProjectSettings,
+                     included: Any, include_existing: bool) -> tuple[float, int, bool]:
+    """(LF, pieces, any height assumed) of the vertical pipe :func:`drop_lines` counts from the riser
+    diagrams of the ``included`` sheets (0 on a multi-storey job): for the Settings summary."""
+    drops = [f for f in fittings if _is_drop(f) and f.sheet_id in included]
+    if not drops or not single_storey(sheets, fittings, settings):
+        return 0.0, 0, False
+    heights = _Heights(settings.vertical_heights)
+    pieces = [pc for marks in _chains(drops).values() for pc in _pieces(marks, heights)
+              if include_existing or not pc.mark.existing]
+    return round(sum(pc.length for pc in pieces), 2), len(pieces), any(pc.assumed for pc in pieces)
 
 
 def _vtr_lines(ctx: Any, vtrs: dict[tuple, tuple[float, FittingOut]]) -> list[TakeoffLine]:
@@ -429,9 +460,15 @@ def _vtr_lines(ctx: Any, vtrs: dict[tuple, tuple[float, FittingOut]]) -> list[Ta
     return out
 
 
-def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: Sequence[FittingOut]
+def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: Sequence[FittingOut],
+                    material: Callable[[str, Optional[float]], Optional[str]] = lambda _s, _z: None,
+                    unit_cost: Callable[[str], Optional[float]] = lambda _t: None,
                     ) -> tuple[list[TakeoffLine], list[FittingOut]]:
-    """Fittings the pipe network found on the vertical lines read from the riser diagrams."""
+    """Fittings the pipe network found on the vertical lines read from the riser diagrams, named,
+    given a material and priced like plan fittings (``app.takeoff.compute.flow_fitting_name``: on
+    a stack a drainage tee is a sanitary tee, an elbow a bend; the material of the vertical pipe of
+    their system and size; the project's unit cost of their type)."""
+    from app.takeoff.compute import flow_fitting_name  # compute imports this module
     by_view: dict[tuple, list[FittingOut]] = defaultdict(list)
     for f in fittings:
         if (f.type or "") in _FITTINGS and f.source != "manual" and f.view_id is not None:
@@ -474,17 +511,20 @@ def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: S
     for (ftype, system, size, size2, existing), fs in sorted(groups.items(), key=lambda kv: str(kv[0])):
         sizes = (f"{size_label(size)} x {size_label(size2)}" if size and size2 and size2 != size
                  else (size_label(size) or ""))
-        head = f"{sizes} {FITTING_TYPES.get(ftype, ftype)}".strip()
+        name = flow_fitting_name(ftype, system, at_stack=True)
+        head = f"{sizes} {name}".strip()
         if existing:
             head = f"(E) {head}"
         name = SYSTEMS[system].name if system in SYSTEMS else system
         by_sheet: dict[str, float] = defaultdict(float)
         for f in fs:
             by_sheet[ctx.labels[f.sheet_id]] += 1.0
+        cost = unit_cost(ftype)
         lines.append(TakeoffLine(
             category="fitting", system=system, system_name=name, description=f"{head} — {name}, vertical",
             item_type=ftype, size_in=size, size_label=size_label(size), size2_label=size_label(size2),
-            quantity=float(len(fs)), unit="EA", quantity_with_waste=float(len(fs)), existing=existing,
+            material=material(system, size), quantity=float(len(fs)), unit="EA", quantity_with_waste=float(len(fs)),
+            unit_cost=cost, extended_cost=round(len(fs) * cost, 2) if cost else None, existing=existing,
             sheets=sorted(by_sheet), by_sheet=dict(sorted(by_sheet.items())),
             item_refs=[ItemRef(sheet_id=f.sheet_id, sheet_label=ctx.labels[f.sheet_id], kind="fitting", id=f.id)
                        for f in fs],

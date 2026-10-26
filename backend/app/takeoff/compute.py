@@ -100,7 +100,7 @@ from app.schemas import (
 from app.sheet_labels import unnumbered_sheet_label
 from app.schemas_views import fixture_repeats, reference_view_ids, uncounted_pipe_view_ids
 from app.systems import COMPONENT_TYPES, FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
-from app.takeoff import vertical
+from app.takeoff import vertical, vertical_drops
 from app.takeoff.catalog import (
     DEFAULT_STICK_LENGTH_FT,
     default_hanger_rules,
@@ -538,6 +538,7 @@ def _apportion(total: int, weights: dict[str, float]) -> dict[str, float]:
 class _SheetTally:
     items: int = 0  # every item on the sheet, counted or not
     unmeasured_pipes: int = 0
+    unmeasured_riser_pipes: int = 0  # of which in riser views (single-storey: their vertical pipe is counted)
     repeat_pipes: int = 0  # measured auto pipe in riser/detail views (not counted)
     repeat_ft: float = 0.0
     ref_pipes: int = 0  # measured auto pipe in reference-only views (counted on another sheet / plan)
@@ -676,7 +677,10 @@ def build_takeoff(
     lines = [_with_group_and_data(line) for line in lines]
 
     sheet_warnings = _Warnings()
-    _sheet_warnings(ctx, sheets, sheet_warnings)
+    # sheets whose riser diagrams give the vertical pipe of a single-storey job (app.takeoff.vertical_drops)
+    diagram_sheets = {label for line in derived if line.category == "pipe" and vertical_drops.is_drop_line(line)
+                      for label in line.by_sheet}
+    _sheet_warnings(ctx, sheets, sheet_warnings, diagram_sheets)
     all_warnings = sheet_warnings.as_list() + warnings.as_list()
 
     sheets_included = [ctx.labels[s.id] for s in sheets if s.id in included]
@@ -765,6 +769,8 @@ def _pipe_lines(
                 continue
             if length is None:
                 tally.unmeasured_pipes += 1
+                if _in_riser_view(sheet, pipe.view_id):
+                    tally.unmeasured_riser_pipes += 1
                 continue
             if length <= 0:
                 continue
@@ -1158,14 +1164,28 @@ def _fitting_facts(ctx: _Context, counted: Sequence[FittingOut], pipes: Sequence
             else:
                 odd = angle is not None  # measured, and no standard bend: flagged (unmeasured: angle not known)
         elif dwv and type_code in ("tee", "cross"):
-            at_stack = system == "VENT" or any(
-                math.hypot(f.x - x, f.y - y) <= _AT_STACK_PT for x, y in risers.get(f.sheet_id, ()))
-            if type_code == "tee":
-                name = "Sanitary tee" if at_stack else "Combination wye & 1/8 bend"
-            else:
-                name = "Double sanitary tee" if at_stack else "Double combination wye & 1/8 bend"
+            at_stack = any(math.hypot(f.x - x, f.y - y) <= _AT_STACK_PT for x, y in risers.get(f.sheet_id, ()))
+            name = flow_fitting_name(type_code, system, at_stack=at_stack)
         out[f.id] = seen[same_key] = _FittingFact(mat, name, odd)
     return out
+
+
+def flow_fitting_name(type_code: str, system: str, *, at_stack: bool) -> str:
+    """The name a fitting of a standard angle is bought by (:func:`_fitting_facts`): on sanitary,
+    vent and storm pipe a 90° elbow is a 1/4 bend, a 45° a 1/8 bend, a tee a sanitary tee where it
+    joins a stack (``at_stack``) or on vent pipe, else a combination wye & 1/8 bend, a cross
+    likewise doubled; on other systems the plain name ("90° elbow", "Tee")."""
+    if system not in _DWV_SYSTEMS:
+        return fitting_name(type_code)
+    if type_code in ("elbow_90", "elbow_45"):
+        angle = 90.0 if type_code == "elbow_90" else 45.0
+        return next(b[1] for b in _BENDS if b[0] == angle)
+    stack = at_stack or system == "VENT"
+    if type_code == "tee":
+        return "Sanitary tee" if stack else "Combination wye & 1/8 bend"
+    if type_code == "cross":
+        return "Double sanitary tee" if stack else "Double combination wye & 1/8 bend"
+    return fitting_name(type_code)
 
 
 def _point_key(f: FittingOut) -> tuple[str, float, float]:
@@ -1549,7 +1569,12 @@ def counted_on_sheets(takeoff: Takeoff, labels: Collection[str]) -> tuple[float,
     return round(pipe_ft, 2), counts["fitting"], counts["fixture"]
 
 
-def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnings) -> None:
+def _in_riser_view(sheet: SheetOut, view_id: Optional[int]) -> bool:
+    return view_id is not None and any(v.id == view_id and v.kind == "riser" for v in sheet.views)
+
+
+def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnings,
+                    diagram_sheets: Collection[str] = ()) -> None:
     """Sheet-level warnings, most important first.
 
     1. a sheet number included more than once (its quantities count twice);
@@ -1560,6 +1585,8 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
 
     Untouched scans are summarized in one message when there are more than
     :data:`_RASTER_LIST_MAX` of them (a fully scanned set must not drown the other notes).
+    Pipe in the riser diagrams of ``diagram_sheets`` (labels) is not "without length": those
+    diagrams give the job's vertical pipe from heights (:mod:`app.takeoff.vertical_drops`).
     """
     included = [s for s in sheets if s.id in ctx.sheets]
 
@@ -1633,7 +1660,7 @@ def _sheet_warnings(ctx: _Context, sheets: Sequence[SheetOut], warnings: _Warnin
                     "manual tools."
                 )
             continue
-        unmeasured = t.unmeasured_pipes
+        unmeasured = t.unmeasured_pipes - (t.unmeasured_riser_pipes if label in diagram_sheets else 0)
         has_scale = _has_scale(sheet)
         if not has_scale and not _is_nts(sheet) and (unmeasured or sheet.sheet_type in _MEASURED_SHEET_TYPES):
             if unmeasured:

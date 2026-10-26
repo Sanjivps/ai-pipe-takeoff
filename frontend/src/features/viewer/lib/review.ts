@@ -54,7 +54,7 @@ export const REVIEW_REASON_LABEL: Record<ReviewReason, string> = {
  * spaces).
  */
 const SCHEDULE_NOTE =
-  /(?:Fixture schedule(?: \(([^)]*)\))?|Schedule ([^:;]+)): (\S+) .+? (\S+); drawn (.+?)\. Check the branch size\.?/;
+  /(?:Fixture schedule(?: \(([^)]*)\))?|Schedule ([^:;]+)): (\S+) .+? (\S+)( minimum)?; drawn (.+?)\. Check the branch size\.?/;
 
 export interface ScheduleMismatch {
   /** Size in the fixture connection schedule, as printed: '4"'. */
@@ -65,6 +65,8 @@ export interface ScheduleMismatch {
   tag: string;
   /** Sheet the schedule is on, when the note names it: 'P2.0'. */
   sheet: string | null;
+  /** The schedule's sizes are minimums ('PIPE SIZES SHOWN ARE MINIMUM'): only a smaller branch differs. */
+  minimum: boolean;
 }
 
 /** Schedule and drawn size when the schedule check flagged this pipe, else null. */
@@ -76,7 +78,8 @@ export function scheduleMismatch(pipe: Pick<PipeOut, 'source' | 'notes'>): Sched
     sheet: (m[1] ?? m[2])?.trim() || null,
     tag: m[3]!.trim(),
     schedule: m[4]!.trim(),
-    drawn: m[5]!.trim(),
+    drawn: m[6]!.trim(),
+    minimum: Boolean(m[5]),
   };
 }
 
@@ -116,6 +119,9 @@ function sizeMatchesDrawn(sizeIn: number | null, drawn: string): boolean {
 /** 'WCO, P2.0': the fixture tag and the schedule's sheet, for the schedule reason. */
 const scheduleSource = (m: ScheduleMismatch) => (m.sheet ? `${m.tag}, ${m.sheet}` : m.tag);
 
+/** '4"', or 'at least 4"' when the schedule lists minimum sizes. */
+const scheduledSize = (m: ScheduleMismatch) => (m.minimum ? `at least ${m.schedule}` : m.schedule);
+
 /**
  * What to show for each reason: 'Size differs from the fixture schedule (WCO, P2.0): 4"
  * scheduled, 3" drawn' carries the fixture and the sizes; the others are
@@ -126,7 +132,7 @@ export function reviewReasonLabels(entry: AnyItem): string[] {
     if (r === 'schedule-mismatch' && entry.kind === 'pipe') {
       const m = scheduleMismatch(entry.item);
       if (m)
-        return `${REVIEW_REASON_LABEL[r]} (${scheduleSource(m)}): ${m.schedule} scheduled, ${m.drawn} drawn`;
+        return `${REVIEW_REASON_LABEL[r]} (${scheduleSource(m)}): ${scheduledSize(m)} scheduled, ${m.drawn} drawn`;
     }
     return REVIEW_REASON_LABEL[r];
   });
@@ -140,7 +146,7 @@ export function resolvedScheduleFinding(entry: AnyItem): string | null {
   if (entry.kind !== 'pipe') return null;
   const m = scheduleMismatch(entry.item);
   if (!m || reviewReasons(entry).includes('schedule-mismatch')) return null;
-  return `${m.schedule} scheduled for ${m.tag}${m.sheet ? ` on ${m.sheet}` : ''}, ${m.drawn} drawn`;
+  return `${scheduledSize(m)} scheduled for ${m.tag}${m.sheet ? ` on ${m.sheet}` : ''}, ${m.drawn} drawn`;
 }
 
 /** A symbol-detector suggestion the estimator has not accepted (verified or edited) yet. */

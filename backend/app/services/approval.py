@@ -31,7 +31,7 @@ from app.schemas_audit import ApprovalInfo, ApproveResult
 from app.services import audit, project_settings, takeoff_cache, validation
 from app.services import takeoff as takeoff_service
 from app.services.takeoff import ProjectItems
-from app.takeoff import compute
+from app.takeoff import compute, vertical_drops
 
 log = logging.getLogger(__name__)
 
@@ -47,11 +47,12 @@ LF_TOLERANCE = 0.05
 
 #: How takeoff lines are told apart in the approval rows. 1: before Track I (fittings and
 #: hangers without a material, one fixture line per type and tag); 2: fittings and hangers
-#: carry their material, fixture lines split by size code. An approval keeps the version it
+#: carry their material, fixture lines split by size code; 3: the riser-only fittings read from
+#: the riser diagrams carry the material of their vertical pipe too. An approval keeps the version it
 #: was made with (``totals["rows_version"]``, absent = 1), and the current takeoff is compared
 #: with it in that version, so a release that only regroups lines does not void an approval
 #: whose quantities are unchanged.
-ROWS_VERSION = 2
+ROWS_VERSION = 3
 
 
 def takeoff_rows(t: Takeoff, version: int = ROWS_VERSION) -> list[list[Any]]:
@@ -74,6 +75,10 @@ def takeoff_rows(t: Takeoff, version: int = ROWS_VERSION) -> list[list[Any]]:
             line.sticks,
             sorted((k, round(float(v), 2)) for k, v in line.by_sheet.items()),
         ])
+    if version < 3:  # riser-only fittings had no material
+        for line, row in zip(t.lines, rows):
+            if line.category == "fitting" and line.basis == vertical_drops.FITTING_BASIS:
+                row[5] = None
     if version < 2:
         rows = _rows_v1(t, rows)
     rows.sort(key=lambda r: json.dumps(r, sort_keys=True, default=str))

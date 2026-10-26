@@ -74,7 +74,7 @@ def ft_in(lf: float) -> str:
 def fitting_text(ftype: str, system: str) -> str:
     if system in DWV:
         return {
-            "elbow_90": "1/4 BEND", "elbow_45": "1/8 BEND", "tee": "SANITARY TEE", "wye": "COMBO WYE",
+            "elbow_90": "1/4 BEND", "elbow_45": "1/8 BEND", "tee": "SANITARY TEE", "wye": "WYE",
             "cross": "DOUBLE SANITARY TEE", "reducer": "REDUCER",
         }[ftype]
     return {"elbow_90": "90 ELL", "elbow_45": "45 ELL", "tee": "TEE", "wye": "WYE", "cross": "CROSS", "reducer": "REDUCER"}[ftype]

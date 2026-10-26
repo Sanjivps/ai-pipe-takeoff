@@ -94,6 +94,48 @@ def test_heights_come_from_settings_then_notes_then_the_rough_in_table():
     assert "height assumed" not in next(x for x in t.lines if x.item_type == "riser").basis
 
 
+def test_a_receptor_rim_from_settings_clears_height_assumed():
+    """A condensate drop down a wall to a mop sink: the rim height entered in Settings replaces the
+    built-in one and the piece is no longer "height assumed"."""
+    s = _riser_sheet()
+    fits = [_drop(s.id, "overhead", "fixture:mop_sink:receptor:MS", system="CD", size=0.75)]
+    t = build_takeoff("p", [s], [], fits, [], settings(vertical_heights=VerticalHeights(piping_elevation_ft=10.0)))
+    line = next(x for x in t.lines if x.item_type == "riser")
+    assert line.quantity == pytest.approx(9.0) and "height assumed" in line.basis and "rim 1'-0\"" in line.basis
+    assert any("receptor rim heights" in w for w in t.warnings)
+    vh = VerticalHeights(piping_elevation_ft=10.0, rough_in=[RoughIn(fixture_type="mop_sink", rim_ft=1.5)])
+    t = build_takeoff("p", [s], [], fits, [], settings(vertical_heights=vh))
+    line = next(x for x in t.lines if x.item_type == "riser")
+    assert line.quantity == pytest.approx(8.5) and "height assumed" not in line.basis and "rim 1'-6\"" in line.basis
+    assert not any("assumed heights" in w for w in t.warnings)
+
+
+def test_riser_report_includes_the_diagrams_vertical_pipe():
+    """Settings > Vertical pipe summarises the same vertical pipe the takeoff counts: on a
+    single-storey job that is the riser diagrams' pieces, not floor-to-floor risers."""
+    s = _riser_sheet()
+    fits = [_drop(s.id, "overhead", "fixture:lavatory:supply:LV", chain=0),
+            _drop(s.id, "overhead", "aff:4:DCV", chain=1)]
+    t = build_takeoff("p", [s], [], fits, [], settings())
+    rep = vertical.riser_report([s], fits, settings())
+    assert rep.total_vertical_ft == 0 and rep.diagram_pieces == 2 and rep.diagram_heights_assumed
+    assert rep.diagram_vertical_ft == pytest.approx(sum(_vertical(t).values())) == pytest.approx(8.25 + 6.0)
+    multi = settings(levels=[LevelSetting(name="LEVEL 1", elevation_ft=0), LevelSetting(name="LEVEL 2", elevation_ft=14)])
+    assert vertical.riser_report([s], fits, multi).diagram_vertical_ft == 0
+
+
+def test_diagram_pipe_counted_as_vertical_is_not_called_without_length():
+    """The checklist does not say a riser diagram's pipes "have no length" while the same diagram
+    gives the job's vertical pipe; a diagram nothing is read from still says so."""
+    s = _riser_sheet()
+    nts = [pipe(s.id, None, "CW", 0.5, view_id=2) for _ in range(3)]
+    fits = [_drop(s.id, "overhead", "fixture:lavatory:supply:LV")]
+    t = build_takeoff("p", [s], nts, fits, [], settings())
+    assert _vertical(t) and not any("not-to-scale views" in w for w in t.warnings)
+    t = build_takeoff("p", [s], nts, [], [], settings())
+    assert "P1.1: 3 pipes are in not-to-scale views (risers, details) and have no length." in t.warnings
+
+
 def test_settings_offer_every_height_the_takeoff_can_assume():
     """Each built-in rough-in height and default has a field in Settings > Vertical pipe
     (frontend/src/api/typesRisers.ts mirrors them), so "height assumed" can always be cleared."""
@@ -104,8 +146,12 @@ def test_settings_offer_every_height_the_takeoff_can_assume():
     if not ts.exists():
         pytest.skip("no frontend checkout")
     text = ts.read_text(encoding="utf-8")
-    rows = {m["t"]: (m["s"], m["d"]) for m in re.finditer(
-        r"fixture_type: '(?P<t>\w+)', name: '[^']*', supply: (?P<s>[\d.]+|null), drain: (?P<d>[\d.]+|null)", text)}
+    found = list(re.finditer(
+        r"fixture_type: '(?P<t>\w+)',\s*name: '[^']*',\s*supply: (?P<s>[\d.]+|null),\s*drain: (?P<d>[\d.]+|null),"
+        r"\s*rim: (?P<r>[\d.]+|null)", text))
+    rows = {m["t"]: (m["s"], m["d"]) for m in found}
+    rims = {m["t"]: float(m["r"]) for m in found if m["r"] != "null"}
+    assert rims == {k: float(v) for k, v in vertical_drops.RECEPTOR.items()}  # receptor rims, so a drop to one clears
     for ftype, (supply, drain) in vertical_drops.ROUGH_IN.items():
         numeric = [v for v in (supply, drain) if isinstance(v, (int, float))]
         if not numeric:
@@ -150,7 +196,18 @@ def test_vtr_and_riser_only_fittings():
     assert len(vtr) == 1 and vtr[0].quantity == 1 and vtr[0].size_in == 3.0
     riser_only = [x for x in t.lines if x.basis == vertical_drops.FITTING_BASIS]
     assert sorted((x.item_type, x.quantity) for x in riser_only) == [("elbow_90", 1.0), ("tee", 1.0)]
+    # named and given a material like plan fittings: drainage fittings by flow, the vertical pipe's material
+    vent = next(x for x in t.lines if x.item_type == "riser" and x.system == "VENT")
+    tee = next(x for x in riser_only if x.item_type == "tee")
+    assert tee.description == '2" Sanitary tee — Vent, vertical' and tee.material and tee.material == vent.material
+    bend = next(x for x in riser_only if x.item_type == "elbow_90")
+    assert bend.description == '4" 1/4 bend — Sanitary / Waste, vertical' and bend.material
     assert _vertical(t) == {("VENT", 2.0): pytest.approx(7.0 + 10.0 + 2.0)}
+    assert tee.unit_cost is None and tee.extended_cost is None
+    # priced like plan fittings: the project's unit cost of the fitting type
+    t = build_takeoff("p", [s], [], fits, [], settings(fitting_unit_cost={"tee": 12.5}))
+    tee = next(x for x in t.lines if x.basis == vertical_drops.FITTING_BASIS and x.item_type == "tee")
+    assert tee.unit_cost == 12.5 and tee.extended_cost == 12.5
 
 
 def test_multi_storey_jobs_leave_the_diagram_pieces_out():

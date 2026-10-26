@@ -78,11 +78,15 @@ class RiserInfo(BaseModel):
 
 class RoughIn(BaseModel):
     """Rough-in heights of one fixture type (feet above the finished floor), entered by the
-    estimator; empty values keep the built-in table (``app.takeoff.vertical_drops.ROUGH_IN``)."""
+    estimator; empty values keep the built-in tables (``app.takeoff.vertical_drops.ROUGH_IN``,
+    ``RECEPTOR``)."""
 
     fixture_type: str = Field(min_length=1, max_length=40)  # app.systems.FIXTURE_TYPES code
     supply_ft: Optional[float] = Field(default=None, ge=0.0, le=60.0)  # water connection
     drain_ft: Optional[float] = Field(default=None, ge=-30.0, le=60.0)  # trap arm / drain connection
+    #: As a receptor: where an indirect / condensate drain ends above it (the rim of a mop sink,
+    #: 0 for a floor sink or drain); ``app.takeoff.vertical_drops.RECEPTOR`` when empty.
+    rim_ft: Optional[float] = Field(default=None, ge=0.0, le=60.0)
 
 
 class VerticalHeights(BaseModel):
@@ -155,3 +159,8 @@ class RiserReport(BaseModel):
     runs: list[RiserRunOut] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     total_vertical_ft: float = 0.0  # counted risers only
+    #: Vertical pipe of a single-storey job read from its riser diagrams (app.takeoff.vertical_drops),
+    #: counted in the takeoff besides the risers above; its pieces, and whether any height is assumed.
+    diagram_vertical_ft: float = 0.0
+    diagram_pieces: int = 0
+    diagram_heights_assumed: bool = False

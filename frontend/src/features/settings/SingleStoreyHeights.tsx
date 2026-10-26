@@ -1,7 +1,8 @@
 /**
  * Heights for vertical pipe on a single-storey job (`ProjectSettings.vertical_heights`, backend
  * `app.takeoff.vertical_drops`): the overhead piping elevation, the roof deck, the depth below
- * the slab, the vent's extension above the roof and the rough-in height of each fixture type.
+ * the slab, the vent's extension above the roof, the rough-in heights of each fixture type and
+ * the rim of each receptor (where a condensate or indirect drain dropped down a wall ends).
  * Empty fields use the defaults shown as placeholders, and every piece that uses one says
  * "height assumed" in the takeoff until it is entered here.
  */
@@ -37,7 +38,7 @@ export function SingleStoreyHeights({
   const setRough = (type: string, patch: Partial<RoughIn>) => {
     const row = { fixture_type: type, ...rough.get(type), ...patch };
     const others = (v.rough_in ?? []).filter((r) => r.fixture_type !== type);
-    const keep = row.supply_ft != null || row.drain_ft != null;
+    const keep = row.supply_ft != null || row.drain_ft != null || row.rim_ft != null;
     onChange({ ...v, rough_in: keep ? [...others, row] : others });
   };
   return (
@@ -66,53 +67,77 @@ export function SingleStoreyHeights({
           </Field>
         ))}
       </div>
-      <table className="text-sm" aria-label="Rough-in heights">
-        <thead>
-          <tr className="text-left text-xs text-ink-subtle">
-            <th className="py-1 font-medium">Fixture</th>
-            <th className="py-1 font-medium">Water connection</th>
-            <th className="py-1 font-medium">Drain</th>
-          </tr>
-        </thead>
-        <tbody>
-          {ROUGH_IN_DEFAULTS.map((d) => {
-            const row = rough.get(d.fixture_type);
-            return (
-              <tr key={d.fixture_type}>
-                <td className="py-1 pr-2 text-ink">{d.name}</td>
-                <td className="py-1 pr-2">
-                  <NumberInput
-                    size="sm"
-                    aria-label={`${d.name} water connection`}
-                    disabled={readOnly}
-                    value={row?.supply_ft ?? null}
-                    min={0}
-                    max={60}
-                    precision={2}
-                    suffix="ft"
-                    placeholder={d.supply == null ? '—' : String(d.supply)}
-                    onChange={(x) => setRough(d.fixture_type, { supply_ft: x })}
-                  />
-                </td>
-                <td className="py-1">
-                  <NumberInput
-                    size="sm"
-                    aria-label={`${d.name} drain`}
-                    disabled={readOnly}
-                    value={row?.drain_ft ?? null}
-                    min={-30}
-                    max={60}
-                    precision={2}
-                    suffix="ft"
-                    placeholder={d.drain == null ? 'floor' : String(d.drain)}
-                    onChange={(x) => setRough(d.fixture_type, { drain_ft: x })}
-                  />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="overflow-x-auto">
+        <table className="text-sm" aria-label="Rough-in heights">
+          <thead>
+            <tr className="text-left text-xs text-ink-subtle">
+              <th className="py-1 font-medium">Fixture</th>
+              <th className="py-1 font-medium">Water connection</th>
+              <th className="py-1 font-medium">Drain</th>
+              <th
+                className="py-1 font-medium"
+                title="Where a condensate or indirect drain ends above it"
+              >
+                Receptor rim
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {ROUGH_IN_DEFAULTS.map((d) => {
+              const row = rough.get(d.fixture_type);
+              return (
+                <tr key={d.fixture_type}>
+                  <td className="py-1 pr-2 text-ink">{d.name}</td>
+                  <td className="py-1 pr-2">
+                    <NumberInput
+                      size="sm"
+                      aria-label={`${d.name} water connection`}
+                      disabled={readOnly}
+                      value={row?.supply_ft ?? null}
+                      min={0}
+                      max={60}
+                      precision={2}
+                      suffix="ft"
+                      placeholder={d.supply == null ? '—' : String(d.supply)}
+                      onChange={(x) => setRough(d.fixture_type, { supply_ft: x })}
+                    />
+                  </td>
+                  <td className="py-1 pr-2">
+                    <NumberInput
+                      size="sm"
+                      aria-label={`${d.name} drain`}
+                      disabled={readOnly}
+                      value={row?.drain_ft ?? null}
+                      min={-30}
+                      max={60}
+                      precision={2}
+                      suffix="ft"
+                      placeholder={d.drain == null ? 'floor' : String(d.drain)}
+                      onChange={(x) => setRough(d.fixture_type, { drain_ft: x })}
+                    />
+                  </td>
+                  <td className="py-1">
+                    {d.rim == null ? null : (
+                      <NumberInput
+                        size="sm"
+                        aria-label={`${d.name} receptor rim`}
+                        disabled={readOnly}
+                        value={row?.rim_ft ?? null}
+                        min={0}
+                        max={60}
+                        precision={2}
+                        suffix="ft"
+                        placeholder={String(d.rim)}
+                        onChange={(x) => setRough(d.fixture_type, { rim_ft: x })}
+                      />
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

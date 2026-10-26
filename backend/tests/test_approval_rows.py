@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from app.schemas import ItemRef, Takeoff, TakeoffLine, TakeoffSummary
 from app.services import approval
+from app.takeoff import vertical_drops
 
 
 def _line(category, qty, *, material=None, item_type=None, tag=None, by_sheet=None, basis=None, unit="EA"):
@@ -54,5 +55,20 @@ def test_a_real_change_still_voids_the_old_approval():
 
 
 def test_new_approvals_record_their_rows_version():
-    assert approval._rows_version({"rows_version": approval.ROWS_VERSION}) == approval.ROWS_VERSION == 2
+    assert approval._rows_version({"rows_version": approval.ROWS_VERSION}) == approval.ROWS_VERSION == 3
     assert approval._rows_version({}) == 1 and approval._rows_version({"rows_version": "x"}) == 1
+
+
+def test_a_release_2_approval_holds_when_riser_only_fittings_gain_their_material():
+    """Release 3 gives the riser-only fittings (read from the riser diagrams) the material of their
+    vertical pipe; an approval made before keeps its meaning while the quantities are the same."""
+    riser = dict(item_type="tee", basis=vertical_drops.FITTING_BASIS)
+    old = _takeoff([_line("fitting", 3, item_type="elbow_90", material=HUB), _line("fitting", 2, **riser)])
+    new = _takeoff([_line("fitting", 3, item_type="elbow_90", material=HUB),
+                    _line("fitting", 2, material="PVC DWV (ASTM D2665)", **riser)])
+    stored = json.loads(json.dumps(approval.takeoff_rows(old, 2)))
+    assert approval._same_quantities(stored, approval.takeoff_rows(new, approval._rows_version({"rows_version": 2})))
+    assert not approval._same_quantities(stored, approval.takeoff_rows(new))  # compared as release 3
+    more = _takeoff([_line("fitting", 3, item_type="elbow_90", material=HUB),
+                     _line("fitting", 3, material="PVC DWV (ASTM D2665)", **riser)])
+    assert not approval._same_quantities(stored, approval.takeoff_rows(more, 2))  # a real change still counts
