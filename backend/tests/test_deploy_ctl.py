@@ -357,7 +357,7 @@ def test_up_asks_before_restarting_the_app_while_analyses_run(server):
 def test_upgrade_waits_for_running_analyses_unless_forced(server):
     server.set_state(jobs=1)
     run = server.ctl("upgrade")
-    assert run.returncode != 0 and "analyses are running" in run.stderr
+    assert run.returncode != 0 and "1 analysis is running" in run.stderr
     assert server.at() == "v1.0.0" and not any("backup-loop" in c for c in server.calls())
     assert server.ctl("upgrade", "--force").returncode == 0
     assert server.at() == "v1.1.0"

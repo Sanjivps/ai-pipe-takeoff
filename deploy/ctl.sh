@@ -152,7 +152,11 @@ guard_running_jobs() {
     local n answer=""
     n="$(active_jobs)"
     case "$n" in ''|*[!0-9]*|0) return 0 ;; esac
-    echo "warning: $n analyses are running or queued; '$2' restarts the app and they fail (estimators then re-run them)." >&2
+    if [ "$n" = 1 ]; then
+        echo "warning: 1 analysis is running or queued; '$2' restarts the app and it fails (the estimator then re-runs it)." >&2
+    else
+        echo "warning: $n analyses are running or queued; '$2' restarts the app and they fail (estimators then re-run them)." >&2
+    fi
     [ "$1" = 1 ] && return 0
     if [ -t 0 ]; then
         read -r -p "Restart the app anyway? [y/N] " answer || true
