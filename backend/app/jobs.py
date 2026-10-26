@@ -134,10 +134,11 @@ class _ProgressWriter:
 
 
 def _fail_job(job_id: str, error: str, message: str = "Failed") -> None:
-    """Mark a job failed and propagate the failure to its document / sheet."""
+    """Mark a job failed and propagate the failure to its document / sheet. A job that has
+    already ended (e.g. it finished just before a late Stop) is left as it is."""
     with db.session_scope() as s:
         job = s.get(Job, job_id)
-        if job is None:
+        if job is None or job.status not in ACTIVE_STATUSES:
             return
         job.status = "error"
         job.error = error

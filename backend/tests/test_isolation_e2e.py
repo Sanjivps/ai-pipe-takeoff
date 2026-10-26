@@ -275,3 +275,22 @@ def test_the_api_process_never_opens_the_pdf(client, monkeypatch, tmp_path):
     assert wait_job(client, r.json()["job"]["id"], timeout=180)["status"] == "done"
     assert opened == []
     assert pe.WARN_READER_FAILED  # (the message the reader's failures use)
+
+
+def test_a_late_stop_does_not_fail_an_analysis_that_has_finished(client, monkeypatch, tmp_path):
+    """Stop pressed as the job ends: the job is no longer this runner's ("unknown"), and the
+    finished analysis is left as it is."""
+    pid = _project(client)
+    r = upload(client, pid, _set_pdf(tmp_path / "set.pdf", pages=1))
+    job_id = r.json()["job"]["id"]
+    real_cancel = jobs.cancel
+
+    def finishes_first(jid, message=jobs.CANCELLED_MESSAGE):
+        wait_job(client, jid, timeout=180)  # the job ends between the status check and the stop
+        return real_cancel(jid, message)
+
+    monkeypatch.setattr(jobs, "cancel", finishes_first)
+    stopped = client.post(f"/api/jobs/{job_id}/cancel")
+    assert stopped.status_code == 200 and stopped.json()["status"] == "done", stopped.text
+    doc = client.get(f"/api/projects/{pid}/documents").json()[0]
+    assert doc["status"] == "ready" and not doc.get("error")
