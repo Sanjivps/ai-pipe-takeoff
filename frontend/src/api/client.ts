@@ -373,6 +373,13 @@ export const documentFileUrl = (documentId: string) => apiUrl(`/documents/${enc(
 export const getJob = (jobId: string, signal?: AbortSignal) =>
   apiFetch<JobOut>(`/jobs/${enc(jobId)}`, { signal });
 
+/**
+ * Stop a queued or running job (estimators and admins). It ends as failed ("<name> stopped
+ * the analysis."); a stopped document analysis can be run again. 409 once it has finished.
+ */
+export const cancelJob = (jobId: string) =>
+  apiFetch<JobOut>(`/jobs/${enc(jobId)}/cancel`, { method: 'POST' });
+
 export const listJobs = (
   projectId: string,
   opts: { active?: boolean } = {},

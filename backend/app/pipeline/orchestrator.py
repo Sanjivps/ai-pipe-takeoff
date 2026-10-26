@@ -35,7 +35,7 @@ from typing import Any, Optional, TypeVar
 
 from sqlalchemy import delete, func, select
 
-from app import db, storage
+from app import db, sandbox, storage
 from app.config import get_settings
 from app.sheet_labels import sheet_label as labels_sheet_label
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
@@ -60,6 +60,7 @@ from app.pipeline import (
     sheet_meta,
 )
 from app.pipeline import legend as legend_parser
+from app.pipeline.pdf_extract import ReaderLimits
 from app.pipeline.types import (
     Legend,
     PageData,
@@ -588,7 +589,18 @@ def _read_options(doc_dir: Optional[Path] = None) -> "ocr_text.ReadOptions":
         scan_enabled=bool(getattr(settings, "SCAN_DETECTION", True)),
         cache_dir=str(storage.data_dir() / "ocr_cache"), workdir=str(doc_dir) if doc_dir else None,
         image_regions=bool(getattr(settings, "OCR_IMAGE_REGIONS", False)),
+        page_timeout_s=float(getattr(settings, "OCR_PAGE_TIMEOUT_S", 1800)),
+        memory_mb=int(getattr(settings, "reader_memory_mb", getattr(settings, "READER_MEMORY_MB", 6144))),
+        address_space_mb=int(getattr(settings, "READER_ADDRESS_SPACE_MB", 24576)),
     )
+
+
+def _reader_limits() -> ReaderLimits:
+    """Limits of the process that reads a document's pages (pdf_extract.extract_document)."""
+    settings = get_settings()
+    return ReaderLimits(page_timeout_s=float(settings.PAGE_TIMEOUT_S), memory_mb=int(settings.reader_memory_mb),
+                        address_space_mb=int(settings.READER_ADDRESS_SPACE_MB),
+                        max_failed_pages=int(settings.MAX_FAILED_PAGES))
 
 
 def _page_reader(pdf_path: Path, doc_dir: Path, progress: Progress) -> "ocr_text.PageReader":
@@ -632,7 +644,7 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     # PDF pages whose text is drawn as shapes get it back by OCR, scanned pages are traced
     # (on worker processes, while extraction goes on); see ocr_text.PageReader.
     reader: Optional[ocr_text.PageReader] = _page_reader(pdf_path, doc_dir, progress)
-    hook: dict[str, Any] = {"page_hook": reader.hook}
+    hook: dict[str, Any] = {"page_hook": reader.hook, "page_work": reader.classify, "limits": _reader_limits()}
     if source_format in ("dxf", "dwg"):  # CAD upload: same PageData + artifacts (incl. source.pdf), real text
         extract, pdf_path = dxf_extract.extract_document, dxf_extract.cad_source_path(doc_dir, source_format)
         hook, reader = {}, None
@@ -1020,13 +1032,17 @@ def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageD
     except Exception:  # noqa: BLE001
         log.warning("Page cache unusable for %s/%d; re-extracting", document_id, page_index, exc_info=True)
     pdf_path = str(storage.source_pdf_path(project_id, document_id))
-    with pdf_extract.PDF_LOCK, pdf_extract.open_pdf(pdf_path) as pdf:
-        pdf_page = pdf.load_page(page_index)
-        try:
-            page = pdf_extract.extract_page(pdf_page, page_index)
-        finally:
-            pdf_page.close()
-    return ocr_text.complete_page(pdf_path, page, _read_options())
+    # The drawing is read again in a child process (app.sandbox), never in the server's.
+    settings = get_settings()
+    options = _read_options()
+    try:
+        return sandbox.run_isolated(ocr_text.read_page_from_pdf, pdf_path, page_index, options,
+                                    timeout=float(settings.PAGE_TIMEOUT_S + settings.OCR_PAGE_TIMEOUT_S),
+                                    limits=sandbox.Limits(memory_mb=int(settings.reader_memory_mb),
+                                                          address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)),
+                                    name="pdf-reader")
+    except sandbox.SandboxError as exc:
+        raise RuntimeError(f"This sheet couldn’t be read from the drawing set again ({exc.reason})") from exc
 
 
 def _legend_pages(project_id: str, document_id: str, legend: Optional[Legend]) -> list[PageData]:

@@ -70,12 +70,15 @@ import time
 import unicodedata
 import weakref
 from dataclasses import dataclass
+from dataclasses import fields as dataclass_fields
 from pathlib import Path
 from typing import Any, Iterator, Optional, Sequence
 
 import cv2
 import numpy as np
 import shapely
+
+from app import sandbox
 
 from .types import BBox, PageData, TextSpan
 
@@ -132,6 +135,10 @@ WARN_OCR_FAILED = ("The text on this sheet is drawn as shapes and could not be r
                    "the scale may be missing.")
 WARN_OCR_OFF = ("The text on this sheet is drawn as shapes, not real text, and text reading is turned off, "
                 "so pipe sizes, tags and the scale could not be read.")
+#: The page-reading process failed on this sheet (crash, time limit, memory; see app.sandbox).
+WARN_READ_STOPPED = ("The text drawn on this sheet couldn’t be read ({reason}), so pipe sizes, tags and the scale "
+                     "may be missing. Check them against the drawing.")
+WARN_TRACE_STOPPED = ("This scanned sheet couldn’t be traced ({reason}). Take it off with the manual tools.")
 
 # --------------------------------------------------------------------------- detection
 
@@ -1490,6 +1497,9 @@ class ReadOptions:
     cache_dir: Optional[str] = None
     workdir: Optional[str] = None
     image_regions: bool = False  # see read_image_regions (setting OCR_IMAGE_REGIONS)
+    page_timeout_s: float = 1800.0  # one page's reading on a worker (setting OCR_PAGE_TIMEOUT_S)
+    memory_mb: int = 6144  # each worker process (setting READER_MEMORY_MB)
+    address_space_mb: int = 24576  # each worker process, Linux (setting READER_ADDRESS_SPACE_MB)
 
 
 def page_work(page: PageData, options: ReadOptions) -> Optional[str]:
@@ -1528,6 +1538,14 @@ def complete_page(pdf_path: str, page: PageData, options: ReadOptions) -> PageDa
     return page
 
 
+def read_page_from_pdf(pdf_path: str, index: int, options: ReadOptions) -> PageData:
+    """Extract page ``index`` of ``pdf_path`` and do its reading work (:func:`complete_page`):
+    the page as the page cache would hold it. For a child process (``app.sandbox``)."""
+    from . import pdf_extract
+
+    return complete_page(pdf_path, pdf_extract.extract_page_from_file(pdf_path, index), options)
+
+
 def _worker_init(threads: int, parent_pid: Optional[int] = None) -> None:
     global _ENGINE_THREADS
     _ENGINE_THREADS = max(1, int(threads))
@@ -1537,27 +1555,8 @@ def _worker_init(threads: int, parent_pid: Optional[int] = None) -> None:
 
 
 #: Seconds between a worker's checks that the process that started it is still alive.
-PARENT_CHECK_S = 2.0
-
-
-def _watch_parent(parent_pid: int, interval: float = PARENT_CHECK_S) -> threading.Thread:
-    """Exit this worker when its parent is gone (re-parented: ``os.getppid()`` changes).
-
-    A server stopped mid-analysis without shutting the pool down (killed, ``--reload``,
-    a crash) would otherwise leave its idle workers waiting on the task queue for ever:
-    each worker holds both ends of that queue, so it never sees end-of-file.
-    """
-    import os
-
-    def watch() -> None:
-        while True:
-            time.sleep(interval)
-            if os.getppid() != parent_pid:
-                os._exit(0)
-
-    t = threading.Thread(target=watch, name="ocr-parent-watch", daemon=True)
-    t.start()
-    return t
+PARENT_CHECK_S = sandbox.PARENT_CHECK_S
+_watch_parent = sandbox._watch_parent
 
 
 def _worker_run(pdf_path: str, page: PageData, options: ReadOptions) -> tuple[PageData, float]:
@@ -1568,21 +1567,38 @@ def _worker_run(pdf_path: str, page: PageData, options: ReadOptions) -> tuple[Pa
     return page, round(time.perf_counter() - t0, 2)
 
 
+def _worker_run_cached(pdf_path: str, out_dir: str, index: int, options: ReadOptions) -> tuple[PageData, float]:
+    """Read page ``index`` from the page cache, complete it and save it back; returns its
+    flags (geometry-free) and the seconds taken. Only small data crosses processes."""
+    import time
+
+    from . import pdf_extract
+
+    t0 = time.perf_counter()
+    page = complete_page(pdf_path, pdf_extract.load_page(out_dir, index), options)
+    save_page_cache(out_dir, page)
+    return _flags(page), round(time.perf_counter() - t0, 2)
+
+
 class PageReader:
     """``pdf_extract.extract_document`` page hook that reads pages on worker processes.
 
     Pages that need OCR (:func:`needs_ocr`) or tracing (scans) are sent to a pool of
-    :func:`default_workers` processes (spawned, each with its own OCR engine reused for
-    every page it reads and ``cores / workers`` onnxruntime threads) while extraction
-    goes on; at most ``workers`` pages are in flight, so memory stays bounded. A finished
-    page is written back to the page cache (``cache/page_NNN.json.gz``) inside a later
-    hook call or in :meth:`finish`, i.e. always after extraction wrote that page's first
-    version. With one worker, a one-page document or no process support the work is done
-    in place before the page is cached (the serial behaviour).
+    :func:`default_workers` processes (``app.sandbox``: spawned, each with its own OCR
+    engine reused for every page it reads, ``cores / workers`` onnxruntime threads, and a
+    memory limit) while extraction goes on; at most ``workers`` pages are in flight, so
+    memory stays bounded. A finished page is written back to the page cache
+    (``cache/page_NNN.json.gz``) inside a later hook call or in :meth:`finish`, i.e. always
+    after extraction wrote that page's first version.
+
+    Reading never runs in this (the server's) process: a page whose worker crashes, takes
+    longer than ``options.page_timeout_s`` or runs out of memory keeps its extracted
+    geometry with :data:`WARN_READ_STOPPED` / :data:`WARN_TRACE_STOPPED` (the worker
+    restarts for the next page). A stopped job (``app.sandbox.check_stop``) stops waiting.
 
     Use ``reader = PageReader(...)``, pass ``reader.hook`` as ``page_hook``, then call
     ``reader.finish(stubs)`` (updates the stubs' flags and warnings) and, always,
-    ``reader.close()``.
+    ``reader.close()`` (which also kills this reader's pages still being read).
     """
 
     def __init__(self, pdf_path: str, out_dir: str, options: ReadOptions, *, workers: Optional[int] = None,
@@ -1593,96 +1609,117 @@ class PageReader:
         self.done: dict[int, PageData] = {}  # completed pages (geometry dropped once saved)
         self.seconds: dict[int, float] = {}
         self._pool: Any = None
+        self._tag = object()  # this reader's tasks in the shared pool
         self._inflight: dict[int, Any] = {}
         self._started: dict[int, float] = {}
+        self._cached: set[int] = set()  # in-flight pages the worker saves itself
         self._n_pages = 0
 
+    @property
+    def classify(self) -> Any:
+        """``page_work`` for ``pdf_extract.extract_document`` (picklable: runs in its reader)."""
+        import functools
+
+        return functools.partial(page_work, options=self.options)
+
     # ------------------------------------------------------------ hook
-    def hook(self, page: PageData, n_pages: int) -> None:
+    def hook(self, page: PageData, n_pages: int, work: Any = "?") -> None:
+        """A page from extraction: the full page (``work`` not given; cached by the caller
+        afterwards), or (``work`` given, from :attr:`classify`) a stub of a page already in
+        the page cache, which the worker then reads and writes back itself."""
         import time
 
         self._n_pages = n_pages
         self._collect(block=False)
-        work = page_work(page, self.options)
+        cached = work != "?"
+        if not cached:
+            work = page_work(page, self.options)
         if work is None:
             return
         if self.on_start is not None:
             self.on_start(page.index, n_pages, work)
-        if self.workers <= 1 or n_pages <= 1 or not self._ensure_pool():
-            t0 = time.perf_counter()
-            complete_page(self.pdf_path, page, self.options)
-            self.seconds[page.index] = round(time.perf_counter() - t0, 2)
-            self.done[page.index] = _flags(page)
-            if self.on_done is not None:
-                self.on_done(page.index, n_pages, work)
-            return
         while len(self._inflight) >= self.workers:
             self._collect(block=True)
+        if self._pool is None:
+            self._pool = _SHARED_POOL.acquire(self.workers, self.options)
         try:
             self._started[page.index] = time.perf_counter()
-            with _main_module_hidden():  # workers start here (spawn)
-                future = self._pool.submit(_worker_run, self.pdf_path, page, self.options)
-            self._inflight[page.index] = (future, page, work)
-        except Exception:  # noqa: BLE001 - a broken pool: read this page (and the rest) here
-            self._inflight.pop(page.index, None)
-            if _SHARED_POOL.stopped(self._pool):
-                raise ReaderStopped() from None
-            log.warning("page %d: the reading pool is unavailable; reading in process", page.index, exc_info=True)
-            _SHARED_POOL.broken(self._pool)
-            self.workers = 1
-            complete_page(self.pdf_path, page, self.options)
-            self.done[page.index] = _flags(page)
-            if self.on_done is not None:
-                self.on_done(page.index, n_pages, work)
+            timeout = float(self.options.page_timeout_s) or None
+            if cached:
+                future = self._pool.submit(_worker_run_cached, self.pdf_path, self.out_dir, page.index, self.options,
+                                           timeout=timeout, tag=self._tag)
+            else:
+                future = self._pool.submit(_worker_run, self.pdf_path, page, self.options, timeout=timeout,
+                                           tag=self._tag)
+        except sandbox.PoolStopped:
+            raise ReaderStopped() from None
+        if cached:
+            self._cached.add(page.index)
+        self._inflight[page.index] = (future, page, work)
+        if self.workers <= 1 or n_pages <= 1:
+            # serial: the page is complete (in place) before extraction caches it
+            while not future.done():
+                self._wait([future])
+            self._settle(page.index, in_place=True)
 
-    def _ensure_pool(self) -> bool:
-        if self._pool is not None:
-            return True
-        try:
-            self._pool = _SHARED_POOL.acquire(self.workers)
-            return True
-        except Exception:  # noqa: BLE001
-            log.warning("could not start the page reading pool; reading pages one at a time", exc_info=True)
-            self.workers = 1
-            return False
+    def _wait(self, futures: list[Any]) -> None:
+        from concurrent.futures import FIRST_COMPLETED, wait
+
+        sandbox.check_stop()
+        wait(futures, timeout=0.5, return_when=FIRST_COMPLETED)
 
     def _collect(self, block: bool) -> None:
         """Save finished pages (one at least when ``block``)."""
-        import time
-        from concurrent.futures import FIRST_COMPLETED, wait
-
         if not self._inflight:
             return
         futures = {f: i for i, (f, _p, _w) in self._inflight.items()}
         # wait() alone can miss a future cancelled by the pool's shutdown (left CANCELLED,
         # never "notified"), so poll: Future.done() counts it.
         while block and not any(f.done() for f in futures):
-            wait(list(futures), timeout=1.0, return_when=FIRST_COMPLETED)
+            self._wait(list(futures))
         for f, index in futures.items():
-            if not f.done():
-                continue
-            _f, original, work = self._inflight.pop(index)
-            try:
-                page, seconds = f.result()
-            except Exception as exc:  # noqa: BLE001 - worker died: read it here instead
-                if _SHARED_POOL.stopped(self._pool):
-                    self._inflight.clear()
-                    raise ReaderStopped() from None
-                log.warning("page %d: reading on a worker failed; reading in process", index, exc_info=True)
-                from concurrent.futures.process import BrokenProcessPool
+            if f.done():
+                self._settle(index)
 
-                if isinstance(exc, BrokenProcessPool):
-                    _SHARED_POOL.broken(self._pool)
-                    self.workers = 1
-                t0 = time.perf_counter()
-                page = complete_page(self.pdf_path, original, self.options)
-                seconds = round(time.perf_counter() - t0, 2)
-            self._started.pop(index, None)
-            self.seconds[index] = seconds  # reading time of the page itself (not the wait for a worker)
+    def _settle(self, index: int, in_place: bool = False) -> None:
+        """Take the finished page ``index`` off the in-flight list: save it to the page
+        cache, or (``in_place``) copy it onto the extracted page, which is cached next."""
+        f, original, work = self._inflight.pop(index)
+        self._started.pop(index, None)
+        was_cached = saved = index in self._cached  # the worker read and saves the page cache itself
+        self._cached.discard(index)
+        try:
+            page, seconds = f.result()
+        except BaseException as exc:  # noqa: BLE001 - never read again in this process
+            if _SHARED_POOL.stopped(self._pool) or isinstance(exc, sandbox.PoolStopped):
+                self._inflight.clear()
+                raise ReaderStopped() from None
+            if isinstance(exc, sandbox.SandboxError):
+                reason = exc.reason
+                log.warning("page %d: reading on a worker failed (%s; %s)", index, reason, exc.detail)
+            else:
+                reason = "an unexpected error"
+                log.error("page %d: reading on a worker failed", index, exc_info=exc)
+            if saved:  # the cached page keeps its extraction, with the warning
+                from . import pdf_extract
+
+                original, saved = pdf_extract.load_page(self.out_dir, index), False
+            page, seconds = original, 0.0
+            message = (WARN_TRACE_STOPPED if work == WORK_SCAN else WARN_READ_STOPPED).format(reason=reason)
+            if message not in page.warnings:
+                page.warnings.append(message)
+        self.seconds[index] = seconds  # reading time of the page itself (not the wait for a worker)
+        if saved:
+            pass
+        elif in_place and not was_cached:
+            if page is not original:
+                for name in [f.name for f in dataclass_fields(PageData)]:
+                    setattr(original, name, getattr(page, name))
+        else:
             save_page_cache(self.out_dir, page)
-            self.done[index] = _flags(page)
-            if self.on_done is not None:
-                self.on_done(index, self._n_pages, work)
+        self.done[index] = _flags(page)
+        if self.on_done is not None:
+            self.on_done(index, self._n_pages, work)
 
     # ------------------------------------------------------------ end
     def finish(self, stubs: Sequence[PageData] = ()) -> None:
@@ -1698,7 +1735,10 @@ class PageReader:
                 stub.warnings = list(flags.warnings)
 
     def close(self) -> None:
-        """Stop the workers (pending pages are dropped). Safe to call twice."""
+        """Stop this reader's pages (queued ones are dropped, running ones killed). Safe to
+        call twice."""
+        if self._inflight and self._pool is not None:
+            self._pool.cancel(self._tag)
         for f, _p, _w in self._inflight.values():
             f.cancel()
         self._inflight.clear()
@@ -1735,7 +1775,8 @@ class _SharedPool:
 
     Two documents analyzed at once (``WORKERS`` > 1) share the same ``workers`` processes
     instead of starting a pool each, so the CPU and memory used for reading stay bounded.
-    The pool starts with its first user and stops when the last one is done.
+    The pool (an ``app.sandbox.WorkerPool``) starts with its first user and stops when the
+    last one is done; a worker that crashes is replaced without affecting the others.
     """
 
     def __init__(self) -> None:
@@ -1745,64 +1786,41 @@ class _SharedPool:
         self._stopped: "weakref.WeakSet[Any]" = weakref.WeakSet()  # pools ended by :meth:`stop`
 
     def stopped(self, pool: Any) -> bool:
-        """``pool`` was ended by :meth:`stop` (its users give up instead of reading in process)."""
+        """``pool`` was ended by :meth:`stop` (its users give up)."""
         return pool is not None and pool in self._stopped
 
     def stop(self, timeout: float = 5.0) -> int:
-        """End the running pool now (server shutdown): cancel queued pages, terminate the
-        worker processes and wait for them. Returns how many processes were stopped. A
-        later :meth:`acquire` starts a fresh pool."""
+        """End the running pool now (server shutdown): cancel queued pages and kill the
+        worker processes. Returns how many processes were stopped. A later
+        :meth:`acquire` starts a fresh pool."""
         with self._lock:
             pool, self._pool, self._users = self._pool, None, 0
             if pool is None:
                 return 0
             self._stopped.add(pool)
-        procs = list((getattr(pool, "_processes", None) or {}).values())
-        pool.shutdown(wait=False, cancel_futures=True)
-        for p in procs:
-            try:
-                p.terminate()
-            except Exception:  # noqa: BLE001 - already gone
-                pass
-        deadline = time.monotonic() + timeout
-        for p in procs:
-            p.join(max(0.0, deadline - time.monotonic()))
-            if p.is_alive():
-                p.kill()
-                p.join(1.0)
-        return len(procs)
+        return pool.shutdown(wait=True, kill=True, timeout=timeout)
 
-    def acquire(self, workers: int) -> Any:
+    def acquire(self, workers: int, options: Optional[ReadOptions] = None) -> Any:
         """The pool (started with ``workers`` processes when none runs); pair with :meth:`release`."""
-        import multiprocessing as mp
-        import os
-        from concurrent.futures import ProcessPoolExecutor
-
+        options = options or ReadOptions()
         with self._lock:
             if self._pool is None:
                 threads = _worker_threads(workers)
-                self._pool = ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn"),
-                                                 initializer=_worker_init, initargs=(threads, os.getpid()))
+                self._pool = sandbox.WorkerPool(workers, sandbox.Limits(memory_mb=int(options.memory_mb),
+                                                               address_space_mb=int(options.address_space_mb)),
+                                                initializer=_worker_init, initargs=(threads,), name="page-reader")
             self._users += 1
             return self._pool
 
     def release(self, pool: Any) -> None:
         with self._lock:
             if pool is not self._pool:
-                return  # a pool dropped as broken: nothing to count
+                return  # a pool already stopped: nothing to count
             self._users = max(0, self._users - 1)
             if self._users:
                 return
             self._pool = None
         pool.shutdown(wait=True, cancel_futures=True)
-
-    def broken(self, pool: Any) -> None:
-        """Drop a pool whose worker died (the next user starts a fresh one)."""
-        with self._lock:
-            if pool is not self._pool:
-                return
-            self._pool, self._users = None, 0
-        pool.shutdown(wait=False, cancel_futures=True)
 
 
 _SHARED_POOL = _SharedPool()
@@ -1814,39 +1832,7 @@ def shutdown_workers(timeout: float = 5.0) -> int:
     return _SHARED_POOL.stop(timeout)
 
 
-_MAIN_LOCK = threading.Lock()
-
-
-class _main_module_hidden:
-    """While worker processes are spawned, hide the parent's ``__main__`` from them.
-
-    A spawned child normally re-imports the parent's main script (as ``__mp_main__``);
-    a script without the ``if __name__ == "__main__"`` guard would then run again in
-    every worker. The workers only need this package, so they are started as if the
-    parent had no main script.
-    """
-
-    def __enter__(self) -> None:
-        import sys
-
-        _MAIN_LOCK.acquire()
-        self.main = sys.modules.get("__main__")
-        self.saved: dict[str, Any] = {}
-        if self.main is not None:
-            for attr in ("__spec__", "__file__"):
-                if attr in vars(self.main):
-                    self.saved[attr] = vars(self.main)[attr]
-            if "__spec__" in self.saved:
-                self.main.__spec__ = None
-            if "__file__" in self.saved:
-                del self.main.__file__
-
-    def __exit__(self, *exc: Any) -> None:
-        try:
-            for attr, value in self.saved.items():
-                setattr(self.main, attr, value)
-        finally:
-            _MAIN_LOCK.release()
+_main_module_hidden = sandbox.main_module_hidden
 
 
 def _flags(page: PageData) -> PageData:

@@ -374,6 +374,46 @@ describe('ProjectPage analysis progress', () => {
     await waitFor(() => expect(live).toBeEmptyDOMElement());
   });
 
+  it('lets an estimator stop a running analysis', async () => {
+    const job = makeJob({
+      id: 'j3',
+      project_id: PROJECT_ID,
+      document_id: 'd1',
+      status: 'running',
+      progress: 0.2,
+      message: 'Reading sheet 2 of 9',
+    });
+    const stopped = {
+      ...job,
+      status: 'error' as const,
+      message: 'Stopped',
+      error: 'Pat stopped the analysis.',
+    };
+    const { api, state } = mockProjectServer(
+      {
+        documents: [makeDocument({ id: 'd1', project_id: PROJECT_ID, filename: 'Huge.pdf' })],
+        jobs: [job],
+      },
+      {
+        'POST /api/jobs/:jid/cancel': () => {
+          state.jobs = [];
+          return stopped;
+        },
+        'GET /api/jobs/:jid': () => stopped,
+      },
+    );
+    const { user } = renderRoute(URL);
+    await user.click(await screen.findByRole('button', { name: 'Stop: Analyzing Huge.pdf' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop analysis' }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ method: 'POST', path: '/api/jobs/j3/cancel' }),
+      ),
+    );
+    expect(await screen.findByText('Pat stopped the analysis.')).toBeInTheDocument();
+    expect(screen.queryByText('Analyzing Huge.pdf')).not.toBeInTheDocument();
+  });
+
   it('reports a failed analysis', async () => {
     const job = makeJob({ id: 'j2', project_id: PROJECT_ID, document_id: 'd1', status: 'queued' });
     const { state } = mockProjectServer(

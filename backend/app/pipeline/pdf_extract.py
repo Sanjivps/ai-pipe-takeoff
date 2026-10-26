@@ -87,6 +87,15 @@ documents -> ``ValueError`` with a message suitable for the UI. Anything that go
 logged and degraded per page: the page still gets a ``PageData`` (possibly with empty
 geometry) and a rendered or placeholder image, so a single bad sheet never fails a job.
 
+Isolation
+---------
+:func:`extract_document` parses and draws the PDF in a separate reader process
+(``app.sandbox``) with a per-page time limit and a memory limit, because PDFium is C++
+reading untrusted uploads: a page that crashes, hangs or floods the reader comes back
+blank with :data:`WARN_READER_FAILED`, the reader restarts, and the server process is
+never affected. Too many such pages give the file up (``ValueError``). The upload check
+(``upload_check.inspect_pdf``) runs in a short-lived child the same way.
+
 Threading
 ---------
 PDFium is not thread-safe. Every PDF engine call in this module runs under
@@ -182,11 +191,31 @@ WARN_UNREADABLE_PAGE = "This sheet couldn’t be read from the drawing set, so i
 WARN_RENDER_FAILED = "The sheet image could not be drawn, so a blank placeholder is shown."
 WARN_TOO_COMPLEX = ("This sheet has too much linework to analyze automatically. "
                     "Take it off with the manual tools.")
+WARN_READER_FAILED = ("This sheet couldn’t be read ({reason}), so it’s shown blank. The drawing set may be "
+                      "damaged: export it again, or print it to a new PDF, and upload that copy.")
+#: Job errors when the reader process fails on the file itself.
+DOC_READER_FAILED = ("The drawing set couldn’t be opened ({reason}). The file may be damaged: check that it "
+                     "opens in a PDF viewer, or print it to a new PDF, and upload that copy.")
+DOC_PAGES_FAILED = ("{n} sheets of this drawing set couldn’t be read (the last: {reason}), so the analysis "
+                    "stopped. The file may be damaged: export it again, or print it to a new PDF, and upload "
+                    "that copy.")
+DOC_NO_PAGE_READ = ("No sheet of this drawing set could be read ({reason}). The file may be damaged: export it "
+                    "again, or print it to a new PDF, and upload that copy.")
 WARN_TOO_MUCH_TEXT = ("This sheet has more text than can be read automatically, so some labels may be "
                       "missing. Check the pipe sizes and tags on the drawing.")
 
 
 # ======================================================================= public API
+
+
+@dataclass(frozen=True)
+class ReaderLimits:
+    """Limits of the process that reads a document's pages (see :func:`extract_document`)."""
+
+    page_timeout_s: float = 300.0  # opening the file, then each page (extract + render)
+    memory_mb: int = 6144  # resident memory of the reader process
+    address_space_mb: int = 24576  # its address space (Linux)
+    max_failed_pages: int = 5  # pages that may fail before the whole file is given up
 
 
 def extract_document(
@@ -197,7 +226,9 @@ def extract_document(
     progress: Optional[ProgressFn] = None,
     *,
     keep_geometry: bool = True,
-    page_hook: Optional[Callable[[PageData, int], None]] = None,
+    page_hook: Optional[Callable[..., None]] = None,
+    page_work: Optional[Callable[[PageData], Any]] = None,
+    limits: Optional[ReaderLimits] = None,
 ) -> list[PageData]:
     """Extract, render and cache every page of ``pdf_path`` under ``out_dir``.
 
@@ -206,6 +237,13 @@ def extract_document(
     ``cache/page_{i:03d}.json.gz`` (the page, read back by :func:`load_page`).
     ``PageData.image`` / ``.thumb`` are relative to ``out_dir``.
 
+    The PDF is parsed and drawn in a separate reader process (``app.sandbox``) with the
+    ``limits``: a page that crashes the reader, takes longer than ``page_timeout_s`` or
+    needs more than ``memory_mb`` comes back blank with :data:`WARN_READER_FAILED` (the
+    reader restarts for the next page); after ``max_failed_pages`` such pages, or when
+    every page failed, the file is given up with a ``ValueError``. Only plain page data
+    crosses back to this process, which never runs PDFium here.
+
     ``keep_geometry=False`` returns light *stubs* instead (no styles / paths / segments /
     texts / layers; index, size, flags, images and warnings kept) so a caller that
     processes one page at a time never holds the whole set's geometry; it reloads each
@@ -213,43 +251,72 @@ def extract_document(
 
     ``progress(fraction, message)`` is called once before the first page (0.0) and
     after every page; exceptions raised by the callback propagate (that is how a
-    caller can abort).
+    caller can abort). A stopped job (``app.sandbox.check_stop``) also aborts, and kills
+    the reader.
 
     ``page_hook(page, page_count)`` sees every extracted and rendered page before it is
-    cached (outside :data:`PDF_LOCK`) and may complete it in place -- the orchestrator
-    adds OCR text for pages whose text is drawn as shapes (``ocr_text``). Its
-    exceptions propagate too.
+    cached and may complete it in place -- the orchestrator adds OCR text for pages whose
+    text is drawn as shapes (``ocr_text``). Its exceptions propagate too.
+
+    With ``keep_geometry=False`` and either no hook or a ``page_work`` (a picklable
+    ``page_work(page) -> work``, e.g. ``ocr_text.PageReader.classify``), the reader process
+    writes the page cache itself and only a stub crosses back (no page geometry is
+    pickled between processes); the hook is then called ``page_hook(stub, page_count,
+    work)`` with the page already cached.
 
     Raises:
         FileNotFoundError: ``pdf_path`` does not exist.
-        ValueError: the file is not a readable PDF, is password protected or has no pages.
+        ValueError: the file is not a readable PDF, is password protected, has no pages,
+            or the reader failed on it (see above).
     """
+    from app import sandbox
+
     out = Path(out_dir)
     (out / "pages").mkdir(parents=True, exist_ok=True)
     (out / "cache").mkdir(parents=True, exist_ok=True)
     render_dpi = max(1, int(render_dpi))
     thumb_width = max(1, int(thumb_width))
+    limits = limits or ReaderLimits()
+    pdf_path = str(pdf_path)
 
-    with PDF_LOCK:
-        doc = open_pdf(pdf_path)
-    try:
-        n_pages = doc.page_count
+    with sandbox.Worker(sandbox.Limits(memory_mb=int(limits.memory_mb),
+                                       address_space_mb=int(limits.address_space_mb)), name="pdf-reader") as reader:
+        try:
+            n_pages = reader.call(_reader_open, pdf_path, timeout=limits.page_timeout_s)
+        except sandbox.SandboxError as exc:
+            log.warning("%s: the reader failed opening the file (%s; %s)", Path(pdf_path).name, exc.reason, exc.detail)
+            raise ValueError(DOC_READER_FAILED.format(reason=exc.reason)) from exc
         _report(progress, 0.0, f"Opened PDF ({n_pages} page{'s' if n_pages != 1 else ''})")
         pages: list[PageData] = []
+        failed = 0
+        cached = not keep_geometry and (page_hook is None or page_work is not None)
         for i in range(n_pages):
-            with PDF_LOCK:
-                page = _load_page_safely(doc, i)
-                try:
-                    data = _extract_page_safely(page, i)
-                    image_rel = f"pages/page_{i:03d}.png"
-                    thumb_rel = f"pages/thumb_{i:03d}.png"
-                    data.image, data.thumb = image_rel, thumb_rel
-                    data.image_dpi = _render_outputs(
-                        page, data, out / image_rel, out / thumb_rel, render_dpi, thumb_width
-                    )
-                finally:
-                    if page is not None:
-                        page.close()
+            sandbox.check_stop()
+            try:
+                if cached:  # the reader writes the page cache; a stub comes back
+                    stub, work, kind = reader.call(_reader_page_cached, pdf_path, str(out), i, render_dpi,
+                                                   thumb_width, page_work, timeout=limits.page_timeout_s)
+                    if page_hook is not None:
+                        page_hook(stub, n_pages, work)
+                    pages.append(stub)
+                    _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} ({kind})")
+                    continue
+                data = reader.call(_reader_page, pdf_path, str(out), i, render_dpi, thumb_width,
+                                   timeout=limits.page_timeout_s)
+            except sandbox.SandboxError as exc:
+                failed += 1
+                log.warning("page %d: the reader failed (%s; %s)", i, exc.reason, exc.detail)
+                if failed == n_pages == i + 1:
+                    raise ValueError(DOC_NO_PAGE_READ.format(reason=exc.reason)) from exc
+                if failed >= max(1, int(limits.max_failed_pages)):
+                    raise ValueError(DOC_PAGES_FAILED.format(n=failed, reason=exc.reason)) from exc
+                data = _failed_page(i, out, render_dpi, thumb_width, exc.reason)
+                if cached:
+                    _write_atomic(_cache_path(out, i), gzip.compress(_page_to_json(data).encode("utf-8"),
+                                                                     _CACHE_GZ_LEVEL))
+                    pages.append(page_stub(data))
+                    _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} (unreadable)")
+                    continue
             if page_hook is not None:
                 page_hook(data, n_pages)
             _write_atomic(_cache_path(out, i), gzip.compress(_page_to_json(data).encode("utf-8"), _CACHE_GZ_LEVEL))
@@ -258,9 +325,78 @@ def extract_document(
             del data  # with keep_geometry=False only one page's geometry is alive at a time
             _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} ({kind})")
         return pages
-    finally:
-        with PDF_LOCK:
+
+
+def extract_page_from_file(pdf_path: str, index: int) -> PageData:
+    """:func:`extract_page` of page ``index`` of ``pdf_path`` (opens and closes the file;
+    for a child process, see ``ocr_text.read_page_from_pdf``)."""
+    with PDF_LOCK:
+        doc = open_pdf(pdf_path)
+        try:
+            page = doc.load_page(index)
+            try:
+                return extract_page(page, index)
+            finally:
+                page.close()
+        finally:
             doc.close()
+
+
+# ------------------------------------------------------------- the reader process
+# These run in the reader child process started by extract_document (never in the API
+# process): the document stays open there between pages.
+
+_READER_DOC: dict[str, eng.PdfFile] = {}
+
+
+def _reader_doc(pdf_path: str) -> eng.PdfFile:
+    doc = _READER_DOC.get(pdf_path)
+    if doc is None:
+        for other in _READER_DOC.values():
+            other.close()
+        _READER_DOC.clear()
+        with PDF_LOCK:
+            doc = open_pdf(pdf_path)
+        _READER_DOC[pdf_path] = doc
+    return doc
+
+
+def _reader_open(pdf_path: str) -> int:
+    return int(_reader_doc(pdf_path).page_count)
+
+
+def _reader_page(pdf_path: str, out_dir: str, index: int, render_dpi: int, thumb_width: int) -> PageData:
+    """Extract and render page ``index`` (writes its PNG + thumbnail; returns the page)."""
+    doc = _reader_doc(pdf_path)
+    out = Path(out_dir)
+    with PDF_LOCK:
+        page = _load_page_safely(doc, index)
+        try:
+            data = _extract_page_safely(page, index)
+            data.image, data.thumb = f"pages/page_{index:03d}.png", f"pages/thumb_{index:03d}.png"
+            data.image_dpi = _render_outputs(page, data, out / data.image, out / data.thumb, render_dpi, thumb_width)
+        finally:
+            if page is not None:
+                page.close()
+    return data
+
+
+def _reader_page_cached(pdf_path: str, out_dir: str, index: int, render_dpi: int, thumb_width: int,
+                        page_work: Optional[Callable[[PageData], Any]]) -> tuple[PageData, Any, str]:
+    """:func:`_reader_page`, then write the page cache here: returns (stub, page_work(page), kind)."""
+    data = _reader_page(pdf_path, out_dir, index, render_dpi, thumb_width)
+    work = page_work(data) if page_work is not None else None
+    _write_atomic(_cache_path(Path(out_dir), index), gzip.compress(_page_to_json(data).encode("utf-8"), _CACHE_GZ_LEVEL))
+    return page_stub(data), work, _page_kind(data)
+
+
+def _failed_page(index: int, out: Path, render_dpi: int, thumb_width: int, reason: str) -> PageData:
+    """A blank page (letter size, white placeholder images) for a page the reader failed on."""
+    data = _extract_page_safely(None, index)
+    data.warnings = [WARN_READER_FAILED.format(reason=reason)]
+    data.image, data.thumb = f"pages/page_{index:03d}.png", f"pages/thumb_{index:03d}.png"
+    data.image_dpi = _render_outputs(None, data, out / data.image, out / data.thumb, render_dpi, thumb_width)
+    return data
 
 
 def extract_page(page: eng.Page, index: int) -> PageData:

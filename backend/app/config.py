@@ -109,6 +109,34 @@ class Settings(BaseSettings):
     #: estimator accepts them; turn on only after the model is validated on held-out projects.
     DETECTOR_AUTO_COUNT: bool = False
 
+    # ---- Reading uploaded files in child processes (app/sandbox.py, docs/OPERATIONS.md) ----
+    # PDFium, qpdf and the OCR read what users upload in separate processes with these
+    # limits: a file that crashes, hangs or floods a reader fails its sheet or its job with
+    # a message, and the API and the other users' jobs carry on. Memory is the resident
+    # memory the server watches (plus an address-space cap on Linux); 0 = no limit.
+    #: The upload check (page count, password): seconds and memory of its process.
+    UPLOAD_CHECK_TIMEOUT_S: int = 60
+    UPLOAD_CHECK_MEMORY_MB: int = 2048
+    #: Reading and drawing one sheet (the analysis job's reader process).
+    PAGE_TIMEOUT_S: int = 300
+    #: OCR / tracing of one sheet (the page-reading worker processes, ``OCR_WORKERS``).
+    OCR_PAGE_TIMEOUT_S: int = 1800
+    #: Resident memory of each reader process (the job's reader and each page-reading
+    #: worker); the server kills a reader that goes past it. In a container the limit used is
+    #: at most 3/4 of the container's memory (:attr:`reader_memory_mb`), so one runaway reader
+    #: is stopped before it fills the container.
+    READER_MEMORY_MB: int = 6144
+    #: Address space of every reader process on Linux (``RLIMIT_AS``): a single absurd
+    #: allocation fails at once. Keep it far above READER_MEMORY_MB (OCR maps ~2.5x what it uses).
+    READER_ADDRESS_SPACE_MB: int = 24576
+    #: A whole analysis job, in minutes (0 = no limit). Estimators can also stop a job.
+    JOB_TIMEOUT_MIN: int = 240
+    #: Sheets of one file that may fail to read (crash, time limit, memory) before the
+    #: whole file is given up.
+    MAX_FAILED_PAGES: int = 5
+    #: Drawing the marked-up PDF export (it opens the uploaded drawings in a child process).
+    EXPORT_PDF_TIMEOUT_S: int = 600
+
     @field_validator("DATA_DIR", "FRONTEND_DIST", mode="after")
     @classmethod
     def _absolute(cls, v: Path) -> Path:
@@ -167,6 +195,34 @@ class Settings(BaseSettings):
         if v < 1:
             raise ValueError("must be >= 1")
         return v
+
+    @field_validator("UPLOAD_CHECK_TIMEOUT_S", "PAGE_TIMEOUT_S", "OCR_PAGE_TIMEOUT_S", "MAX_FAILED_PAGES",
+                     "EXPORT_PDF_TIMEOUT_S")
+    @classmethod
+    def _positive_reader(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("must be >= 1")
+        return v
+
+    @field_validator("UPLOAD_CHECK_MEMORY_MB", "READER_MEMORY_MB", "READER_ADDRESS_SPACE_MB", "JOB_TIMEOUT_MIN")
+    @classmethod
+    def _limit_or_zero(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("must be >= 0 (0 = no limit)")
+        return v
+
+    @property
+    def reader_memory_mb(self) -> int:
+        """``READER_MEMORY_MB``, capped at 3/4 of the container's memory limit when there is one
+        (cgroup ``memory.max``): with the default 6 GB in a 6 GB container the limit would
+        otherwise never be reached before the kernel's OOM killer acts."""
+        from app import sandbox
+
+        configured = int(self.READER_MEMORY_MB)
+        container = sandbox.container_memory_mb()
+        if not container or not configured:  # 0 = no limit, as set
+            return configured
+        return min(configured, max(512, container * 3 // 4))
 
     @property
     def database_url(self) -> str:

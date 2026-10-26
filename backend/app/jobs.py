@@ -8,6 +8,11 @@ function receives a ``progress(fraction, message)`` callback that writes to that
 Crash safety:
 * an exception in the worker marks the job ``error`` and puts the affected document /
   sheets into an ``error`` state with a readable message;
+* uploaded files are read in child processes (``app.sandbox``), so a file that crashes or
+  hangs a reader fails its sheet or its job, not this process;
+* each job has a :class:`~app.sandbox.StopToken`: :func:`cancel` stops it (an estimator
+  stopped it: the child processes it waits on are killed) and ``JOB_TIMEOUT_MIN`` bounds
+  its run time. The job sees the stop at its next progress report or wait on a child;
 * on startup ``recover_interrupted_jobs()`` marks jobs left ``queued``/``running`` by a
   previous process as failed (:data:`INTERRUPTED_MESSAGE`).
 
@@ -26,7 +31,7 @@ from typing import Literal, Optional
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import db
+from app import db, sandbox
 from app.config import get_settings
 from app.models import Document, Job, Sheet, utcnow
 
@@ -68,10 +73,12 @@ def create_job(
 
 
 class _ProgressWriter:
-    """Throttled, monotonic job-progress writer."""
+    """Throttled, monotonic job-progress writer. Raises :class:`~app.sandbox.Stopped`
+    when the job was cancelled or is past its deadline (``token``)."""
 
-    def __init__(self, job_id: str) -> None:
+    def __init__(self, job_id: str, token: Optional[sandbox.StopToken] = None) -> None:
         self.job_id = job_id
+        self.token = token
         self._lock = threading.Lock()
         self._last_write = 0.0
         self._fraction = 0.0
@@ -79,6 +86,8 @@ class _ProgressWriter:
         self._dirty = False
 
     def __call__(self, fraction: float, message: str | None = None) -> None:
+        if self.token is not None:
+            self.token.check()
         try:
             f = float(fraction)
         except (TypeError, ValueError):
@@ -124,15 +133,16 @@ class _ProgressWriter:
             log.warning("Could not write progress for job %s", self.job_id, exc_info=True)
 
 
-def _fail_job(job_id: str, error: str) -> None:
-    """Mark a job failed and propagate the failure to its document / sheet."""
+def _fail_job(job_id: str, error: str, message: str = "Failed") -> None:
+    """Mark a job failed and propagate the failure to its document / sheet. A job that has
+    already ended (e.g. it finished just before a late Stop) is left as it is."""
     with db.session_scope() as s:
         job = s.get(Job, job_id)
-        if job is None:
+        if job is None or job.status not in ACTIVE_STATUSES:
             return
         job.status = "error"
         job.error = error
-        job.message = "Failed"
+        job.message = message
         job.finished_at = utcnow()
         _propagate_failure(s, job, error)
 
@@ -162,6 +172,8 @@ UNEXPECTED_MESSAGE = ("The analysis stopped because of an unexpected error. Try 
 
 def _describe(exc: BaseException) -> str:
     """A sentence the estimator can read (the technical details go to the server log)."""
+    if isinstance(exc, (sandbox.Stopped, sandbox.SandboxError)) and str(exc).strip():
+        return str(exc).strip()  # written for people (app.sandbox)
     if isinstance(exc, MemoryError):
         return ("The server ran out of memory while analyzing this file. Split the set into smaller PDFs and "
                 "upload them separately.")
@@ -194,18 +206,53 @@ def _prepare_takeoff(project_id: object) -> None:
         log.debug("could not schedule the takeoff of project %s", project_id, exc_info=True)
 
 
+#: Shown when a job is stopped without a name to credit.
+CANCELLED_MESSAGE = "The analysis was stopped."
+
+
 class JobRunner:
     def __init__(self, workers: int) -> None:
         self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="takeoff-job")
         self._futures: dict[str, Future[None]] = {}
+        self._tokens: dict[str, sandbox.StopToken] = {}
         self._lock = threading.Lock()
 
     def submit(self, job_id: str, fn: JobFn) -> Future[None]:
-        fut = self._executor.submit(self._run, job_id, fn)
+        token = sandbox.StopToken()
+        with self._lock:
+            self._tokens[job_id] = token
+        fut = self._executor.submit(self._run, job_id, fn, token)
         with self._lock:
             self._futures = {k: f for k, f in self._futures.items() if not f.done()}
+            self._tokens = {k: t for k, t in self._tokens.items() if k in self._futures or k == job_id}
             self._futures[job_id] = fut
         return fut
+
+    def cancel(self, job_id: str, message: str = CANCELLED_MESSAGE) -> Literal["queued", "running", "unknown"]:
+        """Stop a job of this process: a queued one never starts (it is failed with
+        ``message`` here); a running one fails with ``message`` at its next progress report
+        or wait on a child process (which is killed). "unknown": not a job of this runner."""
+        with self._lock:
+            token, fut = self._tokens.get(job_id), self._futures.get(job_id)
+        if token is None or fut is None or fut.done():
+            return "unknown"
+        token.cancel(message)
+        if fut.cancel():  # never started
+            try:
+                _fail_job(job_id, message, "Stopped")
+            except Exception:
+                log.exception("Could not record the cancellation of job %s", job_id)
+            return "queued"
+        return "running"
+
+    def wait_job(self, job_id: str, timeout: float) -> bool:
+        """Wait up to ``timeout`` s for one job to end. True if it ended (or is unknown)."""
+        with self._lock:
+            fut = self._futures.get(job_id)
+        if fut is None:
+            return True
+        done, _pending = wait_futures([fut], timeout=timeout)
+        return bool(done)
 
     def wait(self, timeout: float | None = None) -> bool:
         """Block until all submitted jobs finished (tests / shutdown). True if all done."""
@@ -218,7 +265,8 @@ class JobRunner:
         self._executor.shutdown(wait=wait, cancel_futures=True)
 
     @staticmethod
-    def _run(job_id: str, fn: JobFn) -> None:
+    def _run(job_id: str, fn: JobFn, token: Optional[sandbox.StopToken] = None) -> None:
+        token = token or sandbox.StopToken()
         try:
             with db.session_scope() as s:
                 job = s.get(Job, job_id)
@@ -236,19 +284,26 @@ class JobRunner:
         log.info("Job %s started (%s)", job_id, fields["job_kind"],
                  extra={**fields, "event": "job_started", "queued_s": waited})
         t0 = time.monotonic()
+        token.set_deadline(_job_limit_s())
 
-        writer = _ProgressWriter(job_id)
+        writer = _ProgressWriter(job_id, token)
         try:
-            fn(writer)
+            with sandbox.stop_scope(token):
+                fn(writer)
         except BaseException as exc:  # noqa: BLE001 - worker boundary: record everything
-            log.exception("Job %s failed", job_id,
-                          extra={**fields, "event": "job_failed", "duration_s": round(time.monotonic() - t0, 2)})
+            stopped = isinstance(exc, sandbox.Stopped)
+            if stopped:
+                log.warning("Job %s stopped: %s", job_id, exc,
+                            extra={**fields, "event": "job_stopped", "duration_s": round(time.monotonic() - t0, 2)})
+            else:
+                log.exception("Job %s failed", job_id,
+                              extra={**fields, "event": "job_failed", "duration_s": round(time.monotonic() - t0, 2)})
             try:
-                _fail_job(job_id, _describe(exc))
+                _fail_job(job_id, _describe(exc), "Stopped" if stopped else "Failed")
             except Exception:
                 log.exception("Could not record failure of job %s", job_id)
             _prepare_takeoff(fields["project_id"])
-            if not isinstance(exc, Exception):
+            if not isinstance(exc, Exception) and not stopped:
                 raise
             return
 
@@ -270,6 +325,11 @@ class JobRunner:
                  extra={**fields, "event": "job_done", "duration_s": round(time.monotonic() - t0, 2)})
 
 
+def _job_limit_s() -> Optional[float]:
+    minutes = int(getattr(get_settings(), "JOB_TIMEOUT_MIN", 0) or 0)
+    return minutes * 60.0 if minutes > 0 else None
+
+
 _runner: JobRunner | None = None
 _runner_lock = threading.Lock()
 
@@ -289,6 +349,20 @@ def submit(job_id: str, fn: JobFn) -> Future[None]:
 
 def wait_all(timeout: float | None = None) -> bool:
     return get_runner().wait(timeout)
+
+
+def cancel(job_id: str, message: str = CANCELLED_MESSAGE) -> Literal["queued", "running", "unknown"]:
+    """Stop a queued or running job of this process (see :meth:`JobRunner.cancel`)."""
+    return get_runner().cancel(job_id, message)
+
+
+def wait_job(job_id: str, timeout: float) -> bool:
+    return get_runner().wait_job(job_id, timeout)
+
+
+def fail_job(job_id: str, error: str, message: str = "Failed") -> None:
+    """Mark a job (and its document / sheet) failed with ``error`` (a sentence)."""
+    _fail_job(job_id, error, message)
 
 
 def shutdown(wait: bool = False) -> None:

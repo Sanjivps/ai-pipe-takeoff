@@ -6,11 +6,12 @@
  * Owns the upload queue (shared with the Sheets tab through `UploadsContext`) so an upload
  * keeps going when the estimator switches tabs, and raises a toast when analysis finishes.
  */
+import { useQueryClient } from '@tanstack/react-query';
 import { Check, FolderX, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router-dom';
 
-import { isApiError } from '@/api/client';
+import { cancelJob, isApiError } from '@/api/client';
 import {
   useActiveJobs,
   useDocuments,
@@ -19,6 +20,7 @@ import {
   useTakeoff,
   useUpdateProject,
 } from '@/api/hooks';
+import { queryKeys } from '@/api/queryKeys';
 import type { JobOut, ProjectOut, SheetOut, Takeoff } from '@/api/types';
 import {
   ErrorPanel,
@@ -29,7 +31,9 @@ import {
   useBreadcrumbs,
 } from '@/components/layout';
 import {
+  Button,
   buttonClasses,
+  ConfirmDialog,
   EmptyState,
   ProgressBar,
   Skeleton,
@@ -490,6 +494,9 @@ function JobLine({
   const title = jobTitle(job, documents, sheets);
   const queued = job.status === 'queued';
   const step = queued ? null : jobStepLabel(job);
+  const canEdit = useCanEdit();
+  const qc = useQueryClient();
+  const [confirmStop, setConfirmStop] = useState(false);
   return (
     <div className="flex items-center gap-4">
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -505,6 +512,34 @@ function JobLine({
       <span className="num w-10 shrink-0 text-right text-sm font-medium text-ink-muted">
         {queued ? '' : formatFraction(job.progress)}
       </span>
+      {canEdit ? (
+        <>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Stop: ${title}`}
+            onClick={() => setConfirmStop(true)}
+          >
+            Stop
+          </Button>
+          <ConfirmDialog
+            open={confirmStop}
+            onOpenChange={setConfirmStop}
+            title="Stop this analysis?"
+            description="The work done so far is discarded. You can analyze the drawing set again later."
+            confirmLabel="Stop analysis"
+            tone="danger"
+            onConfirm={async () => {
+              try {
+                await cancelJob(job.id);
+              } catch (err) {
+                if (!(isApiError(err) && err.isConflict)) throw err; // already finished
+              }
+              await qc.invalidateQueries({ queryKey: queryKeys.activeJobs(job.project_id) });
+            }}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

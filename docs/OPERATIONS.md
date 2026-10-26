@@ -20,6 +20,14 @@ The app is a **single process by design**: analysis jobs, their progress, the ap
 cache and the sign-in rate limiter live in that process. Run one `app` container (see
 Scaling).
 
+Uploaded drawings are never parsed inside that process. PDFium, qpdf and the OCR read them in
+child processes (`backend/app/sandbox.py`) with time and memory limits: a short-lived one for
+the upload check, one reader per running analysis (sheets are read and drawn there), the
+shared page-reading pool (`OCR_WORKERS`) and a short-lived one for each marked-up PDF
+export. A file that crashes, hangs or floods a reader fails its sheet, its analysis or its
+export with a message (see 4.10); the API and other users' jobs carry on.
+`ps` inside the container therefore shows several `python` processes while analyses run.
+
 ## 2. Monitoring
 
 ### Health endpoints
@@ -202,6 +210,57 @@ OCR; normal CAD PDFs do not.
 | Blank page or missing styles; the browser console says "Refused to … because it violates the Content Security Policy" | A proxy, CDN or "optimiser" in front of the app injected a script or rewrote the page, or a second `Content-Security-Policy` is added in front. Remove the injection (the app needs nothing from other sites). To confirm, set `CONTENT_SECURITY_POLICY=off` in `deploy/.env`, `deploy/ctl.sh up`, retest, then remove it again. The policy itself: [`DEPLOYMENT.md`](DEPLOYMENT.md) › Browser security headers. |
 | DWG upload refused | No DWG converter in the image (licensing decision pending): ask for DXF or PDF. |
 | Everything slow while a big set is analysed | Expected on small servers: OCR uses the CPU. Raise `APP_CPUS` / the server size, or keep `WORKERS` low so estimators' requests stay responsive. |
+
+### 4.10 A drawing crashes, hangs or floods the reader
+
+Every read of an uploaded file runs in a child process with these limits (environment
+variables, `backend/app/config.py`):
+
+| Setting | Default | What happens past it |
+|---|---|---|
+| `UPLOAD_CHECK_TIMEOUT_S` / `UPLOAD_CHECK_MEMORY_MB` | 60 s / 2048 MB | The upload is refused (422 "Couldn’t read this PDF (it took longer than 1 minute)…"). |
+| `PAGE_TIMEOUT_S` | 300 s | Reading and drawing one sheet: the sheet is shown blank with a warning ("This sheet couldn’t be read (…)"), the reader restarts for the next sheet. |
+| `OCR_PAGE_TIMEOUT_S` | 1800 s | OCR / scan tracing of one sheet: the sheet keeps its linework with a warning that its drawn text (or the scan) could not be read. Measured on the client's 18-sheet set (4 CPUs, 2 workers, as in production): 25–377 s per sheet, 1,076 s in all; the limit leaves about 5× for a slower server or two analyses at once. |
+| `READER_MEMORY_MB` | 6144 MB | Resident memory of each reader process (the job's reader and every page-reading worker), checked 4× a second: same outcome as a time-out, "it needed more than 4,608 MB of memory". In a container the limit used is at most 3/4 of the container's memory limit (cgroup `memory.max`): 4,608 MB with `APP_MEMORY=6g`, so one runaway reader is stopped before it fills the container. Measured peaks per reader: ~1.9 GB on the client's 18-sheet vector set, ~3.1 GB tracing the client's scanned set. |
+| `READER_ADDRESS_SPACE_MB` | 24576 MB | Linux `RLIMIT_AS` of every reader: a single absurd allocation fails at once. Keep it well above `READER_MEMORY_MB` (onnxruntime maps ~2.5× the memory it uses). |
+| `EXPORT_PDF_TIMEOUT_S` | 600 s | The marked-up PDF export (it copies and marks up the uploaded drawings): the export is refused (422 "The marked-up PDF couldn’t be made (…)"); Excel and CSV exports still work. Same memory limit as a reader. Starting that process adds 1–2 s to each PDF export. |
+| `MAX_FAILED_PAGES` | 5 | Sheets of one file that may fail as above before the whole analysis stops ("5 sheets of this drawing set couldn’t be read…"). A file whose every sheet fails stops at once. |
+| `JOB_TIMEOUT_MIN` | 240 | A whole analysis job: it stops with "The analysis took longer than the 4 hours limit…". 0 = no limit. |
+
+Readers also get no core dumps, a 4 GB cap on any file they write, and on Linux
+`oom_score_adj=1000`: if the container itself runs out of memory (`APP_MEMORY`), the kernel
+kills a reader, not the API (checked in a memory-limited container: the kernel took the
+reader that allocated, a sibling reader and the API process carried on). A reader killed
+that way gets one more try in a fresh process, since it may have been killed for another
+process's memory; if it is killed again its sheet gets the warning ("the server ran out of
+memory"). The memory watch samples 4× a second, so a reader that allocates very fast can
+reach the container limit first; the kernel then takes it as above. Each failure is logged
+with its technical cause (`the reader failed (the reader crashed; killed by SIGSEGV)`,
+`… killed by SIGKILL` for the kernel's OOM killer). Do not run the app under an orchestrator
+that kills the whole container on any out-of-memory event (Kubernetes with cgroup v2 sets
+`memory.oom.group`): the readers' `oom_score_adj` only helps when the kernel picks one process.
+
+Memory budget per `app` container: the API process (~0.5 GB while it analyses; the page
+geometry stays in the readers and the page cache) + one reader per running job (`WORKERS`)
++ `OCR_WORKERS` page-reading workers, each up to `READER_MEMORY_MB`. On the default
+`APP_MEMORY=6g`, `WORKERS=2`, `OCR_WORKERS=2` the measured peak is ~2.5–3.5 GB for one job on
+the client's vector set (the API process itself stays under ~0.6 GB, it was ~2 GB before the
+readers moved out), more while scans are traced (each tracing worker up to ~3 GB). Should
+two big jobs push the container to its limit, the kernel kills a reader (its sheet gets the
+warning) rather than the API.
+
+**Not isolated (residual risk).** The analysis of a DXF upload (`ezdxf`, pure Python) and
+the detection steps that run on sheets already read (the page cache, plain data) run in the
+API process. A crafted DXF can make that analysis slow or large, but not crash the process
+the way a C library can: it is bounded by `JOB_TIMEOUT_MIN` and the Stop button, not by a
+memory limit (the container limit and the readers' `oom_score_adj` still apply). The DXF
+upload check runs in a child like the PDF one.
+
+**Stopping an analysis.** An estimator or admin can stop a queued or running job:
+`POST /api/jobs/{job_id}/cancel` (viewers cannot). It ends as failed ("<name> stopped the
+analysis.", message `Stopped`), the processes reading its file are killed, and the document
+can be analysed again (`POST /api/documents/{id}/reanalyze`, the retry button on a failed
+drawing set). In the web app: the Stop button on the analysis progress line of the project page.
 
 ## 5. Scaling
 

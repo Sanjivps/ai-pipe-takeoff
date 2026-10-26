@@ -12,6 +12,8 @@ import numpy as np
 import pikepdf
 import pytest
 
+import sandbox_faults as F
+from app import sandbox
 from app.pipeline import pdf_extract as pe
 from app.pipeline.types import PageData, page_from_json, to_json
 from tests.timing import budget
@@ -957,7 +959,8 @@ def test_render_page(tmp_path):
 
 
 def test_huge_sheet_render_is_capped(tmp_path, monkeypatch):
-    monkeypatch.setattr(pe, "MAX_RENDER_PIXELS", 400_000)
+    # pages are drawn in the reader process: lower the cap there
+    monkeypatch.setattr(sandbox, "CHILD_HOOKS", [(F.set_attr, ("app.pipeline.pdf_extract", "MAX_RENDER_PIXELS", 400_000))])
     doc = kit.Document()
     page = doc.new_page(width=2592, height=1728)  # 36x24 in
     draw_scene(page)
@@ -1011,14 +1014,9 @@ def test_owner_password_only_pdf_is_readable(tmp_path):
 
 def test_broken_page_degrades_without_failing_the_document(tmp_path, monkeypatch):
     pdf = _three_page_pdf(tmp_path / "set.pdf")
-    real = pe.extract_page
-
-    def flaky(page, index):
-        if index == 1:
-            raise RuntimeError("simulated broken page")
-        return real(page, index)
-
-    monkeypatch.setattr(pe, "extract_page", flaky)
+    # pages are read in the reader process: break page 1 there
+    monkeypatch.setattr(sandbox, "CHILD_HOOKS", [
+        (F.install_fault, ("app.pipeline.pdf_extract", "extract_page", "raise", 1, 1))])
     pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=50)
     assert len(pages) == 3
     broken = pages[1]
@@ -1030,11 +1028,8 @@ def test_broken_page_degrades_without_failing_the_document(tmp_path, monkeypatch
 
 def test_render_failure_writes_placeholder(tmp_path, monkeypatch):
     pdf = _three_page_pdf(tmp_path / "set.pdf")
-
-    def boom(page, dpi):
-        raise RuntimeError("simulated render failure")
-
-    monkeypatch.setattr(pe, "_render_image", boom)
+    # pages are drawn in the reader process: make drawing fail there
+    monkeypatch.setattr(sandbox, "CHILD_HOOKS", [(F.install_fault, ("app.pipeline.pdf_extract", "_render_image", "raise"))])
     pages = pe.extract_document(str(pdf), str(tmp_path / "o"), render_dpi=50, thumb_width=64)
     for p in pages:
         pix = kit.Pixmap((tmp_path / "o" / p.image))

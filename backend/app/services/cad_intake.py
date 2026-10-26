@@ -16,7 +16,9 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from app.pipeline import dxf_extract
+from app import sandbox
+from app.config import get_settings
+from app.pipeline import dxf_extract, upload_check
 from app.services.errors import InvalidInput, ServiceError
 
 log = logging.getLogger(__name__)
@@ -67,10 +69,18 @@ def accept(part: Path, doc_dir: Path, fmt: str, max_pages: int) -> int:
     """Store an accepted CAD upload as ``source.<fmt>``; returns its sheet count (0 = not known yet)."""
     sheets = 0
     if fmt == "dxf" and part.stat().st_size <= INSPECT_MAX_BYTES:
-        try:
-            sheets = dxf_extract.count_sheets(part)
+        settings = get_settings()
+        try:  # parsed in a short-lived child process with a time and memory limit (app.sandbox)
+            sheets = sandbox.run_isolated(
+                upload_check.count_dxf_sheets, str(part), timeout=float(settings.UPLOAD_CHECK_TIMEOUT_S),
+                limits=sandbox.Limits(memory_mb=int(settings.UPLOAD_CHECK_MEMORY_MB),
+                                  address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)), name="upload-check")
         except ValueError as exc:
             raise InvalidInput(str(exc)) from exc
+        except sandbox.SandboxError as exc:
+            log.warning("DXF upload check failed: %s (%s)", exc.reason, exc.detail)
+            raise InvalidInput(f"Couldn’t read this DXF ({exc.reason}). Save it again as DXF from your CAD "
+                               "program, or upload a PDF.") from exc
         if sheets < 1:
             raise InvalidInput(dxf_extract.EMPTY_DXF)
         if sheets > max_pages:
