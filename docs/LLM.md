@@ -1,15 +1,70 @@
 # Claude vision assists: model routing and cost
 
-The pipeline is geometric: vector PDFs are measured from their linework and text. Claude is
-an optional helper (enabled when `ANTHROPIC_API_KEY` is set) for what geometry cannot see.
-Each assist is routed to the **cheapest model and effort that proved good enough on the
-client's real drawings**. A failed or unsure answer is retried once on the next model up.
+The pipeline is geometric: vector PDFs are measured from their linework and text, scans are
+traced and read with local OCR. Claude is an optional helper (enabled when `ANTHROPIC_API_KEY`
+is set) for what geometry cannot see. Each assist is routed to the **cheapest model and effort
+that proved good enough on the client's real drawings**. A failed or unsure answer is retried
+once on the next model up.
+
+## What leaves the server
+
+When the AI is on (a key is set, `LLM_DISABLED` is not `1`, and the project's **Settings › AI
+assist** is on), the server calls the Anthropic API (through the official `anthropic` Python
+SDK, `api.anthropic.com` by default) **only while a drawing set is being analyzed** (an upload, or
+**Analyze again** on a failed file), and only for the cases below. Re-analyzing a single sheet,
+reviewing, editing, count-by-example, exports, the Compare tab and the health checks never call
+it.
+
+| When | Model | What is sent |
+|---|---|---|
+| A **scanned** sheet, or a vector sheet whose title block the parser read with low confidence (below 0.5) | Claude Haiku 5.5 (`claude-haiku-5-5`) | Two or three images of that sheet: the whole sheet reduced to 1,200 px on its long edge, and crops of its right-hand edge strip and (unless a right-hand title block was found alone) its bottom edge strip, where title blocks sit, each reduced to at most 1,568 px on its long edge |
+| A **legend** sheet (or the cover, when the set has no legend sheet) on which the parser found no legend | Claude Opus 5.5 (`claude-opus-5-5`) | Up to 4 overlapping image tiles of the sheet's drawn area (frame and title block trimmed off), each at most 1,568 px, upsampled towards 220 dpi so small lettering stays legible |
+| A **schedule** sheet on which the parser found no fixture rows with sizes | Claude Haiku 5.5 | Up to 6 image tiles of the sheet's drawn area, each at most 1,568 px |
+| A piping section on a **specification** sheet that names a material the parser could not turn into rules | Claude Haiku 5.5 | Text only: that section's number, title and paragraphs (at most 6,000 characters), no image |
+
+Each request also carries the same fixed instructions (a system prompt describing drawing
+conventions, the list of piping systems and fixture types the app knows, and the task's
+question and answer format). A title-block, legend or schedule request that fails or is judged
+unsure is sent once more, unchanged, to the next model up (Haiku → Sonnet 5.5 → Opus 5.5); the
+specification assist is not escalated.
+
+**Not sent:** the original PDF or DXF file, other sheets, project and client names, file names,
+user names or emails, pricing, the manual takeoffs, the Excel template, OCR text of plan sheets,
+or anything about the takeoff. Images are PNG (JPEG if a tile would exceed 3.5 MB), rendered from
+the drawing at the resolution the viewer uses. The images themselves are of course drawings of
+the project: a title block names the project, its address and the design firm.
+
+**Kept on the server:** each answer (the model's JSON, with the model name and token counts) is
+cached in `$DATA_DIR/llm_cache/` so analyzing the same file again sends nothing; the images are
+not stored there. The daily call count lives in `$DATA_DIR/llm_cache/usage/`. The key is never
+logged; the log records each call's task, model, timing and token use, and the sheet image's
+file name for tiled legend and schedule requests (`llm.*` events), never the images or the prompts.
+
+**At Anthropic:** how API inputs and outputs are retained, and whether they may be used, is set
+by the agreement of the Anthropic account whose key is configured: Anthropic's **Commercial
+Terms of Service** and its privacy and data-retention documentation (on anthropic.com), plus
+any data-retention arrangement that account owner has made with Anthropic. Read those before
+turning the AI on for a client's drawings; this application adds no terms of its own.
+
+**Spend caps:** at most `LLM_MAX_CALLS_PER_DOC` (40) requests per uploaded file and
+`LLM_MAX_CALLS_PER_DAY` (300) per UTC day for the whole install; cached answers are free and
+count against neither ([Spend limits](#spend-limits)).
+
+**Turning it off:** set `LLM_DISABLED=1` (or leave `ANTHROPIC_API_KEY` empty) and restart; or
+switch it off per project in **Settings › AI assist**. Nothing is sent then. Everything else
+works: vector sets are read from their text and linework, outlined and scanned sheets with the
+local OCR (which never leaves the server), legends, schedules and specifications with the
+parsers. What is lost is only the fallback for sheets those parsers can't read: a scanned sheet
+whose title block OCR misses keeps no sheet number until you type it (**Edit sheet details…**),
+and a legend or schedule drawn as an image or in an unusual layout adds nothing to the system
+names and fixture sizes. The *AI assist on / off* line at the foot of the account menu shows
+the state; `GET /api/meta` gives the reason (`llm_reason`).
 
 | Task (`app.pipeline.llm`) | What it does | Called by the pipeline |
 |---|---|---|
-| `classify_sheet` | Reads the title block: sheet number, title, discipline, sheet type, and whether to analyze the sheet | Every raster (scanned) sheet; vector sheets whose title block could not be parsed |
-| `read_legend` | Reads a legend sheet: piping line types → system, abbreviations, symbols. Fills `Legend.system_aliases`, the label-token map the label parser uses | Sheets typed legend, schedule or cover |
-| `read_schedule` | Reads fixture / equipment schedules: tag → fixture type and branch sizes (CW / HW / waste / vent) | Sheets typed schedule |
+| `classify_sheet` | Reads the title block: sheet number, title, discipline, sheet type, and whether to analyze the sheet | Every raster (scanned) sheet; vector sheets whose title block was read with confidence below 0.5 |
+| `read_legend` | Reads a legend sheet: piping line types → system, abbreviations, symbols. Fills `Legend.system_aliases`, the label-token map the label parser uses | Sheets typed legend (the cover when the set has no legend sheet) on which the vector parse found no legend content |
+| `read_schedule` | Reads fixture / equipment schedules: tag → fixture type and branch sizes (CW / HW / waste / vent) | Sheets typed schedule on which the vector parse found no rows with sizes |
 | `review_labels` | Checks parsed pipe labels against the image: confirmed, corrected (size, system, (E)) or not a label | Not called yet (available to the review tools) |
 | `classify_symbols` | Picks the fixture type of symbol crops | Not called yet (available to count-by-example) |
 | `structure_spec` | Turns one specification section the parser could not structure into pipe material rules (text only, no image) | Piping sections on specification sheets that name a material but yield no rule (`specs.structure_with_llm`) |
@@ -98,7 +153,7 @@ Resolved per call: process environment → `backend/.env` → `app.config` → d
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LLM_MODEL_<TASK>` | table above | Model for one task. `<TASK>`: `CLASSIFY`, `LEGEND`, `SCHEDULE`, `SYMBOLS`, `REVIEW`, `RASTER` |
+| `LLM_MODEL_<TASK>` | table above | Model for one task. `<TASK>`: `CLASSIFY`, `LEGEND`, `SCHEDULE`, `SYMBOLS`, `REVIEW`, `RASTER` (`structure_spec` always uses Haiku 5.5 at low effort) |
 | `LLM_EFFORT_<TASK>` | table above | Effort for one task: `low`, `medium`, `high`, `xhigh`, `max` |
 | `LLM_MODEL` | unset | One model for every task **without** its own `LLM_MODEL_<TASK>`. Overrides the measured routing (a warning is logged); leave it unset |
 | `LLM_EFFORT` | unset | Effort for every task without its own `LLM_EFFORT_<TASK>` |

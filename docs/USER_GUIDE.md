@@ -9,16 +9,19 @@ The screenshots show the synthetic demo set that ships with the app (`set_basic.
 plumbing and mechanical set of a made-up music store, *Meridian Music, Store 214*). Your
 drawings will look different; the screens are the same.
 
-**What Estimator does and doesn't do.** It measures pipe by system and size, counts fittings
-and fixtures, and gives you a takeoff to check, not a finished one. You stay responsible for
-the quantities: every sheet still needs a look. Sprinklers, electrical, HVAC ductwork
-quantities and pricing are not part of the takeoff.
+**What Estimator does and doesn't do.** It measures pipe by system, size and material,
+counts fittings, valves, specialties and fixtures, works out vertical pipe, couplings and
+hangers, and gives you a takeoff to check, not a finished one. You stay responsible for the
+quantities: every sheet still needs a look, and anything the drawings don't say (a height, a
+size) is marked so you can see it. Sprinklers, electrical, HVAC ductwork quantities and
+pricing are not part of the takeoff.
 
 Contents: [Signing in](#signing-in) · [Getting around](#getting-around) · [1. Create a project and add the drawings](#1-create-a-project-and-add-the-drawings) ·
 [2. Check the sheet list](#2-check-the-sheet-list) · [3. Work through the review queue](#3-work-through-the-review-queue) ·
 [4. Correct what's wrong](#4-correct-whats-wrong) · [5. Check the scale](#5-check-the-scale) ·
 [6. Count symbols by example](#6-count-symbols-by-example) · [7. Review and approve the takeoff](#7-review-and-approve-the-takeoff) ·
 [8. Export](#8-export) · [9. Project settings](#9-project-settings) ·
+[Vertical pipe](#vertical-pipe) ·
 [10. Compare with a manual takeoff](#10-compare-with-a-manual-takeoff) · [11. See who changed what](#11-see-who-changed-what) ·
 [Keyboard shortcuts](#keyboard-shortcuts) · [When something looks wrong](#when-something-looks-wrong)
 
@@ -126,6 +129,29 @@ On each sheet card:
 
 Use **Not reviewed** above the cards to show only the sheets not yet marked reviewed.
 
+**Sheets that start out of the takeoff.** Some plumbing and mechanical sheets show work that is
+not yours to price. The app leaves these out of the takeoff (**In takeoff** off) and says why
+on the card's *to check* list, quoting what it read:
+
+- a sheet **stamped** in large lettering *FOR REFERENCE ONLY*, *FOR COORDINATION ONLY*, *BY
+  OTHERS*, *BY LANDLORD*, *NOT IN CONTRACT* or *N.I.C.*;
+- a sheet whose **general note** puts all of its work on someone else (for example *ALL
+  PLUMBING WORK SHOWN ON THIS SHEET SHALL BE PROVIDED BY THE LANDLORD*). A note about one area
+  or one system (*restroom piping is shown for reference only*) does not take the sheet out;
+- a sheet whose **labels are drawn as existing on another sheet of the same area** (same grid
+  lines, or a matchline naming it) and nowhere as new work: typically a landlord or
+  existing-conditions plan with no stamp. When the evidence is weaker, the sheet stays in and
+  only the repeated runs go to the review queue (*Drawn as existing on P1.0A: check that this
+  run is new work in your scope*).
+
+The sheet is still analyzed and shown, so you can look at it. If its work *is* in your scope,
+turn **In takeoff** on: your choice is kept, also when the sheet is re-analyzed. Issue stamps
+(*NOT FOR CONSTRUCTION*, *PRELIMINARY*, *FOR BID*, *PERMIT SET*) never take a sheet out, and a
+stamp that appears on most sheets of the set is read as the set's status: every sheet stays in,
+with a note saying so.
+
+![A landlord sheet stamped FOR REFERENCE ONLY, left out of the takeoff with the reason](screenshots/guide/sheets-reference.png)
+
 ## 3. Work through the review queue
 
 Click a sheet to open it in the viewer. Every detected pipe, fitting and fixture is drawn over
@@ -152,7 +178,11 @@ The fastest way through a sheet is the review queue:
    labeled*, *System not identified* or *Size differs from the fixture schedule (WCO): 4"
    scheduled, 3" drawn*). Items drawn in an enlarged-plan area that is counted on another sheet
    say so (*Reference only, counted on P1.1*), are dimmed in the items table and never read
-   *Needs review*.
+   *Needs review*. The same goes for the strip of a plan beyond a **matchline** when the sheet
+   that continues the plan is in the takeoff (a view titled *Beyond the matchline (see
+   P1.0B)*, whose items say *Reference only, counted on P1.0B*): it is
+   counted once, on that sheet. If you take that sheet out of the takeoff, the strip counts here
+   again.
 2. Compare it with the drawing. If it is right, press **Enter** (or click **Mark verified**):
    it is verified and the viewer moves on to the next item that needs review.
 3. If it is wrong, fix it in the inspector first (next section), then press **Enter**.
@@ -189,8 +219,11 @@ selection; dragging on an empty part of the drawing selects everything in the bo
   doesn't say). A pipe or fitting with no system, or a pipe with no size, can't be marked
   verified: the app says so and puts you in the field to fill in.
 - **Size**: pick it from the list.
-- **Existing**: turn it on for existing work (marked (E) on the drawing). Existing pipe and fittings are listed on
-  separate lines and left out of the totals unless you include them.
+- **Existing**: turn it on for existing work. The analysis marks pipe existing when its label
+  says so (`(E)`), and also when an unlabelled run is drawn in the line weight the sheet uses
+  for existing work; a new tie-in drawn in the new-work weight stays new, and a run that changes
+  weight is cut where it connects. Check the cut points on renovation sheets. Existing pipe and
+  fittings are listed on separate lines and left out of the totals unless you include them.
 - **Fittings and fixtures**: change the type, or a fixture's tag (as written on the plan,
   e.g. WC-1).
 - **Delete** (the bin, or the **Delete** key) for something that isn't pipe or isn't in scope.
@@ -214,23 +247,44 @@ size.
   system and size.
 - **Esc** finishes any tool and goes back to Select.
 
-**Walls, text or ductwork picked up as pipe, or pipe missed altogether?** With nothing
-selected, open **Line styles** in the inspector. Each kind of line on the drawing is listed
-with what it was read as. Change a line style to the right system, or to *Not a pipe*; the
-sheet is re-checked and your own edits are kept.
+**Walls, text or ductwork picked up as pipe, or pipe missed altogether?** The analysis
+already sets aside most linework that shares a pen with the piping: grid lines, north arrows,
+view-title underlines, equipment outlines (rooftop units, fans, pumps, heaters), electrical
+panels and electrical one-line diagrams, closed shapes that carry no pipe label. If something
+still shows as pipe, delete it, or with nothing selected open **Line styles** in the inspector.
+Each kind of line on the drawing is listed with what it was read as. Change a line style to the
+right system, or to *Not a pipe*; the sheet is re-checked and your own edits are kept.
 
 **More actions** (`…`) at the top of the viewer runs the detection again: **Re-analyze sheet…**
 keeps verified, edited and drawn items; **Start over from detection…** replaces everything on
 the sheet, including your edits (both ask first).
 
-### Valves and in-line components
+### Fittings
+
+Elbows, tees, wyes, crosses and reducers are found where pipes meet and turn, and take the
+material of the pipe they join. Drainage fittings (sanitary, waste, vent, storm) are named as
+you buy them: *1/4 bend*, *1/8 bend*, *1/16 bend*, *combination wye & 1/8 bend*, *sanitary tee*
+(at a stack or on vent). An elbow whose angle can't be measured, or that turns at no standard angle, says so in
+the takeoff (*Needs data: angle not known*). Joint ticks, valve handles, two pipes of different systems crossing, small symbol
+curves and curved tubing are not fittings; a small "C" or circle drawn on a pipe where it turns
+down is read as one elbow (or a tee when the pipe carries on).
+
+### Valves and specialties
 
 Valves, unions, strainers and P/T ports drawn on a pipe are found on the drawing and take the
 pipe's system and size (a ball valve on a 1-1/4" cold water line is a 1-1/4" CW ball valve). They
-show on the drawing with their own markers and in the takeoff as fitting lines of their own type;
-select one to change its type or tag (`BV-1`). A valve already counted through its tag or the
-legend counts once; the check valves inside a backflow assembly (`DCV`, `RPZ`) are left to that
-fixture. In-line cleanouts stay with the fixtures and take the pipe's system.
+show on the drawing with their own markers; select one to change its type or tag (`BV-1`). A
+valve already counted through its tag or the legend counts once; the check valves inside a
+backflow assembly (`DCV`, `RPZ`) are left to that fixture. Pipe fittings drawn inside a valve
+symbol are not counted as well. In-line cleanouts take the size and system of the drain they
+sit on.
+
+In the takeoff, valves and in-line components, and specialties such as floor drains, roof
+drains, cleanouts, hose bibbs, backflow preventers, water hammer arresters (by their PDI size)
+and trap primers, are listed together under **Valves & specialties**, with their own tab in the
+Excel export. They still count in the project's *Fittings* and *Fixtures* figures.
+
+![The Valves & specialties and Fixtures groups of the takeoff](screenshots/guide/takeoff-valves.png)
 
 ## 5. Check the scale
 
@@ -250,12 +304,27 @@ from: read from the drawing, measured from dimension strings, set by you, or not
 
 Every pipe on the sheet is re-measured at once, and the history records the change.
 
-**Watch for half-size prints.** An 11x17 set reduced from 22x34 drawings still says
-`1/4" = 1'-0"` in the title block, but measures at half that. The app warns when it suspects a
-reduced print. Always check one dimension per sheet before you trust the lengths.
+**Watch for reduced prints.** An 11x17 set printed from larger drawings still says
+`1/4" = 1'-0"` in the title block, but measures smaller. The app looks for this and tells you
+in the sheet's *to check* list and the **Scale** section what it did:
 
-**Not-to-scale views** (isometric risers, details) are recognized and never measured: their
-pipe shows *Not to scale* and the takeoff's checklist names them.
+- **When the sheet's paper outline is drawn** (the border of the original sheet, scaled down
+  to fit the page), the original paper size is recognized from its proportions and the scale
+  is reduced by the true factor, for example *This 11 × 17 sheet is a 30 × 42 (ARCH E1)
+  drawing printed to fit the page (reduced to 0.367)*. It also says whether the lettering
+  height and the door swings agree. When they don't, it says so and asks you to calibrate.
+- **When there is no outline** (many scans, or a page that is the sheet itself) and the page
+  is a common half-size format, it assumes **half size**, at low confidence: *Looks like a
+  half-size print … Calibrate a known dimension, such as a door, to confirm.*
+
+Either way the scale is a reasoned guess until you confirm it. Always check one dimension per
+sheet (a door, a dimension string, a grid spacing) before you trust the lengths, and calibrate
+when it is off.
+
+**Not-to-scale views** (isometric risers, details) are recognized and never measured from the
+drawing: their pipe shows *Not to scale* and the takeoff's checklist names them. On a
+one-storey job the vertical pipe drawn in a riser diagram is counted from heights instead (see
+[Vertical pipe](#vertical-pipe)).
 
 ## 6. Count symbols by example
 
@@ -282,21 +351,30 @@ Open the **Takeoff** tab.
 
 - The project header above the tabs always shows sheets, sheets reviewed, measured pipe,
   fittings and fixtures. The Takeoff tab adds what only the takeoff has: pipe with waste (with
-  the measured pipe it is built from), vertical pipe and couplings when there are any, and the
-  priced total when pricing is on. **Measured pipe by system** compares the systems; click one
-  to filter the table.
+  the measured pipe it is built from), and when there are any, **Vertical pipe**, **Couplings**,
+  **Valves & specialties**, **Needs data** and the priced total (when pricing is on).
+  **Needs data** is the pipe whose quantity is not confirmed yet (no system, no size, or a
+  height that was assumed), against the confirmed pipe, and how many lines still need
+  something. **Measured pipe by system** compares the systems; click one to filter the table.
 - **Before you export** lists what is still open: items that need review, sheets not
   reviewed, pipe without a length (not-to-scale views), and what is not counted in this
   takeoff. Each line opens to the details and has a link to act on it (**Start review**,
   **Show sheets**, **Open P1.1**).
 - **Include existing work** adds the existing lines; the sheet filter (*All included
   sheets*) limits the takeoff to some sheets (for an addendum or a phase).
-- The table lists pipe by system, size and material (with waste and full sticks), fittings,
-  couplings, fixtures and hangers. Each group ends with its total: **Measured pipe**, **Total
-  fittings** and **Total couplings** match the project header and the Couplings figure. A
+- The table lists, in groups: **Pipe** by system, size and material (with waste and full
+  sticks; vertical pipe on lines of its own), **Fittings** with their material, **Couplings**,
+  **Valves & specialties**, **Fixtures** (named from the fixture schedule, such as *Water hammer
+  arrester (WHA), size A*; equipment and connections by others carry an **Equipment** or **By
+  others** badge) and **Hangers**. A line that is not confirmed carries an amber **Needs data**
+  badge saying what is missing (*no system*, *no size*, *height assumed*, *angle not known*,
+  *type not known*):
+  complete it on the drawing or in Settings before you price it. Each group ends with its
+  total: **Measured pipe**, **Total fittings** and **Total couplings** match the project header
+  and the Couplings figure. A
   line on several sheets lists the first two and a count (*P1.0, P1.1 +2*); click it for the
-  full list with the quantity on each sheet and, for couplings and vertical pipe, how the
-  number was worked out. **Show on drawing** (the eye) on a line shows its items on the
+  full list with the quantity on each sheet and, for couplings, hangers and vertical pipe, how
+  the number was worked out. **Show on drawing** (the eye) on a line shows its items on the
   drawing (on several sheets it asks which, with the quantity on each); **Back to takeoff**
   in the viewer's highlight bar brings you back.
 
@@ -323,7 +401,7 @@ work).
 
 | Export | What you get |
 |---|---|
-| **Export to Excel** (**Export standard Excel workbook** when there is a template) | A workbook: Summary (with the approval stamp), Pipe, Fittings, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). |
+| **Export to Excel** (**Export standard Excel workbook** when there is a template) | A workbook: Summary (with the approval stamp, and the confirmed and needs-data pipe when some pipe still needs data), Pipe, Fittings, **Valves & Specialties**, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). Lines that need data say so. |
 | **Export takeoff lines to CSV** | One row per takeoff line. |
 | **Export every counted item to CSV** | One row per pipe, fitting and fixture with its sheet and location. |
 | **Export marked-up PDF** | The original sheets with the takeoff drawn on them in system colors. |
@@ -347,10 +425,14 @@ template* save each change at once and say so.
 ![Settings](screenshots/guide/settings.png)
 
 - **Takeoff defaults**: **Waste factor** (%) added to measured pipe, **Hanger spacing** (one
-  hanger per so many feet; 0 leaves hangers out) and **Include existing work in totals**.
-- **AI assist** (*Use AI assist when analyzing drawings*): lets the app use Claude to read
-  title blocks, legends and schedules it can't parse from the drawing. If it is off on the
-  server, the section says why.
+  hanger per so many feet, for pipe that no hanger rule covers, or for all pipe when hangers are
+  not spaced per material; 0 leaves those hangers out) and **Include existing work in totals**.
+- **AI assist** (*Use AI assist when analyzing drawings*): lets the app send a few images and
+  text to Claude (Anthropic's AI) to read what it can't read from the drawing itself: the title
+  block of a scanned sheet or one it couldn't parse, a legend or fixture schedule sheet it found
+  nothing on, and a piping specification section it couldn't turn into material rules. Clean
+  CAD sets usually need none of it. Applies the next time drawings are analyzed. If it is off on
+  the server, the section says so; everything else works without it.
 - **Materials**: the material, stick length (and price, if pricing is on) by system and size
   range. Rules are checked top to bottom, so put specific rules above general ones. **Reset to
   defaults** brings back the standard list.
@@ -360,18 +442,30 @@ template* save each change at once and say so.
   rule's material or stick length, switch it off, or reset it to what the specification says;
   these changes save at once. The takeoff gives each pipe the first of: a material you set on
   the pipe, a material written in its label (`4"S PVC`), these rules, then the Materials list.
-  Sanitary and storm piping on the lowest floor plan counts as below grade (under the slab).
-- **Vertical pipe**: risers are counted floor to floor. The plans show where a pipe turns up or
-  down (a riser circle with a tag and a note such as `WS-1` / `4"S UP`, `3"V UP TO ROOF (VTR)`);
-  the floor elevations come from the drawings (a riser diagram's `LEVEL 2 FF EL 14'-0"`), are
-  listed here, and any you enter here win. A **typical floor-to-floor height** fills levels
-  neither gives. Each riser adds a separate *vertical* pipe line to the takeoff with its basis
-  (`WS-1: LEVEL 1 0'-0" to LEVEL 2 14'-0" = 14 LF`); risers that can't be measured yet are listed
-  with the reason. On the drawing a riser marker shows its tag, direction and length; select it
-  to set its level, its lowest / highest level, or type its length.
+  Pipe counts as **below grade** (under the slab, where specifications often change material,
+  for example cast iron hub-and-spigot below and no-hub above) when it is drawn in the legend's
+  below-floor line type, sits on a plan titled underground or below grade, or is sanitary or
+  storm piping on the lowest named floor's plan.
+- **Vertical pipe**: the floor elevations read from the drawings, the ones you enter, the
+  typical floor-to-floor height and the **Single-storey heights** with the rough-in table. See
+  [Vertical pipe](#vertical-pipe) below.
 - **Couplings**: worked out per material (no-hub cast iron: one band per 10 ft stick plus one per
-  fitting end; copper, steel and plastic: one per stick, no waste). Each coupling line shows how
-  it was counted. Turn them off, or change a rule's words, stick length or fitting-end setting.
+  fitting end; copper, steel and plastic: one per stick, no waste; hub-and-spigot cast iron:
+  none, its joints are gaskets). Each coupling line shows how it was counted. Turn them off, or
+  change a rule's words, stick length or fitting-end setting.
+- **Hangers**: with **Space hangers per material** on, each material and size gets the code's
+  maximum spacing (International Plumbing Code, Table 308.5: for example copper 6 ft up to
+  1-1/4" and 10 ft above, PVC 4 ft, steel 12 ft), which you can change or switch off rule by
+  rule; a material no rule matches uses the Takeoff defaults spacing. Off: one spacing for all
+  pipe (Takeoff defaults). **Hang pipe below the slab** is off by default: below-grade pipe is
+  bedded and gets no hangers. Each hanger line in the takeoff says how it was counted
+  (*72.5 LF at 1 per 4 ft (PVC and ABS), rounded up*). Projects that existed before per-material
+  spacing was added keep their one spacing (and their hangers below the slab), so their
+  quantities and approvals don't change; switch **Space hangers per material** on when you want
+  it.
+
+  ![Hanger settings](screenshots/guide/settings-hangers.png)
+
 - **Excel template**: upload your company's takeoff form for the project, or on the next job
   pick **Use a template from another project** to reuse it with its column matching (each
   project keeps its own copy). Its columns are matched to the
@@ -382,6 +476,58 @@ template* save each change at once and say so.
   ![Excel template](screenshots/guide/settings-template.png)
 
 - **Pricing**: optional and off by default (pricing is outside the takeoff scope).
+
+### Vertical pipe
+
+Vertical pipe is never measured from the length of a line on the drawing: riser diagrams are not
+to scale. It is worked out from heights, in one of two ways, and each vertical line in the
+takeoff shows how (hover it, or click its sheets).
+
+**Buildings with several floors.** Risers are counted floor to floor. The plans show where a
+pipe turns up or down (a riser circle with a tag and a note such as `WS-1` / `4"S UP`,
+`3"V UP TO ROOF (VTR)`); the floor elevations come from the drawings (a riser diagram's
+`LEVEL 2 FF EL 14'-0"`), are listed under **Settings › Vertical pipe**, and any you enter there
+win. A **typical floor-to-floor height** fills levels neither gives. Each riser adds a
+*vertical* pipe line with its basis (`WS-1: LEVEL 1 0'-0" to LEVEL 2 14'-0" = 14 LF`); risers that
+can't be measured yet are listed with the reason. On the drawing a riser marker shows its tag,
+direction and length; select it to set its level, its lowest / highest level, or type its
+length.
+
+**One-storey buildings.** When the set names one level or none, the isometric riser diagrams
+are read piece by piece: the drops to each fixture, the stacks down to the floor and below the
+slab, the vent up through the roof (VTR), and the fittings that only appear on the diagram
+(stack-base bends, tees at the drops, the VTR itself), which are listed as fitting lines of their
+own (*On the vertical pipe of the riser diagram … shown on no plan*). Keyed notes such as
+*ROUTE CONDENSATE DOWN IN WALL* add a drop too. Each piece runs between two heights, taken in
+this order:
+
+1. what you enter under **Settings › Vertical pipe › Single-storey heights**: overhead piping
+   (mains and vent header), roof deck, depth below the slab, vent above the roof, a drop that
+   ends at nothing readable, and the **rough-in table** (water connection and drain height per
+   fixture type);
+2. a height written on the drawing (`(3'-0" AFF)` next to a fixture or in the diagram);
+3. the built-in rough-in table and defaults (overhead piping 10'-0", roof 16'-0", 2'-0" below
+   the slab, 1'-0" above the roof).
+
+Anything from step 3 is an assumption: the line says *Needs data: height assumed* and the
+Takeoff tab's **Before you export** list names the heights it assumed. Enter the job's real
+heights in Settings (empty fields show the default as a grey placeholder) and the lines update.
+If a riser diagram draws vertical pipe but none of it could be read, the same list says so:
+add the drops and stacks by hand (a riser mark with its length).
+
+![Single-storey heights and the rough-in table](screenshots/guide/settings-heights.png)
+
+Select a riser-diagram piece on the drawing to see what it runs between (**From** *Overhead
+piping*, **To** *WC water connection*; the heights used are in the takeoff line's basis) and,
+if you know better, type its **Vertical length**; leave it
+empty to use the heights again. A length you type is never an assumption. Do this for a drop
+that ends at a receptor's rim (a condensate drop to a mop sink, for example): rim heights have
+no field in Settings yet, so such a drop stays *height assumed* until you type its length.
+
+![A riser-diagram piece selected: what it runs between, and its vertical length](screenshots/guide/riser-piece.png)
+
+A set that names two or more levels uses the floor-to-floor method instead, so the same pipe is
+never counted twice.
 
 ## 10. Compare with a manual takeoff
 
@@ -409,6 +555,16 @@ hand, for example while validating the app on a new kind of drawing set.
 
 The comparison always uses the current takeoff: correct the drawing, come back, and the lines
 update.
+
+Quantities the takeoff works out rather than counts are compared only when the manual takeoff
+has them too: **couplings** only when it lists couplings, and the **vertical pipe read from
+one-storey riser diagrams** (with the fittings that appear only there and the VTR) only when it
+names vertical pipe (a row with *vertical*, *riser*, *stack*, *drop* or *VTR*). **Hangers** are
+never compared. Drainage fittings are matched by type, so a *1/4 bend* in the takeoff meets a
+*90° elbow* in the manual takeoff.
+
+The **Acceptance checklist** below the lines measures the comparison against the proposed
+acceptance thresholds; **Edit thresholds** changes them for this project.
 
 ## 11. See who changed what
 
@@ -449,10 +605,13 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 
 | You see | Do this |
 |---|---|
-| Lengths look about twice too long or too short | The scale is off, often a half-size print. Measure a dimension, then calibrate (section 5). |
+| Lengths look about twice too long or too short, or off by a third | The scale is off, often a reduced print the app could not size from a paper outline. Measure a dimension, then calibrate (section 5). |
 | A sheet is under *Other sheets* but is a plan | On its card, **More actions** > **List under Plumbing** (or Mechanical); it is analyzed then. |
 | A whole system is missed, or walls/ductwork show as pipe | Fix the **Line styles** in the inspector (section 4). |
-| Pipe in a riser diagram has no length | Riser and detail views are not to scale on purpose. Count vertical pipe from the plan or the riser notes. |
+| Pipe in a riser diagram has no length | Riser and detail views are not to scale on purpose, so their linework is never measured. Vertical pipe is counted separately from heights ([Vertical pipe](#vertical-pipe)). |
+| *Needs data: height assumed* on vertical lines | The one-storey heights are defaults. Enter the job's heights and rough-ins in **Settings › Vertical pipe**. |
+| A plumbing sheet starts with **In takeoff** off | It is stamped or noted as reference, landlord or by-others work, or its labels are drawn as existing on another sheet; its *to check* list quotes why. Turn **In takeoff** on if the work is yours (section 2). |
+| Hanger count changed after an update, or differs between two projects | Newer projects space hangers per material; older ones keep one spacing until **Space hangers per material** is turned on (section 9). |
 | The same sheet appears twice, or a card says *Counted twice* | The set was uploaded twice, or a revision sits next to the original. Turn **In takeoff** off on one. |
 | *Scanned* or *Image-only* on a sheet | Check every traced item; set the scale by calibrating; draw and count what is missing. |
 | *Changed since approval* | Check what changed on the Activity tab, then **Re-approve takeoff**. |
@@ -464,12 +623,15 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 They are taken from a test install holding only synthetic drawings, with
 `frontend/scripts/screenshots.js` (`--guide` for the ones in `screenshots/guide/`; see the
 comment at the top of the script), at 1440×900 and twice the pixel density, and reduced to a
-256-color palette to keep the repository small. The install has three projects: *Meridian
-Music, Store 214* (client *Bayside Mechanical*) with `set_basic.pdf` uploaded as
+256-color palette to keep the repository small. The install runs with the AI off
+(`LLM_DISABLED=1`) and has four projects, all from `backend/tests/fixtures/`: *Meridian Music,
+Store 214* (client *Bayside Mechanical*) with `set_basic.pdf` uploaded as
 `Meridian_Music_MEP_Set.pdf`, the Excel template `acme_material_takeoff.xlsx` and the manual
 takeoff `estimator_a_single_sheet.xlsx`; *Harbor Point Medical Office* (client *Northwind
-Plumbing*, `set_extended.pdf`, every sheet reviewed and every item verified, then approved) and
-*Lakeview Library addition* (client *Summit Construction*, `plan_samestyle.pdf`, its sheet
-marked reviewed), all from `backend/tests/fixtures/`. The README set is taken first, before accounts are turned on; the
-guide set then runs on the same install. Never take screenshots of client drawings for the
-documentation.
+Plumbing*, `set_extended.pdf`, every sheet reviewed and every item verified, then approved);
+*Bayview Plaza tenant fit-out* (client *Northwind Plumbing*, `set_landlord.pdf`, whose landlord
+sheet is stamped for reference only; passed to the script with `--landlord=<project id>`) and
+*Lakeview Library addition* (client *Summit Construction*, `plan_samestyle.pdf`, its sheet marked
+reviewed). The riser-diagram shot uses P1.1 of the first project (`--riser-sheet=<sheet id>`).
+The README set is taken first, before accounts are turned on; the guide set then runs on the
+same install. Never take screenshots of client drawings for the documentation.

@@ -44,9 +44,9 @@ delivered with the handover, or record it on a training install with `demo/recor
 | 0:25 | Exercise 2: the review queue and corrections | Hands-on, 15 min |
 | 0:40 | Exercise 3: check the scale, calibrate | Hands-on, 10 min |
 | 0:50 | Exercise 4: count by example | Hands-on, 5 min |
-| 0:55 | Exercise 5: approve and export | Hands-on, 10 min |
-| 1:05 | Exercise 6: compare with a manual takeoff (optional) | Hands-on, 10 min |
-| 1:15 | Roles, history, questions; competency checklist | Discussion, 10–15 min |
+| 0:55 | Exercise 5: approve and export (with 5b: vertical pipe and heights) | Hands-on, 15 min |
+| 1:10 | Exercise 6: compare with a manual takeoff (optional) | Hands-on, 10 min |
+| 1:20 | Roles, history, questions; competency checklist | Discussion, 10 min |
 | — | Administrator add-on (admins only) | Hands-on, 10 min |
 
 A 60-minute session drops exercise 6 and shortens the tour to 5 minutes.
@@ -55,9 +55,12 @@ A 60-minute session drops exercise 6 and shortens the tour to 5 minutes.
 
 Points to make:
 
-- Estimator measures pipe by system and size and counts fittings and fixtures from the
-  drawing; the estimator checks and corrects, then approves. It is a takeoff to review, not a
-  finished one.
+- Estimator measures pipe by system, size and material and counts fittings, valves,
+  specialties and fixtures from the drawing; it works out vertical pipe, couplings and hangers
+  from rules you can see. The estimator checks and corrects, then approves. It is a takeoff to
+  review, not a finished one.
+- What the drawings don't say is shown, not hidden: items to review, lines marked *Needs data*
+  (a missing size, an assumed height), sheets left out of the takeoff with the reason.
 - In scope: plumbing and mechanical piping. Out of scope: sprinklers, electrical, HVAC ductwork
   quantities, pricing.
 - Everything you change is recorded (who, what, when) and can be undone.
@@ -67,7 +70,8 @@ Points to make:
 Show, on a project the facilitator prepared: the projects list (status, review progress), the
 Sheets tab (groups, *In takeoff*, **Mark reviewed**, **Review next sheet**), the viewer (colors
 per system, the items table, the inspector, **Needs review**), the Takeoff tab (**Before you
-export**, approval, exports), Compare, Activity, Settings. Mention **Search or jump to…**
+export**, the *Needs data* tile and badges, the **Valves & specialties** group, approval,
+exports), Compare, Activity, Settings (heights for vertical pipe, hangers per material). Mention **Search or jump to…**
 (**Ctrl+K** / **Cmd+K**) and the shortcuts sheet (**?** on any page).
 
 ## Exercises
@@ -84,7 +88,11 @@ exactly what the training is for.
 
 **You should see:** 7 sheets, sorted into Plumbing (P1.0A, P1.0B, P1.1), Mechanical (M1.0) and
 Other sheets (cover, legend, schedules). The analysis takes a few seconds. P1.0A shows about
-53 pipes and 19 fixtures.
+53 pipes and 19 fixtures. P1.0B's *to check* list says its restroom area is drawn enlarged on
+P1.1 and counted there.
+
+Point out: a sheet stamped *FOR REFERENCE ONLY* or noted as landlord or by-others work would
+start with **In takeoff** off and say why on its card (the demo set has none).
 
 4. Add the same file again with **Add drawings**. **You should see** a warning that it is
    already in the project; cancel it.
@@ -159,6 +167,27 @@ counted twice. (Try it once more: *All 7 matches were already counted*.)
 **You should see:** an Excel file in the company's own layout (logo, header block and totals
 kept), with one row per takeoff line in the columns you checked.
 
+### Exercise 5b: vertical pipe and heights (5 min)
+
+The demo store is one storey, so its vertical pipe comes from the riser diagrams on P1.1 and a
+keyed note on P1.0A, at heights the app had to assume.
+
+1. On **Takeoff**, read the **Needs data** tile and find a vertical line marked *Needs data:
+   height assumed*. Hover it to read how it was worked out (*overhead piping 10'-0" to WC
+   supply 1'-0"*).
+2. Open **Settings** › **Vertical pipe** › **Single-storey heights**. Enter *Overhead piping*
+   9, *Roof deck* 12.5 and *Below the slab* 1, then **Save changes**.
+3. Back on **Takeoff**: the Vertical pipe figure changes, and the **Before you export** note
+   about assumed heights now names fewer of them (the rough-in table and the vent above the
+   roof are left).
+4. The approval from exercise 5 now reads *Changed since approval*: the heights changed
+   quantities. **Re-approve takeoff**.
+
+**You should see:** vertical lengths that follow your heights, never the drawn line length.
+Takeaway: on a one-storey job, enter the job's heights (and the rough-ins in the table below
+them) before you trust or approve vertical pipe; a drop to a receptor such as a mop sink has no
+field yet, so type its length on the drawing.
+
 ### Exercise 6 (optional): compare with a manual takeoff (10 min)
 
 1. On **Compare**, click **Add manual takeoff** and choose `Estimator A - manual takeoff.xlsx`.
@@ -193,8 +222,11 @@ For the people who will manage the install ([Administrator guide](ADMIN_GUIDE.md
 3. Show the backups: `deploy/ctl.sh status` and `deploy/ctl.sh backups` on the production
    install (nightly, verified, copied off-site), where the off-site copies go, and when the
    last test restore was done.
-4. Show where the AI and its daily cap are set (`deploy/.env`), and what *AI assist off*
-   means.
+4. Show where the AI and its daily cap are set (`deploy/.env`), what *AI assist off* means,
+   what the AI sends to Anthropic when it is on ([LLM.md › What leaves the server](LLM.md#what-leaves-the-server))
+   and that `LLM_DISABLED=1` turns it off for everyone.
+5. Show **Settings › Hangers** on an older project: it keeps one spacing until **Space hangers
+   per material** is turned on.
 
 ## Competency checklist
 
@@ -216,7 +248,12 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
 - [ ] Checks a sheet's scale with **Measure** against a dimension and calibrates a reduced
       print.
 - [ ] Counts a symbol by example and confirms nothing was counted twice.
-- [ ] Knows that riser and detail views are not to scale and are not measured.
+- [ ] Knows that riser and detail views are not to scale and are not measured; enters the
+      job's heights for one-storey vertical pipe and explains *height assumed*.
+- [ ] Explains why a sheet started out of the takeoff (reference, landlord or by-others work)
+      and turns it back on when the work is in scope.
+- [ ] Reads a reduced-print scale warning and confirms the scale against a dimension.
+- [ ] Finds the *Needs data* lines and the **Valves & specialties** group in the takeoff.
 - [ ] Marks sheets reviewed; reads the takeoff's **Before you export** list and acts on it.
 - [ ] Approves the takeoff with a note; recognizes *Changed since approval* and re-approves.
 - [ ] Exports Excel, CSV (lines and items) and the marked-up PDF; finds a quantity's items on
@@ -231,8 +268,8 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
       changes.
 - [ ] Runs a backup (`deploy/ctl.sh backup`), reads `deploy/ctl.sh status`, knows where the
       off-site copies go and how to restore.
-- [ ] Knows where the AI key and the daily cap are set, and what to do when *AI assist off*
-      appears.
+- [ ] Knows where the AI key and the daily cap are set, what is sent to Anthropic when it is
+      on, how to turn it off, and what to do when *AI assist off* appears.
 
 ## After the session
 

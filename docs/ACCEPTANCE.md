@@ -24,12 +24,13 @@ the check in the comparison (`GET /api/benchmarks/{id}/comparison` → `acceptan
 ## 2. How a validation run is done
 
 1. Create a project, upload the drawing set and let it analyze.
-2. Review the sheets as an estimator normally would (fix flagged items, calibrate scales,
-   draw what was missed). The change history records the effort.
+2. Review the sheets as an estimator normally would (fix flagged items, confirm or calibrate
+   scales, check the sheets left out of the takeoff and why, enter the job's heights for
+   vertical pipe, draw what was missed). The change history records the effort.
 3. On **Compare**, upload the manual takeoff. Check the columns it was read with
    (*Check columns*); every row that is not compared is listed with its reason (subtotals,
    insulation, hangers, labor …).
-4. Read the rows marked **Missing in ours**, **Not in manual**, **Over** and **Under**.
+4. Read the lines marked **Only in manual**, **Only in takeoff**, **Over** and **Under**.
    Open each one on the drawing (traceability) and decide who is right: a detection miss,
    a false positive, or a manual-takeoff error. Correct the drawing side if needed; the
    comparison updates at once.
@@ -55,13 +56,14 @@ the totals.
 | `size_lf` | Pipe length per system and size | LF per system and nominal size; sizes under 10 LF left out | every size within ±10 % | | |
 | `fittings` | Fitting counts per type | Elbows, tees, wyes, reducers … per type, all sizes together | every type within ±10 % | | |
 | `fixtures` | Fixture and equipment counts | Per fixture type (WC, LAV, FD, WH …) | exact | | |
-| `valves` | Valve counts | Per size | exact, or listed as a known limitation | | |
+| `valves` | Valve counts | Valves and in-line components found on the pipes, per size | exact, or listed as a known limitation | | |
+| — | Vertical pipe | LF per system and size of risers, stacks and drops (compared only when the manual takeoff lists vertical pipe), with the job's heights entered in Settings | to agree (no line still *height assumed*) | | |
 
 ### B. Behaviour
 
 | id | Criterion | How it is measured | Proposed threshold | Agreed threshold | Result |
 |---|---|---|---|---|---|
-| `no_invention` | No invented quantities | Every row *Not in manual* is opened on its sheet and confirmed or deleted | all confirmed | | |
+| `no_invention` | No invented quantities | Every line *Only in takeoff* is opened on its sheet and confirmed or deleted | all confirmed | | |
 | `flags` | Uncertainty is flagged, not guessed | Items with inferred sizes, unknown systems or low confidence appear in the review queue; spot-check that the rows that differed were flagged | the differences were flagged | | |
 | — | Traceability | Every comparison row and takeoff line opens its items on the drawing (*Show on drawing*) | 100 % of lines | | |
 | `manual_read` | Manual takeoff fully accounted for | Every spreadsheet line is compared or carries a stated reason | no line *Not recognized* | | |
@@ -79,9 +81,10 @@ the totals.
 | Criterion | How it is measured | Proposed threshold | Agreed threshold | Result |
 |---|---|---|---|---|
 | Sheet classification | Sheet number, title, discipline and type read from the title block | every plumbing / mechanical plan found | | |
-| Scale | Scale read from the note or measured from dimensions; otherwise the sheet is flagged for calibration | no plan sheet measured with a wrong scale unflagged | | |
+| Scale | Scale read from the note or measured from dimensions; a reduced print read at its true reduction from the paper outline, or assumed half size and flagged; otherwise the sheet is flagged for calibration | no plan sheet measured with a wrong scale unflagged | | |
+| Sheet scope | Sheets stamped or noted as reference, landlord or by-others work, or drawn as existing on another sheet, start out of the takeoff with the reason; scope sheets stay in | every out-of-scope sheet out, every scope sheet in (after review) | | |
 | Drawing characteristics | Vector / scanned / outlined text per sheet | recorded for every sheet | | |
-| Repeated details | Riser diagrams and details are not counted twice | no double counting | | |
+| Repeated details | Riser diagrams, details, enlarged-plan areas and the strip beyond a matchline are not counted twice | no double counting | | |
 
 ### E. Exports and scope
 
@@ -93,10 +96,29 @@ the totals.
 
 ## 4. Known limitations to state with the results
 
-The comparison report lists the ones that apply to each set; typically: scanned sheets
-(manual tools only), sheets with outlined text (labels, tags and scale notes need OCR, CAD
-comments or the AI assist), valves (not detected automatically yet), materials (taken from the
-project's material settings by system and size), hangers (calculated, not counted).
+The comparison report lists the ones that apply to each set. State these with the results
+as they apply:
+
+- **Scanned sheets** are traced automatically and every item on them goes to review; at low
+  resolution (under about 200 dpi, half-size prints) detection is a starting point, not a
+  takeoff. `SCAN_DETECTION=0` leaves scans to the manual tools.
+- **Outlined or stroked text** ("Print to PDF", SHX fonts without a text layer) is read with the
+  local OCR; check sizes, tags and scale notes on those sheets.
+- **Reduced prints** without a paper outline are assumed half size at low confidence; every
+  sheet's scale is confirmed against a dimension.
+- **Valves and in-line components** are found on the pipes where they are drawn as symbols;
+  valves shown only in a schedule or a detail are not counted.
+- **Materials** come from the pipe's label, then the specification rules (below grade where
+  the legend's below-floor line type, an underground plan or the lowest floor says so), then
+  the project's material table.
+- **Vertical pipe** on one-storey jobs is worked out from heights (Settings, notes on the
+  drawings, a rough-in table), never from the drawing; lines still *height assumed* are
+  estimates.
+- **Couplings and hangers** are calculated from length, fittings and per-material rules, not
+  counted.
+
+The report's own *Limitations* section is generated by the app and may still carry older
+wording; use this list where they differ.
 
 ## 5. Sign-off
 
@@ -106,6 +128,7 @@ project's material settings by system and size), hangers (calculated, not counte
 | Client sponsor | | | |
 | Developer | | | |
 
-Thresholds agreed here are entered as the comparison settings
-(`PATCH /api/benchmarks/{id}` → `settings.accept_*`) so the report measures every later
-project against the same numbers.
+Thresholds agreed here are entered in the Compare tab (**Acceptance checklist** › **Edit
+thresholds**, stored as the comparison settings `settings.accept_*` of
+`PATCH /api/benchmarks/{id}`), so the report measures every later project against the same
+numbers.

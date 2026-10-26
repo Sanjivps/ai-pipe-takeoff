@@ -5,8 +5,12 @@
 //     node scripts/screenshots.js <outDir> <baseUrl> <projectId> <sheetId>
 //   User / admin guide and training set (docs/screenshots/guide/*.png):
 //     node scripts/screenshots.js --guide <outDir> <baseUrl> <projectId> <sheetId>
+//       [--riser-sheet=<P1.1 sheet id>] [--landlord=<set_landlord project id>]
 //
 // e.g. node scripts/screenshots.js ../docs/screenshots http://localhost:5173 <project> <P1.0A sheet>
+//
+// --riser-sheet adds riser-piece.png (a riser-diagram piece selected on P1.1 of set_basic);
+// --landlord adds sheets-reference.png (the sheet set_landlord leaves out of the takeoff).
 //
 // The guide set expects a fresh install (no user accounts yet) holding the synthetic demo set
 // (backend/tests/fixtures/generated/set_basic.pdf) with an Excel template and a manual takeoff
@@ -26,6 +30,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const guide = process.argv.includes('--guide');
+const option = (name) =>
+  process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? null;
+const riserSheetId = option('riser-sheet');
+const landlordId = option('landlord');
 const [outDir, base, projectId, sheetId] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 if (!sheetId) {
   console.error(
@@ -285,6 +293,26 @@ async function guideShots() {
   await go(`/projects/${empty.body.id}/sheets`, 4000);
   await shot('upload.png');
 
+  // --- A sheet stamped FOR REFERENCE ONLY starts out of the takeoff, with the reason.
+  if (landlordId) {
+    await go(`/projects/${landlordId}/sheets`, 5000);
+    await click(
+      `[...document.querySelectorAll('button')].find((b) => {
+        if (!/to check/.test(b.textContent)) return false;
+        let e = b;
+        for (let i = 0; i < 8 && e; i++) {
+          e = e.parentElement;
+          if (e && e.textContent.includes('MEP1.0') && !e.textContent.includes('P1.0A')) return true;
+        }
+        return false;
+      })`,
+      'MEP1.0 to check',
+    );
+    await sleep(800);
+    await shot('sheets-reference.png');
+    await press('Escape');
+  }
+
   // --- Review a sheet: the queue, a correction, drawing, calibration, count by example.
   await go(`/projects/${projectId}/sheets/${sheetId}`, 6000);
   await press('n');
@@ -335,6 +363,36 @@ async function guideShots() {
   }
   await press('Escape');
 
+  // --- A riser-diagram piece: what it runs between, and its length.
+  if (riserSheetId) {
+    const detail = await api('GET', `/sheets/${riserSheetId}`);
+    const drop = (detail.body.fittings || []).find(
+      (f) => f.riser && f.riser.kind === 'drop' && f.riser.top === 'overhead' && f.system === 'CW',
+    );
+    if (drop) {
+      await go(
+        `/projects/${projectId}/sheets/${riserSheetId}?highlight=${drop.id}&from=takeoff`,
+        6000,
+      );
+      // Bring the inspector's Vertical pipe section (from / to, length) into view.
+      await evaluate(`(() => {
+        const aside = document.querySelector('aside[aria-label="Selection"]');
+        const h = aside && [...aside.querySelectorAll('h2,h3,h4,button,p')].find(
+          (e) => e.textContent.trim() === 'Vertical pipe');
+        let box = h && h.parentElement;
+        while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)))
+          box = box.parentElement;
+        if (!box) return false;
+        box.scrollTop += h.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+        return true;
+      })()`);
+      await sleep(400);
+      await shot('riser-piece.png');
+    } else {
+      console.log('no cold water drop on the riser sheet: riser-piece.png skipped');
+    }
+  }
+
   // --- Takeoff: approve, exports.
   await go(`/projects/${projectId}/takeoff`, 5000);
   await clickButton('Approve takeoff');
@@ -353,9 +411,28 @@ async function guideShots() {
   await shot('takeoff-approved.png');
   await press('Escape');
 
+  // The Valves & specialties group of the takeoff table.
+  await evaluate(`(() => {
+    const el = [...document.querySelectorAll('button[aria-expanded]')].find((e) =>
+      e.textContent.trim().startsWith('Valves & specialties'));
+    if (el) window.scrollBy(0, el.getBoundingClientRect().top - 140);
+    return Boolean(el);
+  })()`);
+  await sleep(500);
+  await shot('takeoff-valves.png');
+
   // --- Settings, comparison, history.
   await go(`/projects/${projectId}/settings`, 5000);
   await shot('settings.png');
+  await evaluate(`(() => {
+    const p = [...document.querySelectorAll('p')].find((e) => e.textContent.trim() === 'Single-storey heights');
+    if (p) window.scrollBy(0, p.getBoundingClientRect().top - 72);
+    return Boolean(p);
+  })()`);
+  await sleep(400);
+  await shot('settings-heights.png');
+  await scrollToHeading('Hangers');
+  await shot('settings-hangers.png');
   await scrollToHeading('Excel template');
   await shot('settings-template.png');
 
