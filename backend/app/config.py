@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     #: Reading and drawing one sheet (the analysis job's reader process).
     PAGE_TIMEOUT_S: int = 300
     #: OCR / tracing of one sheet (the page-reading worker processes, ``OCR_WORKERS``).
-    OCR_PAGE_TIMEOUT_S: int = 900
+    OCR_PAGE_TIMEOUT_S: int = 1800
     #: Resident memory of each reader process (the job's reader and each page-reading
     #: worker); the server kills a reader that goes past it. In a container the limit used is
     #: at most 3/4 of the container's memory (:attr:`reader_memory_mb`), so one runaway reader

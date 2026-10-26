@@ -1497,7 +1497,7 @@ class ReadOptions:
     cache_dir: Optional[str] = None
     workdir: Optional[str] = None
     image_regions: bool = False  # see read_image_regions (setting OCR_IMAGE_REGIONS)
-    page_timeout_s: float = 900.0  # one page's reading on a worker (setting OCR_PAGE_TIMEOUT_S)
+    page_timeout_s: float = 1800.0  # one page's reading on a worker (setting OCR_PAGE_TIMEOUT_S)
     memory_mb: int = 6144  # each worker process (setting READER_MEMORY_MB)
     address_space_mb: int = 24576  # each worker process, Linux (setting READER_ADDRESS_SPACE_MB)
 

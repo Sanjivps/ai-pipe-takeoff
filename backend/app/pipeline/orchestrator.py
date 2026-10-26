@@ -589,7 +589,7 @@ def _read_options(doc_dir: Optional[Path] = None) -> "ocr_text.ReadOptions":
         scan_enabled=bool(getattr(settings, "SCAN_DETECTION", True)),
         cache_dir=str(storage.data_dir() / "ocr_cache"), workdir=str(doc_dir) if doc_dir else None,
         image_regions=bool(getattr(settings, "OCR_IMAGE_REGIONS", False)),
-        page_timeout_s=float(getattr(settings, "OCR_PAGE_TIMEOUT_S", 900)),
+        page_timeout_s=float(getattr(settings, "OCR_PAGE_TIMEOUT_S", 1800)),
         memory_mb=int(getattr(settings, "reader_memory_mb", getattr(settings, "READER_MEMORY_MB", 6144))),
         address_space_mb=int(getattr(settings, "READER_ADDRESS_SPACE_MB", 24576)),
     )
