@@ -340,8 +340,8 @@ AI off. Times are wall-clock with the image already built unless stated.
 | List off-site archives | `deploy/ctl.sh compose run --rm --no-deps --entrypoint rclone backup lsl offsite:estimator` | 1 s | no | Names, sizes, dates. |
 | Fetch | `deploy/ctl.sh fetch <archive>` | 2 s | no | Archive in the backups volume. |
 | Restore | `deploy/ctl.sh restore <archive>`, type `RESTORE` | 16 s + typing | ~8 s (502) | Safety backup, verify, restore, restart. Projects, sheets, sheet images, takeoff lines, history and accounts identical to before; the old admin password works, the fresh install's admin is gone. |
-| Upgrade | `deploy/ctl.sh upgrade` | UPGRADE_TIME | UPGRADE_DOWN | UPGRADE_RESULT |
-| Roll back | `deploy/ctl.sh rollback` | ROLLBACK_TIME | ROLLBACK_DOWN | ROLLBACK_RESULT |
+| Upgrade | `deploy/ctl.sh upgrade` (to a new commit) | 119 s (backup ~5 s, image build ~110 s) | ~5 s (502) | New revision running, old image kept as `previous`, data unchanged. |
+| Roll back | `deploy/ctl.sh rollback` | 9 s | ~6 s (502) | Previous revision running again, data unchanged. |
 
 Notes for whoever does this next:
 
@@ -356,6 +356,12 @@ Notes for whoever does this next:
   backup or monitoring settings included) recreates the app container, failing analyses that
   are running; and `up` after a `git pull` deploys the new code without the backup `upgrade`
   takes. Apply settings when nobody is analysing, and update with `upgrade`.
+* **A rollback lasts until the next `deploy/ctl.sh up` or `upgrade`**: both build the
+  checkout as it is, i.e. the version you rolled back from. Check out the previous release
+  (`git checkout <tag>`) before running either again.
+* **Every build re-installs the system and Python packages** (about 2 minutes, and it needs
+  the Debian and PyPI mirrors), even when only documentation changed, so plan ~2 min per
+  `upgrade` and keep a working internet connection for it.
 * `DOMAIN=localhost` style test installs: use a name under `.localhost` (Caddy's internal CA,
   nothing leaves the machine); `bootstrap.sh` refuses single-label names, so use the manual
   route. Ports 80/443 are fixed in `docker-compose.prod.yml` (a different port needs an
