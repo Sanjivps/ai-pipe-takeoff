@@ -8,7 +8,8 @@
 # point the domain's DNS A (and AAAA) record at this server. It then:
 #   1. installs Docker Engine + Compose from Docker's apt repository, unattended security
 #      updates, and (unless --no-firewall) a ufw firewall allowing only SSH, 80 and 443;
-#   2. adds a 4 GB swap file when the server has less than 8 GB RAM and no swap (--no-swap skips);
+#   2. adds a 4 GB swap file when the server has 8 GB RAM or less and no swap (--no-swap skips):
+#      two large sets analysed at once can fill the app's 6 GB limit (docs/OPERATIONS.md › Capacity);
 #   3. writes deploy/.env (domain, e-mail, first admin with a random password, a random
 #      health-check token) and deploy/.env.backup (off-site bucket keys, empty), readable by
 #      root only. Existing files are kept;
@@ -22,7 +23,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT/deploy/.env"
 DOMAIN="" EMAIL="" ADMIN="" ADMIN_NAME="Administrator" FIREWALL=1 SWAP=1
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die() { echo "error: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
@@ -81,9 +82,10 @@ if [ "$FIREWALL" -eq 1 ]; then
     ufw status | sed 's/^/    /'
 fi
 
-# Rounded: an "8 GB" server reports ~7.6 GiB of MemTotal and must not count as smaller.
+# Rounded (an "8 GB" server reports ~7.6 GiB of MemTotal). 8 GB servers get swap too: two
+# large drawing sets analysed at once took the app to its 6 GB limit in the capacity test.
 mem_gb=$(awk '/MemTotal/ {printf "%d", $2 / 1024 / 1024 + 0.5}' /proc/meminfo)
-if [ "$SWAP" -eq 1 ] && [ "$mem_gb" -lt 8 ] && [ -z "$(swapon --show --noheadings)" ]; then
+if [ "$SWAP" -eq 1 ] && [ "$mem_gb" -le 8 ] && [ -z "$(swapon --show --noheadings)" ]; then
     step "4 GB swap file (server has ${mem_gb} GB RAM)"
     fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
     grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
