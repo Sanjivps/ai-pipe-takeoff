@@ -293,14 +293,32 @@ def test_report_follows_phase_1_structure():
     md = report.to_markdown(title, blocks)
     for text in ("Missed items", "Possible false positives", "Ambiguous labels", "Repeated details",
                  "Manual takeoff lines not compared", "Scanned (image)", "Outlined (no text layer)", "Text layer",
-                 "Valves are not detected automatically", "1 scanned sheet:", "riser diagrams", "To confirm"):
+                 "Valves are detected from their symbols", "1 scanned sheet has nothing traced automatically",
+                 "riser diagrams", "To confirm"):
         assert text in md, text
+    # The limitations describe what the app does now (no stale "not detected yet" / "not from the specifications").
+    assert "not detected automatically" not in md and "not from the specifications" not in md
+    assert "Hangers and couplings are calculated by rule" in md and "specification sheets" in md
     assert "PIPE \\| INSULATION" in md  # table cells escape pipes
     assert "<script>" not in md and "<b>" not in md
     # Client-facing words: how the set was made, no in-app instructions, true minus signs.
     assert "Drawn in CAD (1), scanned (1), little linework (1); text readable on 1 of 3 sheets" in md
     assert "Open the sheet" not in md and "3 items are still flagged for review (P1: 3)." in md
     assert not re.search(r"(?<![\w-])-\d[\d,]*\.?\d*%", md)
+
+
+def test_report_limitations_traced_scans_and_assumed_heights():
+    inp = _report_input()
+    scan = _sheet("s1", None, raster=True, vector=False, scale=None).model_copy(
+        update={"counts": SheetCounts(pipes=12, pipe_ft=40.0)})
+    vertical = line("pipe", 9, system="CD", size=0.75, by_sheet={"P1": 9})
+    vertical.basis = "P1 keyed note: overhead piping 10'-0\" to MS rim 1'-0\", 9 LF (height assumed: enter the job's heights in Settings)"
+    inp.sheets = [inp.sheets[0], scan, inp.sheets[2]]
+    inp.takeoff.lines.append(vertical)
+    md = report.to_markdown(*report.build(inp))
+    assert "1 scanned sheet was traced from the image: every item found there is flagged for review" in md
+    assert "nothing traced automatically" not in md
+    assert "9.0 LF of vertical pipe uses assumed heights" in md
 
 
 def test_report_html_escapes_uploaded_text():

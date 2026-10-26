@@ -545,10 +545,18 @@ def _limitations(inp: ReportInput) -> list[Block]:
     c = inp.comparison
     items: list[str] = []
     raster = [s for s in inp.sheets if s.is_raster and not s.has_vector]
-    if raster:
+    traced = [s for s in raster if s.counts.pipes or s.counts.fittings or s.counts.fixtures]
+    untraced = [s for s in raster if s not in traced]
+    if traced:
         items.append(
-            f"{_plural(len(raster), 'scanned sheet')}: listed and available for manual takeoff (calibrate, draw, count); "
-            "automatic detection works on vector (CAD-exported) sheets."
+            f"{_plural(len(traced), 'scanned sheet was', 'scanned sheets were')} traced from the image: every item "
+            "found there is flagged for review, and at scan resolution (about 170 dpi) the trace is a starting point "
+            "the estimator checks and completes, not a finished takeoff."
+        )
+    if untraced:
+        items.append(
+            f"{_plural(len(untraced), 'scanned sheet has', 'scanned sheets have')} nothing traced automatically: "
+            "available for manual takeoff (calibrate, draw, count)."
         )
     outlined = [s for s in inp.sheets if text_kind(s, inp.sheet_text.get(s.id)).startswith(("Outlined", "Mostly"))]
     if outlined:
@@ -559,11 +567,23 @@ def _limitations(inp: ReportInput) -> list[Block]:
     nts = sum(1 for s in inp.sheets if any(v.kind in ("riser", "detail") for v in s.views))
     if nts:
         items.append(
-            f"{_plural(nts, 'sheet carries', 'sheets carry')} riser diagrams or details: these are not measured "
-            "(not to scale) and not counted twice."
+            f"{_plural(nts, 'sheet carries', 'sheets carry')} riser diagrams or details: they are not to scale, so "
+            "their pipe is not measured and plan pipe is not counted twice. Vertical pipe is measured floor to floor "
+            "from riser marks and level elevations; on a single-storey job it is read from the riser diagrams with "
+            "heights from the project settings, and riser-only fittings found there are listed on their own."
         )
-    if any(r.category == "valve" and r.ours == 0 for r in c.rows):
-        items.append("Valves are not detected automatically yet; count them with the count tools or by example.")
+    assumed = [ln for ln in inp.takeoff.lines if "height assumed" in (ln.basis or "")]
+    if assumed:
+        lf = sum(ln.quantity for ln in assumed if ln.unit == "LF")
+        items.append(
+            f"{_num(lf, 1)} LF of vertical pipe uses assumed heights (piping elevation, roof, depth below the slab "
+            "or fixture rough-in) until the job's heights are entered in the project settings."
+        )
+    if any(r.category == "valve" and r.ours == 0 and r.theirs for r in c.rows):
+        items.append(
+            "Valves are detected from their symbols on the pipe; a valve drawn with a symbol the set's legend does "
+            "not explain can be missed: count it with the count tools or by example."
+        )
     no_scale = [s for s in inp.sheets if s.included and s.status == "ready" and not s.scale.pts_per_ft and not s.scale.nts]
     if no_scale:
         items.append(
@@ -571,8 +591,10 @@ def _limitations(inp: ReportInput) -> list[Block]:
             "length until the sheet is calibrated."
         )
     items += [
-        "Pipe material comes from the project’s material settings by system and size, not from the specifications.",
-        "Hangers are calculated from pipe length and spacing, not counted.",
+        "Pipe material comes from the drawing’s pipe labels, the specification sheets and the legend’s below-floor "
+        "line type where the set gives them; otherwise from the project’s material settings by system and size.",
+        "Hangers and couplings are calculated by rule (hangers from pipe length and spacing, couplings per stick and "
+        "fitting end for each material), not counted on the drawings.",
         "Results describe this drawing set only; they are not an accuracy guarantee for other sets.",
         "The estimator reviews and approves every takeoff; the tool flags uncertainty instead of inventing quantities.",
     ]
