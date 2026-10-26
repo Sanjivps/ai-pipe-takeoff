@@ -400,7 +400,8 @@ function SummaryCard({
                 value={needsFt}
                 format={lf}
                 unit="LF"
-                note={`${lf(summary.confirmed_pipe_ft ?? pipe.measured - needsFt)} LF confirmed; ${pluralize(needsLines, 'line')} to complete`}
+                // short enough not to truncate beside four other tiles (1440 px): lines first
+                note={`${pluralize(needsLines, 'line')} · ${lf(summary.confirmed_pipe_ft ?? pipe.measured - needsFt)} LF confirmed`}
               />
             ) : needsLines > 0 ? (
               // only counted items (an elbow's angle, a fixture's type): no pipe to call unconfirmed

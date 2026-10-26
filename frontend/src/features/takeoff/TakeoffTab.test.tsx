@@ -272,7 +272,7 @@ describe('TakeoffTab', () => {
     });
     renderRoute(URL);
     await screen.findByLabelText('Takeoff totals');
-    expect(tile('Needs data')).toHaveTextContent('25 LF190 LF confirmed; 1 line to complete');
+    expect(tile('Needs data')).toHaveTextContent('25 LF1 line · 190 LF confirmed');
     expect(screen.getByText('Needs data: no system')).toBeInTheDocument();
   });
 
