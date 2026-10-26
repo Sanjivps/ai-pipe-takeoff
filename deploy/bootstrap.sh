@@ -81,7 +81,8 @@ if [ "$FIREWALL" -eq 1 ]; then
     ufw status | sed 's/^/    /'
 fi
 
-mem_gb=$(awk '/MemTotal/ {printf "%d", $2 / 1024 / 1024}' /proc/meminfo)
+# Rounded: an "8 GB" server reports ~7.6 GiB of MemTotal and must not count as smaller.
+mem_gb=$(awk '/MemTotal/ {printf "%d", $2 / 1024 / 1024 + 0.5}' /proc/meminfo)
 if [ "$SWAP" -eq 1 ] && [ "$mem_gb" -lt 8 ] && [ -z "$(swapon --show --noheadings)" ]; then
     step "4 GB swap file (server has ${mem_gb} GB RAM)"
     fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
@@ -96,8 +97,9 @@ if [ ! -f "$ENV_FILE" ]; then
     token="$(openssl rand -hex 24)"
     cp "$ROOT/deploy/env.example" "$ENV_FILE"
     chmod 600 "$ENV_FILE"
-    set_var() {  # key value (value must not contain '|')
-        if grep -q "^$1=" "$ENV_FILE"; then sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"; else echo "$1=$2" >> "$ENV_FILE"; fi
+    set_var() {  # key value (value must not contain '|'; '&' and '\' are escaped for sed)
+        local v; v="$(printf '%s' "$2" | sed 's/[\\&]/\\&/g')"
+        if grep -q "^$1=" "$ENV_FILE"; then sed -i "s|^$1=.*|$1=$v|" "$ENV_FILE"; else echo "$1=$2" >> "$ENV_FILE"; fi
     }
     set_var DOMAIN "$DOMAIN"
     set_var ACME_EMAIL "$EMAIL"
@@ -108,6 +110,13 @@ if [ ! -f "$ENV_FILE" ]; then
 else
     echo "deploy/.env exists: keeping it"
     DOMAIN="$(sed -n 's/^DOMAIN=//p' "$ENV_FILE" | tail -n 1)"
+    # A first run that stopped early (build or start failed) left the admin password in
+    # deploy/.env: finish that job now (check the account, print the sign-in, remove it).
+    password="$(sed -n 's/^ADMIN_PASSWORD=//p' "$ENV_FILE" | tail -n 1)"
+    if [ -n "$password" ]; then
+        FIRST_RUN=1
+        ADMIN="$(sed -n 's/^ADMIN_EMAIL=//p' "$ENV_FILE" | tail -n 1)"
+    fi
 fi
 if [ ! -f "$ROOT/deploy/.env.backup" ]; then
     # Off-site bucket keys and the heartbeat URL: loaded by the backup service only.
