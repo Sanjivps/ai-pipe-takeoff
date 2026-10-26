@@ -23,8 +23,9 @@ Scaling).
 Uploaded drawings are never parsed inside that process. PDFium, qpdf and the OCR read them in
 child processes (`backend/app/sandbox.py`) with time and memory limits: a short-lived one for
 the upload check, one reader per running analysis (sheets are read and drawn there), the
-shared page-reading pool (`OCR_WORKERS`) and a short-lived one for each marked-up PDF export. A file that crashes, hangs or floods a reader fails
-its sheet or its analysis with a message (see 4.10); the API and other users' jobs carry on.
+shared page-reading pool (`OCR_WORKERS`) and a short-lived one for each marked-up PDF
+export. A file that crashes, hangs or floods a reader fails its sheet, its analysis or its
+export with a message (see 4.10); the API and other users' jobs carry on.
 `ps` inside the container therefore shows several `python` processes while analyses run.
 
 ## 2. Monitoring
