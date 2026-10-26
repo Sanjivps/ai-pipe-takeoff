@@ -42,8 +42,13 @@ risers, details) have no length.
 ## Data flow
 
 ```
-upload PDF ─► documents row + job ─► worker: orchestrator.analyze_document()
+upload PDF ─► upload check (page count, password) in a short-lived child process
+           ─► documents row + job ─► worker thread: orchestrator.analyze_document()
   1. pdf_extract.extract_document(..., keep_geometry=False, page_hook=…)
+                                         runs in the job's reader process (app/sandbox.py
+                                           Worker, PAGE_TIMEOUT_S per sheet, READER_MEMORY_MB);
+                                           a sheet that crashes, hangs or floods it is shown
+                                           blank with a warning and the reader restarts
                                          → geometry-free PageData stubs (+ PNG renders, the
                                            page cache cache/page_NNN.json.gz, PageData.warnings);
                                            sheet rows created at once. Every later step loads
@@ -55,8 +60,9 @@ upload PDF ─► documents row + job ─► worker: orchestrator.analyze_docume
                                            single-stroke SHX linework likewise
                                            (stroke_text.recover_stroked_text); a scanned page is
                                            traced (raster_extract.trace_raster_page). Pages are
-                                           read on OCR_WORKERS worker processes while extraction
-                                           goes on and written back to the page cache;
+                                           read on OCR_WORKERS worker processes (a sandbox
+                                           WorkerPool, OCR_PAGE_TIMEOUT_S per sheet) while
+                                           extraction goes on and written back to the page cache;
                                            the outlines / strokes it replaces leave the geometry
   2. sheet_meta.analyze_sheet_meta()     → sheet number / title / discipline / type
      (+ llm.classify_sheet only for scans / unreadable title blocks)
@@ -122,15 +128,28 @@ do next; exception types and other technical detail go to the server log only (a
 detector step becomes "Automatic analysis could not finish <step> on this sheet …").
 
 **Abuse limits.** Uploads are refused above `MAX_UPLOAD_MB` (streamed, 413) and above
-`MAX_PAGES` pages (page tree only, read under `PDF_LOCK` at upload, 413). Pages are
+`MAX_PAGES` pages (page tree only, read at upload in a short-lived child process with
+`UPLOAD_CHECK_TIMEOUT_S` / `UPLOAD_CHECK_MEMORY_MB`, 413; a file that crashes or hangs it is
+refused with 422). Pages are
 processed one at a time; a page with more than `MAX_DRAWINGS_PER_PAGE` drawing items or
 `MAX_SEGMENTS_PER_PAGE` segments keeps no geometry and goes to the manual tools, a page with
 more than `MAX_TEXTS_PER_PAGE` text spans keeps the first ones (both with a sheet warning),
 and huge pages are rendered at a lower dpi (`MAX_RENDER_PIXELS`). None of these fails the job.
 
-PDFium is not thread-safe: every PDF engine call (extraction, upload inspection, sheet
-crops for the LLM, marked-PDF export) runs under `pdf_extract.PDF_LOCK` (the re-entrant
-`pdf_engine.PDF_LOCK`).
+**Reader processes** (`app/sandbox.py`, docs/OPERATIONS.md › 4.10). The server process never
+opens an uploaded PDF: PDFium, qpdf and the OCR run in spawned children with a wall-clock
+limit, a resident-memory watch (`READER_MEMORY_MB`, at most 3/4 of the container's memory),
+an address-space cap on Linux (`READER_ADDRESS_SPACE_MB`), no core dumps and
+`oom_score_adj=1000`: `run_isolated` for one call (upload check, marked-up PDF export with
+`EXPORT_PDF_TIMEOUT_S`), `Worker` for a job's page extraction, `WorkerPool` for the shared page
+reading / OCR. Only plain data crosses the boundary (page geometry goes through the page
+cache). The `MAX_FAILED_PAGES`-th failed sheet ends the job. Each job carries a `StopToken`:
+`POST /jobs/{id}/cancel` (the Stop button) or `JOB_TIMEOUT_MIN` stops it at its next progress
+report or wait on a child, and that child is killed. Not isolated: the DXF analysis (`ezdxf`, pure Python)
+and the detection steps on already-read pages, which run in the job thread.
+
+PDFium is not thread-safe: inside each process every PDF engine call runs under
+`pdf_extract.PDF_LOCK` (the re-entrant `pdf_engine.PDF_LOCK`).
 
 ## Module map
 
@@ -171,7 +190,7 @@ the orchestrator is the only pipeline file that touches the database.
 
 | File | Purpose |
 |---|---|
-| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `OCR_ENABLED` (1), `OCR_DPI` (300), `OCR_WORKERS` (0 = automatic), `SCAN_DETECTION` (1), `DETECTOR_MODEL` (empty = automatic), `DETECTOR_AUTO_COUNT` (0: detector finds are review suggestions, not counted until accepted), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS` (empty), `PUBLIC_ORIGIN`, `CONTENT_SECURITY_POLICY`, `WORKERS` (2), `AUTH_REQUIRED` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_DAYS` / `SESSION_COOKIE_SECURE` / `LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES` (accounts, docs/DEPLOYMENT.md), `APP_PASSWORD` (legacy HTTP Basic while no account exists), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md), the monitoring ones by `observability.OpsSettings`; see [Settings reference](#settings-reference) |
+| `config.py` | `Settings` (pydantic-settings): `DATA_DIR`, `DATABASE_URL`, `ANTHROPIC_API_KEY`, `LLM_MODEL` (empty = per-task routing, see `docs/LLM.md`), `RENDER_DPI` (150), `OCR_ENABLED` (1), `OCR_DPI` (300), `OCR_WORKERS` (0 = automatic), `SCAN_DETECTION` (1), `DETECTOR_MODEL` (empty = automatic), `DETECTOR_AUTO_COUNT` (0: detector finds are review suggestions, not counted until accepted), `MAX_UPLOAD_MB` (200), `MAX_PAGES` (500), `CORS_ORIGINS` (empty), `PUBLIC_ORIGIN`, `CONTENT_SECURITY_POLICY`, `WORKERS` (2), the reader-process limits (`UPLOAD_CHECK_TIMEOUT_S` 60, `UPLOAD_CHECK_MEMORY_MB` 2048, `PAGE_TIMEOUT_S` 300, `OCR_PAGE_TIMEOUT_S` 1800, `READER_MEMORY_MB` 6144 and `reader_memory_mb` capped at 3/4 of the container, `READER_ADDRESS_SPACE_MB` 24576, `MAX_FAILED_PAGES` 5, `JOB_TIMEOUT_MIN` 240, `EXPORT_PDF_TIMEOUT_S` 600), `AUTH_REQUIRED` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_DAYS` / `SESSION_COOKIE_SECURE` / `LOGIN_MAX_FAILURES` / `LOGIN_LOCKOUT_MINUTES` (accounts, docs/DEPLOYMENT.md), `APP_PASSWORD` (legacy HTTP Basic while no account exists), `ALLOWED_HOSTS` (Host header allow-list), `API_DOCS` (1), `FRONTEND_DIST`. The other `LLM_*` settings are read by `llm.py` (docs/LLM.md), the monitoring ones by `observability.OpsSettings`; see [Settings reference](#settings-reference) |
 | `observability.py` | `OpsSettings` (`LOG_FORMAT`, `LOG_LEVEL`, `LOG_REQUESTS`, `SENTRY_*`, `HEALTH_TOKEN`, `BACKUP_DIR`, disk and queue thresholds), `setup(app)`: JSON logging (`JsonFormatter`), `RequestLogMiddleware` (one line per request, `X-Request-ID`), optional Sentry (`init_sentry`; no request bodies, cookies or emails) |
 | `services/health.py`, `schemas_ops.py` | deep health check `report(details=)` for `GET /api/health?deep=1`: `database`, `disk`, `ocr`, `jobs`, `backups`, `ai` checks (ok / warn / fail, 503 on fail); `schemas_ops.py` also holds the count-by-example job models |
 | `schemas_views.py` | reference-only views (`ViewOut.reference`: enlarged-plan areas, a second plan of the same rooms) and the takeoff rule for them (`reference_view_ids`, `fixture_repeats`) |
@@ -189,7 +208,10 @@ the orchestrator is the only pipeline file that touches the database.
 | `schemas_exports.py`, `services/exports.py`, `api/exports.py` | client Excel template (`ExportTemplate` on `ProjectSettings.export_template`, `ExportTemplateInfo`, `ExportTemplateUpdate`); `services/exports.py`: `export_csv(..., detail="lines"\|"items", comments=True)`, `export_xlsx(..., template=False)`, `attach_approval(...)` (the takeoff route's approval, for exports), template upload / describe / update / delete. `services/takeoff.build` blanks every cost unless `ProjectSettings.show_pricing` |
 | `models_benchmark.py`, `schemas_benchmark.py`, `services/benchmarks.py`, `api/benchmarks.py` | validation against an estimator's manual takeoff (`benchmarks` table: file name, column `mapping`, lines read, `settings`); upload, mapping edits (the stored file is read again), comparison with the current takeoff, correction effort (`audit_events` when present, else item status), comparison report (with per-sheet text statistics from the page cache, cached in `benchmarks/sheet_text.json`) and comparison workbook — see `docs/API.md` and `docs/ACCEPTANCE.md` |
 | `storage.py` | file layout helpers (below) |
-| `jobs.py` | worker pool: `submit(job_id, fn)`, progress updates, crash-safe status |
+| `jobs.py` | worker pool: `submit(job_id, fn)`, progress updates, crash-safe status; `cancel(job_id)` (the Stop button) and the `JOB_TIMEOUT_MIN` deadline through a `sandbox.StopToken`; a stopped job ends as failed with message `Stopped` |
+| `sandbox.py`, `pipeline/upload_check.py` | child processes for work on uploaded files: `run_isolated`, `Worker`, `WorkerPool`, `Limits`, `StopToken` / `stop_scope`; `SandboxError` subclasses carry a reason for the estimator (see Reader processes above) |
+| `security_headers.py` | Content-Security-Policy (`CONTENT_SECURITY_POLICY`), Permissions-Policy, COOP, nosniff, Referrer-Policy and X-Frame-Options on every response (docs/DEPLOYMENT.md › Browser security headers) |
+| `services/history_admin.py` | install-wide history events with no project: Excel template and manual-takeoff changes, account changes, sign-ins / sign-outs / failed sign-ins / lockouts, deleted projects (`GET /users/history?kind=accounts,sign_ins,projects`) |
 | `api/*.py` | routers per resource (see `docs/API.md`) |
 | `main.py` | app factory, routers, CORS, sign-in (`auth.middleware.AuthMiddleware`), trusted hosts, gzip for responses over 1 KB, optional API docs, SPA fallback in prod |
 | `auth/` | user accounts: `models` (`users`, `auth_sessions`), `passwords` (Argon2id), `service` (sign-in mode, lockout, sessions, user management), `middleware` (sets `request.state.user` = `AuthUser(id, email, name, role)` or None on every request; sign-in, CSRF origin check, an account on a temporary password reaches only the sign-in endpoints until it sets its own, viewers read-only), `schemas`, `cli` (`python -m app.auth.cli` account recovery); routers `api/auth.py`, `api/users.py` |
@@ -207,7 +229,7 @@ the DB, converts rows to `SheetOut`/`PipeOut`/… and calls these.
 | `catalog.py` | `default_materials() -> list[MaterialRule]`; `material_for(system: str, size_in: float \| None, rules: list[MaterialRule]) -> MaterialRule \| None`; `find_rule_by_material(material, rules, system)` (a material the catalog does not list but `pipeline.materials` knows gets its standard stick length, unpriced) |
 | `compute.py` | `build_takeoff(project_id: str, sheets: list[SheetOut], pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut], settings: ProjectSettings, include_existing: bool \| None = None, *, filenames: Mapping[str, str] \| None = None) -> Takeoff` — only `included` sheets count; auto-detected pipe, fittings and fixtures in `riser`/`detail` views are ignored (hand-drawn ones count); pipes with `length_ft is None` are excluded with a warning; sheets sharing a number are labelled with their file name (`sheet_labels`); warnings list what the estimator still has to check (flagged items, unreviewed sheets, fittings off their pipe) |
 | `vertical.py` | Called by `compute`: `riser_lines(...)` (vertical pipe per riser floor to floor as pipe lines with `item_type="riser"` and a `basis`; elevations from the project settings first, then the drawings, then the typical floor height; untagged marks in riser / reference views left out; material from the riser diagram's label family or the above-grade plan pipe), `coupling_lines(...)` (per material / system / size of new work: `ceil(LF / stick)` plus one per fitting end for no-hub rules; `item_type="coupling"` with the derivation in `basis`), `riser_report(...)` (`GET /projects/{pid}/risers`) |
-| `export.py` | `to_csv(t: Takeoff, *, pricing: bool = True, comment_lines: Sequence[str] = ()) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut], filenames=None, *, pricing: bool = True, item_rows=None, approval=None) -> bytes` (no cost columns without pricing; approval stamp on Summary row 3; Items tab when `item_rows` is given); `add_items_tab(wb, rows, title="Items")`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → converted to unrotated page space before drawing; pages are copied with pikepdf and marked up through `app/pdfdraw.py`). XLSX tabs: Summary, Pipe, Fittings, Fixtures, Hangers, By Sheet (per-sheet quantities from `TakeoffLine.by_sheet`), Sheets (index), Items (source references) |
+| `export.py` | `to_csv(t: Takeoff, *, pricing: bool = True, comment_lines: Sequence[str] = ()) -> bytes`; `to_xlsx(t: Takeoff, project_name: str, sheets: list[SheetOut], filenames=None, *, pricing: bool = True, item_rows=None, approval=None) -> bytes` (no cost columns without pricing; approval stamp on Summary row 3; Items tab when `item_rows` is given); `add_items_tab(wb, rows, title="Items")`; `@dataclass MarkedPage(pdf_path: str, page_index: int, sheet: SheetOut, pipes: list[PipeOut], fittings: list[FittingOut], fixtures: list[FixtureOut])`; `to_marked_pdf(pages: list[MarkedPage], takeoff: Takeoff, project_name: str) -> bytes` (summary page + original pages with colored overlays and a legend; overlays are display-space → converted to unrotated page space before drawing; pages are copied with pikepdf and marked up through `app/pdfdraw.py`; `services/takeoff.py` runs it in a child process with `EXPORT_PDF_TIMEOUT_S`, ~2 s to start). XLSX tabs: Summary, Pipe, Fittings, Valves & Specialties, Fixtures, Hangers, By Sheet (per-sheet quantities from `TakeoffLine.by_sheet`), Sheets (index), Items (source references) |
 | `export_items.py` | `item_rows(t, sheets, pipes, fittings, fixtures, settings, include_existing=None, filenames=None) -> list[ItemRow]` — every counted drawing item with its takeoff line (from `TakeoffLine.item_refs`, else derived with the engine's own rules), sheet, location (ft from the sheet's top-left with its scale, else points), view, status, confidence, source; `items_csv(rows, comment_lines)`; `write_items_sheet(...)` |
 | `export_template.py` | client Excel templates: `load_template(bytes)` (refuses .xls / macros / non-workbooks, lists what is not kept), `detect_layout(wb)` / `detect_columns(headers)` (fuzzy header matching), `data_block(ws, start_row)` (rows before the totals / footer), `fill_template(bytes, ExportTemplate, Takeoff, FillContext, extra_sheets=None) -> bytes` (inserts rows above the footer keeping formulas, merges, names, validation, conditional formats, drawings, tables and print setup consistent), `preview_rows(...)` |
 | `report.py` | `approval_stamp(approval) -> ApprovalStamp` (`APPROVED by … on …` / `DRAFT — not approved` / `CHANGED SINCE APPROVAL — …`), `without_pricing(t)`, `is_priced(t)` |
@@ -277,6 +299,7 @@ Environment variables, read from the process environment or `backend/.env` (prod
 | Limits and workers | `MAX_UPLOAD_MB` [200], `MAX_PAGES` [500], `WORKERS` [2] documents analyzed at once, `RENDER_DPI` [150], `FIND_SIMILAR_WORKERS` [3] threads for project-wide count-by-example |
 | Text recovery and scans | `OCR_ENABLED` [1], `OCR_DPI` [300], `OCR_WORKERS` [0 = min(4, CPUs - 2)] page-reading processes, `OCR_THREADS` [0 = CPUs / workers] onnxruntime threads per process (CPUs = `ocr_text.cpu_budget()`: the host's cores narrowed by the container's CPU quota), `SCAN_DETECTION` [1] trace scanned sheets (0 = scans left for manual takeoff) |
 | Symbol detector | `DETECTOR_MODEL` [empty = `$DATA_DIR/models/symbol_detector.onnx`, then `backend/models/symbol_detector.onnx`]; no model = detector off. An installed model's detections (score ≥ 0.5) are added to scanned sheets as review suggestions (source `detector`), left out of the takeoff until accepted; `DETECTOR_AUTO_COUNT` [false] counts them right away (docs/DETECTOR.md) |
+| Reader processes (docs/OPERATIONS.md › 4.10) | `UPLOAD_CHECK_TIMEOUT_S` [60], `UPLOAD_CHECK_MEMORY_MB` [2048], `PAGE_TIMEOUT_S` [300], `OCR_PAGE_TIMEOUT_S` [1800], `READER_MEMORY_MB` [6144; at most 3/4 of the container's memory], `READER_ADDRESS_SPACE_MB` [24576; Linux], `MAX_FAILED_PAGES` [5], `JOB_TIMEOUT_MIN` [240; 0 = none], `EXPORT_PDF_TIMEOUT_S` [600] |
 | CAD | `DWG_CONVERTER` [found on `PATH`: `ODAFileConverter` or `dwg2dxf`] |
 | Access | `AUTH_REQUIRED` [auto], `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME`, `SESSION_DAYS` [14], `SESSION_COOKIE_SECURE` [auto], `LOGIN_MAX_FAILURES` [5], `LOGIN_LOCKOUT_MINUTES` [15], `APP_PASSWORD` (legacy), `ALLOWED_HOSTS` [`localhost,127.0.0.1,[::1]`], `PUBLIC_ORIGIN`, `CORS_ORIGINS` [empty], `CONTENT_SECURITY_POLICY` [built-in, `app/security_headers.py`], `API_DOCS` [1] |
 | AI assists | `ANTHROPIC_API_KEY`, `LLM_DISABLED`, `LLM_MAX_CALLS_PER_DOC` [40], `LLM_MAX_CALLS_PER_DAY` [300], `LLM_MODEL_<TASK>` / `LLM_EFFORT_<TASK>` and the operational `LLM_*` settings (docs/LLM.md) |
@@ -301,8 +324,9 @@ plastic one per stick).
   limits, health check), Caddy in front (automatic HTTPS for `DOMAIN`, HSTS, request-size limit)
   and a backup container (`deploy/backup/backup-loop.sh`: nightly `scripts/backup.py`, verified
   archives, optional rclone off-site copy, heartbeat URL, `last-run.json` for the health check);
-  PostgreSQL is an optional compose profile. `deploy/ctl.sh` covers status, logs, backup,
-  restore, upgrade and rollback.
+  PostgreSQL is an optional compose profile. `deploy/ctl.sh` covers `up` (applies settings;
+  refuses code the image was not built from), status, logs, backup / backups / offsite / fetch,
+  restore, `releases`, `upgrade [<tag>]` (release tags) and `rollback` (image and code).
 * **Monitoring** (docs/OPERATIONS.md): `GET /api/health` for uptime pingers, `?deep=1` for the
   per-check report (503 on `fail`; details for admins, loopback callers or `X-Health-Token`),
   structured logs with request ids, optional Sentry.
@@ -316,7 +340,8 @@ plastic one per stick).
   (`LLM_DISABLED=1`; real-set tests skip because `samples/` is not in the repository),
   migrations / accounts / history tests on PostgreSQL 17 (`tests.postgres_plugin`),
   `check_accuracy.py` against the committed baseline, frontend typecheck / lint / tests / build,
-  `generate_licenses.py --check`, Docker image build plus a smoke test (health, deep health,
+  `generate_licenses.py --check`, the dependency audit (`pip-audit` on the Python requirements,
+  `npm audit --omit=dev --audit-level=high` on the web app; `scripts/ci_local.sh audit`), Docker image build plus a smoke test (health, deep health,
   `python -m app.db check`, one backup) and validation of the compose files, Caddyfile and shell scripts.
   `.github/dependabot.yml` opens weekly pip / npm and monthly Actions / Docker update PRs.
 

@@ -328,7 +328,7 @@ real drawing set needs it):
 | `OCR_PAGE_TIMEOUT_S` | `1800` | OCR or tracing of one sheet (the client's heaviest sheet takes over 6 minutes). |
 | `READER_MEMORY_MB` | `6144` | Memory of each reading process; in a container at most 3/4 of `APP_MEMORY` (4,608 MB on `6g`). |
 | `READER_ADDRESS_SPACE_MB` | `24576` | Address space of each reading process (Linux); keep it far above `READER_MEMORY_MB`. |
-| `MAX_FAILED_PAGES` | `5` | Sheets of one file that may fail before the whole analysis stops. |
+| `MAX_FAILED_PAGES` | `5` | Failed sheets in one file at which the whole analysis stops. |
 | `JOB_TIMEOUT_MIN` | `240` | A whole analysis (0 = no limit). |
 | `EXPORT_PDF_TIMEOUT_S` | `600` | The marked-up PDF export. |
 
