@@ -280,7 +280,7 @@ function SettingsForm({ projectId, saved }: { projectId: string; saved: ProjectS
               onCheckedChange={(v) => set('use_llm', v)}
               disabled={llmUnavailable || readOnly}
               label="Use AI assist when analyzing drawings"
-              description="While drawings are analyzed: reads the title block of scanned or unclear sheets, legends and fixture schedules the parser cannot read, and specification sections whose pipe material it cannot turn into rules. Pipe, fittings and labels are read without it. Applies the next time drawings are analyzed."
+              description="While drawings are analyzed: reads the title block of scanned or unclear sheets, legends and fixture schedules the app can’t read on its own, and specification sections whose pipe material it can’t turn into rules. Pipe, fittings and labels are read without it. Applies the next time drawings are analyzed."
             />
             {llmUnavailable ? <AiAssistOff isAdmin={isAdmin} reason={llmReason} /> : null}
           </div>
