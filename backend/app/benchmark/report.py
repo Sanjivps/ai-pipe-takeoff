@@ -136,7 +136,7 @@ def _status(s: str) -> str:
 
 def _sheet_kind(s: SheetOut) -> str:
     if s.is_raster and s.has_vector:
-        return "Mixed"
+        return "Scanned (traced)"
     if s.is_raster:
         return "Scanned (image)"
     if s.has_vector:
@@ -145,7 +145,9 @@ def _sheet_kind(s: SheetOut) -> str:
 
 
 def text_kind(s: SheetOut, t: Optional[SheetText]) -> str:
-    if s.is_raster and not s.has_vector:
+    if s.is_raster and s.has_vector:  # traced from its image: no text layer, its text read from the picture
+        return "Read from the image"
+    if s.is_raster:
         return "None (image only)"
     if t is None:
         return "Not checked"
@@ -260,13 +262,14 @@ _KIND_WORDS = {
     "Vector": "drawn in CAD",
     "Vector, little linework": "little linework",
     "Scanned (image)": "scanned",
-    "Mixed": "scanned with CAD linework",
+    "Scanned (traced)": "scanned, traced from the image",
 }
 
 
 #: How readable each sheet's text is, in plain words.
 _TEXT_WORDS = {
     "None (image only)": "image only, no text",
+    "Read from the image": "text read from the scanned image",
     "Outlined (no text layer)": "text drawn as outlines",
     "Mostly outlined (very little text)": "text mostly drawn as outlines",
     "Outlined SHX text, read from CAD comments": "CAD (SHX) text read from comments",
@@ -544,14 +547,15 @@ def _effort(c: Comparison) -> list[Block]:
 def _limitations(inp: ReportInput) -> list[Block]:
     c = inp.comparison
     items: list[str] = []
-    raster = [s for s in inp.sheets if s.is_raster and not s.has_vector]
-    traced = [s for s in raster if s.counts.pipes or s.counts.fittings or s.counts.fixtures]
-    untraced = [s for s in raster if s not in traced]
+    # A scan traced from its image keeps is_raster and gets has_vector (app.pipeline.raster_extract);
+    # one that could not be traced has no linework, so nothing on it is detected.
+    traced = [s for s in inp.sheets if s.is_raster and s.has_vector]
+    untraced = [s for s in inp.sheets if s.is_raster and not s.has_vector]
     if traced:
         items.append(
             f"{_plural(len(traced), 'scanned sheet was', 'scanned sheets were')} traced from the image: every item "
-            "found there is flagged for review, and at scan resolution (about 170 dpi) the trace is a starting point "
-            "the estimator checks and completes, not a finished takeoff."
+            "found there is flagged for review, and at scan resolution the trace is a starting point the estimator "
+            "checks and completes, not a finished takeoff."
         )
     if untraced:
         items.append(

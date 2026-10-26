@@ -309,7 +309,8 @@ def test_report_follows_phase_1_structure():
 
 def test_report_limitations_traced_scans_and_assumed_heights():
     inp = _report_input()
-    scan = _sheet("s1", None, raster=True, vector=False, scale=None).model_copy(
+    # a traced scan keeps is_raster and gets has_vector (app.pipeline.raster_extract)
+    scan = _sheet("s1", None, raster=True, vector=True, scale=None).model_copy(
         update={"counts": SheetCounts(pipes=12, pipe_ft=40.0)})
     vertical = line("pipe", 9, system="CD", size=0.75, by_sheet={"P1": 9})
     vertical.basis = "P1 keyed note: overhead piping 10'-0\" to MS rim 1'-0\", 9 LF (height assumed: enter the job's heights in Settings)"
@@ -317,8 +318,13 @@ def test_report_limitations_traced_scans_and_assumed_heights():
     inp.takeoff.lines.append(vertical)
     md = report.to_markdown(*report.build(inp))
     assert "1 scanned sheet was traced from the image: every item found there is flagged for review" in md
-    assert "nothing traced automatically" not in md
+    assert "nothing traced automatically" not in md and "170 dpi" not in md
     assert "9.0 LF of vertical pipe uses assumed heights" in md
+    assert "Scanned (traced)" in md and "Read from the image" in md
+    # a scan that could not be traced is not called traced, even with items drawn on it by hand
+    inp.sheets[1] = scan.model_copy(update={"has_vector": False})
+    md = report.to_markdown(*report.build(inp))
+    assert "1 scanned sheet has nothing traced automatically" in md and "traced from the image:" not in md
 
 
 def test_report_html_escapes_uploaded_text():
