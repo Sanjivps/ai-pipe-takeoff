@@ -12,7 +12,8 @@ Two kinds of install appear below:
 
 - **Production install** (the deploy kit in `deploy/`: one server, HTTPS through Caddy,
   nightly backups). Settings live in `deploy/.env`; apply a change with `deploy/ctl.sh up`
-  (it restarts the app, so it asks first while analyses are running).
+  (it restarts the app, so it asks first while analyses are running; `up` applies settings
+  only, new code goes in with `upgrade`).
   Commands run from the checkout on the server, e.g. `/opt/estimator`.
 - **Other installs** (a laptop with `make dev`, plain `docker compose up`). Settings live in
   `backend/.env`; restart the app after a change.
@@ -33,8 +34,8 @@ Open your name in the top-right corner > **Manage users**.
 
 | Role | Can |
 |---|---|
-| **Admin** | Everything, plus managing users. Keep at least two admins so one can always reset the other. |
-| **Estimator** | Add drawings, review and edit takeoffs, approve, export, compare with manual takeoffs. |
+| **Admin** | Everything, plus managing users, deleting projects and reading the install's **Activity**. Keep at least two admins so one can always reset the other. |
+| **Estimator** | Add drawings, review and edit takeoffs, approve, export, compare with manual takeoffs, stop an analysis. Not delete a project: the project's menu shows *Delete project (admins only)*, and the server refuses it (*Only an admin can delete a project. Ask an admin to delete it.*). |
 | **View only** | Read and export only (project managers, owners, auditors). Every editing control is hidden, the sheet viewer shows a **View only** badge, and the server refuses any change from a view-only account whatever tool is used. |
 
 The role list on the Users page and the **i** next to *Role* say the same.
@@ -84,14 +85,32 @@ cd backend
 deleted, so their name stays on the history of their work; **Reactivate** restores access.
 The last active admin can't be deactivated or demoted.
 
-### Account history
+### Delete a project
 
-**Account changes** at the bottom of the Users page lists every account added, role changed,
-password reset, deactivated and reactivated: who did it and when. Passwords never appear in
-the history. Only admins see it; project changes are on each project's **Activity** tab.
+On **Projects**, the `…` at the end of the project's row > **Delete project…**, then confirm.
+Its drawings, sheets, takeoff and its own change history are removed and cannot be brought
+back except from a backup. Only admins can do it; the deletion itself (who, when, the
+project's name and what it held) stays in the **Activity** below.
+
+### Activity
+
+**Activity** at the bottom of the Users page is the install-wide history, newest first: who did
+what and when. **Show** filters it:
+
+- **Accounts**: accounts added, role or name changed, password reset, deactivated and
+  reactivated.
+- **Sign-ins**: signed in and signed out (with the address and browser), failed sign-ins on an
+  existing account (wrong password, or a deactivated account) and lockouts. Failed sign-ins on
+  an email that has no account are not listed, so a password-guessing run cannot flood the
+  page; they are in the server log ([DEPLOYMENT.md](DEPLOYMENT.md)).
+- **Deleted projects**: which project, by whom, and what it held (kept after the project and
+  its own history are gone).
+
+**All** shows everything; **Show more** loads older entries. Passwords never appear in the
+history. Only admins see it; project changes are on each project's **Activity** tab.
 
 > A database created before this version keeps working, but cannot hold install-wide history
-> until it is upgraded; until then account changes are left out of the list and the server
+> until it is upgraded; until then these events are left out of the list and the server
 > logs *Account changes are not recorded in the history*. New installs record them from the
 > start.
 
@@ -131,13 +150,22 @@ does not survive losing the server).
 ```bash
 deploy/ctl.sh backups                                    # archives and how the last run went
 deploy/ctl.sh backup                                     # one now
-deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
+deploy/ctl.sh offsite                                    # the archives in the off-site bucket
 deploy/ctl.sh fetch estimator-backup-20261021-023000.tar.gz   # bring one back from off-site first
+deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 ```
 
-`restore` asks for confirmation, takes a safety backup of the current data, restores, and
-starts the app again; everything since the backup is lost and everyone signs in again. The
-health check raises an alert when the newest backup is too old or the off-site copy failed.
+Archive names say what they are: `...-pre-upgrade` and `...-pre-restore` are the backups
+`upgrade` and `restore` take first; `...-empty` is the backup of an install with no projects
+and at most one account (SQLite installs only), which the nightly run does not copy off-site, so
+after losing a server the newest off-site archive is still a real one (`deploy/ctl.sh backup`
+copies it anyway).
+
+`restore` asks you to type `RESTORE`, takes a safety backup of the current data (if that
+backup fails it says so and asks for `RESTORE` a second time before going on without one),
+restores, and starts the app again; everything since the backup is lost and everyone signs in
+again. It warns when the archive is an `-empty` one. The health check raises an alert when the
+newest backup is too old or the off-site copy failed.
 
 **Other installs.** Run the backup tool yourself, on a schedule:
 
@@ -168,9 +196,16 @@ deploy/ctl.sh rollback           # if the new version is not healthy: back to th
 ```
 
 Versions are released as tags (the first is 1.0.0); the running version is shown at the foot of
-the account menu. `upgrade` stops before changing anything if its backup fails, and keeps the
-running version so `rollback` can return to it (its code and its image). If the failed version had already changed the database,
-restore the backup `upgrade` took (`deploy/ctl.sh backups` lists it).
+the account menu. `upgrade` stops before changing anything if the tag does not exist, the
+checkout has local changes or its backup fails, and keeps the running version so `rollback`
+can return to it (its code and its image). While analyses are running it asks first (or stops,
+when not run from a terminal); `--force` goes ahead, and they fail. If the failed version had
+already changed the database, restore the backup `upgrade` took (`...-pre-upgrade`;
+`deploy/ctl.sh backups` lists it). After a rollback, `upgrade` will not install the version
+you rolled back from again unless you add `--force` (a newer release is fine), and
+`deploy/ctl.sh up` keeps the rolled-back version. `upgrade --no-checkout` rebuilds the code as
+it is on the server (a checkout you changed by hand); a plain `git pull` followed by `up` is
+refused, because `up` only applies settings.
 
 **Other installs:** take a backup, install the new source, `make install` and `make build`
 (or `docker compose up -d --build`), restart, then check `/api/health`. To go back, reinstall
@@ -195,8 +230,8 @@ pricing.
 ## AI settings and spend caps
 
 The AI assists (Anthropic Claude) read what drawing geometry alone can't: title blocks of
-scanned or unreadable sheets, legends and schedules the parser couldn't read, and specification
-sections it couldn't turn into material rules. Everything else is measured from the drawing,
+scanned or unreadable sheets, legends and schedules the app can't read on its own, and
+specification sections whose pipe material it can't turn into rules. Everything else is measured from the drawing,
 and the AI never overrides what is drawn. On a clean vector set the analysis usually makes no
 AI calls at all.
 
@@ -277,7 +312,29 @@ PDF. To test, upload a small DWG to a scratch project.
 
 Oversized files are refused at upload with a plain message. A page with an unreasonable amount
 of linework or text is kept for manual takeoff instead of being analyzed, so one bad file can't
-stall the server. Watch the free disk space of `DATA_DIR`: uploaded sets, sheet images and
+stall the server.
+
+Uploaded files are never opened inside the server process: the upload check, the reading and
+drawing of each sheet, the OCR and the marked-up PDF export each run in a separate process with
+a time and memory limit. A file that crashes or hangs one of them fails only its sheet (shown
+blank with *This sheet couldn’t be read (…)*), its analysis or its export, with a message;
+everyone else carries on. The limits, with their defaults (set them in `deploy/.env` only if a
+real drawing set needs it):
+
+| Setting | Default | Limits |
+|---|---|---|
+| `UPLOAD_CHECK_TIMEOUT_S`, `UPLOAD_CHECK_MEMORY_MB` | `60`, `2048` | The check at upload (page count, password). |
+| `PAGE_TIMEOUT_S` | `300` | Reading and drawing one sheet. |
+| `OCR_PAGE_TIMEOUT_S` | `1800` | OCR or tracing of one sheet (the client's heaviest sheet takes over 6 minutes). |
+| `READER_MEMORY_MB` | `6144` | Memory of each reading process; in a container at most 3/4 of `APP_MEMORY` (4,608 MB on `6g`). |
+| `READER_ADDRESS_SPACE_MB` | `24576` | Address space of each reading process (Linux); keep it far above `READER_MEMORY_MB`. |
+| `MAX_FAILED_PAGES` | `5` | Sheets of one file that may fail before the whole analysis stops. |
+| `JOB_TIMEOUT_MIN` | `240` | A whole analysis (0 = no limit). |
+| `EXPORT_PDF_TIMEOUT_S` | `600` | The marked-up PDF export. |
+
+An estimator (or admin) can also **Stop** a running or queued analysis from its progress line
+on the project page; the file then shows *Analysis failed* with *<name> stopped the analysis.*
+and **Analyze again**. Details: [OPERATIONS.md](OPERATIONS.md) › 4.10. Watch the free disk space of `DATA_DIR`: uploaded sets, sheet images and
 backups all live there.
 
 ## Health checks and logs
@@ -312,14 +369,17 @@ backups all live there.
 | A user signs in and can only choose a password | They are on a temporary password | Expected: they choose their own and continue. |
 | *View-only accounts can't make changes.* | The account's role is *View only* | Change its role if they should edit. |
 | Browser shows *400 Invalid host header* | The name used isn't in `ALLOWED_HOSTS` | Add it (comma-separated) and restart. |
-| *Request blocked: it didn't come from this site.* | The page was opened from another address than the one the proxy forwards | Use the app's own address; check the proxy forwards the `Host` header. |
+| *Request blocked: it didn't come from this site.* | The page was opened from another address than the site's own (`DOMAIN`, which sets `PUBLIC_ORIGIN`), or another site's page called the app | Use the app's own address; check the proxy forwards the `Host` header. Another site may call the app only if it is listed in `CORS_ORIGINS` (leave it empty). |
+| An estimator can't delete a project (*Delete project (admins only)*) | Only admins delete projects | Delete it yourself if it should go; the deletion is listed under **Activity** › **Deleted projects**. |
+| An analysis runs for hours | A very large or damaged file | **Stop** on its progress line (or wait: it stops by itself after `JOB_TIMEOUT_MIN`, 4 hours); then **Analyze again**, or ask for a clean PDF. |
+| A sheet shows *This sheet couldn’t be read (it took longer than …)* or *(… memory)* | The sheet hit a reader limit, or the file is damaged | Usually a damaged page: a re-exported PDF fixes it. If real sheets of a good set hit it, raise `PAGE_TIMEOUT_S` / `OCR_PAGE_TIMEOUT_S` or the memory ([OPERATIONS.md](OPERATIONS.md) › 4.10). |
 | Upload refused as too large | Over `MAX_UPLOAD_MB` / `MAX_PAGES`, or the proxy's body limit | Raise the limit (and the proxy's), or split the set. |
 | *DWG files need conversion …* | No DWG converter installed | See [DWG files](#dwg-files). |
 | *AI assist off* (at the foot of the account menu) | No key, `LLM_DISABLED=1`, or the key was rejected | Project **Settings** > **AI assist** > **Details for whoever runs the server** says which (admins); fix the key or the setting and restart. |
 | *The server restarted before the analysis finished.* | The app stopped during an analysis | **Analyze again** on the file. |
 | Analysis of "Print to PDF" sets is slow | OCR, about 15 s per sheet | Expected; keep `WORKERS` low on small servers. |
-| Account changes missing from the Users page | Database created by an older version | Upgrade the database (see [Account history](#account-history)). |
-| Disk full | Sets, images and backups in the data volume | Delete finished projects you no longer need (after a backup), lower `BACKUP_KEEP`, or grow the disk ([OPERATIONS.md](OPERATIONS.md) › Disk filling up). |
+| Account changes or sign-ins missing from **Activity** on the Users page | Database created by an older version | Upgrade the database (see [Activity](#activity)). |
+| Disk full | Sets, images and backups in the data volume | Delete finished projects you no longer need (after a backup; admins only), lower `BACKUP_KEEP`, or grow the disk ([OPERATIONS.md](OPERATIONS.md) › Disk filling up). |
 | The health check reports a problem | See the check named | [OPERATIONS.md](OPERATIONS.md) › Alerts and common failures has one entry per check. |
 
 ## Admin checklist
