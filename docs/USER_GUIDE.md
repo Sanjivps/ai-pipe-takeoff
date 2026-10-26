@@ -97,8 +97,9 @@ working in other tabs and projects. **Stop** at the end of the progress line sto
 that takes too long or was started on the wrong file (*Stop this analysis?*, then **Stop
 analysis**): the work done so far is discarded, and the file shows *Analysis failed* with
 *<your name> stopped the analysis.* and **Analyze again**. A sheet the server cannot read (it
-crashes the reader or takes too long) fails on its own with a reason, and the other sheets are
-still analyzed.
+crashes the reader, takes too long or needs too much memory) is shown blank with a warning that
+says why (*This sheet couldn’t be read (it took longer than 5 minutes) …*), and the other sheets
+are still analyzed.
 
 **Added the same file twice?** The app notices and holds it back with **Upload anyway**
 (uploading it again would count every sheet twice). **Analysis failed or was interrupted?** The
@@ -626,7 +627,8 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 | *Changed since approval* | Check what changed on the Activity tab, then **Re-approve takeoff**. |
 | A button you expect is missing | Your account may be view only (your role is under your name in the top-right menu). Ask an administrator. |
 | *The server restarted before the analysis finished* | Click **Analyze again** on the file. |
-| An analysis runs far longer than usual | **Stop** on its progress line, then **Analyze again** on the file. If it fails again with a sheet that could not be read, tell your administrator (the server gives up on a sheet after a time limit). |
+| An analysis runs far longer than usual | **Stop** on its progress line, then **Analyze again** on the file. |
+| A sheet is blank with *This sheet couldn’t be read (…)* | The server gave up on that sheet (a time or memory limit, or a damaged page). Take it off by hand, or ask for a clean PDF of it; tell your administrator if it happens often. |
 | *Only an admin can delete a project* | Deleting a project is for administrators. Ask one to delete it. |
 
 ## About the screenshots
