@@ -85,10 +85,20 @@ fi
 # Rounded (an "8 GB" server reports ~7.6 GiB of MemTotal). 8 GB servers get swap too: two
 # large drawing sets analysed at once took the app to its 6 GB limit in the capacity test.
 mem_gb=$(awk '/MemTotal/ {printf "%d", $2 / 1024 / 1024 + 0.5}' /proc/meminfo)
-if [ "$SWAP" -eq 1 ] && [ "$mem_gb" -le 8 ] && [ -z "$(swapon --show --noheadings)" ]; then
+if [ "$SWAP" -eq 1 ] && [ "$mem_gb" -le 8 ] && [ -z "$(swapon --show --noheadings 2>/dev/null)" ]; then
     step "4 GB swap file (server has ${mem_gb} GB RAM)"
-    fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
-    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    if systemd-detect-virt --container --quiet 2>/dev/null; then
+        # Swap of a container (LXC, OpenVZ) is set by the host, not inside it.
+        echo "warning: this server is a container: no swap file added (ask the provider for swap, or use WORKERS=1)" >&2
+    elif [ -e /swapfile ]; then
+        echo "warning: /swapfile exists but is not in use: left alone, no swap added (turn it on with 'swapon /swapfile')" >&2
+    elif fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile; then
+        grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    else
+        # Not fatal: the install goes on without swap, and fstab never names a broken file.
+        rm -f /swapfile
+        echo "warning: could not add a swap file (the file system or host does not allow it): continuing without swap; use WORKERS=1 (docs/OPERATIONS.md section 9)" >&2
+    fi
 fi
 
 FIRST_RUN=0
