@@ -129,8 +129,11 @@ deploy/ctl.sh compose logs --no-log-prefix app | jq -c 'select(.event=="job_done
 
 Uploads and analysis fail when the disk is full. Find what grew: `docker system df -v`
 (volumes), `deploy/ctl.sh backups` (archive sizes). Then: delete finished projects in the app
-(deletes their drawings and images), lower `BACKUP_KEEP` (off-site copies stay), prune
-unused images (`docker image prune -a` keeps the running ones), or grow the disk. Docker
+(deletes their drawings and images), lower `BACKUP_KEEP` (off-site copies stay), delete
+unused images, or grow the disk. For images use `docker image prune` (untagged leftovers
+only; `upgrade` already removes its own) and `docker builder prune` (build cache; the next
+build is slower). Not `docker image prune -a`: it also deletes `estimator:previous`, the
+image `deploy/ctl.sh rollback` returns to. Docker
 logs are capped (section 3).
 
 ### 4.3 HTTPS certificate not issued or not renewing
@@ -247,13 +250,13 @@ Keep a copy of `deploy/.env` in your password manager: it is needed to rebuild t
 |---|---|
 | Daily (automatic) | Backup at 02:30 UTC, verified, copied off-site; health checked by the uptime monitor. |
 | Weekly | Glance at `deploy/ctl.sh status`; `apt` security updates install themselves (`unattended-upgrades`); reboot when `/var/run/reboot-required` exists (containers come back on their own). |
-| Monthly | `deploy/ctl.sh upgrade --pull` when there is a new release; `docker image prune -a` to reclaim space. |
+| Monthly | `deploy/ctl.sh releases`, and `deploy/ctl.sh upgrade` when there is a new release (it removes the app's old untagged images itself); `docker system df` to see what Docker uses. Don't run `docker image prune -a` (it deletes `estimator:previous`, which `rollback` needs; see 4.2). |
 | Quarterly | Test a restore from the off-site copy on a scratch machine (deploy/README.md). Review user accounts (deactivate leavers). |
 
 ## 8. Upgrades and database migrations
 
-`deploy/ctl.sh upgrade [--pull]` (procedure in [`deploy/README.md`](../deploy/README.md) ›
-Upgrade) backs up first, then starts the new image. The new app migrates the database
+`deploy/ctl.sh upgrade [<tag>]` (procedure in [`deploy/README.md`](../deploy/README.md) ›
+Upgrade; `deploy/ctl.sh releases` lists the tags) backs up first, then starts the new image. The new app migrates the database
 itself before it serves requests (Alembic revisions, [`DEPLOYMENT.md`](DEPLOYMENT.md) ›
 Database migrations): nothing to run by hand.
 
