@@ -20,6 +20,13 @@ The app is a **single process by design**: analysis jobs, their progress, the ap
 cache and the sign-in rate limiter live in that process. Run one `app` container (see
 Scaling).
 
+Uploaded drawings are never parsed inside that process. PDFium, qpdf and the OCR read them in
+child processes (`backend/app/sandbox.py`) with time and memory limits: a short-lived one for
+the upload check, one reader per running analysis (sheets are read and drawn there) and the
+shared page-reading pool (`OCR_WORKERS`). A file that crashes, hangs or floods a reader fails
+its sheet or its analysis with a message (see 4.10); the API and other users' jobs carry on.
+`ps` inside the container therefore shows several `python` processes while analyses run.
+
 ## 2. Monitoring
 
 ### Health endpoints
@@ -193,6 +200,40 @@ OCR; normal CAD PDFs do not.
 | "Request blocked: it didn't come from this site" | The site is opened under a host name other than `DOMAIN`. Use the configured name (or add the other name to `DOMAIN`'s certificate and `ALLOWED_HOSTS`). |
 | DWG upload refused | No DWG converter in the image (licensing decision pending): ask for DXF or PDF. |
 | Everything slow while a big set is analysed | Expected on small servers: OCR uses the CPU. Raise `APP_CPUS` / the server size, or keep `WORKERS` low so estimators' requests stay responsive. |
+
+### 4.10 A drawing crashes, hangs or floods the reader
+
+Every read of an uploaded file runs in a child process with these limits (environment
+variables, `backend/app/config.py`):
+
+| Setting | Default | What happens past it |
+|---|---|---|
+| `UPLOAD_CHECK_TIMEOUT_S` / `UPLOAD_CHECK_MEMORY_MB` | 60 s / 2048 MB | The upload is refused (422 "Couldn’t read this PDF (it took longer than 1 minute)…"). |
+| `PAGE_TIMEOUT_S` | 300 s | Reading and drawing one sheet: the sheet is shown blank with a warning ("This sheet couldn’t be read (…)"), the reader restarts for the next sheet. |
+| `OCR_PAGE_TIMEOUT_S` | 900 s | OCR / scan tracing of one sheet: the sheet keeps its linework with a warning that its drawn text (or the scan) could not be read. |
+| `READER_MEMORY_MB` | 4096 MB | Resident memory of each reader process (the job's reader and every page-reading worker), checked 4× a second: same outcome as a time-out, "it needed more than 4,096 MB of memory". The client's 18-sheet set peaks at ~1.7 GB per reader. |
+| `READER_ADDRESS_SPACE_MB` | 16384 MB | Linux `RLIMIT_AS` of every reader: a single absurd allocation fails at once. Keep it ~4× `READER_MEMORY_MB` (onnxruntime maps ~2.5× the memory it uses). |
+| `MAX_FAILED_PAGES` | 5 | Sheets of one file that may fail as above before the whole analysis stops ("5 sheets of this drawing set couldn’t be read…"). A file whose every sheet fails stops at once. |
+| `JOB_TIMEOUT_MIN` | 240 | A whole analysis job: it stops with "The analysis took longer than the 4 hours limit…". 0 = no limit. |
+
+Readers also get no core dumps, a 4 GB cap on any file they write, and on Linux
+`oom_score_adj=1000`: if the container itself runs out of memory (`APP_MEMORY`), the kernel
+kills a reader, not the API. Each failure is logged with its technical cause
+(`the reader failed (the reader crashed; killed by SIGSEGV)`, `… killed by SIGKILL` for the
+kernel's OOM killer).
+
+Memory budget per `app` container: the API process (~0.5 GB while it analyses; the page
+geometry stays in the readers and the page cache) + one reader per running job (`WORKERS`)
++ `OCR_WORKERS` page-reading workers, each up to `READER_MEMORY_MB`. On the default
+`APP_MEMORY=6g`, `WORKERS=2`, `OCR_WORKERS=2` the measured peak is ~2.6 GB for one job on the
+client's set; lower `READER_MEMORY_MB` (e.g. 2048) on smaller servers so a runaway reader is
+stopped before the container limit.
+
+**Stopping an analysis.** An estimator or admin can stop a queued or running job:
+`POST /api/jobs/{job_id}/cancel` (viewers cannot). It ends as failed ("<name> stopped the
+analysis.", message `Stopped`), the processes reading its file are killed, and the document
+can be analysed again (`POST /api/documents/{id}/reanalyze`, the retry button on a failed
+drawing set). There is no button for it in the web app yet.
 
 ## 5. Scaling
 
