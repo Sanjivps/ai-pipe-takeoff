@@ -29,7 +29,10 @@ PostgreSQL and the backup tool.
    20–25 minutes on 4 vCPU while it is analysed; two at once fill the production kit's 6 GB
    app limit. 4 vCPU / 8 GB with swap and `WORKERS=2` suits a team analysing one large set
    at a time; without swap use `WORKERS=1`. Measured numbers and settings per server size:
-   [`OPERATIONS.md`](OPERATIONS.md) › Capacity and sizing.
+   [`OPERATIONS.md`](OPERATIONS.md) › Capacity and sizing. Uploaded files are read in
+   separate processes with time and memory limits (`PAGE_TIMEOUT_S`, `OCR_PAGE_TIMEOUT_S`,
+   `READER_MEMORY_MB`, `JOB_TIMEOUT_MIN` and others; defaults suit the client's sets):
+   [`OPERATIONS.md`](OPERATIONS.md) › 4.10.
 6. **Only then open the port.** `docker-compose.yml` publishes `127.0.0.1:8000`; point the
    proxy at it on the same host, or change the binding once the proxy is in front.
 
@@ -253,7 +256,7 @@ two); details and alert responses in [`OPERATIONS.md`](OPERATIONS.md).
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LOG_FORMAT` | `text` | `json`: one JSON object per log line (app, uvicorn, one line per request with `request_id`, `status`, `duration_ms`, `user_id`; job start/done/failed with timings). Responses carry `X-Request-ID`. |
+| `LOG_FORMAT` | `text` | `json`: one JSON object per log line (app, uvicorn, one line per request with `request_id`, `status`, `duration_ms`, `user_id`; job start/done/failed/stopped with timings). Responses carry `X-Request-ID`. |
 | `LOG_LEVEL` | `INFO` | Root log level in JSON mode. |
 | `LOG_REQUESTS` | auto | Request log lines: on in JSON mode, off in text mode; `1`/`0` forces it. |
 | `BACKUP_DIR` | empty | Folder the health check watches for `estimator-backup-*.tar.gz` and `last-run.json`. |

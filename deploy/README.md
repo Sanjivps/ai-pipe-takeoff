@@ -7,7 +7,7 @@ Everything needed to run Estimator for a team on a single Linux server:
 | `docker-compose.prod.yml` | Three containers: **app** (the Estimator image: API, web app, analysis workers; reachable only from Caddy), **caddy** (HTTPS reverse proxy on ports 80/443 with automatic Let's Encrypt certificates, HSTS, compression, upload size limit) and **backup** (nightly backup, verification, retention, optional off-site copy). Optional **db** (PostgreSQL) profile. |
 | `deploy/env.example` | Every setting, commented. Copied to `deploy/.env` (git-ignored, secrets). |
 | `deploy/bootstrap.sh` | One command from a fresh Ubuntu server to a running HTTPS site. |
-| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `offsite`, `fetch`, `restore`, `upgrade`, `releases`, `rollback`, `reset-password`. |
+| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `offsite`, `fetch`, `restore`, `upgrade`, `releases`, `rollback`, `reset-password`, `down`, `compose` (`deploy/ctl.sh help` lists them with their options). |
 | `deploy/caddy/Caddyfile` | The proxy configuration. |
 | `deploy/backup/backup-loop.sh` | The backup schedule (runs inside the backup container). |
 
@@ -22,7 +22,10 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
 * **4 vCPU, 8 GB RAM, 80 GB SSD** recommended for a team analysing 10–20 sheet sets. The
   minimum is 2 vCPU / 4 GB (analysis of large outlined-text sets is slower). The bootstrap
   adds a 4 GB swap file on servers with 8 GB RAM or less that have no swap yet (`--no-swap`
-  skips it): two large sets analysed at once can use more than 6 GB (docs/OPERATIONS.md §9). Drawings, sheet images and backups grow by roughly 50–150 MB per project.
+  skips it; on a container server, or one whose file system refuses a swap file, it goes on
+  without and says so: then use `WORKERS=1`): two large sets analysed at once can use more
+  than 6 GB (docs/OPERATIONS.md §9). Drawings, sheet images and backups grow by roughly
+  50–150 MB per project.
 * A **host name** (for example `takeoff.yourcompany.com`) with a DNS **A** (and AAAA, if the
   server has IPv6) record pointing at the server, and **ports 80 and 443** open to the internet
   (Let's Encrypt validates over them; port 80 then only redirects to HTTPS).
@@ -139,10 +142,14 @@ the app.
 | `SENTRY_DSN` | empty | Error reporting (Sentry or GlitchTip). |
 | `COMPOSE_PROFILES=postgres`, `POSTGRES_PASSWORD`, `DATABASE_URL` | off | PostgreSQL instead of SQLite. |
 | `API_DOCS` | 0 | 1 serves the interactive API docs at `/api/docs`. |
+| `CORS_ORIGINS` | empty | Other sites whose pages may call the API with a user's session. Leave empty: the site itself (`https://$DOMAIN`) is always allowed. |
+| `CONTENT_SECURITY_POLICY` | built-in | The browser security policy; `off` only to debug a proxy (docs/DEPLOYMENT.md › Browser security headers). |
+| `PAGE_TIMEOUT_S`, `OCR_PAGE_TIMEOUT_S`, `READER_MEMORY_MB`, `JOB_TIMEOUT_MIN` … | 300, 1800, 6144, 240 | Limits of the processes that read uploaded drawings, and of a whole analysis (docs/OPERATIONS.md › 4.10 lists them all). |
 | `ESTIMATOR_IMAGE`, `ESTIMATOR_PREVIOUS_IMAGE` | `estimator:latest`, `estimator:previous` | The image the app and backups run, and the name `upgrade` gives the image it replaces (what `rollback` returns to). `ESTIMATOR_IMAGE` is in `env.example`; add `ESTIMATOR_PREVIOUS_IMAGE` to `deploy/.env` only to use another name. |
 
 The compose file fixes the security settings for a hosted install: `AUTH_REQUIRED=true`,
-`ALLOWED_HOSTS=$DOMAIN`, secure cookies, the app's port not published, JSON logs.
+`ALLOWED_HOSTS=$DOMAIN`, `PUBLIC_ORIGIN=https://$DOMAIN` (changes are accepted only from pages
+on the site itself), secure cookies, the app's port not published, JSON logs.
 
 ## Upgrade
 
@@ -209,7 +216,8 @@ deploy/ctl.sh offsite                                    # list the off-site arc
 deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 ```
 
-`restore` asks for confirmation, takes a safety backup of the current data (without pruning,
+`restore` asks you to type `RESTORE` (and warns first when the archive is an `-empty` one),
+takes a safety backup of the current data (`...-pre-restore`, without pruning,
 so the archive being restored is never deleted; if that backup fails it stops unless you type
 `RESTORE` a second time), stops the app, verifies the archive, checks
 there is room to unpack it next to the current data, restores it and starts the app again.
