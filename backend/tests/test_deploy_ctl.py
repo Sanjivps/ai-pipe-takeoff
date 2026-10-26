@@ -434,3 +434,17 @@ def test_restore_stops_when_the_safety_backup_fails_unless_confirmed_again(serve
 def test_restore_warns_about_an_empty_install_backup(server):
     run = server.ctl("restore", "estimator-backup-20261026-132809-empty.tar.gz", input="")
     assert "EMPTY install" in run.stderr and "cancelled" in run.stderr
+
+
+def test_rollback_after_an_upgrade_stopped_mid_build_puts_the_code_back(server):
+    # The upgrade tagged the running image as previous and checked out the release, then
+    # stopped (Ctrl-C, lost SSH session) before its build finished: same image, new code.
+    assert server.ctl("upgrade").returncode == 0  # v1.0.0 -> v1.1.0, previous = v1.0.0
+    images = server.state()["images"]
+    server.set_state(images={**images, "estimator:previous": dict(images["estimator:latest"])})
+    (server.root / ".git" / "estimator-previous-ref").write_text(_rev(server, "v1.1.0") + "\n")
+    _git(server.root, "-c", "advice.detachedHead=false", "checkout", "-q", "v1.2.0-rc1", env=os.environ)
+    run = server.ctl("rollback")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "nothing to roll back" in run.stdout
+    assert server.at() == "v1.1.0"  # the code the running image was built from
