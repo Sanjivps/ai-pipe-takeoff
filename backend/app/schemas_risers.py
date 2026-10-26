@@ -78,11 +78,15 @@ class RiserInfo(BaseModel):
 
 class RoughIn(BaseModel):
     """Rough-in heights of one fixture type (feet above the finished floor), entered by the
-    estimator; empty values keep the built-in table (``app.takeoff.vertical_drops.ROUGH_IN``)."""
+    estimator; empty values keep the built-in tables (``app.takeoff.vertical_drops.ROUGH_IN``,
+    ``RECEPTOR``)."""
 
     fixture_type: str = Field(min_length=1, max_length=40)  # app.systems.FIXTURE_TYPES code
     supply_ft: Optional[float] = Field(default=None, ge=0.0, le=60.0)  # water connection
     drain_ft: Optional[float] = Field(default=None, ge=-30.0, le=60.0)  # trap arm / drain connection
+    #: As a receptor: where an indirect / condensate drain ends above it (the rim of a mop sink,
+    #: 0 for a floor sink or drain); ``app.takeoff.vertical_drops.RECEPTOR`` when empty.
+    rim_ft: Optional[float] = Field(default=None, ge=0.0, le=60.0)
 
 
 class VerticalHeights(BaseModel):

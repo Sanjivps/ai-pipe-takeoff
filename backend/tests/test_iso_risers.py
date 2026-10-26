@@ -94,6 +94,22 @@ def test_heights_come_from_settings_then_notes_then_the_rough_in_table():
     assert "height assumed" not in next(x for x in t.lines if x.item_type == "riser").basis
 
 
+def test_a_receptor_rim_from_settings_clears_height_assumed():
+    """A condensate drop down a wall to a mop sink: the rim height entered in Settings replaces the
+    built-in one and the piece is no longer "height assumed"."""
+    s = _riser_sheet()
+    fits = [_drop(s.id, "overhead", "fixture:mop_sink:receptor:MS", system="CD", size=0.75)]
+    t = build_takeoff("p", [s], [], fits, [], settings(vertical_heights=VerticalHeights(piping_elevation_ft=10.0)))
+    line = next(x for x in t.lines if x.item_type == "riser")
+    assert line.quantity == pytest.approx(9.0) and "height assumed" in line.basis and "rim 1'-0\"" in line.basis
+    assert any("receptor rim heights" in w for w in t.warnings)
+    vh = VerticalHeights(piping_elevation_ft=10.0, rough_in=[RoughIn(fixture_type="mop_sink", rim_ft=1.5)])
+    t = build_takeoff("p", [s], [], fits, [], settings(vertical_heights=vh))
+    line = next(x for x in t.lines if x.item_type == "riser")
+    assert line.quantity == pytest.approx(8.5) and "height assumed" not in line.basis and "rim 1'-6\"" in line.basis
+    assert not any("assumed heights" in w for w in t.warnings)
+
+
 def test_settings_offer_every_height_the_takeoff_can_assume():
     """Each built-in rough-in height and default has a field in Settings > Vertical pipe
     (frontend/src/api/typesRisers.ts mirrors them), so "height assumed" can always be cleared."""
@@ -104,8 +120,12 @@ def test_settings_offer_every_height_the_takeoff_can_assume():
     if not ts.exists():
         pytest.skip("no frontend checkout")
     text = ts.read_text(encoding="utf-8")
-    rows = {m["t"]: (m["s"], m["d"]) for m in re.finditer(
-        r"fixture_type: '(?P<t>\w+)', name: '[^']*', supply: (?P<s>[\d.]+|null), drain: (?P<d>[\d.]+|null)", text)}
+    found = list(re.finditer(
+        r"fixture_type: '(?P<t>\w+)',\s*name: '[^']*',\s*supply: (?P<s>[\d.]+|null),\s*drain: (?P<d>[\d.]+|null),"
+        r"\s*rim: (?P<r>[\d.]+|null)", text))
+    rows = {m["t"]: (m["s"], m["d"]) for m in found}
+    rims = {m["t"]: float(m["r"]) for m in found if m["r"] != "null"}
+    assert rims == {k: float(v) for k, v in vertical_drops.RECEPTOR.items()}  # receptor rims, so a drop to one clears
     for ftype, (supply, drain) in vertical_drops.ROUGH_IN.items():
         numeric = [v for v in (supply, drain) if isinstance(v, (int, float))]
         if not numeric:

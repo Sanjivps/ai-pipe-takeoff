@@ -8,7 +8,7 @@ height and each piece a length. **Heights come from data, never from the drawn l
 order:
 
 1. the project settings (``ProjectSettings.vertical_heights``: piping elevation, roof deck, depth
-   below the slab, rough-in heights per fixture type);
+   below the slab, rough-in and receptor rim heights per fixture type);
 2. AFF notes on the drawing ('(4'-0" AFF)' next to the fixture's tag), already in the anchor;
 3. the built-in rough-in table (:data:`ROUGH_IN`) and defaults (:data:`DEFAULTS`), each such
    piece flagged "height assumed" in its line's basis and a warning naming the assumptions.
@@ -209,6 +209,9 @@ class _Heights:
     def fixture(self, ftype: str, role: str, tag: str) -> _Z:
         name = tag or (FIXTURE_TYPES[ftype].name if ftype in FIXTURE_TYPES else ftype)
         if role == "receptor":
+            own = self.rough.get(ftype)
+            if own is not None and own.rim_ft is not None:
+                return _Z(float(own.rim_ft), f"{name} rim {format_elevation(own.rim_ft)}", structural=False)
             v = RECEPTOR.get(ftype)
             if v is not None:
                 self.assumed.setdefault("the rough-in table", None)
@@ -404,7 +407,7 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
         res.warnings.append(
             f"Vertical pipe from the riser diagrams on {where} uses assumed heights ({', '.join(heights.assumed)}). "
             "Enter the job's heights in Settings (piping elevation, roof deck, depth below the slab, rough-in "
-            "heights) to replace them.")
+            "and receptor rim heights) to replace them.")
     return res
 
 

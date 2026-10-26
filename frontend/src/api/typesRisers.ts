@@ -49,6 +49,8 @@ export interface RoughIn {
   fixture_type: string;
   supply_ft?: number | null;
   drain_ft?: number | null;
+  /** As a receptor: where an indirect / condensate drain ends above its rim. */
+  rim_ft?: number | null;
 }
 
 /** Heights for vertical pipe on a single-storey job (feet AFF); empty values use the defaults. */
@@ -70,28 +72,58 @@ export const VERTICAL_DEFAULTS = {
   drop_end_ft: 2,
 } as const;
 
-/** Mirror of `app.takeoff.vertical_drops.ROUGH_IN` (supply, drain; null = none / floor outlet). */
+/**
+ * Mirror of `app.takeoff.vertical_drops.ROUGH_IN` (supply, drain; null = none / floor outlet) and
+ * `RECEPTOR` (rim: where an indirect or condensate drain ends above a receptor; null = not one).
+ */
 export const ROUGH_IN_DEFAULTS: {
   fixture_type: string;
   name: string;
   supply: number | null;
   drain: number | null;
+  rim: number | null;
 }[] = [
-  { fixture_type: 'water_closet', name: 'Water closet', supply: 1.0, drain: null },
-  { fixture_type: 'urinal', name: 'Urinal', supply: 3.75, drain: 1.75 },
-  { fixture_type: 'lavatory', name: 'Lavatory', supply: 1.75, drain: 1.5 },
-  { fixture_type: 'sink', name: 'Sink', supply: 1.75, drain: 1.5 },
-  { fixture_type: 'mop_sink', name: 'Mop / janitor sink', supply: 3.0, drain: null },
-  { fixture_type: 'drinking_fountain', name: 'Drinking fountain / EWC', supply: 2.5, drain: 1.5 },
-  { fixture_type: 'shower', name: 'Shower', supply: 4.0, drain: null },
-  { fixture_type: 'bathtub', name: 'Bathtub', supply: 2.5, drain: null },
-  { fixture_type: 'water_heater', name: 'Water heater', supply: 5.0, drain: null },
-  { fixture_type: 'expansion_tank', name: 'Expansion tank', supply: 5.0, drain: null },
-  { fixture_type: 'mixing_valve', name: 'Mixing valve (TMV)', supply: 1.75, drain: null },
-  { fixture_type: 'trap_primer', name: 'Trap primer', supply: 1.5, drain: null },
-  { fixture_type: 'pump', name: 'Pump', supply: 5.0, drain: null },
-  { fixture_type: 'hose_bibb', name: 'Hose bibb / wall hydrant', supply: 2.0, drain: null },
-  { fixture_type: 'backflow_preventer', name: 'Backflow preventer', supply: 4.0, drain: null },
+  { fixture_type: 'water_closet', name: 'Water closet', supply: 1.0, drain: null, rim: null },
+  { fixture_type: 'urinal', name: 'Urinal', supply: 3.75, drain: 1.75, rim: null },
+  { fixture_type: 'lavatory', name: 'Lavatory', supply: 1.75, drain: 1.5, rim: null },
+  { fixture_type: 'sink', name: 'Sink', supply: 1.75, drain: 1.5, rim: 2.75 },
+  { fixture_type: 'mop_sink', name: 'Mop / janitor sink', supply: 3.0, drain: null, rim: 1.0 },
+  { fixture_type: 'floor_sink', name: 'Floor sink', supply: null, drain: null, rim: 0 },
+  { fixture_type: 'floor_drain', name: 'Floor drain', supply: null, drain: null, rim: 0 },
+  {
+    fixture_type: 'drinking_fountain',
+    name: 'Drinking fountain / EWC',
+    supply: 2.5,
+    drain: 1.5,
+    rim: null,
+  },
+  { fixture_type: 'shower', name: 'Shower', supply: 4.0, drain: null, rim: null },
+  { fixture_type: 'bathtub', name: 'Bathtub', supply: 2.5, drain: null, rim: null },
+  { fixture_type: 'water_heater', name: 'Water heater', supply: 5.0, drain: null, rim: null },
+  { fixture_type: 'expansion_tank', name: 'Expansion tank', supply: 5.0, drain: null, rim: null },
+  {
+    fixture_type: 'mixing_valve',
+    name: 'Mixing valve (TMV)',
+    supply: 1.75,
+    drain: null,
+    rim: null,
+  },
+  { fixture_type: 'trap_primer', name: 'Trap primer', supply: 1.5, drain: null, rim: null },
+  { fixture_type: 'pump', name: 'Pump', supply: 5.0, drain: null, rim: null },
+  {
+    fixture_type: 'hose_bibb',
+    name: 'Hose bibb / wall hydrant',
+    supply: 2.0,
+    drain: null,
+    rim: null,
+  },
+  {
+    fixture_type: 'backflow_preventer',
+    name: 'Backflow preventer',
+    supply: 4.0,
+    drain: null,
+    rim: null,
+  },
 ];
 
 /** A floor level and its elevation (feet; only differences matter). */
@@ -224,8 +256,18 @@ export const DEFAULT_HANGER_RULES: HangerRule[] = [
   { name: 'PVC and ABS', match: ['PVC', 'ABS'], spacing_ft: 4 },
   { name: 'Steel', match: ['STEEL', 'STL', 'GALV'], spacing_ft: 12 },
   { name: 'PEX', match: ['PEX'], spacing_ft: 2.67 },
-  { name: 'Polypropylene, 1" and smaller', match: ['POLYPROPYLENE', 'PP-R'], max_size_in: 1, spacing_ft: 2.67 },
-  { name: 'Polypropylene, 1-1/4" and larger', match: ['POLYPROPYLENE', 'PP-R'], min_size_in: 1, spacing_ft: 4 },
+  {
+    name: 'Polypropylene, 1" and smaller',
+    match: ['POLYPROPYLENE', 'PP-R'],
+    max_size_in: 1,
+    spacing_ft: 2.67,
+  },
+  {
+    name: 'Polypropylene, 1-1/4" and larger',
+    match: ['POLYPROPYLENE', 'PP-R'],
+    min_size_in: 1,
+    spacing_ft: 4,
+  },
 ].map((r) => ({ min_size_in: 0, max_size_in: 99, enabled: true, ...r }));
 
 /** Fitting types that are in-line components (mirror of `app.systems.COMPONENT_TYPES`). */

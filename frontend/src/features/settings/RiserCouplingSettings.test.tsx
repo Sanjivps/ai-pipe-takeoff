@@ -52,6 +52,23 @@ describe('Vertical pipe and coupling settings', () => {
     });
   });
 
+  it('takes a receptor rim height, so a condensate drop to a mop sink is no longer assumed', async () => {
+    const { api } = setup();
+    const { user } = renderRoute(URL);
+    const section = await screen.findByRole('region', { name: 'Vertical pipe' });
+    const rim = within(section).getByRole('spinbutton', { name: 'Mop / janitor sink receptor rim' });
+    expect(rim).toHaveAttribute('placeholder', '1');
+    // fixtures that are no receptor have no rim field
+    expect(within(section).queryByRole('spinbutton', { name: 'Urinal receptor rim' })).toBeNull();
+    await user.type(rim, '1.5');
+    await user.tab();
+    await user.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => {
+      const put = api.calls.find((c) => c.method === 'PUT')?.body as ProjectSettings | undefined;
+      expect(put?.vertical_heights?.rough_in).toEqual([{ fixture_type: 'mop_sink', rim_ft: 1.5 }]);
+    });
+  });
+
   it('turns couplings off and shows the default rules', async () => {
     const { api } = setup();
     const { user } = renderRoute(URL);
