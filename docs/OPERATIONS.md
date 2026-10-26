@@ -233,7 +233,7 @@ stopped before the container limit.
 `POST /api/jobs/{job_id}/cancel` (viewers cannot). It ends as failed ("<name> stopped the
 analysis.", message `Stopped`), the processes reading its file are killed, and the document
 can be analysed again (`POST /api/documents/{id}/reanalyze`, the retry button on a failed
-drawing set). There is no button for it in the web app yet.
+drawing set). In the web app: the Stop button on the analysis progress line of the project page.
 
 ## 5. Scaling
 
