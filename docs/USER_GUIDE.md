@@ -517,8 +517,9 @@ add the drops and stacks by hand (a riser mark with its length).
 
 ![Single-storey heights and the rough-in table](screenshots/guide/settings-heights.png)
 
-Select a riser-diagram piece on the drawing to see what it runs between (*From: overhead piping
-10'-0"*, *To: WC supply 1'-0"*) and, if you know better, type its **Vertical length**; leave it
+Select a riser-diagram piece on the drawing to see what it runs between (**From** *Overhead
+piping*, **To** *WC water connection*; the heights used are in the takeoff line's basis) and,
+if you know better, type its **Vertical length**; leave it
 empty to use the heights again. A length you type is never an assumption. Do this for a drop
 that ends at a receptor's rim (a condensate drop to a mop sink, for example): rim heights have
 no field in Settings yet, so such a drop stays *height assumed* until you type its length.
