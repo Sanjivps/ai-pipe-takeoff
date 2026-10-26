@@ -24,7 +24,12 @@ PostgreSQL and the backup tool.
    setup page — or set `ADMIN_EMAIL` / `ADMIN_PASSWORD` for a headless start (section 2).
 3. **API explorer off**: `API_DOCS=0`.
 4. **Backups** on a schedule, copied off the machine (section 4).
-5. **Only then open the port.** `docker-compose.yml` publishes `127.0.0.1:8000`; point the
+5. **Server size.** One large high-resolution drawing set needs ~4 GB of memory and about
+   20–25 minutes on 4 vCPU while it is analysed; two at once fill the production kit's 6 GB
+   app limit. 4 vCPU / 8 GB with swap and `WORKERS=2` suits a team analysing one large set
+   at a time; without swap use `WORKERS=1`. Measured numbers and settings per server size:
+   [`OPERATIONS.md`](OPERATIONS.md) › Capacity and sizing.
+6. **Only then open the port.** `docker-compose.yml` publishes `127.0.0.1:8000`; point the
    proxy at it on the same host, or change the binding once the proxy is in front.
 
 A minimal `backend/.env` for a hosted install:
