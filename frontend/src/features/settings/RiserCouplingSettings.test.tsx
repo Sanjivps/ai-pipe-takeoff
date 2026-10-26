@@ -58,6 +58,7 @@ describe('Vertical pipe and coupling settings', () => {
       {
         'GET /api/projects/:pid/risers': () => ({
           ...REPORT,
+          levels: [],
           diagram_vertical_ft: 140,
           diagram_pieces: 18,
           diagram_heights_assumed: true,
@@ -72,6 +73,13 @@ describe('Vertical pipe and coupling settings', () => {
       ),
     ).toBeInTheDocument();
     expect(within(section).queryByText(/0 risers counted/)).toBeNull();
+    // no prompt to enter floor elevations: they would count the vertical pipe floor to floor instead
+    expect(
+      within(section).getByText(
+        'No floor elevations were found on the drawings, so the job is taken as one storey: its vertical pipe is read from the riser diagrams.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(section).queryByText(/Enter them below to count vertical pipe/)).toBeNull();
   });
 
   it('takes a receptor rim height, so a condensate drop to a mop sink is no longer assumed', async () => {

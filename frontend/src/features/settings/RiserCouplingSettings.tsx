@@ -78,7 +78,11 @@ export function VerticalPipeSettings({
         <p className="text-sm font-semibold text-ink">Read on the drawings</p>
         {printed.length === 0 ? (
           <p className="mt-1 text-sm text-ink-muted">
-            No floor elevations were found on the drawings. Enter them below to count vertical pipe.
+            {(report.data?.diagram_vertical_ft ?? 0) > 0
+              ? // a one-storey job: its vertical pipe comes from the riser diagrams, and floor
+                // elevations entered here would count it floor to floor instead
+                'No floor elevations were found on the drawings, so the job is taken as one storey: its vertical pipe is read from the riser diagrams.'
+              : 'No floor elevations were found on the drawings. Enter them below to count vertical pipe.'}
           </p>
         ) : (
           <ul
