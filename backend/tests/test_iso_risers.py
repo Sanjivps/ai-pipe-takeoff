@@ -110,6 +110,20 @@ def test_a_receptor_rim_from_settings_clears_height_assumed():
     assert not any("assumed heights" in w for w in t.warnings)
 
 
+def test_riser_report_includes_the_diagrams_vertical_pipe():
+    """Settings > Vertical pipe summarises the same vertical pipe the takeoff counts: on a
+    single-storey job that is the riser diagrams' pieces, not floor-to-floor risers."""
+    s = _riser_sheet()
+    fits = [_drop(s.id, "overhead", "fixture:lavatory:supply:LV", chain=0),
+            _drop(s.id, "overhead", "aff:4:DCV", chain=1)]
+    t = build_takeoff("p", [s], [], fits, [], settings())
+    rep = vertical.riser_report([s], fits, settings())
+    assert rep.total_vertical_ft == 0 and rep.diagram_pieces == 2 and rep.diagram_heights_assumed
+    assert rep.diagram_vertical_ft == pytest.approx(sum(_vertical(t).values())) == pytest.approx(8.25 + 6.0)
+    multi = settings(levels=[LevelSetting(name="LEVEL 1", elevation_ft=0), LevelSetting(name="LEVEL 2", elevation_ft=14)])
+    assert vertical.riser_report([s], fits, multi).diagram_vertical_ft == 0
+
+
 def test_settings_offer_every_height_the_takeoff_can_assume():
     """Each built-in rough-in height and default has a field in Settings > Vertical pipe
     (frontend/src/api/typesRisers.ts mirrors them), so "height assumed" can always be cleared."""

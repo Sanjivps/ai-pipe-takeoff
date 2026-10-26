@@ -159,3 +159,8 @@ class RiserReport(BaseModel):
     runs: list[RiserRunOut] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     total_vertical_ft: float = 0.0  # counted risers only
+    #: Vertical pipe of a single-storey job read from its riser diagrams (app.takeoff.vertical_drops),
+    #: counted in the takeoff besides the risers above; its pieces, and whether any height is assumed.
+    diagram_vertical_ft: float = 0.0
+    diagram_pieces: int = 0
+    diagram_heights_assumed: bool = False

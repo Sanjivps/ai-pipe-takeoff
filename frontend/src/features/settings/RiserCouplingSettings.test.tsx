@@ -52,11 +52,35 @@ describe('Vertical pipe and coupling settings', () => {
     });
   });
 
+  it('counts the vertical pipe read from the riser diagrams of a single-storey job', async () => {
+    mockProjectServer(
+      {},
+      {
+        'GET /api/projects/:pid/risers': () => ({
+          ...REPORT,
+          diagram_vertical_ft: 140,
+          diagram_pieces: 18,
+          diagram_heights_assumed: true,
+        }),
+      },
+    );
+    renderRoute(URL);
+    const section = await screen.findByRole('region', { name: 'Vertical pipe' });
+    expect(
+      await within(section).findByText(
+        '140 LF of vertical pipe from the riser diagrams (18 pieces, some on assumed heights: enter them below).',
+      ),
+    ).toBeInTheDocument();
+    expect(within(section).queryByText(/0 risers counted/)).toBeNull();
+  });
+
   it('takes a receptor rim height, so a condensate drop to a mop sink is no longer assumed', async () => {
     const { api } = setup();
     const { user } = renderRoute(URL);
     const section = await screen.findByRole('region', { name: 'Vertical pipe' });
-    const rim = within(section).getByRole('spinbutton', { name: 'Mop / janitor sink receptor rim' });
+    const rim = within(section).getByRole('spinbutton', {
+      name: 'Mop / janitor sink receptor rim',
+    });
     expect(rim).toHaveAttribute('placeholder', '1');
     // fixtures that are no receptor have no rim field
     expect(within(section).queryByRole('spinbutton', { name: 'Urinal receptor rim' })).toBeNull();

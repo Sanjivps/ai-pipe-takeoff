@@ -193,7 +193,12 @@ export interface RiserReport {
   levels: LevelOut[];
   runs: RiserRunOut[];
   warnings: string[];
+  /** Counted floor-to-floor risers only. */
   total_vertical_ft: number;
+  /** Single-storey job: vertical pipe read from the riser diagrams (also in the takeoff). */
+  diagram_vertical_ft?: number;
+  diagram_pieces?: number;
+  diagram_heights_assumed?: boolean;
 }
 
 /** Default coupling rules (mirror of `default_coupling_rules()`), shown when a project has none. */

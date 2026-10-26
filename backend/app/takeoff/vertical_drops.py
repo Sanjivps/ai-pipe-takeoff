@@ -42,8 +42,8 @@ from app.schemas import FittingOut, ItemRef, PipeOut, ProjectSettings, SheetOut,
 from app.schemas_risers import VerticalHeights
 from app.systems import FITTING_TYPES, FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 
-__all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "diagrams_carry_vertical", "drop_lines", "is_drop_line",
-           "single_storey"]
+__all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "diagram_vertical", "diagrams_carry_vertical", "drop_lines",
+           "is_drop_line", "single_storey"]
 
 Resolve = Callable[[str, Optional[float], Optional[str]], tuple[Optional[str], float, Optional[float]]]
 
@@ -347,10 +347,7 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
     heights = _Heights(settings.vertical_heights)
     plan = [p for p in pipes if p.sheet_id in ctx.sheets]
     groups: dict[tuple, dict[str, Any]] = {}
-    lines_by_chain: dict[tuple, list[FittingOut]] = defaultdict(list)
-    for m in drops:
-        r = _riser(m)
-        lines_by_chain[(m.sheet_id, m.view_id, r.chain if r.chain is not None else round(m.x, 1))].append(m)
+    lines_by_chain = _chains(drops)
     vtrs: dict[tuple, tuple[float, FittingOut]] = {}
     for key, marks in lines_by_chain.items():
         for piece in _pieces(marks, heights):
@@ -409,6 +406,28 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
             "Enter the job's heights in Settings (piping elevation, roof deck, depth below the slab, rough-in "
             "and receptor rim heights) to replace them.")
     return res
+
+
+def _chains(drops: Sequence[FittingOut]) -> dict[tuple, list[FittingOut]]:
+    """The drop pieces by vertical line of a diagram (sheet, view, chain)."""
+    out: dict[tuple, list[FittingOut]] = defaultdict(list)
+    for m in drops:
+        r = _riser(m)
+        out[(m.sheet_id, m.view_id, r.chain if r.chain is not None else round(m.x, 1))].append(m)
+    return out
+
+
+def diagram_vertical(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], settings: ProjectSettings,
+                     included: Any, include_existing: bool) -> tuple[float, int, bool]:
+    """(LF, pieces, any height assumed) of the vertical pipe :func:`drop_lines` counts from the riser
+    diagrams of the ``included`` sheets (0 on a multi-storey job): for the Settings summary."""
+    drops = [f for f in fittings if _is_drop(f) and f.sheet_id in included]
+    if not drops or not single_storey(sheets, fittings, settings):
+        return 0.0, 0, False
+    heights = _Heights(settings.vertical_heights)
+    pieces = [pc for marks in _chains(drops).values() for pc in _pieces(marks, heights)
+              if include_existing or not pc.mark.existing]
+    return round(sum(pc.length for pc in pieces), 2), len(pieces), any(pc.assumed for pc in pieces)
 
 
 def _vtr_lines(ctx: Any, vtrs: dict[tuple, tuple[float, FittingOut]]) -> list[TakeoffLine]:

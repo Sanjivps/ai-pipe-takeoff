@@ -13,7 +13,7 @@
 import { Plus, Trash2, X } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
 
-import type { CouplingRule, HangerRule, LevelSetting } from '@/api/types';
+import type { CouplingRule, HangerRule, LevelSetting, RiserReport } from '@/api/types';
 import { DEFAULT_COUPLING_RULES, DEFAULT_HANGER_RULES } from '@/api/typesRisers';
 import { Button, Callout, Field, IconButton, Input, NumberInput, Switch } from '@/components/ui';
 import { useRiserReport } from '@/features/risers/api';
@@ -25,6 +25,32 @@ function formatElevation(ft: number): string {
   const sign = ft < 0 ? '-' : '';
   const total = Math.round(Math.abs(ft) * 12);
   return `${sign}${Math.floor(total / 12)}'-${total % 12}"`;
+}
+
+/** The vertical pipe the takeoff counts: floor-to-floor risers and, on a single-storey job, the
+ * pieces read from the riser diagrams (heights below). */
+function VerticalSummary({ report, counted }: { report: RiserReport; counted: number }) {
+  const diagramFt = report.diagram_vertical_ft ?? 0;
+  const risers = `${pluralize(counted, 'riser')} counted floor to floor, ${formatNumber(
+    report.total_vertical_ft,
+    { digits: 1 },
+  )} LF`;
+  if (diagramFt <= 0) {
+    return (
+      <p className="num mt-3 text-xs text-ink-subtle">
+        {pluralize(counted, 'riser')} counted,{' '}
+        {formatNumber(report.total_vertical_ft, { digits: 1 })} LF of vertical pipe.
+      </p>
+    );
+  }
+  return (
+    <p className="num mt-3 text-xs text-ink-subtle">
+      {formatNumber(diagramFt, { digits: 1 })} LF of vertical pipe from the riser diagrams (
+      {pluralize(report.diagram_pieces ?? 0, 'piece')}
+      {report.diagram_heights_assumed ? ', some on assumed heights: enter them below' : ''})
+      {counted > 0 ? `; ${risers}` : ''}.
+    </p>
+  );
 }
 
 export function VerticalPipeSettings({
@@ -70,12 +96,7 @@ export function VerticalPipeSettings({
             ))}
           </ul>
         )}
-        {report.data ? (
-          <p className="num mt-3 text-xs text-ink-subtle">
-            {pluralize(counted.length, 'riser')} counted,{' '}
-            {formatNumber(report.data.total_vertical_ft, { digits: 1 })} LF of vertical pipe.
-          </p>
-        ) : null}
+        {report.data ? <VerticalSummary report={report.data} counted={counted.length} /> : null}
       </div>
 
       <div className="flex flex-col gap-2 p-4">
