@@ -61,7 +61,9 @@ sign-ins and sign-outs, failed sign-ins to existing accounts (with address and b
 lockouts, and deleted projects (who, when, the project's name and client and what it held).
 These events are install-wide: deleting a project removes its own change history but not
 the record of its deletion. Attempts on unknown emails and attempts while an account is
-locked are only written to the server log (`Account locked …` warnings), not to the activity.
+locked are not in the activity (so password guessing cannot flood it): they appear only in
+the server's request log (`POST /api/auth/login 401` or `429`, with the client address). The
+server log also has an `Account locked …` warning each time an account is locked.
 
 **Adding people.** Admin > account menu > **Manage users** > **Add user** (name, email,
 role). The app shows a temporary password once; give it to the person. They choose their own
