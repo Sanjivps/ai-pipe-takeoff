@@ -360,9 +360,12 @@ Notes for whoever does this next:
 * **A rollback lasts until the next `deploy/ctl.sh up` or `upgrade`**: both build the
   checkout as it is, i.e. the version you rolled back from. Check out the previous release
   (`git checkout <tag>`) before running either again.
-* **Every build re-installs the system and Python packages** (about 2 minutes, and it needs
-  the Debian and PyPI mirrors), even when only documentation changed, so plan ~2 min per
-  `upgrade` and keep a working internet connection for it.
+* **Every build re-installed the system and Python packages** in the rehearsal (about
+  2 minutes, needing the Debian and PyPI mirrors), even when only documentation changed: the
+  image's revision label was set at the top of the Dockerfile. Fixed: it is set last, so a new
+  commit reuses the cached packages (a rebuild with only a new revision takes ~1 s; changed app
+  code re-runs the OCR self-check and the steps after it). Changed `requirements*.txt` or a
+  new base image still re-install.
 * `DOMAIN=localhost` style test installs: use a name under `.localhost` (Caddy's internal CA,
   nothing leaves the machine); `bootstrap.sh` refuses single-label names, so use the manual
   route. Ports 80/443 are fixed in `docker-compose.prod.yml` (a different port needs an
