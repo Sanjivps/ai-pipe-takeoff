@@ -30,7 +30,8 @@ delivered with the handover, or record it on a training install with `demo/recor
    | `backend/tests/fixtures/templates/acme_material_takeoff.xlsx` | `Company takeoff form.xlsx` |
 
 4. **Dry run.** Do exercises 1–6 yourself once on the training install (about 25 minutes) so you
-   know what trainees will see. Then delete your practice project.
+   know what trainees will see. Then delete your practice project (signed in as an admin:
+   estimators can't delete projects).
 5. **Room.** One computer per trainee with a current Chrome, Edge, Firefox or Safari and a mouse
    (a trackpad works but is slower for drawing). A projector for the facilitator.
 
@@ -96,6 +97,10 @@ start with **In takeoff** off and say why on its card (the demo set has none).
 
 4. Add the same file again with **Add drawings**. **You should see** a warning that it is
    already in the project; cancel it.
+
+Point out: while a set is analysed, the progress line under the project's tabs has a **Stop**
+button for an analysis that runs far too long or was started on the wrong file (the demo set
+finishes before there is time to press it).
 
 ### Exercise 2: the review queue and corrections (15 min)
 
@@ -184,9 +189,9 @@ keyed note on P1.0A, at heights the app had to assume.
    quantities. **Re-approve takeoff**.
 
 **You should see:** vertical lengths that follow your heights, never the drawn line length.
-Takeaway: on a one-storey job, enter the job's heights (and the rough-ins in the table below
-them) before you trust or approve vertical pipe; a drop to a receptor such as a mop sink has no
-field yet, so type its length on the drawing.
+Takeaway: on a one-storey job, enter the job's heights (and the rough-ins and receptor rims in
+the table below them) before you trust or approve vertical pipe; a condensate drop to a mop sink
+ends at the mop sink's **Receptor rim**.
 
 ### Exercise 6 (optional): compare with a manual takeoff (10 min)
 
@@ -218,14 +223,18 @@ For the people who will manage the install ([Administrator guide](ADMIN_GUIDE.md
 1. **Manage users** > **Add user** (role *View only*). Note the temporary password is shown
    once.
 2. Change the new account's role to *Estimator*; in its `…` menu, **Reset password…**;
-   **Deactivate…**, then **Reactivate**. Read the **Account changes** list at the bottom of the page.
-3. Show the backups: `deploy/ctl.sh status` and `deploy/ctl.sh backups` on the production
+   **Deactivate…**, then **Reactivate**. Read the **Activity** list at the bottom of the page:
+   **Accounts** shows what you just did, **Sign-ins** the trainees' first sign-ins.
+3. Delete your practice project from its `…` menu on **Projects** (only admins can; an
+   estimator sees *Delete project (admins only)*). **Activity** › **Deleted projects** keeps
+   the record of it.
+4. Show the backups: `deploy/ctl.sh status` and `deploy/ctl.sh backups` on the production
    install (nightly, verified, copied off-site), where the off-site copies go, and when the
    last test restore was done.
-4. Show where the AI and its daily cap are set (`deploy/.env`), what *AI assist off* means,
+5. Show where the AI and its daily cap are set (`deploy/.env`), what *AI assist off* means,
    what the AI sends to Anthropic when it is on ([LLM.md › What leaves the server](LLM.md#what-leaves-the-server))
    and that `LLM_DISABLED=1` turns it off for everyone.
-5. Show **Settings › Hangers** on an older project: it keeps one spacing until **Space hangers
+6. Show **Settings › Hangers** on an older project: it keeps one spacing until **Space hangers
    per material** is turned on.
 
 ## Competency checklist
@@ -264,8 +273,8 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
 **Administrator** (admins only)
 
 - [ ] Adds a user with the right role and hands over the temporary password safely.
-- [ ] Resets a password, unlocks, deactivates and reactivates an account; reads the account
-      changes.
+- [ ] Resets a password, unlocks, deactivates and reactivates an account; reads the
+      **Activity** (account changes, sign-ins, deleted projects); deletes a project.
 - [ ] Runs a backup (`deploy/ctl.sh backup`), reads `deploy/ctl.sh status`, knows where the
       off-site copies go and how to restore.
 - [ ] Knows where the AI key and the daily cap are set, what is sent to Anthropic when it is
@@ -273,8 +282,8 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
 
 ## After the session
 
-- Leave the training projects for a week so trainees can practise, then delete them (or the
-  training install).
+- Leave the training projects for a week so trainees can practise, then an admin deletes them
+  (or the training install).
 - Collect questions and anything that confused trainees; they become additions to the user
   guide.
 - For the pilot on real projects: start each project with one estimator who completed this
