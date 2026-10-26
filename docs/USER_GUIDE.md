@@ -49,8 +49,8 @@ Open the address your administrator gave you and sign in with your email and pas
 
 | Role | Can |
 |---|---|
-| Admin | Everything, plus managing users. |
-| Estimator | Add drawings, review and edit takeoffs, approve, export. |
+| Admin | Everything, plus managing users and deleting projects. |
+| Estimator | Add drawings, review and edit takeoffs, approve, export, stop an analysis. Not delete a project: its menu shows *Delete project (admins only)*. |
 | View only | Read and export only. Editing controls are hidden and the sheet viewer shows a **View only** badge. |
 
 A local install without accounts (one estimator on their own computer) skips sign-in; the
@@ -93,7 +93,12 @@ What you can add:
 
 While the analysis runs, a progress bar under the project's tabs names the file and the step it
 is on. Sheets appear as they are ready; a 7-sheet vector set takes a few seconds. You can keep
-working in other tabs and projects.
+working in other tabs and projects. **Stop** at the end of the progress line stops an analysis
+that takes too long or was started on the wrong file (*Stop this analysis?*, then **Stop
+analysis**): the work done so far is discarded, and the file shows *Analysis failed* with
+*<your name> stopped the analysis.* and **Analyze again**. A sheet the server cannot read (it
+crashes the reader or takes too long) fails on its own with a reason, and the other sheets are
+still analyzed.
 
 **Added the same file twice?** The app notices and holds it back with **Upload anyway**
 (uploading it again would count every sheet twice). **Analysis failed or was interrupted?** The
@@ -427,12 +432,13 @@ template* save each change at once and say so.
 - **Takeoff defaults**: **Waste factor** (%) added to measured pipe, **Hanger spacing** (one
   hanger per so many feet, for pipe that no hanger rule covers, or for all pipe when hangers are
   not spaced per material; 0 leaves those hangers out) and **Include existing work in totals**.
-- **AI assist** (*Use AI assist when analyzing drawings*): lets the app send a few images and
-  text to Claude (Anthropic's AI) to read what it can't read from the drawing itself: the title
-  block of a scanned sheet or one it couldn't parse, a legend or fixture schedule sheet it found
-  nothing on, and a piping specification section it couldn't turn into material rules. Clean
-  CAD sets usually need none of it. Applies the next time drawings are analyzed. If it is off on
-  the server, the section says so; everything else works without it.
+- **AI assist** (*Use AI assist when analyzing drawings*): the switch says *While drawings are
+  analyzed: reads the title block of scanned or unclear sheets, legends and fixture schedules
+  the app can’t read on its own, and specification sections whose pipe material it can’t turn
+  into rules. Pipe, fittings and labels are read without it. Applies the next time drawings are
+  analyzed.* It lets the app send a few images and text to Claude (Anthropic's AI) for just
+  those; clean CAD sets usually need none of it. If it is off on the server, the section says
+  so; everything else works without it.
 - **Materials**: the material, stick length (and price, if pricing is on) by system and size
   range. Rules are checked top to bottom, so put specific rules above general ones. **Reset to
   defaults** brings back the standard list.
@@ -504,10 +510,12 @@ this order:
 1. what you enter under **Settings › Vertical pipe › Single-storey heights**: overhead piping
    (mains and vent header), roof deck, depth below the slab, vent above the roof, a drop that
    ends at nothing readable, and the **rough-in table** (water connection and drain height per
-   fixture type);
+   fixture type, and the **Receptor rim** of a sink, mop sink, floor sink or floor drain, where a
+   condensate or indirect drain dropped down a wall ends);
 2. a height written on the drawing (`(3'-0" AFF)` next to a fixture or in the diagram);
 3. the built-in rough-in table and defaults (overhead piping 10'-0", roof 16'-0", 2'-0" below
-   the slab, 1'-0" above the roof).
+   the slab, 1'-0" above the roof; receptor rims: sink 2'-9", mop sink 1'-0", floor sink and
+   floor drain at the floor).
 
 Anything from step 3 is an assumption: the line says *Needs data: height assumed* and the
 Takeoff tab's **Before you export** list names the heights it assumed. Enter the job's real
@@ -520,9 +528,10 @@ add the drops and stacks by hand (a riser mark with its length).
 Select a riser-diagram piece on the drawing to see what it runs between (**From** *Overhead
 piping*, **To** *WC water connection*; the heights used are in the takeoff line's basis) and,
 if you know better, type its **Vertical length**; leave it
-empty to use the heights again. A length you type is never an assumption. Do this for a drop
-that ends at a receptor's rim (a condensate drop to a mop sink, for example): rim heights have
-no field in Settings yet, so such a drop stays *height assumed* until you type its length.
+empty to use the heights again. A length you type is never an assumption. A drop that ends at a
+receptor (a condensate drop to a mop sink, for example) takes the receptor's rim from the
+**Receptor rim** column of the rough-in table; until you enter it there (or type the piece's
+length) it stays *height assumed*.
 
 ![A riser-diagram piece selected: what it runs between, and its vertical length](screenshots/guide/riser-piece.png)
 
@@ -609,7 +618,7 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 | A sheet is under *Other sheets* but is a plan | On its card, **More actions** > **List under Plumbing** (or Mechanical); it is analyzed then. |
 | A whole system is missed, or walls/ductwork show as pipe | Fix the **Line styles** in the inspector (section 4). |
 | Pipe in a riser diagram has no length | Riser and detail views are not to scale on purpose, so their linework is never measured. Vertical pipe is counted separately from heights ([Vertical pipe](#vertical-pipe)). |
-| *Needs data: height assumed* on vertical lines | The one-storey heights are defaults. Enter the job's heights and rough-ins in **Settings › Vertical pipe**. |
+| *Needs data: height assumed* on vertical lines | The one-storey heights are defaults. Enter the job's heights, rough-ins and receptor rims in **Settings › Vertical pipe**. |
 | A plumbing sheet starts with **In takeoff** off | It is stamped or noted as reference, landlord or by-others work, or its labels are drawn as existing on another sheet; its *to check* list quotes why. Turn **In takeoff** on if the work is yours (section 2). |
 | Hanger count changed after an update, or differs between two projects | Newer projects space hangers per material; older ones keep one spacing until **Space hangers per material** is turned on (section 9). |
 | The same sheet appears twice, or a card says *Counted twice* | The set was uploaded twice, or a revision sits next to the original. Turn **In takeoff** off on one. |
@@ -617,6 +626,8 @@ Settings **Ctrl+S** / **Cmd+S** saves. In the viewer:
 | *Changed since approval* | Check what changed on the Activity tab, then **Re-approve takeoff**. |
 | A button you expect is missing | Your account may be view only (your role is under your name in the top-right menu). Ask an administrator. |
 | *The server restarted before the analysis finished* | Click **Analyze again** on the file. |
+| An analysis runs far longer than usual | **Stop** on its progress line, then **Analyze again** on the file. If it fails again with a sheet that could not be read, tell your administrator (the server gives up on a sheet after a time limit). |
+| *Only an admin can delete a project* | Deleting a project is for administrators. Ask one to delete it. |
 
 ## About the screenshots
 
