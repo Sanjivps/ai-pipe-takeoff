@@ -1567,6 +1567,19 @@ def _worker_run(pdf_path: str, page: PageData, options: ReadOptions) -> tuple[Pa
     return page, round(time.perf_counter() - t0, 2)
 
 
+def _worker_run_cached(pdf_path: str, out_dir: str, index: int, options: ReadOptions) -> tuple[PageData, float]:
+    """Read page ``index`` from the page cache, complete it and save it back; returns its
+    flags (geometry-free) and the seconds taken. Only small data crosses processes."""
+    import time
+
+    from . import pdf_extract
+
+    t0 = time.perf_counter()
+    page = complete_page(pdf_path, pdf_extract.load_page(out_dir, index), options)
+    save_page_cache(out_dir, page)
+    return _flags(page), round(time.perf_counter() - t0, 2)
+
+
 class PageReader:
     """``pdf_extract.extract_document`` page hook that reads pages on worker processes.
 
@@ -1599,15 +1612,28 @@ class PageReader:
         self._tag = object()  # this reader's tasks in the shared pool
         self._inflight: dict[int, Any] = {}
         self._started: dict[int, float] = {}
+        self._cached: set[int] = set()  # in-flight pages the worker saves itself
         self._n_pages = 0
 
+    @property
+    def classify(self) -> Any:
+        """``page_work`` for ``pdf_extract.extract_document`` (picklable: runs in its reader)."""
+        import functools
+
+        return functools.partial(page_work, options=self.options)
+
     # ------------------------------------------------------------ hook
-    def hook(self, page: PageData, n_pages: int) -> None:
+    def hook(self, page: PageData, n_pages: int, work: Any = "?") -> None:
+        """A page from extraction: the full page (``work`` not given; cached by the caller
+        afterwards), or (``work`` given, from :attr:`classify`) a stub of a page already in
+        the page cache, which the worker then reads and writes back itself."""
         import time
 
         self._n_pages = n_pages
         self._collect(block=False)
-        work = page_work(page, self.options)
+        cached = work != "?"
+        if not cached:
+            work = page_work(page, self.options)
         if work is None:
             return
         if self.on_start is not None:
@@ -1618,10 +1644,17 @@ class PageReader:
             self._pool = _SHARED_POOL.acquire(self.workers, self.options)
         try:
             self._started[page.index] = time.perf_counter()
-            future = self._pool.submit(_worker_run, self.pdf_path, page, self.options,
-                                       timeout=float(self.options.page_timeout_s) or None, tag=self._tag)
+            timeout = float(self.options.page_timeout_s) or None
+            if cached:
+                future = self._pool.submit(_worker_run_cached, self.pdf_path, self.out_dir, page.index, self.options,
+                                           timeout=timeout, tag=self._tag)
+            else:
+                future = self._pool.submit(_worker_run, self.pdf_path, page, self.options, timeout=timeout,
+                                           tag=self._tag)
         except sandbox.PoolStopped:
             raise ReaderStopped() from None
+        if cached:
+            self._cached.add(page.index)
         self._inflight[page.index] = (future, page, work)
         if self.workers <= 1 or n_pages <= 1:
             # serial: the page is complete (in place) before extraction caches it
@@ -1653,6 +1686,8 @@ class PageReader:
         cache, or (``in_place``) copy it onto the extracted page, which is cached next."""
         f, original, work = self._inflight.pop(index)
         self._started.pop(index, None)
+        was_cached = saved = index in self._cached  # the worker read and saves the page cache itself
+        self._cached.discard(index)
         try:
             page, seconds = f.result()
         except BaseException as exc:  # noqa: BLE001 - never read again in this process
@@ -1665,12 +1700,18 @@ class PageReader:
             else:
                 reason = "an unexpected error"
                 log.error("page %d: reading on a worker failed", index, exc_info=exc)
+            if saved:  # the cached page keeps its extraction, with the warning
+                from . import pdf_extract
+
+                original, saved = pdf_extract.load_page(self.out_dir, index), False
             page, seconds = original, 0.0
             message = (WARN_TRACE_STOPPED if work == WORK_SCAN else WARN_READ_STOPPED).format(reason=reason)
             if message not in page.warnings:
                 page.warnings.append(message)
         self.seconds[index] = seconds  # reading time of the page itself (not the wait for a worker)
-        if in_place:
+        if saved:
+            pass
+        elif in_place and not was_cached:
             if page is not original:
                 for name in [f.name for f in dataclass_fields(PageData)]:
                     setattr(original, name, getattr(page, name))

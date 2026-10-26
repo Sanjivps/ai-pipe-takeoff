@@ -185,7 +185,7 @@ class FakePipeline:
         )
 
     def extract_document(self, pdf_path, out_dir, render_dpi=150, thumb_width=480, progress=None, *,
-                         keep_geometry=True, page_hook=None, limits=None):
+                         keep_geometry=True, page_hook=None, page_work=None, limits=None):
         self._check("extract", -1)
         out = Path(out_dir)
         (out / "pages").mkdir(parents=True, exist_ok=True)

@@ -644,7 +644,7 @@ def _analyze_document(document_id: str, progress: Progress, use_llm: bool) -> No
     # PDF pages whose text is drawn as shapes get it back by OCR, scanned pages are traced
     # (on worker processes, while extraction goes on); see ocr_text.PageReader.
     reader: Optional[ocr_text.PageReader] = _page_reader(pdf_path, doc_dir, progress)
-    hook: dict[str, Any] = {"page_hook": reader.hook, "limits": _reader_limits()}
+    hook: dict[str, Any] = {"page_hook": reader.hook, "page_work": reader.classify, "limits": _reader_limits()}
     if source_format in ("dxf", "dwg"):  # CAD upload: same PageData + artifacts (incl. source.pdf), real text
         extract, pdf_path = dxf_extract.extract_document, dxf_extract.cad_source_path(doc_dir, source_format)
         hook, reader = {}, None

@@ -226,7 +226,8 @@ def extract_document(
     progress: Optional[ProgressFn] = None,
     *,
     keep_geometry: bool = True,
-    page_hook: Optional[Callable[[PageData, int], None]] = None,
+    page_hook: Optional[Callable[..., None]] = None,
+    page_work: Optional[Callable[[PageData], Any]] = None,
     limits: Optional[ReaderLimits] = None,
 ) -> list[PageData]:
     """Extract, render and cache every page of ``pdf_path`` under ``out_dir``.
@@ -257,6 +258,12 @@ def extract_document(
     cached and may complete it in place -- the orchestrator adds OCR text for pages whose
     text is drawn as shapes (``ocr_text``). Its exceptions propagate too.
 
+    With ``keep_geometry=False`` and either no hook or a ``page_work`` (a picklable
+    ``page_work(page) -> work``, e.g. ``ocr_text.PageReader.classify``), the reader process
+    writes the page cache itself and only a stub crosses back (no page geometry is
+    pickled between processes); the hook is then called ``page_hook(stub, page_count,
+    work)`` with the page already cached.
+
     Raises:
         FileNotFoundError: ``pdf_path`` does not exist.
         ValueError: the file is not a readable PDF, is password protected, has no pages,
@@ -282,9 +289,18 @@ def extract_document(
         _report(progress, 0.0, f"Opened PDF ({n_pages} page{'s' if n_pages != 1 else ''})")
         pages: list[PageData] = []
         failed = 0
+        cached = not keep_geometry and (page_hook is None or page_work is not None)
         for i in range(n_pages):
             sandbox.check_stop()
             try:
+                if cached:  # the reader writes the page cache; a stub comes back
+                    stub, work, kind = reader.call(_reader_page_cached, pdf_path, str(out), i, render_dpi,
+                                                   thumb_width, page_work, timeout=limits.page_timeout_s)
+                    if page_hook is not None:
+                        page_hook(stub, n_pages, work)
+                    pages.append(stub)
+                    _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} ({kind})")
+                    continue
                 data = reader.call(_reader_page, pdf_path, str(out), i, render_dpi, thumb_width,
                                    timeout=limits.page_timeout_s)
             except sandbox.SandboxError as exc:
@@ -295,6 +311,12 @@ def extract_document(
                 if failed >= max(1, int(limits.max_failed_pages)):
                     raise ValueError(DOC_PAGES_FAILED.format(n=failed, reason=exc.reason)) from exc
                 data = _failed_page(i, out, render_dpi, thumb_width, exc.reason)
+                if cached:
+                    _write_atomic(_cache_path(out, i), gzip.compress(_page_to_json(data).encode("utf-8"),
+                                                                     _CACHE_GZ_LEVEL))
+                    pages.append(page_stub(data))
+                    _report(progress, (i + 1) / n_pages, f"Extracted page {i + 1}/{n_pages} (unreadable)")
+                    continue
             if page_hook is not None:
                 page_hook(data, n_pages)
             _write_atomic(_cache_path(out, i), gzip.compress(_page_to_json(data).encode("utf-8"), _CACHE_GZ_LEVEL))
@@ -357,6 +379,15 @@ def _reader_page(pdf_path: str, out_dir: str, index: int, render_dpi: int, thumb
             if page is not None:
                 page.close()
     return data
+
+
+def _reader_page_cached(pdf_path: str, out_dir: str, index: int, render_dpi: int, thumb_width: int,
+                        page_work: Optional[Callable[[PageData], Any]]) -> tuple[PageData, Any, str]:
+    """:func:`_reader_page`, then write the page cache here: returns (stub, page_work(page), kind)."""
+    data = _reader_page(pdf_path, out_dir, index, render_dpi, thumb_width)
+    work = page_work(data) if page_work is not None else None
+    _write_atomic(_cache_path(Path(out_dir), index), gzip.compress(_page_to_json(data).encode("utf-8"), _CACHE_GZ_LEVEL))
+    return page_stub(data), work, _page_kind(data)
 
 
 def _failed_page(index: int, out: Path, render_dpi: int, thumb_width: int, reason: str) -> PageData:

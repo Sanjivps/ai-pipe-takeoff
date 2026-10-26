@@ -173,7 +173,7 @@ def test_a_crash_while_reading_drawn_text_keeps_the_sheet(client, monkeypatch):
     src = GENERATED / "plan_outlined.pdf"
     if not src.exists():
         pytest.skip("generated fixtures missing")
-    monkeypatch.setattr(sandbox, "CHILD_HOOKS", _fault("app.pipeline.ocr_text", "_worker_run", "segfault"))
+    monkeypatch.setattr(sandbox, "CHILD_HOOKS", _fault("app.pipeline.ocr_text", "complete_page", "segfault"))
     calls: list = []
     real = ocr_text.complete_page
     monkeypatch.setattr(ocr_text, "complete_page", lambda *a, **k: calls.append(a) or real(*a, **k))
