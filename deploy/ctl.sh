@@ -11,6 +11,7 @@
 #   deploy/ctl.sh logs [service]     follow logs (app, caddy, backup)
 #   deploy/ctl.sh backup             take a backup now (also copied off-site when configured)
 #   deploy/ctl.sh backups            list the backups on the server
+#   deploy/ctl.sh offsite            list the archives on the off-site remote (names, sizes, dates)
 #   deploy/ctl.sh fetch <archive>    copy an archive back from the off-site remote
 #   deploy/ctl.sh restore <archive>  replace ALL data with a backup (asks first; backs up first)
 #   deploy/ctl.sh upgrade [<tag>]    backup, check out the latest release tag (or <tag>), rebuild,
@@ -221,13 +222,18 @@ case "$cmd" in
         compose logs -f --tail 200 "$@"
         ;;
     backup)
-        run_once backup estimator-backup-loop once
+        # Asked for by hand: copied off-site even from an empty install (named ...-empty).
+        run_once -e BACKUP_COPY_EMPTY=true backup estimator-backup-loop once
         ;;
     backups)
         run_once --entrypoint sh backup -c 'ls -lh /backups; echo; cat /backups/last-run.json 2>/dev/null || true'
         ;;
+    offsite)
+        [ -n "$(env_value RCLONE_REMOTE)" ] || die "RCLONE_REMOTE is not set in deploy/.env: there is no off-site copy"
+        run_once backup estimator-backup-loop offsite
+        ;;
     fetch)
-        [ $# -eq 1 ] || die "usage: ctl.sh fetch <estimator-backup-YYYYMMDD-HHMMSS.tar.gz>"
+        [ $# -eq 1 ] || die "usage: ctl.sh fetch <estimator-backup-YYYYMMDD-HHMMSS.tar.gz> (ctl.sh offsite lists them)"
         remote="$(env_value RCLONE_REMOTE)"
         [ -n "$remote" ] || die "RCLONE_REMOTE is not set in deploy/.env"
         run_once --entrypoint rclone backup copy "$remote/$1" /backups/
@@ -244,7 +250,7 @@ case "$cmd" in
         echo "Safety backup of the current data first ..."
         # BACKUP_KEEP=0: this backup must not prune old archives (the one being restored may
         # be the oldest); the next nightly run prunes back to BACKUP_KEEP.
-        run_once -e BACKUP_KEEP=0 backup estimator-backup-loop once \
+        run_once -e BACKUP_KEEP=0 -e BACKUP_LABEL=pre-restore backup estimator-backup-loop once \
             || echo "warning: safety backup failed" >&2
         run_once --entrypoint sh backup -c "test -f '/backups/$archive'" \
             || die "/backups/$archive disappeared during the safety backup: nothing was changed"
@@ -318,7 +324,7 @@ case "$cmd" in
         fi
         guard_running_jobs "$force" "ctl.sh upgrade"
         echo "Backup before upgrading ..."
-        run_once -e BACKUP_KEEP=0 backup estimator-backup-loop once || die "backup failed: not upgrading"
+        run_once -e BACKUP_KEEP=0 -e BACKUP_LABEL=pre-upgrade backup estimator-backup-loop once || die "backup failed: not upgrading"
         if docker image inspect "$(image)" >/dev/null 2>&1; then
             docker tag "$(image)" "$(prev_image)"
         fi

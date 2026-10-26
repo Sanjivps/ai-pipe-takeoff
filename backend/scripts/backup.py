@@ -5,12 +5,17 @@
     cd backend
     .venv/bin/python scripts/backup.py backup                    # -> ./backups/estimator-backup-<UTC time>.tar.gz
     .venv/bin/python scripts/backup.py backup --out /mnt/backups --keep 14
+    .venv/bin/python scripts/backup.py backup --label pre-restore  # -> ...-<UTC time>-pre-restore.tar.gz
     .venv/bin/python scripts/backup.py verify backups/estimator-backup-20261021-120000.tar.gz
     .venv/bin/python scripts/backup.py restore backups/estimator-backup-20261021-120000.tar.gz
 
 Backups are safe to take while the server runs: SQLite is copied with its online backup API
 (a consistent snapshot even mid-write), and PostgreSQL with ``pg_dump`` (must be on PATH).
 Uploaded files are only ever added or deleted whole, so a file copied mid-backup is complete.
+
+An install with no projects and at most one account (a fresh install's first admin) is
+backed up as ``...-empty.tar.gz``, so it is never mistaken for the latest real backup (the
+nightly loop does not copy those off-site).
 
 Restore: stop the server first. ``restore`` refuses to overwrite a non-empty DATA_DIR or an
 existing database unless ``--force`` is given (the current data is then replaced). A
@@ -28,6 +33,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -61,6 +67,28 @@ _RESTORE_MARGIN_BYTES = 64 * 1024 * 1024
 
 class BackupError(Exception):
     pass
+
+
+LABEL_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+EMPTY_LABEL = "empty"
+
+
+def _sqlite_counts(db_file: Path) -> dict[str, int]:
+    """Projects and users in a SQLite database (only the tables that exist)."""
+    con = sqlite3.connect(db_file)
+    try:
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        return {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("projects", "users") if t in tables}
+    finally:
+        con.close()
+
+
+def _is_empty_install(counts: dict[str, int] | None) -> bool:
+    """No projects and no account beyond the first admin. Unknown counts (PostgreSQL) are
+    never called empty."""
+    if counts is None:
+        return False
+    return counts.get("projects", 0) == 0 and counts.get("users", 0) <= 1
 
 
 def _sha256(path: Path) -> str:
@@ -127,18 +155,17 @@ def _data_files(data_dir: Path, skip: set[Path]) -> list[Path]:
     return files
 
 
-def backup(out_dir: Path, keep: int | None = None, *, quiet: bool = False) -> Path:
+def backup(out_dir: Path, keep: int | None = None, *, quiet: bool = False, label: str = "") -> Path:
+    """Write ``estimator-backup-<UTC time>[-<label>][-empty].tar.gz`` into ``out_dir``."""
+    if label and not LABEL_RE.match(label):
+        raise BackupError(f"Bad label {label!r}: use lower-case letters, digits and dashes.")
     settings = get_settings()
     data_dir = settings.DATA_DIR
     kind, location = _database()
     out_dir = out_dir.expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    archive = out_dir / f"{PREFIX}{stamp}.tar.gz"
-    n = 1
-    while archive.exists():
-        n += 1
-        archive = out_dir / f"{PREFIX}{stamp}-{n}.tar.gz"
+    counts: dict[str, int] | None = None
 
     skip = {out_dir}
     if kind == "sqlite":
@@ -162,8 +189,10 @@ def backup(out_dir: Path, keep: int | None = None, *, quiet: bool = False) -> Pa
                 if check != "ok":
                     raise BackupError(f"The database copy failed its integrity check: {check}")
                 manifest["database_sha256"] = _sha256(db_copy)
+                counts = _sqlite_counts(db_copy)
             else:
                 db_copy = None
+                counts = {}  # no database yet: nothing in it
         else:
             if shutil.which("pg_dump") is None:
                 raise BackupError("pg_dump not found: install the PostgreSQL client tools (same major version as the server).")
@@ -177,6 +206,14 @@ def backup(out_dir: Path, keep: int | None = None, *, quiet: bool = False) -> Pa
                 raise BackupError(f"pg_dump failed: {result.stderr.strip()}")
             manifest["database_sha256"] = _sha256(db_copy)
 
+        if counts is not None:
+            manifest.update(counts)
+        suffix = "".join(f"-{part}" for part in (label, EMPTY_LABEL if _is_empty_install(counts) else "") if part)
+        archive = out_dir / f"{PREFIX}{stamp}{suffix}.tar.gz"
+        n = 1
+        while archive.exists() or archive.with_suffix(".partial").exists():
+            n += 1
+            archive = out_dir / f"{PREFIX}{stamp}-{n}{suffix}.tar.gz"
         files = _data_files(data_dir, skip) if data_dir.exists() else []
         partial = archive.with_suffix(".partial")
         try:
@@ -350,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("backup", help="write a backup archive")
     b.add_argument("--out", type=Path, default=BACKEND / "backups", help="directory for the archive (default: backend/backups)")
     b.add_argument("--keep", type=int, default=None, help="keep only the newest N archives in --out")
+    b.add_argument("--label", default="", help="added to the archive name, e.g. pre-restore or pre-upgrade")
     v = sub.add_parser("verify", help="check an archive (checksums, SQLite integrity, counts)")
     v.add_argument("archive", type=Path)
     r = sub.add_parser("restore", help="restore an archive into DATA_DIR / DATABASE_URL (stop the server first)")
@@ -360,7 +398,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "backup":
             if args.keep is not None and args.keep < 1:
                 ap.error("--keep must be at least 1")
-            backup(args.out, args.keep)
+            backup(args.out, args.keep, label=args.label)
         elif args.command == "verify":
             verify(args.archive)
         else:

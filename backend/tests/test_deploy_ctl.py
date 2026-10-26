@@ -384,3 +384,19 @@ def test_after_a_rollback_without_code_up_refuses_the_newer_checkout(server):
     assert run.returncode != 0 and "built from" in run.stderr
     run = server.ctl("upgrade", "--no-checkout")  # rc1 is what was rolled back from
     assert run.returncode != 0 and "rollback" in run.stderr
+
+
+def test_offsite_lists_through_the_backup_container_and_backups_are_labelled(server):
+    run = server.ctl("offsite")
+    assert run.returncode != 0 and "RCLONE_REMOTE is not set" in run.stderr
+    with (server.root / "deploy" / ".env").open("a") as f:
+        f.write("RCLONE_REMOTE=offsite:bucket/estimator\n")
+    run = server.ctl("offsite")
+    assert run.returncode == 0, run.stderr
+    assert any("run --rm --no-deps -T backup estimator-backup-loop offsite" in c for c in server.calls())
+    assert server.ctl("backup").returncode == 0
+    assert any("-e BACKUP_COPY_EMPTY=true backup estimator-backup-loop once" in c for c in server.calls())
+    assert server.ctl("restore", "x.tar.gz", input="RESTORE\n").returncode == 0
+    assert any("BACKUP_LABEL=pre-restore" in c for c in server.calls())
+    assert server.ctl("upgrade").returncode == 0
+    assert any("BACKUP_LABEL=pre-upgrade" in c for c in server.calls())

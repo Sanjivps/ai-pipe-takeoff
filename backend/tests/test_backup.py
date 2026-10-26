@@ -250,3 +250,92 @@ def test_backup_loop_keep_zero_prunes_nothing(data_dir, tmp_path):
     run = subprocess.run(["/bin/sh", str(script), "once"], env=env, capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stdout + run.stderr
     assert len(list(out.glob("estimator-backup-*.tar.gz"))) == 2 and not old[0].exists()
+
+
+def test_labels_and_empty_installs_are_named(data_dir, tmp_path):
+    with TestClient(create_app()) as c:  # a fresh install: its first admin, no projects
+        assert c.post("/api/auth/setup", json={"email": "a@example.com", "name": "A",
+                                                "password": "admin password"}).status_code == 201
+    db.reset_engine()
+    out = tmp_path / "b"
+    empty = backup.backup(out, quiet=True)
+    assert empty.name.endswith("-empty.tar.gz")
+    safety = backup.backup(out, quiet=True, label="pre-restore")
+    assert safety.name.endswith("-pre-restore-empty.tar.gz") and safety != empty
+    assert backup.read_manifest(safety)["projects"] == 0
+    with pytest.raises(backup.BackupError, match="Bad label"):
+        backup.backup(out, quiet=True, label="../x")
+
+    _populate_more(data_dir)
+    real = backup.backup(out, quiet=True, label="pre-upgrade")
+    assert real.name.endswith("-pre-upgrade.tar.gz") and "-empty" not in real.name
+    assert backup.read_manifest(real)["projects"] == 1
+
+
+def _populate_more(data_dir: Path) -> None:
+    with TestClient(create_app()) as c:
+        assert c.post("/api/auth/login", json={"email": "a@example.com", "password": "admin password"}).status_code == 200
+        assert c.post("/api/projects", json={"name": "Clinic"}).status_code == 201
+    db.reset_engine()
+
+
+def _run_loop(out: Path, rclone_log: Path, tmp_path: Path, *args: str, **extra: str):
+    import os
+    import subprocess
+    import sys
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    rclone = bin_dir / "rclone"  # records copies; lists two archives
+    rclone.write_text(
+        "#!/bin/sh\n"
+        "echo \"rclone $*\" >> \"$RCLONE_LOG\"\n"
+        "case \"$*\" in *lsjson*) cat <<'J'\n"
+        '[{"Name":"estimator-backup-20261020-023000.tar.gz","Size":73400320,"ModTime":"2026-10-20T02:30:05Z"},'
+        '{"Name":"estimator-backup-20261026-101500-pre-restore.tar.gz","Size":5120,"ModTime":"2026-10-26T10:15:01Z"}]\n'
+        "J\n;; esac\n")
+    rclone.chmod(0o755)
+    script = BACKEND.parent / "deploy" / "backup" / "backup-loop.sh"
+    env = {**os.environ, "BACKUP_DIR": str(out), "BACKEND_DIR": str(BACKEND), "BACKUP_KEEP": "0",
+           "RCLONE_REMOTE": "offsite:bucket/estimator", "BACKUP_HEARTBEAT_URL": "",
+           "RCLONE_LOG": str(rclone_log),
+           "PATH": f"{bin_dir}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
+           **extra}
+    return subprocess.run(["/bin/sh", str(script), *args], env=env, capture_output=True, text=True, timeout=120)
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs a POSIX shell")
+def test_backup_loop_keeps_empty_installs_off_site_and_labels_safety_backups(data_dir, tmp_path):
+    with TestClient(create_app()) as c:
+        assert c.post("/api/auth/setup", json={"email": "a@example.com", "name": "A",
+                                                "password": "admin password"}).status_code == 201
+    db.reset_engine()
+    out, log = tmp_path / "backups", tmp_path / "rclone.log"
+    run = _run_loop(out, log, tmp_path, "once", BACKUP_LABEL="pre-restore")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "not copied off-site" in run.stdout and not log.exists()
+    status = json.loads((out / "last-run.json").read_text())
+    assert status["ok"] and status["offsite"] == "empty" and status["archive"].endswith("-pre-restore-empty.tar.gz")
+
+    run = _run_loop(out, log, tmp_path, "once", BACKUP_COPY_EMPTY="true")  # ctl.sh backup
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "-empty.tar.gz offsite:bucket/estimator" in log.read_text()
+
+    _populate_more(data_dir)
+    log.unlink()
+    run = _run_loop(out, log, tmp_path, "once")
+    assert run.returncode == 0, run.stdout + run.stderr
+    copied = [line for line in log.read_text().splitlines() if line.startswith("rclone -q copy")]
+    assert len(copied) == 1 and "-empty" not in copied[0]
+    assert json.loads((out / "last-run.json").read_text())["offsite"] == "ok"
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs a POSIX shell")
+def test_backup_loop_lists_off_site_archives_newest_first(tmp_path):
+    run = _run_loop(tmp_path / "backups", tmp_path / "rclone.log", tmp_path, "offsite")
+    assert run.returncode == 0, run.stdout + run.stderr
+    lines = run.stdout.splitlines()
+    assert lines[0] == "Off-site archives in offsite:bucket/estimator, newest first:"
+    assert "-pre-restore.tar.gz" in lines[1] and "safety backup taken by a restore" in lines[1]
+    assert "estimator-backup-20261020-023000.tar.gz" in lines[2] and "70.0 MB" in lines[2]
+    assert "2026-10-20 02:30 UTC" in lines[2]

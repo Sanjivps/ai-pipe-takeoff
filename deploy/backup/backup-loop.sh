@@ -4,10 +4,13 @@
 #
 #   estimator-backup-loop          run forever: one backup a day at BACKUP_TIME
 #   estimator-backup-loop once     one backup now (deploy/ctl.sh backup)
+#   estimator-backup-loop offsite  list the archives on the off-site remote, newest first
+#                                  (deploy/ctl.sh offsite)
 #
 # Each run: scripts/backup.py writes /backups/estimator-backup-<UTC>.tar.gz (database +
 # uploaded drawings + renders), verifies it, keeps the newest BACKUP_KEEP, optionally copies
-# it off-site with rclone and prunes old off-site copies, pings an optional heartbeat URL,
+# it off-site with rclone and prunes old off-site copies (not an empty install's backup,
+# named ...-empty.tar.gz, unless BACKUP_COPY_EMPTY=true), pings an optional heartbeat URL,
 # and writes /backups/last-run.json, which the app's health check reads (GET
 # /api/health?deep=1 warns when the newest backup is older than BACKUP_MAX_AGE_HOURS or the
 # off-site copy failed).
@@ -22,6 +25,8 @@
 #                                the remote itself is configured with RCLONE_CONFIG_OFFSITE_*
 #                                variables (deploy/env.example)
 #   OFFSITE_KEEP_DAYS=30         off-site archives older than this are deleted (0 = keep all)
+#   BACKUP_LABEL=                added to the archive name (ctl.sh: pre-restore, pre-upgrade)
+#   BACKUP_COPY_EMPTY=false      true: copy an empty install's backup off-site too (ctl.sh backup)
 #   BACKUP_HEARTBEAT_URL=        GET after every successful run, <url>/fail after a failed
 #                                one (Healthchecks.io / Uptime Kuma push monitor convention)
 set -u
@@ -34,6 +39,8 @@ BACKUP_VERIFY="${BACKUP_VERIFY:-true}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-}"
 OFFSITE_KEEP_DAYS="${OFFSITE_KEEP_DAYS:-30}"
 BACKUP_HEARTBEAT_URL="${BACKUP_HEARTBEAT_URL:-}"
+BACKUP_LABEL="${BACKUP_LABEL:-}"
+BACKUP_COPY_EMPTY="${BACKUP_COPY_EMPTY:-false}"
 BACKEND_DIR="${BACKEND_DIR:-/app/backend}"
 STATUS="$BACKUP_DIR/last-run.json"
 
@@ -76,14 +83,16 @@ PY
 run_backup() {
     started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     keep_arg=""
+    label_arg=""
+    [ -z "$BACKUP_LABEL" ] || label_arg="--label $BACKUP_LABEL"
     if [ "$BACKUP_KEEP" -gt 0 ] 2>/dev/null; then
         keep_arg="--keep $BACKUP_KEEP"
         log "starting (keep $BACKUP_KEEP in $BACKUP_DIR)"
     else
         log "starting (no pruning in $BACKUP_DIR)"
     fi
-    # shellcheck disable=SC2086  # keep_arg is empty or two words
-    out="$(cd "$BACKEND_DIR" && python scripts/backup.py backup --out "$BACKUP_DIR" $keep_arg 2>&1)"
+    # shellcheck disable=SC2086  # keep_arg and label_arg are empty or two words
+    out="$(cd "$BACKEND_DIR" && python scripts/backup.py backup --out "$BACKUP_DIR" $keep_arg $label_arg 2>&1)"
     status=$?
     echo "$out"
     if [ "$status" -ne 0 ]; then
@@ -103,7 +112,16 @@ run_backup() {
         fi
     fi
     offsite=skipped
-    if [ -n "$RCLONE_REMOTE" ]; then
+    case "$archive" in
+        *-empty.tar.gz)
+            # A fresh install (no projects, only the first admin): after a disaster recovery it
+            # would sit off-site as the newest archive, above the real ones.
+            if [ -n "$RCLONE_REMOTE" ] && [ "$BACKUP_COPY_EMPTY" != "true" ]; then
+                log "not copied off-site: the install is empty (no projects, at most one account)"
+                offsite=empty
+            fi ;;
+    esac
+    if [ -n "$RCLONE_REMOTE" ] && [ "$offsite" != empty ]; then
         if rclone -q copy --no-traverse --retries 3 "$archive" "$RCLONE_REMOTE"; then
             offsite=ok
             log "copied $(basename "$archive") to $RCLONE_REMOTE"
@@ -135,9 +153,41 @@ seconds_until_next() {
     echo $(( target - now ))
 }
 
+list_offsite() {
+    [ -n "$RCLONE_REMOTE" ] || { echo "RCLONE_REMOTE is not set (deploy/.env): no off-site copies" >&2; return 1; }
+    listing="$(mktemp)"
+    rclone -q lsjson --files-only --include "estimator-backup-*.tar.gz" "$RCLONE_REMOTE" > "$listing" \
+        || { rm -f "$listing"; return 1; }
+    python - "$RCLONE_REMOTE" "$listing" <<'PY'
+import json, sys
+remote, listing = sys.argv[1], json.load(open(sys.argv[2]))
+def size(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+notes = {"-pre-restore": "safety backup taken by a restore (the data it replaced)",
+         "-pre-upgrade": "taken before an upgrade", "-empty": "empty install (no projects)"}
+print(f"Off-site archives in {remote}, newest first:")
+for f in sorted(listing, key=lambda f: f["ModTime"], reverse=True):
+    stem = f["Name"][: -len(".tar.gz")]
+    note = "; ".join(v for k, v in notes.items() if k in stem)
+    print(f"  {f['Name']:58} {size(f['Size']):>9}  {f['ModTime'][:16].replace('T', ' ')} UTC  {note}")
+if not listing:
+    print("  (none)")
+PY
+    status=$?
+    rm -f "$listing"
+    return $status
+}
+
 mkdir -p "$BACKUP_DIR"
 
 case "${1:-loop}" in
+    offsite)
+        list_offsite
+        exit $?
+        ;;
     once)
         run_backup
         exit $?
@@ -155,7 +205,7 @@ case "${1:-loop}" in
         done
         ;;
     *)
-        echo "usage: $0 [loop|once]" >&2
+        echo "usage: $0 [loop|once|offsite]" >&2
         exit 2
         ;;
 esac

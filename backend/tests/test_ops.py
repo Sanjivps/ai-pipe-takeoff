@@ -182,6 +182,8 @@ def test_backup_age_and_offsite_status(client, monkeypatch, tmp_path):
     assert check()["status"] == "warn" and "off-site copy" in check()["detail"]
     (folder / "last-run.json").write_text(json.dumps({"ok": True, "offsite": "ok"}))
     assert check()["status"] == "ok" and "copied off-site" in check()["detail"]
+    (folder / "last-run.json").write_text(json.dumps({"ok": True, "offsite": "empty"}))
+    assert check()["status"] == "ok" and "not copied off-site: nothing in the install yet" in check()["detail"]
 
     monkeypatch.setenv("BACKUP_MAX_AGE_HOURS", "0.1")  # newest is 2 h old: > 3 x max age
     r = client.get("/api/health", params={"deep": 1})

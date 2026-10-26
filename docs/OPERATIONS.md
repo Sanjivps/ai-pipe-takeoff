@@ -143,7 +143,10 @@ delete it casually: re-issuing too often hits Let's Encrypt limits).
 
 ### 4.4 Backups (`backups` warn/fail, or the heartbeat monitor fires)
 
-* `deploy/ctl.sh backups` shows the archives and `last-run.json` (`ok`, `offsite`, `error`).
+* `deploy/ctl.sh backups` shows the archives and `last-run.json` (`ok`, `offsite`, `error`);
+  `deploy/ctl.sh offsite` lists the off-site copies. `offsite: empty` means the install has
+  no projects yet, so the backup was not copied off-site (`deploy/ctl.sh backup` copies it
+  anyway).
 * `deploy/ctl.sh logs backup` shows the run. Re-run now: `deploy/ctl.sh backup`.
 * **Off-site failed:** credentials expired/rotated, bucket policy, or network; fix the
   `RCLONE_CONFIG_OFFSITE_*` values in `deploy/.env.backup`, `deploy/ctl.sh up backup`,
@@ -343,7 +346,7 @@ AI off. Times are wall-clock with the image already built unless stated.
 | Backup now | `deploy/ctl.sh backup` | 6 s (16 MB, 105 files) | no | Verified, copied off-site, `last-run.json` ok. |
 | Lose the server | `deploy/ctl.sh compose down -v` | 2 s | — | All volumes gone; off-site copy kept. |
 | Fresh install | new admin password in `deploy/.env`, `deploy/ctl.sh up` | 10 s | 12 s in all | New empty site. |
-| List off-site archives | `deploy/ctl.sh compose run --rm --no-deps --entrypoint rclone backup lsl offsite:estimator` | 1 s | no | Names, sizes, dates. |
+| List off-site archives | `deploy/ctl.sh compose run --rm --no-deps --entrypoint rclone backup lsl offsite:estimator` (now `deploy/ctl.sh offsite`) | 1 s | no | Names, sizes, dates. |
 | Fetch | `deploy/ctl.sh fetch <archive>` | 2 s | no | Archive in the backups volume. |
 | Restore | `deploy/ctl.sh restore <archive>`, type `RESTORE` | 16 s + typing | ~8 s (502) | Safety backup, verify, restore, restart. Projects, sheets, sheet images, takeoff lines, history and accounts identical to before; the old admin password works, the fresh install's admin is gone. |
 | Upgrade | `deploy/ctl.sh upgrade` (to a new commit) | 119 s (backup ~5 s, image build ~110 s) | ~5 s (502) | New revision running, old image kept as `previous`, data unchanged. |
@@ -355,10 +358,12 @@ Notes for whoever does this next:
   work in the rehearsal (a `docker compose run` inside it swallowed the piped answer and the
   command exited with status 1 and no message). Fixed: the containers `ctl.sh` starts no
   longer read its input, and a missing answer says "cancelled".
-* **Which archive to fetch after losing a server:** a fresh install backs itself up at its
-  first start, and `restore` takes a safety backup first; both are copied off-site, so right
-  after a recovery the newest off-site archives are small empty ones. List them (command
-  above) and pick the last large one from before the loss.
+* **Which archive to fetch after losing a server:** in the rehearsal a fresh install backed
+  itself up at its first start and `restore` took a safety backup first; both were copied
+  off-site, so right after a recovery the newest off-site archives were small empty ones.
+  Fixed: an empty install's backup is named `...-empty` and not copied off-site (except by
+  `deploy/ctl.sh backup`), safety backups are named `...-pre-restore` / `...-pre-upgrade`,
+  and `deploy/ctl.sh offsite` lists the remote with notes on each.
 * **`deploy/ctl.sh up` rebuilt and restarted** in the rehearsal: every change to
   `deploy/.env` (off-site, backup or monitoring settings included) recreated the app
   container, failing running analyses, and `up` after a `git pull` deployed the new code

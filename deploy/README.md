@@ -7,7 +7,7 @@ Everything needed to run Estimator for a team on a single Linux server:
 | `docker-compose.prod.yml` | Three containers: **app** (the Estimator image: API, web app, analysis workers; reachable only from Caddy), **caddy** (HTTPS reverse proxy on ports 80/443 with automatic Let's Encrypt certificates, HSTS, compression, upload size limit) and **backup** (nightly backup, verification, retention, optional off-site copy). Optional **db** (PostgreSQL) profile. |
 | `deploy/env.example` | Every setting, commented. Copied to `deploy/.env` (git-ignored, secrets). |
 | `deploy/bootstrap.sh` | One command from a fresh Ubuntu server to a running HTTPS site. |
-| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `restore`, `upgrade`, `releases`, `rollback`, `reset-password`. |
+| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `offsite`, `fetch`, `restore`, `upgrade`, `releases`, `rollback`, `reset-password`. |
 | `deploy/caddy/Caddyfile` | The proxy configuration. |
 | `deploy/backup/backup-loop.sh` | The backup schedule (runs inside the backup container). |
 
@@ -192,12 +192,18 @@ when the folder is not a git checkout).
   before every upgrade and restore, and on demand with `deploy/ctl.sh backup`.
 * **Where:** the `estimator_backups` Docker volume (newest `BACKUP_KEEP` kept), and the
   off-site remote when configured (older than `OFFSITE_KEEP_DAYS` pruned).
+* **Names:** `estimator-backup-<UTC time>.tar.gz`; the backups `upgrade` and `restore` take
+  end in `-pre-upgrade` and `-pre-restore` (a restore's is the data it replaced, not the
+  latest real backup). An install with no projects and at most one account (a fresh install)
+  is backed up as `...-empty.tar.gz` and not copied off-site, except by `deploy/ctl.sh backup`,
+  so after a disaster recovery the off-site copies still end with the last real backup.
 * **Checked:** each archive is re-read and verified after writing; the result (and the
   off-site copy's) is in `last-run.json`, which the health check reads: a missing or
   stale backup or a failed off-site copy raises an alert.
 
 ```bash
 deploy/ctl.sh backups                                    # list archives + last run
+deploy/ctl.sh offsite                                    # list the off-site archives (name, size, date)
 deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 ```
 
@@ -210,18 +216,29 @@ had (nothing is deleted before the archive is verified and unpacked).
 **From off-site** (the server's own copies are gone):
 
 ```bash
+deploy/ctl.sh offsite                                           # pick the archive: newest first
 deploy/ctl.sh fetch estimator-backup-20261021-023000.tar.gz     # rclone copy into the backups volume
 deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 ```
 
-**Disaster recovery on a new server:** install with `bootstrap.sh` as above (same domain,
-re-point DNS), copy the old `deploy/.env` values you need (off-site remote, keys), then
-`fetch` and `restore`. The restored database replaces the bootstrap admin with the old
-accounts.
+**Disaster recovery on a new server:**
+
+1. Install with `bootstrap.sh` as above (same domain, re-point DNS).
+2. Put the old off-site settings back: `RCLONE_REMOTE` in `deploy/.env`, the bucket keys in
+   `deploy/.env.backup` (from your password manager), then `deploy/ctl.sh up backup`.
+3. `deploy/ctl.sh offsite` lists the archives, newest first, with sizes and dates. Take the
+   newest one from before the loss; skip names ending in `-empty` (a fresh install) and
+   be sure you want a `-pre-restore` one (the data a restore replaced).
+4. `deploy/ctl.sh fetch <name>`, then `deploy/ctl.sh restore <name>` (type `RESTORE`). The
+   restored database replaces the bootstrap admin with the old accounts.
 
 **Test a restore** every few months: on a scratch machine, run the manual route with a
-throw-away domain (or `DOMAIN=localhost` behind `-p 8443:443`), `fetch` + `restore` the
-latest archive, and open a project.
+throw-away domain, or with a name under `.localhost` (e.g. `DOMAIN=estimator.localhost`:
+Caddy issues it from its own internal CA, nothing is requested from Let's Encrypt, and
+browsers resolve `*.localhost` to the machine itself; accept the certificate warning or
+trust Caddy's root). Ports 80 and 443 must be free on that machine (they are fixed in
+`docker-compose.prod.yml`). Then `offsite`, `fetch` + `restore` the latest archive, and open
+a project.
 
 ## Uninstall
 
