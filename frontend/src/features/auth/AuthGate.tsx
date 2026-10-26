@@ -117,5 +117,6 @@ function contextFor(status: AuthStatus): AuthContextValue {
     user,
     isAdmin: user?.role === 'admin',
     canEdit: user ? user.role !== 'viewer' : true,
+    canDeleteProjects: user ? user.role === 'admin' : true,
   };
 }

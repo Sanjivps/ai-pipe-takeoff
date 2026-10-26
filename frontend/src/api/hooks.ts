@@ -386,6 +386,8 @@ export function useDeleteProject() {
       );
       qc.removeQueries({ queryKey: queryKeys.project(projectId) });
       void qc.invalidateQueries({ queryKey: queryKeys.projects(), exact: true });
+      // The deletion is recorded in the admins' install-wide activity (Users page).
+      void qc.invalidateQueries({ queryKey: ['users', 'history'] });
     },
   });
 }

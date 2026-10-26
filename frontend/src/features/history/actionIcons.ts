@@ -5,11 +5,15 @@ import {
   CheckCircle2,
   Cpu,
   Layers,
+  Lock,
+  LogIn,
+  LogOut,
   Pencil,
   Plus,
   RefreshCw,
   Ruler,
   ScanSearch,
+  ShieldAlert,
   Trash2,
   Undo2,
   Upload,
@@ -36,6 +40,10 @@ export const ACTION_ICONS: Record<AuditAction, LucideIcon> = {
   unapprove: BadgeX,
   deactivate: UserX,
   reactivate: UserCheck,
+  sign_in: LogIn,
+  sign_out: LogOut,
+  sign_in_failed: ShieldAlert,
+  lock: Lock,
 };
 
 export const ACTION_TONES: Partial<Record<AuditAction, string>> = {
@@ -45,4 +53,6 @@ export const ACTION_TONES: Partial<Record<AuditAction, string>> = {
   unapprove: 'text-warning',
   deactivate: 'text-warning',
   reactivate: 'text-success',
+  sign_in_failed: 'text-warning',
+  lock: 'text-danger',
 };

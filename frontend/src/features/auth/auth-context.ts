@@ -9,6 +9,8 @@ export interface AuthContextValue {
   isAdmin: boolean;
   /** False for view-only accounts (the server refuses their changes anyway). */
   canEdit: boolean;
+  /** Deleting a project is for admins (anyone on an install without accounts). */
+  canDeleteProjects: boolean;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -28,4 +30,9 @@ export function useCurrentUser(): AuthUser | null {
  */
 export function useCanEdit(): boolean {
   return useContext(AuthContext)?.canEdit ?? true;
+}
+
+/** Whether the person may delete projects (admins; true when there is no sign-in at all). */
+export function useCanDeleteProjects(): boolean {
+  return useContext(AuthContext)?.canDeleteProjects ?? true;
 }

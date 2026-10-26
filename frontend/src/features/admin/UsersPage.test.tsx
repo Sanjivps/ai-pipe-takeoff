@@ -30,13 +30,27 @@ function makeUser(overrides: Partial<UserOut> = {}): UserOut {
   };
 }
 
+const SIGN_IN_ACTIONS: AuditEventOut['action'][] = [
+  'sign_in',
+  'sign_out',
+  'sign_in_failed',
+  'lock',
+];
+
 function usersServer(initial: UserOut[], me = makeAuthUser(), history: AuditEventOut[] = []) {
   let users = [...initial];
   const api = mockApi({
     'GET /api/users/history': ({ query }) => {
       const before = Number(query.get('before') ?? Infinity);
       const limit = Number(query.get('limit') ?? 20);
-      return history.filter((e) => e.id < before).slice(0, limit);
+      const kind = query.get('kind');
+      const signIn = (e: AuditEventOut) => SIGN_IN_ACTIONS.includes(e.action);
+      const ofKind = (e: AuditEventOut) =>
+        kind === null ||
+        (kind === 'projects' && e.entity_type === 'project') ||
+        (kind === 'sign_ins' && e.entity_type === 'user' && signIn(e)) ||
+        (kind === 'accounts' && e.entity_type === 'user' && !signIn(e));
+      return history.filter((e) => e.id < before && ofKind(e)).slice(0, limit);
     },
     'GET /api/auth/status': makeAuthStatus({ user: me }),
     'GET /api/health': makeHealth(),
@@ -275,7 +289,7 @@ describe('UsersPage', () => {
     const api = usersServer([makeUser(), ERIN], makeAuthUser(), history);
     const { user } = renderApp('/admin/users');
 
-    const list = await screen.findByRole('list', { name: 'Account changes' });
+    const list = await screen.findByRole('list', { name: 'Activity' });
     const entries = within(list).getAllByRole('listitem');
     // The latest few, compact; the rest on request.
     expect(entries).toHaveLength(5);
@@ -287,14 +301,86 @@ describe('UsersPage', () => {
     expect(entries[1]).toHaveTextContent('role from Estimator to View only');
     expect(entries[1]).not.toHaveTextContent('RoleEstimator→View only');
 
-    await user.click(screen.getByRole('button', { name: 'Show older changes' }));
+    await user.click(screen.getByRole('button', { name: 'Show older activity' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(20));
-    await user.click(screen.getByRole('button', { name: 'Show older changes' }));
+    await user.click(screen.getByRole('button', { name: 'Show older activity' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(22));
     expect(within(list).getByText(/^Added Erin Estimator/)).toBeInTheDocument();
     expect(
       api.calls.filter((c) => c.path === '/api/users/history').map((c) => c.query.get('before')),
     ).toEqual([null, '11']);
+  });
+
+  it('shows sign-ins and deleted projects, filtered by kind', async () => {
+    const event = (n: number, overrides: Partial<AuditEventOut>) =>
+      makeEvent({
+        id: n,
+        project_id: null,
+        sheet_id: null,
+        sheet_label: null,
+        entity_type: 'user',
+        entity_id: 'u2',
+        before: null,
+        after: null,
+        actor_id: null,
+        actor_name: 'Unknown user',
+        ...overrides,
+      });
+    const history = [
+      event(5, {
+        entity_type: 'project',
+        entity_id: 'p1',
+        action: 'delete',
+        summary: 'Deleted the project “Clinic” (client “Client”) with 2 sheets',
+        before: { name: 'Clinic', client: 'Client', sheets: 2 },
+        actor_id: 'u1',
+        actor_name: 'Avery Admin',
+      }),
+      event(4, {
+        action: 'lock',
+        summary: 'Locked Erin Estimator’s account for 15 minutes after repeated failed sign-ins',
+      }),
+      event(3, {
+        action: 'sign_in_failed',
+        summary: 'Failed sign-in to Erin Estimator’s account (wrong password)',
+        after: { ip: '203.0.113.7', user_agent: 'Firefox', reason: 'wrong_password' },
+      }),
+      event(2, {
+        action: 'sign_in',
+        summary: 'Erin Estimator signed in',
+        actor_id: 'u2',
+        actor_name: 'Erin Estimator',
+      }),
+      event(1, { action: 'create', summary: 'Added Erin Estimator (erin@example.com)' }),
+    ];
+    const api = usersServer([makeUser(), ERIN], makeAuthUser(), history);
+    const { user } = renderApp('/admin/users');
+
+    const list = await screen.findByRole('list', { name: 'Activity' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(list).getByText(/^Deleted the project “Clinic”/)).toBeInTheDocument();
+
+    const filter = screen.getByRole('radiogroup', { name: 'Show' });
+    await user.click(within(filter).getByRole('radio', { name: 'Sign-ins' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('list', { name: 'Activity' })).getAllByRole('listitem'),
+      ).toHaveLength(3),
+    );
+    const failed = screen.getByText(/^Failed sign-in to Erin/).closest('li')!;
+    await user.click(within(failed).getByRole('button', { name: 'Details' }));
+    expect(failed).toHaveTextContent('203.0.113.7');
+    expect(failed).toHaveTextContent('Firefox');
+
+    await user.click(within(filter).getByRole('radio', { name: 'Deleted projects' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('list', { name: 'Activity' })).getAllByRole('listitem'),
+      ).toHaveLength(1),
+    );
+    expect(
+      api.calls.filter((c) => c.path === '/api/users/history').map((c) => c.query.get('kind')),
+    ).toEqual([null, 'sign_ins', 'projects']);
   });
 
   it('tells non-admins to ask an admin', async () => {

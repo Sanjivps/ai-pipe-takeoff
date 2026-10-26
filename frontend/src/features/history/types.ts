@@ -16,7 +16,8 @@ export type AuditEntityType =
   | 'approval'
   /** A manual takeoff uploaded on the Compare tab. */
   | 'benchmark'
-  /** A user account (install-wide; listed for admins on the Users page). */
+  /** A user account (install-wide; listed for admins on the Users page). Also `project`
+   * with no `project_id`: a deleted project (install-wide). */
   | 'user';
 
 export type AuditAction =
@@ -35,7 +36,13 @@ export type AuditAction =
   | 'approve'
   | 'unapprove'
   | 'deactivate'
-  | 'reactivate';
+  | 'reactivate'
+  /** Sign-in activity (install-wide, `entity_type` `user`). */
+  | 'sign_in'
+  | 'sign_out'
+  | 'sign_in_failed'
+  /** The failed sign-in that locked the account. */
+  | 'lock';
 
 /** One entry of the change history, newest first in every list. */
 export interface AuditEventOut {

@@ -56,13 +56,23 @@ export const updateUser = (userId: string, body: UserUpdate) =>
 export const deactivateUser = (userId: string) =>
   apiFetch<void>(`/users/${enc(userId)}`, { method: 'DELETE' });
 
-/** Account changes (added, role, password reset, deactivated…), newest first. */
+/** What the install-wide activity shows: everything, or one kind. */
+export type ActivityKind = 'all' | 'accounts' | 'sign_ins' | 'projects';
+
+/**
+ * Install-wide activity, newest first: account changes (added, role, password reset,
+ * deactivated…), sign-ins (signed in / out, failed, locked) and deleted projects.
+ */
 export const listAccountHistory = (
-  page: { limit?: number; before?: number | null } = {},
+  page: { limit?: number; before?: number | null; kind?: ActivityKind } = {},
   signal?: AbortSignal,
 ) =>
   apiFetch<AuditEventOut[]>('/users/history', {
-    query: { limit: page.limit ?? ACCOUNT_HISTORY_PAGE, before: page.before ?? undefined },
+    query: {
+      limit: page.limit ?? ACCOUNT_HISTORY_PAGE,
+      before: page.before ?? undefined,
+      kind: page.kind && page.kind !== 'all' ? page.kind : undefined,
+    },
     signal,
   });
 
@@ -74,7 +84,7 @@ export const userKeys = {
   history: ['users', 'history'] as const,
 };
 
-export function useAccountHistory(enabled = true) {
+export function useAccountHistory(enabled = true, kind: ActivityKind = 'all') {
   return useInfiniteQuery<
     AuditEventOut[],
     Error,
@@ -82,8 +92,8 @@ export function useAccountHistory(enabled = true) {
     readonly unknown[],
     number | null
   >({
-    queryKey: userKeys.history,
-    queryFn: ({ pageParam, signal }) => listAccountHistory({ before: pageParam }, signal),
+    queryKey: [...userKeys.history, kind],
+    queryFn: ({ pageParam, signal }) => listAccountHistory({ before: pageParam, kind }, signal),
     initialPageParam: null,
     getNextPageParam: (last) =>
       last.length < ACCOUNT_HISTORY_PAGE ? undefined : (last[last.length - 1]?.id ?? undefined),

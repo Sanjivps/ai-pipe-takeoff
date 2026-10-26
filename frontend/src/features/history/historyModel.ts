@@ -159,6 +159,9 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
   },
   active: { label: 'Access', format: yesNo('Active', 'Deactivated') },
   password_reset: { label: 'Password', format: yesNo('Reset', '—') },
+  // Sign-in activity
+  ip: { label: 'Address', format: text },
+  user_agent: { label: 'Browser', format: text },
 };
 
 /** Geometry is described by the summary ("Moved", "Redrew"); it has no readable value. */

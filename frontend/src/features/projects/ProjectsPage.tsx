@@ -21,7 +21,7 @@ import { useDeleteProject, useProjects } from '@/api/hooks';
 import type { ProjectOut } from '@/api/types';
 import { ErrorPanel, PageContainer, PageHeader, useBreadcrumbs } from '@/components/layout';
 import { LogoMark } from '@/components/layout/Logo';
-import { useCanEdit } from '@/features/auth';
+import { useCanDeleteProjects, useCanEdit } from '@/features/auth';
 import {
   Button,
   ConfirmDialog,
@@ -88,6 +88,8 @@ export function ProjectsPage() {
   const deleted = useRef(false);
   // View-only accounts see every project but can't create, edit or delete one.
   const canEdit = useCanEdit();
+  // Deleting a project (and its history) is for admins; estimators see why it is unavailable.
+  const canDelete = useCanDeleteProjects();
 
   const list = projects.data ?? [];
   const firstRun = projects.isSuccess && list.length === 0;
@@ -121,7 +123,8 @@ export function ProjectsPage() {
         <ProjectsTable
           projects={projects.data}
           onEdit={canEdit ? setEditing : undefined}
-          onDelete={canEdit ? setToDelete : undefined}
+          onDelete={canEdit && canDelete ? setToDelete : undefined}
+          deleteAdminsOnly={canEdit && !canDelete}
         />
       )}
 
@@ -131,7 +134,7 @@ export function ProjectsPage() {
         open={toDelete !== null}
         onOpenChange={(open) => !open && setToDelete(null)}
         title={`Delete ${toDelete?.name ?? 'project'}?`}
-        description="All of its drawings, sheets and takeoff items are removed. This can’t be undone."
+        description="All of its drawings, sheets, takeoff items and change history are removed. This can’t be undone. The deletion itself stays in the admins’ activity log."
         confirmLabel="Delete project"
         tone="danger"
         onConfirm={async () => {
@@ -237,12 +240,16 @@ function ProjectsTable({
   projects,
   onEdit,
   onDelete,
+  deleteAdminsOnly = false,
 }: {
   /** Undefined while loading: the table keeps its shape with skeleton rows. */
   projects: ProjectOut[] | undefined;
   /** Left out for view-only accounts (no edit or delete). */
   onEdit?: (project: ProjectOut) => void;
+  /** Left out for view-only accounts and estimators (admins only). */
   onDelete?: (project: ProjectOut) => void;
+  /** Show "Delete project" disabled, with the reason, in each row's menu (estimators). */
+  deleteAdminsOnly?: boolean;
 }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
@@ -384,6 +391,7 @@ function ProjectsTable({
                     onClick={(e) => onRowClick(e, project)}
                     onEdit={onEdit ? () => onEdit(project) : undefined}
                     onDelete={onDelete ? () => onDelete(project) : undefined}
+                    deleteAdminsOnly={deleteAdminsOnly}
                   />
                 ))
               )}
@@ -439,11 +447,13 @@ function ProjectRow({
   onClick,
   onEdit,
   onDelete,
+  deleteAdminsOnly = false,
 }: {
   project: ProjectOut;
   onClick: (event: MouseEvent<HTMLTableRowElement>) => void;
   onEdit?: () => void;
   onDelete?: () => void;
+  deleteAdminsOnly?: boolean;
 }) {
   const navigate = useNavigate();
   const { stats } = project;
@@ -558,6 +568,13 @@ function ProjectRow({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem icon={<Trash2 />} danger onSelect={onDelete}>
                       Delete project…
+                    </DropdownMenuItem>
+                  </>
+                ) : deleteAdminsOnly ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem icon={<Trash2 />} disabled>
+                      Delete project (admins only)
                     </DropdownMenuItem>
                   </>
                 ) : null}
