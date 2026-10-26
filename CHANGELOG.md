@@ -14,7 +14,7 @@ commit.
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-10-25
+## [1.0.0] - 2026-10-26
 
 The first release handed to the client: the complete takeoff workflow, the
 production kit and the documentation. Accuracy as measured on this release is in
@@ -55,7 +55,11 @@ production kit and the documentation. Accuracy as measured on this release is in
   item across disciplines, with a schedule cross-check that flags branch sizes to review.
 - Vertical pipe from riser marks and, on single-storey sets, from the isometric riser diagrams
   (drops, stacks, vents through the roof, riser-only fittings), with heights from Settings, notes
-  or a rough-in table, or flagged defaults.
+  or a rough-in table, or flagged defaults. Settings › Vertical pipe has a **Receptor rim** column
+  (sink, mop sink, floor sink, floor drain), so a condensate or indirect drain dropped down a wall
+  to a receptor ends at the job's rim height, and it shows the vertical pipe read from the riser
+  diagrams (with a note when some of it rests on assumed heights). Riser-only fittings are named,
+  given the material of their vertical pipe and priced like plan fittings.
 - Couplings per material rule and hangers per material, each with its basis; existing projects
   keep their hanger spacing until an estimator switches on per-material spacing.
 - Estimator output: materials on fittings, drainage fittings named as bought, a Valves &
@@ -68,36 +72,75 @@ production kit and the documentation. Accuracy as measured on this release is in
 - Takeoff approval with "Changed since approval", and a history of every change (items, sheets,
   files, settings, Excel template, manual takeoffs, user administration) with who, when, before
   and after.
-- Exports: Excel workbook (Summary, Pipe, Fittings, Fixtures, Valves & Specialties, Hangers, By
+- Exports: Excel workbook (Summary, Pipe, Fittings, Valves & Specialties, Fixtures, Hangers, By
   Sheet, Sheets, Items), the company's own Excel template (also reusable from another project),
   CSV, and the drawings marked up as PDF; pricing hidden unless a project turns it on.
 - Compare tab: import an estimator's manual takeoff in any layout, compare it line by line,
   export the comparison workbook and the comparison report; an acceptance checklist
-  ([`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md)).
+  ([`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md)). An estimator's "combo wye" or "wye & 1/8 bend"
+  is read as the takeoff's combination wye & 1/8 bend (a tee); the report's Limitations describe
+  the app as it now stands.
 - Optional vision-AI assists (Anthropic Claude) for title blocks, legends and schedules where
   geometry cannot read the sheet; cached and capped per document and per day; never used for
   lengths.
 
 **Web application**
 - Accounts with admin, estimator and view-only roles enforced on the server, temporary
-  passwords, sign-in lockout, a first-run setup page and an account history for admins.
+  passwords, sign-in lockout and a first-run setup page. Only admins delete projects (estimators
+  see *Delete project (admins only)*); the Users page's **Activity** lists account changes,
+  sign-ins and sign-outs, failed sign-ins and lockouts, and deleted projects (kept after the
+  project is gone), filtered by kind.
+- A **Stop** button on a running analysis (estimators and admins, with a confirmation); the file
+  then shows *<name> stopped the analysis.* and can be analysed again.
 - An interface built on a documented design system: top bar with search, command palette
   (Cmd/Ctrl+K), keyboard shortcuts sheet, toasts with undo, accessible dialogs and focus
   handling, page changes announced to screen readers.
 
+**Security**
+- Uploaded files are never opened in the server process: the upload check, the reading and
+  drawing of each sheet, the OCR and the marked-up PDF export run in separate processes with
+  time and memory limits (`UPLOAD_CHECK_TIMEOUT_S`, `UPLOAD_CHECK_MEMORY_MB`, `PAGE_TIMEOUT_S`,
+  `OCR_PAGE_TIMEOUT_S` 30 min, `READER_MEMORY_MB` capped at 3/4 of the container,
+  `READER_ADDRESS_SPACE_MB`, `MAX_FAILED_PAGES`, `EXPORT_PDF_TIMEOUT_S`). A file that crashes,
+  hangs or floods a reader fails its sheet, analysis or export with a message; the API and other
+  users' analyses carry on. Every analysis has a time limit (`JOB_TIMEOUT_MIN`, 4 hours).
+- A strict Content-Security-Policy, Permissions-Policy and Cross-Origin-Opener-Policy on every
+  response (`CONTENT_SECURITY_POLICY`); changes are accepted only from the site's own address
+  (`PUBLIC_ORIGIN`, set by the deploy kit) and no other site may call the API unless listed in
+  `CORS_ORIGINS` (empty; `*` is refused).
+- Known vulnerabilities in the Python and web-app dependencies are checked by `make ci` and CI
+  (`pip-audit`, `npm audit`).
+
 **Running it**
-- Production kit: one-command bootstrap on Ubuntu, Caddy with automatic HTTPS, nightly verified
-  backups with an optional off-site copy and heartbeat, restore with a safety backup,
-  `deploy/ctl.sh` for status, logs, backups, restore, upgrade, rollback and password resets.
+- Production kit: one-command bootstrap on Ubuntu (with a 4 GB swap file on servers with 8 GB
+  RAM or less, and going on without one where a swap file is not possible), Caddy with automatic
+  HTTPS, nightly verified backups with an optional off-site copy and heartbeat, restore with a
+  safety backup, `deploy/ctl.sh` for status, logs, backups, restore, upgrade, rollback and
+  password resets.
+- `deploy/ctl.sh up [--build] [--force] [service]` applies settings with the image as built,
+  refuses a checkout the image was not built from (new code goes in with `upgrade`), asks before
+  restarting the app while analyses run, and `up backup` applies backup settings without
+  touching the app. `deploy/ctl.sh offsite` lists the off-site archives; safety backups are named
+  `...-pre-upgrade` / `...-pre-restore`, and an empty install's backup (`...-empty`) stays off
+  the remote. `restore` takes its answer from a pipe, warns about an `-empty` archive, and asks
+  for `RESTORE` a second time when its safety backup fails. A rollback is remembered: `up` keeps
+  the rolled-back version and `upgrade` does not reinstall it without `--force`. Upgrades reuse
+  the cached system and Python packages and delete only this app's old images.
 - Releases: `deploy/ctl.sh upgrade` installs the latest release tag (or a named one), backs up
   first, and `rollback` returns to the previous image and code; `deploy/ctl.sh releases` lists
   them.
 - Database migrations applied at start-up; SQLite by default, PostgreSQL optional.
+- Capacity measured on 4 vCPU / 6 GB app limit: the client's 18-page set analyses in 20-24 min
+  at about 4 GB; two at once fill the 6 GB limit (hence swap, or `WORKERS=1` without it); the
+  site stays responsive throughout (median under 50 ms, no failed request). Recommended
+  settings per server size and the backup / restore / upgrade rehearsal timings are in
+  [`docs/OPERATIONS.md`](docs/OPERATIONS.md) sections 9 and 10.
 - Monitoring: a deep health check for uptime monitors, JSON logs with request ids, optional
   Sentry or GlitchTip error reporting.
 - Continuous integration on GitHub Actions (pull requests, nightly, by hand) and `make ci` to run
   every job locally: backend and frontend tests, the synthetic accuracy gate, PostgreSQL
-  migrations, the licence policy, the Docker build with a smoke test and the deploy kit checks.
+  migrations, the licence policy, the dependency audit, the Docker build with a smoke test and
+  the deploy kit checks.
 
 **Documentation**
 - User guide, admin guide, a 60-90 minute training session, architecture, HTTP API, accuracy,
