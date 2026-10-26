@@ -213,7 +213,8 @@ class ReaderLimits:
     """Limits of the process that reads a document's pages (see :func:`extract_document`)."""
 
     page_timeout_s: float = 300.0  # opening the file, then each page (extract + render)
-    memory_mb: int = 4096  # address space of the reader process (Linux; watched elsewhere)
+    memory_mb: int = 4096  # resident memory of the reader process
+    address_space_mb: int = 16384  # its address space (Linux)
     max_failed_pages: int = 5  # pages that may fail before the whole file is given up
 
 
@@ -271,7 +272,8 @@ def extract_document(
     limits = limits or ReaderLimits()
     pdf_path = str(pdf_path)
 
-    with sandbox.Worker(sandbox.Limits(memory_mb=int(limits.memory_mb)), name="pdf-reader") as reader:
+    with sandbox.Worker(sandbox.Limits(memory_mb=int(limits.memory_mb),
+                                       address_space_mb=int(limits.address_space_mb)), name="pdf-reader") as reader:
         try:
             n_pages = reader.call(_reader_open, pdf_path, timeout=limits.page_timeout_s)
         except sandbox.SandboxError as exc:

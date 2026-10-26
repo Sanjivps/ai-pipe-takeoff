@@ -19,9 +19,12 @@ Only plain data crosses the process boundary (pickled arguments and results).
 
 Limits (:class:`Limits`), applied in the child before it runs anything:
 
-* memory: ``RLIMIT_AS`` (address space) on Linux, where the allocation that crosses it
-  fails (``MemoryError`` -> :class:`ChildOutOfMemory`). Elsewhere (macOS, development) the
-  parent watches the child's resident memory and kills it past the limit (best effort);
+* memory: the parent watches the child's resident memory and kills it past
+  ``memory_mb`` (:class:`ChildOutOfMemory`); on Linux ``RLIMIT_AS`` also caps its address
+  space at ``address_space_mb``, so a single absurd allocation fails at once
+  (``MemoryError`` or a C++ ``bad_alloc``). The address-space cap must stay well above the
+  resident budget: onnxruntime and the thread pools reserve far more address space than
+  they touch (an OCR worker with 1.5 GB resident maps about 4 GB);
 * CPU seconds (``RLIMIT_CPU``; one-shot children only, a long-lived worker relies on the
   per-call wall-clock timeout);
 * no core dumps, a cap on the size of any file written;
@@ -40,6 +43,7 @@ database connections) and exit on their own when the server process goes away.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import contextvars
 import logging
 import math
@@ -62,8 +66,8 @@ log = logging.getLogger(__name__)
 POLL_S = 0.2
 #: Seconds between a child's checks that the process that started it is still alive.
 PARENT_CHECK_S = 2.0
-#: Seconds between resident-memory samples where ``RLIMIT_AS`` is not used (macOS).
-RSS_CHECK_S = 1.0
+#: Seconds between resident-memory samples of a busy child.
+RSS_CHECK_S = 0.25
 #: Test hook: ``[(callable, args), ...]`` run in every child started from now on, after
 #: its limits (callables must be importable by reference). Never set in production.
 CHILD_HOOKS: list[tuple[Callable[..., Any], tuple]] = []
@@ -152,7 +156,8 @@ def out_of_memory(memory_mb: int, detail: str = "") -> ChildOutOfMemory:
 class Limits:
     """Resource limits of a child process (0 = no limit)."""
 
-    memory_mb: int = 0
+    memory_mb: int = 0  # resident memory (watched by the parent)
+    address_space_mb: int = 0  # RLIMIT_AS (Linux)
     cpu_seconds: int = 0
     file_mb: int = 4096
 
@@ -178,8 +183,8 @@ def _apply_limits(limits: Limits) -> None:
         _set_limit(resource, resource.RLIMIT_FSIZE, limits.file_mb * 1024 * 1024)
     if limits.cpu_seconds:
         _set_limit(resource, resource.RLIMIT_CPU, int(limits.cpu_seconds))
-    if limits.memory_mb and IS_LINUX:
-        _set_limit(resource, resource.RLIMIT_AS, limits.memory_mb * 1024 * 1024)
+    if limits.address_space_mb and IS_LINUX:
+        _set_limit(resource, resource.RLIMIT_AS, limits.address_space_mb * 1024 * 1024)
     if IS_LINUX:
         try:
             with open("/proc/self/oom_score_adj", "w") as fh:  # raising it needs no privilege
@@ -504,7 +509,7 @@ class Worker:
         t0 = time.monotonic()
         deadline = t0 + timeout if timeout else None
         next_rss = t0 + RSS_CHECK_S
-        watch_rss = bool(self.limits.memory_mb) and not IS_LINUX
+        watch_rss = bool(self.limits.memory_mb)
         token = current_token() if watch_stop else None
         proc, conn = self._proc, self._conn
         while True:
@@ -521,7 +526,8 @@ class Worker:
                     return value
                 if status == "oom":
                     self._reap()  # the heap may be in a bad state: start fresh next time
-                    raise out_of_memory(self.limits.memory_mb, "MemoryError in the child")
+                    raise out_of_memory(self.limits.memory_mb or self.limits.address_space_mb,
+                                        "MemoryError in the child")
                 if tb and isinstance(value, BaseException):
                     with contextlib.suppress(Exception):
                         value.add_note(f"In the {self.name} child process:\n{tb}")
@@ -576,7 +582,7 @@ def run_isolated(fn: Callable[..., Any], *args: Any, timeout: float, limits: Lim
     :meth:`Worker.call`.
     """
     if not limits.cpu_seconds:
-        limits = Limits(memory_mb=limits.memory_mb, cpu_seconds=max(1, math.ceil(timeout)), file_mb=limits.file_mb)
+        limits = dataclasses.replace(limits, cpu_seconds=max(1, math.ceil(timeout)))
     worker = Worker(limits, name=name)
     try:
         return worker.call(fn, *args, timeout=timeout, **kwargs)

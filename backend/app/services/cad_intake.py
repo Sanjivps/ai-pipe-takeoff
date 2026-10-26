@@ -73,7 +73,8 @@ def accept(part: Path, doc_dir: Path, fmt: str, max_pages: int) -> int:
         try:  # parsed in a short-lived child process with a time and memory limit (app.sandbox)
             sheets = sandbox.run_isolated(
                 upload_check.count_dxf_sheets, str(part), timeout=float(settings.UPLOAD_CHECK_TIMEOUT_S),
-                limits=sandbox.Limits(memory_mb=int(settings.UPLOAD_CHECK_MEMORY_MB)), name="upload-check")
+                limits=sandbox.Limits(memory_mb=int(settings.UPLOAD_CHECK_MEMORY_MB),
+                                  address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)), name="upload-check")
         except ValueError as exc:
             raise InvalidInput(str(exc)) from exc
         except sandbox.SandboxError as exc:

@@ -1499,6 +1499,7 @@ class ReadOptions:
     image_regions: bool = False  # see read_image_regions (setting OCR_IMAGE_REGIONS)
     page_timeout_s: float = 900.0  # one page's reading on a worker (setting OCR_PAGE_TIMEOUT_S)
     memory_mb: int = 4096  # each worker process (setting READER_MEMORY_MB)
+    address_space_mb: int = 16384  # each worker process, Linux (setting READER_ADDRESS_SPACE_MB)
 
 
 def page_work(page: PageData, options: ReadOptions) -> Optional[str]:
@@ -1764,7 +1765,8 @@ class _SharedPool:
         with self._lock:
             if self._pool is None:
                 threads = _worker_threads(workers)
-                self._pool = sandbox.WorkerPool(workers, sandbox.Limits(memory_mb=int(options.memory_mb)),
+                self._pool = sandbox.WorkerPool(workers, sandbox.Limits(memory_mb=int(options.memory_mb),
+                                                               address_space_mb=int(options.address_space_mb)),
                                                 initializer=_worker_init, initargs=(threads,), name="page-reader")
             self._users += 1
             return self._pool

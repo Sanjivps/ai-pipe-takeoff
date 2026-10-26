@@ -90,8 +90,7 @@ class Settings(BaseSettings):
     # PDFium, qpdf and the OCR read what users upload in separate processes with these
     # limits: a file that crashes, hangs or floods a reader fails its sheet or its job with
     # a message, and the API and the other users' jobs carry on. Memory is the address
-    # space of each reader process on Linux (``RLIMIT_AS``; on macOS the resident memory is
-    # watched instead); 0 = no limit.
+    # resident memory the server watches (plus an address-space cap on Linux); 0 = no limit.
     #: The upload check (page count, password): seconds and memory of its process.
     UPLOAD_CHECK_TIMEOUT_S: int = 60
     UPLOAD_CHECK_MEMORY_MB: int = 2048
@@ -99,8 +98,12 @@ class Settings(BaseSettings):
     PAGE_TIMEOUT_S: int = 300
     #: OCR / tracing of one sheet (the page-reading worker processes, ``OCR_WORKERS``).
     OCR_PAGE_TIMEOUT_S: int = 900
-    #: Memory of each reader process (the job's reader and each page-reading worker).
+    #: Resident memory of each reader process (the job's reader and each page-reading
+    #: worker); the server kills a reader that goes past it.
     READER_MEMORY_MB: int = 4096
+    #: Address space of every reader process on Linux (``RLIMIT_AS``): a single absurd
+    #: allocation fails at once. Keep it far above READER_MEMORY_MB (OCR maps ~2.5x what it uses).
+    READER_ADDRESS_SPACE_MB: int = 16384
     #: A whole analysis job, in minutes (0 = no limit). Estimators can also stop a job.
     JOB_TIMEOUT_MIN: int = 240
     #: Sheets of one file that may fail to read (crash, time limit, memory) before the
@@ -154,7 +157,7 @@ class Settings(BaseSettings):
             raise ValueError("must be >= 1")
         return v
 
-    @field_validator("UPLOAD_CHECK_MEMORY_MB", "READER_MEMORY_MB", "JOB_TIMEOUT_MIN")
+    @field_validator("UPLOAD_CHECK_MEMORY_MB", "READER_MEMORY_MB", "READER_ADDRESS_SPACE_MB", "JOB_TIMEOUT_MIN")
     @classmethod
     def _limit_or_zero(cls, v: int) -> int:
         if v < 0:

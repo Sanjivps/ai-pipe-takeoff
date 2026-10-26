@@ -96,7 +96,8 @@ def _inspect_pdf(path: Path, max_pages: int) -> int:
     try:
         status, pages = sandbox.run_isolated(
             upload_check.inspect_pdf, str(path), timeout=float(settings.UPLOAD_CHECK_TIMEOUT_S),
-            limits=sandbox.Limits(memory_mb=int(settings.UPLOAD_CHECK_MEMORY_MB)), name="upload-check")
+            limits=sandbox.Limits(memory_mb=int(settings.UPLOAD_CHECK_MEMORY_MB),
+                                  address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)), name="upload-check")
     except sandbox.SandboxError as exc:
         log.warning("Upload check failed: %s (%s)", exc.reason, exc.detail)
         raise InvalidInput(f"Couldn’t read this PDF ({exc.reason}). It may be damaged. Check that it opens in a "
