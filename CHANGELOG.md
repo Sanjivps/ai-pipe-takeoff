@@ -25,11 +25,37 @@ commit.
 - `scripts/generate_licenses.py` lists the DWG converter's .NET packages and, with `--image` /
   `--check-image`, every Debian package in the Docker image, and checks that the product loads
   only reviewed system libraries.
+- `GET /api/metrics`: Prometheus metrics (requests, the analysis queue and run times, every
+  health check, disk, backups, AI calls), protected like the deep health check (health token,
+  admin session or a call from the server itself). See docs/OPERATIONS.md › Metrics.
 
 ### Changed
 - The licence check also fails on a weak-copyleft component (MPL, LGPL) nobody has reviewed and on
   a dependency missing from `THIRD_PARTY_LICENSES.md`, which now explains in plain English what
   the MPL and LGPL ask (use unmodified, keep the notices, keep LGPL libraries replaceable).
+- Excel export column order: Material (Fittings, Hangers), Needs Data (Pipe, Fittings) and
+  Sub-category (Fixtures), which 1.0.0 had put among the earlier columns, move back behind the
+  columns of the exports before 1.0, so those keep their positions. From now on new columns are
+  added at the end of a tab. Basis and Needs Data appear only when a line of the tab needs them
+  and are always last, so the other columns sit in the same place in every project; without
+  pricing the cost columns are left out, which shifts the columns after them.
+- Gas is drawn in a light mustard (`#A28E42`) instead of a dark amber, clearly apart from
+  sanitary and from the amber of the review marks, on the drawing and in the exports.
+- The marked-up PDF export starts at once: its process is started ahead of time
+  (`EXPORT_PDF_PRESTART`, on by default; about 150 MB while idle).
+- Running `deploy/bootstrap.sh` again after a `git pull` installs the pulled code the way
+  `deploy/ctl.sh upgrade --no-checkout` does (backup first) instead of stopping
+  (`deploy/ctl.sh up --upgrade`).
+- With `PUBLIC_ORIGIN` set, the CSRF check no longer trusts `X-Forwarded-Host`.
+
+### Fixed
+- Two fixture schedules drawn side by side without rules are read as two tables (their headers
+  no longer merge), and a schedule whose tag column is headed "ID" is read.
+- Compare tab: a manual takeoff line "COMBINATION WASTE & VENT" (also "AND VENT" or
+  "WASTE/VENT", or COMBO / COMBINED) is sanitary pipe, not a combination wye.
+- Keyboard focus lands on the sheet's heading when the viewer opens.
+- Repeated sign-ins to a deactivated account add one *Failed sign-in* line to the Activity per
+  15 minutes instead of one per try.
 
 ### Security
 - Stronger password rules: new passwords need at least 12 characters (`PASSWORD_MIN_LENGTH`) and

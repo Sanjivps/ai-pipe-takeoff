@@ -327,6 +327,13 @@ def _yes(flag: bool) -> Optional[str]:
 # Every tab carries the same classification where the line has it: system name and code,
 # size(s), material and the existing flag. Fittings and fixtures are named in words (Fitting,
 # Fixture); the machine type code (elbow_90) is only on the Items tab ("Item Type").
+#
+# Column order: the columns of the exports before 1.0 come first, in their order; a new column
+# goes after them, so a spreadsheet that reads a tab's columns by position keeps working. On
+# every tab the columns that are always there come before Basis and Needs Data, which appear
+# only when a line of the tab has one (always last), so the positions of the others do not
+# depend on the project. Without pricing the cost columns are left out, which moves the
+# columns after them (the same in every project).
 _PIPE_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
     _Col("System Code", lambda ln: ln.system, width=11),
@@ -341,8 +348,8 @@ _PIPE_COLS: tuple[_Col, ...] = (
     _Col("Unit Cost ($/LF)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
-    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
     _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # vertical riser pipe: floors and elevations
+    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
 )
 
 _FITTING_COLS: tuple[_Col, ...] = (
@@ -351,15 +358,15 @@ _FITTING_COLS: tuple[_Col, ...] = (
     _Col("Fitting", lambda ln: _fitting_type_name(ln)),
     _Col("Size", lambda ln: ln.size_label, width=9),
     _Col("Branch / Reduced", lambda ln: ln.size2_label, width=12),
-    _Col("Material", lambda ln: ln.material),
     _Col("Description", lambda ln: ln.description),
     _Col("Existing", lambda ln: _yes(ln.existing), width=10),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
-    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
+    _Col("Material", lambda ln: ln.material),
     _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # couplings: sticks + fitting ends per material rule
+    _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
 )
 
 #: Valves (sized by the line they sit on) and specialties, apart from fittings and fixtures.
@@ -380,11 +387,11 @@ _VALVE_COLS: tuple[_Col, ...] = (
 _FIXTURE_COLS: tuple[_Col, ...] = (
     _Col("Fixture", lambda ln: ln.description),
     _Col("Tag", lambda ln: ln.tag, width=9),
-    _Col("Sub-category", lambda ln: _SUBCATEGORY_TITLES.get(getattr(ln, "subcategory", None) or "")),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
+    _Col("Sub-category", lambda ln: _SUBCATEGORY_TITLES.get(getattr(ln, "subcategory", None) or "")),
     _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
 )
 
@@ -392,11 +399,11 @@ _HANGER_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
     _Col("System Code", lambda ln: ln.system, width=11),
     _Col("Size", lambda ln: ln.size_label, width=9),
-    _Col("Material", lambda ln: ln.material),
     _Col("Description", lambda ln: ln.description),
     _Col("Existing", lambda ln: _yes(ln.existing), width=10),
     _Col("Qty (EA)", lambda ln: ln.quantity, _FMT_EA, width=10, total=True),
     _Col("Sheets", _sheets_text),
+    _Col("Material", lambda ln: ln.material),
     _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
     _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # spacing rule, LF below the slab
 )

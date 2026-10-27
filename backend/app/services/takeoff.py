@@ -25,6 +25,10 @@ from app.takeoff import compute, export, report
 
 log = logging.getLogger(__name__)
 
+#: The marked-up PDF export's child processes, each started ahead of its export (EXPORT_PDF_PRESTART).
+PDF_EXPORT_CHILDREN = sandbox.Prestarted(name="pdf-export", initializer=sandbox.import_modules,
+                                         initargs=("app.takeoff.export",))
+
 
 def parse_sheet_ids(raw: Optional[str]) -> Optional[list[str]]:
     if raw is None or not raw.strip():
@@ -174,12 +178,15 @@ def export_pdf(session: Session, project: Project, include_existing: Optional[bo
     # time and memory limit (app.sandbox): a file that crashes or hangs them fails this export
     # with a message, never the server.
     settings = get_settings()
+    limits = sandbox.Limits(memory_mb=int(settings.reader_memory_mb), address_space_mb=int(settings.READER_ADDRESS_SPACE_MB))
     try:
+        if settings.EXPORT_PDF_PRESTART:
+            return PDF_EXPORT_CHILDREN.run(export.to_marked_pdf, pages, takeoff, project.name,
+                                           include_existing=effective_existing,
+                                           timeout=float(settings.EXPORT_PDF_TIMEOUT_S), limits=limits)
         return sandbox.run_isolated(
             export.to_marked_pdf, pages, takeoff, project.name, include_existing=effective_existing,
-            timeout=float(settings.EXPORT_PDF_TIMEOUT_S),
-            limits=sandbox.Limits(memory_mb=int(settings.reader_memory_mb),
-                                  address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)), name="pdf-export")
+            timeout=float(settings.EXPORT_PDF_TIMEOUT_S), limits=limits, name="pdf-export")
     except sandbox.SandboxError as exc:
         log.warning("Marked-up PDF export failed: %s (%s)", exc.reason, exc.detail)
         raise InvalidInput(f"The marked-up PDF couldn’t be made ({exc.reason}). A drawing set in this project may be "

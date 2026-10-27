@@ -28,7 +28,7 @@ ORIGIN = {"Origin": "http://testserver"}
 def _isolated(data_dir, monkeypatch, tmp_path):
     """Fresh DB per test, no frontend build, no auth settings from a developer's .env."""
     monkeypatch.setenv("FRONTEND_DIST", str(tmp_path / "no-dist"))
-    for name in ("AUTH_REQUIRED", "ADMIN_EMAIL", "ADMIN_PASSWORD", "SESSION_COOKIE_SECURE"):
+    for name in ("AUTH_REQUIRED", "ADMIN_EMAIL", "ADMIN_PASSWORD", "SESSION_COOKIE_SECURE", "PUBLIC_ORIGIN"):
         monkeypatch.setenv(name, "")
     monkeypatch.setenv("APP_PASSWORD", "")
     monkeypatch.setattr(service, "ip_failures", FailureWindow(service.IP_FAILURE_LIMIT, service.IP_FAILURE_WINDOW_S))

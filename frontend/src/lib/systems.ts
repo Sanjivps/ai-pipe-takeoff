@@ -44,7 +44,7 @@ export const FALLBACK_SYSTEMS: readonly SystemMeta[] = [
   { code: 'CW', name: 'Domestic Cold Water', category: 'water', color: '#2563EB', aliases: [] },
   { code: 'HW', name: 'Domestic Hot Water', category: 'water', color: '#DC2626', aliases: [] },
   { code: 'HWR', name: 'Hot Water Return', category: 'water', color: '#DB2777', aliases: [] },
-  { code: 'GAS', name: 'Natural Gas', category: 'gas', color: '#A16207', aliases: [] },
+  { code: 'GAS', name: 'Natural Gas', category: 'gas', color: '#A28E42', aliases: [] },
   { code: 'CD', name: 'Condensate Drain', category: 'drainage', color: '#0F766E', aliases: [] },
   { code: 'ID', name: 'Indirect Drain', category: 'drainage', color: '#4D7C0F', aliases: [] },
   { code: 'NPW', name: 'Non-Potable Water', category: 'water', color: '#9D174D', aliases: [] },

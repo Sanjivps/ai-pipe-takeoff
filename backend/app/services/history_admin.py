@@ -336,9 +336,38 @@ def record_sign_out(session: Session, user: Any) -> None:
     )
 
 
+#: A deactivated account's right password gets one *Failed sign-in* line per this many minutes:
+#: those attempts never lock the account, so each one would otherwise add a line.
+DEACTIVATED_REPEAT_MINUTES = 15
+
+
+def _deactivated_failure_recorded_since(session: Session, user_id: str, minutes: int) -> bool:
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models import utcnow
+    from app.models_audit import AuditEvent
+
+    since = utcnow() - timedelta(minutes=minutes)
+    rows = session.scalars(
+        select(AuditEvent.after).where(
+            AuditEvent.entity_type == "user", AuditEvent.entity_id == user_id,
+            AuditEvent.action == "sign_in_failed", AuditEvent.created_at >= since,
+        )
+    ).all()
+    return any((after or {}).get("reason") == "deactivated" for after in rows)
+
+
 @_safe
 def record_sign_in_failed(session: Session, user: Any, *, ip: Optional[str], user_agent: Optional[str],
                           deactivated: bool = False) -> None:
+    """A failed sign-in to an existing account. For a deactivated account (the right password:
+    a wrong one counts toward the lockout as usual) at most one line per
+    :data:`DEACTIVATED_REPEAT_MINUTES`, so repeated tries cannot pad the Activity log."""
+    if deactivated and _deactivated_failure_recorded_since(session, user.id, DEACTIVATED_REPEAT_MINUTES):
+        log.info("Repeated sign-in to deactivated account %s not recorded again", user.id)
+        return
     why = "the account is deactivated" if deactivated else "wrong password"
     audit.record(
         session, project_id=None, entity_type="user", entity_id=user.id, action="sign_in_failed",

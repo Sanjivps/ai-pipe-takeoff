@@ -27,6 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import db, jobs, observability, storage
+from app.metrics import RequestMetricsMiddleware
 from app.api import api_router
 from app.auth import service as auth_service
 from app.auth.middleware import AuthMiddleware
@@ -91,6 +92,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     auth_service.bootstrap_admin_from_env(settings)
     _warn_about_dev_origins(settings)
     recovered = jobs.recover_interrupted_jobs()
+    from .services import takeoff as takeoff_service
+
+    takeoff_service.PDF_EXPORT_CHILDREN.reopen()  # closed by a previous shutdown in this process
     log.info("%s %s started (data: %s, recovered jobs: %d)", APP_NAME, APP_VERSION, settings.DATA_DIR, recovered)
     # Project figures (measured pipe, approval) come from each project's takeoff: prepare them
     # in the background, and again whenever a project changes or an analysis ends.
@@ -126,6 +130,12 @@ def _stop_page_readers() -> None:
             log.info("stopped %d page-reading worker process(es)", stopped)
     except Exception:  # noqa: BLE001 - never block shutdown
         log.warning("could not stop the page-reading workers", exc_info=True)
+    try:
+        from .services import takeoff as takeoff_service
+
+        takeoff_service.PDF_EXPORT_CHILDREN.close()  # the idle PDF-export child, if any
+    except Exception:  # noqa: BLE001 - never block shutdown
+        log.warning("could not stop the PDF export child process", exc_info=True)
 
 
 def _mount_spa(app: FastAPI, dist: Path) -> None:
@@ -206,6 +216,7 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeaders, csp=csp_from_setting(settings.CONTENT_SECURITY_POLICY))
     # Outermost: JSON logs, the per-request log line and optional Sentry (all opt-in by env).
     observability.setup(app)
+    app.add_middleware(RequestMetricsMiddleware)  # outermost: counts every request (GET /api/metrics)
     app.include_router(api_router, prefix="/api")
     _mount_spa(app, settings.FRONTEND_DIST)
     return app

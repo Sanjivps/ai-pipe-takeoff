@@ -192,6 +192,22 @@ def test_csrf_check_trusts_the_public_origin(monkeypatch):
     assert not ok(host="app:8000", origin="http://takeoff.example.com")  # scheme matters
     assert not ok(host="app:8000", origin="https://evil.example")
     assert not ok(host="app:8000", origin="http://localhost:5173")  # no dev origin in production
+    # With PUBLIC_ORIGIN set, a forwarded host header is no longer trusted (defence in depth:
+    # only the proxy reaches the app, but nothing then depends on the header it sets).
+    assert not ok(host="app:8000", x_forwarded_host="evil.example", origin="https://evil.example")
+    assert ok(host="app:8000", x_forwarded_host="takeoff.example.com", origin="https://takeoff.example.com")
+
+
+def test_csrf_check_trusts_a_forwarded_host_only_without_a_public_origin(monkeypatch):
+    def ok(**h) -> bool:
+        return same_site_request(Headers({k.replace("_", "-"): v for k, v in h.items()}))
+
+    monkeypatch.setenv("PUBLIC_ORIGIN", "")
+    reset_settings()
+    assert ok(host="internal:8000", x_forwarded_host="app.example.com", origin="https://app.example.com")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://takeoff.example.com")
+    reset_settings()
+    assert not ok(host="internal:8000", x_forwarded_host="app.example.com", origin="https://app.example.com")
 
 
 def test_sign_in_install_warns_about_a_dev_origin(monkeypatch, caplog):

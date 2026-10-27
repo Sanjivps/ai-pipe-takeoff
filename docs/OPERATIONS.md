@@ -77,6 +77,35 @@ Nothing on the server can tell you the server is down. Use an external pinger:
 * **Certificate expiry**: most uptime tools warn on certificates expiring within 14 days;
   Caddy renews at ~30 days, so such a warning means renewal is failing (see 4.3).
 
+### Metrics (optional: Prometheus, Grafana)
+
+`GET /api/metrics` answers the Prometheus text format, for trends and alerting next to the
+uptime monitor. It is protected like the deep report's details: the `HEALTH_TOKEN` (header
+`X-Health-Token`, or `Authorization: Bearer <HEALTH_TOKEN>`), a signed-in admin, or a call
+from the server itself; anyone else gets 403. Nothing on it names a project, user or file.
+
+| Metric | What |
+|---|---|
+| `estimator_http_requests_total{method,code}` | requests answered by this process since it started, by status class (`2xx` ... `5xx`); alert on `rate(...{code="5xx"}[5m])` |
+| `estimator_http_request_duration_seconds` | histogram of `/api` answer times |
+| `estimator_jobs{state}`, `estimator_job_oldest_queued_seconds`, `estimator_job_longest_running_seconds`, `estimator_job_workers` | the analysis queue now |
+| `estimator_jobs_finished_24h{status}`, `estimator_job_duration_24h_seconds{quantile}` | analyses finished in the last 24 h (`done` / `error`) and their run time (median, 90th percentile, longest) |
+| `estimator_health_status`, `estimator_health_check_status{check}` | 0 ok, 1 warn, 2 fail, as the deep health check |
+| `estimator_disk_free_bytes`, `estimator_backup_age_seconds`, `estimator_backups`, `estimator_database_latency_seconds` | from the health checks |
+| `estimator_ai_available`, `estimator_ai_calls_today`, `estimator_ai_daily_cap` | AI assists |
+| `estimator_projects`, `estimator_accounts{role,active}`, `estimator_build_info{version}`, `estimator_uptime_seconds` | the install |
+| `estimator_metrics_errors` | sources that failed on this scrape (their metrics are left out; see the log) |
+
+Prometheus scrape job (every 30-60 s is plenty; each scrape runs the health checks):
+
+```yaml
+- job_name: estimator
+  scheme: https
+  metrics_path: /api/metrics
+  authorization: {credentials: "<HEALTH_TOKEN>"}
+  static_configs: [{targets: ["<DOMAIN>"]}]
+```
+
 ### Error reporting (optional)
 
 Set `SENTRY_DSN` (Sentry, or self-hosted GlitchTip/Sentry) in `deploy/.env` and
@@ -236,7 +265,7 @@ variables, `backend/app/config.py`):
 | `OCR_PAGE_TIMEOUT_S` | 1800 s | OCR / scan tracing of one sheet: the sheet keeps its linework with a warning that its drawn text (or the scan) could not be read. Measured on the client's 18-sheet set (4 CPUs, 2 workers, as in production): 25–377 s per sheet, 1,076 s in all; the limit leaves about 5× for a slower server or two analyses at once. |
 | `READER_MEMORY_MB` | 6144 MB | Resident memory of each reader process (the job's reader and every page-reading worker), checked 4× a second: same outcome as a time-out, "it needed more than 4,608 MB of memory". In a container the limit used is at most 3/4 of the container's memory limit (cgroup `memory.max`): 4,608 MB with `APP_MEMORY=6g`, so one runaway reader is stopped before it fills the container. Measured peaks per reader: ~1.9 GB on the client's 18-sheet vector set, ~3.1 GB tracing the client's scanned set. |
 | `READER_ADDRESS_SPACE_MB` | 24576 MB | Linux `RLIMIT_AS` of every reader: a single absurd allocation fails at once. Keep it well above `READER_MEMORY_MB` (onnxruntime maps ~2.5× the memory it uses). |
-| `EXPORT_PDF_TIMEOUT_S` | 600 s | The marked-up PDF export (it copies and marks up the uploaded drawings): the export is refused (422 "The marked-up PDF couldn’t be made (…)"); Excel and CSV exports still work. Same memory limit as a reader. Starting that process adds 1–2 s to each PDF export. |
+| `EXPORT_PDF_TIMEOUT_S` | 600 s | The marked-up PDF export (it copies and marks up the uploaded drawings): the export is refused (422 "The marked-up PDF couldn’t be made (…)"); Excel and CSV exports still work. Same memory limit as a reader. Each export gets a fresh process, started ahead of it with its modules loaded (`EXPORT_PDF_PRESTART`, on by default: one idle process of about 150 MB; off, each PDF export waits 1–2 s for its process). |
 | `MAX_FAILED_PAGES` | 5 | Failed sheets (as above) in one file at which the whole analysis stops ("5 sheets of this drawing set couldn’t be read…"). A file whose every sheet fails stops at once. |
 | `JOB_TIMEOUT_MIN` | 240 | A whole analysis job: it stops with "The analysis took longer than the 4 hours limit…". 0 = no limit. |
 

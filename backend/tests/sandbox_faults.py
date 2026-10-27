@@ -38,6 +38,13 @@ def fail(message: str):
     raise ValueError(message)
 
 
+def imported(name: str) -> bool:
+    """Whether ``name`` is already imported in this process."""
+    import sys
+
+    return name in sys.modules
+
+
 def sleep(seconds: float) -> float:
     time.sleep(seconds)
     return seconds

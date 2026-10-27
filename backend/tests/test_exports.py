@@ -203,6 +203,54 @@ class TestClassifications:
         head, _ = table("Items")
         assert {"System Code", "System", "Material", "Size", "Size 2", "Item Type", "Existing", "Tag"} <= set(head)
 
+    def test_columns_keep_the_positions_of_earlier_exports(self):
+        """A spreadsheet reading a tab's columns by position keeps working: the columns that are
+        always there come first, those of the exports before 1.0 in their order; Basis and
+        Needs Data (only when a line has one) come last."""
+        from app.takeoff import export as E
+
+        earlier = {
+            "Pipe": ["System", "System Code", "Size", "Material", "Description", "Existing", "LF", "Waste",
+                     "LF w/ Waste", "Sticks", "Unit Cost ($/LF)", "Extended ($)", "Sheets"],
+            "Fittings": ["System", "System Code", "Fitting", "Size", "Branch / Reduced", "Description", "Existing",
+                         "Qty (EA)", "Unit Cost ($)", "Extended ($)", "Sheets"],
+            "Fixtures": ["Fixture", "Tag", "Qty (EA)", "Unit Cost ($)", "Extended ($)", "Sheets"],
+            "Hangers": ["System", "System Code", "Size", "Description", "Existing", "Qty (EA)", "Sheets"],
+        }
+        tabs = {"Pipe": E._PIPE_COLS, "Fittings": E._FITTING_COLS, E.VALVES_TAB: E._VALVE_COLS,
+                "Fixtures": E._FIXTURE_COLS, "Hangers": E._HANGER_COLS}
+        optional = {"Basis", "Needs Data"}
+        for name, cols in tabs.items():
+            headers = [c.header for c in cols]
+            assert headers[:len(earlier.get(name, []))] == earlier.get(name, []), name
+            first = min((headers.index(h) for h in optional if h in headers), default=len(headers))
+            assert set(headers[first:]) <= optional, name  # nothing always there after Basis / Needs Data
+        assert [c.header for c in E._PIPE_COLS][-3:] == ["Sheets", "Basis", "Needs Data"]
+        assert [c.header for c in E._FITTING_COLS][-4:] == ["Sheets", "Material", "Basis", "Needs Data"]
+        assert [c.header for c in E._FIXTURE_COLS][-3:] == ["Sheets", "Sub-category", "Needs Data"]
+        assert [c.header for c in E._HANGER_COLS][-4:] == ["Sheets", "Material", "Needs Data", "Basis"]
+
+    @pytest.mark.parametrize("pricing", [True, False])
+    def test_column_positions_do_not_depend_on_basis_or_needs_data(self, project, pricing):
+        """A coupling line (Basis) or a line missing data (Needs Data) adds its column at the
+        end of the tab; every other column stays where it is."""
+        def headers(t):
+            wb = load_workbook(io.BytesIO(to_xlsx(t, "Proj", project.sheets, pricing=pricing)))
+            return {tab: [c.value for c in wb[tab][1]] for tab in ("Pipe", "Fittings", "Fixtures", "Hangers")}
+
+        plain = project.t.model_copy(update={"lines": [
+            ln.model_copy(update={"basis": None, "needs_data": None}) for ln in project.t.lines]})
+        flagged = plain.model_copy(update={"lines": [
+            ln.model_copy(update={"basis": "sticks + fitting ends", "needs_data": "size"}) for ln in plain.lines]})
+        before, after = headers(plain), headers(flagged)
+        for tab, cols in before.items():
+            assert "Basis" not in cols and "Needs Data" not in cols, tab
+            assert after[tab][:len(cols)] == cols, tab
+            assert "Needs Data" in after[tab][len(cols):], tab
+            assert set(after[tab][len(cols):]) <= {"Basis", "Needs Data"}, tab
+        assert after["Fittings"][-2:] == ["Basis", "Needs Data"]
+        assert before["Fittings"].index("Material") == after["Fittings"].index("Material")
+
     def test_sheet_types_in_words(self):
         from app.takeoff.export import _sheet_type_text
 

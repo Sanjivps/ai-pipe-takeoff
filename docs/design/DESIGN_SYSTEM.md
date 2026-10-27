@@ -105,7 +105,8 @@ They are **data, not UI**:
   fallback copy for an older server. Every system color is at least 3:1 on white, and hues
   that sit near each other are pulled apart so they stay distinguishable on the drawing and
   from each other (sanitary `#624230`, a muted brown kept clear of the warning and review
-  ambers; gas `#A16207`, vent `#15803D`; condensate drain, chilled water and
+  ambers; gas `#A28E42`, a light mustard kept apart from sanitary and the ambers in hue and
+  lightness; vent `#15803D`; condensate drain, chilled water and
   condenser water are three clearly different blue-greens).
 - Pipe with no system (code `UNKNOWN`) is called **No system** everywhere: the inspector,
   filters, the takeoff, exports and Compare. Never "Unknown", "Unassigned" or "Other".
@@ -732,7 +733,7 @@ short.
   page (another page, a project, the viewer, the next sheet with `]` / `[`) the polite live
   region reads the new tab title without " – Estimator", once the page has set it (it waits
   up to 3 s for the data). Focus then moves to the page's `h1` (`main h1` or
-  `[data-route-heading]`), as a page load would, unless focus is still on something on the
+  `[data-route-heading]`: the viewer's sheet heading, outside its drawing `main`), as a page load would, unless focus is still on something on the
   page (a project tab link, the top bar), and never between sheets in the viewer, whose keys
   work from the drawing. A project's tab switches are one page: the focused tab link says
   where you are. Pages set their tab title with `useDocumentTitle` (null while loading),

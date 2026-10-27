@@ -142,7 +142,9 @@ All in `deploy/.env` (documented in `deploy/env.example`), except the backup ser
 secrets in `deploy/.env.backup` (`deploy/env.backup.example`); apply changes with
 `deploy/ctl.sh up`. It starts the image as built (`up --build` rebuilds it from the checkout,
 e.g. for a new base image), and refuses when the checkout is not the commit the image was
-built from (new code goes in with `upgrade`, which backs up first). A change to `deploy/.env`
+built from (new code goes in with `upgrade`, which backs up first; `up --upgrade` does that
+itself, and `deploy/bootstrap.sh` uses it, so running bootstrap again after a `git pull`
+installs the pulled code with a backup first). A change to `deploy/.env`
 restarts the app, so `up` asks first while analyses are running (`--force` skips the
 question); `deploy/ctl.sh up backup` applies backup and off-site settings without restarting
 the app.

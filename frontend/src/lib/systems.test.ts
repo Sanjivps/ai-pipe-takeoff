@@ -54,12 +54,32 @@ function contrastOnWhite(hex: string): number {
   return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
 }
 
+/** CIELAB (D65) of `hex`. */
+function lab(hex: string): [number, number, number] {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const xyz = [
+    (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047,
+    0.2126 * r + 0.7152 * g + 0.0722 * b,
+    (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883,
+  ].map((t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116)) as [number, number, number];
+  return [116 * xyz[1] - 16, 500 * (xyz[0] - xyz[1]), 200 * (xyz[1] - xyz[2])];
+}
+
+/** CIELAB hue angle of `hex`, in degrees. */
+function hue(hex: string): number {
+  const [, a, b] = lab(hex);
+  return ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360;
+}
+
 describe('fallback systems', () => {
   it('mirrors the backend names and colors', () => {
     const byCode = Object.fromEntries(FALLBACK_SYSTEMS.map((s) => [s.code, s]));
     expect(byCode.UNKNOWN?.name).toBe('No system');
     expect(byCode.SAN?.color).toBe('#624230');
-    expect(byCode.GAS?.color).toBe('#A16207');
+    expect(byCode.GAS?.color).toBe('#A28E42');
     expect(byCode.VENT?.color).toBe('#15803D');
     expect(byCode.CD?.color).toBe('#0F766E');
     expect(byCode.CHW?.color).toBe('#0891B2');
@@ -71,6 +91,17 @@ describe('fallback systems', () => {
       expect(contrastOnWhite(s.color), s.code).toBeGreaterThanOrEqual(3);
     }
     expect(new Set(FALLBACK_SYSTEMS.map((s) => s.color)).size).toBe(FALLBACK_SYSTEMS.length);
+  });
+
+  it('keeps gas clearly apart from sanitary and the review ambers', () => {
+    const byCode = Object.fromEntries(FALLBACK_SYSTEMS.map((s) => [s.code, s.color]));
+    // On a thin line hue tells two systems apart more than lightness does.
+    expect(Math.abs(hue(byCode.GAS!) - hue(byCode.SAN!))).toBeGreaterThanOrEqual(25);
+    const gas = lab(byCode.GAS!);
+    for (const amber of ['#B45309', '#F59E0B', '#92400E']) {
+      const other = lab(amber);
+      expect(Math.hypot(...gas.map((v, i) => v - other[i]!)), amber).toBeGreaterThanOrEqual(30);
+    }
   });
 
   it('never reuses a UI state color (amber means needs review)', () => {

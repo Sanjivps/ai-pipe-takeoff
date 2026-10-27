@@ -415,7 +415,7 @@ work).
 
 | Export | What you get |
 |---|---|
-| **Export to Excel** (**Export standard Excel workbook** when there is a template) | A workbook: Summary (with the approval stamp, and the confirmed and needs-data pipe when some pipe still needs data), Pipe, Fittings, **Valves & Specialties**, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). Lines that need data say so. |
+| **Export to Excel** (**Export standard Excel workbook** when there is a template) | A workbook: Summary (with the approval stamp, and the confirmed and needs-data pipe when some pipe still needs data), Pipe, Fittings, **Valves & Specialties**, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). Lines that need data say so. Column order: the columns of the exports before 1.0 come first, in their order, and new columns are added at the end of a tab, so a spreadsheet that reads them by position keeps working (this release moved Material, Needs Data and Sub-category, which 1.0.0 had put among the earlier columns, back behind them). **Basis** and **Needs Data** appear only when a line of the tab needs them and are always last; without pricing the cost columns are left out, which shifts the columns after them. |
 | **Export takeoff lines to CSV** | One row per takeoff line. |
 | **Export every counted item to CSV** | One row per pipe, fitting and fixture with its sheet and location. |
 | **Export marked-up PDF** | The original sheets with the takeoff drawn on them in system colors. |

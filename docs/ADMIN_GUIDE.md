@@ -104,7 +104,8 @@ what and when. **Show** filters it:
 - **Sign-ins**: signed in and signed out (with the address and browser), failed sign-ins on an
   existing account (wrong password, or a deactivated account) and lockouts. Failed sign-ins on
   an email that has no account are not listed, so a password-guessing run cannot flood the
-  page; they are in the server log ([DEPLOYMENT.md](DEPLOYMENT.md)).
+  page; they are in the server log ([DEPLOYMENT.md](DEPLOYMENT.md)). Repeated tries on a
+  deactivated account give one line per 15 minutes.
 - **Deleted projects**: which project, by whom, and what it held (kept after the project and
   its own history are gone).
 
@@ -356,6 +357,7 @@ real drawing set needs it):
 | `MAX_FAILED_PAGES` | `5` | Failed sheets in one file at which the whole analysis stops. |
 | `JOB_TIMEOUT_MIN` | `240` | A whole analysis (0 = no limit). |
 | `EXPORT_PDF_TIMEOUT_S` | `600` | The marked-up PDF export. |
+| `EXPORT_PDF_PRESTART` | `true` | Keep the next PDF export's process started (about 150 MB idle), so an export starts at once. `false` starts it at each export (1-2 s). |
 
 An estimator (or admin) can also **Stop** a running or queued analysis from its progress line
 on the project page; the file then shows *Analysis failed* with *<name> stopped the analysis.*

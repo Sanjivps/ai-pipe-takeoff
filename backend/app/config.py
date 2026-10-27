@@ -158,6 +158,9 @@ class Settings(BaseSettings):
     MAX_FAILED_PAGES: int = 5
     #: Drawing the marked-up PDF export (it opens the uploaded drawings in a child process).
     EXPORT_PDF_TIMEOUT_S: int = 600
+    #: Start each PDF export's child process ahead of time, with its modules imported (an idle
+    #: process of about 150 MB), so an export starts at once instead of after 1-2 s.
+    EXPORT_PDF_PRESTART: bool = True
 
     @field_validator("DATA_DIR", "FRONTEND_DIST", mode="after")
     @classmethod

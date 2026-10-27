@@ -8,6 +8,8 @@ hang or a runaway allocation fails only the page or the document being read, wit
 reason the estimator can read (:attr:`SandboxError.reason`):
 
 * :func:`run_isolated` -- one call in a fresh, short-lived child (upload checks).
+* :class:`Prestarted` -- the same one-call children, each started ahead of its call with the
+  modules it needs already imported (the marked-up PDF export: about 1.5 s saved per export).
 * :class:`Worker` -- one long-lived child running calls one at a time (a document's page
   extraction). A call that crashes, times out or runs out of memory kills the child and
   raises; the next call starts a fresh child.
@@ -437,6 +439,12 @@ class Worker:
         p = self._proc
         return p.pid if p is not None else None
 
+    def start(self) -> None:
+        """Start the child now (its initializer runs at once) instead of at the first call."""
+        with self._call_lock:
+            if self._proc is None:
+                self._start()
+
     def _start(self) -> None:
         import multiprocessing as mp
 
@@ -625,14 +633,120 @@ def run_isolated(fn: Callable[..., Any], *args: Any, timeout: float, limits: Lim
     ``limits.cpu_seconds`` defaults to the timeout (rounded up) times the CPUs (processor time
     of all threads counts: OCR runs several). Raises like :meth:`Worker.call`.
     """
-    if not limits.cpu_seconds:
-        limits = dataclasses.replace(limits, cpu_seconds=max(1, math.ceil(timeout)) * max(1, os.cpu_count() or 1))
-    worker = Worker(limits, name=name)
+    worker = Worker(_one_call_limits(limits, timeout), name=name)
     try:
         return worker.call(fn, *args, timeout=timeout, **kwargs)
     finally:
         worker.kill()
         worker.close(timeout=0.5)
+
+
+def _one_call_limits(limits: Limits, timeout: float) -> Limits:
+    if limits.cpu_seconds:
+        return limits
+    return dataclasses.replace(limits, cpu_seconds=max(1, math.ceil(timeout)) * max(1, os.cpu_count() or 1))
+
+
+def import_modules(*names: str) -> None:
+    """Initializer for :class:`Prestarted`: import ``names`` in the child ahead of its call."""
+    import importlib
+
+    for name in names:
+        importlib.import_module(name)
+
+
+class Prestarted:
+    """:func:`run_isolated` with the child started ahead of the call.
+
+    Each call still gets a fresh child that is gone when it returns (same limits, same
+    errors), but the child was started, with ``initializer`` run (heavy imports), right after
+    the previous call: the next call skips that wait. The first call starts its own child; a
+    spare that was started with other limits or test hooks (:data:`CHILD_HOOKS`) is replaced.
+    One spare at a time: calls that overlap start their own child. The spare is an idle
+    process with the modules imported (about 150 MB for the PDF export).
+    """
+
+    def __init__(self, *, name: str = "reader", initializer: Optional[Callable[..., Any]] = None,
+                 initargs: tuple = ()) -> None:
+        self.name, self.initializer, self.initargs = name, initializer, initargs
+        self._lock = threading.Lock()
+        self._spare: Optional[tuple[Worker, Limits, list]] = None
+        self._closed = False  # set by close(): no new spares after that
+        self._prestart: Optional[threading.Thread] = None  # the latest refill thread (tests)
+        self.used_spares = 0  # calls that ran in a spare (tests, diagnostics)
+
+    def _new(self, limits: Limits) -> Worker:
+        return Worker(limits, initializer=self.initializer, initargs=self.initargs, name=self.name)
+
+    def _take(self, limits: Limits) -> Optional[Worker]:
+        with self._lock:
+            spare, self._spare = self._spare, None
+        if spare is None:
+            return None
+        worker, spare_limits, hooks = spare
+        if spare_limits == limits and hooks == list(CHILD_HOOKS) and worker.pid is not None:
+            return worker
+        worker.close(timeout=0.5)
+        return None
+
+    def _refill(self, limits: Limits) -> None:
+        def start() -> None:
+            with self._lock:
+                if self._closed:
+                    return
+            worker = self._new(limits)
+            hooks = list(CHILD_HOOKS)
+            try:
+                worker.start()
+            except Exception:  # noqa: BLE001 - the next call starts its own child
+                log.warning("%s: could not start a spare child process", self.name, exc_info=True)
+                worker.kill()
+                return
+            with self._lock:
+                if self._closed:  # close() ran while the child was starting: do not keep it
+                    old = (worker, limits, hooks)
+                else:
+                    old, self._spare = self._spare, (worker, limits, hooks)
+            if old is not None:
+                old[0].close(timeout=0.5)
+
+        with self._lock:
+            if self._closed:
+                return
+            thread = threading.Thread(target=start, name=f"{self.name}-prestart", daemon=True)
+            self._prestart = thread
+        thread.start()
+
+    def run(self, fn: Callable[..., Any], *args: Any, timeout: float, limits: Limits = Limits(),
+            **kwargs: Any) -> Any:
+        """``fn(*args, **kwargs)`` in a fresh child (the spare when there is one); raises like
+        :func:`run_isolated`."""
+        limits = _one_call_limits(limits, timeout)
+        worker = self._take(limits)
+        if worker is None:
+            worker = self._new(limits)
+        else:
+            self.used_spares += 1
+        try:
+            return worker.call(fn, *args, timeout=timeout, **kwargs)
+        finally:
+            worker.kill()
+            worker.close(timeout=0.5)
+            self._refill(limits)
+
+    def reopen(self) -> None:
+        """Keep spares again after :meth:`close` (an app started again in the same process)."""
+        with self._lock:
+            self._closed = False
+
+    def close(self) -> None:
+        """Stop the spare and start no more (a spare exits by itself when the server process
+        goes away). A spare still starting is stopped as soon as it is up. Safe to call twice."""
+        with self._lock:
+            self._closed = True
+            spare, self._spare = self._spare, None
+        if spare is not None:
+            spare[0].close(timeout=0.5)
 
 
 # ================================================================ external programs
@@ -705,8 +819,7 @@ def run_program(cmd: list[str], *, timeout: float, limits: Limits = Limits(), en
     import json
     import tempfile
 
-    if not limits.cpu_seconds:
-        limits = dataclasses.replace(limits, cpu_seconds=max(1, math.ceil(timeout)) * max(1, os.cpu_count() or 1))
+    limits = _one_call_limits(limits, timeout)
     spec = json.dumps({"file_mb": limits.file_mb, "cpu_seconds": limits.cpu_seconds,
                        "address_space_mb": limits.address_space_mb, "parent": os.getpid()})
     launcher = [sys.executable, "-I", "-S", "-c", _LAUNCHER, spec]
@@ -893,7 +1006,8 @@ class WorkerPool:
 
 
 __all__ = [
-    "Limits", "Worker", "WorkerPool", "run_isolated", "run_program", "ProgramResult", "SandboxError", "ChildCrashed",
-    "ChildTimedOut", "ChildOutOfMemory", "PoolStopped", "TaskCancelled", "Stopped", "JobCancelled", "JobTimedOut",
-    "StopToken", "stop_scope", "check_stop", "current_token", "duration_text", "main_module_hidden", "container_memory_mb",
+    "Limits", "Worker", "WorkerPool", "run_isolated", "run_program", "ProgramResult", "Prestarted", "import_modules",
+    "SandboxError", "ChildCrashed", "ChildTimedOut", "ChildOutOfMemory", "PoolStopped", "TaskCancelled", "Stopped",
+    "JobCancelled", "JobTimedOut", "StopToken", "stop_scope", "check_stop", "current_token", "duration_text",
+    "main_module_hidden", "container_memory_mb",
 ]

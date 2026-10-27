@@ -70,13 +70,26 @@ def build(sc: "SheetContext") -> None:
     else:
         rows = [[tag, desc] + [size_text(conn[s]) if s in conn else "-" for s in _SYS_COLS]
                 for tag, _, desc, conn in SCHEDULE]
+    if opts.schedule_tag_header != "TAG":
+        cols = [(opts.schedule_tag_header if h == "TAG" else h, w, a) for h, w, a in cols]
     if opts.schedule_header_typo:  # one letter lost in the long header word
         cols = [({"FIXTURE": "FXTURE", "DESCRIPTION": "DESCRIPTON"}.get(h, h), w, a) for h, w, a in cols]
     if opts.schedule_paragraph:
         _paragraph_tags(sc, x0, y0 + 30.0)
         x0 += 330.0
-    tb = table(sc, x0, y0, "PLUMBING FIXTURE CONNECTION SCHEDULE", cols, rows,
-               rules=opts.schedule_style != "rulefree")
+    rules = opts.schedule_style != "rulefree"
+    detail_y = y0 + 30.0
+    if opts.schedule_split:
+        # two halves side by side, 60 pt apart (narrower description column); the details go below
+        cols = [(h, 250.0 if w == 330.0 else (304.0 if w == 384.0 else w), a) for h, w, a in cols]
+        half = (len(rows) + 1) // 2
+        left = table(sc, x0, y0, "PLUMBING FIXTURE CONNECTION SCHEDULE", cols, rows[:half], rules=rules)
+        right = table(sc, left[2] + 60.0, y0, "PLUMBING FIXTURE CONNECTION SCHEDULE (CONT.)", cols, rows[half:],
+                      rules=rules)
+        tb = (left[0], left[1], right[2], max(left[3], right[3]))
+        detail_y = y0 + 560.0
+    else:
+        tb = table(sc, x0, y0, "PLUMBING FIXTURE CONNECTION SCHEDULE", cols, rows, rules=rules)
     notes_block(sc, x0, tb[3] + 22.0, 560.0, "NOTES:", [
         "PIPE SIZES SHOWN ARE MINIMUM BRANCH SIZES TO EACH FIXTURE.",
         "PROVIDE STOPS ON ALL SUPPLIES. PROVIDE INSULATION KITS ON EXPOSED LAVATORY PIPING (ADA).",
@@ -94,8 +107,8 @@ def build(sc: "SheetContext") -> None:
         {"tag": tag, "fixture_type": ftype, "description": desc, "connections": dict(conn)}
         for tag, ftype, desc, conn in SCHEDULE
     ]
-    _trap_primer_detail(sc, (x0 + 700.0, y0 + 30.0))
-    _water_heater_detail(sc, (x0 + 1250.0, y0 + 30.0))
+    _trap_primer_detail(sc, (x0 + 700.0, detail_y))
+    _water_heater_detail(sc, (x0 + 1250.0, detail_y))
 
 
 def _paragraph_tags(sc: "SheetContext", x: float, y: float) -> None:
