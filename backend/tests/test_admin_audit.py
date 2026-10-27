@@ -151,13 +151,14 @@ def test_sign_ins_sign_outs_failures_and_lockouts_are_recorded(admin):
     assert anon.post("/api/auth/login", json={"email": "ghost@example.com", "password": "whatever1"}).status_code == 401
 
     events = _install_history(admin, "sign_ins")
-    assert [e["action"] for e in events] == ["lock"] + ["sign_in_failed"] * 4 + ["sign_out", "sign_in"]
+    # (the last: the admin's own first sign-in, on the first-run page)
+    assert [e["action"] for e in events] == ["lock"] + ["sign_in_failed"] * 4 + ["sign_out", "sign_in", "sign_in"]
     assert events[0]["summary"] == "Locked Esme Estimator's account for 15 minutes after repeated failed sign-ins"
     assert events[1]["summary"] == "Failed sign-in to Esme Estimator's account (wrong password)"
     assert events[1]["after"]["user_agent"] == "pytest-browser" and events[1]["after"]["ip"]
     assert events[1]["actor_name"] == "Unknown user"
-    assert events[-2]["summary"] == "Esme Estimator signed out" and events[-2]["actor_name"] == "Esme Estimator"
-    assert events[-1]["summary"] == "Esme Estimator signed in"
+    assert events[-3]["summary"] == "Esme Estimator signed out" and events[-3]["actor_name"] == "Esme Estimator"
+    assert events[-2]["summary"] == "Esme Estimator signed in"
     assert all(e["entity_type"] == "user" and e["project_id"] is None for e in events)
     # Passwords never reach the history; account changes are listed apart.
     blob = json.dumps(_install_history(admin))

@@ -22,6 +22,7 @@ from api_helpers import (
     wait_job,
 )
 from app import db, jobs, storage
+from app.config import reset_settings
 from app.main import create_app
 from app.models import Document, Fitting, Fixture, Job, Pipe, Project, Sheet
 from app.pipeline.orchestrator import (
@@ -1683,7 +1684,12 @@ def test_reanalyze_keeps_reviewed_items(client, analyzed, pipeline):
     assert client.post(f"/api/sheets/{'d' * 32}/reanalyze", json={}).status_code == 404
 
 
-def test_reanalyze_raster_sheet_and_conflict(client, analyzed):
+def test_reanalyze_raster_sheet_and_conflict(client, analyzed, monkeypatch, request):
+    # With scan tracing off a scanned sheet stays a manual takeoff (with it on, re-analysis
+    # traces the scan again: tests/test_isolation_e2e.py).
+    monkeypatch.setenv("SCAN_DETECTION", "false")
+    reset_settings()
+    request.addfinalizer(reset_settings)
     rid, sid = analyzed["raster"]["id"], analyzed["plan"]["id"]
     job = wait_job(client, client.post(f"/api/sheets/{rid}/reanalyze", json={}).json()["id"])
     assert job["status"] == "done"

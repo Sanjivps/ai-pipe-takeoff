@@ -935,6 +935,12 @@ def skipped_warning(meta: SheetMeta) -> str:
     return f"Not analyzed automatically: this looks like {what}. If it has piping to take off, list it under Plumbing or Mechanical on the Sheets tab."
 
 
+#: How the warnings of a page whose reading failed on a reader begin (taken when this module
+#: loads: the constants of the reader modules themselves).
+_READ_FAILURE_PREFIXES: tuple[str, ...] = (ocr_text.WARN_TRACE_STOPPED.split("{reason}")[0],
+                                           pdf_extract.WARN_READER_FAILED.split("{reason}")[0])
+
+
 def _read_failure(page: PageData) -> Optional[str]:
     """The warning of a page whose reading failed on the reader (a scan that couldn't be traced,
     a page that couldn't be read at all: timeout, memory limit, crash), when nothing of it can be
@@ -942,9 +948,7 @@ def _read_failure(page: PageData) -> Optional[str]:
     takeoff. A vector page whose text OCR failed is still analyzed (its warning says why)."""
     if page.has_vector or raster_extract.is_traced(page):
         return None
-    prefixes = (ocr_text.WARN_TRACE_STOPPED.split("{reason}")[0],
-                pdf_extract.WARN_READER_FAILED.split("{reason}")[0])
-    return next((w for w in (page.warnings or []) if any(str(w).startswith(p) for p in prefixes)), None)
+    return next((w for w in (page.warnings or []) if str(w).startswith(_READ_FAILURE_PREFIXES)), None)
 
 
 def _failure_reason(warning: str) -> str:
@@ -1077,9 +1081,7 @@ def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageD
 
 
 def _without_read_failures(warnings: Any) -> list[str]:
-    prefixes = (ocr_text.WARN_TRACE_STOPPED.split("{reason}")[0],
-                pdf_extract.WARN_READER_FAILED.split("{reason}")[0], RASTER_WARNING)
-    return [w for w in (warnings or []) if not any(str(w).startswith(p) for p in prefixes)]
+    return [w for w in (warnings or []) if not str(w).startswith((*_READ_FAILURE_PREFIXES, RASTER_WARNING))]
 
 
 def _retrace_page(project_id: str, document_id: str, page_index: int) -> Optional[str]:
