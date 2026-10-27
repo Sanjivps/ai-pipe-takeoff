@@ -12,10 +12,16 @@ false or mistyped fittings, each with the control where the rule must not fire.
 * a bend split by a joint stroke is one elbow; curved tubing drawn as a polyline has none;
 * a size change at the tick just past a tee is that tee's reducing outlet, not a reducer;
 * a point in two overlapping view boxes belongs to the view whose box holds it;
-* sloppy corners close the same way whatever else is on the sheet.
+* sloppy corners close the same way whatever else is on the sheet;
+* dashed curved tubing (separate dashes along an arc) is one run with no fittings, also
+  leaving an elbow-down symbol and ending on a floor drain's grate bar; dashed symbols,
+  irregular strokes and straight dashed lines are not chained as tubing;
+* a line broken tight around a pipe of another pen is one pipe; a vent 45 from a drain to a
+  vent header is vent.
 
 The synthetic generator draws the same conventions on whole sheets (RenderOptions
-``fitting_end_ticks``, ``crossing_gap_pt``, ``elbow_down_style``, ``valve_handle_flags``).
+``fitting_end_ticks``, ``crossing_gap_pt``, ``elbow_down_style``, ``valve_handle_flags``,
+``curved_tubing``).
 """
 from __future__ import annotations
 

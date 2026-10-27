@@ -3405,10 +3405,11 @@ class _GapJudge:
                     continue
                 pa, pb = self.pxy[j, :2], self.pxy[j, 2:]
                 on_a, on_b = _point_seg_dist(a, pa, pb) <= tol.snap, _point_seg_dist(b, pa, pb) <= tol.snap
-                # (plan views only: an isometric riser diagram crosses lines in its own ways)
+                # (drawn pens on plan views only: a traced scan's pens are ink classes, and an
+                # isometric riser diagram crosses lines in its own ways)
                 view = self.det._view_of(mid)
                 other_pen = self.lines.group[self.pieces.line[j]] != self.lines.group[gap.line] \
-                    and (view is None or view.kind != "riser")
+                    and not self.det.settings.traced and (view is None or view.kind != "riser")
                 if on_a and on_b and other_pen and self._narrow_break(gap, j):
                     return "crossing"  # broken tight around a pipe of another pen
                 if on_a != on_b and other_pen and self._label_in_gap(a, u, g):
