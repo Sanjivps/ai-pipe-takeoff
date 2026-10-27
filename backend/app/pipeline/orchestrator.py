@@ -1127,8 +1127,30 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             for name, model in (("pipes", Pipe), ("fittings", Fitting), ("fixtures", Fixture))
         }
     _reconcile(document_id, only=[sheet_id])
+    try:  # what the viewer's tabs list once the reconcile is done
+        with db.session_scope() as s:
+            counts.update({
+                name: s.scalar(select(func.count()).select_from(model).where(model.sheet_id == sheet_id)) or 0
+                for name, model in (("fittings", Fitting), ("fixtures", Fixture))
+            })
+    except Exception:  # noqa: BLE001 - the closing message must never fail the job
+        log.warning("Could not count the sheet's items for the job message", exc_info=True)
     pipe_ft, n_fittings, n_fixtures = _counted_items(project_id, [sheet_id], (counts["fittings"], counts["fixtures"]))
-    progress(1.0, f"Re-analyzed {label}: {_items_text(pipe_ft, n_fittings, n_fixtures)}.")
+    progress(1.0, f"Re-analyzed {label}: "
+                  f"{_sheet_items_text(pipe_ft, (counts['fittings'], n_fittings), (counts['fixtures'], n_fixtures))}.")
+
+
+def _sheet_items_text(pipe_ft: float, fittings: tuple[int, int], fixtures: tuple[int, int]) -> str:
+    """One sheet's items as its tabs in the viewer count them (everything on the sheet), with
+    the takeoff's count beside a figure that differs: riser marks, existing work and items
+    counted on another sheet are on the sheet but not in the takeoff. "530 LF of pipe,
+    67 fittings (64 in the takeoff) and 20 fixtures"."""
+    def count(pair: tuple[int, int], word: str) -> str:
+        shown, counted = pair
+        text = f"{shown:,} {word}" if shown == 1 else f"{shown:,} {word}s"
+        return text if shown == counted else f"{text} ({counted:,} in the takeoff)"
+
+    return f"{pipe_ft:,.0f} LF of pipe, {count(fittings, 'fitting')} and {count(fixtures, 'fixture')}"
 
 
 __all__ = ["analyze_document", "reanalyze_sheet", "analyze_page", "build_project_legend", "RASTER_WARNING"]

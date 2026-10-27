@@ -504,6 +504,12 @@ def test_reanalyze_with_real_pipeline_is_stable(client, runs):
     assert len(after["fittings"]) == len(before["fittings"])
     assert len(after["fixtures"]) == len(before["fixtures"])
     assert after["sheet"]["status"] == "ready"
+    # the message counts what the viewer's Fittings tab lists, with the takeoff's own count beside
+    n = len(after["fittings"])
+    assert f", {n} fittings" in done["message"], done["message"]
+    risers = sum(1 for f in after["fittings"] if f["type"] == "riser")
+    if risers:
+        assert re.search(rf"{n} fittings \(\d+ in the takeoff\)", done["message"]), done["message"]
 
 
 def test_style_override_reanalysis(client, runs):
