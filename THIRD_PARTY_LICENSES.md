@@ -300,9 +300,9 @@ x86-64 also pulls NVIDIA's CUDA runtime packages (NVIDIA licence, training machi
 | PostgreSQL server | optional separate container (docker-compose.prod.yml, profile postgres) | PostgreSQL | ok | https://www.postgresql.org/about/licence/ |
 
 <!-- debian-packages:start -->
-## Debian packages in the Docker image (106)
+## Debian packages in the Docker image (107)
 
-`scripts/generate_licenses.py --image estimator:dwg-test`: every Debian package in the image (Debian 13, the
+`scripts/generate_licenses.py --image estimator:ci-local`: every Debian package in the image (Debian 13, the
 base of python:3.12-slim, plus the packages the Dockerfile adds), with the licences its copyright
 file declares (Debian ships GPL programs too). The last column marks the packages whose shared
 libraries the product actually loads: the server and its readers (every `app` module imported,
@@ -316,6 +316,7 @@ program; their licences do not extend to Estimator's code.
 | Package | Version | Licences declared in its copyright file | Linked into the product |
 |---|---|---|---|
 | adduser | 3.152 | GPL-2+ |  |
+| age | 1.2.1-1+b5 | BSD-3-clause; Expat; ISC; GPL-3.0+ |  |
 | apt | 3.0.3 | GPL-2+; GPL-2+ and curl; BSD-3-clause; Expat; GPL-2; curl |  |
 | base-files | 13.8+deb13u7 | GPL-2+; verbatim |  |
 | base-passwd | 3.6.7 | GPL-2; public-domain |  |
