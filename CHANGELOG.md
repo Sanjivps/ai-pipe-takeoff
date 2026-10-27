@@ -16,12 +16,12 @@ commit.
 
 ### Changed
 - A sheet whose print size can't be told (a reduced print with no paper outline or dimensions,
-  door swings that contradict the outline, or an outline just inside the page edge that nothing
-  confirms) no longer settles on a guess: the viewer shows *Print size not known*, the scale
-  is *Provisional*, its lengths show as *≈* and the takeoff lists the sheet under *Sheets need
-  their scale* until the estimator calibrates or picks the print size (**Pick print size**:
-  full size, half size or a larger sheet fitted to the page, one click for every view,
-  undoable). Exports print such a scale as *… (provisional)*.
+  with or without view titles; door swings that contradict the outline; or an outline just
+  inside the page edge that nothing confirms) no longer settles on a guess: the viewer shows
+  *Print size not known*, the scale is *Provisional*, its lengths show as *≈* and the takeoff
+  lists the sheet under *Sheets need their scale* until the estimator calibrates or picks the
+  print size (**Pick print size**: full size, half size or a larger sheet fitted to the page,
+  one click for every view, undoable). Exports print such a scale as *… (provisional)*.
 
 ### Fixed
 - A scale note whose inch marks the text reader reads as `*` (`SCALE: 1/2* = 1'-0*`) is read

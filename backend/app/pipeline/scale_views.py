@@ -1795,6 +1795,9 @@ class _ViewDetector:
             if s.pts_per_ft:
                 m = self.measured(da)
                 framed = self._frame_scale(s, da) if m is None and s.source == "text" else None
+                if framed is None and m is None and s.source == "text" and self.half:
+                    # the same rule as a titled view's: a reduced print of unknown size is provisional
+                    framed = _reduced_print(s, self.cap_height(), self.half, self.W, self.H)
                 s = framed if framed is not None else _reconcile(s, m, self.half,
                                                                   self.reduction() if m is not None else None)
             kind = kind_for(bool(s.pts_per_ft))

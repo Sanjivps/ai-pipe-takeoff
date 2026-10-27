@@ -900,11 +900,12 @@ def _arc(pb: PageBuilder, cx: float, cy: float, r: float, a0: float = 0.0, sweep
 def _fitted_print(sheet_in: tuple[float, float] = (42.0, 30.0), note: str = 'SCALE: 1/4" = 1\'-0"',
                   label_size: float = 3.2, door_ft: float | None = 3.0, outline: bool = True,
                   page: tuple[float, float] = HALF_11X17, shift: float = 0.0,
-                  inset: float = 0.0) -> tuple[PageData, float]:
+                  inset: float = 0.0, titled: bool = True) -> tuple[PageData, float]:
     """A plan drawn on a ``sheet_in`` sheet and printed fit to ``page``, centred (``shift``
     moves it off centre), ``inset`` pt inside the page edges: the paper outline, a border with
     a right title strip, a plan with many short labels, door swings of ``door_ft`` and a 1/4"
-    scale note. Returns the page and the reduction factor."""
+    scale note under a view title (``titled``) or, without one, in the title strip. Returns the
+    page and the reduction factor."""
     W, H = page
     k = min((W - 2 * inset) / (sheet_in[0] * 72.0), (H - 2 * inset) / (sheet_in[1] * 72.0))
     fw, fh = sheet_in[0] * 72.0 * k, sheet_in[1] * 72.0 * k
@@ -926,7 +927,10 @@ def _fitted_print(sheet_in: tuple[float, float] = (42.0, 30.0), note: str = 'SCA
         ppf = 18.0 * k
         for i in range(5):
             _arc(pb, bx0 + 60 + 70 * i, by1 - 160, door_ft * ppf)
-    pb.view_title(bx0 + 30, by1 - 100, "1", "PLUMBING PLAN", note, size=6, scale_size=4)
+    if titled:
+        pb.view_title(bx0 + 30, by1 - 100, "1", "PLUMBING PLAN", note, size=6, scale_size=4)
+    else:
+        pb.text(note, sx + 6, by1 - 85, size=4)
     return pb.build(), k
 
 
@@ -1011,6 +1015,22 @@ def test_half_size_print_without_an_outline_keeps_the_half_size_rule():
     s = detect_views(page)[0].scale
     assert s.pts_per_ft == pytest.approx(9.0) and s.warning.startswith("Lengths here are provisional")
     assert s.needs_calibration and s.printed_pts_per_ft == pytest.approx(18.0)
+
+
+@pytest.mark.parametrize("label_size,flagged", [(2.9, True), (6.0, False)])
+def test_half_size_print_without_view_titles_follows_the_same_rule(label_size, flagged):
+    # no view title: one view over the drawing area takes the title strip's scale note; with
+    # small lettering, no outline and no dimensions its print size is not known either
+    page, _ = _fitted_print(sheet_in=(34.0, 22.0), label_size=label_size, door_ft=None, titled=False)
+    views = detect_views(page)
+    assert len(views) == 1 and views[0].title is None
+    s = views[0].scale
+    assert s.text == '1/4" = 1\'-0"' and s.needs_calibration is flagged
+    if flagged:
+        assert s.pts_per_ft == pytest.approx(9.0) and s.warning.startswith("Lengths here are provisional")
+        assert s.printed_pts_per_ft == pytest.approx(18.0) and any(o["factor"] == 0.5 for o in s.print_sizes)
+    else:  # full-size lettering: the printed scale holds (with the soft half-size check)
+        assert s.pts_per_ft == pytest.approx(18.0) and not s.printed_pts_per_ft
 
 
 def test_door_swings_read_at_another_factor_flag_the_scale():

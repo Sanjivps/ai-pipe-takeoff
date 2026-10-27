@@ -178,7 +178,8 @@ with ≈, and asks the estimator to calibrate or pick the print size (*30 × 42 
 the page* gives the vector copy's 0.367); the takeoff lists the sheets under *Sheets need their
 scale*. Same input, every number unchanged: P1.0A 0.95x / 49 / 35 / 22 %, P1.0B 0.70x / 84 / 68 /
 40 %, P1.1 1.12x / 58 / 39 / 31 %, 31 fixture tags. The vector copy (read from its outline at
-0.367) is not flagged.
+0.367) is not flagged. The same rule now also covers a sheet without view titles (its one view
+takes the title block's scale note); every number above is unchanged by it.
 
 Scans not used for any of this (generated after the fixes, scratch only; main → first pass →
 now, LF error / found / system / false pipe / fittings against truth):
