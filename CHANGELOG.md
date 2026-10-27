@@ -14,21 +14,28 @@ tag the merge commit (`make ci` fails when a release tag on the commit and `RELE
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-10-27
+
+The changes since the handover release: DWG uploads without extra software, scales the app is
+not sure of left for the estimator to settle, a review queue that covers every inferred size and
+riser-diagram item, trap-primer tubing in the takeoff, stronger passwords and quotas, encrypted
+and more frequent backups, metrics, rollback across a database migration, and the fixes from the
+post-release QA pass. Accuracy on the client's set is in [`docs/HANDOFF.md`](docs/HANDOFF.md) and
+[`docs/SCANNED.md`](docs/SCANNED.md); what is left is in [`docs/BACKLOG.md`](docs/BACKLOG.md).
+
 ### Added
 - DWG uploads work out of the box: Estimator's own converter (`estimator-dwg2dxf`, built on the
   MIT-licensed ACadSharp) is part of the Docker image and reads DWG R14 to 2018 (the format
   AutoCAD has saved since 2018); R13 and older are refused at upload with a message. A DWG reads
-  like the DXF of the same drawing. The conversion runs
-  in a separate process with the readers' time and memory limits and the Stop button. The ODA File
-  Converter or LibreDWG can still be used through `DWG_CONVERTER`; the built-in converter takes
-  over when they fail.
+  like the DXF of the same drawing. The conversion runs in a separate process with the readers'
+  time and memory limits and the Stop button. The ODA File Converter or LibreDWG can still be
+  used through `DWG_CONVERTER`; the built-in converter takes over when they fail.
 - `scripts/generate_licenses.py` lists the DWG converter's .NET packages and, with `--image` /
   `--check-image`, every Debian package in the Docker image, and checks that the product loads
   only reviewed system libraries.
 - `GET /api/metrics`: Prometheus metrics (requests, the analysis queue and run times, every
   health check, disk, backups, AI calls), protected like the deep health check (health token,
   admin session or a call from the server itself). See docs/OPERATIONS.md › Metrics.
-
 - Sharp close-ups in the viewer: zoomed in past the sheet image's resolution, the visible part is
   redrawn from the drawing at up to 1200 dpi a moment after the view settles
   (`GET /api/sheets/{id}/image/region`, rendered in a reader process). Zoom now stops at 1600%.
@@ -100,7 +107,6 @@ tag the merge commit (`make ci` fails when a release tag on the commit and `RELE
   15 minutes instead of one per try.
 - A scale note whose inch marks the text reader reads as `*` (`SCALE: 1/2* = 1'-0*`) is read
   as a scale instead of leaving the view unscaled.
-
 - After a settings change makes an approval stale, the header and tab badges say so at once
   (no reload), and Activity shows the change at once.
 - Activity names single-storey heights, rough-in heights, floor elevations, the typical floor
@@ -305,5 +311,6 @@ production kit and the documentation. Accuracy as measured on this release is in
 - Vertical pipe uses default heights until the client's heights are entered in Settings.
 - Coupling and hanger quantities depend on rules the client has not yet confirmed.
 
-[Unreleased]: ../../compare/v1.0.0...HEAD
+[Unreleased]: ../../compare/v1.1.0...HEAD
+[1.1.0]: ../../compare/v1.0.0...v1.1.0
 [1.0.0]: ../../releases/tag/v1.0.0

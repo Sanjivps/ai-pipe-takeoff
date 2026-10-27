@@ -19,7 +19,7 @@ APP_NAME = "Estimator — AI Pipe Takeoff"
 #: The release this code is. Set it (and ``version`` in frontend/package.json) when a release
 #: is tagged: ``scripts/check_release.py`` (in ``make ci``) fails when a tag on the commit
 #: doesn't match.
-RELEASE_VERSION = "1.0.0"
+RELEASE_VERSION = "1.1.0"
 
 _DESCRIBE = re.compile(
     r"v?(?P<base>\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?:-(?P<ahead>\d+)-g(?P<sha>[0-9a-f]{4,40}))?"
