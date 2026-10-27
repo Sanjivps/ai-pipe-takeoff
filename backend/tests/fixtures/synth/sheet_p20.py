@@ -53,7 +53,7 @@ _SYS_COLS = ["CW", "HW", "SAN", "VENT"]
 #: Paragraph tag list drawn beside the schedule (RenderOptions.schedule_paragraph).
 PARAGRAPH_TAGS: list[tuple[str, str, str]] = [
     ("TMV", "mixing_valve", "THERMOSTATIC MIXING VALVE: LEAD FREE, ASSE 1070, UNDER EACH LAVATORY."),
-    ("WHA", "other", "WATER HAMMER ARRESTER: PDI SIZE A UNLESS SHOWN OTHERWISE ON THE PLANS."),
+    ("WHA", "arrester", "WATER HAMMER ARRESTER: PDI SIZE A UNLESS SHOWN OTHERWISE ON THE PLANS."),
     ("WC", "water_closet", "WATER CLOSET: FLOOR MOUNTED, FLUSH VALVE, ELONGATED BOWL, SEE SCHEDULE."),
 ]
 

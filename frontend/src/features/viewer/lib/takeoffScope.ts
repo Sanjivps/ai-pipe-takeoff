@@ -19,6 +19,11 @@ export interface TakeoffScope {
   reference?: ReferenceRule;
   /** The project includes existing ("(E)") work. */
   includeExisting: boolean;
+  /**
+   * Riser-diagram items the takeoff counts anyway (`SheetDetail.diagram_items`: the drop marks
+   * behind a single-storey job's vertical pipe and the riser-only fittings).
+   */
+  diagramItems?: ReadonlySet<string>;
 }
 
 /** A single run longer than this (ft) is corrupt data (backend `_MAX_RUN_FT`). */
@@ -29,10 +34,12 @@ const MAX_RUN_FT = 100_000;
  * waits for that decision)? Only then is its review flag one of the sheet's items to review
  * (the card chip, the takeoff, the approval): the backend's `counts_for_review`. Left out:
  * auto items in riser, detail and reference-only views, existing work the project leaves
- * out, riser marks (their vertical pipe is derived) and pipe with no measured length.
+ * out, riser marks (their vertical pipe is derived) and pipe with no measured length. Kept:
+ * the riser-diagram items the takeoff counts (`scope.diagramItems`).
  */
 export function countsInTakeoff(entry: AnyItem, scope: TakeoffScope): boolean {
   const { item } = entry;
+  if (entry.kind === 'fitting' && scope.diagramItems?.has(item.id)) return true;
   const inRepeatView =
     item.source !== 'manual' && item.view_id != null && scope.repeatViews.has(item.view_id);
   if (entry.kind === 'fixture') {
@@ -46,15 +53,19 @@ export function countsInTakeoff(entry: AnyItem, scope: TakeoffScope): boolean {
   return length != null && Number.isFinite(length) && length > 0 && length <= MAX_RUN_FT;
 }
 
-/** The scope of `sheet` (its views, the takeoff's reference rule, the existing-work setting). */
+/**
+ * The scope of `sheet` (its views, the takeoff's reference rule, the existing-work setting and
+ * the riser-diagram items the takeoff counts, `SheetDetail.diagram_items`).
+ */
 export function takeoffScope(
   views: readonly ViewOut[],
   reference: ReferenceRule | undefined,
   includeExisting: boolean,
+  diagramItems: readonly string[] = [],
 ): TakeoffScope {
   const repeatViews = new Set<number>(reference ? reference.all.keys() : []);
   for (const v of views) if (v.kind === 'riser' || v.kind === 'detail') repeatViews.add(v.id);
-  return { repeatViews, reference, includeExisting };
+  return { repeatViews, reference, includeExisting, diagramItems: new Set(diagramItems) };
 }
 
 /**

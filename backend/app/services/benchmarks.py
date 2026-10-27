@@ -340,7 +340,7 @@ def comparison(session: Session, bm: Benchmark) -> ComparisonRun:
     )
     labels = compute.sheet_labels([s for s in items.sheets if s.included], items.filenames)
     result.correction = correction_effort(session, project, items, labels)
-    result.acceptance = compare_lib.acceptance(result, settings, result.correction, flagged_items(items, include_existing))
+    result.acceptance = compare_lib.acceptance(result, settings, result.correction, flagged_items(takeoff))
     return ComparisonRun(bm, project, result, takeoff, items, labels, lines)
 
 
@@ -408,26 +408,11 @@ def sheet_text_stats(project_id: str, sheets: list[SheetOut]) -> dict[str, Optio
     return out
 
 
-def flagged_items(items: takeoff_service.ProjectItems, include_existing: bool) -> int:
-    """Items the review queue still flags, counted like the takeoff counts them.
-
-    Included sheets only; detected items in riser / detail views are skipped (they repeat
-    the plans), so are existing items when existing work is left out and unmeasured pipe.
-    """
-    sheets = {s.id: s for s in items.sheets if s.included}
-    repeat = {sid: {v.id for v in s.views if v.kind in ("riser", "detail")} for sid, s in sheets.items()}
-
-    def counted(item) -> bool:
-        if item.sheet_id not in sheets:
-            return False
-        if item.source != "manual" and item.view_id is not None and item.view_id in repeat[item.sheet_id]:
-            return False
-        return include_existing or not getattr(item, "existing", False)
-
-    n = sum(1 for p in items.pipes if counted(p) and (p.length_ft or 0) > 0 and compute.needs_review("pipe", p))
-    n += sum(1 for f in items.fittings if counted(f) and compute.needs_review("fitting", f))
-    n += sum(1 for f in items.fixtures if counted(f) and compute.needs_review("fixture", f))
-    return n
+def flagged_items(takeoff: Takeoff) -> int:
+    """Items the review queue still flags, counted like the takeoff counts them: the takeoff's
+    ``summary.items_to_review`` (one rule with the approval, the sheet cards and the viewer,
+    ``app.takeoff.compute.counts_for_review``)."""
+    return int(takeoff.summary.items_to_review or 0)
 
 
 def correction_effort(

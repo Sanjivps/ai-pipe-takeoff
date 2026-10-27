@@ -331,8 +331,9 @@ function ViewerWorkspace({
   // Settings that failed to load fall back to the default (existing work left out).
   const scopeReady = (reference !== undefined || sheetsQuery.isError) && !settings.isPending;
   const scope = useMemo(
-    () => takeoffScope(detail.sheet.views ?? [], reference, includeExisting),
-    [detail.sheet.views, reference, includeExisting],
+    () =>
+      takeoffScope(detail.sheet.views ?? [], reference, includeExisting, detail.diagram_items ?? []),
+    [detail.sheet.views, reference, includeExisting, detail.diagram_items],
   );
   const countsForReview = useCallback((e: AnyItem) => countsInTakeoff(e, scope), [scope]);
   const reviewQueue = useMemo(

@@ -216,6 +216,7 @@ export function makeSheetDetail(overrides: Partial<SheetDetail> = {}): SheetDeta
     fittings: [],
     fixtures: [],
     style_stats: [],
+    diagram_items: [],
     ...overrides,
   };
 }

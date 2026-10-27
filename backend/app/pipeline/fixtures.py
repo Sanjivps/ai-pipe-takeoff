@@ -115,7 +115,7 @@ PIECE_MAX_EM = 3.0
 TARGET_MAX_EM = 4.0
 #: Devices drawn at a fixed symbol size, not to scale like the fixtures themselves.
 DEVICE_TYPES = frozenset({"cleanout", "hose_bibb", "trap_primer", "backflow_preventer", "mixing_valve", "valve",
-                          "floor_drain", "roof_drain", "other"})
+                          "floor_drain", "roof_drain", "arrester", "other"})
 _MAX_WINDOW_SEGMENTS = 900  # more linework than this around a text = hatch/clutter, not a tag
 _MAX_MULTIPLIER = 99
 _SYMBOL_MATCH_THRESHOLD = 0.82
@@ -160,6 +160,8 @@ _FIXTURE_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("HOSE BIBB", "hose_bibb"),
     ("HYDRANT", "hose_bibb"),
     ("TRAP PRIMER", "trap_primer"),
+    ("HAMMER ARREST", "arrester"),
+    ("SHOCK ARREST", "arrester"),
     ("BACKFLOW", "backflow_preventer"),
     ("REDUCED PRESSURE", "backflow_preventer"),
     ("DOUBLE CHECK", "backflow_preventer"),

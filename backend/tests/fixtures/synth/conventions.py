@@ -286,7 +286,7 @@ def _schedule_rows(conv: ConventionOptions) -> list[tuple[str, str, str]]:
     return [(wc, "water_closet", "WATER CLOSET - FLOOR MOUNTED, FLUSH VALVE"),
             (lv, "lavatory", "LAVATORY - WALL HUNG, VITREOUS CHINA"),
             ("TP", "trap_primer", "TRAP PRIMER VALVE - PRESSURE DROP ACTIVATED"),
-            ("WHA", "other", "WATER HAMMER ARRESTER - PDI SIZE AS NOTED"),
+            ("WHA", "arrester", "WATER HAMMER ARRESTER - PDI SIZE AS NOTED"),
             ("HU-1", "humidifier", "HUMIDIFIER - ELECTRIC STEAM, BY DIV 23")]
 
 
@@ -441,7 +441,7 @@ def _plan(sc: SheetContext, number: str, title: str, conv: ConventionOptions) ->
                 _arrow(vc, tail, tip, head=2.2, half=1.0)
             else:
                 _arrow(vc, tail, tip)
-            _record(vc, "other", "WHA", sq, tb)
+            _record(vc, "arrester", "WHA", sq, tb)
 
     if conv.multi_leader:
         arresters(24.0, 27.0, 5.0, P((25.5, 1.8)), short=False)

@@ -95,6 +95,9 @@ FIXTURE_TYPES: dict[str, FixtureType] = {
         FixtureType("hose_bibb", "Hose bibb / wall hydrant", ("HB", "WHY", "WH-H", "NFWH"), ("CW",)),
         FixtureType("roof_drain", "Roof drain", ("RD", "OD", "ORD"), ("STORM",)),
         FixtureType("trap_primer", "Trap primer", ("TP", "TPV"), ("CW",)),
+        # No default tag: 'WHA' is also a wall hydrant (type A) on some sets, so only a schedule
+        # or legend naming a water hammer / shock arrester types it.
+        FixtureType("arrester", "Water hammer arrester", (), ("CW", "HW")),
         FixtureType("backflow_preventer", "Backflow preventer", ("RP", "RPZ", "BFP", "DCV", "DCVA", "RPBP"), ("CW",)),
         FixtureType("mixing_valve", "Thermostatic mixing valve", ("TMV", "MV"), ("CW", "HW")),
         FixtureType("pump", "Pump / circulator", ("RCP", "CP", "P", "HWP"), ("HWR",)),

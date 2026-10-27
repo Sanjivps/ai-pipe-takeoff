@@ -113,6 +113,7 @@ from app.takeoff.catalog import (
 __all__ = [
     "CATEGORY_ORDER",
     "HANGER_DESCRIPTION",
+    "REVIEW_REASONS",
     "ReviewScope",
     "build_takeoff",
     "compute_takeoff",
@@ -122,6 +123,7 @@ __all__ = [
     "fixture_name",
     "natural_sort_key",
     "report_note",
+    "review_reasons",
     "review_scope",
     "sheet_label",
     "sheet_labels",
@@ -283,7 +285,12 @@ def _sheet_list(labels: dict[str, None]) -> str:
 
 #: Keep in sync with frontend/src/features/viewer/lib/review.ts (the viewer's review queue).
 _LOW_CONFIDENCE = 0.6
-_INFERRED_SIZE = re.compile(r"\bsize from\b", re.I)
+#: A pipe size the pipe network inferred instead of reading it from a label
+#: (``app.pipeline.pipe_network``): from an identical labelled branch or the fixture schedule
+#: ("size from ..."), from the matching hot / cold connection ("size of the matching ..."), the
+#: fixture's typical connection ("typical WC connection size (not labeled)") or the main it
+#: branches from ("size assumed (not labeled) ...").
+_INFERRED_SIZE = re.compile(r"\bsize (?:from|of the matching|assumed)\b|\bconnection size \(not labeled\)", re.I)
 # The fixture-schedule check's note on a pipe (``schedule_check.py``), as the viewer reads it
 # (``frontend/src/features/viewer/lib/review.ts`` SCHEDULE_NOTE): group 1 is the drawn size.
 _SCHEDULE_NOTE = re.compile(
@@ -351,32 +358,69 @@ def blocking_review(kind: str, item: object) -> bool:
     return kind == "pipe" and getattr(item, "size_in", None) is None
 
 
-def needs_review(kind: str, item: object) -> bool:
-    """True when the viewer still flags ``item`` (a pipe, fitting or fixture) for review. A
-    verified item is flagged only while incomplete (:func:`blocking_review`)."""
-    if blocking_review(kind, item):
-        return True
-    if getattr(item, "status", "auto") == "verified":
-        return False
+#: Why an item is up for review, as the viewer names the reasons (``ReviewReason`` in
+#: ``frontend/src/features/viewer/lib/review.ts``).
+REVIEW_REASONS = ("suggestion", "unknown-system", "no-size", "inferred-size", "schedule-mismatch", "unknown-type",
+                  "low-confidence")
+
+
+def review_reasons(kind: str, item: object) -> list[str]:
+    """Why the viewer flags ``item`` (a pipe, fitting or fixture) for review, as
+    :data:`REVIEW_REASONS` codes; empty when it is not flagged. A verified item keeps only the
+    reasons that make it incomplete (:func:`blocking_review`). Same rule as ``reviewReasons``
+    in the viewer's ``review.ts``:
+
+    - a pipe or fitting with no system, a pipe with no size (blocking);
+    - a fitting with no size: its takeoff line cannot be bought, and a riser mark with no size
+      gives vertical pipe with no size (not blocking: verifying accepts it as drawn);
+    - a detected pipe whose size the pipe network inferred (:data:`_INFERRED_SIZE`), while unedited;
+    - a pipe the fixture-schedule check disputed, while unedited or still at the drawn size;
+    - a fixture of type "other";
+    - a symbol-detector suggestion not accepted yet;
+    - a detected item below :data:`_LOW_CONFIDENCE` (scanned sheets, runs the cross-sheet check
+      found drawn as existing elsewhere, doubtful symbols), except a pipe the schedule check
+      flagged (that reason says why).
+    """
+    status = getattr(item, "status", "auto") or "auto"
+    source = getattr(item, "source", "auto") or "auto"
+    reasons: list[str] = []
+    if kind in ("pipe", "fitting"):
+        system = getattr(item, "system", None)
+        if not system or str(system).upper() == "UNKNOWN":
+            reasons.append("unknown-system")
+    if kind == "pipe" and getattr(item, "size_in", None) is None:
+        reasons.append("no-size")
+    if status == "verified":
+        return reasons
     if is_suggestion(item):
-        return True
+        reasons.insert(0, "suggestion")
+    if kind == "fitting" and getattr(item, "size_in", None) is None and getattr(item, "size2_in", None) is None:
+        reasons.append("no-size")
     schedule = None
-    if kind == "pipe" and getattr(item, "source", "auto") != "manual":
-        schedule = _SCHEDULE_NOTE.search(getattr(item, "notes", None) or "")
-    if schedule is not None:
+    if kind == "pipe":
+        notes = getattr(item, "notes", None) or ""
+        if (getattr(item, "size_in", None) is not None and status == "auto" and source == "auto"
+                and _INFERRED_SIZE.search(notes)):
+            reasons.append("inferred-size")
+        if source != "manual":
+            schedule = _SCHEDULE_NOTE.search(notes)
         # The schedule check lowered the confidence to flag this pipe: it stays flagged while
         # unedited or still at the drawn size; changing the size resolves it (as in the viewer).
-        if (getattr(item, "status", "auto") == "auto"
-                or size_label(getattr(item, "size_in", None)) == schedule.group(1).strip()):
-            return True
-    elif getattr(item, "source", "auto") != "manual" and (getattr(item, "confidence", 1.0) or 0.0) < _LOW_CONFIDENCE:
-        return True
-    if kind == "pipe":
-        return (getattr(item, "status", "auto") == "auto" and getattr(item, "source", "auto") == "auto"
-                and bool(_INFERRED_SIZE.search(getattr(item, "notes", None) or "")))
-    if kind == "fixture":
-        return (getattr(item, "type", None) or "other") == "other"
-    return False
+        if schedule is not None and (status == "auto"
+                                     or size_label(getattr(item, "size_in", None)) == schedule.group(1).strip()):
+            reasons.append("schedule-mismatch")
+    if kind == "fixture" and (getattr(item, "type", None) or "other") == "other":
+        reasons.append("unknown-type")
+    if schedule is None and source != "manual" and (getattr(item, "confidence", 1.0) or 0.0) < _LOW_CONFIDENCE:
+        reasons.append("low-confidence")
+    return reasons
+
+
+def needs_review(kind: str, item: object) -> bool:
+    """True when the viewer still flags ``item`` (a pipe, fitting or fixture) for review
+    (:func:`review_reasons`). A verified item is flagged only while incomplete
+    (:func:`blocking_review`)."""
+    return bool(review_reasons(kind, item))
 
 
 @dataclass(frozen=True)
@@ -387,6 +431,10 @@ class ReviewScope:
     repeat_views: frozenset[int] = frozenset()  # riser / detail and reference-only views
     fixture_repeat_views: Mapping[int, Optional[frozenset[str]]] = field(default_factory=dict)
     include_existing: bool = False
+    #: Items of the sheet's riser diagrams the takeoff counts although those views repeat the
+    #: plans: on a single-storey job the drop marks (their vertical pipe) and the riser-only
+    #: fittings (:func:`app.takeoff.vertical_drops.review_items`).
+    diagram_items: frozenset[str] = frozenset()
 
     def in_repeat_view(self, view_id: Optional[int], source: str, fixture: bool = False,
                        tag: Optional[str] = None) -> bool:
@@ -399,15 +447,17 @@ class ReviewScope:
 
 
 def review_scope(views: Iterable[object], sheet_number: Optional[str], included_numbers: Iterable[str],
-                 include_existing: bool) -> ReviewScope:
+                 include_existing: bool, diagram_items: Iterable[str] = ()) -> ReviewScope:
     """The :class:`ReviewScope` of one sheet (``included_numbers``: the sheet numbers in the
-    takeoff), by the rule :func:`build_takeoff` uses."""
+    takeoff; ``diagram_items``: :func:`app.takeoff.vertical_drops.review_items` of the sheet on a
+    single-storey job), by the rule :func:`build_takeoff` uses."""
     views = list(views or [])
     numbers = list(included_numbers)
     return ReviewScope(
         repeat_views=uncounted_pipe_view_ids(views, sheet_number, numbers),
         fixture_repeat_views=reference_view_ids(views, sheet_number, numbers)[1],
         include_existing=bool(include_existing),
+        diagram_items=frozenset(diagram_items),
     )
 
 
@@ -417,9 +467,13 @@ def counts_for_review(kind: str, item: object, scope: ReviewScope) -> bool:
     the items to review: the one rule behind the takeoff and approval count, the Excel
     review notes, the sheet cards and the viewer's review queue. Left out: auto items in
     riser, detail and reference-only views, existing work while it is excluded, riser marks
-    (their vertical pipe is derived) and pipe with no valid measured length."""
+    (their vertical pipe is derived) and pipe with no valid measured length. Kept: the riser
+    diagram items a single-storey takeoff counts (``scope.diagram_items``: the drop marks behind
+    its vertical pipe and the riser-only fittings)."""
     source = getattr(item, "source", "auto")
     view_id = getattr(item, "view_id", None)
+    if kind == "fitting" and scope.diagram_items and getattr(item, "id", None) in scope.diagram_items:
+        return True
     if kind == "fixture":
         return not scope.in_repeat_view(view_id, source, fixture=True, tag=getattr(item, "tag", None))
     if scope.in_repeat_view(view_id, source):
@@ -576,6 +630,8 @@ class _Context:
     #: sheet id -> {reference-only view id (all items repeat): where its items are counted}
     reference_views: dict[str, dict[int, str]] = field(default_factory=dict)
     review_scopes: dict[str, ReviewScope] = field(default_factory=dict)  # sheet id -> scope (cache)
+    #: sheet id -> riser-diagram items the takeoff counts (``ReviewScope.diagram_items``)
+    diagram_items: dict[str, frozenset[str]] = field(default_factory=dict)
 
     def in_repeat_view(self, sheet_id: str, view_id: Optional[int], source: str, fixture: bool = False,
                        tag: Optional[str] = None) -> bool:
@@ -594,6 +650,7 @@ class _Context:
                 repeat_views=self.repeat_views.get(item.sheet_id, frozenset()),
                 fixture_repeat_views=self.fixture_repeat_views.get(item.sheet_id, {}),
                 include_existing=self.include_existing,
+                diagram_items=self.diagram_items.get(item.sheet_id, frozenset()),
             )
         return flagged_in_takeoff(kind, item, scope)
 
@@ -645,6 +702,11 @@ def build_takeoff(
         include_existing=settings.include_existing if include_existing is None else bool(include_existing),
         tallies=defaultdict(_SheetTally),
     )
+    try:
+        ctx.diagram_items = vertical_drops.review_items_by_sheet(context_sheets or sheets, fittings, settings,
+                                                                 included, ctx.include_existing)
+    except Exception:  # the review tally must never sink the takeoff
+        log.exception("takeoff: riser-diagram review items failed")
     waste_pct = _clean_amount(settings.waste_factor_pct, upper=1000.0)
     hangers = _HangerPolicy.of(settings)
     warnings = _Warnings()
@@ -991,10 +1053,14 @@ def _fitting_lines(
             continue
         try:
             ctx.tallies[fitting.sheet_id].items += 1
-            if ctx.in_repeat_view(fitting.sheet_id, fitting.view_id, fitting.source):
+            if (ctx.in_repeat_view(fitting.sheet_id, fitting.view_id, fitting.source)
+                    or (fitting.type or "") == RISER_TYPE):
+                # a riser or detail repeat, or a riser mark: its vertical pipe is counted by
+                # app.takeoff.vertical. A riser-diagram item the vertical pipe of a single-storey
+                # job counts (a drop mark, a riser-only fitting) is still one of the items to review.
+                if fitting.id in ctx.diagram_items.get(fitting.sheet_id, ()) and ctx.review_flagged("fitting", fitting):
+                    ctx.tallies[fitting.sheet_id].flagged += 1
                 continue
-            if (fitting.type or "") == RISER_TYPE:
-                continue  # a riser mark: its vertical pipe is counted by app.takeoff.vertical
             existing = bool(getattr(fitting, "existing", False))
             if existing and not ctx.include_existing:
                 existing_skipped += 1

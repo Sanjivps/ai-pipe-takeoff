@@ -489,6 +489,10 @@ class SheetDetail(BaseModel):
     fittings: list[FittingOut]
     fixtures: list[FixtureOut]
     style_stats: list[StyleStatOut] = Field(default_factory=list)
+    # Items of the sheet's riser diagrams the takeoff counts although those views repeat the
+    # plans (single-storey job: the drop marks behind the vertical pipe, the riser-only fittings):
+    # the viewer's review queue counts their flags like the takeoff (ReviewScope.diagram_items).
+    diagram_items: list[str] = Field(default_factory=list)
 
 
 class ReanalyzeRequest(BaseModel):

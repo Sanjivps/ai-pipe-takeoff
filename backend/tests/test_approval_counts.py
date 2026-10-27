@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from api_helpers import make_pdf, standard_pipeline, upload, wait_job
 from app import db, jobs
 from app.main import create_app
-from app.models import Fixture, Pipe, Project
+from app.models import Fitting, Fixture, Pipe, Project
 from app.services import approval
 from app.takeoff import compute
 
@@ -111,3 +111,48 @@ def test_sheet_card_counts_what_the_takeoff_counts(client):
     assert client.put(f"/api/projects/{pid}/settings", json={**settings, "include_existing": True}).status_code == 200
     takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
     assert card() == before + 3 == takeoff["summary"]["items_to_review"]
+
+
+def test_riser_diagram_items_the_takeoff_counts_are_on_the_card(client):
+    """On a single-storey job the takeoff counts a riser diagram's drop pieces (vertical pipe) and
+    its riser-only fittings: their flags are items to review on the sheet card, in the sheet
+    detail (``diagram_items`` tells the viewer which they are) and in the takeoff alike. A tee the
+    plan shows (the top of the drop) still repeats the plans. With two named floors the plans'
+    riser marks carry the vertical pipe and the diagram's items leave the count again."""
+    pid = client.post("/api/projects", json={"name": "Diagram"}).json()["id"]
+    r = upload(client, pid, make_pdf(2))
+    assert wait_job(client, r.json()["job"]["id"])["status"] == "done"
+    plan = client.get(f"/api/projects/{pid}/sheets").json()[0]
+    before = plan["counts"]["needs_review"]
+    riser_view = next(v["id"] for v in plan["views"] if v["kind"] == "riser")
+
+    def drop(top, bottom, y, **kw):
+        info = {"kind": "drop", "top": top, "bottom": bottom, "chain": 0, "span": list(y), "em": 3.0}
+        return Fitting(sheet_id=plan["id"], x=950.0, y=sum(y) / 2, type="riser", system="VENT", view_id=riser_view,
+                       meta={"riser": {**info, **kw.pop("riser", {})}}, **kw)
+
+    with db.session_scope() as s:
+        low = drop("overhead", "floor", (100.0, 300.0), size_in=2.0, confidence=0.5, riser={"order": 0})
+        unsized = drop("floor", "below_slab", (300.0, 400.0), size_in=None, confidence=0.9, riser={"order": 1})
+        cleanout = Fitting(sheet_id=plan["id"], x=950.0, y=200.0, type="tee", system="UNKNOWN", size_in=2.0,
+                           view_id=riser_view, confidence=0.9)
+        shown = Fitting(sheet_id=plan["id"], x=950.0, y=100.0, type="tee", system="UNKNOWN", size_in=2.0,
+                        view_id=riser_view, confidence=0.9)
+        s.add_all([low, unsized, cleanout, shown])
+        s.flush()
+        ids = {low.id, unsized.id, cleanout.id}
+
+    def card() -> int:
+        listed = next(s for s in client.get(f"/api/projects/{pid}/sheets").json() if s["id"] == plan["id"])
+        detail = client.get(f"/api/sheets/{plan['id']}").json()
+        assert listed["counts"]["needs_review"] == detail["sheet"]["counts"]["needs_review"]
+        return listed["counts"]["needs_review"], set(detail["diagram_items"])
+
+    takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
+    assert card() == (before + 3, ids) and takeoff["summary"]["items_to_review"] == before + 3
+
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    levels = [{"name": "LEVEL 1", "elevation_ft": 0.0}, {"name": "LEVEL 2", "elevation_ft": 12.0}]
+    assert client.put(f"/api/projects/{pid}/settings", json={**settings, "levels": levels}).status_code == 200
+    takeoff = client.get(f"/api/projects/{pid}/takeoff").json()
+    assert card() == (before, set()) and takeoff["summary"]["items_to_review"] == before

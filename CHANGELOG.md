@@ -54,6 +54,19 @@ commit.
   lists the sheet under *Sheets need their scale* until the estimator calibrates or picks the
   print size (**Pick print size**: full size, half size or a larger sheet fitted to the page,
   one click for every view, undoable). Exports print such a scale as *… (provisional)*.
+- The review queue asks about everything an estimator must check
+  ([`docs/realset/REVIEW_CHECK.md`](docs/realset/REVIEW_CHECK.md)): every pipe size the app
+  inferred (from the hot / cold partner, the fixture's typical connection or the main, not only
+  from a sibling branch or the schedule), fittings with no size, and on a one-storey job the
+  riser-diagram items the takeoff counts (the drops behind the vertical pipe and the fittings
+  shown only on the diagram), which the viewer called *Not counted* before. Every item behind a
+  takeoff line that still needs data is now in the queue. On the client's set: 20 → 33 items.
+- Water hammer arresters are a fixture type of their own (*Water hammer arrester*), read from the
+  schedule or legend wording, instead of *Other* flagged *Type not identified*; the Compare tab
+  reads manual arrester lines. Re-analyze a set to retype its arresters. A WHA tag alone does not
+  make an arrester: where the schedule calls WHA a wall hydrant, it is typed as a hose bibb / wall
+  hydrant, and with AI reading on, the schedule or legend description outranks the model's guess.
+- The comparison report's *items flagged for review* is the takeoff's own count.
 
 ### Fixed
 - Two fixture schedules drawn side by side without rules are read as two tables (their headers

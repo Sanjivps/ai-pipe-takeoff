@@ -172,6 +172,7 @@ _FIXTURE_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\bEXPANSION\s+TANKS?\b|\bTHERMAL\s+EXPANSION\b", "expansion_tank"),
         (r"\bHOSE\s+BIBB?S?\b|\bWALL\s+HYDRANTS?\b|\bHYDRANTS?\b", "hose_bibb"),
         (r"\bTRAP\s+PRIMERS?\b", "trap_primer"),
+        (r"\b(?:WATER\s+)?HAMMER\s+ARREST[OE]RS?\b|\bSHOCK\s+ARREST[OE]RS?\b", "arrester"),
         (r"\bBACKFLOW\b|\bREDUCED\s+PRESSURE\b|\bRPZ\b|\bDOUBLE\s+CHECK\b", "backflow_preventer"),
         (r"\bMIXING\s+VALVES?\b|\bTHERMOSTATIC\s+MIXING\b|\bTMV\b", "mixing_valve"),
         (r"\bHUMIDIFIERS?\b", "humidifier"),

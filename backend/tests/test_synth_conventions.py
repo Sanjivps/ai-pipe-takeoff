@@ -28,7 +28,7 @@ def test_conventions_are_options_off_by_default():
     b, tb = render_conventions(CONVENTION_VARIANTS["conv_all"])
     assert a == b and ta == tb  # deterministic
     counted = Counter((f["type"], f["tag"]) for p in ta["pages"] for f in p["fixtures"] if f.get("counted"))
-    assert counted[("other", "WHA")] == 4 and counted[("lavatory", "LV")] == 2 and counted[("humidifier", "HU-1")] == 1
+    assert counted[("arrester", "WHA")] == 4 and counted[("lavatory", "LV")] == 2 and counted[("humidifier", "HU-1")] == 1
 
 
 @pytest.fixture(scope="module")
