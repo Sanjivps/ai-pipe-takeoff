@@ -392,7 +392,7 @@ export function useDeleteProject() {
   });
 }
 
-/** Save project settings (send the complete object). Refreshes the takeoff. */
+/** Save project settings (send the complete object). Refreshes the takeoff, badges and Activity. */
 export function useUpdateProjectSettings(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -400,7 +400,12 @@ export function useUpdateProjectSettings(projectId: string) {
     meta: { errorMessage: 'Couldn’t save settings' },
     onSuccess: (settings) => {
       qc.setQueryData(queryKeys.projectSettings(projectId), settings);
-      void qc.invalidateQueries({ queryKey: queryKeys.takeoffAll(projectId) });
+      // A settings change can make the approval stale and changes the totals, so refresh the
+      // project header and list badges and the sheet counts too, not only the takeoff.
+      invalidateProjectDerived(qc, projectId);
+      // Activity shows the settings change at once.
+      void qc.invalidateQueries({ queryKey: [...queryKeys.project(projectId), 'history'] });
+      void qc.invalidateQueries({ queryKey: [...queryKeys.project(projectId), 'history-people'] });
     },
   });
 }
