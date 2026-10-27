@@ -227,6 +227,8 @@ def _sheet_wide_targets(
 #: up to full size.
 MIN_PRINT_FACTOR = 0.1
 MAX_PRINT_FACTOR = 1.0
+#: A print-size label is a short name ("Half size (22 × 34)"); a restored one is cut to this.
+MAX_PRINT_SIZE_LABEL = 120
 
 
 def _printed_ppf(scale: dict[str, Any]) -> Optional[float]:
@@ -377,6 +379,15 @@ def _restored(scale: ScaleOut) -> dict[str, Any]:
         if out[field] is not None:
             out[field] = str(out[field])[:1000]
     out["confidence"] = min(1.0, max(0.0, float(out["confidence"] or 0.0)))
+    printed = _positive(out.get("printed_pts_per_ft"))
+    out["printed_pts_per_ft"] = None if printed is None else _sane_ppf(printed)
+    sizes: list[dict[str, Any]] = []
+    for opt in out.get("print_sizes") or []:
+        factor = _positive(opt.get("factor")) if isinstance(opt, dict) else None
+        if factor is None or not MIN_PRINT_FACTOR <= factor <= MAX_PRINT_FACTOR:
+            continue
+        sizes.append({"label": str(opt.get("label") or "").strip()[:MAX_PRINT_SIZE_LABEL], "factor": factor})
+    out["print_sizes"] = sizes
     return out
 
 

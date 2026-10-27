@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import sys
 from pathlib import Path
@@ -1249,6 +1250,35 @@ def test_undo_of_a_print_size_pick_brings_back_the_provisional_scale(client, ana
     sheet = client.post(f"/api/sheets/{sid}/scale/restore", json=body).json()
     assert sheet["views"][0]["scale"]["needs_calibration"] and sheet["views"][0]["scale"]["pts_per_ft"] == 9.0
     assert PROVISIONAL in sheet["warnings"]
+
+
+def test_restore_cleans_the_printed_scale_and_print_sizes(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    _provisional_views(sid, 18.0)
+    before = _detail(client, sid)["sheet"]
+    scale = {**before["views"][0]["scale"],
+             "print_sizes": [{"label": "  Half size (22 × 34)" + "x" * 5000, "factor": 0.5},
+                             {"label": "Too big", "factor": 1.5}, {"label": "Too small", "factor": 0.05},
+                             {"label": "Not a number", "factor": float("nan")},
+                             {"label": "Full size", "factor": 1.0}]}
+    body = {"scale": {**scale, "printed_pts_per_ft": float("inf")},
+            "views": [{"id": before["views"][0]["id"], "scale": scale}], "warnings": before["warnings"]}
+    # NaN and Infinity as Python's json writes them (the test client refuses to send them)
+    sheet = client.post(f"/api/sheets/{sid}/scale/restore", content=json.dumps(body),
+                        headers={"Content-Type": "application/json"}).json()
+    view = sheet["views"][0]["scale"]
+    assert [o["factor"] for o in view["print_sizes"]] == [0.5, 1.0]  # out-of-range and NaN factors dropped
+    label = view["print_sizes"][0]["label"]
+    assert label.startswith("Half size (22 × 34)") and len(label) == scales.MAX_PRINT_SIZE_LABEL
+    assert view["printed_pts_per_ft"] == 18.0
+    assert sheet["scale"]["printed_pts_per_ft"] is None  # not finite: dropped
+    # a printed scale out of range is refused like any other scale
+    bad = {**body, "scale": {**scale, "printed_pts_per_ft": 20000.0}}
+    assert client.post(f"/api/sheets/{sid}/scale/restore", content=json.dumps(bad),
+                       headers={"Content-Type": "application/json"}).status_code == 422
+    # the cleaned print sizes can still be picked
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"print_factor": 0.5}).json()
+    assert sheet["views"][0]["scale"]["pts_per_ft"] == pytest.approx(9.0)
 
 
 def test_scale_out_of_range_is_rejected(client, analyzed):
