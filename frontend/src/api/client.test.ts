@@ -23,6 +23,7 @@ import {
   resolveApiUrl,
   retryAfterSeconds,
   SERVER_ERROR_DETAIL,
+  SERVER_UNAVAILABLE_DETAIL,
   SIGN_IN_DETAIL,
   updatePipe,
   uploadDocument,
@@ -69,7 +70,8 @@ describe('error details', () => {
       }),
     ).toBe('points: List should have at least 2 items');
     expect(errorDetailFromBody(413, undefined)).toMatch(/too large/);
-    expect(errorDetailFromBody(502, undefined)).toMatch(/Something went wrong on the server/);
+    expect(errorDetailFromBody(502, undefined)).toBe(SERVER_UNAVAILABLE_DETAIL);
+    expect(errorDetailFromBody(500, undefined)).toMatch(/Something went wrong on the server/);
   });
 
   it('turns a JSON "Internal server error" detail into the one server wording', () => {
@@ -88,7 +90,11 @@ describe('error details', () => {
     expect(fallback).not.toMatch(/\d/);
     expect(
       errorDetailFromBody(502, '<html><title>502 Bad Gateway</title></html>', 'Bad Gateway'),
-    ).toBe(SERVER_ERROR_DETAIL);
+    ).toBe(SERVER_UNAVAILABLE_DETAIL);
+    expect(errorDetailFromBody(503, 'Service Unavailable')).toBe(SERVER_UNAVAILABLE_DETAIL);
+    expect(errorDetailFromBody(504, '')).toBe(SERVER_UNAVAILABLE_DETAIL);
+    // The app's own 503 says why
+    expect(errorDetailFromBody(503, { detail: 'The server is busy.' })).toBe('The server is busy.');
     expect(errorDetailFromBody(500, 'Internal Server Error')).toBe(SERVER_ERROR_DETAIL);
     // A short plain-text reason from the server is still shown as is.
     expect(errorDetailFromBody(409, 'Analysis already running')).toBe('Analysis already running');
