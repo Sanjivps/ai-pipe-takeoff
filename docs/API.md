@@ -13,7 +13,7 @@ while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
   admin account to start."*) or the legacy `APP_PASSWORD` is set (then every route except
   `/health` needs HTTP Basic auth: any user name, that password; 401 with
   `WWW-Authenticate: Basic` otherwise).
-- **Once an account exists**: every `/api` route except `/health` and `/auth/status|login|setup|logout`
+- **Once an account exists**: every `/api` route except `/health`, `/metrics` and `/auth/status|login|setup|logout`
   needs the session cookie `estimator_session` (HttpOnly, SameSite=Lax, Secure over HTTPS),
   401 `{"detail":"Sign in required"}` otherwise (no `WWW-Authenticate`, so browsers don't
   prompt). `APP_PASSWORD` is then ignored. The built web app's files stay public.
@@ -36,6 +36,7 @@ while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET, HEAD | `/health` | | `{"status":"ok","llm_available":bool,"version":str}` (HEAD: same status, no body) |
+| GET | `/metrics` | | Prometheus text format 0.0.4 (`app/metrics.py`): request counts and times, the analysis queue and run times, every health check's status, disk, backups, AI calls, projects and accounts. Same access as the deep report's details (admin session, loopback, `X-Health-Token` or `Authorization: Bearer $HEALTH_TOKEN`); others get 403. Never needs a session. See docs/OPERATIONS.md › Metrics |
 | GET, HEAD | `/health?deep=1` | | `HealthReport` (`app/schemas_ops.py`): `status` ok/warn/fail, `version`, `uptime_s`, `checks` (`database`, `disk`, `ocr`, `jobs`, `backups`, `ai`, `auth`, each `{status, detail, data}`) and `alerts`; **503 when any check fails**. `detail`/`data`/`alerts` only for signed-in admins (the session cookie is read, never required), loopback callers and header `X-Health-Token: $HEALTH_TOKEN` (others get statuses only). See docs/OPERATIONS.md |
 | GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "llm_reason": "no_key" \| "disabled_by_server" \| "key_rejected" \| null, "max_upload_mb": int, "max_pages": int}` |
 

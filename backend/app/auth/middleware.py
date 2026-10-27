@@ -2,8 +2,8 @@
 
 Sets ``request.state.user`` to an ``AuthUser`` (id, email, name, role) for a request made with
 a valid session cookie, and to ``None`` otherwise (sign-in, setup, an install without
-accounts). ``/api/health`` is never refused, but its session is still resolved so an admin
-gets the deep report's details. It also enforces, in this order:
+accounts). ``/api/health`` and ``/api/metrics`` are never refused here, but their session is
+still resolved so an admin gets the deep report's details and the metrics. It also enforces, in this order:
 
 1. the legacy shared password (HTTP Basic) while no account exists and ``APP_PASSWORD`` is set;
 2. sign-in for every ``/api`` route except the public auth endpoints and ``/api/health``
@@ -39,8 +39,13 @@ from app.config import get_settings
 SESSION_COOKIE = "estimator_session"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 HEALTH_PATH = "/api/health"
+METRICS_PATH = "/api/metrics"
+#: Monitoring: never refused here, but a session is resolved so an admin gets the details; the
+#: endpoints check the health token / admin / local caller themselves.
+MONITORING_PATHS = frozenset({HEALTH_PATH, METRICS_PATH})
 #: Answer without a session (each checks what it needs itself).
-PUBLIC_API_PATHS = frozenset({HEALTH_PATH, "/api/auth/status", "/api/auth/login", "/api/auth/setup", "/api/auth/logout"})
+PUBLIC_API_PATHS = frozenset({*MONITORING_PATHS, "/api/auth/status", "/api/auth/login", "/api/auth/setup",
+                              "/api/auth/logout"})
 #: The only changes a view-only account may make (signing in again switches accounts).
 VIEWER_WRITABLE_PATHS = frozenset({"/api/auth/logout", "/api/auth/password", "/api/auth/login"})
 #: Sign-in endpoints get the same-site check even with no credentials (login CSRF).
@@ -150,7 +155,7 @@ class AuthMiddleware:
         state["user"] = None
         state["auth_session_id"] = None
         path: str = scope.get("path", "")
-        if path == HEALTH_PATH:
+        if path in MONITORING_PATHS:
             # Never refused, but a signed-in admin gets the deep report's details: resolve the
             # session without enforcing anything (a broken database must not fail the check).
             token = cookie_parser(Headers(scope=scope).get("cookie", "")).get(SESSION_COOKIE, "")

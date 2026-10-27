@@ -159,7 +159,7 @@ def setup_logging(settings: Optional[OpsSettings] = None) -> None:
 # ----------------------------------------------------------------- request logging
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
-_QUIET_PATHS = frozenset({"/api/health"})
+_QUIET_PATHS = frozenset({"/api/health", "/api/metrics"})
 
 
 class RequestLogMiddleware:

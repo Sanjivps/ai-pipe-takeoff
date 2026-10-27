@@ -77,6 +77,35 @@ Nothing on the server can tell you the server is down. Use an external pinger:
 * **Certificate expiry**: most uptime tools warn on certificates expiring within 14 days;
   Caddy renews at ~30 days, so such a warning means renewal is failing (see 4.3).
 
+### Metrics (optional: Prometheus, Grafana)
+
+`GET /api/metrics` answers the Prometheus text format, for trends and alerting next to the
+uptime monitor. It is protected like the deep report's details: the `HEALTH_TOKEN` (header
+`X-Health-Token`, or `Authorization: Bearer <HEALTH_TOKEN>`), a signed-in admin, or a call
+from the server itself; anyone else gets 403. Nothing on it names a project, user or file.
+
+| Metric | What |
+|---|---|
+| `estimator_http_requests_total{method,code}` | requests answered by this process since it started, by status class (`2xx` ... `5xx`); alert on `rate(...{code="5xx"}[5m])` |
+| `estimator_http_request_duration_seconds` | histogram of `/api` answer times |
+| `estimator_jobs{state}`, `estimator_job_oldest_queued_seconds`, `estimator_job_longest_running_seconds`, `estimator_job_workers` | the analysis queue now |
+| `estimator_jobs_finished_24h{status}`, `estimator_job_duration_24h_seconds{quantile}` | analyses finished in the last 24 h (`done` / `error`) and their run time (median, 90th percentile, longest) |
+| `estimator_health_status`, `estimator_health_check_status{check}` | 0 ok, 1 warn, 2 fail, as the deep health check |
+| `estimator_disk_free_bytes`, `estimator_backup_age_seconds`, `estimator_backups`, `estimator_database_latency_seconds` | from the health checks |
+| `estimator_ai_available`, `estimator_ai_calls_today`, `estimator_ai_daily_cap` | AI assists |
+| `estimator_projects`, `estimator_accounts{role,active}`, `estimator_build_info{version}`, `estimator_uptime_seconds` | the install |
+| `estimator_metrics_errors` | sources that failed on this scrape (their metrics are left out; see the log) |
+
+Prometheus scrape job (every 30-60 s is plenty; each scrape runs the health checks):
+
+```yaml
+- job_name: estimator
+  scheme: https
+  metrics_path: /api/metrics
+  authorization: {credentials: "<HEALTH_TOKEN>"}
+  static_configs: [{targets: ["<DOMAIN>"]}]
+```
+
 ### Error reporting (optional)
 
 Set `SENTRY_DSN` (Sentry, or self-hosted GlitchTip/Sentry) in `deploy/.env` and

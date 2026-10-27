@@ -53,12 +53,17 @@ def health(request: Request, deep: bool = False) -> Any:
 
 
 def _health_details_allowed(request: Request) -> bool:
+    """The deep health report's details and the metrics: ``HEALTH_TOKEN`` (``X-Health-Token``,
+    or ``Authorization: Bearer``), an admin session, or a caller on the server itself."""
     import hmac
 
     from app.observability import ops_settings
 
     token = ops_settings().HEALTH_TOKEN
     given = request.headers.get("x-health-token") or ""
+    scheme, _, bearer = (request.headers.get("authorization") or "").partition(" ")
+    if not given and scheme.lower() == "bearer":
+        given = bearer.strip()
     if token and given and hmac.compare_digest(token.encode(), given.encode()):
         return True
     user = getattr(request.state, "user", None)
@@ -67,6 +72,25 @@ def _health_details_allowed(request: Request) -> bool:
     client = request.client.host if request.client else ""
     forwarded = request.headers.get("x-forwarded-for")
     return not forwarded and client in ("127.0.0.1", "::1", "localhost", "testclient")
+
+
+@router.get("/metrics", response_model=None, responses={403: {}})
+def metrics(request: Request) -> Any:
+    """Prometheus metrics (text format 0.0.4) for trends and alerts: requests, the analysis
+    queue and run times, disk, backups, AI calls, every health check (``app.metrics``).
+    Protected like the deep health check's details; others get 403."""
+    from fastapi.responses import PlainTextResponse
+
+    from app import metrics as metrics_module
+
+    if not _health_details_allowed(request):
+        return JSONResponse({"detail": METRICS_FORBIDDEN}, status_code=403)
+    return PlainTextResponse(metrics_module.render(), media_type=metrics_module.CONTENT_TYPE,
+                             headers={"Cache-Control": "no-store"})
+
+
+METRICS_FORBIDDEN = ("Metrics need the health token (X-Health-Token or Authorization: Bearer), "
+                     "an admin session, or a request from the server itself.")
 
 
 @router.get("/meta")

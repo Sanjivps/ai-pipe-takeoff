@@ -27,6 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import db, jobs, observability, storage
+from app.metrics import RequestMetricsMiddleware
 from app.api import api_router
 from app.auth import service as auth_service
 from app.auth.middleware import AuthMiddleware
@@ -210,6 +211,7 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeaders, csp=csp_from_setting(settings.CONTENT_SECURITY_POLICY))
     # Outermost: JSON logs, the per-request log line and optional Sentry (all opt-in by env).
     observability.setup(app)
+    app.add_middleware(RequestMetricsMiddleware)  # outermost: counts every request (GET /api/metrics)
     app.include_router(api_router, prefix="/api")
     _mount_spa(app, settings.FRONTEND_DIST)
     return app
