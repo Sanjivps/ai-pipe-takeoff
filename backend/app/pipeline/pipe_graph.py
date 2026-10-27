@@ -52,6 +52,7 @@ __all__ = [
     "merge_collinear",
     "bridge_gaps",
     "bridge_dash_runs",
+    "dash_curve_links",
     "build_graph",
     "find_risers",
     "subgraph",
@@ -382,6 +383,328 @@ def bridge_dash_runs(lines: Lines, pieces: Pieces, tol: Tolerances) -> Pieces:
                        max_gap=max(tol.dash_gap, 1.6 * tol.text))
 
 
+#: Curved dashed lines (see :func:`dash_curve_links`): a dash is at most this many text
+#: heights long and at least ``DASH_MIN_EM``; the gap between two dashes may turn the line by
+#: at most ``DASH_TURN_DEG`` and leave either dash at most ``DASH_LEAVE_DEG`` off its end.
+DASH_MAX_EM = 4.0
+DASH_MIN_EM = 0.25
+DASH_TURN_DEG = 35.0
+DASH_LEAVE_DEG = 30.0
+#: A chain of dashes turning more than this in total (a dashed circle) is an outline, not
+#: tubing; one whose direction never strays more than ``DASH_CHAIN_MIN_TURN_DEG`` is a straight
+#: dashed line (the collinear rules' business).
+DASH_CHAIN_MAX_TURN_DEG = 200.0
+DASH_CHAIN_MIN_TURN_DEG = 30.0
+#: Tubing bends gently: a chain curving tighter than this radius (text heights) on average
+#: is a symbol drawn dashed (a small dashed circle), not tubing.
+DASH_MIN_RADIUS_EM = 3.0
+
+
+def _signed_turn(u: np.ndarray, v: np.ndarray) -> float:
+    """Signed angle (degrees) from direction ``u`` to direction ``v``."""
+    return math.degrees(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]))
+
+
+def _end_tangent(pts: np.ndarray, reach: float) -> np.ndarray:
+    """Outward unit direction at ``pts[0]``: from the first vertex at least ``reach`` away
+    (a tiny closing segment says nothing about the stroke's direction)."""
+    d = np.hypot(*(pts[1:] - pts[0]).T)
+    far = np.flatnonzero(d >= reach)
+    j = int(far[0]) + 1 if len(far) else len(pts) - 1
+    v = pts[0] - pts[j]
+    n = float(np.hypot(*v))
+    return v / n if n > 1e-9 else np.zeros(2)
+
+
+def _join_touching_strokes(strokes: list[list[int]], spts: list[np.ndarray], group: np.ndarray, tol: Tolerances,
+                           max_len: float) -> tuple[list[list[int]], list[np.ndarray]]:
+    """Short strokes of one pen that continue each other end to start (touching within the
+    join tolerance, turning gently, each end with that one partner) are one dash: a dashed
+    curve printed as loose straight pieces breaks every dash at the curve's vertices. A chain
+    of such strokes longer than a dash (``max_len``) is a tight linetype's dashes, gaps within
+    the join tolerance: it is split where the strokes do not really touch."""
+    m = len(strokes)
+    if m < 2:
+        return strokes, spts
+    seg_len = [float(np.hypot(*np.diff(p, axis=0).T).sum()) for p in spts]
+    short = [k for k in range(m) if seg_len[k] <= max_len and len(spts[k]) >= 2]
+    if len(short) < 2:
+        return strokes, spts
+    E = np.array([spts[k][j] for k in short for j in (0, -1)])
+    O = []
+    for k in short:
+        p = spts[k]
+        a, b = p[1] - p[0], p[-1] - p[-2]
+        O.append(-a / max(float(np.hypot(*a)), 1e-9))
+        O.append(b / max(float(np.hypot(*b)), 1e-9))
+    O = np.asarray(O)
+    cos_turn = math.cos(math.radians(DASH_TURN_DEG))
+    touch = 0.05 * tol.text
+    partners: dict[int, list[int]] = {}
+    for i, j in cKDTree(E).query_pairs(r=tol.join, output_type="ndarray").tolist():
+        si, sj = short[i // 2], short[j // 2]
+        if si == sj or group[strokes[si][0]] != group[strokes[sj][0]]:
+            continue
+        if float(O[i] @ -O[j]) < cos_turn:
+            continue
+        partners.setdefault(i, []).append(j)
+        partners.setdefault(j, []).append(i)
+    nxt = {i: js[0] for i, js in partners.items() if len(js) == 1 and len(partners.get(js[0], [])) == 1}
+    if not nxt:
+        return strokes, spts
+    done: set[int] = set()
+    out_rows: list[list[int]] = []
+    out_pts: list[np.ndarray] = []
+    for k in range(len(short)):
+        if k in done:
+            continue
+        # walk back to one end of the chain of touching strokes
+        start, end_in, seen = k, None, {k}
+        while True:
+            e = next((x for x in (2 * start, 2 * start + 1) if x != end_in and x in nxt), None)
+            if e is None:
+                break
+            o = nxt[e]
+            if o // 2 in seen:
+                break
+            seen.add(o // 2)
+            start, end_in = o // 2, o
+        # walk forward from its free end, collecting the strokes in order
+        cur_k, came = start, (end_in ^ 1) if end_in is not None else 2 * start
+        walk: list[tuple[int, np.ndarray, float]] = []  # (stroke, points in order, gap before it)
+        visited: set[int] = set()
+        gap = 0.0
+        while cur_k not in visited:
+            visited.add(cur_k)
+            p = spts[short[cur_k]]
+            exit_end = 2 * cur_k + 1 if came != 2 * cur_k + 1 else 2 * cur_k
+            p = p if exit_end == 2 * cur_k + 1 else p[::-1]
+            walk.append((short[cur_k], p, gap))
+            o = nxt.get(exit_end)
+            if o is None:
+                break
+            gap = float(np.hypot(*(E[o] - E[exit_end])))
+            cur_k, came = o // 2, o
+        done.update(visited)
+        # longer than a dash: these are dashes of a tight linetype (gaps within the join
+        # tolerance), not one dash's pieces; only pieces that really touch are one dash
+        split = sum(seg_len[k] for k, _p, _g in walk) > max_len
+        parts: list[list[tuple[int, np.ndarray, float]]] = []
+        for item in walk:
+            if not parts or (split and item[2] > touch):
+                parts.append([])
+            parts[-1].append(item)
+        for part in parts:
+            out_rows.append([r for k, _p, _g in part for r in strokes[k]])
+            out_pts.append(np.vstack([p if i == 0 else p[1:] for i, (_k, p, _g) in enumerate(part)]))
+    long_ = [k for k in range(m) if seg_len[k] > max_len or len(spts[k]) < 2]
+    return out_rows + [strokes[k] for k in long_], out_pts + [spts[k] for k in long_]
+
+
+def dash_curve_links(xy: np.ndarray, group: np.ndarray, path: np.ndarray,
+                     tol: Tolerances) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Connector segments joining the dashes of a dashed line drawn along a curve.
+
+    Flexible tubing (a trap primer's line, for example) is often drawn as a dashed arc
+    exploded into separate short dashes, each a little polyline of its own. The collinear
+    dash rule (:func:`bridge_dash_runs`) cannot join them: consecutive dashes do not lie on
+    one line. Here a gap is part of such a line when
+
+    * both dashes are short open strokes of one pen (``DASH_MIN_EM`` to ``DASH_MAX_EM`` text
+      heights, nearly straight), their ends facing each other across the gap (each end
+      leaves its dash at most ``DASH_LEAVE_DEG`` off the gap's direction, and the line turns
+      at most ``DASH_TURN_DEG`` across it), each end's nearest such partner being the other;
+    * the gap is a dash gap (up to the collinear rule's longest), and the pattern is proven:
+      a neighbouring gap of the same chain has about the same length (the rule of
+      :func:`bridge_dash_runs`) and the dash between them is not shorter than its gaps.
+
+    A chain that closes on itself or turns more than ``DASH_CHAIN_MAX_TURN_DEG`` in total (a
+    dashed circle or outline) is not joined, nor one that never turns ``DASH_CHAIN_MIN_TURN_DEG``
+    (a straight dashed line, drawn a little unevenly) or that curves tighter than
+    ``DASH_MIN_RADIUS_EM`` on average (a small symbol drawn dashed). Every gap, however tight,
+    is a link of its chain (for the pattern, the turn and the radius), but gaps whose dashes are
+    collinear get no connector (the collinear rules join them; one would only add joints
+    there), nor gaps within the snap tolerance (the graph joins such ends anyway): a tight
+    linetype's chain has dashes (``member``) and no connectors at all.
+
+    ``xy`` (n, 4) are straight strokes, ``group`` their pen, ``path`` their PDF path (strokes
+    of one path that touch end to start form one dash; ``-1``: a stroke of its own).
+    Returns the connectors (k, 4), dash end to dash end, the pen of each (k,), and which
+    input strokes are dashes of a joined chain (n,) bool."""
+    none = (np.zeros((0, 4)), np.zeros(0, np.int64), np.zeros(len(xy), bool))
+    n = len(xy)
+    if n < 3:
+        return none
+    h = tol.text
+    touch = 0.05 * h
+    # --- strokes: consecutive segments of one path chained end to start
+    order = np.lexsort((np.arange(n), path))
+    strokes: list[list[int]] = []
+    cur: list[int] = []
+    for r in order.tolist():
+        if cur and path[r] >= 0 and path[r] == path[cur[-1]] \
+                and math.hypot(xy[r, 0] - xy[cur[-1], 2], xy[r, 1] - xy[cur[-1], 3]) <= touch:
+            cur.append(r)
+            continue
+        if cur:
+            strokes.append(cur)
+        cur = [r]
+    if cur:
+        strokes.append(cur)
+    lo, hi = DASH_MIN_EM * h, DASH_MAX_EM * h
+    spts = [np.vstack([xy[rs[0], :2], xy[rs, 2:]]) for rs in strokes]
+    strokes, spts = _join_touching_strokes(strokes, spts, group, tol, hi)
+    ends: list[np.ndarray] = []  # end point
+    outs: list[np.ndarray] = []  # outward unit tangent at that end
+    s_len: list[float] = []
+    s_group: list[int] = []
+    for rs, pts in zip(strokes, spts):
+        seg = np.diff(pts, axis=0)
+        sl = np.hypot(seg[:, 0], seg[:, 1])
+        total = float(sl.sum())
+        chord = float(np.hypot(*(pts[-1] - pts[0])))
+        if not (lo <= total <= hi) or chord < 0.85 * total or sl[0] <= 1e-9 or sl[-1] <= 1e-9:
+            s_len.append(-1.0)  # not a dash: never linked (keeps stroke / end indices aligned)
+        else:
+            s_len.append(total)
+        ends.extend([pts[0], pts[-1]])
+        outs.extend([_end_tangent(pts, min(0.3 * h, total / 3.0)), _end_tangent(pts[::-1], min(0.3 * h, total / 3.0))])
+        s_group.append(int(group[rs[0]]))
+    ns = len(strokes)
+    is_dash = np.asarray(s_len) > 0
+    if int(is_dash.sum()) < 3:
+        return none
+    E = np.asarray(ends)
+    O = np.asarray(outs)
+    inner = [math.radians(_signed_turn(-O[2 * k], O[2 * k + 1])) for k in range(ns)]  # each dash's own turn
+    end_ok = np.repeat(is_dash, 2)
+    reach = max(tol.dash_gap, 1.6 * h)
+    idx = np.flatnonzero(end_ok)
+    kd = cKDTree(E[idx])
+    pairs = kd.query_pairs(r=reach, output_type="ndarray")
+    if len(pairs) == 0:
+        return none
+    cos_leave = math.cos(math.radians(DASH_LEAVE_DEG))
+    cos_turn = math.cos(math.radians(DASH_TURN_DEG))
+    best: dict[int, tuple[float, int]] = {}
+    cand: dict[tuple[int, int], tuple[float, bool]] = {}  # (end a, end b) -> (gap, collinear)
+    for i, j in pairs.tolist():
+        a, b = int(idx[i]), int(idx[j])
+        if a // 2 == b // 2 or s_group[a // 2] != s_group[b // 2]:
+            continue
+        v = E[b] - E[a]
+        g = float(np.hypot(*v))
+        tn = float(O[a] @ -O[b])
+        if g > touch:
+            v /= g
+            la, lb = float(O[a] @ v), float(-O[b] @ v)
+        else:  # ends touching: the gap has no direction of its own (a tight gap is still a
+            la = lb = 1.0  # link of the chain, for the pattern and the turn; the graph snaps it)
+        if la < cos_leave or lb < cos_leave or tn < cos_turn:
+            continue
+        # bends no tighter than the tubing radius here: the gap's turn and half of each
+        # dash's own, over the gap and half of each dash
+        bend = abs(math.radians(_signed_turn(O[a], -O[b])) + 0.5 * (inner[a // 2] + inner[b // 2]))
+        if bend > math.radians(3.0) and \
+                (g + 0.5 * (s_len[a // 2] + s_len[b // 2])) < bend * DASH_MIN_RADIUS_EM * h:
+            continue
+        collinear = min(la, lb, tn) >= math.cos(math.radians(2.0))
+        score = g / reach + (1.0 - tn) * 4.0 + (2.0 - la - lb)
+        cand[(a, b)] = (g, collinear)
+        for e, o in ((a, b), (b, a)):
+            if e not in best or score < best[e][0]:
+                best[e] = (score, o)
+    links = {(a, b): cand[(a, b)] for (a, b) in cand if best[a][1] == b and best[b][1] == a}
+    if not links:
+        return none
+    # --- the pattern: a link is proven by an equal neighbouring gap across a dash
+    link_at: dict[int, tuple[int, float]] = {}  # end -> (partner end, gap)
+    for (a, b), (g, _c) in links.items():
+        link_at[a] = (b, g)
+        link_at[b] = (a, g)
+
+    def proven(a: int, b: int, g: float) -> bool:
+        for e in (a, b):
+            other = e ^ 1  # the other end of the same dash
+            nb = link_at.get(other)
+            if nb is None:
+                continue
+            g2 = nb[1]
+            if abs(g - g2) <= 0.35 * max(g, g2) + 0.2 and s_len[e // 2] >= 0.8 * max(g, g2):
+                return True
+        return False
+
+    ok = {(a, b) for (a, b), (g, _c) in links.items() if proven(a, b, g)}
+    if not ok:
+        return none
+    # --- chains of proven links: drop closed rings and outlines turning too far
+    nxt: dict[int, int] = {}
+    for a, b in ok:
+        nxt[a] = b
+        nxt[b] = a
+    seen: set[int] = set()
+    out: list[tuple[float, float, float, float]] = []
+    out_g: list[int] = []
+    member = np.zeros(n, dtype=bool)
+
+    def walk(s: int, came: Optional[int]) -> tuple[list[tuple[int, int]], bool]:
+        """Links from dash ``s`` (entered at end ``came``) to the end of its chain; True when
+        the walk comes back to ``s`` (a ring)."""
+        steps: list[tuple[int, int]] = []
+        visited = {s}
+        while True:
+            e = next((x for x in (2 * s, 2 * s + 1) if x != came and x in nxt), None)
+            if e is None:
+                return steps, False
+            o = nxt[e]
+            steps.append((e, o))
+            s, came = o // 2, o
+            if s in visited:
+                return steps, True
+            visited.add(s)
+
+    for s0 in range(ns):
+        if s0 in seen or not is_dash[s0] or (2 * s0 not in nxt and 2 * s0 + 1 not in nxt):
+            continue
+        back, ring = walk(s0, None)
+        seen.update(o // 2 for _e, o in back)
+        seen.add(s0)
+        if ring:
+            continue
+        first = back[-1][1] // 2 if back else s0  # one end of the chain
+        chain_links, ring = walk(first, None)
+        seen.update(o // 2 for _e, o in chain_links)
+        if ring or not chain_links:
+            continue
+        total, o_prev, lo_t, hi_t, swept = 0.0, None, 0.0, 0.0, 0.0
+        length = s_len[chain_links[0][0] // 2]
+        for e, o in chain_links:  # the turn walked along the chain, gap by gap and dash by dash
+            turns = [_signed_turn(O[e], -O[o])]
+            if o_prev is not None:
+                turns.insert(0, _signed_turn(-O[o_prev], O[e]))
+            for tn in turns:
+                total += tn
+                swept += abs(tn)
+                lo_t, hi_t = min(lo_t, total), max(hi_t, total)
+            length += links.get((e, o), links.get((o, e)))[0] + s_len[o // 2]
+            o_prev = o
+        if abs(total) > DASH_CHAIN_MAX_TURN_DEG or hi_t - lo_t < DASH_CHAIN_MIN_TURN_DEG \
+                or length < math.radians(swept) * DASH_MIN_RADIUS_EM * h:
+            continue  # an outline, a straight dashed line drawn a little unevenly, a small symbol
+        for e, o in chain_links:
+            for s in (e // 2, o // 2):
+                member[strokes[s]] = True
+            g, collinear = links.get((e, o), links.get((o, e)))
+            if collinear or g <= tol.snap:
+                continue  # collinear: the collinear rules join it; within a snap: the graph does
+            out.append((float(E[e][0]), float(E[e][1]), float(E[o][0]), float(E[o][1])))
+            out_g.append(s_group[e // 2])
+    if not member.any():
+        return none
+    # (a chain whose every gap is within the snap needs no connector, but its dashes are tubing)
+    return np.asarray(out, dtype=float).reshape(-1, 4), np.asarray(out_g, dtype=np.int64), member
+
+
 # --------------------------------------------------------------------------- graph
 
 @dataclass
@@ -436,13 +759,14 @@ class PipeGraph:
 
 
 def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optional[np.ndarray] = None,
-                compatible: Optional[np.ndarray] = None) -> PipeGraph:
+                compatible: Optional[np.ndarray] = None, fixed_pieces: Optional[np.ndarray] = None) -> PipeGraph:
     """Planar graph from bridged pieces: T-splits, endpoint snapping, soft-joint nodes.
 
     ``group_rank`` (per style group, lower = preferred) decides which style survives when
     two styles draw the same edge. ``compatible`` (groups x groups, bool) says which pens
     may connect at all (a gas line never tees into a waste line): incompatible pens only
-    cross.
+    cross. ``fixed_pieces`` (per piece, bool): their ends are never moved to close a sloppy
+    corner (see :func:`_close_elbow_gaps`).
     """
     m = len(pieces)
     empty = PipeGraph(np.zeros((0, 2)), np.zeros((0, 2), np.int64), np.zeros(0, np.int64), np.zeros(0, np.int64),
@@ -542,7 +866,8 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     junction_joint[np.asarray(split_src, dtype=np.int64)] = True
 
     _close_elbow_gaps(moved, n_end, end_piece, junction_joint, U, keep, tol,
-                      None if compatible is None else (compatible, lines.group[pieces.line]), L)
+                      None if compatible is None else (compatible, lines.group[pieces.line]), L,
+                      fixed_pieces)
 
     n_split = len(split_pt)
     pts_all = np.vstack([moved] + ([np.asarray(split_pt)] if n_split else []))
@@ -557,6 +882,15 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     if len(pairs) and compatible is not None:
         pg = lines.group[pieces.line]
         pairs = pairs[compatible[pg[owner[pairs[:, 0]]], pg[owner[pairs[:, 1]]]]]
+    if len(pairs) and fixed_pieces is not None and fixed_pieces.any():
+        # pieces of a curve's dashes keep their length, except crumbs and the pieces where the
+        # curve meets other linework (tubing leaving a symbol snaps into it as before)
+        own = fixed_pieces[owner]
+        anchored = np.zeros(m, dtype=bool)
+        if (~own).any() and own.any():
+            near = cKDTree(pts_all[~own]).query(pts_all[own], distance_upper_bound=tol.snap)[0]
+            anchored[owner[own][np.isfinite(near)]] = True
+        pairs = _pairs_keeping_pieces(pairs, pts_all, owner, fixed_pieces & (L >= tol.join) & ~anchored)
     if len(pairs):
         mat = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(npts, npts))
         n_cl, cl = connected_components(mat, directed=False)
@@ -640,10 +974,49 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     return graph
 
 
+def _pairs_keeping_pieces(pairs: np.ndarray, pts: np.ndarray, owner: np.ndarray, fixed: np.ndarray) -> np.ndarray:
+    """The snapping pairs that never put two points of one ``fixed`` piece in one node.
+
+    Snapping is transitive: along tubing drawn in a tight linetype (dashes broken at the
+    curve's vertices into pieces shorter than the snap, gaps within it) every point is within
+    a snap of the next, and a whole stretch of the curve would collapse into one node, its
+    edges becoming long chords. Pairs are taken closest first (touching ends, then the gaps);
+    a pair of two fixed pieces' points that would join two clusters holding points of the same
+    fixed piece is left out, so every such piece keeps its length along the curve. Pairs with a
+    point of any other piece merge as before (the caller also leaves free the crumbs shorter
+    than the join tolerance and the pieces within a snap of other linework)."""
+    d = np.hypot(*(pts[pairs[:, 0]] - pts[pairs[:, 1]]).T)
+    order = np.lexsort((pairs[:, 1], pairs[:, 0], np.round(d, 6)))
+    parent = list(range(len(pts)))
+    held: dict[int, set[int]] = {i: {int(owner[i])} for i in range(len(pts)) if fixed[owner[i]]}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    keep = np.ones(len(pairs), dtype=bool)
+    for k in order.tolist():
+        i, j = int(pairs[k, 0]), int(pairs[k, 1])
+        a, b = find(i), find(j)
+        if a == b:
+            continue
+        ha, hb = held.get(a), held.get(b)
+        if fixed[owner[i]] and fixed[owner[j]] and ha and hb and not ha.isdisjoint(hb):
+            keep[k] = False
+            continue
+        parent[b] = a
+        if hb:
+            held[a] = (ha | hb) if ha else hb
+            del held[b]
+    return pairs[keep]
+
+
 def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_mask: np.ndarray,
                       U: np.ndarray, keep: np.ndarray, tol: Tolerances,
                       compat: Optional[tuple[np.ndarray, np.ndarray]] = None,
-                      length: Optional[np.ndarray] = None) -> None:
+                      length: Optional[np.ndarray] = None, fixed: Optional[np.ndarray] = None) -> None:
     """Sloppy corners: two non-parallel piece ends a little too far apart to snap, whose
     lines meet just beyond (or slightly before) both ends, are moved onto that corner.
 
@@ -652,7 +1025,8 @@ def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_
     geometry, never on the order the pieces happen to be listed in (which shifts whenever
     any other linework on the sheet changes). An end may move back into its own piece only
     a little (a sloppy overshoot), never across most of it: a short piece is not shrunk to
-    nothing to close a corner at its other end."""
+    nothing to close a corner at its other end. Ends of ``fixed`` pieces (the dashes of a
+    curve and their links, whose ends already meet) never move."""
     if n_end < 2:
         return
     kd = cKDTree(pts[:n_end])
@@ -686,6 +1060,8 @@ def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_
         cands.append((round(cost, 6), round(float(x[0]), 4), round(float(x[1]), 4), i, j, x))
     cands.sort(key=lambda c: c[:3])
     used = moved_mask[:n_end].copy()
+    if fixed is not None:  # ends that must stay where they are drawn
+        used |= fixed[end_piece[:n_end]]
     for _c, _x0, _x1, i, j, x in cands:
         if used[i] or used[j]:
             continue

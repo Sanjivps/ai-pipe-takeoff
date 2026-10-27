@@ -67,6 +67,15 @@ commit.
   make an arrester: where the schedule calls WHA a wall hydrant, it is typed as a hose bibb / wall
   hydrant, and with AI reading on, the schedule or legend description outranks the model's guess.
 - The comparison report's *items flagged for review* is the takeoff's own count.
+- Trap-primer tubing drawn as separate dashes along a curve is now traced as one pipe (with no
+  fittings along it), so the 1/2" tubing from a trap primer to its floor drains is in the
+  takeoff instead of a few loose dashes. This holds for tight linetypes too (short gaps the
+  drawing's snap tolerance already closes), which no longer get false bends along the curve.
+- A shutoff valve drawn right next to other valves (its symbol touching theirs) is now found.
+- An unlabelled 45 degree pipe from a drain up to a vent header on a plan is read as vent, not
+  as the drain's size and system.
+- A pipe drawn broken tight around a crossing pipe of another line style stays one pipe (no
+  length lost, no false fitting at the crossing).
 
 ### Fixed
 - Two fixture schedules drawn side by side without rules are read as two tables (their headers

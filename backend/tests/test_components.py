@@ -136,6 +136,41 @@ def test_cad_block_valves_on_a_reduced_print():
     assert got == [(130, "ball_valve", "CW", 0.75), (160, "check_valve", "CW", 0.75)]
 
 
+def test_a_valve_chained_to_its_neighbours_is_still_found():
+    """A shutoff valve (bow-tie) right after a check valve on a small pipe, a leader landing
+    on it and a row of another pipe's symbols just above: one cluster wider than a symbol.
+    Its pieces on the pipe are read again, each symbol on its own: the bow-tie is a shutoff
+    (gate) valve and the check valve beside it stays a check valve."""
+    from pipe_helpers import PageBuilder, plan_view
+
+    from app.pipeline.types import DetectedPipe
+
+    pb = PageBuilder()
+    pen = "w0.50|#000000||"
+    for k in range(6):
+        pb.add_text("1/2\"HWR", (300.0 + 30 * k, 400.0), size=3.4)
+    for a, b in ((100.0, 120.0), (123.24, 124.56), (127.92, 160.0)):
+        pb.add_line((a, 200.0), (b, 200.0), pen)
+    lo, hi = 199.22, 200.78
+    pb.add_line((120.0, lo), (120.0, hi), pen)  # check valve: two bars, a flap and an arrowhead
+    pb.add_line((123.24, lo), (123.24, hi), pen)
+    pb.add_line((120.0, lo), (123.24, hi), pen)
+    pid = pb.add_polyline([(123.24, hi), (121.0, 200.2), (121.3, 199.4)], "w0.40|#000000||", closed=True)
+    pb.paths[pid].fill = "#000000"
+    for x in (124.56, 127.92):  # bow-tie: two bars joined corner to corner
+        pb.add_line((x, lo), (x, hi), pen)
+    pb.add_line((124.56, lo), (127.92, hi), pen)
+    pb.add_line((124.56, hi), (127.92, lo), pen)
+    pb.add_line((126.2, 194.0), (126.2, 198.9), "w0.35|#000000||")  # a leader landing on it
+    for k in range(16):  # another pipe's symbols just above
+        x = 112.0 + 1.5 * k
+        pb.add_line((x, 192.8), (x, 194.0), pen)
+    pipe = DetectedPipe(points=[(100.0, 200.0), (160.0, 200.0)], system="HWR", size_in=0.5, style=pen, view_id=0)
+    res = components.detect_components(pb.page(), [pipe], [], [plan_view()])
+    got = sorted((round(c.x), c.type) for c in res.components)
+    assert got == [(122, "check_valve"), (126, "gate_valve")], got
+
+
 def _text_page(n: int = 20, size: float = 4.0):
     """A page whose only content is lettering of ``size`` (sets the text height em)."""
     from app.pipeline.types import PageData, TextSpan

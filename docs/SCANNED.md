@@ -160,16 +160,16 @@ diagonal passes work on schedule tables).
 
 The client scan subset (legend + P1.0A / P1.0B / P1.1, same input for every row, numbers only):
 
-| Sheet | Main: LF / covered / system / size | First pass | Now | After Wave 1 (2026-10-23) | After Wave 2 (2026-10-24) |
-|---|---|---|---|---|---|
-| P1.0A | 1.31x / 44 / 26 / 16 % | 1.43x / 48 / 31 / 20 % | 1.30x / 48 / 31 / 20 % | 0.82x / 49 / 34 / 22 % | 0.95x / 49 / 35 / 22 % |
-| P1.0B | 1.61x / 64 / 50 / 24 % | 0.59x / 54 / 39 / 23 % | 0.66x / 61 / 47 / 24 % | 0.69x / 83 / 67 / 39 % | 0.70x / 84 / 68 / 40 % |
-| P1.1 | 1.34x / 56 / 29 / 23 %, 29 tags | 1.30x / 54 / 35 / 26 %, 19 tags | 1.25x / 54 / 37 / 28 %, 31 tags | 1.02x / 57 / 38 / 31 %, 31 tags | 1.12x / 58 / 39 / 31 %, 31 tags |
+| Sheet | Main: LF / covered / system / size | First pass | Now | After Wave 1 (2026-10-23) | After Wave 2 (2026-10-24) | After tubing (2026-10-27) |
+|---|---|---|---|---|---|---|
+| P1.0A | 1.31x / 44 / 26 / 16 % | 1.43x / 48 / 31 / 20 % | 1.30x / 48 / 31 / 20 % | 0.82x / 49 / 34 / 22 % | 0.95x / 49 / 35 / 22 % | 0.95x / 49 / 35 / 22 % |
+| P1.0B | 1.61x / 64 / 50 / 24 % | 0.59x / 54 / 39 / 23 % | 0.66x / 61 / 47 / 24 % | 0.69x / 83 / 67 / 39 % | 0.70x / 84 / 68 / 40 % | 0.70x / 84 / 68 / 40 % |
+| P1.1 | 1.34x / 56 / 29 / 23 %, 29 tags | 1.30x / 54 / 35 / 26 %, 19 tags | 1.25x / 54 / 37 / 28 %, 31 tags | 1.02x / 57 / 38 / 31 %, 31 tags | 1.12x / 58 / 39 / 31 %, 31 tags | 1.09x / 57 / 38 / 31 %, 31 tags |
 
 (LF is scan / vector reference; the reference has 37 fixture tags on P1.1; Wave 1 note below.) P1.0B still covers 3
 points less of the reference than main: main's extra coverage came with 1.6x the reference LF.
 
-(After Wave 1 the vector reference is read at the true 0.367 reduction while the scan, which has no drawn paper outline, keeps the half-size fallback flagged to calibrate, so its LF ratio is not comparable with the earlier columns; covered / system / size and fixture tags are, with one caveat: the vector reference itself now carries less false pipe, which raises the covered share too, so part of P1.0B's gain is a cleaner reference.) After Wave 2 the vector twin loses more false pipe (ticks, valve strokes), so the LF ratio rises again for the same reason; covered, system and size hold or improve and the fixture tags stay at 31.
+(After Wave 1 the vector reference is read at the true 0.367 reduction while the scan, which has no drawn paper outline, keeps the half-size fallback flagged to calibrate, so its LF ratio is not comparable with the earlier columns; covered / system / size and fixture tags are, with one caveat: the vector reference itself now carries less false pipe, which raises the covered share too, so part of P1.0B's gain is a cleaner reference.) After Wave 2 the vector twin loses more false pipe (ticks, valve strokes), so the LF ratio rises again for the same reason; covered, system and size hold or improve and the fixture tags stay at 31. After the tubing work (`hr/tubing`: dashed curved tubing, the chained shutoff valve, the vent 45, narrow crossing breaks between pens) the scan output is identical to Wave 2's (same pipes, fittings and tags on all three sheets; the pen rule for crossings is off on traced scans); only the vector reference changed: it now traces P1.1's two trap-primer tubing runs (about 8 LF), which the scan does not, so P1.1 reads 1.09x / 57 / 38 / 31 % for that reason alone. P1.0A and P1.0B are unchanged.
 
 **Print size not known (2026-10-26).** The scan has no drawn paper outline and no dimensions, so
 its print size can't be told. Its plan views keep half the noted scale as a provisional value but

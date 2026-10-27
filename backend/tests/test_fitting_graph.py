@@ -12,15 +12,24 @@ false or mistyped fittings, each with the control where the rule must not fire.
 * a bend split by a joint stroke is one elbow; curved tubing drawn as a polyline has none;
 * a size change at the tick just past a tee is that tee's reducing outlet, not a reducer;
 * a point in two overlapping view boxes belongs to the view whose box holds it;
-* sloppy corners close the same way whatever else is on the sheet.
+* sloppy corners close the same way whatever else is on the sheet;
+* dashed curved tubing (separate dashes along an arc) is one run with no fittings, also
+  leaving an elbow-down symbol and ending on a floor drain's grate bar; dashed symbols,
+  irregular strokes and straight dashed lines are not chained as tubing;
+* a line broken tight around a pipe of another pen is one pipe; a vent 45 from a drain to a
+  vent header is vent.
 
 The synthetic generator draws the same conventions on whole sheets (RenderOptions
-``fitting_end_ticks``, ``crossing_gap_pt``, ``elbow_down_style``, ``valve_handle_flags``).
+``fitting_end_ticks``, ``crossing_gap_pt``, ``elbow_down_style``, ``valve_handle_flags``,
+``curved_tubing``).
 """
 from __future__ import annotations
 
 import math
 from collections import Counter
+
+import numpy as np
+import pytest
 
 from app.pipeline.pipe_network import detect_pipes
 from app.pipeline.types import PipeDetectionResult
@@ -240,3 +249,201 @@ def test_offset_of_two_gentle_bends_turning_back_keeps_its_fittings():
     pb.add_polyline([(100, 300), (300, 300), p2, (p2[0] + 200, p2[1])], SAN)
     res = _run(pb, [label(pb, '4"SAN', (170, 293)), label(pb, '4"SAN', (420, p2[1] - 7))])
     assert sum(_types(res).values()) == 2
+
+
+# =========================================================================== dashed curved tubing
+
+def _arc_pts(c, r, a0, a1, step=3.0):
+    """Points of a circular arc (screen degrees, y down) about ``step`` apart."""
+    n = max(2, int(math.ceil(abs(math.radians(a1 - a0)) * r / step)))
+    return [(c[0] + r * math.cos(math.radians(a0 + (a1 - a0) * k / n)),
+             c[1] - r * math.sin(math.radians(a0 + (a1 - a0) * k / n))) for k in range(n + 1)]
+
+
+def _dashed(pb: PageBuilder, pts, style=CW, on=7.0, off=3.2, gaps=None):
+    """Lay dashes along the polyline ``pts``, each dash its own little polyline (an exploded
+    dashed curve, as the client's print draws trap-primer tubing). ``gaps``: one gap length
+    per gap instead of ``off``. Returns the drawn length."""
+    cum = [0.0]
+    for a, b in zip(pts[:-1], pts[1:]):
+        cum.append(cum[-1] + math.dist(a, b))
+
+    def at(s):
+        for k in range(len(pts) - 1):
+            if s <= cum[k + 1] or k == len(pts) - 2:
+                t = (s - cum[k]) / max(cum[k + 1] - cum[k], 1e-9)
+                return (pts[k][0] + (pts[k + 1][0] - pts[k][0]) * t, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * t)
+
+    s, k, drawn = 0.0, 0, 0.0
+    while s < cum[-1] - 1e-6:
+        s1 = min(cum[-1], s + on)
+        dash = [at(s)] + [p for p, c in zip(pts, cum) if s < c < s1] + [at(s1)]
+        pb.add_polyline(dash, style)
+        drawn += s1 - s
+        s = s1 + (gaps[k % len(gaps)] if gaps else off)
+        k += 1
+    return cum[-1]
+
+
+def _tubing(res: PipeDetectionResult):
+    return [p for p in res.pipes if len(p.points) > 3]
+
+
+def test_dashed_curved_tubing_is_one_run_with_no_fittings():
+    """Trap-primer tubing drawn as separate short dashes along an arc (each dash a little
+    polyline of its own): one run, its length the arc's, no elbows at its vertices, the label
+    beside its top naming all of it."""
+    pb = PageBuilder()
+    pts = _arc_pts((300, 400), 90, 150, 30)
+    length = _dashed(pb, pts)
+    pb.add_line((100, 600), (400, 600), CW)  # the pen's other work, labelled: a cold-water pen
+    res = _run(pb, [label(pb, '1/2"T', (300, 302)), label(pb, '1"CW', (170, 594.4)), label(pb, '1"CW', (330, 594.4))])
+    assert _types(res) == Counter()
+    (tube,) = _tubing(res)
+    assert tube.system == "CW" and tube.size_in == 0.5
+    assert abs(_length(res) - 300 - length) < 0.02 * length
+
+
+def test_tubing_leaving_an_elbow_down_symbol_keeps_the_elbow_and_ends_quietly_at_a_drain():
+    """The client's trap primer: a cold-water pipe turns down at an open C (elbow_90); two
+    dashed arcs leave the symbol for two floor drains, each ending on a drain's grate bar.
+    Still one elbow_90: the tubing starts at the primer under the symbol (not a tee), and it
+    has no fitting where it meets the grate bar."""
+    pb = PageBuilder()
+    c = (300.0, 300.0)
+    pb.add_line((300, 180), (300, 300), CW)
+    _c_symbol(pb, c, 90.0)  # opening toward the pipe (north)
+    west = _arc_pts((240.0, 270.0), 67.1, -26.6, -153.4)  # from the C to the west drain
+    east = [(2 * c[0] - x, y) for x, y in west]  # and its mirror image to the east drain
+    west[0] = (c[0] - 0.5, c[1] + 0.4)
+    east[0] = (c[0] + 0.5, c[1] + 0.4)
+    for arc in (west, east):
+        _dashed(pb, arc)
+        end = arc[-1]
+        pb.add_polyline([(end[0] - 2.1, end[1] - 1.5), (end[0] + 2.1, end[1] - 1.5)], CW)  # grate bar
+        pb.add_circle((end[0], end[1] - 2.5), 4.4, "w0.35|#000000||")
+    labels = [label(pb, '1/2"CW', (305.6, 240), angle=90), label(pb, '1/2"T', (240, 345)),
+              label(pb, '1/2"T', (360, 345))]
+    res = _run(pb, labels)
+    assert _types(res) == Counter({"elbow_90": 1}), _types(res)
+    (f,) = res.fittings
+    assert math.dist((f.x, f.y), c) < 1.5
+    tubes = _tubing(res)
+    assert len(tubes) == 2 and all(p.system == "CW" and p.size_in == 0.5 for p in tubes)
+
+
+@pytest.mark.parametrize("on, off", [(4.0, 2.0), (7.0, 1.6), (3.0, 1.5), (7.0, 1.0)])
+def test_tight_dash_gaps_are_tubing_too(on, off):
+    """A tubing linetype whose gaps are within the snap tolerance (2.5 pt at text height 7):
+    the graph joins the dashes by itself, so the chain needs no connector, but its dashes are
+    still tubing (``member``), and the run has no fittings at the vertices where the dashes
+    meet. Gaps at or under the join tolerance (3/1.5, 7/1.0) are dashes too, not one long
+    stroke."""
+    from app.pipeline.pipe_graph import Tolerances, dash_curve_links
+
+    tol = Tolerances.build(H, 2.5, 36.0, 6.0)  # the pipeline's defaults
+    assert off <= tol.snap
+    pb = PageBuilder()
+    length = _dashed(pb, _arc_pts((300, 400), 68, 150, 30), on=on, off=off)
+    xy = np.array([(s.x1, s.y1, s.x2, s.y2) for s in pb.segments])
+    path = np.array([s.path_id for s in pb.segments])
+    links, _g, member = dash_curve_links(xy, np.zeros(len(xy), np.int64), path, tol)
+    assert len(links) == 0 and member.all()
+    pb.add_line((100, 600), (400, 600), CW)
+    res = _run(pb, [label(pb, '1/2"T', (300, 322)), label(pb, '1"CW', (170, 594.4)), label(pb, '1"CW', (330, 594.4))])
+    assert _types(res) == Counter(), _types(res)
+    (tube,) = _tubing(res)
+    assert tube.system == "CW" and tube.size_in == 0.5
+    assert abs(_length(res) - 300 - length) < 0.02 * length
+
+
+def test_dashed_symbols_and_irregular_strokes_are_not_chained_as_tubing():
+    """Controls: a small dashed circle (a symbol), dashes along an arc whose gaps follow no
+    pattern, and a straight dashed line drawn unevenly get no curve links."""
+    from app.pipeline.pipe_graph import Tolerances, dash_curve_links
+
+    tol = Tolerances.build(7.0, 1.2, 16.0, 2.0)
+
+    def links(pb):
+        xy = np.array([(s.x1, s.y1, s.x2, s.y2) for s in pb.segments])
+        path = np.array([s.path_id for s in pb.segments])
+        return len(dash_curve_links(xy, np.zeros(len(xy), np.int64), path, tol)[0])
+
+    pb = PageBuilder()  # the real thing first: an arc of equal dashes is linked
+    _dashed(pb, _arc_pts((300, 400), 90, 150, 30))
+    assert links(pb) > 5
+    pb = PageBuilder()  # a dashed circle 6 pt across
+    _dashed(pb, _arc_pts((300, 400), 6, 0, 359), on=3.0, off=1.5)
+    assert links(pb) == 0
+    pb = PageBuilder()  # irregular gaps
+    _dashed(pb, _arc_pts((300, 400), 90, 150, 30), gaps=[1.0, 6.0, 2.5, 8.0])
+    assert links(pb) == 0
+    pb = PageBuilder()  # a straight dashed line, each dash a degree or so off
+    for k in range(12):
+        a = (100 + 10.2 * k, 300.0 + 0.1 * (k % 2))
+        pb.add_line(a, (a[0] + 7.0, 300.0 + 0.1 * ((k + 1) % 2)), CW)
+    assert links(pb) == 0
+
+
+# =========================================================================== narrow crossing breaks, vents
+
+def test_a_line_broken_tight_around_a_pipe_of_another_pen_is_one_pipe():
+    """A drain broken only 0.6 pt each side of a water pipe drawn over it (and, further
+    on, broken from that crossing right up to its own label): one drain, its full length, no
+    fitting. Control: two branches of the main's own pen drawn to its centre line are a cross."""
+    pb = PageBuilder()
+    pb.add_line((300, 100), (300, 500), CW)
+    half = 0.35 + 0.6  # half the water pen plus the clear space
+    pb.add_line((100, 300), (300 - half, 300), SAN)
+    pb.add_line((300 + half, 300), (500, 300), SAN)
+    pb.add_line((400, 100), (400, 500), CW)
+    pb.add_line((100, 200), (400 - half, 200), SAN)  # broken from the crossing to its label
+    pb.add_line((400 + 30, 200), (600, 200), SAN)
+    labels = [label(pb, '4"S', (180, 294.4)), label(pb, '4"S', (450, 294.4)), label(pb, '1"CW', (305.6, 180), angle=90),
+              label(pb, '1"CW', (405.6, 420), angle=90), label(pb, '3"S', (415, 200)), label(pb, '3"S', (200, 194.4))]
+    from app.pipeline.pipe_network import PipelineSettings, _Detector
+
+    det = _Detector(pb.page(), labels, [plan_view()], None, PipelineSettings())
+    res = det.run()
+    assert _types(res) == Counter(), _types(res)
+    near = [nd for nd in range(det.graph.n_nodes) if math.dist(det.graph.nodes[nd], (300, 300)) < 3.0]
+    assert near == [], "the drain passes under the water pipe: no junction node there"
+    san = sum(math.dist(a, b) for p in res.pipes if p.system == "SAN" for a, b in zip(p.points[:-1], p.points[1:]))
+    assert abs(san - 400.0 - 500.0) < 0.5, san
+    pb = PageBuilder()  # control: a cross of one pen
+    pb.add_line((300, 100), (300, 500), CW)
+    pb.add_line((100, 300), (300, 300), CW)
+    pb.add_line((300, 300), (500, 300), CW)
+    res = _run(pb, [label(pb, '1"CW', (305.6, 180), angle=90), label(pb, '1/2"CW', (180, 294.4)),
+                    label(pb, '1/2"CW', (420, 294.4))])
+    assert _types(res) == Counter({"cross": 1})
+
+
+def test_a_pipe_from_a_drain_to_a_vent_header_is_vent():
+    """One pen for waste and vent: an unlabelled 45 degree pipe from a 4" drain up to a 2" vent
+    header is vent (waste never runs into a vent), sized like its labelled twin. Control: an
+    unlabelled branch between two drains stays waste."""
+    pb = PageBuilder()
+    pb.add_line((100, 400), (500, 400), SAN)  # 4" drain
+    pb.add_line((360, 150), (360, 380), SAN)  # 2" vent header
+    pb.add_line((300, 400), (360, 340), SAN)  # the unlabelled vent 45
+    pb.add_line((480, 340), (420, 400), SAN)  # and its mirror image, drawn from the vent end
+    pb.add_line((480, 150), (480, 380), SAN)
+    pb.add_line((150, 400), (90, 460), SAN)  # one to a header drawn below the drain
+    pb.add_line((90, 420), (90, 650), SAN)
+    pb.add_line((200, 400), (260, 340), SAN)  # its labelled twin to a dead end
+    pb.add_line((100, 600), (500, 600), SAN)  # control: a branch between two drains
+    pb.add_line((100, 700), (500, 700), SAN)
+    pb.add_line((250, 600), (250, 700), SAN)
+    pb.add_line((700, 100), (700, 700), SAN)  # more vents in the same pen: the pen names no one system
+    pb.add_line((800, 100), (800, 700), SAN)
+    labels = [label(pb, '4"S', (150, 394.4)), label(pb, '4"S', (450, 394.4)), label(pb, '2"V', (365.6, 200), angle=90),
+              label(pb, '2"V', (225, 365), angle=-45), label(pb, '4"S', (150, 594.4)), label(pb, '4"S', (150, 694.4))]
+    labels += [label(pb, '2"V', (x + 5.6, y), angle=90) for x in (700, 800) for y in (200, 500)]
+    labels += [label(pb, '2"V', (485.6, 200), angle=90), label(pb, '2"V', (95.6, 600), angle=90)]
+    res = _run(pb, labels)
+    for foot in ((300, 400), (420, 400), (150, 400)):
+        (vent45,) = [p for p in res.pipes if math.dist(p.points[0], foot) < 1 or math.dist(p.points[-1], foot) < 1]
+        assert vent45.system == "VENT" and vent45.size_in == 2.0, (foot, vent45.system, vent45.size_in)
+    (ctl,) = [p for p in res.pipes if abs(p.points[0][0] - 250) < 1 and abs(p.points[-1][0] - 250) < 1]
+    assert ctl.system == "SAN"

@@ -101,7 +101,7 @@ class Network:
     # ---------------------------------------------------------------- definition
     def add(self, system: str, size_in: float, pts: Sequence[Sequence[float]], *, existing: bool = False,
             token: Optional[str] = None, labels: Optional[Iterable[Label] | Label | bool] = True,
-            riser_start: bool = False, riser_end: bool = False, name: str = "") -> Run:
+            riser_start: bool = False, riser_end: bool = False, name: str = "", tubing: bool = False) -> Run:
         """Add a run. ``labels=True`` -> one auto-placed inline label; ``False`` -> unlabeled."""
         if len(pts) < 2:
             raise ValueError("a run needs at least two points")
@@ -116,7 +116,7 @@ class Network:
         run = Run(system=system, size_in=size_in, pts=[tuple(float(c) for c in p) for p in pts], existing=existing,
                   token=token or DEFAULT_TOKENS.get(system, system), labels=lab, riser_start=riser_start,
                   riser_end=riser_end, name=name or f"{system.lower()}{len(self.runs)}",
-                  rank=SYSTEM_RANK.get(system, 2))
+                  rank=SYSTEM_RANK.get(system, 2), tubing=tubing)
         self.runs.append(run)
         self._crossings = None
         return run
@@ -180,6 +180,8 @@ class Network:
                 out.append(fit)
 
         for ri, r in enumerate(runs):
+            if r.tubing:
+                continue  # curved tubing: its vertices sample a curve, no fittings
             for vi in range(1, len(r.pts) - 1):
                 u = _unit_dir(r.pts[vi], r.pts[vi - 1])
                 v = _unit_dir(r.pts[vi], r.pts[vi + 1])
@@ -448,6 +450,9 @@ class Network:
             # slivers left between a label gap and a crossing break are not drawn
             pieces = [(a, b) for a, b in pieces if b - a >= 4.0 or a == start or b == end]
             drawn[run.name] = (pts, cum, pieces)
+            if run.tubing:
+                self._draw_tubing(cv, pts, pieces, pen)
+                continue
             for i, (s0, s1) in enumerate(pieces):
                 js = i == 0 and s0 == start and not run.riser_start and self.is_junction_end(ri, "start")
                 je = i == len(pieces) - 1 and s1 == end and not run.riser_end and self.is_junction_end(ri, "end")
@@ -482,6 +487,22 @@ class Network:
 
 
     # ---------------------------------------------------------------- Track D conventions
+    def _draw_tubing(self, cv: Canvas, pts: list[Pt], pieces: list[tuple[float, float]], pen) -> None:
+        """Curved tubing in the trap-primer linetype (``RenderOptions.tubing_dash``). ``curved_tubing``
+        'dashes': every dash its own little polyline following the curve (the client's
+        print); 'path': one polyline stroked with the dash pattern (or, exploded, loose
+        straight dash pieces)."""
+        pattern = tuple(float(x) for x in cv.opts.tubing_dash)
+        dashed = type(pen)(pen.width, pen.color, pattern, pen.layer)
+        solid = type(pen)(pen.width, pen.color, (), pen.layer)
+        for s0, s1 in pieces:
+            sub = sub_polyline(pts, s0, s1)
+            if cv.opts.curved_tubing == "dashes":
+                for dash in _dash_polylines(sub, pattern):
+                    cv.polyline(dash, solid)
+            else:
+                cv.pipe(sub, dashed)
+
     def _c_symbol(self, cv: Canvas, p: Pt, toward: Pt, pen, stub: bool) -> None:
         """Elbow down drawn as an open C round the pipe's end, the pipe running into its
         centre through the opening; with ``stub`` a water hammer arrester's short stub and
@@ -538,6 +559,42 @@ class Network:
                         pen = type(pen)(pen.width, pen.color, (), pen.layer)
                         cv.line((m[0] - u[1] * TICK_HALF, m[1] + u[0] * TICK_HALF),
                                 (m[0] + u[1] * TICK_HALF, m[1] - u[0] * TICK_HALF), pen)
+
+
+def _dash_polylines(pts: Sequence[Pt], pattern: Sequence[float]) -> list[list[Pt]]:
+    """The visible dashes of a dashed polyline, each as one polyline (a dash that runs
+    past a vertex keeps it)."""
+    out: list[list[Pt]] = []
+    pat = list(pattern)
+    idx, remaining, on = 0, pat[0], True
+    cur: list[Pt] = []
+    for i in range(len(pts) - 1):
+        a, b = pts[i], pts[i + 1]
+        L = dist(a, b)
+        if L == 0:
+            continue
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        pos = 0.0
+        while pos < L - 1e-9:
+            step = min(remaining, L - pos)
+            p0 = (a[0] + ux * pos, a[1] + uy * pos)
+            p1 = (a[0] + ux * (pos + step), a[1] + uy * (pos + step))
+            if on:
+                if not cur:
+                    cur = [p0]
+                cur.append(p1)
+            pos += step
+            remaining -= step
+            if remaining <= 1e-9:
+                if on and cur:
+                    out.append(cur)
+                    cur = []
+                idx = (idx + 1) % len(pat)
+                remaining = pat[idx]
+                on = not on
+    if cur and polyline_length(cur) > 0.05:
+        out.append(cur)
+    return [d for d in out if polyline_length(d) > 0.05]
 
 
 def _arrowhead(cv: Canvas, tail: Pt, tip: Pt, pen) -> None:
