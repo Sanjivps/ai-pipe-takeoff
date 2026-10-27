@@ -171,6 +171,15 @@ points less of the reference than main: main's extra coverage came with 1.6x the
 
 (After Wave 1 the vector reference is read at the true 0.367 reduction while the scan, which has no drawn paper outline, keeps the half-size fallback flagged to calibrate, so its LF ratio is not comparable with the earlier columns; covered / system / size and fixture tags are, with one caveat: the vector reference itself now carries less false pipe, which raises the covered share too, so part of P1.0B's gain is a cleaner reference.) After Wave 2 the vector twin loses more false pipe (ticks, valve strokes), so the LF ratio rises again for the same reason; covered, system and size hold or improve and the fixture tags stay at 31.
 
+**Print size not known (2026-10-26).** The scan has no drawn paper outline and no dimensions, so
+its print size can't be told. Its plan views keep half the noted scale as a provisional value but
+are now marked `needs_calibration`: the viewer says *Print size not known*, shows their lengths
+with ≈, and asks the estimator to calibrate or pick the print size (*30 × 42 (ARCH E1) fitted to
+the page* gives the vector copy's 0.367); the takeoff lists the sheets under *Sheets need their
+scale*. Same input, every number unchanged: P1.0A 0.95x / 49 / 35 / 22 %, P1.0B 0.70x / 84 / 68 /
+40 %, P1.1 1.12x / 58 / 39 / 31 %, 31 fixture tags. The vector copy (read from its outline at
+0.367) is not flagged.
+
 Scans not used for any of this (generated after the fixes, scratch only; main → first pass →
 now, LF error / found / system / false pipe / fittings against truth):
 

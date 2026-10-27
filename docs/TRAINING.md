@@ -261,7 +261,9 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
       job's heights for one-storey vertical pipe and explains *height assumed*.
 - [ ] Explains why a sheet started out of the takeoff (reference, landlord or by-others work)
       and turns it back on when the work is in scope.
-- [ ] Reads a reduced-print scale warning and confirms the scale against a dimension.
+- [ ] Reads a reduced-print scale warning and confirms the scale against a dimension; on a
+      sheet whose print size is not known (*Provisional*, lengths shown with ≈) calibrates or
+      picks the print size.
 - [ ] Finds the *Needs data* lines and the **Valves & specialties** group in the takeoff.
 - [ ] Marks sheets reviewed; reads the takeoff's **Before you export** list and acts on it.
 - [ ] Approves the takeoff with a note; recognizes *Changed since approval* and re-approves.
