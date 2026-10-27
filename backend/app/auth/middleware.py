@@ -9,7 +9,8 @@ gets the deep report's details. It also enforces, in this order:
 2. sign-in for every ``/api`` route except the public auth endpoints and ``/api/health``
    (the built web app's files stay public so the sign-in page can load);
 3. CSRF: a state-changing request carrying credentials (or signing in) must come from this
-   site: its ``Origin`` (or ``Referer``) must match the ``Host`` it was sent to, the configured
+   site: its ``Origin`` (or ``Referer``) must match the ``Host`` it was sent to (or, only while
+   ``PUBLIC_ORIGIN`` is not set, the ``X-Forwarded-Host`` a proxy passed on), the configured
    ``PUBLIC_ORIGIN``, a ``CORS_ORIGINS`` entry, or be loopback-to-loopback (the Vite dev proxy). Browsers always
    send ``Origin`` on cross-site POST/PUT/PATCH/DELETE; together with the ``SameSite=Lax``
    session cookie that stops cross-site request forgery without any token plumbing in the SPA;
@@ -96,10 +97,16 @@ def same_site_request(headers: Headers) -> bool:
     if not parsed.scheme or not parsed.netloc:
         return False
     netloc = parsed.netloc.lower()
-    for host in (headers.get("host"), headers.get("x-forwarded-host")):
+    settings = get_settings()
+    hosts = [headers.get("host")]
+    if not settings.PUBLIC_ORIGIN:
+        # With PUBLIC_ORIGIN set (the deploy kit always sets it) the site's address is known:
+        # a forwarded host header, which anything in front of the app could set, adds nothing.
+        hosts.append(headers.get("x-forwarded-host"))
+    for host in hosts:
         if host and netloc == host.split(",")[0].strip().lower():
             return True
-    if f"{parsed.scheme.lower()}://{netloc}" in get_settings().trusted_origins:
+    if f"{parsed.scheme.lower()}://{netloc}" in settings.trusted_origins:
         return True
     request_host = _hostname(headers.get("host") or "")
     return _hostname(netloc) in _LOOPBACK and request_host in _LOOPBACK
