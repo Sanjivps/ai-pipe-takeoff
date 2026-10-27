@@ -325,7 +325,9 @@ in the sheet's *to check* list and the **Scale** section what it did:
   not decide for you. The sheet shows a banner, **Print size not known. Lengths on this sheet
   are provisional until the scale is confirmed**, the scale chip says *Provisional*, and every
   length measured there shows with **≈** (`≈ 12'-3"`) in the items table, the inspector and the
-  hover card. Meanwhile the lengths use half the printed scale, so the numbers stay usable.
+  hover card. Meanwhile the lengths use a provisional scale, so the numbers stay usable: half
+  the printed scale when there is no outline, or the outline's reduction when the door swings or
+  the page edge leave it unconfirmed.
   Confirm it either way:
   - **Calibrate** from a known dimension (the banner's **Calibrate**, or **K**), or
   - **Pick print size** (the banner, or the **Scale** section): *Full size*, *Half size
