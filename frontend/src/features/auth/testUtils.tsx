@@ -1,4 +1,5 @@
 /** Render the app the way `App.tsx` does (providers, sign-in gate, router) for auth tests. */
+import type { QueryClient } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -32,8 +33,7 @@ export function makeAuthStatus(overrides: Partial<AuthStatus> = {}): AuthStatus 
   };
 }
 
-export function renderApp(path = '/') {
-  const queryClient = createTestQueryClient();
+export function renderApp(path = '/', queryClient: QueryClient = createTestQueryClient()) {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const user = userEvent.setup();
   const result = render(

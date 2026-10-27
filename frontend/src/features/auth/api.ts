@@ -6,8 +6,9 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { resetSignInRequired } from '@/api/auth';
+import { resetSignInRequired, takeLostChange } from '@/api/auth';
 import { ApiError, apiUrl, errorDetailFromBody, NETWORK_ERROR_DETAIL } from '@/api/client';
+import { toast } from '@/components/ui';
 
 export type Role = 'admin' | 'estimator' | 'viewer';
 export type AuthMode = 'open' | 'password' | 'setup' | 'accounts';
@@ -141,6 +142,14 @@ function useSignedIn() {
       password_min_length: previous?.password_min_length,
     });
     resetSignInRequired();
+    const lost = takeLostChange();
+    if (lost) {
+      toast.warning(
+        'Your last change wasn’t saved',
+        `Your session ended before it reached the server (${lost}). Make it again.`,
+        { duration: 12_000 },
+      );
+    }
     await queryClient.invalidateQueries();
   };
 }

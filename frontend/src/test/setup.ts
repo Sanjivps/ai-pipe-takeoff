@@ -7,7 +7,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 
-import { resetSignInRequired } from '@/api/auth';
+import { resetSignInRequired, takeLostChange } from '@/api/auth';
 import { clearToasts } from '@/components/ui/toast-store';
 
 // The first render of a lazy route (the viewer) can take over a second on a busy machine
@@ -18,6 +18,7 @@ afterEach(() => {
   cleanup();
   clearToasts();
   resetSignInRequired();
+  takeLostChange();
 });
 
 class ResizeObserverStub {

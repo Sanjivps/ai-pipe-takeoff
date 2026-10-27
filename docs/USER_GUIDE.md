@@ -48,7 +48,9 @@ Open the address your administrator gave you and sign in with your email and pas
 - **Change your password** any time from your name in the top-right corner > **Change
   password…**.
 - **Sign out** from the same menu. Sessions end on their own after 14 days without use, and
-  you sign in again at least every 30 days even if you use the app daily.
+  you sign in again at least every 30 days even if you use the app daily. When a session ends
+  you stay on the same page and sign in there; a change you made at that moment was not saved,
+  and the sign-in page and a message after signing in name it so you can make it again.
 
 **Roles.** What you can do depends on your role, shown on the Users page:
 
