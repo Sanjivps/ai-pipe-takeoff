@@ -680,6 +680,8 @@ export interface StyleStatOut {
   classification: string | null;
   score: number;
   sample: BBox | null;
+  /** The estimator set this style's reading on this sheet or project-wide (older servers: absent). */
+  overridden?: 'sheet' | 'project' | null;
 }
 
 export interface SheetDetail {

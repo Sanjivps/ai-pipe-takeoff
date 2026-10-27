@@ -271,7 +271,9 @@ view-title underlines, equipment outlines (rooftop units, fans, pumps, heaters),
 panels and electrical one-line diagrams, closed shapes that carry no pipe label. If something
 still shows as pipe, delete it, or with nothing selected open **Line styles** in the inspector.
 Each kind of line on the drawing is listed with what it was read as. Change a line style to the
-right system, or to *Not a pipe*; the sheet is re-checked and your own edits are kept.
+right system, or to *Not a pipe*; the sheet is re-checked and your own edits are kept. A style
+you changed stays in the short list, marked *Edited*, and **Undo** (Cmd/Ctrl+Z) puts the old
+reading back (the sheet is re-checked again).
 
 **More actions** (`…`) at the top of the viewer runs the detection again: **Re-analyze sheet…**
 keeps verified, edited and drawn items; **Start over from detection…** replaces everything on

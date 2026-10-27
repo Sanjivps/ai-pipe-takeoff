@@ -6,7 +6,6 @@
 import { ChevronDown, Eye, EyeOff, Info, PencilLine, TriangleAlert } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 
-import { useReanalyzeSheet } from '@/api/hooks';
 import type { ItemKind, SheetDetail, StyleStatOut } from '@/api/types';
 import { ColorDot, IconButton, Measure, ProgressBar, Select, Switch } from '@/components/ui';
 import { HistoryList } from '@/features/history/HistoryList';
@@ -16,7 +15,12 @@ import { sheetKindText, UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 import { sheetLabel } from '@/lib/sheetLabel';
 
-import { describeLineStyle, lineStyleNames, orderLineStyles } from '../lib/lineStyles';
+import {
+  describeLineStyle,
+  isKeyLineStyle,
+  lineStyleNames,
+  orderLineStyles,
+} from '../lib/lineStyles';
 import { formatLengthFtIn } from '../lib/measure';
 import { reviewReasons } from '../lib/review';
 import {
@@ -202,22 +206,21 @@ function StyleSwatch({ style }: { style: StyleStatOut }) {
 
 /** Memoized: 40 selects are not cheap, and they only change with the style stats. */
 const LayersSection = memo(function LayersSection({
-  sheetId,
   styleStats,
 }: {
-  sheetId: string;
   styleStats: readonly StyleStatOut[];
 }) {
-  const { projectId, store, readOnly = false } = useViewerServices();
+  const { editor, readOnly = false } = useViewerServices();
   const vocab = useVocabulary();
-  const reanalyze = useReanalyzeSheet(projectId);
   const job = useJobProgress();
-  const busy = Boolean(job.active) || reanalyze.isPending;
+  const [pending, setPending] = useState(false);
+  const busy = Boolean(job.active) || pending;
 
   const [showAll, setShowAll] = useState(false);
   const ordered = useMemo(() => orderLineStyles(styleStats).slice(0, 40), [styleStats]);
   // Pipe pens plus the busiest few others; the long tail of text and symbol pens on request.
-  const pipeCount = ordered.filter((s) => s.classification != null).length;
+  // (styles the estimator changed stay in the short list whatever they now read as)
+  const pipeCount = ordered.filter(isKeyLineStyle).length;
   const collapsedCount = Math.min(ordered.length, pipeCount + COLLAPSED_OTHER_STYLES);
   const styles = showAll ? ordered : ordered.slice(0, collapsedCount);
   const names = useMemo(() => lineStyleNames(ordered), [ordered]);
@@ -247,10 +250,14 @@ const LayersSection = memo(function LayersSection({
   const classify = (style: StyleStatOut, value: string) => {
     const next = value === NOT_PIPE ? null : value;
     if (next === style.classification) return;
-    reanalyze.mutate(
-      { sheetId, request: { style_overrides: { [style.style]: next } } },
-      { onSuccess: (j) => store.set({ jobId: j.id }) },
-    );
+    // Undo puts back this sheet's own override, or clears it ('') so the style reads as
+    // before (the project-wide setting or the automatic reading).
+    const previous = style.overridden === 'sheet' ? style.classification : '';
+    const name = names.get(style.style) ?? describeLineStyle(style);
+    setPending(true);
+    void editor
+      .classifyStyle(style.style, next, previous, `Change line style (${name})`)
+      .finally(() => setPending(false));
   };
 
   return (
@@ -284,6 +291,18 @@ const LayersSection = memo(function LayersSection({
               >
                 {names.get(style.style) ?? describeLineStyle(style)}
               </span>
+              {style.overridden ? (
+                <span
+                  className="shrink-0 rounded-sm bg-subtle px-1 text-2xs font-medium text-ink-muted"
+                  title={
+                    style.overridden === 'sheet'
+                      ? 'You changed how this line is read on this sheet'
+                      : 'Changed for the whole project in Settings'
+                  }
+                >
+                  Edited
+                </span>
+              ) : null}
               <span className="num shrink-0 text-ink-subtle">
                 {pluralize(style.n_segments, 'line')}
               </span>
@@ -503,7 +522,7 @@ export function SheetPanel() {
 
       <NotesSection sheetId={sheet.id} />
 
-      <LayersSection sheetId={sheet.id} styleStats={detail.style_stats} />
+      <LayersSection key={sheet.id} styleStats={detail.style_stats} />
 
       <InspectorSection title="History">
         <HistoryList sheetId={sheet.id} emptyText="No changes on this sheet yet." />

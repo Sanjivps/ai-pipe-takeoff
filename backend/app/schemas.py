@@ -481,6 +481,8 @@ class StyleStatOut(BaseModel):
     classification: Optional[str] = None
     score: float
     sample: Optional[BBox] = None
+    # The estimator set this style's reading: on this sheet, or project-wide in Settings.
+    overridden: Optional[Literal["sheet", "project"]] = None
 
 
 class SheetDetail(BaseModel):
