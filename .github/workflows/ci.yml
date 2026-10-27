@@ -13,7 +13,9 @@
 #              (fails on a regression; run check_accuracy.py --update to accept an improvement)
 #   frontend   typecheck, lint, unit tests, production build; npm audit (high/critical in the
 #              shipped dependencies fails; the full report, tooling included, is informational)
-#   licences   third-party licence policy (no GPL/AGPL in the product)
+#   licences   third-party licence policy (no GPL/AGPL in the product; weak copyleft only once reviewed;
+#              every dependency listed in THIRD_PARTY_LICENSES.md); the docker job checks the image's
+#              Debian libraries the product loads
 #   docker     builds the image (never pushed, DWG converter included) and validates the production
 #              deploy kit
 #
@@ -284,3 +286,5 @@ jobs:
           docker exec est sh -c 'cat /tmp/b/last-run.json && ls /tmp/b/estimator-backup-*.tar.gz'
           docker logs est 2>&1 | tail -20
           docker rm -f est
+      - name: Licences of what the image links (Debian packages)
+        run: python3 scripts/generate_licenses.py --check-image estimator:ci

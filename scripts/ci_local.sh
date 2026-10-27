@@ -111,6 +111,7 @@ docker_job() {
     done
     docker exec "$name" python -c "import json, urllib.request; r = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health?deep=1', timeout=20)); assert r['checks']['database']['status'] == 'ok' and r['checks']['ocr']['status'] == 'ok', r; print('image healthy')"
     docker exec "$name" python -m app.pipeline.dwg_convert --self-check
+    "$PY" scripts/generate_licenses.py --check-image estimator:ci-local
   )
 }
 
