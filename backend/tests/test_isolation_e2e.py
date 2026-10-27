@@ -209,6 +209,12 @@ def test_an_estimator_can_stop_a_running_analysis(client, monkeypatch, tmp_path)
     job = wait_job(client, job_id, timeout=30)
     assert job["status"] == "error" and job["message"] == "Stopped"
     assert job["error"] == "The analysis was stopped."
+    # shown as stopped, not as a failure: the job, the drawing set and the project's counts
+    assert job["stopped"] is True
+    doc = client.get(f"/api/projects/{pid}/documents").json()[0]
+    assert doc["status"] == "error" and doc["stopped"] is True
+    stats = client.get(f"/api/projects/{pid}").json()["stats"]
+    assert (stats["documents_stopped"], stats["documents_failed"], stats["sheets_failed"]) == (1, 0, 0)
     for child in pids.read_text().split():
         assert _gone(int(child)), "the reader process is killed"
     assert client.post(f"/api/jobs/{job_id}/cancel").status_code == 409  # already over
@@ -243,6 +249,8 @@ def test_a_job_past_its_time_limit_is_stopped(client, monkeypatch, tmp_path):
     r = upload(client, pid, _set_pdf(tmp_path / "set.pdf", pages=1))
     job = wait_job(client, r.json()["job"]["id"], timeout=60)
     assert job["status"] == "error" and "took longer than the 2 seconds limit" in job["error"], job
+    assert job["stopped"] is False and job["message"] == "Timed out"  # a failure, not a Stop
+    assert client.get(f"/api/projects/{pid}/documents").json()[0]["stopped"] is False
     _alive(client)
 
 

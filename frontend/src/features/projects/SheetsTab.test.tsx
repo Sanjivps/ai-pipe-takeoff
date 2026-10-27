@@ -304,6 +304,26 @@ describe('SheetsTab: failed analysis', () => {
     );
   });
 
+  it('shows a set someone stopped as stopped, not failed, and still offers Analyze again', async () => {
+    mockProjectServer({
+      documents: [
+        makeDocument({
+          id: 'd1',
+          project_id: PROJECT_ID,
+          filename: 'Set.pdf',
+          status: 'error',
+          error: 'Pat stopped the analysis.',
+          stopped: true,
+        }),
+      ],
+    });
+    renderRoute(SHEETS_URL);
+    expect(await screen.findByText('Analysis stopped')).toBeInTheDocument();
+    expect(screen.queryByText('Analysis failed')).not.toBeInTheDocument();
+    expect(screen.getByText(/Pat stopped the analysis\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Analyze again' })).toBeInTheDocument();
+  });
+
   it('asks first when the retry would replace work on the file’s sheets', async () => {
     const { api } = server([
       makeSheet({ id: 's1', document_id: 'd1', sheet_number: 'P1.0A', reviewed: true }),

@@ -388,6 +388,7 @@ describe('ProjectPage analysis progress', () => {
       status: 'error' as const,
       message: 'Stopped',
       error: 'Pat stopped the analysis.',
+      stopped: true,
     };
     const { api, state } = mockProjectServer(
       {
@@ -410,7 +411,10 @@ describe('ProjectPage analysis progress', () => {
         expect.objectContaining({ method: 'POST', path: '/api/jobs/j3/cancel' }),
       ),
     );
-    expect(await screen.findByText('Pat stopped the analysis.')).toBeInTheDocument();
+    // Stopping on purpose is said neutrally, not as a failure.
+    expect(await screen.findByText('Analysis stopped')).toBeInTheDocument();
+    expect(screen.getByText(/Pat stopped the analysis\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn’t analyze/)).not.toBeInTheDocument();
     expect(screen.queryByText('Analyzing Huge.pdf')).not.toBeInTheDocument();
   });
 

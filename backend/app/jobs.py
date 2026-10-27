@@ -31,7 +31,7 @@ from typing import Literal, Optional
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import db, sandbox
+from app import db, sandbox, schemas
 from app.config import get_settings
 from app.models import Document, Job, Sheet, utcnow
 
@@ -207,7 +207,7 @@ def _prepare_takeoff(project_id: object) -> None:
 
 
 #: Shown when a job is stopped without a name to credit.
-CANCELLED_MESSAGE = "The analysis was stopped."
+CANCELLED_MESSAGE = schemas.CANCELLED_MESSAGE
 
 
 class JobRunner:
@@ -298,8 +298,11 @@ class JobRunner:
             else:
                 log.exception("Job %s failed", job_id,
                               extra={**fields, "event": "job_failed", "duration_s": round(time.monotonic() - t0, 2)})
+            # "Stopped" is kept for a Stop by a person (the app shows it as stopped, not failed);
+            # a job past JOB_TIMEOUT_MIN failed.
+            cancelled = isinstance(exc, sandbox.JobCancelled)
             try:
-                _fail_job(job_id, _describe(exc), "Stopped" if stopped else "Failed")
+                _fail_job(job_id, _describe(exc), "Stopped" if cancelled else "Timed out" if stopped else "Failed")
             except Exception:
                 log.exception("Could not record failure of job %s", job_id)
             _prepare_takeoff(fields["project_id"])

@@ -277,7 +277,10 @@ function DocumentRow({
   onDelete?: () => void;
 }) {
   const busy = isDocumentBusy(doc);
-  const failed = doc.status === 'error';
+  const ended = doc.status === 'error';
+  // Someone pressed Stop: neutral wording, the same "Analyze again".
+  const stopped = ended && Boolean(doc.stopped);
+  const failed = ended && !stopped;
   const kind = doc.kind ? KIND_LABEL[doc.kind] : undefined;
   // The hint is a hover tooltip and, for screen readers, text after the badge (no tab stop).
   const badge = isCadDocument(doc)
@@ -316,14 +319,22 @@ function DocumentRow({
           <p className="text-xs text-danger-fg">
             {doc.error?.trim() || 'The analysis stopped before it finished.'}
           </p>
+        ) : stopped ? (
+          <p className="text-xs text-ink-muted">
+            {doc.error?.trim()} Analyze it again when you’re ready.
+          </p>
         ) : null}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {busy ? (
           <StatusBadge status={doc.status === 'queued' ? 'queued' : 'analyzing'} />
-        ) : failed ? (
+        ) : ended ? (
           <>
-            <StatusBadge status="failed">Analysis failed</StatusBadge>
+            {stopped ? (
+              <StatusBadge status="stopped">Analysis stopped</StatusBadge>
+            ) : (
+              <StatusBadge status="failed">Analysis failed</StatusBadge>
+            )}
             {onRetry ? (
               <Button size="sm" leftIcon={<RotateCw />} loading={retrying} onClick={onRetry}>
                 Analyze again

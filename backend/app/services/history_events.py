@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app import db
 from app.models import Document, Fitting, Fixture, Pipe, Project, Sheet
-from app.schemas import ProjectSettings
+from app.schemas import ProjectSettings, is_stop_message
 from app.services import audit
 from app.sheet_labels import unnumbered_sheet_label
 
@@ -267,7 +267,9 @@ def record_document_analysis(document_id: str, *, failed: Optional[BaseException
         c = _doc_counts(s, document_id)
         if failed is None and doc.status == "error":
             failed = RuntimeError(doc.error or "analysis failed")
-        if failed is not None:
+        if failed is not None and is_stop_message(doc.error or str(failed)):
+            summary = f"The analysis of {doc.filename} was stopped"
+        elif failed is not None:
             summary = f"The analysis of {doc.filename} did not finish"
         else:
             summary = f"Analyzed {doc.filename}: {sheets_phrase(c['sheets'], c['analyzed'], c['not_piping'])}"

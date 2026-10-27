@@ -148,9 +148,11 @@ export function listStatus(
     if (count(stats.documents) === 0) return { status: 'not_started', label: 'No drawings yet' };
     // Drawings uploaded but no sheets: still being read, or (when the server says nothing is
     // running) the analysis stopped before any sheet came out.
-    return analyzing === false
-      ? { status: 'failed', label: 'Analysis failed' }
-      : { status: 'analyzing', label: 'Analyzing' };
+    if (analyzing !== false) return { status: 'analyzing', label: 'Analyzing' };
+    // Stopped by someone on purpose (and nothing else failed): neutral, not an error.
+    return count(stats.documents_stopped) > 0 && count(stats.documents_failed) === 0
+      ? { status: 'stopped', label: 'Analysis stopped' }
+      : { status: 'failed', label: 'Analysis failed' };
   }
   // Sheets, none in the takeoff yet: still to review (the Review column says why).
   return projectStatus(project, analyzing ?? false) ?? { status: 'to_review', label: 'To review' };
@@ -221,13 +223,7 @@ export function measuredPipeNote(
 
 export interface ProjectStatusInfo {
   status:
-    | 'changed'
-    | 'approved'
-    | 'needs_review'
-    | 'analyzing'
-    | 'ready'
-    | 'in_review'
-    | 'to_review';
+    'changed' | 'approved' | 'needs_review' | 'analyzing' | 'ready' | 'in_review' | 'to_review';
   label: string;
 }
 

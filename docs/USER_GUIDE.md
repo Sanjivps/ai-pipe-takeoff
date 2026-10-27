@@ -103,8 +103,9 @@ While the analysis runs, a progress bar under the project's tabs names the file 
 is on. Sheets appear as they are ready; a 7-sheet vector set takes a few seconds. You can keep
 working in other tabs and projects. **Stop** at the end of the progress line stops an analysis
 that takes too long or was started on the wrong file (*Stop this analysis?*, then **Stop
-analysis**): the work done so far is discarded, and the file shows *Analysis failed* with
-*<your name> stopped the analysis.* and **Analyze again**. A sheet the server cannot read (it
+analysis**): the work done so far is discarded, and the file (and the project, if it has no
+sheets yet) shows a grey *Analysis stopped* with *<your name> stopped the analysis.* and
+**Analyze again**. A sheet the server cannot read (it
 crashes the reader, takes too long or needs too much memory) is shown blank with a warning that
 says why (*This sheet couldn’t be read (it took longer than 5 minutes) …*), and the other sheets
 are still analyzed.
