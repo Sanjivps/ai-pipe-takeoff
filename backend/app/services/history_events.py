@@ -329,6 +329,47 @@ def _ft(v: Any) -> str:
     return f"{float(v):g} ft"
 
 
+#: Settings › Vertical pipe › Single-storey heights, as the page labels them.
+_HEIGHT_FIELDS = (
+    ("piping_elevation_ft", "overhead piping"),
+    ("roof_deck_ft", "roof deck"),
+    ("below_slab_ft", "below the slab"),
+    ("vtr_above_roof_ft", "vent above the roof"),
+    ("drop_end_ft", "drop to no fixture"),
+)
+_ROUGH_IN_FIELDS = (("supply_ft", "supply"), ("drain_ft", "drain"), ("rim_ft", "rim"))
+
+
+def _height(v: Any, default: Optional[float] = None) -> str:
+    if v is None:
+        return f"{default:g} ft (default)" if default is not None else "default"
+    return _ft(v)
+
+
+def _heights_changes(old: Any, new: Any) -> list[str]:
+    """'overhead piping 10 ft (default) → 12 ft', one per changed height or rough-in value."""
+    from app.takeoff.vertical_drops import DEFAULTS  # noqa: PLC0415 - keep the takeoff out of the import graph
+
+    b = old if isinstance(old, Mapping) else {}
+    a = new if isinstance(new, Mapping) else {}
+    out: list[str] = []
+    for key, label in _HEIGHT_FIELDS:
+        if b.get(key) != a.get(key):
+            out.append(f"{label} {_height(b.get(key), DEFAULTS.get(key))} → {_height(a.get(key), DEFAULTS.get(key))}")
+
+    def rows(v: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+        return {r["fixture_type"]: r for r in (v.get("rough_in") or []) if isinstance(r, Mapping) and r.get("fixture_type")}
+
+    rb, ra = rows(b), rows(a)
+    for ftype in list(dict.fromkeys([*rb, *ra])):
+        r0, r1 = rb.get(ftype) or {}, ra.get(ftype) or {}
+        name = audit.fixture_type_name(ftype)
+        for key, label in _ROUGH_IN_FIELDS:
+            if r0.get(key) != r1.get(key):
+                out.append(f"{name} {label} {_height(r0.get(key))} → {_height(r1.get(key))}")
+    return out
+
+
 @_safe
 def record_settings(session: Session, project: Project, before: Mapping[str, Any], after: Mapping[str, Any]) -> None:
     old, new = audit.diff(before, after)
@@ -373,6 +414,26 @@ def record_settings(session: Session, project: Project, before: Mapping[str, Any
         parts.append(("Changed the Excel export template", "export template changed"))
     if "style_overrides" in new:
         parts.append(("Changed the project’s line style classifications", "line style classifications changed"))
+    if "vertical_heights" in new:
+        changes = _heights_changes(old.get("vertical_heights"), new.get("vertical_heights"))
+        if changes:
+            parts.append((f"Changed the single-storey heights: {', '.join(changes)}",
+                          f"single-storey heights ({'; '.join(changes)})"))
+    if "levels" in new:
+        parts.append(("Edited the floor elevations", "floor elevations edited"))
+    if "typical_floor_height_ft" in new:
+        b = _ft(old["typical_floor_height_ft"]) if old.get("typical_floor_height_ft") else "not set"
+        if new["typical_floor_height_ft"]:
+            a = _ft(new["typical_floor_height_ft"])
+            parts.append((f"Changed the typical floor height from {b} to {a}", f"typical floor height {b} → {a}"))
+        else:
+            parts.append(("Cleared the typical floor height", "typical floor height cleared"))
+    if "couplings" in new:
+        on = bool(new["couplings"])
+        parts.append(("Turned on coupling counts" if on else "Turned off coupling counts",
+                      "couplings on" if on else "couplings off"))
+    if "coupling_rules" in new:
+        parts.append(("Edited the coupling rules", "coupling rules edited"))
     if not parts:
         parts.append(("Changed the project settings", "settings changed"))
     summary = parts[0][0] if len(parts) == 1 else "Changed the project settings: " + ", ".join(p[1] for p in parts)

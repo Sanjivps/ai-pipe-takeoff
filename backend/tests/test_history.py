@@ -157,6 +157,37 @@ def test_project_edit_and_settings_are_recorded(client):
     assert len(history(client, pid)) == n  # saving unchanged settings records nothing
 
 
+def test_settings_events_name_heights_levels_and_couplings(client):
+    pid = _project(client)
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    heights = {**(settings.get("vertical_heights") or {}), "piping_elevation_ft": 12,
+               "rough_in": [{"fixture_type": "mop_sink", "rim_ft": 1.5}]}
+    client.put(f"/api/projects/{pid}/settings",
+               json={**settings, "waste_factor_pct": 15, "vertical_heights": heights})
+    ev = latest(client, pid)
+    assert ev["summary"].startswith("Changed the project settings: waste factor 10% → 15%, single-storey heights (")
+    assert "overhead piping 10 ft (default) → 12 ft" in ev["summary"]
+    assert "mop / janitor sink rim default → 1.5 ft" in ev["summary"]
+    assert "vertical_heights" in ev["before"] and "vertical_heights" in ev["after"]
+
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    client.put(f"/api/projects/{pid}/settings", json={
+        **settings, "vertical_heights": {**settings["vertical_heights"], "piping_elevation_ft": 14}})
+    assert latest(client, pid)["summary"] == "Changed the single-storey heights: overhead piping 12 ft → 14 ft"
+
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    client.put(f"/api/projects/{pid}/settings", json={
+        **settings, "levels": [{"name": "LEVEL 2", "elevation_ft": 14}], "typical_floor_height_ft": 13,
+        "couplings": False})
+    assert latest(client, pid)["summary"] == (
+        "Changed the project settings: floor elevations edited, typical floor height not set → 13 ft, couplings off"
+    )
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    rules = settings["coupling_rules"] or [{"name": "Copper", "match": ["COPPER"]}]
+    client.put(f"/api/projects/{pid}/settings", json={**settings, "coupling_rules": rules[:1]})
+    assert latest(client, pid)["summary"] == "Edited the coupling rules"
+
+
 def test_document_retry_and_delete_are_recorded_and_history_survives(client, analyzed):
     pid, did, sid = analyzed["pid"], analyzed["doc"]["id"], analyzed["plan"]["id"]
     client.patch(f"/api/sheets/{sid}", json={"reviewed": True})

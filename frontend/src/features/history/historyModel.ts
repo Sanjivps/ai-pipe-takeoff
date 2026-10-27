@@ -3,6 +3,7 @@
  * rows written for estimators, and which items an entry can show on the drawing.
  */
 import type { ItemKind } from '@/api/types';
+import { VERTICAL_DEFAULTS } from '@/api/typesRisers';
 import { ROLE_LABELS, type Role } from '@/features/auth/api';
 import { formatNumber, formatSize, humanize, parseApiDate } from '@/lib/format';
 import { disciplineLabel, ITEM_STATUS, sheetTypeLabel } from '@/lib/systems';
@@ -164,6 +165,98 @@ const FIELDS: Record<string, { label: string; format: Formatter }> = {
   user_agent: { label: 'Browser', format: text },
 };
 
+const feetOr = (fallback: string) => (v: unknown) =>
+  num(v) != null ? `${formatNumber(num(v))} ft` : fallback;
+
+/** Settings › Vertical pipe › Single-storey heights, flattened to `vh.<field>` by flattenSettings. */
+const HEIGHT_LABELS: Record<keyof typeof VERTICAL_DEFAULTS, string> = {
+  piping_elevation_ft: 'Overhead piping',
+  roof_deck_ft: 'Roof deck',
+  below_slab_ft: 'Below the slab',
+  vtr_above_roof_ft: 'Vent above the roof',
+  drop_end_ft: 'Drop to no fixture',
+};
+for (const [key, label] of Object.entries(HEIGHT_LABELS)) {
+  const fallback = `Default (${VERTICAL_DEFAULTS[key as keyof typeof VERTICAL_DEFAULTS]} ft)`;
+  FIELDS[`vh.${key}`] = { label, format: feetOr(fallback) };
+}
+Object.assign(FIELDS, {
+  typical_floor_height_ft: { label: 'Typical floor height', format: feetOr('Not set') },
+  couplings: { label: 'Couplings', format: yesNo('Counted', 'Not counted') },
+  levels: {
+    label: 'Floor elevations',
+    format: (v: unknown) =>
+      Array.isArray(v) && v.length > 0
+        ? v
+            .filter(isRecord)
+            .map((l) => `${str(l.name)} ${formatNumber(num(l.elevation_ft))} ft`)
+            .join(', ')
+        : 'From the drawings',
+  },
+  coupling_rules: {
+    label: 'Coupling rules',
+    format: (v: unknown) =>
+      Array.isArray(v)
+        ? v
+            .filter(isRecord)
+            .map((r) => {
+              const how = [
+                r.per_stick
+                  ? `per ${num(r.stick_length_ft) ?? 'stick'}${num(r.stick_length_ft) ? ' ft' : ''}`
+                  : null,
+                r.per_fitting_end ? 'per fitting end' : null,
+              ].filter(Boolean);
+              return `${str(r.name)}${r.enabled === false ? ' (off)' : ''}: ${how.length ? how.join(' + ') : 'none'}`;
+            })
+            .join('; ')
+        : '—',
+  },
+} satisfies Record<string, { label: string; format: Formatter }>);
+
+const ROUGH_IN_PARTS: [string, string][] = [
+  ['supply_ft', 'supply'],
+  ['drain_ft', 'drain'],
+  ['rim_ft', 'rim'],
+];
+
+/** The label and formatter of a field, including the per-fixture rough-in rows of the settings. */
+function fieldFor(
+  key: string,
+  names: NameLookups,
+): { label: string; format: Formatter } | undefined {
+  if (key.startsWith('rough_in.')) {
+    return {
+      label: `Rough-in, ${names.fixtureName(key.slice('rough_in.'.length)).toLowerCase()}`,
+      format: (v) => {
+        if (!isRecord(v)) return 'Built-in heights';
+        const parts = ROUGH_IN_PARTS.filter(([k]) => num(v[k]) != null).map(
+          ([k, word]) => `${word} ${formatNumber(num(v[k]))} ft`,
+        );
+        return parts.length ? parts.join(', ') : 'Built-in heights';
+      },
+    };
+  }
+  return FIELDS[key];
+}
+
+/**
+ * Settings events store the vertical-pipe heights as one nested object: flatten it into one
+ * field per height and one per rough-in row, so the Details list names what changed.
+ */
+function flattenSettings(values: Record<string, unknown>): Record<string, unknown> {
+  if (!('vertical_heights' in values)) return values;
+  const { vertical_heights: vh, ...rest } = values;
+  const heights = isRecord(vh) ? vh : {};
+  const out: Record<string, unknown> = { ...rest };
+  for (const key of Object.keys(HEIGHT_LABELS)) out[`vh.${key}`] = heights[key] ?? null;
+  for (const row of Array.isArray(heights.rough_in) ? heights.rough_in : []) {
+    if (isRecord(row) && typeof row.fixture_type === 'string') {
+      out[`rough_in.${row.fixture_type}`] = row;
+    }
+  }
+  return out;
+}
+
 /** Geometry is described by the summary ("Moved", "Redrew"); it has no readable value. */
 const GEOMETRY = new Set(['points', 'bbox', 'x', 'y']);
 
@@ -187,20 +280,22 @@ export function changeRows(
   names: NameLookups,
   itemId: string | null = null,
 ): ChangeRow[] {
+  const isSettings = event.entity_type === 'settings';
   const isBulk =
-    event.item_count > 1 || (event.before != null && Object.values(event.before).some(isRecord));
+    !isSettings &&
+    (event.item_count > 1 || (event.before != null && Object.values(event.before).some(isRecord)));
   if (isBulk && !itemId) return [];
-  const before = beforeFor(event, itemId);
-  const after = event.after ?? {};
+  const before = isSettings ? flattenSettings(event.before ?? {}) : beforeFor(event, itemId);
+  const after = isSettings ? flattenSettings(event.after ?? {}) : (event.after ?? {});
   const kind: AuditEntityType =
     (typeof before.kind === 'string' ? (before.kind as AuditEntityType) : null) ??
     event.entity_type;
   const keys = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter(
-    (k) => k in FIELDS && !GEOMETRY.has(k),
+    (k) => fieldFor(k, names) != null && !GEOMETRY.has(k),
   );
   const rows: ChangeRow[] = [];
   for (const key of keys) {
-    const field = FIELDS[key]!;
+    const field = fieldFor(key, names)!;
     const hasBefore = key in before;
     const hasAfter = key in after;
     const added = event.action === 'create' || event.action === 'restore';
