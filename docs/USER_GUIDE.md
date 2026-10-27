@@ -89,8 +89,9 @@ What you can add:
 - **DXF**, the CAD file itself: each layout becomes a sheet with its exact scale.
 - **DWG**, AutoCAD's own file (R14 to 2018 and later releases, which still save the 2018
   format): it is converted to DXF on the server and read the same way, layouts and exact scales
-  included. If a DWG cannot be converted (damaged, or older than R14), you are told so; save it
-  as DXF or PDF from AutoCAD or Revit and upload that.
+  included. A DWG older than R14 (AutoCAD R13 and before) is refused when you upload it, and a
+  damaged one fails with a message; save it as a newer DWG, DXF or PDF from AutoCAD or Revit and
+  upload that.
 - Up to 200 MB and 500 pages per file by default (your administrator can change the limits).
 
 While the analysis runs, a progress bar under the project's tabs names the file and the step it

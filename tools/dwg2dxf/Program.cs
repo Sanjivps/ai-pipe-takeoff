@@ -1,6 +1,7 @@
 // estimator-dwg2dxf: converts an AutoCAD DWG drawing to an ASCII DXF for Estimator's CAD intake
-// (backend/app/pipeline/dwg_convert.py). Built on ACadSharp (MIT, https://github.com/DomCR/ACadSharp),
-// which reads DWG R13/R14 to 2018 (AC1012-AC1032).
+// (backend/app/pipeline/dwg_convert.py). Built on ACadSharp (MIT, https://github.com/DomCR/ACadSharp).
+// Reads DWG R14 to 2018 (AC1014-AC1032). R13 and older (AC1012 and before) are refused with exit 3:
+// ACadSharp has R13 code, but it is untested here.
 //
 //   estimator-dwg2dxf <in.dwg> <out.dxf>                    DWG -> DXF (same version as the DWG)
 //   estimator-dwg2dxf --to-dwg <AC1032|...> <in.dxf> <out.dwg>   DXF -> DWG (test fixtures only)
@@ -59,6 +60,11 @@ public static class Program
 
     static int DwgToDxf(string input, string output)
     {
+        if (TooOld(input))
+        {
+            Console.Error.WriteLine("DWG R13 and older are not supported");
+            return Unreadable;
+        }
         CadDocument doc;
         try
         {
@@ -78,9 +84,6 @@ public static class Program
             Console.Error.WriteLine($"cannot read the DWG: {OneLine(ex)}");
             return Unreadable;
         }
-        // DXF R12 (AC1009) cannot be written; R13 is the oldest version both ends support.
-        if (doc.Header.Version < ACadVersion.AC1012)
-            doc.Header.Version = ACadVersion.AC1012;
         TablesAsInserts(doc);
         TwoPointSplines(doc);
         return Write(output, tmp =>
@@ -139,6 +142,22 @@ public static class Program
 
     static bool IsZero(XYZ v) => !(double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z))
                                  || (v.X == 0 && v.Y == 0 && v.Z == 0);
+
+    /// <summary>True for a DWG whose version string ("AC1012", the first six bytes) is older than R14 (AC1014).</summary>
+    static bool TooOld(string input)
+    {
+        var head = new byte[6];
+        try
+        {
+            using var f = File.OpenRead(input);
+            if (f.Read(head, 0, 6) < 6)
+                return false;  // the reader reports a short file
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        string version = Encoding.ASCII.GetString(head);
+        return version.StartsWith("AC10") && int.TryParse(version.AsSpan(2), out int n) && n < 1014;
+    }
 
     static int DxfToDwg(string versionName, string input, string output)
     {

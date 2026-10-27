@@ -170,6 +170,88 @@ def test_the_converter_gets_no_server_secrets_and_a_heap_limit(no_installed_conv
     assert int(env["DOTNET_GCHeapHardLimit"], 16) == get_settings().reader_memory_mb * 3 // 4 * 2**20
 
 
+@pytest.fixture
+def no_memory_limit(monkeypatch):
+    """READER_MEMORY_MB=0 (no limit) for one test."""
+    from app.config import reset_settings
+
+    monkeypatch.setenv("READER_MEMORY_MB", "0")
+    reset_settings()
+    yield
+    monkeypatch.delenv("READER_MEMORY_MB")
+    reset_settings()
+
+
+def test_no_memory_limit_means_no_heap_limit(no_installed_converters, no_memory_limit, tmp_path):
+    seen = tmp_path / "env.json"
+    _script(no_installed_converters / "estimator-dwg2dxf",
+            f"import json, os, sys\njson.dump(dict(os.environ), open({str(seen)!r}, 'w'))\nsys.exit(3)\n")
+    dwg = tmp_path / "a.dwg"
+    dwg.write_bytes(b"AC1032" + b"\0" * 100)
+    with pytest.raises(ValueError):
+        dwg_convert.convert(dwg, tmp_path / "a.dxf")
+    env = json.loads(seen.read_text())
+    assert "DOTNET_GCHeapHardLimit" not in env
+    assert env["DOTNET_gcServer"] == "0" and env["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] == "1"
+
+
+def test_out_of_memory_without_a_memory_limit_names_no_limit(no_installed_converters, no_memory_limit, tmp_path):
+    _script(no_installed_converters / "estimator-dwg2dxf", "import sys\nsys.stderr.write('out of memory')\nsys.exit(5)\n")
+    dwg = tmp_path / "a.dwg"
+    dwg.write_bytes(b"AC1032" + b"\0" * 100)
+    with pytest.raises(ValueError) as e:
+        dwg_convert.convert(dwg, tmp_path / "a.dxf")
+    assert str(e.value).startswith("The DWG file could not be converted: it needed too much memory.")
+    assert " MB" not in str(e.value)
+
+
+# ====================================================================== R13 and older
+
+@pytest.mark.parametrize("head, old", [
+    (b"AC1012", True), (b"AC1009", True), (b"AC1006", True), (b"AC1014", False), (b"AC1015", False),
+    (b"AC1032", False), (b"AC10xx", False), (b"%PDF-1", False), (b"", False),
+])
+def test_too_old(head, old):
+    assert dwg_convert.too_old(head) is old
+
+
+def test_r13_and_older_are_refused_with_their_own_sentence(no_installed_converters, tmp_path):
+    ran = tmp_path / "ran"
+    _script(no_installed_converters / "estimator-dwg2dxf", f"open({str(ran)!r}, 'w').write('x')\n")
+    dwg = tmp_path / "old.dwg"
+    dwg.write_bytes(b"AC1012" + b"\0" * 100)
+    assert not dwg_convert.readable(dwg.read_bytes()[:6])
+    with pytest.raises(ValueError) as e:
+        dwg_convert.convert(dwg, tmp_path / "old.dxf")
+    assert str(e.value) == dxf_extract.OLD_DWG and "R13 or older" in str(e.value)
+    assert not ran.exists()  # Estimator's converter is not even started on it
+    assert dwg_convert.readable(b"AC1014")
+
+
+def test_r13_goes_to_an_installed_oda_converter(no_installed_converters, tmp_path):
+    bin_dir = no_installed_converters
+    _script(bin_dir / "estimator-dwg2dxf", "import sys\nsys.exit(3)\n")
+    # ODA's command line: ODAFileConverter IN_DIR OUT_DIR ACAD2018 DXF 0 1 *.DWG
+    _script(bin_dir / "ODAFileConverter",
+            "import os, sys\nopen(os.path.join(sys.argv[2], 'drawing.dxf'), 'w').write('  0\\nEOF\\n')\n")
+    dwg = tmp_path / "old.dwg"
+    dwg.write_bytes(b"AC1012" + b"\0" * 100)
+    assert dwg_convert.readable(dwg.read_bytes()[:6])
+    dwg_convert.convert(dwg, tmp_path / "old.dxf")
+    assert (tmp_path / "old.dxf").read_text() == "  0\nEOF\n"
+
+
+@needs_converter
+def test_the_converter_itself_refuses_r13(tmp_path):
+    exe = next(c.exe for c in dwg_convert.available() if c.kind == "estimator")
+    dwg = tmp_path / "old.dwg"
+    dwg.write_bytes(b"AC1012" + os.urandom(2000))
+    result = sandbox.run_program([exe, str(dwg), str(tmp_path / "old.dxf")], timeout=60)
+    assert result.returncode == 3
+    assert "DWG R13 and older are not supported" in result.stderr
+    assert not (tmp_path / "old.dxf").exists()
+
+
 def test_runtime_id_names_this_machine():
     rid = dwg_convert.runtime_id()
     assert rid is None or rid.split("-")[0] in ("osx", "linux") and rid.split("-")[1] in ("arm64", "x64")

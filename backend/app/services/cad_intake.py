@@ -18,7 +18,7 @@ from typing import Optional
 
 from app import sandbox
 from app.config import get_settings
-from app.pipeline import dxf_extract, upload_check
+from app.pipeline import dwg_convert, dxf_extract, upload_check
 from app.services.errors import InvalidInput, ServiceError
 
 log = logging.getLogger(__name__)
@@ -54,6 +54,8 @@ def source_format(head: bytes, filename: Optional[str]) -> str:
     if fmt == "dwg":
         if dxf_extract.dwg_converter() is None:
             raise UnsupportedDrawing(dxf_extract.NO_DWG_CONVERTER)
+        if not dwg_convert.readable(head):
+            raise UnsupportedDrawing(dxf_extract.OLD_DWG)
         return "dwg"
     if fmt in ("pdf", "dxf"):
         return fmt

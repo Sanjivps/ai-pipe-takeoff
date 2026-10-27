@@ -212,7 +212,8 @@ OCR; normal CAD PDFs do not.
 | "Request blocked: it didn't come from this site" | The site is opened under a host name other than `DOMAIN` (`PUBLIC_ORIGIN` is `https://$DOMAIN`). Use the configured name (or add the other name to `DOMAIN`'s certificate and `ALLOWED_HOSTS`). Another site's page calling the API is refused on purpose: `CORS_ORIGINS` stays empty unless you integrate a trusted internal site. |
 | Blank page or missing styles; the browser console says "Refused to … because it violates the Content Security Policy" | A proxy, CDN or "optimiser" in front of the app injected a script or rewrote the page, or a second `Content-Security-Policy` is added in front. Remove the injection (the app needs nothing from other sites). To confirm, set `CONTENT_SECURITY_POLICY=off` in `deploy/.env`, `deploy/ctl.sh up`, retest, then remove it again. The policy itself: [`DEPLOYMENT.md`](DEPLOYMENT.md) › Browser security headers. |
 | DWG upload refused ("DWG files can’t be read here yet") | The built-in converter is missing: only on an install not built from the Dockerfile. Build it (`tools/dwg2dxf/build.sh`) or ask for DXF or PDF ([`ADMIN_GUIDE.md`](ADMIN_GUIDE.md) › DWG files). |
-| "The DWG file could not be converted" | A damaged DWG, one older than R14, or one the converter cannot read (the log says why: `DWG conversion with … failed`). Ask for a DXF or PDF of it. `deploy/ctl.sh compose exec app python -m app.pipeline.dwg_convert --self-check` checks the converter itself. |
+| "This DWG was saved by AutoCAD R13 or older" | The built-in converter reads R14 (1997) and later; the upload is refused. | Ask for the drawing saved again as DWG 2000 or later, DXF or PDF (or install the ODA File Converter, which reads older files: ADMIN_GUIDE.md › DWG files). |
+| "The DWG file could not be converted" | A damaged DWG, or one the converter cannot read (the log says why: `DWG conversion with … failed`). Ask for a DXF or PDF of it. `deploy/ctl.sh compose exec app python -m app.pipeline.dwg_convert --self-check` checks the converter itself. |
 | Everything slow while a big set is analysed | Expected on small servers: OCR uses the CPU. Raise `APP_CPUS` / the server size, or keep `WORKERS` low so estimators' requests stay responsive. |
 
 ### 4.10 A drawing crashes, hangs or floods the reader
@@ -233,7 +234,8 @@ variables, `backend/app/config.py`):
 
 A DWG upload is converted to DXF by a separate program (`estimator-dwg2dxf`, or the converter
 `DWG_CONVERTER` names) under the same rules: 5 minutes, `READER_MEMORY_MB` of resident memory
-(the built-in .NET converter also stops itself at 3/4 of it with "out of memory"), `RLIMIT_AS`,
+(when `READER_MEMORY_MB` is set, the built-in .NET converter also stops itself at 3/4 of it with
+"out of memory"; with 0 it gets no GC heap limit), `RLIMIT_AS`,
 no core dumps, a 4 GB file cap, the Stop button, and an environment without the server's
 secrets (API key, database URL). Measured in the image (arm64): AutoCAD's 1 MB sample DWGs in
 under 1 s and 70 MB; a 15 MB DWG with 320,000 entities in 9 s and about 1 GB. Memory grows

@@ -110,6 +110,7 @@ UNREADABLE_DXF = "The DXF file could not be read (it may be damaged). Export it 
 EMPTY_DXF = "The DXF file has no drawing content. Check the file opens in your CAD program and upload it again."
 NO_DWG_CONVERTER = dwg_convert.NO_DWG_CONVERTER
 DWG_CONVERT_FAILED = dwg_convert.DWG_CONVERT_FAILED
+OLD_DWG = dwg_convert.OLD_DWG
 
 # feet per drawing unit, by $INSUNITS
 _FT_PER_UNIT: dict[int, float] = {

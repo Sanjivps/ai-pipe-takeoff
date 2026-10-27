@@ -5,7 +5,9 @@ is tried first and can pick any of them):
 
 * ``estimator-dwg2dxf`` -- Estimator's own converter (``tools/dwg2dxf``: a small .NET
   program on ACadSharp, MIT). Built into the Docker image, so DWG uploads work out of the
-  box. Reads DWG R14 to 2018 (AC1014-AC1032); 2018 is still the current DWG format.
+  box. Reads DWG R14 to 2018 (AC1014-AC1032); 2018 is still the current DWG format. R13
+  and older (AC1012 and before) are refused with a sentence (:data:`OLD_DWG`), at upload
+  when no other converter is installed.
 * ODA File Converter -- the Open Design Alliance's free (proprietary) converter, if an
   administrator prefers it and installs it.
 * LibreDWG's ``dwg2dxf`` -- GPL, never shipped; used only if an administrator installs it.
@@ -14,8 +16,9 @@ When several are installed and one fails on a file, the next one is tried.
 
 Every conversion runs as a separate program under :func:`app.sandbox.run_program`: a time
 limit, the readers' memory budget (resident memory watched, address space capped on
-Linux; the .NET converter also gets a matching GC heap limit, so it stops with "out of
-memory" instead of growing), no core dumps, a file-size cap, and the job's Stop button.
+Linux; when ``READER_MEMORY_MB`` is set, the .NET converter also gets a matching GC heap
+limit, so it stops with "out of memory" instead of growing), no core dumps, a file-size cap,
+and the job's Stop button.
 
 ``python -m app.pipeline.dwg_convert --self-check`` converts a small drawing both ways
 (the Docker build runs it, so an image whose converter does not work is never built).
@@ -45,12 +48,17 @@ EXIT_OUT_OF_MEMORY = 5
 #: DWG versions estimator-dwg2dxf writes faithfully (test fixtures only; reading covers AC1014-AC1032).
 #: ACadSharp also writes AC1014 (R14), but the sheet does not survive the trip back.
 WRITABLE_VERSIONS = ("AC1015", "AC1018", "AC1024", "AC1027", "AC1032")
+#: Oldest DWG version estimator-dwg2dxf reads (AC1014 = R14). ACadSharp has R13 code, but it is
+#: untested, so R13 and older are refused here and in the converter itself.
+OLDEST_READABLE = 1014
 
 NO_DWG_CONVERTER = ("DWG files can’t be read here yet. Save the drawing as PDF or DXF from AutoCAD or Revit and "
                     "upload that. An administrator can turn on DWG uploads by installing Estimator’s DWG converter "
                     "(Admin guide, DWG files).")
 DWG_CONVERT_FAILED = ("The DWG file could not be converted. Save it as DXF or PDF from AutoCAD/Revit "
                       "and upload that instead.")
+OLD_DWG = ("This DWG was saved by AutoCAD R13 or older, which can’t be read here. Open it in AutoCAD and save it "
+           "as DWG 2000 or later, DXF or PDF, then upload that.")
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,25 @@ class Converter:
 
     def as_tuple(self) -> tuple[str, str]:
         return (self.kind, self.exe)
+
+
+def too_old(head: bytes) -> bool:
+    """True for a DWG (its first bytes, ``AC10nn``) older than R14 (AC1014)."""
+    return head[:4] == b"AC10" and head[4:6].isdigit() and int(head[2:6]) < OLDEST_READABLE
+
+
+def readable(head: bytes) -> bool:
+    """Whether an installed converter can be expected to read the DWG starting with ``head``:
+    False for R13 and older when Estimator's converter is the only one (ODA reads them)."""
+    return not too_old(head) or any(c.kind != "estimator" for c in available())
+
+
+def _head(path: Path) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            return f.read(6)
+    except OSError:
+        return b""
 
 
 def kind_of(exe: str) -> str:
@@ -148,7 +175,9 @@ def _env(conv: Converter, memory_mb: int) -> dict[str, str]:
     if conv.kind == "estimator":
         # .NET: stop at 3/4 of the budget with an OutOfMemoryException (exit 5) instead of
         # being killed from outside; workstation GC, no ICU, no telemetry or first-run files.
-        env["DOTNET_GCHeapHardLimit"] = format(max(256, memory_mb * 3 // 4) * 2**20, "x")
+        # READER_MEMORY_MB=0 means no limit: no GC limit either.
+        if memory_mb > 0:
+            env["DOTNET_GCHeapHardLimit"] = format(max(256, memory_mb * 3 // 4) * 2**20, "x")
         env["DOTNET_gcServer"] = "0"
         env["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] = "1"
         env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
@@ -165,6 +194,8 @@ def _command(conv: Converter, src: Path, out_dir: Path) -> list[str]:
 
 
 def _convert_with(conv: Converter, dwg: Path, dest: Path, timeout: float) -> None:
+    if conv.kind == "estimator" and too_old(_head(dwg)):
+        raise ValueError("estimator-dwg2dxf: DWG R13 and older are not supported")
     limits, memory_mb = _limits()
     with tempfile.TemporaryDirectory(prefix="dwg-") as tmp:
         tin, tout = Path(tmp) / "in", Path(tmp) / "out"
@@ -175,7 +206,9 @@ def _convert_with(conv: Converter, dwg: Path, dest: Path, timeout: float) -> Non
         result = sandbox.run_program(_command(conv, src, tout), timeout=timeout, limits=limits,
                                      env=_env(conv, memory_mb), cwd=tmp, name=f"DWG converter ({conv.kind})")
         if conv.kind == "estimator" and result.returncode == EXIT_OUT_OF_MEMORY:
-            raise sandbox.out_of_memory(memory_mb * 3 // 4, f"estimator-dwg2dxf: {result.stderr.strip()[-300:]}")
+            # With no limit set (READER_MEMORY_MB=0) the machine ran out: no number to name.
+            raise sandbox.out_of_memory(max(256, memory_mb * 3 // 4) if memory_mb > 0 else 0,
+                                        f"estimator-dwg2dxf: {result.stderr.strip()[-300:]}")
         produced = [p for p in tout.iterdir() if p.suffix.lower() == ".dxf" and p.stat().st_size > 0]
         if result.returncode != 0 or not produced:
             raise ValueError(f"{conv.kind} converter: exit status {result.returncode}: {result.stderr.strip()[-500:]}")
@@ -204,7 +237,7 @@ def convert(dwg: Path | str, dest: Path | str, *, timeout: float = CONVERT_TIMEO
         except (ValueError, OSError, sandbox.SandboxError) as exc:
             log.warning("DWG conversion with %s failed: %s", conv.exe, getattr(exc, "detail", "") or exc)
             last = exc
-    raise ValueError(DWG_CONVERT_FAILED) from last
+    raise ValueError(OLD_DWG if too_old(_head(dwg)) else DWG_CONVERT_FAILED) from last
 
 
 def to_dwg(dxf: Path | str, dest: Path | str, version: str = "AC1032", *, timeout: float = CONVERT_TIMEOUT_S) -> Path:

@@ -17,7 +17,8 @@ commit.
 ### Added
 - DWG uploads work out of the box: Estimator's own converter (`estimator-dwg2dxf`, built on the
   MIT-licensed ACadSharp) is part of the Docker image and reads DWG R14 to 2018 (the format
-  AutoCAD has saved since 2018). A DWG reads like the DXF of the same drawing. The conversion runs
+  AutoCAD has saved since 2018); R13 and older are refused at upload with a message. A DWG reads
+  like the DXF of the same drawing. The conversion runs
   in a separate process with the readers' time and memory limits and the Stop button. The ODA File
   Converter or LibreDWG can still be used through `DWG_CONVERTER`; the built-in converter takes
   over when they fail.
