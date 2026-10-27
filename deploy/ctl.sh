@@ -55,8 +55,6 @@ prev_image() {
     [ -n "$v" ] || v="$(env_value ESTIMATOR_PREVIOUS_IMAGE)"
     echo "${v:-estimator:previous}"
 }
-# Untagged leftovers of this app's own builds only (the Dockerfile labels every image), never
-# other projects' images on the same host.
 # An absolute path to an existing key file, for mounting into a one-off container.
 key_path() {
     [ -f "$1" ] || die "key file $1 not found"
@@ -90,6 +88,8 @@ key_opts=()
 set_key_opts() { key_opts=(); [ -z "$key" ] || key_opts=(--user root -v "$key:$KEY_IN_CONTAINER:ro"); }
 key_arg() { [ -z "$key" ] || printf -- '--identity %s' "$KEY_IN_CONTAINER"; }
 
+# Untagged leftovers of this app's own builds only (the Dockerfile labels every image), never
+# other projects' images on the same host.
 prune_old_images() { docker image prune -f --filter "label=org.opencontainers.image.title=Estimator" >/dev/null || true; }
 
 wait_healthy() {
