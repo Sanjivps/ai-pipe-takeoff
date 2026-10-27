@@ -203,6 +203,27 @@ class TestClassifications:
         head, _ = table("Items")
         assert {"System Code", "System", "Material", "Size", "Size 2", "Item Type", "Existing", "Tag"} <= set(head)
 
+    def test_columns_keep_the_positions_of_earlier_exports(self):
+        """A spreadsheet reading a tab's columns by position keeps working: the columns of the
+        exports before 1.0 come first, in their order; columns added since come after them."""
+        from app.takeoff import export as E
+
+        earlier = {
+            "Pipe": ["System", "System Code", "Size", "Material", "Description", "Existing", "LF", "Waste",
+                     "LF w/ Waste", "Sticks", "Unit Cost ($/LF)", "Extended ($)", "Sheets", "Basis"],
+            "Fittings": ["System", "System Code", "Fitting", "Size", "Branch / Reduced", "Description", "Existing",
+                         "Qty (EA)", "Unit Cost ($)", "Extended ($)", "Sheets", "Basis"],
+            "Fixtures": ["Fixture", "Tag", "Qty (EA)", "Unit Cost ($)", "Extended ($)", "Sheets"],
+            "Hangers": ["System", "System Code", "Size", "Description", "Existing", "Qty (EA)", "Sheets"],
+        }
+        tabs = {"Pipe": E._PIPE_COLS, "Fittings": E._FITTING_COLS, "Fixtures": E._FIXTURE_COLS,
+                "Hangers": E._HANGER_COLS}
+        for name, cols in tabs.items():
+            headers = [c.header for c in cols]
+            assert headers[:len(earlier[name])] == earlier[name], name
+        assert [c.header for c in E._FITTING_COLS][-2:] == ["Material", "Needs Data"]
+        assert [c.header for c in E._HANGER_COLS][-3:] == ["Material", "Needs Data", "Basis"]
+
     def test_sheet_types_in_words(self):
         from app.takeoff.export import _sheet_type_text
 
