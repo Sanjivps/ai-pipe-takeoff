@@ -99,7 +99,9 @@ class Settings(BaseSettings):
     #: signed-in account and server process: reads (GET) and changes. Far above what the web
     #: app sends; they stop a runaway script or a stolen session.
     API_READS_PER_MINUTE: int = 3000
-    API_WRITES_PER_MINUTE: int = 300
+    #: Changes are not set lower than reads: undoing a bulk edit of a whole sheet sends one change
+    #: per item, and the web app slows down and retries on 429 rather than stopping half-way.
+    API_WRITES_PER_MINUTE: int = 3000
     #: Uploads per account in any 24 hours: files, and megabytes.
     UPLOADS_PER_USER_PER_DAY: int = 200
     UPLOAD_MB_PER_USER_PER_DAY: int = 10000

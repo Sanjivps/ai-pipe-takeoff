@@ -223,8 +223,46 @@ export interface RequestOptions {
 }
 
 /**
+ * A change answered 429 (the account's per-minute quota, `API_WRITES_PER_MINUTE`) is retried
+ * after the server's `Retry-After`, so a burst such as undoing a bulk edit of a whole sheet
+ * (one PATCH per item) slows down instead of stopping half-way. The server refuses a request
+ * over the quota before running it, so a retry never applies a change twice. A wait longer than
+ * `RATE_LIMIT_MAX_WAIT_S` (the daily upload quota, say) is not waited out: the error is shown.
+ */
+export const RATE_LIMIT_MAX_WAIT_S = 60;
+export const RATE_LIMIT_MAX_RETRIES = 3;
+
+/** Seconds from a `Retry-After` header (seconds or an HTTP date); null when missing or bad. */
+export function retryAfterSeconds(value: string | null, now: number = Date.now()): number | null {
+  if (!value) return null;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text);
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - now) / 1000));
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('aborted', 'AbortError'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
  * Low-level JSON request against the API. Resolves with the parsed body (`undefined` for
  * 204/empty responses) and rejects with `ApiError`. Aborts propagate as `AbortError`.
+ * Changes (POST/PUT/PATCH/DELETE) answered 429 wait `Retry-After` and try again (see above).
  */
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, query, signal, headers } = options;
@@ -239,18 +277,28 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     body: body !== undefined ? JSON.stringify(body) : undefined,
   };
 
-  let response: Response;
-  try {
-    response = await fetch(apiUrl(path, query), init);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError(0, NETWORK_ERROR_DETAIL, error);
-  }
+  for (let attempt = 0; ; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(apiUrl(path, query), init);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      throw new ApiError(0, NETWORK_ERROR_DETAIL, error);
+    }
 
-  const text = response.status === 204 ? '' : await response.text();
-  const parsed = parseBody(text, response.headers.get('content-type'));
-  if (!response.ok) throw responseError(response.status, parsed, response.statusText);
-  return parsed as T;
+    const text = response.status === 204 ? '' : await response.text();
+    const parsed = parseBody(text, response.headers.get('content-type'));
+    if (response.status === 429 && method !== 'GET' && attempt < RATE_LIMIT_MAX_RETRIES) {
+      const seconds = retryAfterSeconds(response.headers.get('retry-after')) ?? 1;
+      if (seconds <= RATE_LIMIT_MAX_WAIT_S) {
+        // A little spread so parallel requests don't all return in the same instant.
+        await wait(Math.max(1, seconds) * 1000 + Math.floor(Math.random() * 250), signal);
+        continue;
+      }
+    }
+    if (!response.ok) throw responseError(response.status, parsed, response.statusText);
+    return parsed as T;
+  }
 }
 
 const enc = encodeURIComponent;

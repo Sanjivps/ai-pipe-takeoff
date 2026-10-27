@@ -91,6 +91,20 @@ def test_changes_per_minute_are_limited_per_account(monkeypatch):
                                                   "new_password": "an even longer passphrase"}).status_code == 204
 
 
+def test_default_write_limit_absorbs_a_bulk_undo(monkeypatch):
+    """Undoing a bulk edit of a whole sheet sends one PATCH per item (frontend commands.ts); with
+    the default limits 1000 of them inside one minute from one account all go through."""
+    from app.config import get_settings
+
+    assert get_settings().API_WRITES_PER_MINUTE >= 1000
+    monkeypatch.setattr(quotas.time, "monotonic", lambda: 30.0)  # every request in the same minute
+    admin = _admin()
+    pid = admin.post("/api/projects", json={"name": "Clinic"}).json()["id"]
+    codes = {admin.patch(f"/api/projects/{pid}", json={"name": f"Clinic {i}"}).status_code for i in range(1000)}
+    assert codes == {200}
+    assert admin.get(f"/api/projects/{pid}").json()["name"] == "Clinic 999"
+
+
 def test_reads_per_minute_are_limited(monkeypatch):
     _limits(monkeypatch, API_READS_PER_MINUTE=5)
     admin = _admin()

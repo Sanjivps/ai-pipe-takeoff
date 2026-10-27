@@ -146,7 +146,7 @@ be reactivated.
 | `PASSWORD_MIN_LENGTH` | `12` | Shortest new password (8-128). Raising it asks people with a shorter password for a new one at their next sign-in. Generated temporary passwords are 16 characters, or this length when it is higher. |
 | `PASSWORD_CHECK_COMMON` | `true` | Turn down passwords on the bundled common/leaked-password list. |
 | `PASSWORD_BLOCKED_WORDS` | empty | Words a password may not be, alone or with numbers and symbols added (comma-separated): the company's name, its town. |
-| `API_READS_PER_MINUTE`, `API_WRITES_PER_MINUTE` | `3000`, `300` | Requests per minute per signed-in account and server process (`0` = no limit); 429 with `Retry-After` over it. |
+| `API_READS_PER_MINUTE`, `API_WRITES_PER_MINUTE` | `3000`, `3000` | Requests per minute per signed-in account and server process (`0` = no limit); 429 with `Retry-After` over it. Keep changes at 1000 or more: undoing a bulk edit sends one change per item (the web app waits and retries on 429, so a lower limit only slows it down). |
 | `UPLOADS_PER_USER_PER_DAY`, `UPLOAD_MB_PER_USER_PER_DAY` | `200`, `10000` | Uploads per account in any 24 hours, counted from the upload history (`0` = no limit). |
 | `SESSION_COOKIE_SECURE` | empty (auto) | Force the cookie's `Secure` flag on/off; auto = on for HTTPS requests. |
 | `LOGIN_MAX_FAILURES`, `LOGIN_LOCKOUT_MINUTES` | `5`, `15` | Account lockout after repeated failed sign-ins. |

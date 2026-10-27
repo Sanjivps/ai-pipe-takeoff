@@ -19,7 +19,9 @@ import {
   isDuplicateUpload,
   listJobs,
   reanalyzeDocument,
+  RATE_LIMIT_MAX_RETRIES,
   resolveApiUrl,
+  retryAfterSeconds,
   SERVER_ERROR_DETAIL,
   SIGN_IN_DETAIL,
   updatePipe,
@@ -160,6 +162,100 @@ describe('apiFetch', () => {
     const detail = makeSheetDetail();
     mockApi({ 'GET /api/sheets/:id': detail });
     await expect(getSheet('sheet')).resolves.toEqual(detail);
+  });
+});
+
+describe('per-account quota (429)', () => {
+  const tooMany = (retryAfter: string) =>
+    new Response(
+      JSON.stringify({
+        detail: 'Too many requests from your account. Wait 2 seconds and try again.',
+      }),
+      {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'retry-after': retryAfter },
+      },
+    );
+  const ok = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reads Retry-After in seconds or as a date', () => {
+    expect(retryAfterSeconds('7')).toBe(7);
+    expect(retryAfterSeconds(null)).toBeNull();
+    expect(retryAfterSeconds('soon')).toBeNull();
+    const now = Date.parse('2026-10-26T12:00:00Z');
+    expect(retryAfterSeconds('Mon, 26 Oct 2026 12:00:30 GMT', now)).toBe(30);
+  });
+
+  it('waits Retry-After and retries a change, so a bulk undo finishes', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(tooMany('2'))
+      .mockResolvedValueOnce(ok({ id: 'p1', existing: false }));
+    vi.stubGlobal('fetch', fetchMock);
+    let settled = false;
+    const result = updatePipe('p1', { existing: false }).then((value) => {
+      settled = true;
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false); // still waiting out Retry-After
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(result).resolves.toEqual({ id: 'p1', existing: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(init.method).toBe('PATCH');
+    expect(init.body).toBe(JSON.stringify({ existing: false }));
+  });
+
+  it('gives up after a few tries and shows the server message', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(tooMany('1')));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = createProject({ name: 'Job' }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const error = (await result) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(429);
+    expect(error.detail).toMatch(/Too many requests from your account/);
+    expect(fetchMock).toHaveBeenCalledTimes(RATE_LIMIT_MAX_RETRIES + 1);
+  });
+
+  it('does not wait out long limits or retry reads', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(tooMany('3600')));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(createProject({ name: 'Job' })).rejects.toMatchObject({ status: 429 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(() => Promise.resolve(tooMany('1')));
+    await expect(listJobs('p1')).rejects.toMatchObject({ status: 429 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting when the request is aborted', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() => Promise.resolve(tooMany('30'))),
+    );
+    const controller = new AbortController();
+    const result = apiFetch('/projects', {
+      method: 'POST',
+      body: {},
+      signal: controller.signal,
+    }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+    expect(await result).toMatchObject({ name: 'AbortError' });
   });
 });
 

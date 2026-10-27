@@ -4,8 +4,9 @@ Base path `/api`. JSON unless noted. Models are in `backend/app/schemas.py`
 (mirrored in `frontend/src/api/types.ts`). IDs are UUID4 hex strings.
 Errors: `{"detail": "..."}` with 4xx/5xx; `detail` is a sentence written for the estimator.
 Quotas per signed-in account (`app/auth/quotas.py`): more than `API_READS_PER_MINUTE` (3000)
-reads or `API_WRITES_PER_MINUTE` (300) changes in a minute get 429 with `Retry-After` (the
-`/auth/*` endpoints and `/health` are not counted).
+reads or `API_WRITES_PER_MINUTE` (3000) changes in a minute get 429 with `Retry-After` (the
+`/auth/*` endpoints and `/health` are not counted). The web app's client waits `Retry-After`
+(at most 60 s) and retries a change that got 429, up to 3 times (`frontend/src/api/client.ts`).
 
 **Access.** Requests whose `Host` is not in `ALLOWED_HOSTS` get 400. Responses over 1 KB are
 gzip-compressed when the client accepts it. `/api/docs` and `/api/openapi.json` exist only

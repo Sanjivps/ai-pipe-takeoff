@@ -320,7 +320,7 @@ PDF. To test, upload a small DWG to a scratch project.
 | `SCAN_DETECTION` | `1` | Traces scanned sheets automatically (every item goes to review). `0` leaves scans for manual takeoff. |
 | `RENDER_DPI` | `150` | Resolution of the sheet images in the viewer. |
 | `UPLOADS_PER_USER_PER_DAY`, `UPLOAD_MB_PER_USER_PER_DAY` | `200`, `10000` | Most files, and megabytes, one account may upload in any 24 hours (`0` = no limit). Over it the upload is refused with *Upload limit reached: ...*; raise the number if a real job needs more. |
-| `API_READS_PER_MINUTE`, `API_WRITES_PER_MINUTE` | `3000`, `300` | Requests per minute one signed-in account may make (`0` = no limit). Far above what the app sends while someone works; they stop a runaway script or a stolen session. Over it the app shows *Too many requests from your account. Wait N seconds and try again.* |
+| `API_READS_PER_MINUTE`, `API_WRITES_PER_MINUTE` | `3000`, `3000` | Requests per minute one signed-in account may make (`0` = no limit). Far above what the app sends while someone works (undoing a bulk edit of a whole sheet sends one change per item, and the app slows down and retries rather than stopping); they stop a runaway script or a stolen session. Over it the app shows *Too many requests from your account. Wait N seconds and try again.* |
 
 Oversized files are refused at upload with a plain message. A page with an unreasonable amount
 of linework or text is kept for manual takeoff instead of being analyzed, so one bad file can't

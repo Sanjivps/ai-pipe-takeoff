@@ -23,9 +23,11 @@ commit.
 - Sessions now also end 30 days after signing in however often they are used
   (`SESSION_MAX_DAYS`), besides 14 days without use.
 - Per-account quotas: API requests per minute (`API_READS_PER_MINUTE` 3000,
-  `API_WRITES_PER_MINUTE` 300) and uploads per 24 hours (`UPLOADS_PER_USER_PER_DAY` 200,
+  `API_WRITES_PER_MINUTE` 3000) and uploads per 24 hours (`UPLOADS_PER_USER_PER_DAY` 200,
   `UPLOAD_MB_PER_USER_PER_DAY` 10,000 MB). Far above normal use; over them the API answers 429
-  with a plain message and `Retry-After`.
+  with a plain message and `Retry-After`. The web app waits and retries a change that gets 429,
+  so undoing or redoing a bulk edit of a whole sheet finishes (more slowly) instead of stopping
+  half-way.
 - Encrypted backups: with `BACKUP_AGE_RECIPIENTS` set, every archive (on the server and
   off-site) is encrypted with age for a key the business holds (`...tar.gz.age`); the server
   keeps only the public key. `deploy/ctl.sh backup-key new|check` makes and checks keys,
