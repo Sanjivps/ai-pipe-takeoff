@@ -197,7 +197,13 @@ describe('provisional scales (print size not known)', () => {
     kind: 'plan',
     scale: s,
     reference: reference
-      ? { kind: 'enlarged', sheet: 'P1.1', view: null, items: 'all', note: null }
+      ? {
+          kind: 'enlarged',
+          sheet: 'P1.1',
+          view: null,
+          items: 'all',
+          note: 'Drawn enlarged on P1.1.',
+        }
       : null,
   });
 
