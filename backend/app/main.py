@@ -92,6 +92,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     auth_service.bootstrap_admin_from_env(settings)
     _warn_about_dev_origins(settings)
     recovered = jobs.recover_interrupted_jobs()
+    from .services import takeoff as takeoff_service
+
+    takeoff_service.PDF_EXPORT_CHILDREN.reopen()  # closed by a previous shutdown in this process
     log.info("%s %s started (data: %s, recovered jobs: %d)", APP_NAME, APP_VERSION, settings.DATA_DIR, recovered)
     # Project figures (measured pipe, approval) come from each project's takeoff: prepare them
     # in the background, and again whenever a project changes or an analysis ends.

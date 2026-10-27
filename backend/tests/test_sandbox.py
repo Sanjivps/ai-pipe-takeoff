@@ -299,6 +299,10 @@ def test_prestarted_spare_with_other_limits_or_hooks_is_not_used(tmp_path, monke
         assert runner.used_spares == 1 and str(pid) in marks.read_text().split()
     finally:
         runner.close()
+        if runner._prestart is not None:  # no spare carrying the hook outlives tmp_path
+            runner._prestart.join(30)
+        runner.close()
+        assert runner._spare is None
 
 
 def test_prestarted_close_stops_the_spare():
@@ -308,3 +312,35 @@ def test_prestarted_close_stops_the_spare():
     pid = runner._spare[0].pid
     runner.close()
     assert runner._spare is None and _gone(pid)
+
+
+def _children(name: str) -> list:
+    import multiprocessing as mp
+
+    return [p for p in mp.active_children() if p.name == f"{name}-child" and p.is_alive()]
+
+
+def test_prestarted_close_right_after_a_call_leaves_no_spare_starting_behind():
+    for _ in range(2):
+        runner = sandbox.Prestarted(name="closing")
+        runner.run(F.getpid, timeout=60)
+        runner.close()  # the refill thread is (usually) still starting the spare
+        thread = runner._prestart
+        if thread is not None:
+            thread.join(15)
+            assert not thread.is_alive()
+        assert runner._spare is None
+        deadline = time.monotonic() + 5
+        while _children("closing") and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert _children("closing") == []
+        runner.run(F.getpid, timeout=60)  # a closed runner still runs calls, without a spare
+        assert runner._prestart is thread and runner._spare is None
+    runner.reopen()  # an app started again in the same process keeps spares again
+    try:
+        runner.run(F.getpid, timeout=60)
+        assert _spare_ready(runner)
+    finally:
+        runner.close()
+        if runner._prestart is not None:
+            runner._prestart.join(15)

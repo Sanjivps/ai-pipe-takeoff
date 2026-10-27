@@ -669,6 +669,8 @@ class Prestarted:
         self.name, self.initializer, self.initargs = name, initializer, initargs
         self._lock = threading.Lock()
         self._spare: Optional[tuple[Worker, Limits, list]] = None
+        self._closed = False  # set by close(): no new spares after that
+        self._prestart: Optional[threading.Thread] = None  # the latest refill thread (tests)
         self.used_spares = 0  # calls that ran in a spare (tests, diagnostics)
 
     def _new(self, limits: Limits) -> Worker:
@@ -687,6 +689,9 @@ class Prestarted:
 
     def _refill(self, limits: Limits) -> None:
         def start() -> None:
+            with self._lock:
+                if self._closed:
+                    return
             worker = self._new(limits)
             hooks = list(CHILD_HOOKS)
             try:
@@ -696,11 +701,19 @@ class Prestarted:
                 worker.kill()
                 return
             with self._lock:
-                old, self._spare = self._spare, (worker, limits, hooks)
+                if self._closed:  # close() ran while the child was starting: do not keep it
+                    old = (worker, limits, hooks)
+                else:
+                    old, self._spare = self._spare, (worker, limits, hooks)
             if old is not None:
                 old[0].close(timeout=0.5)
 
-        threading.Thread(target=start, name=f"{self.name}-prestart", daemon=True).start()
+        with self._lock:
+            if self._closed:
+                return
+            thread = threading.Thread(target=start, name=f"{self.name}-prestart", daemon=True)
+            self._prestart = thread
+        thread.start()
 
     def run(self, fn: Callable[..., Any], *args: Any, timeout: float, limits: Limits = Limits(),
             **kwargs: Any) -> Any:
@@ -719,9 +732,16 @@ class Prestarted:
             worker.close(timeout=0.5)
             self._refill(limits)
 
-    def close(self) -> None:
-        """Stop the spare (it also exits by itself when the server process goes away)."""
+    def reopen(self) -> None:
+        """Keep spares again after :meth:`close` (an app started again in the same process)."""
         with self._lock:
+            self._closed = False
+
+    def close(self) -> None:
+        """Stop the spare and start no more (a spare exits by itself when the server process
+        goes away). A spare still starting is stopped as soon as it is up. Safe to call twice."""
+        with self._lock:
+            self._closed = True
             spare, self._spare = self._spare, None
         if spare is not None:
             spare[0].close(timeout=0.5)
