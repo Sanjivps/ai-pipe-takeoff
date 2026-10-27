@@ -148,7 +148,7 @@ jobs:
           TEST_POSTGRES_URL: postgresql+psycopg://estimator:pgtest@127.0.0.1:55432/estimator
         run: >-
           python -m pytest -o addopts="" -q -p no:cacheprovider -p tests.postgres_plugin
-          tests/test_migrations.py tests/test_auth.py tests/test_history_admin.py
+          tests/test_migrations.py tests/test_auth.py tests/test_history_admin.py tests/test_password_rules.py tests/test_quotas.py
 
   accuracy:
     name: Accuracy vs baseline

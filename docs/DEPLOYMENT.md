@@ -208,7 +208,7 @@ TEST_POSTGRES_URL=postgresql+psycopg://estimator:pgtest@127.0.0.1:55432/estimato
     tests/test_auth.py tests/test_orchestrator.py
 ```
 
-CI runs `test_migrations.py`, `test_auth.py` and `test_history_admin.py` this way against
+CI runs `test_migrations.py`, `test_auth.py`, `test_history_admin.py`, `test_password_rules.py` and `test_quotas.py` this way against
 PostgreSQL 17 (pull requests, the nightly run and `make ci`, which starts a throw-away PostgreSQL
 container).
 

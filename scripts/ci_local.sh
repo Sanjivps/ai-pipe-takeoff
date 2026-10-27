@@ -46,7 +46,7 @@ postgres_job() {
   for _ in $(seq 1 60); do docker exec "$name" pg_isready -U estimator >/dev/null 2>&1 && break; sleep 1; done
   (cd "$ROOT/backend" && TEST_POSTGRES_URL="postgresql+psycopg://estimator:pgtest@127.0.0.1:$port/estimator" \
     "$PY" -m pytest -o addopts="" -q -p no:cacheprovider -p tests.postgres_plugin \
-    tests/test_migrations.py tests/test_auth.py tests/test_history_admin.py) || ok=0
+    tests/test_migrations.py tests/test_auth.py tests/test_history_admin.py tests/test_password_rules.py tests/test_quotas.py) || ok=0
   docker stop "$name" >/dev/null 2>&1
   [ $ok = 1 ]
 }
