@@ -181,8 +181,12 @@ The fastest way through a sheet is the review queue:
 
 1. Click **Needs review** (or press **N**). The viewer zooms to the first item that needs
    review and opens it in the inspector, with the reason (for example *Size inferred, not
-   labeled*, *System not identified* or *Size differs from the fixture schedule (WCO): 4"
-   scheduled, 3" drawn*). Items drawn in an enlarged-plan area that is counted on another sheet
+   labeled*, *System not identified*, *No size* or *Size differs from the fixture schedule
+   (WCO): 4" scheduled, 3" drawn*). On a one-storey job the queue also holds the riser-diagram
+   items the takeoff counts: the drops behind the vertical pipe (a drop with no size or system,
+   or one read from a *DOWN WALL* keyed note) and the fittings shown only on the diagram. The
+   heights assumed for vertical pipe are not in the queue: enter them once under **Settings ›
+   Vertical pipe**. Items drawn in an enlarged-plan area that is counted on another sheet
    say so (*Reference only, counted on P1.1*), are dimmed in the items table and never read
    *Needs review*. The same goes for the strip of a plan beyond a **matchline** when the sheet
    that continues the plan is in the takeoff (a view titled *Beyond the matchline (see
