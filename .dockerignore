@@ -26,6 +26,9 @@ demo/
 **/venv
 frontend/dist
 frontend/coverage
+tools/dwg2dxf/bin/
+tools/dwg2dxf/obj/
+tools/dwg2dxf/out/
 **/__pycache__
 **/*.py[cod]
 **/.pytest_cache

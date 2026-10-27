@@ -14,7 +14,8 @@
 #   frontend   typecheck, lint, unit tests, production build; npm audit (high/critical in the
 #              shipped dependencies fails; the full report, tooling included, is informational)
 #   licences   third-party licence policy (no GPL/AGPL in the product)
-#   docker     builds the image (never pushed) and validates the production deploy kit
+#   docker     builds the image (never pushed, DWG converter included) and validates the production
+#              deploy kit
 #
 # Needs no secrets. Actions are pinned to release commits (the tag is in the comment).
 name: CI
@@ -78,8 +79,8 @@ jobs:
           out() { if hit "$2|$ci"; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"; }
           out backend  '^backend/'
           out frontend '^frontend/'
-          out deploy   '^(deploy/|Dockerfile|\.dockerignore|docker-compose|backend/requirements|frontend/package)'
-          out licences '^(backend/requirements|frontend/package|scripts/generate_licenses\.py|THIRD_PARTY_LICENSES\.md)'
+          out deploy   '^(deploy/|Dockerfile|\.dockerignore|docker-compose|backend/requirements|frontend/package|tools/)'
+          out licences '^(backend/requirements|frontend/package|tools/dwg2dxf/|Dockerfile|scripts/generate_licenses\.py|THIRD_PARTY_LICENSES\.md)'
           cat "$GITHUB_OUTPUT"
 
   backend:
@@ -278,6 +279,7 @@ jobs:
           done
           docker exec est python -c "import json, urllib.request; r = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health?deep=1', timeout=20)); print(json.dumps(r, indent=1)); assert r['checks']['database']['status'] == 'ok' and r['checks']['ocr']['status'] == 'ok'"
           docker exec est python -m app.db check
+          docker exec est python -m app.pipeline.dwg_convert --self-check
           docker exec -e BACKUP_DIR=/tmp/b est estimator-backup-loop once
           docker exec est sh -c 'cat /tmp/b/last-run.json && ls /tmp/b/estimator-backup-*.tar.gz'
           docker logs est 2>&1 | tail -20

@@ -19,7 +19,26 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-# ---------------------------------------------------------------- 2. runtime
+# ---------------------------------------------------------------- 2. DWG converter
+# estimator-dwg2dxf (tools/dwg2dxf: ACadSharp, MIT, on .NET, MIT): DWG uploads work out of the
+# box. Built on the build machine's own platform for the image's platform (no emulation), as
+# one self-contained file: the runtime image needs no .NET install.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.403 AS dwg2dxf
+ARG TARGETARCH
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+WORKDIR /src
+COPY tools/dwg2dxf/Dwg2Dxf.csproj tools/dwg2dxf/packages.lock.json tools/dwg2dxf/nuget.config \
+     tools/dwg2dxf/Program.cs tools/dwg2dxf/NOTICE.txt ./
+# Packages exactly as locked (versions and hashes in packages.lock.json), from nuget.org only.
+RUN --mount=type=cache,target=/root/.nuget/packages \
+    rid="linux-$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64)" \
+    && dotnet publish -c Release -r "$rid" -p:RestoreLockedMode=true -o /out \
+    && mkdir -p /out/doc \
+    && cp NOTICE.txt /out/doc/NOTICE.txt \
+    && cp /usr/share/dotnet/LICENSE.txt /out/doc/dotnet-LICENSE.txt \
+    && cp /usr/share/dotnet/ThirdPartyNotices.txt /out/doc/dotnet-ThirdPartyNotices.txt
+
+# ---------------------------------------------------------------- 3. runtime
 FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -38,6 +57,8 @@ COPY backend/requirements.txt backend/requirements-postgres.txt backend/requirem
 # Includes the optional PostgreSQL driver (DATABASE_URL=postgresql+psycopg://...) and the
 # optional Sentry client (active only when SENTRY_DSN is set).
 RUN pip install -r requirements-postgres.txt -r requirements-monitoring.txt
+COPY --from=dwg2dxf /out/estimator-dwg2dxf /usr/local/bin/estimator-dwg2dxf
+COPY --from=dwg2dxf /out/doc/ /usr/share/doc/estimator-dwg2dxf/
 COPY backend/app ./app
 # Database migrations: applied by the app at startup (app/db.py).
 COPY backend/alembic.ini ./alembic.ini
@@ -46,6 +67,8 @@ COPY backend/scripts/backup.py ./scripts/backup.py
 COPY deploy/backup/backup-loop.sh /usr/local/bin/estimator-backup-loop
 # OCR self-check: the bundled models load and read a test label (fails the build otherwise).
 RUN python -m app.pipeline.ocr_text
+# DWG self-check: a small drawing goes DXF -> DWG 2018 -> DXF through the converter.
+RUN python -m app.pipeline.dwg_convert --self-check
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 COPY THIRD_PARTY_LICENSES.md /app/THIRD_PARTY_LICENSES.md
 RUN useradd --create-home --uid 10001 estimator \

@@ -32,7 +32,22 @@ run() {  # run <job> <command...>
 skip() { RESULTS+=("skipped $1 ($2)"); }
 have_docker() { docker info >/dev/null 2>&1; }
 
+dwg_converter() {  # build tools/dwg2dxf for this machine when missing or older than its sources
+  local rid exe
+  rid=$("$PY" -c 'from app.pipeline.dwg_convert import runtime_id; print(runtime_id() or "")' 2>/dev/null) || rid=""
+  [ -n "$rid" ] || return 0
+  exe="$ROOT/tools/dwg2dxf/out/$rid/estimator-dwg2dxf"
+  if [ ! -x "$exe" ] || [ -n "$(find "$ROOT/tools/dwg2dxf" -maxdepth 1 -newer "$exe" \( -name '*.cs' -o -name '*.csproj' -o -name packages.lock.json \))" ]; then
+    if command -v dotnet >/dev/null || have_docker; then
+      "$ROOT/tools/dwg2dxf/build.sh" "$rid" >/dev/null || echo "(DWG converter build failed: its tests skip)"
+    else
+      echo "(no .NET SDK or Docker: the DWG converter tests skip)"
+    fi
+  fi
+}
+
 backend_job() {
+  (cd "$ROOT/backend" && dwg_converter)
   if grep -rnE '^\s*(import (fitz|pymupdf)|from (fitz|pymupdf)\b)' "$ROOT"/backend/{app,tests,scripts}; then
     echo "PyMuPDF (AGPL) must not be imported; use app.pipeline.pdf_engine (PDFium)"; return 1
   fi
@@ -95,6 +110,7 @@ docker_job() {
       sleep 2
     done
     docker exec "$name" python -c "import json, urllib.request; r = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health?deep=1', timeout=20)); assert r['checks']['database']['status'] == 'ok' and r['checks']['ocr']['status'] == 'ok', r; print('image healthy')"
+    docker exec "$name" python -m app.pipeline.dwg_convert --self-check
   )
 }
 

@@ -54,9 +54,6 @@ import logging
 import math
 import os
 import re
-import shutil
-import subprocess
-import tempfile
 import threading
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -64,6 +61,7 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 
 import numpy as np
 
+from . import dwg_convert
 from .types import BBox, PageData, ScaleInfo, Segment, Style, TextSpan, View, VPath
 
 log = logging.getLogger(__name__)
@@ -85,7 +83,7 @@ VECTOR_MIN_LINEWORK = 20
 #: Curves are flattened to this chord deviation, in display points.
 FLATTEN_TOL_PT = 0.25
 #: Seconds allowed for a DWG -> DXF conversion.
-DWG_CONVERT_TIMEOUT = 300
+DWG_CONVERT_TIMEOUT = dwg_convert.CONVERT_TIMEOUT_S
 
 CACHE_FORMAT = 2
 WIDTH_STEP = 0.05
@@ -110,10 +108,8 @@ WARN_MODEL_FIT = ("This drawing has no plot layouts, so model space is shown on 
 
 UNREADABLE_DXF = "The DXF file could not be read (it may be damaged). Export it again from your CAD program."
 EMPTY_DXF = "The DXF file has no drawing content. Check the file opens in your CAD program and upload it again."
-NO_DWG_CONVERTER = ("DWG files can’t be read here yet. Save the drawing as PDF or DXF from AutoCAD or Revit and "
-                    "upload that. An administrator can turn on DWG uploads by installing the ODA File Converter.")
-DWG_CONVERT_FAILED = ("The DWG file could not be converted. Save it as DXF or PDF from AutoCAD/Revit "
-                      "and upload that instead.")
+NO_DWG_CONVERTER = dwg_convert.NO_DWG_CONVERTER
+DWG_CONVERT_FAILED = dwg_convert.DWG_CONVERT_FAILED
 
 # feet per drawing unit, by $INSUNITS
 _FT_PER_UNIT: dict[int, float] = {
@@ -156,7 +152,7 @@ def extract_document(
 
     Same outputs and semantics as ``pdf_extract.extract_document`` (see the module
     docstring), plus ``out_dir/source.pdf`` with one page per sheet. A ``.dwg`` is first
-    converted to ``out_dir/source.dxf`` with the installed converter.
+    converted to ``out_dir/source.dxf`` (:mod:`app.pipeline.dwg_convert`).
 
     Raises:
         FileNotFoundError: ``cad_path`` does not exist.
@@ -243,53 +239,15 @@ def count_sheets(path: Path | str) -> int:
 
 
 def dwg_converter() -> Optional[tuple[str, str]]:
-    """The DWG -> DXF converter available on this server: ``("oda" | "libredwg", executable)``.
-
-    ``DWG_CONVERTER`` (path or command name) wins; else ``ODAFileConverter`` or LibreDWG's
-    ``dwg2dxf`` on PATH (and the ODA app's usual install locations).
-    """
-    configured = os.environ.get("DWG_CONVERTER", "").strip()
-    candidates: list[str] = [configured] if configured else []
-    candidates += ["ODAFileConverter", "dwg2dxf",
-                   "/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter",
-                   "/usr/bin/ODAFileConverter", "/usr/local/bin/ODAFileConverter"]
-    for c in candidates:
-        exe = shutil.which(c) or (c if os.path.isfile(c) and os.access(c, os.X_OK) else None)
-        if exe:
-            return ("oda" if "oda" in Path(exe).name.lower() else "libredwg", exe)
-        if c == configured:
-            log.warning("DWG_CONVERTER=%r is not an executable; looking for a converter on PATH", c)
-    return None
+    """The DWG -> DXF converter tried first on this server: ``("estimator" | "oda" | "libredwg", executable)``,
+    or None. See :mod:`app.pipeline.dwg_convert` (``DWG_CONVERTER`` overrides the search)."""
+    found = dwg_convert.find()
+    return found.as_tuple() if found else None
 
 
 def convert_dwg(dwg: Path, dest: Path) -> Path:
-    """Convert ``dwg`` to the DXF ``dest`` with the installed converter (``ValueError`` if none / failed)."""
-    found = dwg_converter()
-    if found is None:
-        raise ValueError(NO_DWG_CONVERTER)
-    kind, exe = found
-    try:
-        with tempfile.TemporaryDirectory(prefix="dwg-") as tmp:
-            tin, tout = Path(tmp) / "in", Path(tmp) / "out"
-            tin.mkdir()
-            tout.mkdir()
-            shutil.copyfile(dwg, tin / "drawing.dwg")
-            if kind == "oda":
-                cmd = [exe, str(tin), str(tout), "ACAD2018", "DXF", "0", "1", "*.DWG"]
-            else:
-                cmd = [exe, "-y", "-o", str(tout / "drawing.dxf"), str(tin / "drawing.dwg")]
-            subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                           timeout=DWG_CONVERT_TIMEOUT, check=False)
-            produced = [p for p in tout.iterdir() if p.suffix.lower() == ".dxf"]
-            if not produced or produced[0].stat().st_size == 0:
-                raise ValueError(DWG_CONVERT_FAILED)
-            shutil.move(str(produced[0]), str(dest))
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError(DWG_CONVERT_FAILED) from exc
-    except OSError as exc:
-        log.warning("DWG conversion failed", exc_info=True)
-        raise ValueError(DWG_CONVERT_FAILED) from exc
-    return dest
+    """Convert ``dwg`` to the DXF ``dest`` in a sandboxed converter process (``ValueError`` if none / failed)."""
+    return dwg_convert.convert(dwg, dest, timeout=DWG_CONVERT_TIMEOUT)
 
 
 def with_cad_views(cad_views: Sequence[View], detected: Sequence[View]) -> list[View]:

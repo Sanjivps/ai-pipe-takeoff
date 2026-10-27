@@ -92,9 +92,13 @@ def test_source_format_refusals(monkeypatch):
 
 
 def test_dwg_converter_detection(monkeypatch, tmp_path):
+    from app.pipeline import dwg_convert
+
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.delenv("DWG_CONVERTER", raising=False)
     monkeypatch.setattr(os.path, "isfile", lambda p: False)
+    monkeypatch.setattr(dwg_convert, "_repo_build", lambda: [])  # a tools/dwg2dxf build in this checkout
+    monkeypatch.setattr(dwg_convert, "ESTIMATOR_PATHS", ())
     assert dxf_extract.dwg_converter() is None
     monkeypatch.undo()
     exe = tmp_path / "ODAFileConverter"
