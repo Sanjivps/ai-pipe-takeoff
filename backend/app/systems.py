@@ -23,6 +23,9 @@ class System:
 # Sanitary is a muted brown, never an amber: amber (#B45309 warning, #F59E0B / #92400E
 # review mark) means "needs review" in the UI, and the review diamonds sit on sanitary pipe.
 # #624230 also stays apart from vent and gas under deuteranopia and protanopia.
+# Gas is a light mustard (#A28E42, hue about 93 degrees in CIELAB) well away from the sanitary
+# brown and the review ambers in hue and lightness (both near 55 degrees): the old #A16207
+# (70 degrees) read as a lighter sanitary on thin lines.
 # The frontend mirrors these in frontend/src/lib/systems.ts (FALLBACK_SYSTEMS).
 SYSTEMS: dict[str, System] = {
     s.code: s
@@ -35,7 +38,7 @@ SYSTEMS: dict[str, System] = {
         System("CW", "Domestic Cold Water", "water", "#2563EB", ("CW", "DCW", "COLD WATER", "T", "TP", "TRAP PRIMER", "PW")),
         System("HW", "Domestic Hot Water", "water", "#DC2626", ("HW", "DHW", "HOT WATER", "TW", "TEMPERED WATER", "TMW")),
         System("HWR", "Hot Water Return", "water", "#DB2777", ("HWR", "HWC", "RHW", "DHWR", "HOT WATER RETURN", "RECIRC")),
-        System("GAS", "Natural Gas", "gas", "#A16207", ("G", "NG", "GAS", "NATURAL GAS", "LPG", "MPG", "LP")),
+        System("GAS", "Natural Gas", "gas", "#A28E42", ("G", "NG", "GAS", "NATURAL GAS", "LPG", "MPG", "LP")),
         System("CD", "Condensate Drain", "drainage", "#0F766E", ("CD", "COND", "CONDENSATE", "D")),
         # Indirect drain: equipment / relief drains spilling over an air gap into a receptor
         # (never joined to the sanitary system); priced apart from waste pipe.
