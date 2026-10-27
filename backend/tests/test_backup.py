@@ -577,3 +577,23 @@ def test_backup_loop_schedule(tmp_path, now, every, at, expected):
     assert (int(seconds), when) == expected
     if every == "5":
         assert "bad BACKUP_INTERVAL_HOURS" in run.stderr
+
+
+def test_leftovers_of_a_killed_run_are_removed(data_dir, tmp_path):
+    import os
+
+    _populate(data_dir)
+    out = tmp_path / "b"
+    out.mkdir()
+    old_partial = out / "estimator-backup-20261020-023000.partial"  # a plain archive, killed mid-write
+    old_partial.write_bytes(b"plain")
+    old_check = out / (backup.DECRYPT_PREFIX + "abc")
+    old_check.mkdir()
+    (old_check / "x.tar.gz").write_bytes(b"plain")
+    fresh = out / "estimator-backup-20261027-023000.partial"  # another run, still going
+    fresh.write_bytes(b"busy")
+    for path in (old_partial, old_check):
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+    archive = backup.backup(out, quiet=True)
+    assert not old_partial.exists() and not old_check.exists()
+    assert fresh.exists() and archive.exists()

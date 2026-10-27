@@ -291,6 +291,7 @@ def backup(
     kind, location = _database()
     out_dir = out_dir.expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    remove_leftovers(out_dir)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     counts: dict[str, int] | None = None
 
@@ -413,13 +414,35 @@ def read_manifest(archive: Path) -> dict:
     return manifest
 
 
+DECRYPT_PREFIX = ".estimator-decrypt-"
+#: Left-overs of a backup or check that was killed (plain archives) older than this are removed.
+_STALE_S = 6 * 3600
+
+
 def _scratch_dir(near: Path) -> tempfile.TemporaryDirectory:
     """A private folder for a decrypted copy: beside ``near`` (same disk, usually roomier than
     /tmp in a container) when writable, else the system's temporary folder."""
     try:
-        return tempfile.TemporaryDirectory(prefix=".estimator-decrypt-", dir=near)
+        return tempfile.TemporaryDirectory(prefix=DECRYPT_PREFIX, dir=near)
     except OSError:
-        return tempfile.TemporaryDirectory(prefix="estimator-decrypt-")
+        return tempfile.TemporaryDirectory(prefix=DECRYPT_PREFIX.lstrip("."))
+
+
+def remove_leftovers(folder: Path, max_age_s: float = _STALE_S) -> list[Path]:
+    """Delete what a killed run left in ``folder``: unfinished archives (``*.partial``, possibly
+    unencrypted) and decrypted copies of a check (``.estimator-decrypt-*``), once older than
+    ``max_age_s`` (a run in progress is never that old)."""
+    removed = []
+    now = time.time()
+    for stale in [*folder.glob(f"{PREFIX}*.partial"), *folder.glob(DECRYPT_PREFIX + "*")]:
+        try:
+            if now - stale.stat().st_mtime < max_age_s:
+                continue
+            shutil.rmtree(stale) if stale.is_dir() else stale.unlink()
+            removed.append(stale)
+        except OSError:
+            continue
+    return removed
 
 
 def verify(archive: Path, *, quiet: bool = False, identity: Path | str | None = None) -> dict:
