@@ -205,6 +205,11 @@ class RenderOptions:
     #: its own little polyline along the arc, as on the client's print) or "path" (one
     #: polyline with a dash pattern). "" (default): no trap primers.
     curved_tubing: str = ""
+    #: that tubing's linetype: dash, gap (pt on the sheet). The default is the client's print
+    #: (dashes about 1.05 text heights, gaps about half a text height); a tight linetype (a gap
+    #: within the snap tolerance, e.g. (4, 2) or (7, 1.6)) tests tubing whose dashes the graph
+    #: joins by itself.
+    tubing_dash: tuple[float, float] = (7.0, 3.2)
     # Single-storey vertical pipe (Track H, synth/iso_nts.py); off by default.
     #: P1.1's isometric riser diagrams: "scale" (modelled in 3-D, drawn to proportion) or "nts" (every
     #: drop drawn the same length, floor-line ellipses, a VTR note, an AFF note and a DOWN WALL keyed note)

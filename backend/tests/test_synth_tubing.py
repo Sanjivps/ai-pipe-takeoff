@@ -3,7 +3,9 @@
 ``RenderOptions.curved_tubing`` adds two trap primers to P1.1's enlarged restroom plan: a 1/2"
 CW branch turning down at each primer and 1/2"T tubing curving from the primer to a floor drain,
 drawn in the trap-primer linetype. "dashes" draws every dash as its own little polyline along the
-arc (the client's print), "path" one polyline with a dash pattern. The rules were developed on the
+arc (the client's print), "path" one polyline with a dash pattern. ``RenderOptions.tubing_dash``
+sets the linetype: the client's 7/3.2 by default, and tight ones whose gaps are within the snap
+tolerance (4/2, 7/1.6, 3/1.5), where the graph itself joins the dashes. The rules were developed on the
 client's set; every variant here is scored through the whole pipeline and was not tuned on.
 """
 from __future__ import annotations
@@ -46,6 +48,13 @@ def test_option_is_off_by_default_and_adds_tubing_without_fittings():
     ("tub_c", "ARCH_D", {"curved_tubing": "dashes", "elbow_down_style": "c_center"}),
     ("tub_half", "ANSI_D", {"curved_tubing": "dashes", "scale": 0.5}),
     ("tub_exploded", "ARCH_D", {"curved_tubing": "path", "exploded": True}),
+    # tight linetypes: gaps within the snap tolerance (the graph joins the dashes by itself)
+    ("tub_tight_4_2", "ARCH_D", {"curved_tubing": "dashes", "tubing_dash": (4.0, 2.0)}),
+    ("tub_tight_7_16", "ARCH_D", {"curved_tubing": "dashes", "tubing_dash": (7.0, 1.6)}),
+    ("tub_tight_3_15", "ARCH_D", {"curved_tubing": "dashes", "tubing_dash": (3.0, 1.5)}),
+    ("tub_tight_path", "ARCH_D", {"curved_tubing": "path", "tubing_dash": (4.0, 2.0)}),
+    ("tub_tight_exploded", "ARCH_D", {"curved_tubing": "path", "exploded": True, "tubing_dash": (7.0, 1.6)}),
+    ("tub_tight_c", "ARCH_D", {"curved_tubing": "dashes", "elbow_down_style": "c_center", "tubing_dash": (4.0, 2.0)}),
 ])
 def test_tubing_is_traced_whole_with_no_fittings(tmp_path, name, size, opts):
     from fastapi.testclient import TestClient

@@ -420,7 +420,9 @@ def _join_touching_strokes(strokes: list[list[int]], spts: list[np.ndarray], gro
                            max_len: float) -> tuple[list[list[int]], list[np.ndarray]]:
     """Short strokes of one pen that continue each other end to start (touching within the
     join tolerance, turning gently, each end with that one partner) are one dash: a dashed
-    curve printed as loose straight pieces breaks every dash at the curve's vertices."""
+    curve printed as loose straight pieces breaks every dash at the curve's vertices. A chain
+    of such strokes longer than a dash (``max_len``) is a tight linetype's dashes, gaps within
+    the join tolerance: it is split where the strokes do not really touch."""
     m = len(strokes)
     if m < 2:
         return strokes, spts
@@ -437,6 +439,7 @@ def _join_touching_strokes(strokes: list[list[int]], spts: list[np.ndarray], gro
         O.append(b / max(float(np.hypot(*b)), 1e-9))
     O = np.asarray(O)
     cos_turn = math.cos(math.radians(DASH_TURN_DEG))
+    touch = 0.05 * tol.text
     partners: dict[int, list[int]] = {}
     for i, j in cKDTree(E).query_pairs(r=tol.join, output_type="ndarray").tolist():
         si, sj = short[i // 2], short[j // 2]
@@ -466,25 +469,34 @@ def _join_touching_strokes(strokes: list[list[int]], spts: list[np.ndarray], gro
                 break
             seen.add(o // 2)
             start, end_in = o // 2, o
-        # walk forward from its free end, collecting points in order
+        # walk forward from its free end, collecting the strokes in order
         cur_k, came = start, (end_in ^ 1) if end_in is not None else 2 * start
-        rows: list[int] = []
-        pts: list[np.ndarray] = []
+        walk: list[tuple[int, np.ndarray, float]] = []  # (stroke, points in order, gap before it)
         visited: set[int] = set()
+        gap = 0.0
         while cur_k not in visited:
             visited.add(cur_k)
             p = spts[short[cur_k]]
             exit_end = 2 * cur_k + 1 if came != 2 * cur_k + 1 else 2 * cur_k
             p = p if exit_end == 2 * cur_k + 1 else p[::-1]
-            pts.append(p if not pts else p[1:])
-            rows.extend(strokes[short[cur_k]])
+            walk.append((short[cur_k], p, gap))
             o = nxt.get(exit_end)
             if o is None:
                 break
+            gap = float(np.hypot(*(E[o] - E[exit_end])))
             cur_k, came = o // 2, o
         done.update(visited)
-        out_rows.append(rows)
-        out_pts.append(np.vstack(pts))
+        # longer than a dash: these are dashes of a tight linetype (gaps within the join
+        # tolerance), not one dash's pieces; only pieces that really touch are one dash
+        split = sum(seg_len[k] for k, _p, _g in walk) > max_len
+        parts: list[list[tuple[int, np.ndarray, float]]] = []
+        for item in walk:
+            if not parts or (split and item[2] > touch):
+                parts.append([])
+            parts[-1].append(item)
+        for part in parts:
+            out_rows.append([r for k, _p, _g in part for r in strokes[k]])
+            out_pts.append(np.vstack([p if i == 0 else p[1:] for i, (_k, p, _g) in enumerate(part)]))
     long_ = [k for k in range(m) if seg_len[k] > max_len or len(spts[k]) < 2]
     return out_rows + [strokes[k] for k in long_], out_pts + [spts[k] for k in long_]
 
@@ -509,9 +521,11 @@ def dash_curve_links(xy: np.ndarray, group: np.ndarray, path: np.ndarray,
     A chain that closes on itself or turns more than ``DASH_CHAIN_MAX_TURN_DEG`` in total (a
     dashed circle or outline) is not joined, nor one that never turns ``DASH_CHAIN_MIN_TURN_DEG``
     (a straight dashed line, drawn a little unevenly) or that curves tighter than
-    ``DASH_MIN_RADIUS_EM`` on average (a small symbol drawn dashed). Gaps whose dashes are collinear are
-    left to the collinear rules (they would only add joints there), gaps within the snap
-    tolerance to the graph (it joins such ends anyway).
+    ``DASH_MIN_RADIUS_EM`` on average (a small symbol drawn dashed). Every gap, however tight,
+    is a link of its chain (for the pattern, the turn and the radius), but gaps whose dashes are
+    collinear get no connector (the collinear rules join them; one would only add joints
+    there), nor gaps within the snap tolerance (the graph joins such ends anyway): a tight
+    linetype's chain has dashes (``member``) and no connectors at all.
 
     ``xy`` (n, 4) are straight strokes, ``group`` their pen, ``path`` their PDF path (strokes
     of one path that touch end to start form one dash; ``-1``: a stroke of its own).
@@ -580,11 +594,12 @@ def dash_curve_links(xy: np.ndarray, group: np.ndarray, path: np.ndarray,
             continue
         v = E[b] - E[a]
         g = float(np.hypot(*v))
-        if g <= tol.join:
-            continue  # touching: the graph snaps them anyway
-        v /= g
-        la, lb = float(O[a] @ v), float(-O[b] @ v)
         tn = float(O[a] @ -O[b])
+        if g > touch:
+            v /= g
+            la, lb = float(O[a] @ v), float(-O[b] @ v)
+        else:  # ends touching: the gap has no direction of its own (a tight gap is still a
+            la = lb = 1.0  # link of the chain, for the pattern and the turn; the graph snaps it)
         if la < cos_leave or lb < cos_leave or tn < cos_turn:
             continue
         # bends no tighter than the tubing radius here: the gap's turn and half of each
@@ -684,8 +699,9 @@ def dash_curve_links(xy: np.ndarray, group: np.ndarray, path: np.ndarray,
                 continue  # collinear: the collinear rules join it; within a snap: the graph does
             out.append((float(E[e][0]), float(E[e][1]), float(E[o][0]), float(E[o][1])))
             out_g.append(s_group[e // 2])
-    if not out:
+    if not member.any():
         return none
+    # (a chain whose every gap is within the snap needs no connector, but its dashes are tubing)
     return np.asarray(out, dtype=float).reshape(-1, 4), np.asarray(out_g, dtype=np.int64), member
 
 
@@ -866,6 +882,15 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     if len(pairs) and compatible is not None:
         pg = lines.group[pieces.line]
         pairs = pairs[compatible[pg[owner[pairs[:, 0]]], pg[owner[pairs[:, 1]]]]]
+    if len(pairs) and fixed_pieces is not None and fixed_pieces.any():
+        # pieces of a curve's dashes keep their length, except crumbs and the pieces where the
+        # curve meets other linework (tubing leaving a symbol snaps into it as before)
+        own = fixed_pieces[owner]
+        anchored = np.zeros(m, dtype=bool)
+        if (~own).any() and own.any():
+            near = cKDTree(pts_all[~own]).query(pts_all[own], distance_upper_bound=tol.snap)[0]
+            anchored[owner[own][np.isfinite(near)]] = True
+        pairs = _pairs_keeping_pieces(pairs, pts_all, owner, fixed_pieces & (L >= tol.join) & ~anchored)
     if len(pairs):
         mat = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(npts, npts))
         n_cl, cl = connected_components(mat, directed=False)
@@ -947,6 +972,45 @@ def build_graph(lines: Lines, pieces: Pieces, tol: Tolerances, group_rank: Optio
     graph = PipeGraph(node, edges, e_line, e_group, soft_only.copy())
     graph = _prune(graph, tol)
     return graph
+
+
+def _pairs_keeping_pieces(pairs: np.ndarray, pts: np.ndarray, owner: np.ndarray, fixed: np.ndarray) -> np.ndarray:
+    """The snapping pairs that never put two points of one ``fixed`` piece in one node.
+
+    Snapping is transitive: along tubing drawn in a tight linetype (dashes broken at the
+    curve's vertices into pieces shorter than the snap, gaps within it) every point is within
+    a snap of the next, and a whole stretch of the curve would collapse into one node, its
+    edges becoming long chords. Pairs are taken closest first (touching ends, then the gaps);
+    a pair of two fixed pieces' points that would join two clusters holding points of the same
+    fixed piece is left out, so every such piece keeps its length along the curve. Pairs with a
+    point of any other piece merge as before (the caller also leaves free the crumbs shorter
+    than the join tolerance and the pieces within a snap of other linework)."""
+    d = np.hypot(*(pts[pairs[:, 0]] - pts[pairs[:, 1]]).T)
+    order = np.lexsort((pairs[:, 1], pairs[:, 0], np.round(d, 6)))
+    parent = list(range(len(pts)))
+    held: dict[int, set[int]] = {i: {int(owner[i])} for i in range(len(pts)) if fixed[owner[i]]}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    keep = np.ones(len(pairs), dtype=bool)
+    for k in order.tolist():
+        i, j = int(pairs[k, 0]), int(pairs[k, 1])
+        a, b = find(i), find(j)
+        if a == b:
+            continue
+        ha, hb = held.get(a), held.get(b)
+        if fixed[owner[i]] and fixed[owner[j]] and ha and hb and not ha.isdisjoint(hb):
+            keep[k] = False
+            continue
+        parent[b] = a
+        if hb:
+            held[a] = (ha | hb) if ha else hb
+            del held[b]
+    return pairs[keep]
 
 
 def _close_elbow_gaps(pts: np.ndarray, n_end: int, end_piece: np.ndarray, moved_mask: np.ndarray,

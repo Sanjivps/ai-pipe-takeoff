@@ -2896,6 +2896,15 @@ class _Detector:
             edge = next(x for x in adj[nxt] if x != edge)
             cur = nxt
 
+    def _inside_tubing(self, nd: int) -> bool:
+        """``nd`` joins two edges of curved dashed tubing (a vertex of its curve, or two dashes
+        snapped together across a tight gap): tubing bends, it has no fitting there."""
+        tubing = getattr(self, "tubing_edge", None)
+        if tubing is None or not tubing.any():
+            return False
+        es = self.graph.adjacency()[nd]
+        return len(es) == 2 and bool(tubing[es[0]]) and bool(tubing[es[1]])
+
     def _tubing_ends_at_symbol(self, nd: int) -> bool:
         """Curved tubing ending on a symbol's strokes (a floor drain's grate bar): one tubing
         arm, every other arm a dead end within a text height. Tubing has no fitting there."""
@@ -2967,7 +2976,7 @@ class _Detector:
                 out.append(self._turn_fitting(kind, c, [(g.direction(e, nd), self._arm_run(e, nd)) for e in real],
                                               view))
                 continue
-            if self._tubing_ends_at_symbol(nd):
+            if self._tubing_ends_at_symbol(nd) or self._inside_tubing(nd):
                 continue
             es = self._without_symbol_stubs(nd, es)
             if len(es) == 4 and self._two_system_crossing(nd, es):
@@ -3086,9 +3095,13 @@ class _Detector:
         adj = g.adjacency()
         elen = g.edge_length()
         turn: dict[int, float] = {}
+        tubing_nodes: set[int] = set()
         for nd, es in enumerate(adj):
             if len(es) != 2 or nd in done or nd in getattr(self, "turns", {}) or self.edge_noise[es[0]] \
                     or self._tubing_ends_at_symbol(nd):
+                continue
+            if self._inside_tubing(nd):
+                tubing_nodes.add(nd)  # a vertex of curved dashed tubing (however it turns): no elbow
                 continue
             d0, d1 = g.direction(es[0], nd), g.direction(es[1], nd)
             defl = 180.0 - angle_deg(d0, d1)
@@ -3102,7 +3115,7 @@ class _Detector:
                 x = parent[x]
             return x
 
-        gentle: set[int] = set()
+        gentle: set[int] = set(tubing_nodes)
         self._elen = elen
         for nd in turn:
             for e in adj[nd]:

@@ -26,9 +26,10 @@ The synthetic generator draws the same conventions on whole sheets (RenderOption
 from __future__ import annotations
 
 import math
+from collections import Counter
 
 import numpy as np
-from collections import Counter
+import pytest
 
 from app.pipeline.pipe_network import detect_pipes
 from app.pipeline.types import PipeDetectionResult
@@ -329,6 +330,31 @@ def test_tubing_leaving_an_elbow_down_symbol_keeps_the_elbow_and_ends_quietly_at
     assert math.dist((f.x, f.y), c) < 1.5
     tubes = _tubing(res)
     assert len(tubes) == 2 and all(p.system == "CW" and p.size_in == 0.5 for p in tubes)
+
+
+@pytest.mark.parametrize("on, off", [(4.0, 2.0), (7.0, 1.6), (3.0, 1.5), (7.0, 1.0)])
+def test_tight_dash_gaps_are_tubing_too(on, off):
+    """A tubing linetype whose gaps are within the snap tolerance (2.5 pt at text height 7):
+    the graph joins the dashes by itself, so the chain needs no connector, but its dashes are
+    still tubing (``member``), and the run has no fittings at the vertices where the dashes
+    meet. Gaps at or under the join tolerance (3/1.5, 7/1.0) are dashes too, not one long
+    stroke."""
+    from app.pipeline.pipe_graph import Tolerances, dash_curve_links
+
+    tol = Tolerances.build(H, 2.5, 36.0, 6.0)  # the pipeline's defaults
+    assert off <= tol.snap
+    pb = PageBuilder()
+    length = _dashed(pb, _arc_pts((300, 400), 68, 150, 30), on=on, off=off)
+    xy = np.array([(s.x1, s.y1, s.x2, s.y2) for s in pb.segments])
+    path = np.array([s.path_id for s in pb.segments])
+    links, _g, member = dash_curve_links(xy, np.zeros(len(xy), np.int64), path, tol)
+    assert len(links) == 0 and member.all()
+    pb.add_line((100, 600), (400, 600), CW)
+    res = _run(pb, [label(pb, '1/2"T', (300, 322)), label(pb, '1"CW', (170, 594.4)), label(pb, '1"CW', (330, 594.4))])
+    assert _types(res) == Counter(), _types(res)
+    (tube,) = _tubing(res)
+    assert tube.system == "CW" and tube.size_in == 0.5
+    assert abs(_length(res) - 300 - length) < 0.02 * length
 
 
 def test_dashed_symbols_and_irregular_strokes_are_not_chained_as_tubing():

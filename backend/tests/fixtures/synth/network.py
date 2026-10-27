@@ -29,9 +29,6 @@ ANGLE_TOL = 12.0  # deg, tolerance for 90/45 classification
 C_SYMBOL_R = 1.7  # pt, radius of an elbow-down "C" (RenderOptions.elbow_down_style="c_center")
 TICK_OFFSET = 2.9  # pt from a fitting to the tick across its leg (RenderOptions.fitting_end_ticks)
 TICK_HALF = 1.4  # pt, half length of that tick
-#: trap-primer tubing linetype (RenderOptions.curved_tubing): dash, gap in pt (the client's
-#: print: dashes about 1.05 text heights, gaps about half a text height)
-TUBING_DASH = (7.0, 3.2)
 _KEY_DIGITS = 6
 
 
@@ -491,16 +488,17 @@ class Network:
 
     # ---------------------------------------------------------------- Track D conventions
     def _draw_tubing(self, cv: Canvas, pts: list[Pt], pieces: list[tuple[float, float]], pen) -> None:
-        """Curved tubing in the trap-primer linetype (``TUBING_DASH``). ``curved_tubing``
+        """Curved tubing in the trap-primer linetype (``RenderOptions.tubing_dash``). ``curved_tubing``
         'dashes': every dash its own little polyline following the curve (the client's
         print); 'path': one polyline stroked with the dash pattern (or, exploded, loose
         straight dash pieces)."""
-        dashed = type(pen)(pen.width, pen.color, TUBING_DASH, pen.layer)
+        pattern = tuple(float(x) for x in cv.opts.tubing_dash)
+        dashed = type(pen)(pen.width, pen.color, pattern, pen.layer)
         solid = type(pen)(pen.width, pen.color, (), pen.layer)
         for s0, s1 in pieces:
             sub = sub_polyline(pts, s0, s1)
             if cv.opts.curved_tubing == "dashes":
-                for dash in _dash_polylines(sub, TUBING_DASH):
+                for dash in _dash_polylines(sub, pattern):
                     cv.polyline(dash, solid)
             else:
                 cv.pipe(sub, dashed)
