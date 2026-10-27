@@ -11,7 +11,7 @@ import { itemReference } from '@/lib/referenceViews';
 
 import { describeEntries } from '../lib/commands';
 import type { AnyItem, ItemKey } from '../lib/items';
-import { formatLengthFtIn } from '../lib/measure';
+import { formatPipeLength, lengthIsProvisional } from '../lib/measure';
 import { awaitingVerification, needsReview } from '../lib/review';
 import { useViewerModel, useViewerServices } from '../state/context';
 import {
@@ -37,7 +37,7 @@ export function MultiInspector({
   keys: readonly ItemKey[];
 }) {
   const { actions, editor, readOnly = false } = useViewerServices();
-  const { reference, countsForReview } = useViewerModel();
+  const { reference, countsForReview, detail } = useViewerModel();
   const sizeId = useId();
   const typeId = useId();
 
@@ -61,7 +61,12 @@ export function MultiInspector({
   const referenceCount = entries.filter((e) => itemReference(reference, e.kind, e.item)).length;
   // Figures in tabular digits; the words stay in the text face ("reference-only").
   const summary: [string, string][] = [];
-  if (pipes.length > 0) summary.push([formatLengthFtIn(totalFt), 'of pipe']);
+  const provisional = pipes.some((p) => lengthIsProvisional(detail.sheet, p));
+  if (pipes.length > 0)
+    summary.push([
+      formatPipeLength(totalFt, provisional),
+      provisional ? 'of pipe (provisional)' : 'of pipe',
+    ]);
   if (flagged > 0)
     summary.push([formatInteger(flagged), flagged === 1 ? 'needs review' : 'need review']);
   if (referenceCount > 0) summary.push([formatInteger(referenceCount), 'reference-only']);

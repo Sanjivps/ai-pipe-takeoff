@@ -600,7 +600,7 @@ export function warningKind(text: string): WarningKind {
     )
   )
     return 'not_counted';
-  if (/\bno scale\b|scanned sheet/i.test(text)) return 'scale';
+  if (/\bno scale\b|scanned sheet|lengths (?:here )?are provisional/i.test(text)) return 'scale';
   return 'fix';
 }
 

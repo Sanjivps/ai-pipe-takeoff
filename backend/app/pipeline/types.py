@@ -145,6 +145,19 @@ class ScaleInfo:
     nts: bool = False  # explicitly "NOT TO SCALE" / "SCALE: NONE" (e.g. isometric risers)
     confidence: float = 0.0
     warning: Optional[str] = None  # e.g. "This page is 11x17, which is often a half-size print. …"
+    #: The print size is not known (a reduced print with no paper outline and no dimensions to
+    #: measure, or door swings that contradict the outline): ``pts_per_ft`` is a provisional
+    #: guess and every length measured with it is provisional until the estimator calibrates
+    #: or picks the print size.
+    needs_calibration: bool = False
+    #: The scale as printed on the sheet (the note's value at full size), kept where the value
+    #: in use depends on the print size (``needs_calibration``, or a print size the estimator
+    #: picked), so another print size can be picked.
+    printed_pts_per_ft: Optional[float] = None
+    #: Print sizes the estimator can pick from, largest factor first:
+    #: ``[{"label": "Half size (22 × 34)", "factor": 0.5}, ...]``
+    #: (``scale_views.print_size_options``); empty when the print size does not matter.
+    print_sizes: list[dict] = field(default_factory=list)
 
 
 @dataclass

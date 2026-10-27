@@ -92,6 +92,7 @@ __all__ = [
     "normalize_measure_text",
     "parse_dimension_text",
     "parse_scale_text",
+    "print_size_options",
     "primary_scale",
 ]
 
@@ -194,6 +195,13 @@ _NTS_RE = re.compile(
     r"|\bSCALE\s*[:=]?\s*(?:NONE|N/A)(?![A-Z])"
 )
 _AS_NOTED_RE = re.compile(r"\bAS\s+(?:NOTED|SHOWN|INDICATED)\b|\bVARIES\b")
+#: OCR reads a scale note's inch marks as ``*`` on some prints (``1/2* = 1'-0*``): before the
+#: ``=`` and after the feet-inches, a ``*`` that follows a digit is an inch mark.
+_STAR_INCH_RE = re.compile(r"(\d)\*(?=\s?=)|(\d' ?- ?\d{1,2})\*")
+
+
+def _star_inches(s: str) -> str:
+    return _STAR_INCH_RE.sub(lambda m: (m.group(1) or m.group(2)) + '"', s)
 _SCALE_LABEL_RE = re.compile(r"\bSCALE\b")
 
 
@@ -243,7 +251,7 @@ def parse_scale_text(text: str) -> Optional[ScaleInfo]:
     if not isinstance(text, str) or not text.strip():
         return None
     try:
-        s = normalize_measure_text(text)
+        s = _star_inches(normalize_measure_text(text))
     except Exception:  # noqa: BLE001 - unicode junk
         return None
     labelled = bool(_SCALE_LABEL_RE.search(s))
@@ -372,10 +380,13 @@ STANDARD_CAP_PT = 6.75
 REDUCED_TEXT_RATIO = 0.65
 
 
-def _reduced_print(s: ScaleInfo, cap: Optional[float], fmt: str) -> Optional[ScaleInfo]:
-    """The scale of a half-size print that has no dimensions to measure: the note's scale
-    halved when the lettering is far below standard CAD text height (3/32"), with a plain
-    warning and low confidence - the estimator confirms it by calibrating."""
+def _reduced_print(s: ScaleInfo, cap: Optional[float], fmt: str, width_pt: float, height_pt: float
+                   ) -> Optional[ScaleInfo]:
+    """A reduced print whose print size cannot be read (no paper outline, no dimensions to
+    measure, lettering far below standard CAD text height, 3/32"): the scale needs the
+    estimator. Lengths use half the printed scale meanwhile (the commonest reduction, so the
+    numbers stay usable), marked provisional (``needs_calibration``) with the print sizes the
+    estimator can pick from; nothing is confirmed until they calibrate or pick one."""
     if not s.pts_per_ft or cap is None or cap <= 0 or cap > REDUCED_TEXT_RATIO * STANDARD_CAP_PT:
         return None
     corrected = s.pts_per_ft * 0.5
@@ -384,13 +395,43 @@ def _reduced_print(s: ScaleInfo, cap: Optional[float], fmt: str) -> Optional[Sca
         s,
         pts_per_ft=corrected,
         source="inferred",  # from the lettering height, not measured from dimensions
-        confidence=0.45,
-        # the decision and the action first; why (the lettering, no dimensions) last
-        warning=(f"Looks like a half-size print ({fmt.replace('x', ' × ')}), so lengths use "
-                 f"{describe_scale(corrected)}, half the printed {stated}. Calibrate a known dimension, such as a "
-                 "door, to confirm. The lettering is smaller than on a full-size drawing and there are no "
-                 "dimensions to measure."),
+        confidence=0.3,
+        needs_calibration=True,
+        printed_pts_per_ft=s.pts_per_ft,
+        print_sizes=print_size_options(width_pt, height_pt),
+        # the state and the action first; why (the lettering, nothing to measure) last
+        warning=(f"Lengths here are provisional: the print size of this {fmt.replace('x', ' × ')} sheet is not "
+                 f"known. They use {describe_scale(corrected)}, half the printed {stated}, until you calibrate a "
+                 "known dimension, such as a door, or pick the print size. The lettering is smaller than on a "
+                 "full-size drawing, and there is no paper outline or dimension to measure."),
     )
+
+
+#: Sheets offered as "printed to fit the page" when the print size is not known (the common
+#: US sizes and the large ISO ones; sizes within 3 % of one already listed are left out).
+_PICKABLE_SHEETS = ("ARCH D", "ARCH E1", "ANSI E", "ARCH E", "ISO A1", "ISO A0")
+
+
+def print_size_options(width_pt: float, height_pt: float) -> list[dict]:
+    """The print sizes an estimator can pick for a page of ``width_pt`` x ``height_pt``,
+    largest factor first: full size, half size, and the large standard sheets printed to fit
+    the page (``{"label": "24 × 36 (ARCH D) fitted to the page", "factor": 0.4583}``)."""
+    try:
+        a, b = sorted((float(width_pt) / 72.0, float(height_pt) / 72.0))
+    except (TypeError, ValueError):
+        return []
+    if not (a > 0 and math.isfinite(b)):
+        return []
+    opts = [{"label": f"Full size ({a:.4g} × {b:.4g})", "factor": 1.0},
+            {"label": f"Half size ({2 * a:.4g} × {2 * b:.4g})", "factor": 0.5}]
+    by_name = {p.name: p for p in PAPER_SIZES}
+    for name in _PICKABLE_SHEETS:
+        p = by_name[name]
+        k = min(b / p.long_in, a / p.short_in)
+        if not 0.15 <= k < 0.97 or any(abs(k / o["factor"] - 1.0) <= 0.03 for o in opts):
+            continue
+        opts.append({"label": f"{p.label} fitted to the page", "factor": round(k, 4)})
+    return sorted(opts, key=lambda o: -o["factor"])
 
 
 def _half_size_warning(fmt: str) -> str:
@@ -458,6 +499,11 @@ FRAME_ASPECT_TOL = 0.01
 #: A sheet printed fit to the page reaches the page edges on the side it fills, up to a
 #: printer's unprintable margin (0.2 in); a border on the sheet itself sits further in.
 FIT_EDGE_PT = 14.4
+#: An outline this close to the page edges (on the side it fills) is flush: printed fit to
+#: the page. Between this and :data:`FIT_EDGE_PT` it may also be a full-size sheet's own
+#: border drawn close to the edge, so the reduction needs the lettering or the door swings
+#: to agree, else the estimator confirms the print size.
+FLUSH_EDGE_PT = 2.0
 #: Original lettering (cap height / 3/32") that agrees with a factor: 3/32" .. about 1/8".
 LETTERING_AGREES = (0.7, 1.45)
 #: ... and that rules a factor out (a factor of two away, either side).
@@ -477,6 +523,7 @@ class PrintReduction:
     page_format: str  # "11x17"
     lettering: Optional[float] = None  # original cap height / 3/32" at this factor
     agrees: list[str] = field(default_factory=list)
+    edge_gap: float = 0.0  # pt between the outline and the page edges on the side it fills
 
 
 def _paper_frame(xy: np.ndarray, width: float, height: float) -> Optional[BBox]:
@@ -1095,7 +1142,9 @@ class _ViewDetector:
             return None
         agrees = ["lettering"] if ratio is not None and LETTERING_AGREES[0] <= ratio <= LETTERING_AGREES[1] else []
         fmt = self.half or f"{self.W / 72.0:g}x{self.H / 72.0:g}"
-        return PrintReduction(factor=k, paper=paper, frame=frame, page_format=fmt, lettering=ratio, agrees=agrees)
+        gap = min(max(frame[0], self.W - frame[2]), max(frame[1], self.H - frame[3]))
+        return PrintReduction(factor=k, paper=paper, frame=frame, page_format=fmt, lettering=ratio, agrees=agrees,
+                              edge_gap=round(float(gap), 2))
 
     def arcs(self) -> np.ndarray:
         if self._arcs is None:
@@ -1143,17 +1192,26 @@ class _ViewDetector:
         fmt = red.page_format.replace("x", " × ")
         warning = (f"This {fmt} sheet is a {red.paper.label} drawing printed to fit the page (reduced to "
                    f"{k:.3f}), so lengths use {describe_scale(corrected)}, the printed {stated} × {k:.3f}.")
+        doubt = None
         if other is not None:
-            confidence = 0.35
-            warning += (f" But the door swings read 3'-0\" only at {other:.3f} of the printed scale: calibrate a "
-                        "known dimension before relying on the lengths.")
-        else:
-            confidence = min(0.9, 0.6 + 0.15 * len(checks))
-            if checks:
-                agreeing = {("lettering",): "The lettering height agrees.", ("door swings",): "The door swings agree.",
-                            ("lettering", "door swings"): "The lettering height and the door swings agree."}
-                warning += " " + agreeing[tuple(checks)]
-            warning += " Calibrate a known dimension, such as a door, to confirm."
+            # the outline and the doors disagree: the print size is not known
+            doubt = (f" But the door swings read 3'-0\" only at {other:.3f} of the printed scale, so lengths are "
+                     "provisional until you calibrate a known dimension or pick the print size.")
+        elif not checks and red.edge_gap > FLUSH_EDGE_PT:
+            # a border just inside the page edge can be a full-size sheet's own; nothing confirms it
+            doubt = (" But the outline sits just inside the page edge, as a full-size sheet's border can, and neither "
+                     "the lettering nor the door swings confirm the reduction, so lengths are provisional until you "
+                     "calibrate a known dimension or pick the print size.")
+        if doubt is not None:
+            return replace(s, pts_per_ft=corrected, source="inferred", confidence=0.35, warning=warning + doubt,
+                           needs_calibration=True, printed_pts_per_ft=s.pts_per_ft,
+                           print_sizes=print_size_options(self.W, self.H))
+        confidence = min(0.9, 0.6 + 0.15 * len(checks))
+        if checks:
+            agreeing = {("lettering",): "The lettering height agrees.", ("door swings",): "The door swings agree.",
+                        ("lettering", "door swings"): "The lettering height and the door swings agree."}
+            warning += " " + agreeing[tuple(checks)]
+        warning += " Calibrate a known dimension, such as a door, to confirm."
         return replace(s, pts_per_ft=corrected, source="inferred", confidence=round(confidence, 2), warning=warning)
 
     def excluded(self, L: TextLine) -> bool:
@@ -1703,7 +1761,7 @@ class _ViewDetector:
                 if framed is not None:
                     return framed
                 if self.half:
-                    reduced = _reduced_print(s, self.cap_height(), self.half)
+                    reduced = _reduced_print(s, self.cap_height(), self.half, self.W, self.H)
                     if reduced is not None:
                         return reduced
             s = _reconcile(s, measured, self.half, self.reduction() if measured is not None else None)
@@ -1737,6 +1795,9 @@ class _ViewDetector:
             if s.pts_per_ft:
                 m = self.measured(da)
                 framed = self._frame_scale(s, da) if m is None and s.source == "text" else None
+                if framed is None and m is None and s.source == "text" and self.half:
+                    # the same rule as a titled view's: a reduced print of unknown size is provisional
+                    framed = _reduced_print(s, self.cap_height(), self.half, self.W, self.H)
                 s = framed if framed is not None else _reconcile(s, m, self.half,
                                                                   self.reduction() if m is not None else None)
             kind = kind_for(bool(s.pts_per_ft))

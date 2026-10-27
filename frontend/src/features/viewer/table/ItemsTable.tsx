@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import type { FittingOut, FixtureOut, ItemKind, PipeOut } from '@/api/types';
+import type { FittingOut, FixtureOut, ItemKind, PipeOut, SheetOut } from '@/api/types';
 import {
   Button,
   Switch,
@@ -40,7 +40,7 @@ import { cn } from '@/lib/cn';
 import { itemReference, referenceLabel, type ReferenceRule } from '@/lib/referenceViews';
 
 import { itemKey, type AnyItem, type ItemKey } from '../lib/items';
-import { formatLengthFtIn } from '../lib/measure';
+import { formatLengthFtIn, formatPipeLength, lengthIsProvisional } from '../lib/measure';
 import { emptySheetNote } from '../lib/sheetSummary';
 import {
   awaitingVerification,
@@ -84,6 +84,7 @@ function useColumns(
   kind: ItemKind,
   counts: (entry: AnyItem) => boolean,
   reference: ReferenceRule | undefined,
+  sheet: Pick<SheetOut, 'scale' | 'views'>,
 ): Column[] {
   const vocab = useVocabulary();
   return useMemo(() => {
@@ -154,7 +155,13 @@ function useColumns(
               return (
                 <>
                   {p.existing ? <ExistingMark /> : null}
-                  {formatLengthFtIn(p.length_ft)}
+                  {lengthIsProvisional(sheet, p) ? (
+                    <span title="Provisional: the sheet’s print size isn’t confirmed">
+                      {formatPipeLength(p.length_ft, true)}
+                    </span>
+                  ) : (
+                    formatLengthFtIn(p.length_ft)
+                  )}
                 </>
               );
             },
@@ -205,7 +212,7 @@ function useColumns(
           statusCol,
         ];
     }
-  }, [kind, vocab, counts, reference]);
+  }, [kind, vocab, counts, reference, sheet]);
 }
 
 const isUnknown = (code: string | null | undefined) =>
@@ -326,7 +333,7 @@ export function ItemsTable() {
   const selection = useViewer((s) => s.selection);
   const hideReference = useViewer((s) => s.hideReference);
   const tableHeight = useViewer((s) => s.tableHeight);
-  const columns = useColumns(tab, model.countsForReview, model.reference);
+  const columns = useColumns(tab, model.countsForReview, model.reference, model.detail.sheet);
   const [sort, setSort] = useState<{ key: SortKey; dir: Exclude<SortDirection, false> } | null>(
     null,
   );

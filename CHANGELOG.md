@@ -47,6 +47,13 @@ commit.
   `deploy/ctl.sh upgrade --no-checkout` does (backup first) instead of stopping
   (`deploy/ctl.sh up --upgrade`).
 - With `PUBLIC_ORIGIN` set, the CSRF check no longer trusts `X-Forwarded-Host`.
+- A sheet whose print size can't be told (a reduced print with no paper outline or dimensions,
+  with or without view titles; door swings that contradict the outline; or an outline just
+  inside the page edge that nothing confirms) no longer settles on a guess: the viewer shows
+  *Print size not known*, the scale is *Provisional*, its lengths show as *≈* and the takeoff
+  lists the sheet under *Sheets need their scale* until the estimator calibrates or picks the
+  print size (**Pick print size**: full size, half size or a larger sheet fitted to the page,
+  one click for every view, undoable). Exports print such a scale as *… (provisional)*.
 
 ### Fixed
 - Two fixture schedules drawn side by side without rules are read as two tables (their headers
@@ -56,6 +63,8 @@ commit.
 - Keyboard focus lands on the sheet's heading when the viewer opens.
 - Repeated sign-ins to a deactivated account add one *Failed sign-in* line to the Activity per
   15 minutes instead of one per try.
+- A scale note whose inch marks the text reader reads as `*` (`SCALE: 1/2* = 1'-0*`) is read
+  as a scale instead of leaving the view unscaled.
 
 ### Security
 - Stronger password rules: new passwords need at least 12 characters (`PASSWORD_MIN_LENGTH`) and

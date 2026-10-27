@@ -175,7 +175,8 @@ def fitted(opts: RenderOptions, w_sheet: float, h_sheet: float) -> RenderOptions
     if opts.rotation:
         raise ValueError("fit-to-page prints are drawn unrotated")
     pw, ph = PRINT_PAPER[opts.print_to]
-    k = min(pw / w_sheet, ph / h_sheet)
+    m = opts.print_margin_pt
+    k = min((pw - 2.0 * m) / w_sheet, (ph - 2.0 * m) / h_sheet)
     return replace(opts, scale=k, offset=((pw - w_sheet * k) / 2.0, (ph - h_sheet * k) / 2.0))
 
 

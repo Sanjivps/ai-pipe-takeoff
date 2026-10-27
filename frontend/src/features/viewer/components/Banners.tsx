@@ -1,16 +1,21 @@
 /**
  * One-line notices above the canvas: a scanned (image-only) sheet (or, when it is left out of
- * the takeoff, just that), analysis in progress, and analysis failed. Each says what it means for the estimator and offers the next step; the
- * scanned notice keeps its longer explanation behind "Details" and can be dismissed per
- * sheet (remembered in this browser).
+ * the takeoff, just that), a scale whose print size is not known (lengths provisional),
+ * analysis in progress, and analysis failed. Each says what it means for the estimator and
+ * offers the next step; the scanned notice keeps its longer explanation behind "Details" and
+ * can be dismissed per sheet (remembered in this browser).
  */
-import { CircleAlert, ImageIcon, Info, X } from 'lucide-react';
+import { CircleAlert, ImageIcon, Info, RulerDimensionLine, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import type { SheetOut } from '@/api/types';
 import { Popover, PopoverContent, PopoverTrigger, Spinner } from '@/components/ui';
 import { cn } from '@/lib/cn';
+
+import { scaleMatters, sheetHasProvisionalScale } from '../lib/measure';
+import { revealScaleSection } from '../lib/scaleSection';
+import { useViewerServices } from '../state/context';
 
 const DISMISS_KEY = 'estimator.viewer.scanBanner.';
 
@@ -148,9 +153,52 @@ function NotInTakeoffBanner({ sheet }: { sheet: SheetOut }) {
   );
 }
 
+/**
+ * The print size isn't known (a reduced print with no paper outline or dimensions): lengths on
+ * the sheet are provisional until the estimator calibrates or picks the print size. Not
+ * dismissible: it goes when the scale is confirmed.
+ */
+function ProvisionalScaleBanner() {
+  const { actions, store, readOnly = false } = useViewerServices();
+  const pickPrintSize = () => {
+    // The Scale section is in the sheet panel, which shows with nothing selected.
+    store.set({ selection: new Set() });
+    requestAnimationFrame(() => requestAnimationFrame(() => void revealScaleSection()));
+  };
+  return (
+    <Bar
+      tone="warning"
+      icon={<RulerDimensionLine />}
+      actions={
+        readOnly ? undefined : (
+          <>
+            <button
+              type="button"
+              className={LINK}
+              onClick={() => actions.setTool('calibrate')}
+              aria-keyshortcuts="K"
+            >
+              Calibrate
+            </button>
+            <button type="button" className={LINK} onClick={pickPrintSize}>
+              Pick print size
+            </button>
+          </>
+        )
+      }
+    >
+      <span className="font-medium">Print size not known.</span> Lengths on this sheet are
+      provisional until the scale is confirmed.
+    </Bar>
+  );
+}
+
 export function SheetBanners({ sheet }: { sheet: SheetOut }) {
   return (
     <>
+      {sheet.status === 'ready' && scaleMatters(sheet) && sheetHasProvisionalScale(sheet) ? (
+        <ProvisionalScaleBanner />
+      ) : null}
       {sheet.is_raster ? (
         sheet.included ? (
           <ScannedBanner key={sheet.id} sheet={sheet} />

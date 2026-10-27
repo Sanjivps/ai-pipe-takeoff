@@ -193,6 +193,15 @@ describe('labels and chips', () => {
     expect(scaleChip(scale({ pts_per_ft: 9, source: 'inferred' })).hint).toMatch(
       /lettering size.*Calibrate to confirm/,
     );
+    // The print size is not known: provisional until the estimator confirms it.
+    const provisional = scaleChip(
+      scale({ pts_per_ft: 9, source: 'inferred', needs_calibration: true, printed_pts_per_ft: 18 }),
+    );
+    expect(provisional).toMatchObject({ label: '1/8" = 1\'-0" (provisional)', tone: 'warning' });
+    // ... once picked (calibrated) it is a plain scale again
+    expect(
+      scaleChip(scale({ pts_per_ft: 9, source: 'calibrated', printed_pts_per_ft: 18 })),
+    ).toMatchObject({ label: '1/8" = 1\'-0"', tone: 'ok' });
   });
 
   it('flags a view whose numeric scale carries a warning and is not calibrated', () => {

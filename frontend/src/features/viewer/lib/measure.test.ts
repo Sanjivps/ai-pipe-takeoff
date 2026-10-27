@@ -7,12 +7,17 @@ import {
   calibrationPtsPerFt,
   describeScale,
   formatLengthFtIn,
+  formatPipeLength,
   halfSizeFormat,
   lengthFtAt,
+  lengthIsProvisional,
   presetFor,
+  printSizeChoices,
+  scaleIsProvisional,
   scaleNeedsAttention,
   SCALE_PRESETS,
   scaleAt,
+  sheetHasProvisionalScale,
   viewAt,
 } from './measure';
 
@@ -169,5 +174,80 @@ describe('scaleNeedsAttention', () => {
     const none = scale({ pts_per_ft: null, text: null, source: 'none' });
     expect(scaleNeedsAttention({ scale: none, sheet_type: 'plan' })).toBe(true);
     expect(scaleNeedsAttention({ scale: none, sheet_type: 'riser' })).toBe(false);
+  });
+});
+
+describe('provisional scales (print size not known)', () => {
+  const sizes = [
+    { label: 'Full size (11 × 17)', factor: 1 },
+    { label: 'Half size (22 × 34)', factor: 0.5 },
+  ];
+  const guess: ScaleOut = {
+    ...scale(9),
+    source: 'inferred',
+    needs_calibration: true,
+    printed_pts_per_ft: 18,
+    print_sizes: sizes,
+  };
+  const view = (id: number, s: ScaleOut, reference = false): ViewOut => ({
+    id,
+    bbox: [0, 0, 600, 600],
+    title: 'PLAN',
+    number: null,
+    kind: 'plan',
+    scale: s,
+    reference: reference
+      ? {
+          kind: 'enlarged',
+          sheet: 'P1.1',
+          view: null,
+          items: 'all',
+          note: 'Drawn enlarged on P1.1.',
+        }
+      : null,
+  });
+
+  it('is provisional until calibrated, never when not to scale', () => {
+    expect(scaleIsProvisional(guess)).toBe(true);
+    expect(scaleIsProvisional({ ...guess, source: 'calibrated' })).toBe(false);
+    expect(scaleIsProvisional({ ...guess, nts: true })).toBe(false);
+    expect(scaleIsProvisional(scale(9))).toBe(false);
+    expect(scaleIsProvisional(null)).toBe(false);
+  });
+
+  it('marks the lengths measured with a provisional view or sheet scale', () => {
+    const sheet = makeSheet({ scale: scale(18), views: [view(1, guess), view(2, scale(18))] });
+    expect(lengthIsProvisional(sheet, { view_id: 1, length_ft: 12 })).toBe(true);
+    expect(lengthIsProvisional(sheet, { view_id: 2, length_ft: 12 })).toBe(false);
+    expect(lengthIsProvisional(sheet, { view_id: null, length_ft: 12 })).toBe(false);
+    expect(lengthIsProvisional(sheet, { view_id: 1, length_ft: null })).toBe(false);
+    // no view: the sheet's scale
+    expect(lengthIsProvisional(makeSheet({ scale: guess }), { view_id: null, length_ft: 3 })).toBe(
+      true,
+    );
+    expect(formatPipeLength(12.25, true)).toBe(`≈ ${formatLengthFtIn(12.25)}`);
+    expect(formatPipeLength(12.25, false)).toBe(formatLengthFtIn(12.25));
+    expect(formatPipeLength(null, true)).toBe(formatLengthFtIn(null));
+  });
+
+  it('flags the sheet for a counted view only', () => {
+    expect(sheetHasProvisionalScale(makeSheet({ views: [view(1, guess)] }))).toBe(true);
+    expect(sheetHasProvisionalScale(makeSheet({ views: [view(1, guess, true)] }))).toBe(false);
+    expect(sheetHasProvisionalScale(makeSheet({ scale: guess }))).toBe(true);
+  });
+
+  it('lists the print sizes with the scale each gives, and the one picked', () => {
+    const open = printSizeChoices(makeSheet({ scale: guess, views: [] }));
+    expect(open.provisional).toBe(true);
+    expect(open.current).toBeNull();
+    expect(open.choices.map((c) => [c.label, c.ptsPerFt])).toEqual([
+      ['Full size (11 × 17)', 18],
+      ['Half size (22 × 34)', 9],
+    ]);
+    const picked = printSizeChoices(
+      makeSheet({ scale: { ...guess, source: 'calibrated', needs_calibration: false } }),
+    );
+    expect(picked).toMatchObject({ provisional: false, current: 0.5 });
+    expect(printSizeChoices(makeSheet()).choices).toEqual([]);
   });
 });

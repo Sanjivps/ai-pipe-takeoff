@@ -826,8 +826,8 @@ _SMALL_PIPE_SYSTEMS = frozenset({"CW", "HW", "HWR", "GAS", "CD", "RL", "ID", "NP
 
 #: An architectural scale note as a scan reads it: marks lost or read as degree signs.
 _SCAN_SCALE_RE = re.compile(
-    r"^(?P<pre>SCALE\s*:?\s*)?(?P<paper>\d{1,2}/\d{1,2}|\d{1,2}(?: \d/\d)?)\s*[\"'°]*\s*=\s*"
-    r"(?P<ft>\d{1,3})\s*[\"'°]*\s*-\s*(?P<inch>\d{1,2})\s*[\"'°]*$")
+    r"^(?P<pre>SCALE\s*:?\s*)?(?P<paper>\d{1,2}/\d{1,2}|\d{1,2}(?: \d/\d)?)\s*[\"'°*]*\s*=\s*"
+    r"(?P<ft>\d{1,3})\s*[\"'°*]*\s*-\s*(?P<inch>\d{1,2})\s*[\"'°*]*$")
 
 
 def repair_scale_text(text: str) -> str:

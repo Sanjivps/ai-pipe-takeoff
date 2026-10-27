@@ -194,6 +194,9 @@ PRINT_VARIANTS: dict[str, Variant] = {v.name: v for v in [
             print_to=None),
     _fitted("print_arch_e1_dims", "ARCH_E1", "print_arch_e1 with the dimension strings (measured scale first).",
             dimensions=True),
+    _fitted("print_arch_e1_margin", "ARCH_E1", "print_arch_e1 printed with a 0.12\" printer margin: the outline sits "
+            "just inside the page edge, as a full-size sheet's border can; the lettering confirms the reduction.",
+            print_margin_pt=8.64),
     _fitted("print_arch_e1_outlined", "ARCH_E1", "print_arch_e1 with every glyph a filled outline (read with OCR).",
             outlined=True, sheets=("MP1.0", "P1.0A", "P1.1")),
     _fitted("print_arch_e1_raster", "ARCH_E1", "print_arch_e1 flattened to 200 dpi grayscale scans.",

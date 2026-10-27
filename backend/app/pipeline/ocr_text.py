@@ -1217,8 +1217,9 @@ _L_FOR_I_RE = re.compile(r"(?<=[A-Z])l|l(?=[A-Z])")
 #: Doubled inch / foot marks after a number (``2"''V``) are one inch mark.
 _QUOTE_RUN_RE = re.compile(r"(?<=\d)[\"']{2,}")
 _DEGREE_INCH_RE = re.compile(r"(?<=\d)°(?=\s?[A-Z(])")
-#: ... and in scale notes: ``1/4° = 1'-0°`` -> ``1/4" = 1'-0"`` (before '=', after feet-inches).
-_DEGREE_SCALE_RE = re.compile(r"(?<=\d)°(?=\s?=)|(?<=\d'-\d)°|(?<=\d' -\d)°|(?<=\d'-\d\d)°")
+#: ... and in scale notes: ``1/4° = 1'-0°`` or ``1/2* = 1'-0*`` -> ``1/4" = 1'-0"`` (before '=',
+#: after feet-inches).
+_DEGREE_SCALE_RE = re.compile(r"(?<=\d)[°*](?=\s?=)|(?<=\d'-\d)[°*]|(?<=\d' -\d)[°*]|(?<=\d'-\d\d)[°*]")
 #: An improper fraction before an inch mark is a mixed number with its space lost:
 #: 11/2" -> 1 1/2", 21/2" -> 2 1/2", 15/8" -> 1 5/8".
 _MIXED_RE = re.compile(r"(?<![\d/.])(\d)(\d)/(\d{1,2})(?=\")")

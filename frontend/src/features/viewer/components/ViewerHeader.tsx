@@ -47,7 +47,6 @@ import {
   Tooltip,
 } from '@/components/ui';
 import { formatInteger } from '@/lib/format';
-import { prefersReducedMotion } from '@/lib/motion';
 import { sheetLabel } from '@/lib/sheetLabel';
 import { cn } from '@/lib/cn';
 
@@ -56,12 +55,14 @@ import {
   scaleMatters,
   scaleNeedsAttention,
   scaleShortText,
+  sheetHasProvisionalScale,
 } from '../lib/measure';
 import { adjacentSheets } from '../lib/sheetNav';
 import { displayTitle } from '../lib/text';
 import { groupSheets, needsReview, SHEET_GROUPS } from '@/features/projects/sheetModel';
 import { ScaleCard } from '../inspector/ScaleCard';
 import { SCALE_SECTION_ID } from '../inspector/SheetPanel';
+import { revealScaleSection } from '../lib/scaleSection';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
 import { useJobProgress } from '../state/useJobProgress';
@@ -260,26 +261,17 @@ function ScaleChip({ sheet }: { sheet: SheetOut }) {
   const warn = scaleMatters(sheet) && scaleNeedsAttention(sheet);
   const viewWarn = warn && !sheet.scale.warning && Boolean(text);
   const source =
-    text && !notToScale && (sheet.scale.source === 'measured' || sheet.scale.source === 'inferred')
-      ? sheet.scale.source === 'inferred'
-        ? 'Estimated'
-        : 'Measured'
-      : null;
+    text && !notToScale && sheetHasProvisionalScale(sheet)
+      ? 'Provisional'
+      : text &&
+          !notToScale &&
+          (sheet.scale.source === 'measured' || sheet.scale.source === 'inferred')
+        ? sheet.scale.source === 'inferred'
+          ? 'Estimated'
+          : 'Measured'
+        : null;
 
-  const showSection = () => {
-    const section = document.getElementById(SCALE_SECTION_ID);
-    if (!section) return false;
-    // Scroll only the inspector's own list (scrollIntoView would also move the full-screen
-    // workspace, which must stay put).
-    const list = section.parentElement;
-    if (list) {
-      const top =
-        list.scrollTop + section.getBoundingClientRect().top - list.getBoundingClientRect().top;
-      list.scrollTo?.({ top, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-    }
-    section.focus({ preventScroll: true });
-    return true;
-  };
+  const showSection = revealScaleSection;
 
   const chip = (
     <button

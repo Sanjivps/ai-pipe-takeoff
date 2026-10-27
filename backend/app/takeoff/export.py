@@ -49,6 +49,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from app import pdfdraw, timefmt
 from app.pipeline import pdf_engine
+from app.pipeline.scale_views import describe_scale
 from app.schemas import FittingOut, FixtureOut, PipeOut, SheetOut, Takeoff, TakeoffLine
 from app.schemas_views import REPEAT_VIEW_KINDS
 from app.systems import RISER_TYPE, SYSTEMS
@@ -59,6 +60,16 @@ from app.takeoff.report import ApprovalStamp, approval_stamp
 __all__ = ["CSV_COLUMNS", "MarkedPage", "add_items_tab", "csv_columns", "to_csv", "to_marked_pdf", "to_xlsx"]
 
 log = logging.getLogger(__name__)
+
+
+def provisional_scale_text(scale: Any) -> Optional[str]:
+    """``1/8" = 1'-0" (provisional)`` for a scale whose print size is not confirmed (its
+    lengths are provisional), else None."""
+    ppf = getattr(scale, "pts_per_ft", None)
+    if not getattr(scale, "needs_calibration", False) or getattr(scale, "nts", False) or not ppf:
+        return None
+    return f"{describe_scale(float(ppf))} (provisional)"
+
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _FALLBACK_COLOR = "#6B7280"
@@ -719,7 +730,8 @@ def _write_sheet_index(ws: Worksheet, t: Takeoff, sheets: Sequence[SheetOut], la
         for s in sheets:
             label = labels[s.id]
             qty = takeoff_qty.get(label, {}) if s.included else {}
-            scale = s.scale.text or ("NTS" if s.scale.nts else ("Calibrated" if s.scale.source == "calibrated" else ""))
+            scale = provisional_scale_text(s.scale) or s.scale.text or (
+                "NTS" if s.scale.nts else ("Calibrated" if s.scale.source == "calibrated" else ""))
             notes = "; ".join(s.warnings[:3])
             if s.is_raster:
                 notes = "Scanned (raster) sheet" + (f"; {notes}" if notes else "")
@@ -1603,8 +1615,8 @@ class _PageMarker:
         st = self.stats
         label = self.mp.title_label
         title = f"{label} — {sheet.title}" if sheet.title else label
-        scale = sheet.scale.text or ("calibrated" if sheet.scale.source == "calibrated" else
-                                     ("NTS" if sheet.scale.nts else "not set"))
+        scale = provisional_scale_text(sheet.scale) or sheet.scale.text or (
+            "calibrated" if sheet.scale.source == "calibrated" else ("NTS" if sheet.scale.nts else "not set"))
         n_fit = sum(st.fittings.values())
         runs = f"{st.runs} {'pipe' if st.runs == 1 else 'pipes'}"
         pipe = f"Pipe {_lf(st.pipe_ft)} LF ({runs})"

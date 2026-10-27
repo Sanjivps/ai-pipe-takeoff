@@ -326,14 +326,29 @@ in the sheet's *to check* list and the **Scale** section what it did:
   to fit the page), the original paper size is recognized from its proportions and the scale
   is reduced by the true factor, for example *This 11 × 17 sheet is a 30 × 42 (ARCH E1)
   drawing printed to fit the page (reduced to 0.367)*. It also says whether the lettering
-  height and the door swings agree. When they don't, it says so and asks you to calibrate.
-- **When there is no outline** (many scans, or a page that is the sheet itself) and the page
-  is a common half-size format, it assumes **half size**, at low confidence: *Looks like a
-  half-size print … Calibrate a known dimension, such as a door, to confirm.*
+  height and the door swings agree.
+- **When the print size can't be told** (no outline and no dimensions to measure on a
+  half-size format with small lettering, many scans among them; door swings that contradict
+  the outline; or an outline just inside the page edge that nothing confirms), the app does
+  not decide for you. The sheet shows a banner, **Print size not known. Lengths on this sheet
+  are provisional until the scale is confirmed**, the scale chip says *Provisional*, and every
+  length measured there shows with **≈** (`≈ 12'-3"`) in the items table, the inspector and the
+  hover card. Meanwhile the lengths use a provisional scale, so the numbers stay usable: half
+  the printed scale when there is no outline, or the outline's reduction when the door swings or
+  the page edge leave it unconfirmed.
+  Confirm it either way:
+  - **Calibrate** from a known dimension (the banner's **Calibrate**, or **K**), or
+  - **Pick print size** (the banner, or the **Scale** section): *Full size*, *Half size
+    (22 × 34)* or a larger sheet printed to fit the page (*24 × 36 (ARCH D)*, *30 × 42 (ARCH
+    E1)* …), each with the scale it gives. One click sets every view on the sheet (each from
+    its own printed scale) and is undoable; you can pick another size later.
 
-Either way the scale is a reasoned guess until you confirm it. Always check one dimension per
-sheet (a door, a dimension string, a grid spacing) before you trust the lengths, and calibrate
-when it is off.
+  Until then the takeoff's **Before you export** list keeps the sheet under *Sheets need their
+  scale*, and the Excel and PDF exports print the scale as *… (provisional)*.
+
+The scale is a reasoned guess until you confirm it. Always check one dimension per sheet (a
+door, a dimension string, a grid spacing) before you trust the lengths, and calibrate when it
+is off.
 
 **Not-to-scale views** (isometric risers, details) are recognized and never measured from the
 drawing: their pipe shows *Not to scale* and the takeoff's checklist names them. On a

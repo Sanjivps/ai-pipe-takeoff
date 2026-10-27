@@ -1,8 +1,10 @@
 /**
  * The sheet's scale: what it is and where it came from, any warning (missing, half-size
  * print), the scale of every drawing view with its own source and warning, one-click
- * presets, and the way into two-point calibration (for the sheet or one view). Used in the
- * sheet panel and in the header's scale popover.
+ * presets, and the way into two-point calibration (for the sheet or one view). When the print
+ * size is not known (a reduced print with no paper outline), the scale is provisional: the
+ * card leads with calibration and offers the print sizes to pick from. Used in the sheet
+ * panel and in the header's scale popover.
  */
 import { RulerDimensionLine, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
@@ -16,10 +18,13 @@ import {
   halfSizeFormat,
   isNotToScaleSheet,
   presetFor,
+  printSizeChoices,
   SCALE_PRESETS,
   SCALE_SOURCE_LABEL,
+  scaleIsProvisional,
   scaleMatters,
   scaleShortText,
+  sheetHasProvisionalScale,
   viewScaleNeedsAttention,
 } from '../lib/measure';
 import { displayTitle } from '../lib/text';
@@ -28,6 +33,8 @@ import { useViewerServices } from '../state/context';
 /** The scale's source in plain words; an estimate on a scan says what to do about it. */
 function sourceText(sheet: SheetOut): string {
   const s = sheet.scale;
+  if (scaleIsProvisional(s))
+    return 'Provisional: the print size isn’t known. Calibrate or pick the print size.';
   if (s.source === 'inferred') return 'Estimated from the lettering size. Calibrate to confirm.';
   return SCALE_SOURCE_LABEL[s.source];
 }
@@ -82,7 +89,9 @@ function ViewScaleRow({
         {' · '}
         {view.scale.nts
           ? 'marked on the drawing'
-          : SCALE_SOURCE_LABEL[view.scale.source].toLowerCase()}
+          : scaleIsProvisional(view.scale)
+            ? 'provisional'
+            : SCALE_SOURCE_LABEL[view.scale.source].toLowerCase()}
       </p>
       {view.scale.warning && view.scale.warning !== sheetWarning ? (
         <p
@@ -134,6 +143,72 @@ function ScaleWarning({ text }: { text: string }) {
   );
 }
 
+/**
+ * "What size was this sheet printed at?": the print sizes the server offers, each with the
+ * scale it gives. Picking one sets every view whose scale depends on the print size (undoable).
+ */
+function PrintSizePicker({
+  sheet,
+  provisional,
+  onDone,
+}: {
+  sheet: SheetOut;
+  provisional: boolean;
+  onDone?: () => void;
+}) {
+  const { editor } = useViewerServices();
+  const [pending, setPending] = useState(false);
+  const { choices, current } = printSizeChoices(sheet);
+  if (choices.length === 0) return null;
+  const pick = (label: string, factor: number, ptsPerFt: number) => {
+    setPending(true);
+    void editor
+      .applyScale(
+        sheet,
+        { print_factor: factor },
+        {
+          title: `Print size set to ${label}`,
+          description: `Lengths use ${describeScale(ptsPerFt) ?? 'the new scale'}.`,
+        },
+      )
+      .finally(() => setPending(false));
+    onDone?.();
+  };
+  return (
+    <div>
+      <p className="mb-1.5 text-xs font-medium text-ink-muted">
+        {provisional ? 'Or pick the print size' : 'Print size'}
+      </p>
+      <ul className="flex flex-col gap-1" role="group" aria-label="Print sizes">
+        {choices.map((c) => (
+          <li key={c.factor}>
+            <button
+              type="button"
+              disabled={pending}
+              aria-pressed={current === c.factor}
+              onClick={() => pick(c.label, c.factor, c.ptsPerFt)}
+              className={cn(
+                'focus-ring flex w-full items-baseline justify-between gap-2 rounded border px-2 py-1.5 text-left text-xs transition-colors duration-fast disabled:opacity-50',
+                current === c.factor
+                  ? 'border-accent bg-accent-subtle font-medium text-accent-fg'
+                  : 'border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink',
+              )}
+            >
+              <span className="min-w-0">{c.label}</span>
+              <span className="num shrink-0 text-ink-subtle">{describeScale(c.ptsPerFt)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {provisional ? (
+        <p className="mt-1.5 text-xs text-ink-subtle">
+          The scale shown on each choice is for the main plan; every view is set the same way.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => void }) {
   const { actions, controller, store, editor, readOnly = false } = useViewerServices();
   const [pending, setPending] = useState(false);
@@ -148,6 +223,10 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
   // calibration and never let a preset look verified.
   const scanned = sheet.is_raster;
   const halfSize = halfSizeFormat(sheet.width, sheet.height);
+  // The print size isn't known: every length on the sheet is provisional until the estimator
+  // calibrates or picks the print size, so calibration leads.
+  const provisional = sheetHasProvisionalScale(sheet);
+  const leadCalibrate = scanned || provisional;
   const missing = !s.nts && !s.pts_per_ft && !notToScale;
   // Off the takeoff with nothing measured (a legend, a cover sheet): no warnings, the scale
   // can still be set to measure here.
@@ -193,7 +272,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
   const calibrate = (
     <Button
       size="sm"
-      variant={scanned && matters ? 'primary' : 'secondary'}
+      variant={leadCalibrate && matters ? 'primary' : 'secondary'}
       fullWidth
       leftIcon={<RulerDimensionLine />}
       onClick={() => startCalibration()}
@@ -204,7 +283,7 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
         decorative
         className={cn(
           'ml-auto',
-          scanned &&
+          leadCalibrate &&
             matters &&
             '[&_kbd]:border-white/30 [&_kbd]:bg-white/10 [&_kbd]:text-white [&_kbd]:shadow-none',
         )}
@@ -323,9 +402,10 @@ export function ScaleCard({ sheet, onDone }: { sheet: SheetOut; onDone?: () => v
         </button>
       ) : (
         <>
-          {scanned ? calibrate : null}
+          {leadCalibrate ? calibrate : null}
+          <PrintSizePicker sheet={sheet} provisional={provisional} onDone={onDone} />
           {presets}
-          {scanned ? null : calibrate}
+          {leadCalibrate ? null : calibrate}
         </>
       )}
     </div>
