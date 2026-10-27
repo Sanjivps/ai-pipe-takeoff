@@ -668,6 +668,13 @@ if sys.platform.startswith("linux"):
             fh.write("1000")
     except OSError:
         pass
+    try:  # killed with the server (PR_SET_PDEATHSIG survives the exec below)
+        import ctypes
+        ctypes.CDLL(None).prctl(1, 9)
+    except Exception:
+        pass
+    if os.getppid() != lim["parent"]:
+        sys.exit(70)
 os.execv(sys.argv[2], sys.argv[2:])
 """
 
@@ -687,8 +694,8 @@ def run_program(cmd: list[str], *, timeout: float, limits: Limits = Limits(), en
 
     The program (``cmd[0]``, an executable path) starts in its own process group with the
     :class:`Limits` applied before it runs (no core dumps, file size, CPU seconds -- the
-    timeout times the CPUs when not given --, on Linux ``RLIMIT_AS`` and the OOM-killer
-    preference). The parent watches it like a :class:`Worker` call: past ``timeout`` seconds
+    timeout times the CPUs when not given --, on Linux ``RLIMIT_AS``, the OOM-killer
+    preference and death with the server process). The parent watches it like a :class:`Worker` call: past ``timeout`` seconds
     (:class:`ChildTimedOut`), above ``limits.memory_mb`` resident (:class:`ChildOutOfMemory`)
     or when the current job is stopped (:class:`Stopped`) the whole group is killed. A
     program that exits, with any status, returns a :class:`ProgramResult`; one killed by a
@@ -701,7 +708,7 @@ def run_program(cmd: list[str], *, timeout: float, limits: Limits = Limits(), en
     if not limits.cpu_seconds:
         limits = dataclasses.replace(limits, cpu_seconds=max(1, math.ceil(timeout)) * max(1, os.cpu_count() or 1))
     spec = json.dumps({"file_mb": limits.file_mb, "cpu_seconds": limits.cpu_seconds,
-                       "address_space_mb": limits.address_space_mb})
+                       "address_space_mb": limits.address_space_mb, "parent": os.getpid()})
     launcher = [sys.executable, "-I", "-S", "-c", _LAUNCHER, spec]
     token = current_token()
     with tempfile.TemporaryFile() as err:
