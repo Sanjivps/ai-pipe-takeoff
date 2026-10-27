@@ -143,7 +143,7 @@ be reactivated.
 | `DISPLAY_TIMEZONE` | `America/Chicago` | Time zone of the dates in exports, approval stamps and messages (IANA name, e.g. `America/Denver`, `UTC`). Stored times stay UTC. |
 | `SESSION_DAYS` | `14` | Sessions end after this many days without use. |
 | `SESSION_MAX_DAYS` | `30` | ...and at the latest this many days after signing in (absolute lifetime). `0` = no absolute limit. |
-| `PASSWORD_MIN_LENGTH` | `12` | Shortest new password (8-128). Raising it asks people with a shorter password for a new one at their next sign-in. |
+| `PASSWORD_MIN_LENGTH` | `12` | Shortest new password (8-128). Raising it asks people with a shorter password for a new one at their next sign-in. Generated temporary passwords are 16 characters, or this length when it is higher. |
 | `PASSWORD_CHECK_COMMON` | `true` | Turn down passwords on the bundled common/leaked-password list. |
 | `PASSWORD_BLOCKED_WORDS` | empty | Words a password may not be, alone or with numbers and symbols added (comma-separated): the company's name, its town. |
 | `API_READS_PER_MINUTE`, `API_WRITES_PER_MINUTE` | `3000`, `300` | Requests per minute per signed-in account and server process (`0` = no limit); 429 with `Retry-After` over it. |

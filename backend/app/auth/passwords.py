@@ -22,6 +22,8 @@ from pathlib import Path
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
+from app.config import get_settings
+
 #: The default minimum; the install's own is ``Settings.PASSWORD_MIN_LENGTH``.
 MIN_LENGTH = 12
 #: The lowest minimum an install may configure.
@@ -150,5 +152,18 @@ def password_problem(
     return None
 
 
-def temporary_password(length: int = 16) -> str:
-    return "".join(secrets.choice(_TEMP_ALPHABET) for _ in range(length))
+#: Shortest generated temporary password (longer when the install's minimum is higher).
+TEMP_LENGTH = 16
+
+
+def temporary_password(length: int | None = None) -> str:
+    """A random password from an easy-to-read alphabet, at least ``TEMP_LENGTH`` characters and
+    never shorter than the install's ``PASSWORD_MIN_LENGTH``, so it always passes the rule."""
+    if length is None:
+        length = max(TEMP_LENGTH, get_settings().PASSWORD_MIN_LENGTH)
+    length = min(max(int(length), MIN_LENGTH_FLOOR), MAX_LENGTH)
+    while True:
+        candidate = "".join(secrets.choice(_TEMP_ALPHABET) for _ in range(length))
+        # A random string of this length is practically never a run or a repeat; checked anyway.
+        if not (_is_run(candidate.lower()) or _is_repeat(candidate.lower())):
+            return candidate

@@ -200,6 +200,41 @@ def test_admin_created_and_reset_accounts_are_temporary():
         assert len(created["temporary_password"]) == 16
 
 
+@pytest.mark.parametrize("min_length", [24, 128])
+def test_temporary_passwords_meet_a_raised_minimum(monkeypatch, capsys, min_length):
+    """Adding, resetting from the Users page and resetting from the shell all generate a temporary
+    password at least as long as PASSWORD_MIN_LENGTH, so none of them is refused by the rule."""
+    from app.auth import cli
+
+    monkeypatch.setenv("PASSWORD_MIN_LENGTH", str(min_length))
+    reset_settings()
+    long_phrase = ("the quick brown fox jumps over a lazy dog while seven grey herons wade through "
+                   "the reeds and a kettle whistles somewhere down the lane past midnight")
+    admin = {**ADMIN, "password": long_phrase[:max(min_length, 30)]}
+    with _client() as c:
+        assert c.post("/api/auth/setup", json=admin).status_code == 201
+        r = c.post("/api/users", json={"email": "sam@example.com", "name": "Sam", "role": "estimator"})
+        assert r.status_code == 201, r.text
+        temp = r.json()["temporary_password"]
+        assert len(temp) == min_length
+        assert passwords.password_problem(temp, email="sam@example.com", name="Sam", min_length=min_length) is None
+
+        r = c.patch(f"/api/users/{r.json()['user']['id']}", json={"reset_password": True})
+        assert r.status_code == 200, r.text
+        temp = r.json()["temporary_password"]
+        assert len(temp) == min_length
+        assert passwords.password_problem(temp, email="sam@example.com", name="Sam", min_length=min_length) is None
+
+    capsys.readouterr()
+    assert cli.main(["reset-password", "sam@example.com"]) == 0
+    temp = capsys.readouterr().out.rsplit("Temporary password: ", 1)[1].strip()
+    assert len(temp) == min_length
+    assert passwords.password_problem(temp, email="sam@example.com", name="Sam", min_length=min_length) is None
+    with _client() as c:
+        r = c.post("/api/auth/login", json={"email": "sam@example.com", "password": temp})
+        assert r.status_code == 200 and r.json()["password_change_reason"] == "temporary"
+
+
 # ------------------------------------------------------------------------ session lifetime
 
 def _age_session(days: float, *, idle_hours: float = 2) -> None:
