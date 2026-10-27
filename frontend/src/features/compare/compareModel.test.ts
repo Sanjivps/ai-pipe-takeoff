@@ -7,6 +7,7 @@ import {
   formatDifference,
   formatPct,
   groupRows,
+  leftOutText,
   mappingProblem,
   notComparedSummary,
   rowsCompared,
@@ -19,7 +20,7 @@ import {
   toleranceForm,
   toleranceSummary,
 } from './compareModel';
-import { makeComparisonRow, makeSettings } from './testData';
+import { makeComparison, makeComparisonRow, makeSettings } from './testData';
 import type { WorksheetMapping } from './types';
 
 const rows = [
@@ -231,5 +232,23 @@ describe('tolerances', () => {
       '6 left out: 4 subtotal rows, 2 labor and pricing',
     );
     expect(notComparedSummary(3, {})).toBe('3 left out');
+  });
+});
+
+describe('leftOutText', () => {
+  it('says what of the takeoff the pipe and fitting totals leave out', () => {
+    const c = makeComparison({
+      left_out_vertical_ft: 166,
+      left_out_vertical_items: 11,
+      left_out_couplings: 0,
+    });
+    expect(leftOutText(c, 'pipe')).toBe(
+      '+166.0 LF of vertical pipe not compared (the manual takeoff lists none)',
+    );
+    expect(leftOutText(c, 'fitting')).toBe(
+      '+11 riser-diagram fittings and VTRs not compared (the manual takeoff lists none)',
+    );
+    expect(leftOutText(c, 'fixture')).toBeNull();
+    expect(leftOutText(makeComparison(), 'pipe')).toBeNull();
   });
 });

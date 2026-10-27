@@ -245,6 +245,11 @@ class Comparison(BaseModel):
     pipe_agreement_pct: Optional[float] = None
     count_agreement_pct: Optional[float] = None
     not_compared: list[ManualLine] = Field(default_factory=list)
+    #: Takeoff quantities left out because the manual takeoff lists nothing to compare them with:
+    #: vertical pipe read from riser diagrams (LF), their fittings and VTRs (EA), calculated couplings.
+    left_out_vertical_ft: float = 0.0
+    left_out_vertical_items: int = 0
+    left_out_couplings: int = 0
     takeoff_warnings: list[str] = Field(default_factory=list)
     correction: Optional[CorrectionEffort] = None
     acceptance: list[AcceptanceCheck] = Field(default_factory=list)
