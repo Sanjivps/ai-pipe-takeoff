@@ -18,7 +18,8 @@ commit.
 
 - Trap-primer tubing drawn as separate dashes along a curve is now traced as one pipe (with no
   fittings along it), so the 1/2" tubing from a trap primer to its floor drains is in the
-  takeoff instead of a few loose dashes.
+  takeoff instead of a few loose dashes. This holds for tight linetypes too (short gaps the
+  drawing's snap tolerance already closes), which no longer get false bends along the curve.
 - A shutoff valve drawn right next to other valves (its symbol touching theirs) is now found.
 - An unlabelled 45 degree pipe from a drain up to a vent header on a plan is read as vent, not
   as the drain's size and system.
