@@ -24,7 +24,9 @@ commit.
   takeoff line that still needs data is now in the queue. On the client's set: 20 → 33 items.
 - Water hammer arresters are a fixture type of their own (*Water hammer arrester*), read from the
   schedule or legend wording, instead of *Other* flagged *Type not identified*; the Compare tab
-  reads manual arrester lines. Re-analyze a set to retype its arresters.
+  reads manual arrester lines. Re-analyze a set to retype its arresters. A WHA tag alone does not
+  make an arrester: where the schedule calls WHA a wall hydrant, it is typed as a hose bibb / wall
+  hydrant, and with AI reading on, the schedule or legend description outranks the model's guess.
 - The comparison report's *items flagged for review* is the takeoff's own count.
 
 ## [1.0.0] - 2026-10-26

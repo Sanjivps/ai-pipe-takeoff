@@ -708,7 +708,15 @@ def test_normalize_system_with_legend_aliases():
     [("WC-1", "", None, "water_closet"), ("P-1", "FLOOR-MOUNTED WATER CLOSET", "other", "water_closet"),
      ("P-1", "", None, "other"), ("FS", "FLOOR SINK 12X12", None, "floor_sink"), ("JS", "", None, "mop_sink"),
      ("X1", "THERMOSTATIC MIXING VALVE", None, "mixing_valve"), ("EWC", "", "drinking_fountain", "drinking_fountain"),
-     ("WH-1", "", "not_a_code", "water_heater")],
+     ("WH-1", "", "not_a_code", "water_heater"),
+     # The description outranks the model's proposal when they disagree; WHA is a wall hydrant on some sets.
+     ("WHA", "WALL HYDRANT, TYPE A", "arrester", "hose_bibb"),
+     ("WHA", "HOSE BIBB, KEYED", "arrester", "hose_bibb"),
+     ("WHA", "WATER HAMMER ARRESTER, PDI A", "arrester", "arrester"),
+     ("WHA", "SHOCK ARRESTER", None, "arrester"),
+     ("WHA", None, None, "other"),
+     ("FS-1", "FLOOR SINK WITH TRAP PRIMER", "floor_sink", "floor_sink"),
+     ("P-2", "WALL-HUNG LAVATORY", "sink", "lavatory")],
 )
 def test_infer_fixture_type(tag, desc, proposed, expected):
     assert llm.infer_fixture_type(tag, desc, proposed) == expected

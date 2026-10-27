@@ -1245,13 +1245,19 @@ _AMBIGUOUS_TAGS = frozenset({"P", "S", "V", "L", "U", "SS"})  # 'P-1' is usually
 
 
 def infer_fixture_type(tag: str | None, description: str | None = None, proposed: str | None = None) -> str:
-    """Best FIXTURE_TYPES code from (validated model proposal, description keywords, tag)."""
-    if proposed in FIXTURE_TYPES and proposed != "other":
-        return str(proposed)
+    """Best FIXTURE_TYPES code from (validated model proposal, description keywords, tag).
+
+    The schedule or legend description outranks the model: when its keywords name fixture types and
+    the proposal is none of them, the first keyword's type wins (a model may type WHA as an arrester
+    from the tag alone while the schedule calls it a WALL HYDRANT). A proposal that one of the
+    keywords agrees with stands ("FLOOR SINK WITH TRAP PRIMER" proposed as floor_sink).
+    """
     desc = (description or "").upper()
-    for phrase, code in _FIXTURE_KEYWORDS:
-        if phrase in desc:
-            return code
+    named = [code for phrase, code in _FIXTURE_KEYWORDS if phrase in desc]
+    if proposed in FIXTURE_TYPES and proposed != "other" and (not named or proposed in named):
+        return str(proposed)
+    if named:
+        return named[0]
     base = re.split(r"[-\s(]", (tag or "").upper().strip(), maxsplit=1)[0].rstrip(".0123456789")
     if base and base not in _AMBIGUOUS_TAGS and base in TAG_TO_FIXTURE:
         return TAG_TO_FIXTURE[base]
@@ -1342,7 +1348,7 @@ Drawing conventions you know:
 - Piping system codes and the label abbreviations that map to them:
 {systems}
   W and S both mean sanitary waste; T / TP (trap primer) is cold water; CWS/CWR are condenser water, never domestic CW.
-- Fixture and equipment tags appear in ovals, circles or hexagons (WC, LV, FD, WCO, EWC, JS, SINK, WH, ET, HU, RP, TS, TMV, DCV); numbered variants such as WC-1 or P-1 refer to schedule rows. WHA (water hammer arrester) is fixture type "arrester"; TS (time switch) and RTU / AHU / EF (HVAC equipment) tags are not plumbing fixtures: use fixture type "other" for them. RP may be a reduced-pressure backflow preventer or a recirculation pump; let the fixture schedule decide. Fixture type codes:
+- Fixture and equipment tags appear in ovals, circles or hexagons (WC, LV, FD, WCO, EWC, JS, SINK, WH, ET, HU, RP, TS, TMV, DCV); numbered variants such as WC-1 or P-1 refer to schedule rows. WHA usually means a water hammer arrester (fixture type "arrester") but is a wall hydrant on some sets: type it from the schedule or legend description ("arrester" for a water hammer or shock arrester, "hose_bibb" for a wall hydrant) and use "other" when there is no description. TS (time switch) and RTU / AHU / EF (HVAC equipment) tags are not plumbing fixtures: use fixture type "other" for them. RP may be a reduced-pressure backflow preventer or a recirculation pump; let the fixture schedule decide. Fixture type codes:
 {fixtures}
 - Vent piping is usually dashed; water and waste piping solid and heavier; architectural background thin and light. Keyed-note numbers in circles or hexagons, revision clouds, delta triangles, grid bubbles and room tags are not pipes or fixtures.
 - Sheets carry plan views with a scale such as 1/4" = 1'-0" and isometric riser diagrams marked SCALE: NONE or NTS.
