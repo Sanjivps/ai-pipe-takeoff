@@ -183,6 +183,12 @@ def test_reads_the_scope_examples():
         ("ROOF DRAIN", "EA", "fixture", None, None, "roof_drain"),
         ('4" ROOF DRAIN', "LF", "pipe", "STORM", 4.0, None),  # in LF it is the storm pipe
         ("EWC-2", "EA", "fixture", None, None, "drinking_fountain"),
+        # a combination waste and vent system is sanitary pipe, not a combination wye
+        ('4" COMBINATION WASTE & VENT', "LF", "pipe", "SAN", 4.0, None),
+        ('3" Combination waste and vent - PVC', "LF", "pipe", "SAN", 3.0, None),
+        ('4" COMBO WASTE & VENT', "LF", "pipe", "SAN", 4.0, None),
+        ('4" x 2" COMBINATION', "EA", "fitting", None, 4.0, "tee"),  # the fitting alone still reads as one
+        ('4" VENT THRU ROOF', "EA", "fitting", None, 4.0, "vtr"),
     ],
 )
 def test_reads_descriptions(desc, unit, category, system, size, item):

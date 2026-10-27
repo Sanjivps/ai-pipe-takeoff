@@ -70,6 +70,11 @@ _SYSTEM_WORDS: dict[str, list[str]] = {
         "SAN", "SANITARY", "SANITARY SEWER", "SANITARY WASTE", "SOIL", "WASTE", "SEWER", "SOIL AND WASTE",
         "SOIL & WASTE", "GREASE WASTE", "GW", "ACID WASTE", "AW", "BUILDING DRAIN",
         "BUILDING SEWER", "SW",
+        # a combination waste and vent system (a drain sized up to vent itself) is waste pipe;
+        # its first word is not the combination wye & 1/8 bend (fitting_in)
+        "COMBINATION WASTE & VENT", "COMBINATION WASTE AND VENT", "COMBINATION WASTE/VENT",
+        "COMBINED WASTE & VENT", "COMBINED WASTE AND VENT", "COMBO WASTE & VENT", "COMBO WASTE AND VENT",
+        "COMBINATION DRAIN & VENT", "COMBINATION DRAIN AND VENT",
     ],
     "VENT": ["VENT", "VENTS", "VTR", "VENT THRU ROOF", "SANITARY VENT", "SV"],
     "STORM": [
@@ -331,6 +336,14 @@ def without_fitting_names(ws: list[str]) -> list[str]:
 _WEAK_FITTING_NAMES = frozenset({"90", "45", "Y", "FA", "MA", "BAND", "TY", "22.5", "11.25", "PLUG", "CAP", "CAPS", "PLUGS"})
 
 
+def _outside_system_names(ws: list[str], hits: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """Fitting-name hits that are not part of a longer system name: the COMBINATION of
+    'COMBINATION WASTE & VENT' names the pipe system, not a combination wye. A system name no
+    longer than the fitting name ('VENT THRU ROOF') leaves the fitting."""
+    systems = [(a, b) for a, b, _ in find_phrases(ws, SYSTEM_PHRASES) if b - a > 1]
+    return [h for h in hits if not any(a <= h[0] and h[1] <= b and b - a > h[1] - h[0] for a, b in systems)]
+
+
 def fitting_in(ws: list[str], *, strict: bool = False) -> Optional[tuple[str, Optional[str]]]:
     """``(fitting type, note)`` named in the words, or ``None``.
 
@@ -338,7 +351,7 @@ def fitting_in(ws: list[str], *, strict: bool = False) -> Optional[tuple[str, Op
     write the angle only for anything but 90°. ``strict`` ignores bare numbers and
     single-letter names (``90``, ``Y``).
     """
-    hits = find_phrases(ws, FITTING_PHRASES)
+    hits = _outside_system_names(ws, find_phrases(ws, FITTING_PHRASES))
     if strict:
         hits = [h for h in hits if not (h[1] - h[0] == 1 and ws[h[0]] in _WEAK_FITTING_NAMES)]
     found = {h[2] for h in hits}
