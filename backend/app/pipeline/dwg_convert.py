@@ -48,7 +48,7 @@ WRITABLE_VERSIONS = ("AC1015", "AC1018", "AC1024", "AC1027", "AC1032")
 
 NO_DWG_CONVERTER = ("DWG files can’t be read here yet. Save the drawing as PDF or DXF from AutoCAD or Revit and "
                     "upload that. An administrator can turn on DWG uploads by installing Estimator’s DWG converter "
-                    "(Deployment guide, DWG drawings).")
+                    "(Admin guide, DWG files).")
 DWG_CONVERT_FAILED = ("The DWG file could not be converted. Save it as DXF or PDF from AutoCAD/Revit "
                       "and upload that instead.")
 

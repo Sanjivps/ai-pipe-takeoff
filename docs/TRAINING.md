@@ -247,8 +247,8 @@ Trainee: ______________________  Date: ____________  Facilitator: ______________
 **Estimator**
 
 - [ ] Signs in, chooses their own password, changes it from the account menu.
-- [ ] Creates a project and adds a drawing set; knows which formats work (PDF, DXF; DWG only
-      with a converter) and what happens when the same file is added twice.
+- [ ] Creates a project and adds a drawing set; knows which formats work (PDF, DXF, DWG R14
+      to 2018 and later) and what happens when the same file is added twice.
 - [ ] Explains the sheet groups and uses *In takeoff*.
 - [ ] Works through **Needs review** with **N** and **Enter**, checking each item against the
       drawing.

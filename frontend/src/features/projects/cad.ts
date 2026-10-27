@@ -1,9 +1,9 @@
 /**
  * CAD drawings next to PDF sets: what the upload accepts and how a CAD file is labelled.
  *
- * The server reads DXF directly and DWG when a converter is installed (otherwise it
- * answers with a plain message saying how to export the file); each paper-space layout
- * becomes a sheet, with the exact scale of its viewports.
+ * The server reads DXF directly and converts DWG to DXF with its built-in converter (a
+ * file it cannot convert gets a plain message saying how to export it); each paper-space
+ * layout becomes a sheet, with the exact scale of its viewports.
  */
 import type { DocumentOut } from '@/api/types';
 

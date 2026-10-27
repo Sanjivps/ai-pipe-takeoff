@@ -211,7 +211,8 @@ OCR; normal CAD PDFs do not.
 | A user is locked out ("Too many failed sign-ins") | Wait `LOGIN_LOCKOUT_MINUTES` (15) or an admin resets the password (Users page); no admin left: `deploy/ctl.sh reset-password <email>`. |
 | "Request blocked: it didn't come from this site" | The site is opened under a host name other than `DOMAIN` (`PUBLIC_ORIGIN` is `https://$DOMAIN`). Use the configured name (or add the other name to `DOMAIN`'s certificate and `ALLOWED_HOSTS`). Another site's page calling the API is refused on purpose: `CORS_ORIGINS` stays empty unless you integrate a trusted internal site. |
 | Blank page or missing styles; the browser console says "Refused to … because it violates the Content Security Policy" | A proxy, CDN or "optimiser" in front of the app injected a script or rewrote the page, or a second `Content-Security-Policy` is added in front. Remove the injection (the app needs nothing from other sites). To confirm, set `CONTENT_SECURITY_POLICY=off` in `deploy/.env`, `deploy/ctl.sh up`, retest, then remove it again. The policy itself: [`DEPLOYMENT.md`](DEPLOYMENT.md) › Browser security headers. |
-| DWG upload refused | No DWG converter in the image (licensing decision pending): ask for DXF or PDF. |
+| DWG upload refused ("DWG files can’t be read here yet") | The built-in converter is missing: only on an install not built from the Dockerfile. Build it (`tools/dwg2dxf/build.sh`) or ask for DXF or PDF ([`ADMIN_GUIDE.md`](ADMIN_GUIDE.md) › DWG files). |
+| "The DWG file could not be converted" | A damaged DWG, one older than R14, or one the converter cannot read (the log says why: `DWG conversion with … failed`). Ask for a DXF or PDF of it. `deploy/ctl.sh compose exec app python -m app.pipeline.dwg_convert --self-check` checks the converter itself. |
 | Everything slow while a big set is analysed | Expected on small servers: OCR uses the CPU. Raise `APP_CPUS` / the server size, or keep `WORKERS` low so estimators' requests stay responsive. |
 
 ### 4.10 A drawing crashes, hangs or floods the reader
@@ -229,6 +230,15 @@ variables, `backend/app/config.py`):
 | `EXPORT_PDF_TIMEOUT_S` | 600 s | The marked-up PDF export (it copies and marks up the uploaded drawings): the export is refused (422 "The marked-up PDF couldn’t be made (…)"); Excel and CSV exports still work. Same memory limit as a reader. Starting that process adds 1–2 s to each PDF export. |
 | `MAX_FAILED_PAGES` | 5 | Failed sheets (as above) in one file at which the whole analysis stops ("5 sheets of this drawing set couldn’t be read…"). A file whose every sheet fails stops at once. |
 | `JOB_TIMEOUT_MIN` | 240 | A whole analysis job: it stops with "The analysis took longer than the 4 hours limit…". 0 = no limit. |
+
+A DWG upload is converted to DXF by a separate program (`estimator-dwg2dxf`, or the converter
+`DWG_CONVERTER` names) under the same rules: 5 minutes, `READER_MEMORY_MB` of resident memory
+(the built-in .NET converter also stops itself at 3/4 of it with "out of memory"), `RLIMIT_AS`,
+no core dumps, a 4 GB file cap, the Stop button, and an environment without the server's
+secrets (API key, database URL). Measured in the image (arm64): AutoCAD's 1 MB sample DWGs in
+under 1 s and 70 MB; a 15 MB DWG with 320,000 entities in 9 s and about 1 GB. Memory grows
+with the drawing, so a DWG of several hundred MB stops at the limit with "it needed more than
+… MB of memory" (ask for a PDF or a DXF of the sheets that matter).
 
 Readers also get no core dumps, a 4 GB cap on any file they write, and on Linux
 `oom_score_adj=1000`: if the container itself runs out of memory (`APP_MEMORY`), the kernel

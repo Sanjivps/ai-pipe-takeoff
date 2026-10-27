@@ -284,19 +284,31 @@ To replace it, see [OPERATIONS.md](OPERATIONS.md) › Rotating keys.
 
 ## DWG files
 
-Estimator reads PDF and DXF on its own. A DWG is converted to DXF first, which needs one of:
+DWG uploads work out of the box. Estimator converts each DWG to DXF with its own converter,
+`estimator-dwg2dxf` (built into the Docker image; [`tools/dwg2dxf`](../tools/dwg2dxf/README.md),
+on the MIT-licensed ACadSharp library), then reads the DXF like any DXF upload. It reads DWG
+R14 to 2018 (the newest format, which AutoCAD 2018 and every release since save); older files
+(R13 and before) are refused with a message asking for a DXF or PDF.
+
+The conversion runs as a separate process with the readers' limits (OPERATIONS.md › 4.10):
+5 minutes, `READER_MEMORY_MB` of memory, none of the server's secrets in its environment, and
+the analysis's **Stop** button. A file it cannot read fails with *The DWG file could not be
+converted …*, and the estimator saves it as DXF or PDF instead.
+
+Other converters are optional. If you prefer the Open Design Alliance's converter for some
+files, install it and point `DWG_CONVERTER` at it; it is then tried first, and the built-in one
+takes over when it fails:
 
 | Converter | Licence | How |
 |---|---|---|
-| **ODA File Converter** (Open Design Alliance) | Free to download, under the ODA's own terms; check them for your company's use | Install it on the server; it is found on the usual paths. |
-| **LibreDWG** `dwg2dxf` | GPL, run as a separate program (not linked into Estimator) | Install the package that provides `dwg2dxf`. |
-| None | | Estimators save DWG drawings as DXF or PDF from AutoCAD or Revit. |
+| **estimator-dwg2dxf** (default) | MIT (ACadSharp) on .NET (MIT): [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md) | Nothing to do: in the image at `/usr/local/bin/estimator-dwg2dxf`. Outside Docker, build it with `tools/dwg2dxf/build.sh`. |
+| **ODA File Converter** (Open Design Alliance), optional | Free to download, under the ODA's own terms; check them for your company's use | Install it in the image (`Dockerfile`) or on the machine; set `DWG_CONVERTER` to its path. |
+| **LibreDWG** `dwg2dxf`, optional | GPL, run as a separate program (never shipped with Estimator) | Install the package that provides `dwg2dxf`; set `DWG_CONVERTER` to it. |
 
-The production image contains no converter until the licence decision is made; adding one
-means installing it in the image (`Dockerfile`) and rebuilding. On other installs, install it
-on the machine. If the converter is somewhere else, set `DWG_CONVERTER` to its path. Without a
-converter, a DWG upload is refused with a message telling the estimator to save it as DXF or
-PDF. To test, upload a small DWG to a scratch project.
+To check the converter on a running server: `deploy/ctl.sh compose exec app python -m
+app.pipeline.dwg_convert --self-check` (Docker Compose: `docker compose exec estimator python -m
+app.pipeline.dwg_convert --self-check`) converts a small drawing both ways; or upload a small
+DWG to a scratch project.
 
 ## Upload limits and capacity
 
@@ -374,7 +386,8 @@ backups all live there.
 | An analysis runs for hours | A very large or damaged file | **Stop** on its progress line (or wait: it stops by itself after `JOB_TIMEOUT_MIN`, 4 hours); then **Analyze again**, or ask for a clean PDF. |
 | A sheet shows *This sheet couldn’t be read (it took longer than …)* or *(… memory)* | The sheet hit a reader limit, or the file is damaged | Usually a damaged page: a re-exported PDF fixes it. If real sheets of a good set hit it, raise `PAGE_TIMEOUT_S` / `OCR_PAGE_TIMEOUT_S` or the memory ([OPERATIONS.md](OPERATIONS.md) › 4.10). |
 | Upload refused as too large | Over `MAX_UPLOAD_MB` / `MAX_PAGES`, or the proxy's body limit | Raise the limit (and the proxy's), or split the set. |
-| *DWG files need conversion …* | No DWG converter installed | See [DWG files](#dwg-files). |
+| *DWG files can’t be read here yet …* | An install without the built-in converter (a source install where `tools/dwg2dxf/build.sh` was not run) | See [DWG files](#dwg-files). |
+| *The DWG file could not be converted …* | A damaged DWG, a version older than R14, or one the converter cannot read | Ask for a DXF or PDF of it (or try the ODA File Converter, see [DWG files](#dwg-files)). |
 | *AI assist off* (at the foot of the account menu) | No key, `LLM_DISABLED=1`, or the key was rejected | Project **Settings** > **AI assist** > **Details for whoever runs the server** says which (admins); fix the key or the setting and restart. |
 | *The server restarted before the analysis finished.* | The app stopped during an analysis | **Analyze again** on the file. |
 | Analysis of "Print to PDF" sets is slow | OCR, about 15 s per sheet | Expected; keep `WORKERS` low on small servers. |
@@ -391,5 +404,5 @@ backups all live there.
       test restore done.
 - [ ] Uptime monitor on `/api/health?deep=1`; `deploy/.env` kept in the password manager.
 - [ ] AI key and daily cap agreed with whoever pays for the Anthropic account.
-- [ ] DWG converter installed, or the team knows to send DXF or PDF.
+- [ ] A small DWG uploaded to a scratch project reads (the built-in converter works).
 - [ ] A backup taken before every update.
