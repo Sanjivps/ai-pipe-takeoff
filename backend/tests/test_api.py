@@ -1159,6 +1159,98 @@ def test_whole_sheet_calibration_of_a_traced_scan_drops_the_half_size_sentence(c
     assert half not in sheet["warnings"] and HALF not in sheet["warnings"]
 
 
+PROVISIONAL = ("Lengths here are provisional: the print size of this 11 × 17 sheet is not known. They use "
+               "1/8\" = 1'-0\", half the printed 1/4\" = 1'-0\", until you calibrate a known dimension, such as a "
+               "door, or pick the print size.")
+
+
+def _provisional_views(sid: str, *printed: float) -> None:
+    """Views of a reduced print whose print size is not known: each at half its printed scale,
+    flagged ``needs_calibration``, the sheet on the first's scale and warning."""
+    from app.services.persistence import scale_views
+
+    width = 1224 / len(printed)
+    sizes = scale_views.print_size_options(17 * 72.0, 11 * 72.0)
+
+    def flagged(ppf: float) -> dict:
+        return scales.coerce_scale({"pts_per_ft": ppf / 2, "text": scales.describe_scale(ppf), "source": "inferred",
+                                    "confidence": 0.3, "warning": PROVISIONAL, "needs_calibration": True,
+                                    "printed_pts_per_ft": ppf, "print_sizes": sizes})
+    views = [{**_view(i + 1, (i * width, 0, (i + 1) * width, 792)), "scale": flagged(ppf),
+              "title": f"LEVEL {i + 1} PLAN"} for i, ppf in enumerate(printed)]
+    _set_views(sid, views, flagged(printed[0]))
+    with db.session_scope() as s:
+        sheet = s.get(Sheet, sid)
+        sheet.warnings = [*sheet.warnings, PROVISIONAL]
+
+
+def test_provisional_scale_round_trips_and_is_flagged_in_the_takeoff(client, analyzed):
+    sid, pid = analyzed["plan"]["id"], analyzed["plan"]["project_id"]
+    _provisional_views(sid, 18.0)
+    sheet = _detail(client, sid)["sheet"]
+    view = sheet["views"][0]["scale"]
+    assert view["needs_calibration"] and view["printed_pts_per_ft"] == 18.0 and view["pts_per_ft"] == 9.0
+    assert [o["factor"] for o in view["print_sizes"]][:2] == [1.0, 0.5]
+    assert sheet["scale"]["needs_calibration"]
+    warnings = client.get(f"/api/projects/{pid}/takeoff").json()["warnings"]
+    assert any(w.startswith("P") and "Lengths here are provisional" in w for w in warnings), warnings
+
+
+def test_picking_the_print_size_sets_every_view_and_settles_the_warning(client, analyzed):
+    sid, pid = analyzed["plan"]["id"], analyzed["plan"]["project_id"]
+    _provisional_views(sid, 18.0, 27.0)  # a 1/4" plan and a 3/8" enlarged plan on one print
+    r = client.post(f"/api/sheets/{sid}/pipes", json={"points": [[100, 600], [190, 600]], "system": "CW"})
+    pipe_id = r.json()["id"]
+    k = 11 / 30  # a 30 x 42 sheet fitted to 11 x 17
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"print_factor": round(k, 4)}).json()
+    got = [v["scale"] for v in sheet["views"]]
+    assert [g["pts_per_ft"] for g in got] == [pytest.approx(18 * k, rel=1e-3), pytest.approx(27 * k, rel=1e-3)]
+    assert all(g["source"] == "calibrated" and not g["needs_calibration"] and g["warning"] is None for g in got)
+    assert all(g["printed_pts_per_ft"] and g["print_sizes"] for g in got)  # another size can still be picked
+    assert sheet["scale"]["pts_per_ft"] == pytest.approx(18 * k, rel=1e-3) and not sheet["scale"]["needs_calibration"]
+    assert PROVISIONAL not in sheet["warnings"]
+    pipe = next(p for p in _detail(client, sid)["pipes"] if p["id"] == pipe_id)
+    assert pipe["length_ft"] == pytest.approx(90 / (18 * k), rel=1e-3)
+    assert not any("provisional" in w for w in client.get(f"/api/projects/{pid}/takeoff").json()["warnings"])
+    event = client.get(f"/api/sheets/{sid}/history").json()[0]
+    assert event["summary"].startswith("Set the print size of ") and "30 × 42 (ARCH E1)" in event["summary"]
+    # picking again (half size) works from the printed scale, not from the last pick
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"print_factor": 0.5}).json()
+    assert [v["scale"]["pts_per_ft"] for v in sheet["views"]] == [pytest.approx(9.0), pytest.approx(13.5)]
+
+
+def test_picking_the_print_size_of_one_view_keeps_the_others_doubt(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    _provisional_views(sid, 18.0, 18.0)
+    sheet = client.post(f"/api/sheets/{sid}/scale", json={"print_factor": 1.0, "view_id": 2}).json()
+    assert [v["scale"]["needs_calibration"] for v in sheet["views"]] == [True, False]
+    assert sheet["views"][1]["scale"]["pts_per_ft"] == pytest.approx(18.0)
+    assert PROVISIONAL in sheet["warnings"]  # view 1 still uses the guess
+
+
+def test_print_size_pick_is_validated(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    _set_views(sid, [_view(1, (0, 0, 1224, 792), pts_per_ft=18.0)], scales.coerce_scale({"pts_per_ft": 18.0}))
+    r = client.post(f"/api/sheets/{sid}/scale", json={"print_factor": 0.5})
+    assert r.status_code == 422 and "print size" in r.text  # nothing on the sheet depends on it
+    _provisional_views(sid, 18.0)
+    for body in ({"print_factor": 0.0}, {"print_factor": 1.5}, {"print_factor": 0.05},
+                 {"print_factor": 0.5, "pts_per_ft": 9.0}, {"print_factor": 0.5, "view_id": 9}):
+        assert client.post(f"/api/sheets/{sid}/scale", json=body).status_code == 422, body
+
+
+def test_undo_of_a_print_size_pick_brings_back_the_provisional_scale(client, analyzed):
+    sid = analyzed["plan"]["id"]
+    _provisional_views(sid, 18.0)
+    before = _detail(client, sid)["sheet"]
+    client.post(f"/api/sheets/{sid}/scale", json={"print_factor": 1.0})
+    body = {"scale": before["scale"], "views": [{"id": v["id"], "scale": v["scale"]} for v in before["views"]],
+            "warnings": before["warnings"]}
+    sheet = client.post(f"/api/sheets/{sid}/scale/restore", json=body).json()
+    assert sheet["views"][0]["scale"]["needs_calibration"] and sheet["views"][0]["scale"]["pts_per_ft"] == 9.0
+    assert PROVISIONAL in sheet["warnings"]
+
+
 def test_scale_out_of_range_is_rejected(client, analyzed):
     sid = analyzed["plan"]["id"]
     for body in ({"pts_per_ft": 1e-300}, {"pts_per_ft": 20000},

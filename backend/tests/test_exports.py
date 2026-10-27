@@ -1023,3 +1023,14 @@ class TestReviewNotesInExports:
         text = " ".join(kit.Document(to_marked_pdf([], t, "Client"))[0].get_text().split())
         assert "were not reviewed at export" in text and "1 pipe (7.5 LF) on P1.1 has no size." in text
         assert "before you export" not in text and "Turn off In takeoff" not in text
+
+
+def test_provisional_scale_text_names_the_scale_in_use():
+    from app.schemas import ScaleOut
+    from app.takeoff.export import provisional_scale_text
+
+    s = ScaleOut(pts_per_ft=9.0, text='1/4" = 1\'-0"', source="inferred", needs_calibration=True,
+                 printed_pts_per_ft=18.0)
+    assert provisional_scale_text(s) == '1/8" = 1\'-0" (provisional)'
+    assert provisional_scale_text(ScaleOut(pts_per_ft=9.0, text='1/8" = 1\'-0"', source="text")) is None
+    assert provisional_scale_text(ScaleOut(nts=True, needs_calibration=True)) is None

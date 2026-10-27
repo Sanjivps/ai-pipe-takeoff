@@ -196,6 +196,13 @@ class UploadResult(BaseModel):
 
 # ------------------------------------------------------------------- sheets
 
+class PrintSizeOut(BaseModel):
+    """A print size the estimator can pick for a sheet whose print size is not known."""
+
+    label: str  # "Half size (22 × 34)", "24 × 36 (ARCH D) fitted to the page"
+    factor: float  # the printed scale × factor = the scale on this page
+
+
 class ScaleOut(BaseModel):
     pts_per_ft: Optional[float] = None
     text: Optional[str] = None
@@ -204,6 +211,12 @@ class ScaleOut(BaseModel):
     nts: bool = False
     confidence: float = 0.0
     warning: Optional[str] = None
+    # The print size is not known: pts_per_ft is a provisional guess, so the lengths measured
+    # with it are provisional until the estimator calibrates or picks the print size.
+    needs_calibration: bool = False
+    # The scale as printed (the note at full size) where the value in use depends on the print size.
+    printed_pts_per_ft: Optional[float] = None
+    print_sizes: list[PrintSizeOut] = Field(default_factory=list, max_length=20)
 
 
 class ViewOut(BaseModel):
@@ -281,6 +294,9 @@ class ScaleSet(BaseModel):
     p2: Optional[Point] = None
     distance_ft: Optional[float] = None  # real distance between p1 and p2
     preset: Optional[str] = None  # e.g. '1/4" = 1\'-0"' (parsed server-side)
+    # The print size, as a share of full size (0.5 = half size): every view whose scale depends
+    # on the print size (``printed_pts_per_ft``) takes its printed scale × this factor.
+    print_factor: Optional[float] = None
 
 
 class ViewScale(BaseModel):

@@ -156,11 +156,16 @@ def _sane_ppf(ppf: float) -> float:
     return ppf
 
 
+def _modes(req: ScaleSet) -> list[bool]:
+    return [req.pts_per_ft is not None, req.preset is not None,
+            any(v is not None for v in (req.p1, req.p2, req.distance_ft)), req.print_factor is not None]
+
+
 def resolve_scale_request(req: ScaleSet) -> dict[str, Any]:
-    """Turn a ``ScaleSet`` body into a ScaleOut dict (source 'calibrated')."""
-    modes = [req.pts_per_ft is not None, req.preset is not None, any(v is not None for v in (req.p1, req.p2, req.distance_ft))]
-    if sum(modes) != 1:
-        raise InvalidInput("Provide exactly one of: pts_per_ft, preset, or p1 + p2 + distance_ft")
+    """Turn a ``ScaleSet`` body into a ScaleOut dict (source 'calibrated'). A print size
+    (``print_factor``) is resolved per view by :func:`apply_scale`."""
+    if sum(_modes(req)) != 1 or req.print_factor is not None:
+        raise InvalidInput("Provide exactly one of: pts_per_ft, preset, p1 + p2 + distance_ft, or print_factor")
     if req.pts_per_ft is not None:
         ppf = _positive(req.pts_per_ft)
         if ppf is None:
@@ -218,8 +223,109 @@ def _sheet_wide_targets(
     return out
 
 
+#: A picked print size, as a share of full size: from a tenth (a large sheet on letter paper)
+#: up to full size.
+MIN_PRINT_FACTOR = 0.1
+MAX_PRINT_FACTOR = 1.0
+
+
+def _printed_ppf(scale: dict[str, Any]) -> Optional[float]:
+    return None if scale.get("nts") else _positive(scale.get("printed_pts_per_ft"))
+
+
+def _at_print_size(scale: dict[str, Any], factor: float) -> dict[str, Any]:
+    """``scale`` (one whose value depends on the print size) at the picked print size: the
+    printed scale × ``factor``, set by the estimator; the printed scale and the choices stay,
+    so another print size can be picked later."""
+    printed = _printed_ppf(scale)
+    assert printed is not None
+    ppf = _sane_ppf(printed * factor)
+    return {
+        **scale_dict(pts_per_ft=ppf, text=describe_scale(ppf), source="calibrated", confidence=1.0),
+        "printed_pts_per_ft": printed,
+        "print_sizes": list(scale.get("print_sizes") or []),
+    }
+
+
+def _print_size_label(scales: Iterable[dict[str, Any]], factor: float) -> str:
+    """'Half size (22 × 34)' for a factor one of the scales offered, else '0.420 of full size'."""
+    for sc in scales:
+        for opt in sc.get("print_sizes") or []:
+            f = _positive(opt.get("factor")) if isinstance(opt, dict) else None
+            if f is not None and math.isclose(f, factor, rel_tol=0.005):
+                return str(opt.get("label") or "").strip() or f"{factor:.3f} of full size"
+    return "full size" if math.isclose(factor, 1.0) else f"{factor:.3f} of full size"
+
+
+def _apply_print_factor(session: Session, sheet: Sheet, req: ScaleSet) -> None:
+    """The estimator picked the print size: every view whose scale depends on it (or only
+    ``req.view_id``) takes its printed scale × the factor, and the doubts about it go."""
+    if sum(_modes(req)) != 1:
+        raise InvalidInput("Provide exactly one of: pts_per_ft, preset, p1 + p2 + distance_ft, or print_factor")
+    factor = _positive(req.print_factor)
+    if factor is None or not MIN_PRINT_FACTOR <= factor <= MAX_PRINT_FACTOR:
+        raise InvalidInput("Pick a print size between a tenth of full size and full size.")
+    views = [{**v, "scale": coerce_scale(v.get("scale"))} for v in (sheet.views or []) if isinstance(v, dict)]
+    old_sheet_scale = coerce_scale(sheet.scale)
+    if req.view_id is not None:
+        targets = [v for v in views if v.get("id") == req.view_id]
+        if not targets:
+            raise InvalidInput(f"Sheet has no view {req.view_id}")
+        targets = [v for v in targets if _printed_ppf(v["scale"]) is not None]
+        sheet_too = False
+    else:
+        targets = [v for v in views if _printed_ppf(v["scale"]) is not None]
+        sheet_too = _printed_ppf(old_sheet_scale) is not None
+    if not targets and not sheet_too:
+        raise InvalidInput("This scale doesn’t depend on the print size. Calibrate it from a known dimension instead.")
+
+    label = _print_size_label([old_sheet_scale, *(v["scale"] for v in targets)], factor)
+    settled = {old_sheet_scale.get("warning")}
+    old_target = dict(targets[0]["scale"]) if targets else dict(old_sheet_scale)
+    for v in targets:
+        settled.add(v["scale"].get("warning"))
+        v["scale"] = _at_print_size(v["scale"], factor)
+    primary = _primary_view_scale(views)
+    if primary is not None:
+        sheet.scale = dict(primary)
+    elif sheet_too:
+        sheet.scale = _at_print_size(old_sheet_scale, factor)
+    if sheet.is_raster:
+        settled.add(scanned_half_size_warning(float(sheet.width or 0), float(sheet.height or 0)))
+    # a doubt another view (or the sheet) still has stays on the sheet
+    new_sheet_scale = coerce_scale(sheet.scale)
+    remaining = {v["scale"].get("warning") for v in views if v["scale"].get("source") != "calibrated"}
+    if new_sheet_scale["source"] != "calibrated":
+        remaining.add(new_sheet_scale.get("warning"))
+    settled -= remaining
+    settled.discard(None)
+    if settled:
+        sheet.warnings = [w for w in (sheet.warnings or []) if w not in settled]
+    sheet.views = views
+    recompute_sheet_lengths(session, sheet)
+
+    from app.services import audit  # local import keeps this module free of the history tables
+
+    sheet_label = audit.sheet_label(sheet)
+    if req.view_id is not None:
+        title = (targets[0].get("title") or "").strip() if targets else ""
+        target = f'view "{title}" on {sheet_label}' if title else f"a view on {sheet_label}"
+        new = targets[0]["scale"] if targets else new_sheet_scale
+    else:
+        target, new = sheet_label, (targets[0]["scale"] if targets else new_sheet_scale)
+    view = {"view_id": req.view_id} if req.view_id is not None else {}
+    audit.record(
+        session, project_id=sheet.project_id, sheet=sheet, entity_type="scale", entity_id=sheet.id, action="scale",
+        summary=f"Set the print size of {target} to {label}: lengths use {_scale_words(new)}",
+        before={**_scale_fields(old_target), **view}, after={**_scale_fields(new), **view, "print_factor": factor},
+    )
+
+
 def apply_scale(session: Session, sheet: Sheet, req: ScaleSet) -> None:
     """Apply a ``ScaleSet`` to the sheet (or one view) and recompute pipe lengths."""
+    if req.print_factor is not None:
+        _apply_print_factor(session, sheet, req)
+        return
     new = resolve_scale_request(req)
     views = [{**v, "scale": coerce_scale(v.get("scale"))} for v in (sheet.views or []) if isinstance(v, dict)]
     old_sheet_scale = coerce_scale(sheet.scale)
