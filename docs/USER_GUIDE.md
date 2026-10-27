@@ -48,7 +48,9 @@ Open the address your administrator gave you and sign in with your email and pas
 - **Change your password** any time from your name in the top-right corner > **Change
   password…**.
 - **Sign out** from the same menu. Sessions end on their own after 14 days without use, and
-  you sign in again at least every 30 days even if you use the app daily.
+  you sign in again at least every 30 days even if you use the app daily. When a session ends
+  you stay on the same page and sign in there; a change you made at that moment was not saved,
+  and the sign-in page and a message after signing in name it so you can make it again.
 
 **Roles.** What you can do depends on your role, shown on the Users page:
 
@@ -103,11 +105,14 @@ While the analysis runs, a progress bar under the project's tabs names the file 
 is on. Sheets appear as they are ready; a 7-sheet vector set takes a few seconds. You can keep
 working in other tabs and projects. **Stop** at the end of the progress line stops an analysis
 that takes too long or was started on the wrong file (*Stop this analysis?*, then **Stop
-analysis**): the work done so far is discarded, and the file shows *Analysis failed* with
-*<your name> stopped the analysis.* and **Analyze again**. A sheet the server cannot read (it
-crashes the reader, takes too long or needs too much memory) is shown blank with a warning that
-says why (*This sheet couldn’t be read (it took longer than 5 minutes) …*), and the other sheets
-are still analyzed.
+analysis**): the work done so far is discarded, and the file (and the project, if it has no
+sheets yet) shows a grey *Analysis stopped* with *<your name> stopped the analysis.* and
+**Analyze again**. A sheet the server cannot read or trace (it
+crashes the reader, takes too long or needs too much memory) is shown blank with *Analysis
+failed* and a warning that says why (*This scanned sheet couldn’t be traced (it took longer than
+30 minutes) …*), the other sheets are still analyzed, the analysis message counts it, and the
+project's header and its row on the Projects list say how many sheets couldn't be read. Try
+**Re-analyze sheet…** on the sheet's card (a scan is traced again), or take it off by hand.
 
 **Added the same file twice?** The app notices and holds it back with **Upload anyway**
 (uploading it again would count every sheet twice). **Analysis failed or was interrupted?** The
@@ -175,7 +180,8 @@ the sheet in its system's color.
 
 - **Left**: the tools (Select, Pan, Draw pipe, Count fixture, Add fitting, Count by example,
   Calibrate scale, Measure; hover one for its name and key; Undo and Redo below).
-- **Middle**: the drawing (zoom and fit controls at its bottom right), and below it the **items
+- **Middle**: the drawing (zoom and fit controls at its bottom right; zoomed in close, the
+  visible part is redrawn sharp from the drawing a moment after you stop), and below it the **items
   table** (Pipes, Fittings, Fixtures; filter *Needs review* or *Unverified*; click a row to go
   to the item). Press **T** to show or hide it.
 - **Right**: the **inspector**. With nothing selected it shows the sheet: what to check on it,
@@ -271,7 +277,9 @@ view-title underlines, equipment outlines (rooftop units, fans, pumps, heaters),
 panels and electrical one-line diagrams, closed shapes that carry no pipe label. If something
 still shows as pipe, delete it, or with nothing selected open **Line styles** in the inspector.
 Each kind of line on the drawing is listed with what it was read as. Change a line style to the
-right system, or to *Not a pipe*; the sheet is re-checked and your own edits are kept.
+right system, or to *Not a pipe*; the sheet is re-checked and your own edits are kept. A style
+you changed stays in the short list, marked *Edited*, and **Undo** (Cmd/Ctrl+Z) puts the old
+reading back (the sheet is re-checked again).
 
 **More actions** (`…`) at the top of the viewer runs the detection again: **Re-analyze sheet…**
 keeps verified, edited and drawn items; **Start over from detection…** replaces everything on

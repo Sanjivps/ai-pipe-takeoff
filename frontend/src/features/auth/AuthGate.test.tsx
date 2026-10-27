@@ -1,7 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { setAccountSignIn } from '@/api/auth';
+import { apiFetch } from '@/api/client';
+import { createQueryClient } from '@/api/queryClient';
 import { makeHealth, makeMeta, makeProject } from '@/test/fixtures';
 import { type mockApi } from '@/test/mockApi';
 
@@ -156,6 +158,41 @@ describe('AuthGate', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/');
+  });
+
+  it('says a change made as the session ended was not saved, on the sign-in page and after', async () => {
+    let sessionValid = true;
+    const project = makeProject({ id: 'p1', name: 'Client Clinic' });
+    server(makeAuthStatus(), {
+      'GET /api/projects': () =>
+        sessionValid ? [project] : { status: 401, body: { detail: 'Sign in required' } },
+      'PATCH /api/projects/:id': { status: 401, body: { detail: 'Sign in required' } },
+      'POST /api/auth/login': () => {
+        sessionValid = true;
+        return makeAuthUser();
+      },
+    });
+    // The app's own client: its mutation cache is what remembers the refused change.
+    const { user, queryClient } = renderApp('/', createQueryClient());
+    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+
+    sessionValid = false;
+    const save = queryClient.getMutationCache().build(queryClient, {
+      mutationFn: () => apiFetch('/projects/p1', { method: 'PATCH', body: { client: 'ACME' } }),
+      meta: { errorMessage: 'Couldn’t update the project' },
+    });
+    await act(() => save.execute(undefined).catch(() => undefined));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(
+      screen.getByText(/your last change \(update the project\) wasn’t saved/),
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Email'), 'avery@example.com');
+    await user.type(screen.getByLabelText('Password'), 'my password');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Your last change wasn’t saved')).toBeInTheDocument();
+    expect(screen.getByText(/\(update the project\)\. Make it again\./)).toBeInTheDocument();
   });
 
   it('asks for a new password after signing in with a temporary one', async () => {

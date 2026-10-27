@@ -14,6 +14,7 @@ import { useVocabulary } from '@/lib/systems';
 import { CULL_MIN_ITEMS, cullList, itemsInView, nextCullBox } from '../lib/cull';
 import { useViewerModel, useViewerServices } from '../state/context';
 import { useViewer } from '../state/store';
+import { CloseUpImage } from './CloseUpImage';
 import { DraftLayer } from './DraftLayer';
 import { HighlightLayer } from './HighlightLayer';
 import { NoteMarkerLayer } from '../notes/NoteMarkerLayer';
@@ -186,6 +187,8 @@ export function SheetCanvas({ sheet }: { sheet: SheetOut }) {
           onLoad={() => setImage({ src, state: 'loaded' })}
           onError={() => setImage({ src, state: 'error' })}
         />
+        {/* Zoomed in past the image's resolution: the visible part drawn sharp. */}
+        {imageState === 'error' ? null : <CloseUpImage sheet={sheet} opacity={imageOpacity} />}
         <HighlightLayer lookup={lookup} />
         <SelectionHaloLayer lookup={lookup} />
         <HoverLayer lookup={lookup} />

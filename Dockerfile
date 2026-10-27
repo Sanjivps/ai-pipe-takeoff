@@ -85,6 +85,11 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # packages, the OCR self-check) stays cached between upgrades. deploy/ctl.sh compares the
 # revision label with the checkout.
 ARG APP_REVISION=unknown
+# The release it was built from ('git describe --tags', set by deploy/ctl.sh): the version the
+# app reports (status, /api/health, the user menu).
+ARG APP_RELEASE=""
+ENV APP_RELEASE=${APP_RELEASE}
 LABEL org.opencontainers.image.title="Estimator" \
       org.opencontainers.image.description="AI-assisted quantity takeoff for plumbing and mechanical piping drawings" \
-      org.opencontainers.image.revision="${APP_REVISION}"
+      org.opencontainers.image.revision="${APP_REVISION}" \
+      org.opencontainers.image.version="${APP_RELEASE}"

@@ -13,6 +13,7 @@ import {
   differenceTone,
   formatAmount,
   formatPct,
+  leftOutText,
   toleranceSummary,
   totalDifferenceText,
 } from './compareModel';
@@ -49,14 +50,14 @@ export function ComparisonSummary({ comparison }: { comparison: Comparison }) {
         className="grid grid-cols-2 divide-line md:grid-cols-4 md:divide-x [&>div]:border-line max-md:[&>div:nth-child(-n+2)]:border-b"
       >
         {comparison.categories.map((t) => (
-          <TotalTile key={t.key} total={t} />
+          <TotalTile key={t.key} total={t} leftOut={leftOutText(comparison, t.key)} />
         ))}
       </dl>
     </section>
   );
 }
 
-function TotalTile({ total }: { total: ComparisonTotal }) {
+function TotalTile({ total, leftOut }: { total: ComparisonTotal; leftOut?: string | null }) {
   const max = Math.max(total.ours, total.theirs, 1e-9);
   // Totals can agree while lines don't (a size or system swapped): then the tile names the
   // differences, not "Match".
@@ -108,6 +109,7 @@ function TotalTile({ total }: { total: ComparisonTotal }) {
           {formatInteger(total.rows_matched)} of {formatInteger(total.rows)}{' '}
           {total.rows === 1 ? 'line matches' : 'lines match'}
         </span>
+        {leftOut ? <span className="num text-xs text-ink-muted">{leftOut}</span> : null}
       </dd>
     </div>
   );

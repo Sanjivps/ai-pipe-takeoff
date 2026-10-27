@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 
+import { useLostChange } from '@/api/auth';
 import { errorMessage } from '@/api/queryClient';
 import { Button, Field, Input } from '@/components/ui';
 
@@ -17,6 +18,8 @@ export interface LoginPageProps {
 /** Sign-in form. After signing in the app shows the page that was open (or asked for). */
 export function LoginPage({ expired = false, email: knownEmail = '' }: LoginPageProps) {
   const login = useLogin();
+  // A change refused because the session had ended (not saved: say so).
+  const lost = useLostChange();
   const [email, setEmail] = useState(knownEmail);
   const [password, setPassword] = useState('');
   const [missing, setMissing] = useState(false);
@@ -40,9 +43,11 @@ export function LoginPage({ expired = false, email: knownEmail = '' }: LoginPage
     <AuthLayout
       title="Sign in"
       description={
-        expired
-          ? 'Your session has ended. Sign in again to pick up where you left off.'
-          : 'Use the email and password your admin gave you.'
+        expired && lost
+          ? `Your session has ended, so your last change (${lost}) wasn’t saved. Sign in again, then make it again.`
+          : expired
+            ? 'Your session has ended. Sign in again to pick up where you left off.'
+            : 'Use the email and password your admin gave you.'
       }
       footer="Forgot your password? Ask an admin to reset it."
     >

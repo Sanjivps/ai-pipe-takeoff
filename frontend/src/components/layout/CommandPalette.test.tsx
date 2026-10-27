@@ -10,6 +10,7 @@ import { makeHealth, makeMeta, makeProject, makeSettings, makeSheet } from '@/te
 import { renderRoute } from '@/test/utils';
 
 import { resetCommandStore, useRegisterCommands } from './command-store';
+import { forgetRecent, recordRecent } from './recent-items';
 import { setShortcutsDialogOpen } from './shortcuts-store';
 
 // cmdk measures its list; other suites' `unstubAllGlobals` can drop the jsdom shim.
@@ -87,6 +88,45 @@ describe('command palette', () => {
     expect(within(dialog).getByRole('combobox')).toHaveFocus();
     expect(within(dialog).getByRole('option', { name: /Go to Takeoff/ })).toBeInTheDocument();
     expect(within(dialog).getByRole('option', { name: /New project/ })).toBeInTheDocument();
+  });
+
+  it('leaves deleted projects and sheets out of Recent', async () => {
+    serverWithProjects();
+    recordRecent({
+      kind: 'project',
+      id: 'p-gone',
+      projectId: 'p-gone',
+      label: 'QA Timeout Scan',
+      href: '/projects/p-gone/sheets',
+    });
+    recordRecent({
+      kind: 'sheet',
+      id: 's-gone',
+      projectId: PROJECT_ID,
+      label: 'P9.9',
+      href: `/projects/${PROJECT_ID}/sheets/s-gone`,
+    });
+    recordRecent({
+      kind: 'project',
+      id: 'p-north',
+      projectId: 'p-north',
+      label: 'Northgate Medical Office',
+      href: '/projects/p-north/sheets',
+    });
+    try {
+      const { user } = renderRoute(`/projects/${PROJECT_ID}/sheets`);
+      await screen.findByRole('heading', { level: 1, name: 'Riverside MOB' });
+      await user.keyboard('{Control>}k{/Control}');
+      const dialog = await screen.findByRole('dialog', { name: 'Command palette' });
+      const recent = await within(dialog).findByRole('group', { name: 'Recent' });
+      await waitFor(() =>
+        expect(within(recent).queryByText('QA Timeout Scan')).not.toBeInTheDocument(),
+      );
+      expect(within(recent).getByText('Northgate Medical Office')).toBeInTheDocument();
+      expect(within(recent).queryByText('P9.9')).not.toBeInTheDocument();
+    } finally {
+      forgetRecent(() => true);
+    }
   });
 
   it('finds a sheet by number and opens it in the viewer', async () => {

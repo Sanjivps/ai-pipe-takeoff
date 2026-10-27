@@ -388,9 +388,15 @@ Database migrations): nothing to run by hand.
   `deploy/ctl.sh rollback` (previous image, and the code it was built from) and report the
   error with the log lines. If the
   log shows the migration completed but the new version still fails, the database is at the
-  new revision: roll back *and* restore the backup the upgrade took (`deploy/ctl.sh
-  backups`, then the restore steps in `deploy/README.md`), since the previous version may
-  not understand the new schema.
+  new revision: `deploy/ctl.sh rollback` migrates it back to the previous version's revision
+  with the newer image (`python -m app.db downgrade --to <rev>`; the data is kept) before it
+  starts the previous version. Only if that fails does it print the command that restores the
+  backup the upgrade took (what was done since the upgrade is then lost).
+* **"The database was upgraded by a newer Estimator (revision X; this version knows up to
+  Y)"** in the log of a version that does not start: an older image was started on a
+  database a newer one migrated (by hand, or a rollback whose migration back failed).
+  Install the newer version again and run `deploy/ctl.sh rollback`, or restore the backup
+  taken before the upgrade.
 * **Start-up waits on "database is locked" / takes long.** Another process holds the
   migration lock (a second `app` container, or a `python -m app.db upgrade` someone
   started). It waits up to 10 minutes; check `deploy/ctl.sh status` for duplicates.

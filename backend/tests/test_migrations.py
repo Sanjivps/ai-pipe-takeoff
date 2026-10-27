@@ -232,6 +232,40 @@ def test_accounts_on_a_temporary_password_keep_that_reason():
     assert reasons == {"u1": "temporary", "u2": None}
 
 
+# ------------------------------------------------------------------------ rollback
+
+def test_downgrade_to_an_older_release_keeps_the_rows_and_upgrades_again():
+    """deploy/ctl.sh rollback migrates the database back with the newer code (every migration
+    has a downgrade) before the older image starts."""
+    from app.models import Project
+
+    db.init_db()
+    head = db.head_revision()
+    with db.session_scope() as s:
+        s.add(Project(id="p1", name="Kept", settings={}))
+    assert db.downgrade_db("0001") == (head, "0001")
+    assert db.downgrade_db("0001") == ("0001", "0001")  # already there
+    with db.get_engine().connect() as conn:
+        assert conn.execute(text("SELECT name FROM projects")).scalar_one() == "Kept"
+    assert db.upgrade_db() == ("0001", head)
+    _assert_schema_matches_models()
+
+
+def test_a_database_from_a_newer_release_is_refused_with_one_clear_message():
+    db.init_db()
+    with db.get_engine().begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = '0099'"))
+    with pytest.raises(db.NewerDatabaseError) as err:
+        db.upgrade_db()
+    message = str(err.value)
+    assert "upgraded by a newer Estimator (revision 0099" in message
+    assert f"knows up to {db.head_revision()}" in message
+    assert "deploy/ctl.sh restore" in message and "pre-upgrade" in message
+    # the command line says the same and exits 1
+    assert db.main(["upgrade"]) == 1
+    assert db.main(["head"]) == 0
+
+
 # ------------------------------------------------------------------------ pre-Alembic databases
 
 @pytest.mark.parametrize("commit", LEGACY_COMMITS)

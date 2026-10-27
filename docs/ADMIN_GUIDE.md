@@ -99,7 +99,10 @@ project's name and what it held) stays in the **Activity** below.
 **Activity** at the bottom of the Users page is the install-wide history, newest first: who did
 what and when. **Show** filters it:
 
-- **Accounts**: accounts added, role or name changed, password reset, deactivated and
+- **Accounts**: the first admin account (made on the first-run page, or from `ADMIN_EMAIL` /
+  `ADMIN_PASSWORD`, shown as *Server (ADMIN_EMAIL)*), accounts added, role or name changed,
+  password reset (also `deploy/ctl.sh reset-password`, shown as *Server command line*), users
+  changing their own password or choosing one after a temporary password, deactivated and
   reactivated.
 - **Sign-ins**: signed in and signed out (with the address and browser), failed sign-ins on an
   existing account (wrong password, or a deactivated account) and lockouts. Failed sign-ins on
@@ -360,8 +363,9 @@ real drawing set needs it):
 | `EXPORT_PDF_PRESTART` | `true` | Keep the next PDF export's process started (about 150 MB idle), so an export starts at once. `false` starts it at each export (1-2 s). |
 
 An estimator (or admin) can also **Stop** a running or queued analysis from its progress line
-on the project page; the file then shows *Analysis failed* with *<name> stopped the analysis.*
-and **Analyze again**. Details: [OPERATIONS.md](OPERATIONS.md) › 4.10. Watch the free disk space of `DATA_DIR`: uploaded sets, sheet images and
+on the project page; the file then shows a neutral *Analysis stopped* (not *Analysis failed*)
+with *<name> stopped the analysis.* and **Analyze again**. An analysis past `JOB_TIMEOUT_MIN`
+still shows as failed. Details: [OPERATIONS.md](OPERATIONS.md) › 4.10. Watch the free disk space of `DATA_DIR`: uploaded sets, sheet images and
 backups all live there.
 
 ## Health checks and logs

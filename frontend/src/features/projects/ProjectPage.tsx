@@ -51,6 +51,7 @@ import { jobTitle, UploadsContext, useJobNotifications, useUploadQueue } from '.
 import { InlineEdit } from './InlineEdit';
 import {
   approvalReviewOpen,
+  failedSheetsText,
   listStatus,
   MEASURED_PIPE_INFO,
   measuredPipeNote,
@@ -277,6 +278,8 @@ function LoadedProjectHeader({ project, analyzing }: { project: ProjectOut; anal
   const canEdit = useCanEdit();
   // The same badge as the project's row in the projects list ("No drawings yet" included).
   const status = listStatus(project, analyzing);
+  // Sheets whose reading failed (re-analyze them on the Sheets tab).
+  const failedSheets = analyzing ? null : failedSheetsText(project.stats);
 
   return (
     <div className="flex flex-col gap-4">
@@ -297,6 +300,11 @@ function LoadedProjectHeader({ project, analyzing }: { project: ProjectOut; anal
           {status ? (
             <StatusBadge status={status.status} className="shrink-0">
               {status.label}
+            </StatusBadge>
+          ) : null}
+          {failedSheets ? (
+            <StatusBadge status="failed" className="shrink-0">
+              {failedSheets}
             </StatusBadge>
           ) : null}
         </div>

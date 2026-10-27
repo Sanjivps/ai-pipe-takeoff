@@ -1036,6 +1036,56 @@ describe('SheetViewer', () => {
     await waitFor(() => expect(posted).toEqual([{ keep_reviewed: true }]));
   });
 
+  it('a line style change can be undone, and a changed style stays in the short list', async () => {
+    const stat = (style: string, n: number, classification: string | null) => ({
+      style,
+      width: 1,
+      color: '#000000',
+      dashes: '',
+      layer: '',
+      n_segments: n,
+      total_length: 900,
+      ortho_ratio: 1,
+      label_hits: 0,
+      classification,
+      score: 0.5,
+      sample: null,
+    });
+    const posted: unknown[] = [];
+    const others = Array.from({ length: 6 }, (_, i) => stat(`o${i}`, 200 - i, null));
+    const { user, state } = setup(detail({ style_stats: [stat('hwr', 40, 'HWR'), ...others] }), {
+      [`POST /api/sheets/${SHEET_ID}/reanalyze`]: ({ body }) => {
+        posted.push(body);
+        // The re-run reads the style as not a pipe and marks it changed on this sheet.
+        state.detail = {
+          ...state.detail,
+          style_stats: [{ ...stat('hwr', 40, null), overridden: 'sheet' }, ...others],
+        };
+        return makeJob({ kind: 'reanalyze_sheet', sheet_id: SHEET_ID, status: 'done' });
+      },
+      'GET /api/jobs/:id': makeJob({ kind: 'reanalyze_sheet', sheet_id: SHEET_ID, status: 'done' }),
+    });
+    const panel = await screen.findByRole('complementary', { name: 'Sheet details' });
+    const list = within(panel).getByRole('list', { name: 'Line styles on this sheet' });
+    const tools = screen.getByRole('navigation', { name: 'Tools' });
+    expect(within(tools).getByRole('button', { name: /^Undo/ })).toBeDisabled();
+
+    await user.click(within(list).getAllByRole('combobox')[0]!);
+    await user.click(await screen.findByRole('option', { name: /Not a pipe/ }));
+    await waitFor(() => expect(posted).toEqual([{ style_overrides: { hwr: null } }]));
+
+    // Not a pipe now, but it stays in the collapsed list, marked as edited.
+    await waitFor(() => expect(within(list).getByText('Edited')).toBeInTheDocument());
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5);
+
+    const undo = within(tools).getByRole('button', { name: /^Undo/ });
+    await waitFor(() => expect(undo).toBeEnabled());
+    await user.click(undo);
+    // No sheet override before the change: undo clears it.
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ style_overrides: { hwr: '' } });
+  });
+
   it('switches item type with the arrow keys on the tabs', async () => {
     const { user } = setup();
     const table = await screen.findByRole('region', { name: 'Items' });

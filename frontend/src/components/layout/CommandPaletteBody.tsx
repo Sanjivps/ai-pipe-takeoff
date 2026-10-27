@@ -35,7 +35,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { downloadExport, isApiError, type ExportFormat } from '@/api/client';
 import { useProjects, useSheets } from '@/api/hooks';
-import type { SheetOut } from '@/api/types';
+import type { ProjectOut, SheetOut } from '@/api/types';
 import { Kbd } from '@/components/ui/Kbd';
 import { toast } from '@/components/ui/toast-store';
 import { useAuth } from '@/features/auth/auth-context';
@@ -49,7 +49,7 @@ import {
   useRegisteredCommands,
   type PaletteCommand,
 } from './command-store';
-import { useRecentItems } from './recent-items';
+import { useRecentItems, type RecentItem } from './recent-items';
 import { useRouteContext } from './route-context';
 import { openShortcutsDialog } from './shortcuts-store';
 
@@ -147,6 +147,24 @@ function clickUploadInput() {
 
 interface Item extends PaletteCommand {
   group: string;
+}
+
+/**
+ * A recent project or sheet still there: its project is in the loaded projects list, and a
+ * sheet of the open project is among its sheets (deleted elsewhere, or with its drawing set).
+ * Unknown while the lists load: kept.
+ */
+function recentStillExists(
+  item: RecentItem,
+  projects: readonly ProjectOut[] | undefined,
+  openProjectId: string | undefined,
+  openSheets: readonly SheetOut[] | undefined,
+): boolean {
+  if (projects && !projects.some((p) => p.id === item.projectId)) return false;
+  if (item.kind === 'sheet' && openSheets && item.projectId === openProjectId) {
+    return openSheets.some((s) => s.id === item.id);
+  }
+  return true;
 }
 
 export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
@@ -393,6 +411,7 @@ export function PaletteBody({ onNewProject }: { onNewProject: () => void }) {
   const recentItems = search.trim()
     ? []
     : recent
+        .filter((r) => recentStillExists(r, projects.data, projectId, sheets.data))
         .filter((r) => !(r.kind === 'project' && r.id === projectId && !inViewer))
         .filter((r) => !(r.kind === 'sheet' && r.id === sheetId))
         .slice(0, 4);

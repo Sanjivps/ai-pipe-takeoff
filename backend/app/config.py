@@ -6,6 +6,8 @@ up e.g. an isolated ``DATA_DIR`` / ``DATABASE_URL``.
 """
 from __future__ import annotations
 
+import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,7 +16,30 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_NAME = "Estimator — AI Pipe Takeoff"
-APP_VERSION = "1.0.0"
+#: The release this code is. Set it (and ``version`` in frontend/package.json) when a release
+#: is tagged: ``scripts/check_release.py`` (in ``make ci``) fails when a tag on the commit
+#: doesn't match.
+RELEASE_VERSION = "1.0.0"
+
+_DESCRIBE = re.compile(
+    r"v?(?P<base>\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?:-(?P<ahead>\d+)-g(?P<sha>[0-9a-f]{4,40}))?"
+)
+
+
+def app_version(release: str | None = None) -> str:
+    """The running version: the release the image was built from (``APP_RELEASE``, which
+    ``deploy/ctl.sh`` sets from ``git describe --tags``: ``v1.0.1`` -> ``1.0.1``; a commit 3
+    past it, ``v1.0.1-3-gabc1234`` -> ``1.0.1+3.gabc1234``), else :data:`RELEASE_VERSION`."""
+    raw = (os.environ.get("APP_RELEASE", "") if release is None else release).strip()
+    m = _DESCRIBE.fullmatch(raw)
+    if not m:
+        return RELEASE_VERSION
+    if m.group("ahead") is None:
+        return m.group("base")
+    return f"{m.group('base')}+{m.group('ahead')}.g{m.group('sha')}"
+
+
+APP_VERSION = app_version()
 
 #: ``backend/`` — relative paths in settings are resolved against this directory so the
 #: service behaves the same no matter which working directory uvicorn is started from.

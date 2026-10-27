@@ -26,6 +26,7 @@ services:
       context: .
       args:
         APP_REVISION: ${APP_REVISION:-unknown}
+        APP_RELEASE: ${APP_RELEASE:-}
     image: ${ESTIMATOR_IMAGE:-estimator:latest}
     env_file:
       - path: deploy/.env
@@ -113,6 +114,7 @@ services:
       context: .
       args:
         APP_REVISION: ${APP_REVISION:-unknown}
+        APP_RELEASE: ${APP_RELEASE:-}
     image: ${ESTIMATOR_IMAGE:-estimator:latest}
     command: ["estimator-backup-loop"]
     depends_on:

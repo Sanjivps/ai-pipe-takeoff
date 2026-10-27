@@ -157,6 +157,37 @@ def test_project_edit_and_settings_are_recorded(client):
     assert len(history(client, pid)) == n  # saving unchanged settings records nothing
 
 
+def test_settings_events_name_heights_levels_and_couplings(client):
+    pid = _project(client)
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    heights = {**(settings.get("vertical_heights") or {}), "piping_elevation_ft": 12,
+               "rough_in": [{"fixture_type": "mop_sink", "rim_ft": 1.5}]}
+    client.put(f"/api/projects/{pid}/settings",
+               json={**settings, "waste_factor_pct": 15, "vertical_heights": heights})
+    ev = latest(client, pid)
+    assert ev["summary"].startswith("Changed the project settings: waste factor 10% → 15%, single-storey heights (")
+    assert "overhead piping 10 ft (default) → 12 ft" in ev["summary"]
+    assert "mop / janitor sink rim default → 1.5 ft" in ev["summary"]
+    assert "vertical_heights" in ev["before"] and "vertical_heights" in ev["after"]
+
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    client.put(f"/api/projects/{pid}/settings", json={
+        **settings, "vertical_heights": {**settings["vertical_heights"], "piping_elevation_ft": 14}})
+    assert latest(client, pid)["summary"] == "Changed the single-storey heights: overhead piping 12 ft → 14 ft"
+
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    client.put(f"/api/projects/{pid}/settings", json={
+        **settings, "levels": [{"name": "LEVEL 2", "elevation_ft": 14}], "typical_floor_height_ft": 13,
+        "couplings": False})
+    assert latest(client, pid)["summary"] == (
+        "Changed the project settings: floor elevations edited, typical floor height not set → 13 ft, couplings off"
+    )
+    settings = client.get(f"/api/projects/{pid}/settings").json()
+    rules = settings["coupling_rules"] or [{"name": "Copper", "match": ["COPPER"]}]
+    client.put(f"/api/projects/{pid}/settings", json={**settings, "coupling_rules": rules[:1]})
+    assert latest(client, pid)["summary"] == "Edited the coupling rules"
+
+
 def test_document_retry_and_delete_are_recorded_and_history_survives(client, analyzed):
     pid, did, sid = analyzed["pid"], analyzed["doc"]["id"], analyzed["plan"]["id"]
     client.patch(f"/api/sheets/{sid}", json={"reviewed": True})
@@ -661,6 +692,30 @@ def test_status_only_summaries_never_show_raw_status(kind, state):
     for text in summaries.values():
         assert not re.search(r"\bas (auto|verified)\b", text), text
         assert " as auto" not in text
+
+
+def test_riser_edits_say_what_changed():
+    base = {"type": "riser", "system": "CD", "size_in": 0.75, "status": "auto",
+            "riser": {"kind": "drop", "top": "overhead", "bottom": "fixture:mop_sink:receptor"}}
+    subject = audit.item_phrase("fitting", base)
+
+    def edit(**riser):
+        after = {**base, "status": "edited", "riser": {**base["riser"], **riser}}
+        return audit.updated_summary("fitting", base, after), after
+
+    text, with_length = edit(length_ft=9.0)
+    assert text == f"Set the vertical length of {subject} to 9 ft"
+    assert "riser levels" not in text
+    cleared = audit.updated_summary("fitting", with_length, {**with_length, "riser": base["riser"]})
+    assert cleared.startswith(f"Cleared the vertical length of {subject}: it uses the job's heights")
+    assert edit(bottom_level="LEVEL 1", top_level="LEVEL 2")[0] == (
+        f"Changed the levels of {subject} to LEVEL 1 → LEVEL 2")
+    assert edit(direction="up")[0] == f"Set the direction of {subject} to up"
+    assert edit(direction="down", length_ft=12)[0] == (
+        f"Edited {subject}: vertical length → 12 ft, direction → down")
+    # a riser change beside another field is named too
+    both = audit.updated_summary("fitting", base, {**base, "tag": "WS-1", "riser": {**base["riser"], "length_ft": 3}})
+    assert "tag none → WS-1" in both and "vertical length → 3 ft" in both
 
 
 def test_takeoff_hash_is_deterministic():

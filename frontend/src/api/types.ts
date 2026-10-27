@@ -255,6 +255,12 @@ export interface ProjectStats {
   items_to_review?: number;
   /** True while any analysis job for the project is queued or running. Absent on older servers. */
   analyzing?: boolean;
+  /** Drawing sets whose analysis failed (stopped ones not counted). Absent on older servers. */
+  documents_failed?: number;
+  /** Drawing sets whose analysis someone stopped. */
+  documents_stopped?: number;
+  /** Sheets that couldn't be read or traced (status `error`). */
+  sheets_failed?: number;
 }
 
 export interface ProjectOut {
@@ -296,6 +302,8 @@ export interface DocumentOut {
   created_at: IsoDateTime;
   /** Uploaded format: a PDF set, or a CAD drawing (DXF, or DWG converted to DXF). */
   source_format?: DocumentSourceFormat;
+  /** Status `error` because someone pressed Stop: shown as stopped, not failed. */
+  stopped?: boolean;
 }
 
 export type DocumentSourceFormat = 'pdf' | 'dxf' | 'dwg';
@@ -326,6 +334,8 @@ export interface JobOut {
   finished_at: IsoDateTime | null;
   /** A finished drawing-set analysis: seconds per step and per sheet (diagnostics). */
   timings?: JobTimings | null;
+  /** Ended because someone pressed Stop (status `error`). */
+  stopped?: boolean;
 }
 
 export interface JobTimings {
@@ -407,6 +417,8 @@ export interface SheetCounts {
    * repeated plan, riser diagrams and details): not counted on this sheet.
    */
   reference_pipe_ft?: number;
+  /** Of `fixtures`, those shown for reference and counted on another sheet. */
+  reference_fixtures?: number;
   /** Items the viewer flags for review (same rule as the viewer's Needs review). */
   needs_review?: number;
 }
@@ -680,6 +692,8 @@ export interface StyleStatOut {
   classification: string | null;
   score: number;
   sample: BBox | null;
+  /** The estimator set this style's reading on this sheet or project-wide (older servers: absent). */
+  overridden?: 'sheet' | 'project' | null;
 }
 
 export interface SheetDetail {

@@ -414,6 +414,8 @@ def test_riser_diagram_lines_are_compared_only_when_the_manual_lists_vertical_pi
     assert (note is None) == compared
     if note:
         assert "12.0 LF of vertical pipe and 3 fittings and VTRs" in note
+    # ... and as numbers, for the summary cards
+    assert (c.left_out_vertical_ft, c.left_out_vertical_items) == ((0.0, 0) if compared else (12.0, 3))
 
 
 def test_computed_couplings_left_out_are_noted():
@@ -423,5 +425,6 @@ def test_computed_couplings_left_out_are_noted():
     c = run([ml("pipe", 130, system="SAN", size=4.0)], tk)
     assert not any("coupling" in k for k in by_key(c))
     assert any(n.startswith("Couplings are not compared") and "7 couplings" in n for n in c.notes)
+    assert c.left_out_couplings == 7
     c = run([ml("pipe", 130, system="SAN", size=4.0), ml("fitting", 6, system="SAN", size=4.0, item="coupling", row=3)], tk)
     assert any("coupling" in k for k in by_key(c)) and not any(n.startswith("Couplings are not") for n in c.notes)

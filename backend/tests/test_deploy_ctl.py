@@ -78,7 +78,17 @@ if args[:1] == ["compose"]:
         img = state["images"].get(image_tag())
         if img is None:
             sys.exit(1)
-        state["container"] = {"image": img["id"], "hash": state["config_hash"]}
+        # The app migrates the database on start, and cannot start on a database newer than
+        # it knows: then 'up' fails, as the real one does when caddy / backup wait for it.
+        head, db_rev = img.get("head", ""), state.get("db_rev", "")
+        healthy = not (head and db_rev and db_rev > head) and not Path(root, "..", "FAIL_START").exists()
+        state["container"] = {"image": img["id"], "hash": state["config_hash"], "healthy": healthy}
+        if healthy and head and head > db_rev:
+            state["db_rev"] = head
+        if not healthy:
+            save()
+            print("dependency failed to start: container estimator-app-1 is unhealthy", file=sys.stderr)
+            sys.exit(1)
     elif sub == "exec":
         script = sys.stdin.read()
         if "jobs" in script:
@@ -87,6 +97,16 @@ if args[:1] == ["compose"]:
         sys.stdin.read()
         if "once" in rest and Path(root, "..", "FAIL_BACKUP").exists():
             sys.exit(1)
+        script = " ".join(rest)
+        if "current_revision" in script:
+            print(state.get("db_rev", ""))
+        if "app.db downgrade" in script:
+            if Path(root, "..", "FAIL_DOWNGRADE").exists():
+                print("alembic: downgrade failed", file=sys.stderr)
+                sys.exit(1)
+            state["db_rev"] = rest[rest.index("--to") + 1]
+        if "pre-upgrade" in script and "ls -t" in script:
+            print("/backups/estimator-backup-20261027-120000-pre-upgrade.tar.gz")
         if "age-keygen" in rest:
             pub = "age1" + "q" * 58
             if "-y" in rest:
@@ -99,7 +119,11 @@ if args[:1] == ["compose"]:
     save()
     sys.exit(0)
 if args[:1] == ["inspect"]:
-    print("healthy")
+    print("healthy" if (state["container"] or {}).get("healthy", True) else "unhealthy")
+    sys.exit(0)
+if args[:1] == ["run"] and "head_revision" in " ".join(args):
+    img = next((state["images"][a] for a in args if a in state["images"]), {})
+    print(img.get("head", ""))
     sys.exit(0)
 if args[:2] == ["image", "inspect"]:
     img = state["images"].get(args[-1])
@@ -170,7 +194,7 @@ def server(tmp_path):
                                  "container": {"image": "sha256:1", "hash": "h1"},
                                  "config_hash": "h1", "jobs": 0}))
     env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", STUB_LOG=str(log), STUB_ROOT=str(srv),
-               STUB_STATE=str(state))
+               STUB_STATE=str(state), ESTIMATOR_HEALTH_WAIT_S="5")
 
     class Server:
         root = srv
@@ -207,6 +231,14 @@ def server(tmp_path):
         @staticmethod
         def fail_verify() -> None:
             (tmp_path / "FAIL_VERIFY").touch()
+
+        @staticmethod
+        def fail_downgrade() -> None:
+            (tmp_path / "FAIL_DOWNGRADE").touch()
+
+        @staticmethod
+        def fail_start() -> None:
+            (tmp_path / "FAIL_START").touch()
 
         @staticmethod
         def key_file() -> Path:
@@ -491,6 +523,51 @@ def test_rollback_after_an_upgrade_stopped_mid_build_puts_the_code_back(server):
     assert run.returncode == 0, run.stdout + run.stderr
     assert "nothing to roll back" in run.stdout
     assert server.at() == "v1.1.0"  # the code the running image was built from
+
+
+# ------------------------------------------------------------------------ database migrations
+
+def _upgrade_to_a_release_with_a_migration(server) -> None:
+    """v1.0.0 (database revision 0002) upgraded to v1.1.0, whose image adds migration 0003."""
+    images = server.state()["images"]
+    server.set_state(images={**images, "estimator:latest": {**images["estimator:latest"], "head": "0002"}},
+                     db_rev="0002")
+    run = server.ctl("upgrade")
+    assert run.returncode == 0, run.stdout + run.stderr
+    images = server.state()["images"]
+    server.set_state(images={**images, "estimator:latest": {**images["estimator:latest"], "head": "0003"}},
+                     db_rev="0003")  # the new version migrated the database on start
+
+
+def test_rollback_across_a_migration_migrates_the_database_back_first(server):
+    _upgrade_to_a_release_with_a_migration(server)
+    run = server.ctl("rollback")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "migrating it back" in run.stdout and "Rolled back." in run.stdout
+    calls = server.calls()
+    # with the newer image (still installed), before the older one is tagged and started
+    assert _index(calls, "app.db downgrade --to 0002") < _index(calls, "docker tag estimator:previous")
+    assert _index(calls, " stop app") < _index(calls, "app.db downgrade")
+    assert server.state()["db_rev"] == "0002" and server.state()["container"]["healthy"]
+    assert server.at() == "v1.0.0"
+
+
+def test_a_failed_migration_back_prints_the_restore_command_after_the_logs(server):
+    _upgrade_to_a_release_with_a_migration(server)
+    server.fail_downgrade()
+    run = server.ctl("rollback")
+    assert run.returncode == 1
+    assert "could not be migrated back to 0002" in run.stderr
+    assert "recent logs" in run.stderr  # wait_healthy ran although 'compose up' failed
+    assert "echo RESTORE | deploy/ctl.sh restore estimator-backup-20261027-120000-pre-upgrade.tar.gz" in run.stderr
+    assert server.at() == "v1.0.0"  # code and image are back; the data is the operator's call
+
+
+def test_an_unhealthy_new_version_still_prints_the_rollback_hint(server):
+    server.fail_start()  # the new version never turns healthy
+    run = server.ctl("upgrade")
+    assert run.returncode != 0
+    assert "recent logs" in run.stderr and "deploy/ctl.sh rollback" in run.stderr
 
 
 # ------------------------------------------------------------------------ encrypted backups

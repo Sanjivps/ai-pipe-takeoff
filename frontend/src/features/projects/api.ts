@@ -238,7 +238,12 @@ export function useJobNotifications(projectId: string, activeJobs: JobOut[] | un
           const documents = qc.getQueryData<DocumentOut[]>(queryKeys.documents(projectId));
           const sheets = qc.getQueryData<SheetOut[]>(queryKeys.sheets(projectId));
           const subject = jobSubject(job, documents, sheets);
-          if (job.status === 'error') {
+          if (job.status === 'error' && job.stopped) {
+            // Someone chose to stop it: not an error.
+            toast.info('Analysis stopped', job.error ? `${subject}: ${job.error}` : subject, {
+              id: `job-${job.id}`,
+            });
+          } else if (job.status === 'error') {
             toast.error(
               `Couldn’t analyze ${subject}`,
               job.error ??

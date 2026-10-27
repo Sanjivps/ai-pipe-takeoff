@@ -60,6 +60,7 @@ from app.pipeline import (
     sheet_meta,
 )
 from app.pipeline import legend as legend_parser
+from app.pipeline import sheet_render
 from app.pipeline.pdf_extract import ReaderLimits
 from app.pipeline.types import (
     Legend,
@@ -767,7 +768,7 @@ def _analyze_pages(
     clock.lap("detect")
     base = PipelineSettings(style_overrides=dict(settings.style_overrides), use_llm=use_llm)
     detect_progress = _span(progress, *_P_DETECT)
-    totals = {"ready": 0, "pipes": 0, "fittings": 0, "fixtures": 0, "raster": 0}
+    totals: dict[str, Any] = {"ready": 0, "pipes": 0, "fittings": 0, "fixtures": 0, "raster": 0}
     n_analyze = max(1, len(analyzable))
     k = 0
     for stub, meta, sheet_id in zip(stubs, metas, sheet_ids):
@@ -911,6 +912,12 @@ def _summary_message(n: int, totals: dict[str, Any]) -> str:
     raster = int(totals.get("raster") or 0)
     if raster:
         text += f" {_plural(raster, 'scanned sheet')} {'needs' if raster == 1 else 'need'} a manual takeoff."
+    failed = list(totals.get("failed_reasons") or [])
+    if failed:
+        reason = failed[0] if len(set(failed)) == 1 else f"{failed[0]}, and more"
+        text += (f" {_plural(len(failed), 'sheet')} couldn’t be read ({reason}): re-analyze "
+                 f"{'it' if len(failed) == 1 else 'them'} from the Sheets tab, or take "
+                 f"{'it' if len(failed) == 1 else 'them'} off by hand.")
     return text
 
 
@@ -927,6 +934,28 @@ def skipped_warning(meta: SheetMeta) -> str:
     if kind[:1] in ("a", "e", "i", "o", "u") or kind.startswith("MEP"):
         what = f"an {kind} sheet"
     return f"Not analyzed automatically: this looks like {what}. If it has piping to take off, list it under Plumbing or Mechanical on the Sheets tab."
+
+
+#: How the warnings of a page whose reading failed on a reader begin (taken when this module
+#: loads: the constants of the reader modules themselves).
+_READ_FAILURE_PREFIXES: tuple[str, ...] = (ocr_text.WARN_TRACE_STOPPED.split("{reason}")[0],
+                                           pdf_extract.WARN_READER_FAILED.split("{reason}")[0])
+
+
+def _read_failure(page: PageData) -> Optional[str]:
+    """The warning of a page whose reading failed on the reader (a scan that couldn't be traced,
+    a page that couldn't be read at all: timeout, memory limit, crash), when nothing of it can be
+    analyzed. Such a sheet is shown as failed (re-analyze it), not as a sheet left for a manual
+    takeoff. A vector page whose text OCR failed is still analyzed (its warning says why)."""
+    if page.has_vector or raster_extract.is_traced(page):
+        return None
+    return next((w for w in (page.warnings or []) if str(w).startswith(_READ_FAILURE_PREFIXES)), None)
+
+
+def _failure_reason(warning: str) -> str:
+    """'it took longer than 1 second' out of a reader-failure warning."""
+    start, end = warning.find("("), warning.find(")")
+    return warning[start + 1:end] if 0 <= start < end else "the reader failed"
 
 
 def _skip_reason(page: PageData, meta: SheetMeta) -> Optional[str]:
@@ -954,13 +983,20 @@ def _analyze_one(
     library: Sequence[Any],
     base: PipelineSettings,
     progress: Progress,
-    totals: dict[str, int],
+    totals: dict[str, Any],
 ) -> Optional[dict[str, float]]:
     """Analyze one sheet and save it; returns its seconds per detection stage (None when
     skipped)."""
     with db.session_scope() as s:
         sheet = s.get(Sheet, sheet_id)
         if sheet is None:
+            return None
+        failure = _read_failure(page)
+        if failure is not None:
+            # Nothing could be read (the title block neither): failed, not a sheet to skip.
+            sheet.status = "error"
+            sheet.warnings = persistence.dedupe([*(sheet.warnings or []), failure])
+            totals.setdefault("failed_reasons", []).append(_failure_reason(failure))
             return None
         reason = _skip_reason(page, meta)
         if reason is not None:
@@ -1045,6 +1081,50 @@ def _load_page_data(project_id: str, document_id: str, page_index: int) -> PageD
         raise RuntimeError(f"This sheet couldn’t be read from the drawing set again ({exc.reason})") from exc
 
 
+def _without_read_failures(warnings: Any) -> list[str]:
+    return [w for w in (warnings or []) if not str(w).startswith((*_READ_FAILURE_PREFIXES, RASTER_WARNING))]
+
+
+def _retrace_page(project_id: str, document_id: str, page_index: int, is_raster: bool = True) -> Optional[str]:
+    """Extract (and trace or OCR) one page again on a reader process (the reader limits) and
+    save it to the page cache. Returns the failure warning, or None when it was read."""
+    doc_dir = storage.document_dir(project_id, document_id)
+    pdf_path = str(storage.source_pdf_path(project_id, document_id))
+    settings = get_settings()
+    options = _read_options(doc_dir)
+    try:
+        cached = pdf_extract.load_page(str(doc_dir), page_index)
+    except Exception:  # noqa: BLE001 - the image names are filled in below when it can be read
+        cached = None
+    try:
+        page = sandbox.run_isolated(ocr_text.read_page_from_pdf, pdf_path, page_index, options,
+                                    timeout=float(settings.PAGE_TIMEOUT_S + settings.OCR_PAGE_TIMEOUT_S),
+                                    limits=sandbox.Limits(memory_mb=int(settings.reader_memory_mb),
+                                                          address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)),
+                                    name="pdf-reader")
+    except sandbox.SandboxError as exc:
+        log.warning("page %d: reading again failed (%s; %s)", page_index, exc.reason, exc.detail)
+        return (ocr_text.WARN_TRACE_STOPPED if is_raster else pdf_extract.WARN_READER_FAILED).format(reason=exc.reason)
+    if cached is not None:  # the sheet image and thumbnail were rendered by the first analysis
+        page.image, page.thumb, page.image_dpi = cached.image, cached.thumb, cached.image_dpi
+    blank = cached is None or any(str(w).startswith(_READ_FAILURE_PREFIXES[1]) for w in cached.warnings or [])
+    if blank and page.image and page.thumb:  # the first reading left a blank placeholder: draw it now
+        try:
+            page.image_dpi = sandbox.run_isolated(
+                sheet_render.render_sheet_images, pdf_path, page_index, str(doc_dir / page.image),
+                str(doc_dir / page.thumb), int(settings.RENDER_DPI), timeout=float(settings.PAGE_TIMEOUT_S),
+                limits=sandbox.Limits(memory_mb=int(settings.reader_memory_mb),
+                                      address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)),
+                name="pdf-reader")
+        except sandbox.SandboxError as exc:
+            log.warning("page %d: drawing the sheet again failed (%s)", page_index, exc.reason)
+    failure = _read_failure(page)
+    if failure is None and page.is_raster and not raster_extract.is_traced(page):
+        failure = RASTER_WARNING  # nothing could be traced from the image
+    ocr_text.save_page_cache(str(doc_dir), page)
+    return failure
+
+
 def _legend_pages(project_id: str, document_id: str, legend: Optional[Legend]) -> list[PageData]:
     """Cached pages holding legend symbols (for the symbol library on re-analysis)."""
     if legend is None or not legend.symbols:
@@ -1080,6 +1160,8 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         sheet.status = "analyzing"
         project_id, document_id, page_index = sheet.project_id, sheet.document_id, sheet.page_index
         is_raster, has_vector = sheet.is_raster, sheet.has_vector
+        # the page's reading failed on the reader (timeout, memory, crash): read it again first
+        read_failed = any(str(w).startswith(_READ_FAILURE_PREFIXES) for w in (sheet.warnings or []))
         # An explicit re-analysis always runs detection, whatever the classifier said.
         meta = persistence.stored_meta(sheet)
         if sheet.sheet_number:
@@ -1087,14 +1169,45 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
 
     label = sheet_label(meta, page_index)
     progress(0.05, f"Loading {label}")
-    if is_raster and not has_vector:
+    if read_failed or (is_raster and not has_vector):
+        if is_raster and not _read_options().scan_enabled:
+            with db.session_scope() as s:
+                sheet = s.get(Sheet, sheet_id)
+                if sheet is not None:
+                    sheet.status = "skipped"
+                    sheet.warnings = persistence.dedupe([*(sheet.warnings or []), RASTER_WARNING])
+            progress(1.0, f"{label} is a scanned sheet. Take it off with the manual tools.")
+            return
+        # A page whose reading failed, or a scan never traced: read it again, one page on a reader.
+        progress(0.1, f"Tracing {label} from the scan" if is_raster else f"Reading {label} again")
+        failure = _retrace_page(project_id, document_id, page_index, is_raster)
+        if failure is not None:
+            untraceable = failure == RASTER_WARNING  # read, but no linework in the image
+            with db.session_scope() as s:
+                sheet = s.get(Sheet, sheet_id)
+                if sheet is not None:
+                    sheet.status = "skipped" if untraceable else "error"
+                    sheet.warnings = persistence.dedupe([*_without_read_failures(sheet.warnings), failure])
+            progress(1.0, f"{label} is a scanned sheet. Take it off with the manual tools." if untraceable else
+                     f"{label} couldn’t be read again ({_failure_reason(failure)}). Take it off with the manual tools.")
+            return
+        page = _load_page_data(project_id, document_id, page_index)
         with db.session_scope() as s:
             sheet = s.get(Sheet, sheet_id)
-            if sheet is not None:
-                sheet.status = "skipped"
-                sheet.warnings = persistence.dedupe([*(sheet.warnings or []), RASTER_WARNING])
-        progress(1.0, f"{label} is a scanned sheet. Take it off with the manual tools.")
-        return
+            if sheet is None:
+                return
+            sheet.has_vector = bool(page.has_vector)
+            if page.image_dpi:
+                sheet.image_dpi = int(page.image_dpi)
+            sheet.warnings = _without_read_failures(sheet.warnings)
+            if not sheet.sheet_number:  # the title block could not be read the first time
+                found: list[str] = []
+                meta = _detect_meta(page, storage.document_dir(project_id, document_id) / page.image,
+                                    llm_enabled(settings.use_llm), found)
+                persistence.apply_meta(sheet, meta)
+                meta = replace(meta, sheet_number=sheet.sheet_number) if sheet.sheet_number else meta
+        del page
+        label = sheet_label(meta, page_index)
 
     try:
         page = _load_page_data(project_id, document_id, page_index)
@@ -1127,8 +1240,30 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             for name, model in (("pipes", Pipe), ("fittings", Fitting), ("fixtures", Fixture))
         }
     _reconcile(document_id, only=[sheet_id])
+    try:  # what the viewer's tabs list once the reconcile is done
+        with db.session_scope() as s:
+            counts.update({
+                name: s.scalar(select(func.count()).select_from(model).where(model.sheet_id == sheet_id)) or 0
+                for name, model in (("fittings", Fitting), ("fixtures", Fixture))
+            })
+    except Exception:  # noqa: BLE001 - the closing message must never fail the job
+        log.warning("Could not count the sheet's items for the job message", exc_info=True)
     pipe_ft, n_fittings, n_fixtures = _counted_items(project_id, [sheet_id], (counts["fittings"], counts["fixtures"]))
-    progress(1.0, f"Re-analyzed {label}: {_items_text(pipe_ft, n_fittings, n_fixtures)}.")
+    progress(1.0, f"Re-analyzed {label}: "
+                  f"{_sheet_items_text(pipe_ft, (counts['fittings'], n_fittings), (counts['fixtures'], n_fixtures))}.")
+
+
+def _sheet_items_text(pipe_ft: float, fittings: tuple[int, int], fixtures: tuple[int, int]) -> str:
+    """One sheet's items as its tabs in the viewer count them (everything on the sheet), with
+    the takeoff's count beside a figure that differs: riser marks, existing work and items
+    counted on another sheet are on the sheet but not in the takeoff. "530 LF of pipe,
+    67 fittings (64 in the takeoff) and 20 fixtures"."""
+    def count(pair: tuple[int, int], word: str) -> str:
+        shown, counted = pair
+        text = f"{shown:,} {word}" if shown == 1 else f"{shown:,} {word}s"
+        return text if shown == counted else f"{text} ({counted:,} in the takeoff)"
+
+    return f"{pipe_ft:,.0f} LF of pipe, {count(fittings, 'fitting')} and {count(fixtures, 'fixture')}"
 
 
 __all__ = ["analyze_document", "reanalyze_sheet", "analyze_page", "build_project_legend", "RASTER_WARNING"]

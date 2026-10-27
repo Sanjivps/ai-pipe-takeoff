@@ -10,7 +10,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.models import Document, Fitting, Fixture, Job, Pipe, Project, Sheet
-from app.schemas import ProjectStats
+from app.schemas import ProjectStats, is_stop_message
 from app.schemas_views import uncounted_pipe_view_ids
 
 
@@ -158,6 +158,24 @@ def project_stats(session: Session, project_ids: Sequence[str],
         select(Job.project_id).where(Job.project_id.in_(ids), Job.status.in_(("queued", "running"))).distinct()
     ):
         stats[pid].analyzing = True
+
+    for pid, error in session.execute(
+        select(Document.project_id, Document.error).where(Document.project_id.in_(ids), Document.status == "error")
+    ):
+        if is_stop_message(error):
+            stats[pid].documents_stopped += 1
+        else:
+            stats[pid].documents_failed += 1
+    # sheets that could not be read (a set someone stopped leaves its unread sheets "error" too:
+    # those are not failures)
+    for pid, doc_status, doc_error, n in session.execute(
+        select(Sheet.project_id, Document.status, Document.error, func.count(Sheet.id))
+        .join(Document, Sheet.document_id == Document.id)
+        .where(Sheet.project_id.in_(ids), Sheet.status == "error")
+        .group_by(Sheet.project_id, Document.id, Document.status, Document.error)
+    ):
+        if not (doc_status == "error" and is_stop_message(doc_error)):
+            stats[pid].sheets_failed += int(n)
 
     if facts is None:
         from app.services import approval  # approval -> takeoff service -> serializers -> this module

@@ -227,6 +227,24 @@ def test_sheet_and_project_pipe_ft_follow_the_takeoff_rule(extended_run):
     assert sum(refs.values()) == pytest.approx(stats["reference_pipe_ft"], abs=0.05)
 
 
+def test_sheet_cards_split_reference_fixtures_so_they_add_up_to_the_takeoff(extended_run):
+    """The counted fixtures on the sheet cards (fixtures minus those shown for reference and
+    counted on another sheet) add up to the takeoff's fixture count."""
+    tk = extended_run.takeoff
+    takeoff_fixtures = sum(ln["quantity"] for ln in tk["lines"] if ln["category"] == "fixture")
+    counted, refs = 0, {}
+    for s in extended_run.sheets:
+        if not s["included"]:
+            continue
+        c = s["counts"]
+        assert 0 <= c["reference_fixtures"] <= c["fixtures"], s["sheet_number"]
+        assert extended_run.details[s["id"]]["sheet"]["counts"]["reference_fixtures"] == c["reference_fixtures"]
+        counted += c["fixtures"] - c["reference_fixtures"]
+        refs[s["sheet_number"]] = c["reference_fixtures"]
+    assert refs["P1.2"] > 0, refs
+    assert counted == takeoff_fixtures, (counted, takeoff_fixtures, refs)
+
+
 def test_callout_pieces_end_on_the_drawn_boundary(extended_run):
     """The pipe that leaves the restroom core on P1.0 is cut where the dashed callout is
     drawn (truth: x = 633.6 pt), not on the coarse grid box a couple of points inside."""

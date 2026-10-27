@@ -103,7 +103,14 @@ def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetC
         for row in session.execute(query.where(query.selected_columns[0].in_(ids))):
             if flagged_in_takeoff(kind, row, scopes[row.sheet_id]):
                 counts[row.sheet_id].needs_review += 1
+            if kind == "fixture" and _reference_fixture(row, scopes[row.sheet_id]):
+                counts[row.sheet_id].reference_fixtures += 1
     return counts
+
+
+def _reference_fixture(f: Any, scope: ReviewScope) -> bool:
+    """A fixture shown in a reference-only view and counted on another sheet (the takeoff's rule)."""
+    return scope.in_repeat_view(f.view_id, f.source, fixture=True, tag=f.tag)
 
 
 #: The columns :func:`app.takeoff.compute.flagged_in_takeoff` reads, per kind (sheet id first).
@@ -316,14 +323,30 @@ def _meta_code(meta: Any) -> Optional[str]:
     return str(v)[:4] if isinstance(v, str) and v.strip() else None
 
 
-def _style_stats_out(raw: Iterable[Any]) -> list[StyleStatOut]:
+def _style_stats_out(raw: Iterable[Any], sheet_overrides: Any = None,
+                     project_overrides: Any = None) -> list[StyleStatOut]:
+    on_sheet = sheet_overrides if isinstance(sheet_overrides, dict) else {}
+    on_project = project_overrides if isinstance(project_overrides, dict) else {}
     out: list[StyleStatOut] = []
     for s in raw or []:
         try:
-            out.append(StyleStatOut.model_validate(s))
+            stat = StyleStatOut.model_validate(s)
         except Exception:
             continue
+        if stat.style in on_sheet:
+            stat.overridden = "sheet"
+        elif stat.style in on_project:
+            stat.overridden = "project"
+        out.append(stat)
     return out
+
+
+def _project_style_overrides(session: Session, sheet: Sheet) -> dict[str, Any]:
+    project = session.get(Project, sheet.project_id)
+    try:
+        return dict(project_settings.load(project).style_overrides) if project is not None else {}
+    except Exception:  # noqa: BLE001 - a broken settings row must not hide the sheet
+        return {}
 
 
 def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
@@ -339,6 +362,7 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
         pipes=len(pipes),
         fittings=len(fittings),
         fixtures=len(fixtures),
+        reference_fixtures=sum(1 for f in fixtures if _reference_fixture(f, scope)),
         needs_review=_needs_review_count(scope, pipes, fittings, fixtures),
     )
     skip = uncounted_views(session, [sheet.id]).get(sheet.id, frozenset())
@@ -352,7 +376,7 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
         pipes=_with_materials(session, sheet, [pipe_out(p) for p in pipes]),
         fittings=[fitting_out(f) for f in fittings],
         fixtures=[fixture_out(f) for f in fixtures],
-        style_stats=_style_stats_out(sheet.style_stats),
+        style_stats=_style_stats_out(sheet.style_stats, sheet.style_overrides, _project_style_overrides(session, sheet)),
         diagram_items=sorted(scope.diagram_items),
     )
 

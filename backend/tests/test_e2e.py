@@ -504,6 +504,12 @@ def test_reanalyze_with_real_pipeline_is_stable(client, runs):
     assert len(after["fittings"]) == len(before["fittings"])
     assert len(after["fixtures"]) == len(before["fixtures"])
     assert after["sheet"]["status"] == "ready"
+    # the message counts what the viewer's Fittings tab lists, with the takeoff's own count beside
+    n = len(after["fittings"])
+    assert f", {n} fittings" in done["message"], done["message"]
+    risers = sum(1 for f in after["fittings"] if f["type"] == "riser")
+    if risers:
+        assert re.search(rf"{n} fittings \(\d+ in the takeoff\)", done["message"]), done["message"]
 
 
 def test_style_override_reanalysis(client, runs):
@@ -519,9 +525,14 @@ def test_style_override_reanalysis(client, runs):
     assert wait_job(client, job["id"])["status"] == "done"
     after = client.get(f"/api/sheets/{sid}").json()
     assert not any(p["style"] == vent for p in after["pipes"]) and len(after["pipes"]) < n_before
+    # the viewer keeps a style the estimator changed in its short list, marked as edited
+    marks = {x["style"]: x.get("overridden") for x in after["style_stats"]}
+    assert marks[vent] == "sheet" and sum(1 for v in marks.values() if v) == 1
     job = client.post(f"/api/sheets/{sid}/reanalyze", json={"style_overrides": {vent: ""}}).json()
     assert wait_job(client, job["id"])["status"] == "done"
-    assert len(client.get(f"/api/sheets/{sid}").json()["pipes"]) == n_before
+    cleared = client.get(f"/api/sheets/{sid}").json()
+    assert len(cleared["pipes"]) == n_before
+    assert not any(x.get("overridden") for x in cleared["style_stats"])
 
 
 def test_count_by_example_with_real_matcher(client, runs):

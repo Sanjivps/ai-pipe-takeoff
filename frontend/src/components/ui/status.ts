@@ -18,6 +18,7 @@ export type Status =
   | 'ready'
   | 'approved'
   | 'changed'
+  | 'stopped'
   | 'failed';
 
 export interface StatusSpec {
@@ -42,5 +43,7 @@ export const STATUS_SPECS: Record<Status, StatusSpec> = {
   ready: { tone: 'accent', label: 'Ready to approve' },
   approved: { tone: 'success', label: 'Approved', mark: 'check' },
   changed: { tone: 'warning', label: 'Changed since approval' },
+  // Someone pressed Stop: neutral, it is not a product error.
+  stopped: { tone: 'neutral', label: 'Stopped', mark: 'outline' },
   failed: { tone: 'danger', label: 'Failed' },
 };

@@ -1,8 +1,10 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { LucideProvider } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { useAccountSignIn, useSignInRequired } from '@/api/auth';
+import { onServerUnreachable } from '@/api/client';
+import { queryKeys } from '@/api/queryKeys';
 import { createQueryClient } from '@/api/queryClient';
 import { BreadcrumbsProvider } from '@/components/layout/BreadcrumbsProvider';
 import { SignInRequired } from '@/components/layout/SignInRequired';
@@ -30,6 +32,7 @@ export function AppProviders({ children, queryClient }: AppProvidersProps) {
       queryClient ??
       createQueryClient({ onMutationError: (title, detail) => toast.error(title, detail) }),
   );
+  useServerRecovery(client);
   const signInRequired = useSignInRequired();
   // With user accounts the sign-in page (features/auth/AuthGate, inside `children`) handles a 401.
   const accountSignIn = useAccountSignIn();
@@ -47,4 +50,45 @@ export function AppProviders({ children, queryClient }: AppProvidersProps) {
       </LucideProvider>
     </QueryClientProvider>
   );
+}
+
+/** Re-check the server's health at most this often when requests fail (ms). */
+const UNREACHABLE_RECHECK_MS = 3000;
+
+/**
+ * While the server is down or restarting (a request failed to reach it): check its health at
+ * once, so "Server offline" shows without waiting for the next poll; once it answers again,
+ * load again whatever failed meanwhile (a page stuck on "Couldn’t load ...").
+ */
+function useServerRecovery(client: QueryClient): void {
+  useEffect(() => {
+    let last = 0;
+    const offUnreachable = onServerUnreachable(() => {
+      const now = Date.now();
+      if (now - last < UNREACHABLE_RECHECK_MS) return;
+      last = now;
+      void client.refetchQueries({ queryKey: queryKeys.health(), exact: true });
+    });
+    let wasDown = false;
+    const offCache = client.getQueryCache().subscribe((event) => {
+      if (
+        event.type !== 'updated' ||
+        (event.query.queryKey as readonly unknown[])[0] !== queryKeys.health()[0]
+      )
+        return;
+      const status = event.query.state.status;
+      if (status === 'error') wasDown = true;
+      else if (status === 'success' && wasDown) {
+        wasDown = false;
+        void client.refetchQueries({
+          type: 'active',
+          predicate: (q) => q.state.status === 'error',
+        });
+      }
+    });
+    return () => {
+      offUnreachable();
+      offCache();
+    };
+  }, [client]);
 }

@@ -68,3 +68,41 @@ export function isAccountSignIn(): boolean {
 export function useAccountSignIn(): boolean {
   return useSyncExternalStore(subscribe, isAccountSignIn, isAccountSignIn);
 }
+
+// ------------------------------------------------------------------ a change lost to a 401
+
+/**
+ * The last change refused because the session had ended ("update the sheet"), so the
+ * sign-in page and the first moment after signing in can say it wasn't saved. Kept in memory
+ * only; cleared once said.
+ */
+let lostChange: string | null = null;
+
+/** "Couldn’t update the sheet" (a mutation's error title) -> "update the sheet". */
+export function changeLabel(errorTitle: string | undefined): string {
+  const text = (errorTitle ?? '').replace(/^couldn[’']t\s+/i, '').trim();
+  return text || 'save your change';
+}
+
+export function reportLostChange(errorTitle: string | undefined): void {
+  lostChange = changeLabel(errorTitle);
+  emit();
+}
+
+export function getLostChange(): string | null {
+  return lostChange;
+}
+
+/** The lost change, forgotten once read (after signing in again). */
+export function takeLostChange(): string | null {
+  const change = lostChange;
+  if (change !== null) {
+    lostChange = null;
+    emit();
+  }
+  return change;
+}
+
+export function useLostChange(): string | null {
+  return useSyncExternalStore(subscribe, getLostChange, getLostChange);
+}

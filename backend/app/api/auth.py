@@ -119,6 +119,7 @@ def change_password(body: PasswordChange, request: Request, user: SignedInUser, 
     if wait:
         return _too_many(service.too_many_attempts(wait))
     row = service.get_user(session, user.id)
+    chosen_after_reset = bool(row.must_change_password)  # the new password asked for at sign-in
     try:
         service.change_own_password(
             session, row, body.current_password, body.new_password,
@@ -127,6 +128,7 @@ def change_password(body: PasswordChange, request: Request, user: SignedInUser, 
     except service.WrongPassword:
         service.ip_failures.add(ip)
         raise
+    history_admin.record_password_change(session, row, chosen_after_reset=chosen_after_reset)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -136,7 +138,10 @@ def setup(body: SetupRequest, request: Request, response: Response, session: DB)
     """First-run setup: create the first admin account and sign it in. 409 once any account exists."""
     user = service.setup_first_admin(session, email=body.email, name=body.name, password=body.password)
     user.last_login_at = service.now_utc()
-    token = service.create_session(session, user, ip=_client_ip(request), user_agent=request.headers.get("user-agent"))
+    ip, agent = _client_ip(request), request.headers.get("user-agent")
+    token = service.create_session(session, user, ip=ip, user_agent=agent)
+    history_admin.record_first_admin(session, user, source="setup")
+    history_admin.record_sign_in(session, user, ip=ip, user_agent=agent)
     session.commit()
     _set_session_cookie(request, response, token)
     return _user_out(service.auth_user(user))

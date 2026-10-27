@@ -213,6 +213,12 @@ export interface Comparison {
   pipe_agreement_pct: number | null;
   count_agreement_pct: number | null;
   not_compared: ManualLine[];
+  /** Vertical pipe (LF) read from riser diagrams, left out: the manual takeoff lists none. */
+  left_out_vertical_ft?: number;
+  /** Fittings and VTRs of those riser diagrams, left out likewise. */
+  left_out_vertical_items?: number;
+  /** Calculated couplings left out: the manual takeoff lists none. */
+  left_out_couplings?: number;
   takeoff_warnings: string[];
   correction: CorrectionEffort | null;
   acceptance: AcceptanceCheck[];

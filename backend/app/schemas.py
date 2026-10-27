@@ -127,6 +127,9 @@ class ProjectStats(BaseModel):
     # sheets_included_reviewed, what "Approved, review open" reads, kept live)
     items_to_review: int = 0
     analyzing: bool = False  # an analysis job of the project is queued or running
+    documents_failed: int = 0  # drawing sets whose analysis failed (stopped ones not counted)
+    documents_stopped: int = 0  # drawing sets whose analysis someone stopped
+    sheets_failed: int = 0  # sheets that could not be read or traced (status "error")
 
 
 class ProjectOut(ORM):
@@ -142,6 +145,17 @@ class ProjectOut(ORM):
 
 # ------------------------------------------------------------- docs / jobs
 
+#: What the Stop button records ("Dana Estimator stopped the analysis.", or
+#: ``app.jobs.CANCELLED_MESSAGE`` without a name): a stop by a person, not a failure.
+STOPPED_BY_SUFFIX = " stopped the analysis."
+CANCELLED_MESSAGE = "The analysis was stopped."
+
+
+def is_stop_message(text: Optional[str]) -> bool:
+    t = (text or "").strip()
+    return t == CANCELLED_MESSAGE or t.endswith(STOPPED_BY_SUFFIX)
+
+
 class DocumentOut(ORM):
     id: str
     project_id: str
@@ -153,6 +167,13 @@ class DocumentOut(ORM):
     created_at: datetime
     #: The uploaded file's format: a PDF set, or a CAD drawing (DXF, or DWG converted to DXF).
     source_format: Literal["pdf", "dxf", "dwg"] = "pdf"
+    #: Status "error" because someone pressed Stop (shown as stopped, not failed).
+    stopped: bool = False
+
+    @model_validator(mode="after")
+    def _derive_stopped(self) -> "DocumentOut":
+        self.stopped = self.status == "error" and is_stop_message(self.error)
+        return self
 
 
 #: Where each step of a drawing-set analysis starts in the job's progress (0..1): reading
@@ -179,10 +200,13 @@ class JobOut(ORM):
     # legend, detect}, "sheets": [{sheet, page, seconds, stages: {views_scale, labels, pipes,
     # fixtures, valves_risers, save}}], "seconds"}). None for other jobs and older runs.
     timings: Optional[dict[str, Any]] = None
+    #: Ended because someone pressed Stop (status "error", message "Stopped").
+    stopped: bool = False
 
     @model_validator(mode="after")
     def _derive_step(self) -> "JobOut":
         """A running drawing-set analysis reports its step from its progress (no stored column)."""
+        self.stopped = self.status == "error" and self.message == "Stopped"
         if self.steps is None and self.kind == "analyze_document" and self.status == "running":
             self.steps = len(ANALYZE_STEP_STARTS)
             self.step = sum(1 for start in ANALYZE_STEP_STARTS if self.progress >= start) or 1
@@ -237,6 +261,8 @@ class SheetCounts(BaseModel):
     existing_pipe_ft: float = 0.0  # counted existing "(E)" pipe
     # new auto pipe in reference-only / riser / detail views: shown, counted elsewhere or not at all
     reference_pipe_ft: float = 0.0
+    # fixtures in reference-only views (shown, counted on another sheet): part of ``fixtures``
+    reference_fixtures: int = 0
     # items the viewer flags for review (app.takeoff.compute.needs_review, the viewer's
     # "Needs review" count): every flagged pipe, fitting and fixture on the sheet
     needs_review: int = 0
@@ -481,6 +507,8 @@ class StyleStatOut(BaseModel):
     classification: Optional[str] = None
     score: float
     sample: Optional[BBox] = None
+    # The estimator set this style's reading: on this sheet, or project-wide in Settings.
+    overridden: Optional[Literal["sheet", "project"]] = None
 
 
 class SheetDetail(BaseModel):

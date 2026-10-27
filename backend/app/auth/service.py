@@ -306,6 +306,10 @@ def bootstrap_admin_from_env(settings: Settings | None = None) -> Optional[User]
         except ServiceError as exc:
             log.error("ADMIN_EMAIL / ADMIN_PASSWORD rejected: %s", exc.detail)
             raise RuntimeError(f"ADMIN_EMAIL / ADMIN_PASSWORD rejected: {exc.detail}") from exc
+        from app.services import history_admin  # noqa: PLC0415 - the history imports the accounts
+
+        history_admin.record_first_admin(session, user, source="env")
+        session.commit()
         return user
 
 

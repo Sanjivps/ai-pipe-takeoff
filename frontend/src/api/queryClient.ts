@@ -5,10 +5,12 @@
  * - every failed mutation is reported through `onMutationError` (the app shows a toast)
  *   unless the mutation sets `meta: { silent: true }`. Hooks set `meta.errorMessage` as the
  *   toast title, e.g. "Couldn’t save the pipe". A 401 is not toasted: the app shows its
- *   "sign-in required" screen instead (see `./auth`).
+ *   "sign-in required" screen instead (see `./auth`), and with user accounts the change is
+ *   remembered so the sign-in page and the first toast after signing in say it wasn't saved.
  */
 import { MutationCache, QueryClient } from '@tanstack/react-query';
 
+import { isAccountSignIn, reportLostChange } from './auth';
 import { isApiError } from './client';
 
 export interface AppMutationMeta extends Record<string, unknown> {
@@ -59,8 +61,14 @@ export function createQueryClient({ onMutationError }: CreateQueryClientOptions 
     },
     mutationCache: new MutationCache({
       onError: (error, _variables, _context, mutation) => {
-        if (!onMutationError || mutation.meta?.silent || isAbortError(error)) return;
-        if (isApiError(error) && error.isUnauthorized) return;
+        if (mutation.meta?.silent || isAbortError(error)) return;
+        if (isApiError(error) && error.isUnauthorized) {
+          // The session ended: the sign-in page replaces the app. Remember what was not
+          // saved so the user is told to make it again (accounts; APP_PASSWORD reloads).
+          if (isAccountSignIn()) reportLostChange(mutation.meta?.errorMessage);
+          return;
+        }
+        if (!onMutationError) return;
         onMutationError(
           mutation.meta?.errorMessage ?? 'Couldn’t save changes',
           errorMessage(error),

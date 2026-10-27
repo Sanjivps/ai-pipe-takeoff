@@ -132,12 +132,17 @@ function distinguish(group: readonly StyleStatOut[]): Map<string, string> | null
   return null;
 }
 
+/** Pipe pens and the styles the estimator changed: always in the collapsed line-style list. */
+export function isKeyLineStyle(s: StyleStatOut): boolean {
+  return s.classification != null || Boolean(s.overridden);
+}
+
 /**
- * Styles worth listing: no fills, pens read as pipe first (most segments first), then the
- * rest by segment count.
+ * Styles worth listing: no fills, pens read as pipe and styles the estimator changed first
+ * (most segments first), then the rest by segment count.
  */
 export function orderLineStyles(stats: readonly StyleStatOut[]): StyleStatOut[] {
-  const isPipe = (s: StyleStatOut) => s.classification != null;
+  const isPipe = isKeyLineStyle;
   return stats
     .filter((s) => !s.style.startsWith('fill|'))
     .sort((a, b) => Number(isPipe(b)) - Number(isPipe(a)) || b.n_segments - a.n_segments);

@@ -2,7 +2,8 @@ import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { mockProjectServer, PROJECT_ID } from '@/features/projects/testServer';
-import { makeDocument, makeHealth, makeSheet } from '@/test/fixtures';
+import { apiFetch, SERVER_UNAVAILABLE_DETAIL, type ApiError } from '@/api/client';
+import { makeDocument, makeHealth, makeMeta, makeProject, makeSheet } from '@/test/fixtures';
 import { mockApi } from '@/test/mockApi';
 import { renderRoute } from '@/test/utils';
 
@@ -47,4 +48,43 @@ describe('sign-in required (APP_PASSWORD)', () => {
     expect(fetch.mock.calls).toHaveLength(fetches);
     await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
   }, 15_000);
+});
+
+describe('server down or restarting', () => {
+  it('shows Server offline at once when a save gets 502, then reloads what failed when it is back', async () => {
+    let up = true;
+    const GATEWAY = { status: 502, body: '' };
+    const api = mockApi({
+      'GET /api/health': () => (up ? makeHealth() : GATEWAY),
+      'GET /api/meta': () => (up ? makeMeta() : GATEWAY),
+      'GET /api/projects': () => (up ? [makeProject({ name: 'Client Clinic' })] : GATEWAY),
+      'POST /api/projects': GATEWAY,
+    });
+    const { queryClient } = renderRoute('/');
+    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    const healthChecks = () => api.calls.filter((c) => c.path === '/api/health').length;
+    const before = healthChecks();
+
+    up = false;
+    const error = await apiFetch('/projects', { method: 'POST', body: { name: 'X' } }).catch(
+      (e: unknown) => e,
+    );
+    expect((error as ApiError).detail).toBe(SERVER_UNAVAILABLE_DETAIL);
+    // The health check runs now, not at its next 30 s poll: the banner shows.
+    await waitFor(() => expect(healthChecks()).toBeGreaterThan(before));
+    expect(await screen.findByText('Server offline')).toBeInTheDocument();
+    await queryClient.refetchQueries({ queryKey: ['projects'] }).catch(() => undefined);
+    await waitFor(() => expect(queryClient.getQueryState(['projects'])?.status).toBe('error'));
+
+    // Back up: the next health check brings back what failed meanwhile.
+    up = true;
+    const projectLoads = api.calls.filter((c) => c.path === '/api/projects').length;
+    await queryClient.refetchQueries({ queryKey: ['health'] });
+    await waitFor(() =>
+      expect(api.calls.filter((c) => c.path === '/api/projects').length).toBeGreaterThan(
+        projectLoads,
+      ),
+    );
+    await waitFor(() => expect(queryClient.getQueryState(['projects'])?.status).toBe('success'));
+  });
 });

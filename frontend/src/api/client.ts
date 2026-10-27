@@ -105,6 +105,32 @@ export const NETWORK_ERROR_DETAIL =
 /** 5xx with nothing useful in the body. */
 export const SERVER_ERROR_DETAIL = 'Something went wrong on the server. Try again in a moment.';
 
+/** 502 / 503 / 504 from the proxy in front of the app: the app is down or restarting. */
+export const SERVER_UNAVAILABLE_DETAIL =
+  'The server isn’t answering (it may be restarting). Try again in a moment.';
+
+/** The statuses the proxy (Caddy) answers while the app is stopped or restarting. */
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
+
+// ------------------------------------------------------------------ server unreachable
+
+/**
+ * Listeners told when a request could not reach the app (no connection, or 502-504 from the
+ * proxy): the app re-checks the server's health at once instead of at its next poll, so the
+ * "Server offline" banner shows right away (`app/AppProviders`).
+ */
+const unreachableListeners = new Set<() => void>();
+
+export function onServerUnreachable(listener: () => void): () => void {
+  unreachableListeners.add(listener);
+  return () => unreachableListeners.delete(listener);
+}
+
+function reportUnreachable(path: string): void {
+  if (path === '/health') return; // the health check itself: its own failure is the signal
+  for (const listener of unreachableListeners) listener();
+}
+
 /** Shown for any 401: the browser asks for the password again on reload. */
 export const SIGN_IN_DETAIL =
   'Sign-in required. Reload the page and enter the team password when your browser asks.';
@@ -149,13 +175,18 @@ export function errorDetailFromBody(status: number, body: unknown, _statusText =
       })
       .join('; ');
   }
+  // The proxy's own pages ("Bad Gateway", an HTML page, nothing): the app isn't answering.
+  const gateway = GATEWAY_STATUSES.has(status);
   if (typeof body === 'string') {
     const text = body.trim();
     const markup = /^</.test(text);
-    if (text && text.length < 300 && !markup && !generic(text)) return text;
+    const proxyWords = /^(bad gateway|service unavailable|gateway time-?out)\.?$/i.test(text);
+    if (text && text.length < 300 && !markup && !generic(text) && !(gateway && proxyWords))
+      return text;
   }
   if (status === 413) return 'This file is too large. Upload a smaller copy.';
   if (status === 404) return 'This no longer exists. Reload the page to see the latest.';
+  if (gateway) return SERVER_UNAVAILABLE_DETAIL;
   if (status >= 500) return SERVER_ERROR_DETAIL;
   return 'Couldn’t complete that. Try again.';
 }
@@ -283,8 +314,10 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
       response = await fetch(apiUrl(path, query), init);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      reportUnreachable(path);
       throw new ApiError(0, NETWORK_ERROR_DETAIL, error);
     }
+    if (GATEWAY_STATUSES.has(response.status)) reportUnreachable(path);
 
     const text = response.status === 204 ? '' : await response.text();
     const parsed = parseBody(text, response.headers.get('content-type'));

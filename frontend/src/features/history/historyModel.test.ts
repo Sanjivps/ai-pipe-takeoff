@@ -285,6 +285,56 @@ describe('wording', () => {
     expect(actorLabel({ actor_id: 'u1', actor_name: 'Dana Estimator' })).toBe('Dana Estimator');
   });
 
+  it('names each changed vertical-pipe height, rough-in row, level and coupling setting', () => {
+    const event = makeEvent({
+      entity_type: 'settings',
+      before: {
+        waste_factor_pct: 10,
+        vertical_heights: { piping_elevation_ft: null, roof_deck_ft: 16, rough_in: [] },
+        couplings: true,
+        levels: [],
+      },
+      after: {
+        waste_factor_pct: 15,
+        vertical_heights: {
+          piping_elevation_ft: 12,
+          roof_deck_ft: 16,
+          rough_in: [{ fixture_type: 'mop_sink', rim_ft: 1.5 }],
+        },
+        couplings: false,
+        levels: [{ name: 'LEVEL 2', elevation_ft: 14 }],
+      },
+    });
+    const rows = changeRows(event, names);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { label: 'Waste factor', before: '10%', after: '15%' },
+        { label: 'Overhead piping', before: 'Default (10 ft)', after: '12 ft' },
+        { label: 'Couplings', before: 'Counted', after: 'Not counted' },
+        { label: 'Floor elevations', before: 'From the drawings', after: 'LEVEL 2 14 ft' },
+      ]),
+    );
+    expect(rows.find((r) => r.label.startsWith('Rough-in'))).toMatchObject({
+      before: null,
+      after: 'rim 1.5 ft',
+    });
+    expect(rows.some((r) => r.label === 'Roof deck')).toBe(false);
+  });
+
+  it('lists the riser facts an edit changed', () => {
+    const event = makeEvent({
+      entity_type: 'fitting',
+      before: { status: 'auto', riser: { kind: 'drop', top: 'overhead', length_ft: null } },
+      after: { status: 'edited', riser: { kind: 'drop', top: 'overhead', length_ft: 9 } },
+    });
+    expect(changeRows(event, names)).toEqual(
+      expect.arrayContaining([
+        { label: 'Vertical length', before: 'From the job’s heights', after: '9 ft' },
+      ]),
+    );
+    expect(changeRows(event, names).some((r) => r.label === 'Direction')).toBe(false);
+  });
+
   it('describes existing work and AI assist in the glossary’s words', () => {
     const item = makeEvent({ before: { existing: false }, after: { existing: true } });
     expect(changeRows(item, names)).toEqual([{ label: 'Work', before: 'New', after: 'Existing' }]);

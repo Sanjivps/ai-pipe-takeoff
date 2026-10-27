@@ -72,7 +72,11 @@ frontend_job() {
   (cd "$ROOT/frontend" && npm run typecheck && npm run lint && npm run test && npm run build)
 }
 
-licences_job() { (cd "$ROOT" && "$PY" scripts/generate_licenses.py --check); }
+licences_job() {
+  (cd "$ROOT" && "$PY" scripts/generate_licenses.py --check) || return 1
+  # The version in the code matches a release tag on this commit (and the web app's).
+  (cd "$ROOT" && "$PY" scripts/check_release.py)
+}
 
 audit_job() {
   local pip_audit=${PIP_AUDIT:-"$PY -m pip_audit"} ok=1
@@ -101,7 +105,8 @@ docker_job() {
     docker run --rm -e DOMAIN=takeoff.example.com -e ACME_EMAIL=ops@example.com \
       -v "$PWD/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.7-alpine \
       caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-    docker build -q -t estimator:ci-local --build-arg APP_REVISION="$(git rev-parse HEAD)" . >/dev/null
+    docker build -q -t estimator:ci-local --build-arg APP_REVISION="$(git rev-parse HEAD)" \
+      --build-arg APP_RELEASE="$(git describe --tags --match 'v[0-9]*' 2>/dev/null || true)" . >/dev/null
     name="estimator-ci-smoke-$$"
     docker run -d --rm --name "$name" -e ALLOWED_HOSTS=localhost,127.0.0.1 -e LLM_DISABLED=1 estimator:ci-local >/dev/null
     trap 'docker stop "$name" >/dev/null 2>&1' EXIT

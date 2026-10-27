@@ -110,6 +110,25 @@ def test_a_receptor_rim_from_settings_clears_height_assumed():
     assert not any("assumed heights" in w for w in t.warnings)
 
 
+def test_assumed_heights_warning_names_only_the_pieces_that_assumed_one():
+    """A drop whose length the estimator entered assumes nothing: its sheet leaves the warning. A
+    keyed-note drop (no span on a diagram) is called a keyed note, not a riser diagram."""
+    diagram, plan = _riser_sheet(), sheet("P1.0A")
+    note = _drop(plan.id, "overhead", "fixture:mop_sink:receptor:MS", system="CD", size=0.75, view_id=1)
+    note = note.model_copy(update={"riser": note.riser.model_copy(update={"span": None})})
+    fits = [_drop(diagram.id, "overhead", "fixture:lavatory:supply:LV", chain=0), note]
+    t = build_takeoff("p", [diagram, plan], [], fits, [], settings())
+    warning = next(w for w in t.warnings if "assumed heights" in w)
+    assert warning.startswith("Vertical pipe from the riser diagram on P1.1 and the keyed note on P1.0A uses")
+    entered = note.model_copy(update={"riser": note.riser.model_copy(update={"length_ft": 9.0})})
+    t = build_takeoff("p", [diagram, plan], [], [fits[0], entered], [], settings())
+    warning = next(w for w in t.warnings if "assumed heights" in w)
+    assert warning.startswith("Vertical pipe from the riser diagram on P1.1 uses") and "P1.0A" not in warning
+    assert "rough-in table" in warning and "rim" not in warning.split("(")[1].split(")")[0]
+    t = build_takeoff("p", [diagram, plan], [], [entered], [], settings())
+    assert not any("assumed heights" in w for w in t.warnings)
+
+
 def test_riser_report_includes_the_diagrams_vertical_pipe():
     """Settings > Vertical pipe summarises the same vertical pipe the takeoff counts: on a
     single-storey job that is the riser diagrams' pieces, not floor-to-floor risers."""

@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import type { FindSimilarProgress } from '@/api/findSimilarJob';
-import { queryKeys, useFindSimilar, useSetSheetScale } from '@/api/hooks';
+import { queryKeys, useFindSimilar, useReanalyzeSheet, useSetSheetScale } from '@/api/hooks';
 import type {
   BBox,
   BulkItems,
@@ -87,6 +87,16 @@ export interface Editor {
     req: ScaleSet,
     message: { title: string; description?: string },
   ): Promise<boolean>;
+  /**
+   * Read a line style as another system (or as not a pipe: `next` null). The sheet is
+   * re-analyzed; undo re-analyzes it with the `previous` override ('' = no sheet override).
+   */
+  classifyStyle(
+    style: string,
+    next: string | null,
+    previous: string | null,
+    label: string,
+  ): Promise<void>;
   undo(): Promise<void>;
   redo(): Promise<void>;
 }
@@ -103,6 +113,9 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
   const setScaleMutation = useSetSheetScale(projectId);
   const setScaleRef = useRef(setScaleMutation);
   setScaleRef.current = setScaleMutation;
+  const reanalyzeMutation = useReanalyzeSheet(projectId);
+  const reanalyzeRef = useRef(reanalyzeMutation);
+  reanalyzeRef.current = reanalyzeMutation;
 
   // Undo history is per sheet and lives as long as this viewer instance.
   const historyRef = useRef<{ sheetId: string; stack: UndoStack; aliases: IdAliases } | null>(null);
@@ -368,6 +381,30 @@ export function useEditor(sheetId: string, projectId: string, store: ViewerStore
           id: UNDO_TOAST,
         });
         return true;
+      },
+
+      async classifyStyle(style, next, previous, label) {
+        const run = async (value: string | null) => {
+          const job = await reanalyzeRef.current.mutateAsync({
+            sheetId,
+            request: { style_overrides: { [style]: value } },
+          });
+          // The viewer follows the job and says when the sheet shows the new reading.
+          store.set({ jobId: job.id });
+        };
+        try {
+          await run(next);
+        } catch {
+          return; // the mutation's own error toast already said so
+        }
+        record({
+          label,
+          undoneTitle: 'Line style change undone: re-analyzing the sheet',
+          redoneTitle: 'Line style changed again: re-analyzing the sheet',
+          effect: 'change',
+          undo: () => run(previous),
+          redo: () => run(next),
+        });
       },
 
       async undo() {

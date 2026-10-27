@@ -1,11 +1,12 @@
 /** Pure helpers for the Compare tab: statuses, filters, grouping, column mapping, tolerances. */
 import type { BadgeTone } from '@/components/ui';
-import { EMPTY, formatNumber } from '@/lib/format';
+import { EMPTY, formatInteger, formatNumber, pluralize } from '@/lib/format';
 
 import type {
   BenchmarkSettings,
   ColumnRole,
   CompareCategory,
+  Comparison,
   ComparisonRow,
   RowStatus,
   WorksheetMapping,
@@ -417,4 +418,31 @@ export function notComparedSummary(total: number, byReason: Record<string, numbe
   return reasons
     ? `${formatNumber(total, { digits: 0 })} left out: ${reasons}`
     : `${formatNumber(total, { digits: 0 })} left out`;
+}
+
+/**
+ * What of the takeoff a tile's total leaves out because the manual takeoff lists nothing to
+ * compare it with, so a takeoff figure lower than the project header's says why.
+ */
+export function leftOutText(comparison: Comparison, category: string): string | null {
+  if (category === 'pipe') {
+    const lf = comparison.left_out_vertical_ft ?? 0;
+    return lf >= 0.05
+      ? `+${formatAmount(lf, 'LF')} LF of vertical pipe not compared (the manual takeoff lists none)`
+      : null;
+  }
+  if (category === 'fitting') {
+    const parts: string[] = [];
+    const vertical = comparison.left_out_vertical_items ?? 0;
+    const couplings = comparison.left_out_couplings ?? 0;
+    if (vertical > 0)
+      parts.push(
+        `${formatInteger(vertical)} riser-diagram ${vertical === 1 ? 'fitting or VTR' : 'fittings and VTRs'}`,
+      );
+    if (couplings > 0) parts.push(pluralize(couplings, 'calculated coupling'));
+    return parts.length > 0
+      ? `+${parts.join(' and ')} not compared (the manual takeoff lists none)`
+      : null;
+  }
+  return null;
 }

@@ -22,6 +22,7 @@ from api_helpers import (
     wait_job,
 )
 from app import db, jobs, storage
+from app.config import reset_settings
 from app.main import create_app
 from app.models import Document, Fitting, Fixture, Job, Pipe, Project, Sheet
 from app.pipeline.orchestrator import (
@@ -469,6 +470,38 @@ def test_sheet_images_and_document_file(client, analyzed):
     f = client.get(f"/api/documents/{analyzed['doc']['id']}/file")
     assert f.status_code == 200 and f.headers["content-type"] == "application/pdf"
     assert f.content.startswith(b"%PDF-")
+
+
+def test_sheet_close_ups_render_part_of_the_drawing_sharper(client, analyzed):
+    import cv2
+    import numpy as np
+
+    from app.services import sheet_region
+
+    sheet_region.clear_cache()
+    sid = analyzed["plan"]["id"]
+    plan = client.get(f"/api/sheets/{sid}").json()["sheet"]
+    r = client.get(f"/api/sheets/{sid}/image/region", params={"x": 10, "y": 20, "w": 72, "h": 36, "dpi": 600})
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "image/png" and "max-age" in r.headers["cache-control"]
+    img = cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_UNCHANGED)
+    # 72 x 36 pt at 600 dpi, widened to whole pixels (x 83.3 -> 83 ... 683.3 -> 684)
+    assert img.shape[:2] == (301, 601)
+    on_grid = client.get(f"/api/sheets/{sid}/image/region", params={"x": 18, "y": 36, "w": 72, "h": 36, "dpi": 600})
+    assert cv2.imdecode(np.frombuffer(on_grid.content, np.uint8), cv2.IMREAD_UNCHANGED).shape[:2] == (300, 600)
+    # clipped to the sheet
+    edge = client.get(f"/api/sheets/{sid}/image/region",
+                      params={"x": plan["width"] - 36, "y": 0, "w": 200, "h": 36, "dpi": 144})
+    assert edge.status_code == 200
+    assert cv2.imdecode(np.frombuffer(edge.content, np.uint8), cv2.IMREAD_UNCHANGED).shape[:2] == (72, 72)
+    # refused: outside the sheet, too fine, too large
+    bad = [{"x": -500, "y": 0, "w": 100, "h": 100, "dpi": 300},
+           {"x": 0, "y": 0, "w": 10, "h": 10, "dpi": 5000},
+           {"x": 0, "y": 0, "w": plan["width"], "h": plan["height"], "dpi": 1200}]
+    for params in bad:
+        assert client.get(f"/api/sheets/{sid}/image/region", params=params).status_code == 422, params
+    assert client.get(f"/api/sheets/{'a' * 32}/image/region",
+                      params={"x": 0, "y": 0, "w": 10, "h": 10, "dpi": 300}).status_code == 404
 
 
 def test_image_path_traversal_is_refused(client, analyzed):
@@ -1651,7 +1684,12 @@ def test_reanalyze_keeps_reviewed_items(client, analyzed, pipeline):
     assert client.post(f"/api/sheets/{'d' * 32}/reanalyze", json={}).status_code == 404
 
 
-def test_reanalyze_raster_sheet_and_conflict(client, analyzed):
+def test_reanalyze_raster_sheet_and_conflict(client, analyzed, monkeypatch, request):
+    # With scan tracing off a scanned sheet stays a manual takeoff (with it on, re-analysis
+    # traces the scan again: tests/test_isolation_e2e.py).
+    monkeypatch.setenv("SCAN_DETECTION", "false")
+    reset_settings()
+    request.addfinalizer(reset_settings)
     rid, sid = analyzed["raster"]["id"], analyzed["plan"]["id"]
     job = wait_job(client, client.post(f"/api/sheets/{rid}/reanalyze", json={}).json()["id"])
     assert job["status"] == "done"

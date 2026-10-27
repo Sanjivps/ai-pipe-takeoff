@@ -33,7 +33,12 @@ engine (`pipeline/pdf_engine.py`) returns drawings/text in *unrotated* space (to
 the visible page box, y down) — `pipeline/pdf_extract.py` transforms every point by the
 page's `rotation_matrix`. The rendered sheet PNG at `dpi` maps by `px = pt * dpi/72`.
 The UI overlay is an `<svg viewBox="0 0 {width} {height}">` with the sheet image stretched
-to the full viewBox, so items are drawn in points directly.
+to the full viewBox, so items are drawn in points directly. Zoomed in past the image's
+resolution (the viewer goes to 1600%), the viewer draws a sharp close-up of the visible part
+over it: `GET /api/sheets/{id}/image/region?x&y&w&h&dpi` (200-1200 dpi, at most 16 MP) renders
+that rectangle from `source.pdf` in a reader process (`services/sheet_region.py`,
+`pipeline/sheet_render.py`; two at a time, recent ones kept in memory); `frontend/.../lib/closeUp.ts`
+picks the rectangle and resolution.
 
 Lengths: `length_ft = polyline_length_pt / pts_per_ft` where `pts_per_ft` comes from the
 view's scale (e.g. `1/4" = 1'-0"` → 0.25 in × 72 = 18 pt per ft). NTS views (isometric

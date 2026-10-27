@@ -428,6 +428,9 @@ def compare(
         pipe_agreement_pct=agreement([r for r in rows if r.category == "pipe"]),
         count_agreement_pct=agreement([r for r in rows if r.category != "pipe"]),
         not_compared=not_compared,
+        left_out_vertical_ft=round(left_vertical_lf, 2),
+        left_out_vertical_items=int(round(left_vertical_ea)),
+        left_out_couplings=int(round(left_couplings)),
         takeoff_warnings=list(takeoff.warnings),
     )
 

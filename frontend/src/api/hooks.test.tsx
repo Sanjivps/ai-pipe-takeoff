@@ -9,6 +9,7 @@ import {
   makePipe,
   makeProject,
   makeSheet,
+  makeSettings,
   makeSheetDetail,
 } from '@/test/fixtures';
 import { mockApi } from '@/test/mockApi';
@@ -34,6 +35,7 @@ import {
   useTakeoff,
   useUpdateFixture,
   useUpdatePipe,
+  useUpdateProjectSettings,
   useUpdateSheet,
 } from './hooks';
 import { normalizeTakeoffQuery, queryKeys } from './queryKeys';
@@ -176,6 +178,25 @@ describe('project mutations', () => {
     const { result } = renderHook(() => useCreateProject(), { wrapper });
     await act(() => result.current.mutateAsync({ name: 'Created' }));
     expect(queryClient.getQueryData(queryKeys.projectDetail('new'))).toEqual(created);
+  });
+});
+
+describe('useUpdateProjectSettings', () => {
+  it('refreshes the project header, list, sheets, takeoff and Activity after a save', async () => {
+    const saved = makeSettings({ waste_factor_pct: 15 });
+    mockApi({ 'PUT /api/projects/:pid/settings': saved });
+    const { queryClient, wrapper } = setup();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const { result } = renderHook(() => useUpdateProjectSettings('p1'), { wrapper });
+    await act(() => result.current.mutateAsync(saved));
+    const keys = invalidate.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey));
+    // The approval can go stale: the header and tab badges come from the project detail.
+    expect(keys).toContain(JSON.stringify(queryKeys.projectDetail('p1')));
+    expect(keys).toContain(JSON.stringify(queryKeys.projects()));
+    expect(keys).toContain(JSON.stringify(queryKeys.sheets('p1')));
+    expect(keys).toContain(JSON.stringify(queryKeys.takeoffAll('p1')));
+    expect(keys).toContain(JSON.stringify([...queryKeys.project('p1'), 'history']));
+    expect(queryClient.getQueryData(queryKeys.projectSettings('p1'))).toEqual(saved);
   });
 });
 

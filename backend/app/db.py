@@ -242,8 +242,38 @@ def init_db() -> None:
     upgrade_db()
 
 
+class NewerDatabaseError(RuntimeError):
+    """The database was migrated by a newer release than this code (e.g. after a rollback)."""
+
+
+def newer_database_message(revision: str) -> str:
+    return (
+        f"The database was upgraded by a newer Estimator (revision {revision}; this version knows up to "
+        f"{head_revision()}). Restore the backup taken before the upgrade: deploy/ctl.sh restore "
+        "<the newest estimator-backup-...-pre-upgrade archive> ('deploy/ctl.sh backups' lists them), or "
+        "install the newer version again and roll back with 'deploy/ctl.sh rollback', which migrates "
+        "the database back and keeps the data."
+    )
+
+
+def _check_known(revision: str | None) -> None:
+    """Refuse a database whose revision this code does not have (one clear message instead of
+    Alembic's "Can't locate revision" on every start)."""
+    if not revision:
+        return
+    for rev in revision.split(","):
+        try:
+            known = _scripts().get_revision(rev) is not None
+        except Exception:  # noqa: BLE001 - alembic.util.CommandError / ResolutionError
+            known = False
+        if not known:
+            raise NewerDatabaseError(newer_database_message(revision))
+
+
 def upgrade_db(target: str = "head") -> tuple[str | None, str | None]:
-    """Migrate the database to ``target`` (default: newest). Returns (before, after) revisions."""
+    """Migrate the database to ``target`` (default: newest). Returns (before, after) revisions.
+
+    Raises :class:`NewerDatabaseError` when the database is at a revision this code does not know."""
     from alembic import command
 
     with _migrate_lock:
@@ -251,8 +281,10 @@ def upgrade_db(target: str = "head") -> tuple[str | None, str | None]:
             before = current_revision()
             if before == head_revision():
                 return before, before
+            _check_known(before)
         with migration_connection() as conn:
             before = _current(conn)
+            _check_known(before)
             if before is None and _has_app_tables(conn):
                 _adopt_legacy(conn)
                 command.stamp(alembic_config(conn), BASELINE_REVISION)
@@ -262,6 +294,24 @@ def upgrade_db(target: str = "head") -> tuple[str | None, str | None]:
         if after != before:
             log.info("Database schema upgraded: %s -> %s", before or "not migrated", after)
         return before, after
+
+
+def downgrade_db(target: str) -> tuple[str | None, str | None]:
+    """Migrate the database back to ``target`` (an older revision), keeping the data: every
+    migration has a ``downgrade()``. Used by ``deploy/ctl.sh rollback`` with the newer code,
+    before the older image starts. Returns (before, after) revisions."""
+    from alembic import command
+
+    with _migrate_lock:
+        with migration_connection() as conn:
+            before = _current(conn)
+            if before == target:
+                return before, before
+            _check_known(before)
+            command.downgrade(alembic_config(conn), target)
+            after = _current(conn)
+    log.info("Database schema migrated back: %s -> %s", before, after)
+    return before, after
 
 
 def _baseline_metadata():
@@ -326,7 +376,7 @@ def _adopt_legacy(conn: Connection) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python -m app.db upgrade | current | check``."""
+    """``python -m app.db upgrade | downgrade --to REV | head | current | check``."""
     import argparse
     import logging
 
@@ -334,6 +384,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     up = sub.add_parser("upgrade", help="migrate the database to the newest revision (or --to REV)")
     up.add_argument("--to", default="head", metavar="REV", help="target revision (default: head)")
+    down = sub.add_parser("downgrade", help="migrate the database back to an older revision (data kept)")
+    down.add_argument("--to", required=True, metavar="REV", help="target revision (an older image's head)")
+    sub.add_parser("head", help="print the newest revision this code knows")
     sub.add_parser("current", help="print the database's revision and the newest one")
     sub.add_parser("check", help="exit 1 unless the database is at the newest revision")
     args = parser.parse_args(argv)
@@ -341,8 +394,15 @@ def main(argv: list[str] | None = None) -> int:
 
     url = make_url(get_settings().database_url)
     where = url.render_as_string(hide_password=True)
-    if args.command == "upgrade":
-        before, after = upgrade_db(args.to)
+    if args.command == "head":
+        print(head_revision())
+        return 0
+    if args.command in ("upgrade", "downgrade"):
+        try:
+            before, after = upgrade_db(args.to) if args.command == "upgrade" else downgrade_db(args.to)
+        except NewerDatabaseError as exc:
+            print(f"{where}: {exc}")
+            return 1
         print(f"{where}: {before or 'not migrated'} -> {after}" if before != after else f"{where}: already at {after}")
         return 0
     current, head = current_revision(), head_revision()

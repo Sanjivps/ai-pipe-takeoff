@@ -19,7 +19,13 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { useDeleteProject, useProjects } from '@/api/hooks';
 import type { ProjectOut } from '@/api/types';
-import { ErrorPanel, PageContainer, PageHeader, useBreadcrumbs } from '@/components/layout';
+import {
+  ErrorPanel,
+  forgetRecent,
+  PageContainer,
+  PageHeader,
+  useBreadcrumbs,
+} from '@/components/layout';
 import { LogoMark } from '@/components/layout/Logo';
 import { useCanDeleteProjects, useCanEdit } from '@/features/auth';
 import {
@@ -64,6 +70,7 @@ import {
   matchesProjectFilter,
   nextSort,
   pipeBreakdown,
+  failedSheetsText,
   listStatus,
   reviewProgress,
   sortProjects,
@@ -145,6 +152,8 @@ export function ProjectsPage() {
           const neighbor = i < 0 ? undefined : (links[i + 1] ?? links[i - 1]);
           focusAfterDelete.current = neighbor?.dataset.projectLink ?? null;
           await remove.mutateAsync(toDelete.id);
+          // Cmd+K's Recent must not offer the project (or its sheets) any more.
+          forgetRecent((item) => item.projectId === toDelete.id);
           // A failed delete keeps the dialog open; closing it then returns focus as usual.
           deleted.current = true;
           toast.success('Project deleted', toDelete.name);
@@ -459,6 +468,7 @@ function ProjectRow({
   const { stats } = project;
   const progress = reviewProgress(stats);
   const status = listStatus(project);
+  const failedSheets = stats.analyzing ? null : failedSheetsText(stats);
   const breakdown = pipeBreakdown(stats);
   // Plan + vertical pipe, the figure the project header and the Takeoff tab show.
   const pipeFt = measuredPipeFt(stats);
@@ -507,6 +517,9 @@ function ProjectRow({
             </span>
           </div>
         )}
+        {failedSheets ? (
+          <p className="num mt-0.5 whitespace-nowrap text-xs text-danger-fg">{failedSheets}</p>
+        ) : null}
       </TD>
       <TD numeric muted={stats.sheets === 0} className="max-md:hidden">
         {stats.sheets > 0 ? formatInteger(stats.sheets) : EMPTY}

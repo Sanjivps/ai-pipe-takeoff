@@ -51,6 +51,19 @@ describe('projects list status', () => {
       status: 'failed',
       label: 'Analysis failed',
     });
+    // Stopped on purpose: a neutral "Analysis stopped", unless another set failed too.
+    expect(
+      listStatus({
+        stats: stats({ sheets: 0, analyzing: false, documents_stopped: 1, documents_failed: 0 }),
+        approval: null,
+      }),
+    ).toEqual({ status: 'stopped', label: 'Analysis stopped' });
+    expect(
+      listStatus({
+        stats: stats({ sheets: 0, analyzing: false, documents_stopped: 1, documents_failed: 1 }),
+        approval: null,
+      }).status,
+    ).toBe('failed');
     // Re-analysis of a project with sheets shows too.
     expect(listStatus({ stats: stats({ analyzing: true }), approval: null }).label).toBe(
       'Analyzing',
