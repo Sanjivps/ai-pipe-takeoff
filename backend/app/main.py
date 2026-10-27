@@ -126,6 +126,12 @@ def _stop_page_readers() -> None:
             log.info("stopped %d page-reading worker process(es)", stopped)
     except Exception:  # noqa: BLE001 - never block shutdown
         log.warning("could not stop the page-reading workers", exc_info=True)
+    try:
+        from .services import takeoff as takeoff_service
+
+        takeoff_service.PDF_EXPORT_CHILDREN.close()  # the idle PDF-export child, if any
+    except Exception:  # noqa: BLE001 - never block shutdown
+        log.warning("could not stop the PDF export child process", exc_info=True)
 
 
 def _mount_spa(app: FastAPI, dist: Path) -> None:

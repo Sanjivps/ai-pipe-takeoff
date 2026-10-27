@@ -244,3 +244,67 @@ def test_reader_memory_limit_stays_below_the_container(monkeypatch):
     assert Settings(READER_MEMORY_MB=0).reader_memory_mb == 0  # no limit, as set
     monkeypatch.setattr(sandbox, "container_memory_mb", lambda: None)
     assert Settings(READER_MEMORY_MB=6144).reader_memory_mb == 6144
+
+
+# ------------------------------------------------------------- prestarted children
+
+
+def _spare_ready(runner: sandbox.Prestarted, timeout: float = 30.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        spare = runner._spare
+        if spare is not None and spare[0].pid is not None:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_prestarted_runs_each_call_in_a_fresh_child_started_ahead_with_its_imports():
+    runner = sandbox.Prestarted(name="test", initializer=sandbox.import_modules, initargs=("json.tool",))
+    try:
+        first = runner.run(F.getpid, timeout=60)
+        assert first != os.getpid() and runner.used_spares == 0  # the first call starts its own child
+        assert _gone(first)
+        assert _spare_ready(runner)
+        spare_pid = runner._spare[0].pid
+        assert runner.run(F.imported, "json.tool", timeout=60) is True  # imported before the call
+        assert runner.used_spares == 1 and _gone(spare_pid)  # one call, then gone
+        assert _spare_ready(runner)
+        with pytest.raises(ValueError, match="odd"):  # the function's own errors come back
+            runner.run(F.fail, "odd", timeout=60)
+        assert _spare_ready(runner)
+        with pytest.raises(sandbox.ChildCrashed):
+            runner.run(F.segfault, timeout=60)
+        assert _spare_ready(runner)
+        assert runner.run(F.echo, 1, x=2, timeout=60) == ((1,), {"x": 2})
+    finally:
+        runner.close()
+
+
+def test_prestarted_spare_with_other_limits_or_hooks_is_not_used(tmp_path, monkeypatch):
+    runner = sandbox.Prestarted(name="test")
+    try:
+        runner.run(F.getpid, timeout=60)
+        assert _spare_ready(runner)
+        old = runner._spare[0].pid
+        runner.run(F.getpid, timeout=30)  # other limits (the CPU budget follows the timeout)
+        assert runner.used_spares == 0 and _gone(old)
+        assert _spare_ready(runner)
+        marks = tmp_path / "marks.txt"
+        monkeypatch.setattr(sandbox, "CHILD_HOOKS", [(F.mark_child, (str(marks),))])
+        pid = runner.run(F.getpid, timeout=30)  # a test hook added since the spare started
+        assert runner.used_spares == 0 and marks.read_text().split() == [str(pid)]
+        assert _spare_ready(runner)
+        pid = runner.run(F.getpid, timeout=30)
+        assert runner.used_spares == 1 and str(pid) in marks.read_text().split()
+    finally:
+        runner.close()
+
+
+def test_prestarted_close_stops_the_spare():
+    runner = sandbox.Prestarted(name="test")
+    runner.run(F.getpid, timeout=60)
+    assert _spare_ready(runner)
+    pid = runner._spare[0].pid
+    runner.close()
+    assert runner._spare is None and _gone(pid)
