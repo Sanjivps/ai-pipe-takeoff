@@ -338,6 +338,29 @@ def test_up_refuses_code_the_image_was_not_built_from(server):
     assert run.returncode == 0 and "warning" in run.stderr
 
 
+def test_up_upgrade_installs_pulled_code_the_way_upgrade_does(server):
+    """bootstrap.sh runs 'up --upgrade': after a manual pull the checked-out code is installed
+    with 'upgrade --no-checkout' (backup first, the old image kept), not refused."""
+    assert server.ctl("up", "--upgrade").returncode == 0  # nothing new: a plain 'up'
+    assert not any(c.startswith("built") or "backup-loop" in c for c in server.calls())
+    _git(server.root, "pull", "-q", "--ff-only", "origin", "main", env=os.environ)  # a manual pull
+    head = _rev(server)
+    run = server.ctl("up", "--upgrade")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "upgrade --no-checkout" in run.stdout
+    calls = server.calls()
+    assert _index(calls, "backup-loop") < _index(calls, "built ")
+    state = server.state()
+    assert head.startswith(state["images"]["estimator:latest"]["rev"])
+    assert state["images"]["estimator:previous"]["rev"] == _rev(server, "v1.0.0")[:7]
+    assert server.at() != "v1.0.0" and _rev(server) == head  # the pulled code stays checked out
+
+
+def test_bootstrap_starts_with_up_upgrade():
+    body = (REPO / "deploy" / "bootstrap.sh").read_text()
+    assert '"$ROOT/deploy/ctl.sh" up --upgrade' in body
+
+
 def test_up_asks_before_restarting_the_app_while_analyses_run(server):
     server.set_state(jobs=2)
     assert server.ctl("up").returncode == 0  # nothing changed: the app is not restarted

@@ -16,14 +16,15 @@
 #   4. builds the image and starts app + Caddy (HTTPS) + nightly backups;
 #   5. waits until the site answers over HTTPS, checks the admin account was created, prints
 #      its password ONCE and removes it from deploy/.env.
-# Re-running it is safe. Details and the manual route: deploy/README.md.
+# Re-running it is safe, also after a 'git pull' (the new code is installed as by
+# 'deploy/ctl.sh upgrade --no-checkout'). Details and the manual route: deploy/README.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT/deploy/.env"
 DOMAIN="" EMAIL="" ADMIN="" ADMIN_NAME="Administrator" FIREWALL=1 SWAP=1
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die() { echo "error: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
@@ -144,7 +145,9 @@ if [ -n "$public_ip" ] && [ "$resolved" != "$public_ip" ]; then
 fi
 
 step "Building and starting (first build takes a few minutes)"
-"$ROOT/deploy/ctl.sh" up
+# Run again after a 'git pull': the new code is installed the way an upgrade does it (backup
+# first, the old image kept for rollback) instead of 'up' refusing it.
+"$ROOT/deploy/ctl.sh" up --upgrade
 
 step "Waiting for https://$DOMAIN"
 ok=0

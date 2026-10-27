@@ -6,6 +6,8 @@
 #                                    checkout is not the code the image was built from (use
 #                                    upgrade) and asks before restarting the app while analyses
 #                                    run. --build: rebuild the image from the checkout first;
+#                                    --upgrade: new checked-out code (after a 'git pull') is
+#                                    installed with 'upgrade --no-checkout' instead of refused;
 #                                    --force: skip both checks. 'up backup' leaves the app alone
 #   deploy/ctl.sh status             containers + the detailed health report
 #   deploy/ctl.sh logs [service]     follow logs (app, caddy, backup)
@@ -171,12 +173,13 @@ guard_running_jobs() {
 cmd="${1:-help}"; shift || true
 case "$cmd" in
     up)
-        do_build=0 force=0 services=()
+        do_build=0 force=0 upgrade=0 services=()
         while [ $# -gt 0 ]; do
             case "$1" in
                 --build) do_build=1 ;;
                 --force) force=1 ;;
-                -*) die "usage: ctl.sh up [--build] [--force] [service ...]" ;;
+                --upgrade) upgrade=1 ;;
+                -*) die "usage: ctl.sh up [--build] [--upgrade] [--force] [service ...]" ;;
                 *) services+=("$1") ;;
             esac
             shift
@@ -191,6 +194,12 @@ case "$cmd" in
             head="$(git -C "$ROOT" rev-parse HEAD)"
             if [ -n "$built_from" ] && ! same_commit "$head" "$built_from"; then
                 msg="the checkout is at $(current_release) but $(image) was built from $built_from"
+                if [ "$upgrade" = 1 ] && [ ${#services[@]} -eq 0 ]; then
+                    echo "$msg: installing the checked-out code (ctl.sh upgrade --no-checkout)."
+                    up_args=(upgrade --no-checkout)
+                    [ "$force" = 0 ] || up_args+=(--force)
+                    exec bash "$ROOT/deploy/ctl.sh" "${up_args[@]}"
+                fi
                 [ "$force" = 1 ] || die "$msg: nothing was changed.
   To install the checked-out code: deploy/ctl.sh upgrade --no-checkout (backs up first, keeps the old image)
   To go back to the running code:  git checkout $built_from   (e.g. after a manual 'git pull' or a rollback)
