@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from app import jobs, sandbox, storage, timefmt
 from app.api.deps import DB, get_or_404
+from app.auth import quotas
 from app.config import get_settings
 from app.models import Document, Job, Project, new_id
 from app.pipeline import orchestrator, upload_check
@@ -131,15 +132,19 @@ def _start_analysis(document_id: str):
 
 @router.post("/projects/{project_id}/documents", response_model=UploadResult, status_code=status.HTTP_201_CREATED)
 def upload_document(
-    project_id: str, session: DB, file: UploadFile = File(...), allow_duplicate: bool = False
+    project_id: str, session: DB, request: Request, file: UploadFile = File(...), allow_duplicate: bool = False
 ) -> UploadResult:
     project = get_or_404(session, Project, project_id)
     settings = get_settings()
+    user = getattr(request.state, "user", None)
+    uploader = user.id if user is not None else None
+    quotas.check_upload(session, uploader)  # before receiving anything
     document_id = new_id()
     doc_dir = storage.ensure_document_dir(project.id, document_id)
     try:
         part = doc_dir / "upload.part"
         size, sha256, source_format = _receive(file, part, settings.max_upload_bytes)
+        quotas.check_upload(session, uploader, size)
         if not allow_duplicate:
             _refuse_duplicate(session, project.id, sha256)
         if source_format == "pdf":

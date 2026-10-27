@@ -95,6 +95,14 @@ class Settings(BaseSettings):
     #: Extra words a password may not be (alone or with numbers and symbols added), comma
     #: separated: the company's name, its town, the product's nickname.
     PASSWORD_BLOCKED_WORDS: str = ""
+    #: Per-account quotas (app/auth/quotas.py; 0 = no limit). API requests per minute per
+    #: signed-in account and server process: reads (GET) and changes. Far above what the web
+    #: app sends; they stop a runaway script or a stolen session.
+    API_READS_PER_MINUTE: int = 3000
+    API_WRITES_PER_MINUTE: int = 300
+    #: Uploads per account in any 24 hours: files, and megabytes.
+    UPLOADS_PER_USER_PER_DAY: int = 200
+    UPLOAD_MB_PER_USER_PER_DAY: int = 10000
     #: Secure flag on the session cookie. Empty = automatic (set when the request came over https).
     SESSION_COOKIE_SECURE: bool | None = None
     #: Headless bootstrap: creates this admin at start-up when no account exists yet.
@@ -194,11 +202,12 @@ class Settings(BaseSettings):
             raise ValueError("must be >= 1")
         return v
 
-    @field_validator("SESSION_MAX_DAYS")
+    @field_validator("SESSION_MAX_DAYS", "API_READS_PER_MINUTE", "API_WRITES_PER_MINUTE",
+                     "UPLOADS_PER_USER_PER_DAY", "UPLOAD_MB_PER_USER_PER_DAY")
     @classmethod
-    def _session_max(cls, v: int) -> int:
+    def _zero_is_off(cls, v: int) -> int:
         if v < 0:
-            raise ValueError("must be >= 0 (0 = no absolute limit)")
+            raise ValueError("must be >= 0 (0 = no limit)")
         return v
 
     @field_validator("PASSWORD_MIN_LENGTH")
