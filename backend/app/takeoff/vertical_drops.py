@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -243,6 +243,8 @@ class _Piece:
     length: float
     text: str
     assumed: bool
+    #: What was assumed for this piece ("the overhead piping elevation", "the rough-in table").
+    assumed_what: tuple[str, ...] = ()
 
 
 def _clamp(zs: list[Optional[_Z]]) -> list[Optional[float]]:
@@ -286,8 +288,8 @@ def _pieces(marks: Sequence[FittingOut], heights: _Heights) -> list[_Piece]:
         length = round(abs(ztop - zbottom), 2)
         if length <= 0:
             continue
-        assumed = bool(top.assumed or bottom.assumed)
-        out.append(_Piece(m, length, f"{top.text} to {bottom.text}, {length:g} LF", assumed))
+        what = tuple(dict.fromkeys(a for a in (top.assumed, bottom.assumed) if a))
+        out.append(_Piece(m, length, f"{top.text} to {bottom.text}, {length:g} LF", bool(what), what))
     return out
 
 
@@ -349,6 +351,9 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
     groups: dict[tuple, dict[str, Any]] = {}
     lines_by_chain = _chains(drops)
     vtrs: dict[tuple, tuple[float, FittingOut]] = {}
+    # Where a counted piece used an assumed height, and what was assumed (for the warning).
+    assumed_where: dict[str, set[str]] = defaultdict(set)
+    assumed_what: dict[str, None] = {}
     for key, marks in lines_by_chain.items():
         for piece in _pieces(marks, heights):
             m = piece.mark
@@ -361,10 +366,14 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
                 "lf": 0.0, "stick": stick, "cost": unit_cost, "basis": [], "by_sheet": defaultdict(float),
                 "refs": [], "assumed": False})
             label = ctx.labels[m.sheet_id]
+            noun = "riser diagram" if _riser(m).span else "keyed note"
             g["lf"] += piece.length
             g["by_sheet"][label] += piece.length
-            g["basis"].append((f"{label} {'riser diagram' if _riser(m).span else 'keyed note'}", piece.text))
+            g["basis"].append((f"{label} {noun}", piece.text))
             g["assumed"] |= piece.assumed
+            if piece.assumed:
+                assumed_where[noun].add(label)
+                assumed_what.update(dict.fromkeys(piece.assumed_what))
             g["refs"].append(ItemRef(sheet_id=m.sheet_id, sheet_label=label, kind="fitting", id=m.id))
         for m in marks:
             r = _riser(m)
@@ -408,13 +417,22 @@ def drop_lines(ctx: Any, sheets: Sequence[SheetOut], fittings: Sequence[FittingO
     fit_lines, counted = _riser_fittings(ctx, lines_by_chain, fittings, fitting_material, fitting_cost)
     res.lines += fit_lines
     res.fittings = counted
-    if heights.assumed:
-        where = ", ".join(sorted({ctx.labels[m.sheet_id] for m in drops}))
+    if assumed_where:
         res.warnings.append(
-            f"Vertical pipe from the riser diagrams on {where} uses assumed heights ({', '.join(heights.assumed)}). "
+            f"Vertical pipe from {_where_phrase(assumed_where)} uses assumed heights ({', '.join(assumed_what)}). "
             "Enter the job's heights in Settings (piping elevation, roof deck, depth below the slab, rough-in "
             "and receptor rim heights) to replace them.")
     return res
+
+
+def _where_phrase(where: Mapping[str, set[str]]) -> str:
+    """'the riser diagrams on P1.1, P1.2 and the keyed note on P1.0A' (only what is there)."""
+    parts = []
+    for noun in ("riser diagram", "keyed note"):
+        labels = sorted(where.get(noun, ()))
+        if labels:
+            parts.append(f"the {noun}{'' if len(labels) == 1 else 's'} on {', '.join(labels)}")
+    return " and ".join(parts)
 
 
 def _chains(drops: Sequence[FittingOut]) -> dict[tuple, list[FittingOut]]:

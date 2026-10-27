@@ -42,6 +42,11 @@ export interface RiserInfo {
   bottom_tag?: string | null;
   /** The piece ends in a vent through the roof of this size (inches). */
   vtr?: number | null;
+  /**
+   * `drop` only: where the piece is drawn on a riser diagram (top and bottom, drawing units).
+   * Absent for a drop read from a note on a plan (a keyed note, DOWN WALL).
+   */
+  span?: number[] | null;
 }
 
 /** Rough-in heights of one fixture type (feet AFF); empty keeps the built-in table. */

@@ -1,6 +1,6 @@
 /**
- * Inspector section for one vertical piece of a single-storey riser diagram (a riser mark of
- * kind `drop`, backend `app.pipeline.iso_risers`): what it runs between and the length the
+ * Inspector section for one vertical piece of a single-storey riser diagram, or of a note on a
+ * plan (a riser mark of kind `drop`, backend `app.pipeline.iso_risers`): what it runs between and the length the
  * estimator may enter outright. Its length is worked out from the job's heights (Settings,
  * Vertical pipe), AFF notes and the rough-in table, never from the drawn length.
  */
@@ -18,6 +18,8 @@ import { anchorText } from './riserText';
 export function DropFields({ fitting }: { fitting: FittingOut }) {
   const { editor, readOnly = false } = useViewerServices();
   const info: RiserInfo = fitting.riser ?? {};
+  // Drawn on a riser diagram (it has a span there), or read from a keyed / DOWN WALL note.
+  const onDiagram = (info.span?.length ?? 0) > 0;
   const id = useId();
   const save = (patch: Partial<RiserInfo>, label: string) =>
     void editor.updateItem('fitting', fitting.id, { riser: { ...info, ...patch } }, label);
@@ -36,8 +38,9 @@ export function DropFields({ fitting }: { fitting: FittingOut }) {
           ]}
         />
         <p className="text-xs text-ink-muted">
-          Read on a not-to-scale riser diagram: its length comes from the job’s heights in Settings
-          (Vertical pipe), never from the drawing.
+          {onDiagram
+            ? 'Read on a not-to-scale riser diagram: its length comes from the job’s heights in Settings (Vertical pipe), never from the drawing.'
+            : 'Read from a note on the plan: its length comes from the job’s heights in Settings (Vertical pipe) and the fixtures the note names.'}
         </p>
         {readOnly ? null : (
           <Field label="Vertical length" id={id} hint="Leave empty to use the job’s heights.">
