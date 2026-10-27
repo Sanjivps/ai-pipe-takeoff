@@ -40,7 +40,7 @@ while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
 | GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "llm_reason": "no_key" \| "disabled_by_server" \| "key_rejected" \| null, "max_upload_mb": int, "max_pages": int}` |
 
 ## Accounts
-Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
+Models in `backend/app/auth/schemas.py`. Passwords: at least `PASSWORD_MIN_LENGTH` (12) characters, not common or leaked, not a keyboard run (docs/DEPLOYMENT.md > How sign-in works); `GET /api/auth/status` returns `password_min_length`, and a user's `password_change_reason` (`temporary` or `policy`) says why `must_change_password` is set.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|

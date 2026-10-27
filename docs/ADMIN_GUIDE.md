@@ -52,7 +52,9 @@ The role list on the Users page and the **i** next to *Role* say the same.
    would give any credential (the app sends no email).
 3. At their first sign-in they must choose their own password. Until they do, the server
    answers nothing but the sign-in pages (this is enforced on the server, not only in the
-   browser). Their status shows *Temporary password* until then.
+   browser). Their status shows *Temporary password* until then. Someone whose old password no
+   longer meets the password rules (for example after the minimum went from 8 to 12
+   characters) shows *New password needed* from their next sign-in until they choose one.
 
 ### Change a role
 

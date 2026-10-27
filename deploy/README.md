@@ -113,7 +113,7 @@ cp deploy/env.backup.example deploy/.env.backup && chmod 600 deploy/.env.backup 
 ```
 
 The app refuses to start when `ADMIN_EMAIL` / `ADMIN_PASSWORD` is half set or rejected (an
-address without a dot in the domain, a password under 8 characters) and no account exists
+address without a dot in the domain, a password under 12 characters or a common one) and no account exists
 yet: `deploy/ctl.sh up` then shows the logs. Leave both empty to create the admin on the
 first-run setup page instead (`deploy/ctl.sh status` warns until it exists).
 

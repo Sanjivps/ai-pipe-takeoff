@@ -212,6 +212,26 @@ def test_projects_from_before_per_material_hangers_keep_their_spacing():
     assert new.hanger_rules is None and new.hangers_below_slab is False
 
 
+def test_accounts_on_a_temporary_password_keep_that_reason():
+    """Revision 0003: accounts that must change their password from before the column existed
+    were all given temporary passwords by an admin; the rest have no reason set."""
+    from alembic import command
+
+    from app.auth.models import User
+
+    command.upgrade(db.alembic_config(), "0002")
+    with db.get_engine().begin() as conn:
+        for uid, must in (("u1", True), ("u2", False)):
+            conn.execute(text(
+                "INSERT INTO users (id, email, name, role, password_hash, active, must_change_password, failed_logins, "
+                "created_at) VALUES (:id, :email, 'X', 'estimator', 'h', :t, :must, 0, :ts)"),
+                {"id": uid, "email": f"{uid}@example.com", "t": True, "must": must, "ts": TS})
+    assert db.upgrade_db() == ("0002", db.head_revision())
+    with db.session_scope() as s:
+        reasons = {u.id: u.password_change_reason for u in s.query(User).all()}
+    assert reasons == {"u1": "temporary", "u2": None}
+
+
 # ------------------------------------------------------------------------ pre-Alembic databases
 
 @pytest.mark.parametrize("commit", LEGACY_COMMITS)

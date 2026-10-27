@@ -34,8 +34,12 @@ Open the address your administrator gave you and sign in with your email and pas
 ![Sign-in page](screenshots/guide/sign-in.png)
 
 - **First sign-in.** Your administrator gives you a temporary password. After signing in with
-  it you are asked to choose your own (at least 8 characters). Until you do, nothing else in
-  the app opens.
+  it you are asked to choose your own. Until you do, nothing else in the app opens.
+- **Password rules.** At least 12 characters (your administrator may ask for more). A short
+  phrase of a few words works well (`copper pipe and a wrench`). Common passwords, with or
+  without numbers added (`Sunshine2024!`), keyboard runs (`qwertyuiop`), your own name or email
+  and the company's name are turned down. If your password was set under older, looser rules,
+  the app asks you to choose a new one the next time you sign in.
 
   ![Choose a new password](screenshots/guide/choose-password.png)
 
@@ -43,7 +47,8 @@ Open the address your administrator gave you and sign in with your email and pas
   minutes. Ask an administrator to reset your password; you get a new temporary one.
 - **Change your password** any time from your name in the top-right corner > **Change
   password…**.
-- **Sign out** from the same menu. Sessions end on their own after 14 days without use.
+- **Sign out** from the same menu. Sessions end on their own after 14 days without use, and
+  you sign in again at least every 30 days even if you use the app daily.
 
 **Roles.** What you can do depends on your role, shown on the Users page:
 

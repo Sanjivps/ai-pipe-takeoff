@@ -111,12 +111,14 @@ def test_password_hashing_and_rules():
     assert not passwords.verify_password(None, "anything")
     assert not passwords.verify_password("not-a-hash", "anything")
     assert passwords.hash_password("x" * 8) != passwords.hash_password("x" * 8)  # salted
-    assert passwords.password_problem("short") == "Use at least 8 characters."
+    assert passwords.password_problem("short") == "Use at least 12 characters."
+    assert passwords.password_problem("eleven char") == "Use at least 12 characters."
+    assert passwords.password_problem("short", min_length=4) == "Use at least 8 characters."  # floor
     assert passwords.password_problem("pat@example.com", email="pat@example.com")
     assert passwords.password_problem("password")
     assert passwords.password_problem("a fine long passphrase") is None
     temp = passwords.temporary_password()
-    assert len(temp) == 14 and passwords.password_problem(temp) is None
+    assert len(temp) == 16 and passwords.password_problem(temp) is None
 
 
 def test_failure_window():
@@ -133,7 +135,8 @@ def test_failure_window():
 
 def test_no_accounts_keeps_the_app_open(client):
     r = client.get("/api/auth/status")
-    assert r.json() == {"mode": "open", "auth_required": False, "setup_required": True, "user": None}
+    assert r.json() == {"mode": "open", "auth_required": False, "setup_required": True, "user": None,
+                        "password_min_length": 12}
     assert client.get("/api/projects").status_code == 200
     assert client.post("/api/projects", json={"name": "Clinic"}).status_code == 201
     assert client.get("/api/_whoami").json() == {"user": None}
@@ -180,7 +183,7 @@ def test_setup_creates_the_first_admin_and_signs_in(client):
     "body, fragment",
     [
         ({"email": "not-an-email"}, "valid email"),
-        ({"password": "short"}, "at least 8"),
+        ({"password": "short"}, "at least 12"),
         ({"name": "   "}, "Enter a name"),
         ({"password": "admin@example.com"}, "email address"),
     ],
@@ -195,7 +198,8 @@ def test_auth_required_before_any_account(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     with TestClient(_app()) as c:
         status = c.get("/api/auth/status").json()
-        assert status == {"mode": "setup", "auth_required": True, "setup_required": True, "user": None}
+        assert status == {"mode": "setup", "auth_required": True, "setup_required": True, "user": None,
+                          "password_min_length": 12}
         r = c.get("/api/projects")
         assert r.status_code == 401 and r.json()["detail"] == "Create the first admin account to start."
         assert c.get("/api/health").status_code == 200

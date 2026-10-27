@@ -6,7 +6,7 @@ import { Button, Field } from '@/components/ui';
 import { useChangePassword } from './api';
 import { FormError } from './AuthLayout';
 import { PasswordInput } from './PasswordInput';
-import { MIN_PASSWORD_LENGTH, passwordError } from './passwordRules';
+import { passwordError, passwordHint, usePasswordMinLength } from './passwordRules';
 
 export interface ChangePasswordFormProps {
   onDone?: () => void;
@@ -42,6 +42,7 @@ export function ChangePasswordForm({
   onPendingChange,
 }: ChangePasswordFormProps) {
   const change = useChangePassword();
+  const minLength = usePasswordMinLength();
   // Ask for the current password only when it isn't at hand, or the server refused it.
   const [askCurrent, setAskCurrent] = useState(!knownCurrent);
   const [typedCurrent, setCurrent] = useState('');
@@ -56,7 +57,7 @@ export function ChangePasswordForm({
   const errors = {
     current: !current ? `Enter your ${currentLabel.toLowerCase()}.` : undefined,
     next:
-      passwordError(next) ??
+      passwordError(next, minLength) ??
       (next === current
         ? `Choose a password different from the ${currentLabel.toLowerCase()}.`
         : undefined),
@@ -104,7 +105,7 @@ export function ChangePasswordForm({
       ) : null}
       <Field
         label="New password"
-        hint={`At least ${MIN_PASSWORD_LENGTH} characters. A short phrase works well.`}
+        hint={passwordHint(minLength)}
         error={showErrors ? errors.next : undefined}
       >
         <PasswordInput

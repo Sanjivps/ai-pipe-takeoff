@@ -14,6 +14,15 @@ commit.
 
 ## [Unreleased]
 
+### Security
+- Stronger password rules: new passwords need at least 12 characters (`PASSWORD_MIN_LENGTH`) and
+  are checked offline against a bundled list of 30,000 common and leaked passwords, keyboard
+  runs, repeats, the person's own name or email and `PASSWORD_BLOCKED_WORDS`. Someone whose
+  existing password breaks the new rules is asked to choose a new one at their next sign-in
+  (*New password needed* on the Users page); everyone else is left alone.
+- Sessions now also end 30 days after signing in however often they are used
+  (`SESSION_MAX_DAYS`), besides 14 days without use.
+
 ## [1.0.0] - 2026-10-26
 
 The first release handed to the client: the complete takeoff workflow, the

@@ -116,13 +116,25 @@ describe('UsersPage', () => {
         role: 'viewer',
         active: false,
       }),
+      makeUser({
+        id: 'u5',
+        name: 'Old Pat',
+        email: 'pat@example.com',
+        role: 'estimator',
+        must_change_password: true,
+        password_change_reason: 'policy',
+      }),
     ]);
     const { user } = renderApp('/admin/users');
     expect(await screen.findByRole('heading', { name: 'Users' })).toBeInTheDocument();
     expect(await screen.findByText('Dee Gone')).toBeInTheDocument();
     const table = screen.getByRole('table', { name: 'Users' });
     const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
+    // A password that no longer meets the rules is not called temporary.
+    const pat = rows.find((r) => within(r).queryByText('Old Pat'))!;
+    expect(within(pat).getByText('New password needed')).toBeInTheDocument();
+    expect(within(pat).queryByText('Temporary password')).not.toBeInTheDocument();
     expect(within(rows[0]!).getByText('(you)')).toBeInTheDocument();
     // You can't change your own role or deactivate yourself from here.
     expect(within(rows[0]!).queryByRole('combobox')).not.toBeInTheDocument();
@@ -136,7 +148,7 @@ describe('UsersPage', () => {
     ).toHaveTextContent('Estimator');
     expect(within(rows[2]!).getByText('Locked')).toBeInTheDocument();
     expect(within(rows[3]!).getByText('Deactivated')).toBeInTheDocument();
-    expect(screen.getByText('3 active users')).toBeInTheDocument();
+    expect(screen.getByText('4 active users')).toBeInTheDocument();
     // What each role can do (matches docs/ADMIN_GUIDE.md: estimators can approve) is one click
     // away from the Role column.
     await user.click(screen.getByRole('button', { name: 'What each role can do' }));

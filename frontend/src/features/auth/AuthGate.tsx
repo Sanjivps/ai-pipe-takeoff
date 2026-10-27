@@ -11,6 +11,7 @@ import { AuthContext, type AuthContextValue } from './auth-context';
 import { AuthLayout } from './AuthLayout';
 import { ChangePasswordForm } from './ChangePasswordForm';
 import { LoginPage } from './LoginPage';
+import { MIN_PASSWORD_LENGTH } from './passwordRules';
 import { SetupForm } from './SetupForm';
 
 /**
@@ -66,7 +67,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   if (data.user?.must_change_password && !sessionEnded) {
     shownAuthScreen.current = true;
-    return <ChooseOwnPassword userId={data.user.id} />;
+    return (
+      <ChooseOwnPassword
+        userId={data.user.id}
+        policy={data.user.password_change_reason === 'policy'}
+        minLength={data.password_min_length}
+      />
+    );
   }
   if (shownAuthScreen.current) {
     shownAuthScreen.current = false;
@@ -76,18 +83,32 @@ export function AuthGate({ children }: { children: ReactNode }) {
 }
 
 /**
- * After signing in with a temporary password (new account or admin reset). Straight after
- * sign-in the temporary password is still at hand, so only the new one is asked for; after a
- * reload it is asked for again.
+ * After signing in with a temporary password (new account or admin reset), or with one that no
+ * longer meets the install's password rules (`policy`: too short, or a common password).
+ * Straight after sign-in the password is still at hand, so only the new one is asked for; after
+ * a reload it is asked for again.
  */
-function ChooseOwnPassword({ userId }: { userId: string }) {
+function ChooseOwnPassword({
+  userId,
+  policy,
+  minLength,
+}: {
+  userId: string;
+  policy: boolean;
+  minLength?: number;
+}) {
   const logout = useLogout();
   // Read once: the form keeps it while the page is open.
   const [known] = useState(() => temporaryPasswordFor(userId));
+  const rules = `at least ${minLength ?? MIN_PASSWORD_LENGTH} characters, and not a common or leaked password`;
   return (
     <AuthLayout
       title="Choose a new password"
-      description="You signed in with a temporary password. Choose your own to continue."
+      description={
+        policy
+          ? `Your password no longer meets this workspace’s password rules (${rules}). Choose a new one to continue.`
+          : 'You signed in with a temporary password. Choose your own to continue.'
+      }
       footer={
         <>
           Not you?{' '}
@@ -103,7 +124,7 @@ function ChooseOwnPassword({ userId }: { userId: string }) {
     >
       <ChangePasswordForm
         knownCurrent={known}
-        currentLabel="Temporary password"
+        currentLabel={policy ? 'Current password' : 'Temporary password'}
         submitLabel="Save and continue"
       />
     </AuthLayout>

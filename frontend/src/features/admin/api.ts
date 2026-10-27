@@ -8,7 +8,7 @@ import {
 } from '@tanstack/react-query';
 
 import { apiFetch } from '@/api/client';
-import type { Role } from '@/features/auth/api';
+import type { PasswordChangeReason, Role } from '@/features/auth/api';
 import type { AuditEventOut } from '@/features/history/types';
 
 export interface UserOut {
@@ -18,6 +18,8 @@ export interface UserOut {
   role: Role;
   active: boolean;
   must_change_password: boolean;
+  /** `temporary` (set by an admin) or `policy` (no longer meets the password rules). */
+  password_change_reason?: PasswordChangeReason | null;
   /** Locked after repeated failed sign-ins until this time; a password reset unlocks it. */
   locked_until: string | null;
   created_at: string;

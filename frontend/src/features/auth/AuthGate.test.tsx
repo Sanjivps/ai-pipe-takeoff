@@ -68,7 +68,7 @@ describe('AuthGate', () => {
     // Mistakes are caught before anything is sent.
     await user.click(screen.getByRole('button', { name: 'Create admin account' }));
     expect(screen.getByText('Enter your name.')).toBeInTheDocument();
-    expect(screen.getByText('Use at least 8 characters.')).toBeInTheDocument();
+    expect(screen.getByText('Use at least 12 characters.')).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Your name'), 'Pat Admin');
     await user.type(screen.getByLabelText('Email'), 'pat@example.com');
@@ -175,6 +175,68 @@ describe('AuthGate', () => {
       current_password: 'Tmp4567abcdEF',
       new_password: 'my own passphrase',
     });
+  });
+});
+
+describe('AuthGate: password rules', () => {
+  it('uses the install’s minimum length in the hint and the check', async () => {
+    server(
+      makeAuthStatus({
+        mode: 'setup',
+        auth_required: true,
+        setup_required: true,
+        user: null,
+        password_min_length: 16,
+      }),
+    );
+    const { user } = renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Set up Estimator' })).toBeInTheDocument();
+    expect(screen.getByText(/At least 16 characters/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Password'), 'fifteen chars!!');
+    await user.click(screen.getByRole('button', { name: 'Create admin account' }));
+    expect(screen.getByText('Use at least 16 characters.')).toBeInTheDocument();
+  });
+
+  it('asks for a new password when the old one no longer meets the rules', async () => {
+    const api = server(makeAuthStatus({ user: null, password_min_length: 12 }), {
+      'POST /api/auth/login': makeAuthUser({
+        must_change_password: true,
+        password_change_reason: 'policy',
+      }),
+      'POST /api/auth/password': { status: 204 },
+    });
+    const { user } = renderApp('/');
+    await user.type(await screen.findByLabelText('Email'), 'avery@example.com');
+    await user.type(screen.getByLabelText('Password'), 'old pw 8');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Choose a new password' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/no longer meets this workspace’s password rules/)).toHaveTextContent(
+      'at least 12 characters',
+    );
+    expect(screen.queryByText(/temporary password/i)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('New password'), 'my own passphrase');
+    await user.type(screen.getByLabelText('Confirm new password'), 'my own passphrase');
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(api.calls.find((c) => c.path === '/api/auth/password')?.body).toEqual({
+      current_password: 'old pw 8',
+      new_password: 'my own passphrase',
+    });
+  });
+
+  it('asks for the current password (not a temporary one) after a reload', async () => {
+    server(
+      makeAuthStatus({
+        user: makeAuthUser({ must_change_password: true, password_change_reason: 'policy' }),
+      }),
+    );
+    renderApp('/');
+    await screen.findByRole('heading', { name: 'Choose a new password' });
+    expect(screen.getByLabelText('Current password')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Temporary password')).not.toBeInTheDocument();
   });
 });
 

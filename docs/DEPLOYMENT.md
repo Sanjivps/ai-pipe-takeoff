@@ -96,12 +96,26 @@ be reactivated.
 
 ### How sign-in works
 
-- Passwords are hashed with Argon2id (`argon2-cffi`); the minimum is 8 characters (no
-  composition rules; the account's own email or name and a few obvious passwords are refused).
+- Passwords are hashed with Argon2id (`argon2-cffi`). The rules follow NIST SP 800-63B (length
+  and a block list; no composition rules and no forced expiry): at least `PASSWORD_MIN_LENGTH`
+  (12) characters; not on the bundled list of the 30,000 most common leaked passwords
+  (`backend/app/auth/data/common_passwords.txt.gz`, from the zxcvbn project, MIT licence; checked
+  offline, nothing is sent anywhere), also with numbers or symbols added and the usual letter
+  swaps (`P@ssw0rd2024!`); not a keyboard or alphabet run or a repeated chunk (`qwertyuiopas`,
+  `abcabcabcabc`); not the account's own email or name, the product's name or a word in
+  `PASSWORD_BLOCKED_WORDS`. The rules apply to every new password (first-run setup, a password
+  an admin sets, changing your own).
+- **Existing accounts after the rules get stricter** (upgrading from 1.0.0, where the minimum
+  was 8, or raising `PASSWORD_MIN_LENGTH`): nothing changes until the person signs in. If the
+  password they sign in with breaks the rules, the app asks for a new one before anything else
+  opens (the Users page shows *New password needed*). Accounts with a good password are not
+  asked.
 - Sessions are stored on the server (`auth_sessions` table, only a SHA-256 of the token). The
   browser holds a random token in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS).
-  A session lasts `SESSION_DAYS` (14) days from its last use. Changing your password signs
-  out your other sessions; an admin reset or deactivation signs out all of them.
+  A session lasts `SESSION_DAYS` (14) days from its last use (sliding), and never more than
+  `SESSION_MAX_DAYS` (30) days after signing in, however often it is used (absolute): everyone
+  signs in again at least once a month. Changing your password signs out your other sessions;
+  an admin reset or deactivation signs out all of them.
 - **Cross-site request forgery:** a state-changing request carrying a session must come from
   the app's own origin (`Origin`/`Referer` matching the `Host` the request was sent to,
   `PUBLIC_ORIGIN`, an entry in `CORS_ORIGINS`, or loopback-to-loopback for the Vite dev proxy).
@@ -128,6 +142,10 @@ be reactivated.
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | empty, empty, `Administrator` | Create the first admin at start-up when no account exists. Half the pair, or a pair the account rules reject, stops the server from starting (instead of leaving the first-run setup page open). |
 | `DISPLAY_TIMEZONE` | `America/Chicago` | Time zone of the dates in exports, approval stamps and messages (IANA name, e.g. `America/Denver`, `UTC`). Stored times stay UTC. |
 | `SESSION_DAYS` | `14` | Sessions end after this many days without use. |
+| `SESSION_MAX_DAYS` | `30` | ...and at the latest this many days after signing in (absolute lifetime). `0` = no absolute limit. |
+| `PASSWORD_MIN_LENGTH` | `12` | Shortest new password (8-128). Raising it asks people with a shorter password for a new one at their next sign-in. |
+| `PASSWORD_CHECK_COMMON` | `true` | Turn down passwords on the bundled common/leaked-password list. |
+| `PASSWORD_BLOCKED_WORDS` | empty | Words a password may not be, alone or with numbers and symbols added (comma-separated): the company's name, its town. |
 | `SESSION_COOKIE_SECURE` | empty (auto) | Force the cookie's `Secure` flag on/off; auto = on for HTTPS requests. |
 | `LOGIN_MAX_FAILURES`, `LOGIN_LOCKOUT_MINUTES` | `5`, `15` | Account lockout after repeated failed sign-ins. |
 | `PUBLIC_ORIGIN` | empty | The address people open the app at (`https://takeoff.example.com`, no path). Changes are accepted from pages on it, on the request's own host, or on a `CORS_ORIGINS` entry. The deploy kit sets it to `https://$DOMAIN`. |

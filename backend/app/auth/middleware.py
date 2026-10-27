@@ -71,7 +71,8 @@ def session_cookie(token: str, *, secure: bool, max_age: int | None) -> str:
 
 
 def session_max_age() -> int:
-    return get_settings().SESSION_DAYS * 24 * 3600
+    """Max-Age of a new session's cookie (``SESSION_DAYS``, capped by ``SESSION_MAX_DAYS``)."""
+    return int(get_settings().session_days * 24 * 3600)
 
 
 def _hostname(netloc: str) -> str:
@@ -219,7 +220,7 @@ class AuthMiddleware:
             return
 
         refreshed_cookie = (
-            session_cookie(token, secure=cookie_secure(scope), max_age=session_max_age())
+            session_cookie(token, secure=cookie_secure(scope), max_age=resolved.max_age_s)
             if resolved is not None
             else session_cookie("", secure=cookie_secure(scope), max_age=0)
         )

@@ -30,6 +30,7 @@ MAX_HISTORY = 200
 
 def user_out(user: User) -> UserOut:
     out = UserOut.model_validate(user)
+    out.password_change_reason = service.change_reason(user)  # type: ignore[assignment]
     if out.locked_until is not None and out.locked_until <= service.now_utc():
         out.locked_until = None
     return out
