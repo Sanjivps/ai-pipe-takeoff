@@ -694,6 +694,30 @@ def test_status_only_summaries_never_show_raw_status(kind, state):
         assert " as auto" not in text
 
 
+def test_riser_edits_say_what_changed():
+    base = {"type": "riser", "system": "CD", "size_in": 0.75, "status": "auto",
+            "riser": {"kind": "drop", "top": "overhead", "bottom": "fixture:mop_sink:receptor"}}
+    subject = audit.item_phrase("fitting", base)
+
+    def edit(**riser):
+        after = {**base, "status": "edited", "riser": {**base["riser"], **riser}}
+        return audit.updated_summary("fitting", base, after), after
+
+    text, with_length = edit(length_ft=9.0)
+    assert text == f"Set the vertical length of {subject} to 9 ft"
+    assert "riser levels" not in text
+    cleared = audit.updated_summary("fitting", with_length, {**with_length, "riser": base["riser"]})
+    assert cleared.startswith(f"Cleared the vertical length of {subject}: it uses the job's heights")
+    assert edit(bottom_level="LEVEL 1", top_level="LEVEL 2")[0] == (
+        f"Changed the levels of {subject} to LEVEL 1 → LEVEL 2")
+    assert edit(direction="up")[0] == f"Set the direction of {subject} to up"
+    assert edit(direction="down", length_ft=12)[0] == (
+        f"Edited {subject}: vertical length → 12 ft, direction → down")
+    # a riser change beside another field is named too
+    both = audit.updated_summary("fitting", base, {**base, "tag": "WS-1", "riser": {**base["riser"], "length_ft": 3}})
+    assert "tag none → WS-1" in both and "vertical length → 3 ft" in both
+
+
 def test_takeoff_hash_is_deterministic():
     from app.schemas import TakeoffLine, TakeoffSummary
     from datetime import datetime, timezone

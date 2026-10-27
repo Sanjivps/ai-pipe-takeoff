@@ -257,6 +257,30 @@ function flattenSettings(values: Record<string, unknown>): Record<string, unknow
   return out;
 }
 
+/** A riser mark's facts the estimator edits, flattened to `riser.<field>` by flattenRiser. */
+const RISER_FIELDS: Record<string, { label: string; format: Formatter }> = {
+  'riser.length_ft': { label: 'Vertical length', format: feetOr('From the job’s heights') },
+  'riser.direction': {
+    label: 'Direction',
+    format: (v) =>
+      v === 'up' ? 'Up' : v === 'down' ? 'Down' : v === 'both' ? 'Up and down' : 'Not stated',
+  },
+  'riser.level': { label: 'Level of this plan', format: (v) => (v ? str(v) : 'Not set') },
+  'riser.bottom_level': { label: 'From level', format: (v) => (v ? str(v) : 'Automatic') },
+  'riser.top_level': { label: 'To level', format: (v) => (v ? str(v) : 'Automatic') },
+};
+Object.assign(FIELDS, RISER_FIELDS);
+
+/** A fitting's riser facts are one nested object: one field per fact, so Details names them. */
+function flattenRiser(values: Record<string, unknown>): Record<string, unknown> {
+  if (!('riser' in values)) return values;
+  const { riser, ...rest } = values;
+  const info = isRecord(riser) ? riser : {};
+  const out: Record<string, unknown> = { ...rest };
+  for (const key of Object.keys(RISER_FIELDS)) out[key] = info[key.slice('riser.'.length)] ?? null;
+  return out;
+}
+
 /** Geometry is described by the summary ("Moved", "Redrew"); it has no readable value. */
 const GEOMETRY = new Set(['points', 'bbox', 'x', 'y']);
 
@@ -281,12 +305,17 @@ export function changeRows(
   itemId: string | null = null,
 ): ChangeRow[] {
   const isSettings = event.entity_type === 'settings';
+  // A bulk edit keeps its before values per item id; a fitting's own `riser` facts are not that.
   const isBulk =
     !isSettings &&
-    (event.item_count > 1 || (event.before != null && Object.values(event.before).some(isRecord)));
+    (event.item_count > 1 ||
+      (event.before != null &&
+        Object.entries(event.before).some(([k, v]) => k !== 'riser' && isRecord(v))));
   if (isBulk && !itemId) return [];
-  const before = isSettings ? flattenSettings(event.before ?? {}) : beforeFor(event, itemId);
-  const after = isSettings ? flattenSettings(event.after ?? {}) : (event.after ?? {});
+  const before = isSettings
+    ? flattenSettings(event.before ?? {})
+    : flattenRiser(beforeFor(event, itemId));
+  const after = isSettings ? flattenSettings(event.after ?? {}) : flattenRiser(event.after ?? {});
   const kind: AuditEntityType =
     (typeof before.kind === 'string' ? (before.kind as AuditEntityType) : null) ??
     event.entity_type;

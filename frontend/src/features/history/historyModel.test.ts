@@ -321,6 +321,20 @@ describe('wording', () => {
     expect(rows.some((r) => r.label === 'Roof deck')).toBe(false);
   });
 
+  it('lists the riser facts an edit changed', () => {
+    const event = makeEvent({
+      entity_type: 'fitting',
+      before: { status: 'auto', riser: { kind: 'drop', top: 'overhead', length_ft: null } },
+      after: { status: 'edited', riser: { kind: 'drop', top: 'overhead', length_ft: 9 } },
+    });
+    expect(changeRows(event, names)).toEqual(
+      expect.arrayContaining([
+        { label: 'Vertical length', before: 'From the job’s heights', after: '9 ft' },
+      ]),
+    );
+    expect(changeRows(event, names).some((r) => r.label === 'Direction')).toBe(false);
+  });
+
   it('describes existing work and AI assist in the glossary’s words', () => {
     const item = makeEvent({ before: { existing: false }, after: { existing: true } });
     expect(changeRows(item, names)).toEqual([{ label: 'Work', before: 'New', after: 'Existing' }]);

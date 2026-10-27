@@ -393,11 +393,57 @@ def _clause(kind: str, key: str, b: Mapping[str, Any], a: Mapping[str, Any]) -> 
         return "moved"
     if key == "status":
         return "verified" if new == "verified" else None
+    if key == "riser":
+        return ", ".join(riser_changes(old, new)) or None
     return None
 
 
 # The detail row's words (ITEM_STATUS in frontend/src/lib/systems.ts), never the raw status code.
 _STATUS_WORD = {"auto": "detected", "edited": "edited", "verified": "verified"}
+
+
+def _riser_value(key: str, v: Any) -> str:
+    if key == "length_ft":
+        return "the job's heights" if v is None else f"{float(v):g} ft"
+    if key in ("bottom_level", "top_level"):
+        return v or "automatic"
+    if key == "direction":
+        return {"up": "up", "down": "down", "both": "up and down"}.get(v, "not stated")
+    if key == "roof":
+        return "to the roof" if v else "not to the roof"
+    return v or "not set"
+
+
+#: The riser facts an estimator edits (frontend RiserFields / DropFields), in sentence order.
+_RISER_WORDS = {"length_ft": "vertical length", "direction": "direction", "level": "level of this plan",
+                "bottom_level": "from level", "top_level": "to level", "roof": "roof", "material": "material"}
+
+
+def riser_changes(b: Any, a: Any) -> list[str]:
+    """The riser facts that changed: ['vertical length → 9 ft', 'direction → up']."""
+    rb = b if isinstance(b, Mapping) else {}
+    ra = a if isinstance(a, Mapping) else {}
+    return [f"{word} → {_riser_value(k, ra.get(k))}" for k, word in _RISER_WORDS.items() if rb.get(k) != ra.get(k)]
+
+
+def _riser_summary(subject: str, b: Any, a: Any) -> str:
+    """'Set the vertical length of 3/4" Condensate Drain riser (vertical pipe) to 9 ft', and so on."""
+    rb = b if isinstance(b, Mapping) else {}
+    ra = a if isinstance(a, Mapping) else {}
+    changed = {k for k in _RISER_WORDS if rb.get(k) != ra.get(k)}
+    if changed == {"length_ft"}:
+        if ra.get("length_ft") is None:
+            return f"Cleared the vertical length of {subject}: it uses the job's heights and levels again"
+        return f"Set the vertical length of {subject} to {_riser_value('length_ft', ra.get('length_ft'))}"
+    if changed and changed <= {"bottom_level", "top_level"}:
+        return (f"Changed the levels of {subject} to {_riser_value('bottom_level', ra.get('bottom_level'))} → "
+                f"{_riser_value('top_level', ra.get('top_level'))}")
+    if changed == {"level"}:
+        return f"Set the level of the plan for {subject} to {_riser_value('level', ra.get('level'))}"
+    if changed == {"direction"}:
+        return f"Set the direction of {subject} to {_riser_value('direction', ra.get('direction'))}"
+    parts = riser_changes(rb, ra)
+    return f"Edited {subject}: {', '.join(parts)}" if parts else f"Edited the riser facts of {subject}"
 
 
 def updated_summary(kind: str, b: Mapping[str, Any], a: Mapping[str, Any]) -> str:
@@ -438,8 +484,9 @@ def updated_summary(kind: str, b: Mapping[str, Any], a: Mapping[str, Any]) -> st
     if kind == "pipe" and keys == {"notes"}:
         return f"Edited the note on {subject}"
     if kind == "fitting" and keys == {"riser"}:
-        return f"Edited the riser levels of {subject}"
-    order = ["size_in", "size2_in", "system", "type", "tag", "existing", "material", "notes", "points", "bbox", "x", "y"]
+        return _riser_summary(subject, b.get("riser"), a.get("riser"))
+    order = ["size_in", "size2_in", "system", "type", "tag", "riser", "existing", "material", "notes", "points", "bbox",
+             "x", "y"]
     clauses = list(dict.fromkeys(c for k in order if k in keys and (c := _clause(kind, k, b, a))))
     return f"Edited {subject}: {', '.join(clauses)}" if clauses else f"Edited {subject}"
 
