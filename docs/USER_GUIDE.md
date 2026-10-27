@@ -407,7 +407,7 @@ work).
 
 | Export | What you get |
 |---|---|
-| **Export to Excel** (**Export standard Excel workbook** when there is a template) | A workbook: Summary (with the approval stamp, and the confirmed and needs-data pipe when some pipe still needs data), Pipe, Fittings, **Valves & Specialties**, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). Lines that need data say so. |
+| **Export to Excel** (**Export standard Excel workbook** when there is a template) | A workbook: Summary (with the approval stamp, and the confirmed and needs-data pipe when some pipe still needs data), Pipe, Fittings, **Valves & Specialties**, Fixtures, Hangers, By Sheet, Sheets, and **Items** (every counted pipe, fitting and fixture with its sheet and location). Lines that need data say so. Columns keep their positions from one release to the next (new columns are added at the end of a tab), so a spreadsheet that reads them by position keeps working. |
 | **Export takeoff lines to CSV** | One row per takeoff line. |
 | **Export every counted item to CSV** | One row per pipe, fitting and fixture with its sheet and location. |
 | **Export marked-up PDF** | The original sheets with the takeoff drawn on them in system colors. |

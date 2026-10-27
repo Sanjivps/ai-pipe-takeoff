@@ -14,6 +14,33 @@ commit.
 
 ## [Unreleased]
 
+### Added
+- `GET /api/metrics`: Prometheus metrics (requests, the analysis queue and run times, every
+  health check, disk, backups, AI calls), protected like the deep health check (health token,
+  admin session or a call from the server itself). See docs/OPERATIONS.md › Metrics.
+
+### Changed
+- The Excel export keeps the column positions of exports before 1.0: Material, Needs Data and
+  Sub-category now come after the existing columns on the Pipe, Fittings, Fixtures and Hangers
+  tabs (new columns are always added at the end of a tab).
+- Gas is drawn in a light mustard (`#A28E42`) instead of a dark amber, clearly apart from
+  sanitary and from the amber of the review marks, on the drawing and in the exports.
+- The marked-up PDF export starts at once: its process is started ahead of time
+  (`EXPORT_PDF_PRESTART`, on by default; about 150 MB while idle).
+- Running `deploy/bootstrap.sh` again after a `git pull` installs the pulled code the way
+  `deploy/ctl.sh upgrade --no-checkout` does (backup first) instead of stopping
+  (`deploy/ctl.sh up --upgrade`).
+- With `PUBLIC_ORIGIN` set, the CSRF check no longer trusts `X-Forwarded-Host`.
+
+### Fixed
+- Two fixture schedules drawn side by side without rules are read as two tables (their headers
+  no longer merge), and a schedule whose tag column is headed "ID" is read.
+- Compare tab: a manual takeoff line "COMBINATION WASTE & VENT" is sanitary pipe, not a
+  combination wye.
+- Keyboard focus lands on the sheet's heading when the viewer opens.
+- Repeated sign-ins to a deactivated account add one *Failed sign-in* line to the Activity per
+  15 minutes instead of one per try.
+
 ## [1.0.0] - 2026-10-26
 
 The first release handed to the client: the complete takeoff workflow, the
