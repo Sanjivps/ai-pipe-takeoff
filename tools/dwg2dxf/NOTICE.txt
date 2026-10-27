@@ -1,0 +1,37 @@
+estimator-dwg2dxf: third-party notices
+=====================================
+
+estimator-dwg2dxf (Estimator's DWG -> DXF converter, tools/dwg2dxf) is a self-contained .NET
+program. It contains the following third-party software, all under permissive licences.
+
+1. ACadSharp 3.8.0 - https://github.com/DomCR/ACadSharp - MIT License
+   (includes CSUtilities / CSMath by the same author, compiled into ACadSharp.dll,
+   https://github.com/DomCR/CSUtilities - MIT License, Copyright (c) 2020 Albert Domenech)
+
+   MIT License
+
+   Copyright (c) 2021 Albert Domenech
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+2. The .NET 10 runtime and libraries - https://github.com/dotnet/runtime - MIT License,
+   Copyright (c) .NET Foundation and Contributors. The runtime's own third-party notices
+   (zlib, and other components it contains) ship next to this file in the Docker image as
+   dotnet-LICENSE.txt and dotnet-ThirdPartyNotices.txt (copied from the .NET SDK the
+   converter is built with).

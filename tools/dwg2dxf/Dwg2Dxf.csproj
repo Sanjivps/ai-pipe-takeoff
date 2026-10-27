@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- estimator-dwg2dxf: DWG -> DXF for Estimator's CAD intake. See README.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AssemblyName>estimator-dwg2dxf</AssemblyName>
+    <RootNamespace>Estimator.Dwg2Dxf</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Estimator</Product>
+    <!-- No ICU (libicu) needed at run time; text conversion uses the code-page provider. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- One conversion per process: the workstation, non-concurrent GC keeps memory low. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <!-- Reproducible restores: exact package versions and hashes (packages.lock.json). -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RuntimeIdentifiers>linux-x64;linux-arm64;osx-arm64;osx-x64</RuntimeIdentifiers>
+    <!-- Publish: one self-contained file, no .NET install needed where it runs. -->
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- Trim only the .NET libraries (ACadSharp reads its own types by reflection). -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- MIT. Bump deliberately: run tools/dwg2dxf/build.sh and the DWG tests (backend/tests/test_dwg_convert.py). -->
+    <PackageReference Include="ACadSharp" Version="3.8.0" />
+  </ItemGroup>
+</Project>

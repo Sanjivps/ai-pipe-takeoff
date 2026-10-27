@@ -53,7 +53,8 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
         --email ops@yourcompany.com --admin you@yourcompany.com --admin-name "Your Name"
    ```
 
-   The first build takes 3–6 minutes. At the end it prints the admin sign-in **once** (the
+   The first build takes 3–6 minutes, plus a minute or two to download the .NET SDK image that
+   builds the DWG converter (later builds reuse it). At the end it prints the admin sign-in **once** (the
    password is then removed from `deploy/.env`) and the health-check token. `--admin` must be
    a full e-mail address (`you@company.com`); if the app rejects the admin (a bad address or a
    weak password in the manual route) it refuses to start rather than open a public

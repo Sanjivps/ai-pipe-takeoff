@@ -179,8 +179,8 @@ In production the backend also serves the built SPA from `frontend/dist` with an
 
 ## Field notes
 
-* **CAD uploads** (DXF; DWG through the ODA File Converter or LibreDWG's `dwg2dxf`, found on
-  `PATH` or via `DWG_CONVERTER`): each paper-space layout with a viewport is a sheet (model
+* **CAD uploads** (DXF; DWG R14-2018 through the built-in `estimator-dwg2dxf`, or a converter
+  `DWG_CONVERTER` names, tried first: ODA File Converter or LibreDWG's `dwg2dxf`): each paper-space layout with a viewport is a sheet (model
   space alone is fitted on an ARCH D sheet at a standard scale, with a warning). View scales
   come from the viewports exactly (`source: "text"`, confidence 1); everything else (sheets,
   pipes, review, exports) works as for a PDF.

@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 import sandbox_faults as F
 from app import jobs, sandbox
 from app.main import create_app
-from app.pipeline import dxf_extract
+from app.pipeline import dwg_convert, dxf_extract
 from app.pipeline.pdf_extract import load_page
 from app.pipeline.types import ScaleInfo, View, page_from_json
 from app.services import cad_intake
@@ -81,6 +81,17 @@ def test_source_format_refusals(monkeypatch):
     with pytest.raises(cad_intake.UnsupportedDrawing) as e:
         cad_intake.source_format(b"AC1032....", "a.dwg")
     assert str(e.value) == dxf_extract.NO_DWG_CONVERTER and str(e.value).startswith("DWG files can’t be read here yet.")
+    # R13 and older: refused at upload when Estimator's converter is the only one installed.
+    monkeypatch.setattr(dxf_extract, "dwg_converter", lambda: ("estimator", "/x/estimator-dwg2dxf"))
+    monkeypatch.setattr(dwg_convert, "available", lambda: [dwg_convert.Converter("estimator", "/x/estimator-dwg2dxf")])
+    with pytest.raises(cad_intake.UnsupportedDrawing) as e:
+        cad_intake.source_format(b"AC1012....", "old.dwg")
+    assert str(e.value) == dxf_extract.OLD_DWG
+    assert cad_intake.source_format(b"AC1014....", "r14.dwg") == "dwg"
+    monkeypatch.setattr(dwg_convert, "available", lambda: [dwg_convert.Converter("estimator", "/x/estimator-dwg2dxf"),
+                                                           dwg_convert.Converter("oda", "/x/ODAFileConverter")])
+    assert cad_intake.source_format(b"AC1012....", "old.dwg") == "dwg"  # ODA reads R13
+    monkeypatch.setattr(dxf_extract, "dwg_converter", lambda: None)
     with pytest.raises(cad_intake.UnsupportedDrawing) as e:
         cad_intake.source_format(b"ISO-10303-21;", "m.ifc")
     assert str(e.value) == "IFC models can’t be taken off yet. Export the sheets as PDF or DXF and upload those."
@@ -92,9 +103,13 @@ def test_source_format_refusals(monkeypatch):
 
 
 def test_dwg_converter_detection(monkeypatch, tmp_path):
+    from app.pipeline import dwg_convert
+
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.delenv("DWG_CONVERTER", raising=False)
     monkeypatch.setattr(os.path, "isfile", lambda p: False)
+    monkeypatch.setattr(dwg_convert, "_repo_build", lambda: [])  # a tools/dwg2dxf build in this checkout
+    monkeypatch.setattr(dwg_convert, "ESTIMATOR_PATHS", ())
     assert dxf_extract.dwg_converter() is None
     monkeypatch.undo()
     exe = tmp_path / "ODAFileConverter"

@@ -384,3 +384,19 @@ Never edit a revision that has been released (installs already ran it); fix it w
 one. Keep one line of history: two branches that each add a revision must be renumbered
 onto each other before merging (the test checks there is a single head). The baseline
 `0001` (the schema at the time Alembic was introduced) is never edited either.
+
+## 7. DWG drawings
+
+Nothing to configure: the Docker image builds Estimator's DWG converter, `estimator-dwg2dxf`
+([`tools/dwg2dxf`](../tools/dwg2dxf/README.md), ACadSharp and .NET, both MIT), in a separate build
+stage and installs it as `/usr/local/bin/estimator-dwg2dxf`; the build fails if it cannot convert a
+test drawing both ways. That stage uses Microsoft's .NET SDK image (`mcr.microsoft.com/dotnet/sdk`,
+pinned in the `Dockerfile`, never shipped) and the NuGet packages pinned with their hashes in
+`tools/dwg2dxf/packages.lock.json` (from nuget.org), so the build machine needs to reach
+`mcr.microsoft.com` and `api.nuget.org` the first time. The converter adds about 14 MB to the image
+and needs no .NET install at run time. It is built for the platform the image is built for (x86-64
+or arm64) without emulation.
+
+Without Docker (a source install), build it once with `tools/dwg2dxf/build.sh` (a .NET 10 SDK or
+Docker on the machine); the backend finds it in `tools/dwg2dxf/out/`. To use the ODA File
+Converter or LibreDWG instead, see [`ADMIN_GUIDE.md`](ADMIN_GUIDE.md) › DWG files.

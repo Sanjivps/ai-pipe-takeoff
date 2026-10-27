@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Generate THIRD_PARTY_LICENSES.md: every runtime dependency with its licence and URL.
 
-    python3 scripts/generate_licenses.py            # rewrite THIRD_PARTY_LICENSES.md
-    python3 scripts/generate_licenses.py --check    # policy check only (CI): exit 1 on a
-                                                    # strong-copyleft or unknown licence
+    python3 scripts/generate_licenses.py                         # rewrite THIRD_PARTY_LICENSES.md
+    python3 scripts/generate_licenses.py --check                 # policy check only (CI)
+    python3 scripts/generate_licenses.py --image estimator:ci-local         # + the Docker image's
+    python3 scripts/generate_licenses.py --check-image estimator:ci-local   #   Debian packages
+
+``--check`` exits 1 on a strong-copyleft or unrecognised licence, on a weak-copyleft
+component nobody has reviewed (``WEAK_COPYLEFT_REVIEWED``) and on a dependency missing from
+THIRD_PARTY_LICENSES.md (re-run this script to list it).
 
 Python: the runtime requirements the Docker image installs
 (``backend/requirements-postgres.txt`` + ``backend/requirements-monitoring.txt``, which
@@ -21,13 +26,25 @@ npm: the production dependency tree of the web app (``npm ls --omit=dev --all``;
 ``npm ci`` in ``frontend/`` first), each package's licence and URL read from its own
 ``package.json``. These are what the built web app bundles.
 
+.NET (the DWG converter, ``tools/dwg2dxf``): every package in its ``packages.lock.json``,
+with the licence from the package's own ``.nuspec`` (the local NuGet cache, else nuget.org).
+The .NET runtime it carries is in the curated table.
+
 Native libraries bundled inside Python wheels, the OCR models, fonts and the Docker base
 image / system packages are listed from a curated table (``CURATED`` below): review it when
 a dependency changes.
 
+Docker image (``--image TAG`` / ``--check-image TAG``, needs Docker and the built image): every
+Debian package in the image with the licences its ``copyright`` file declares, and the Debian
+packages whose shared libraries the product loads (the Python server with every ``app`` module
+imported and the OCR self-check run, the libraries the wheels link against, and the DWG
+converter). Each of those must be in ``LINKED_DEBIAN`` (reviewed licences); the rest of the
+image is separate programs (shell, package manager, ``pg_dump`` ...), not linked into the product.
+
 Policy (the product may ship closed-source): permissive licences pass; weak copyleft
-(MPL-2.0 used unmodified, LGPL libraries dynamically linked and replaceable) is allowed and
-flagged; strong copyleft (GPL, AGPL, SSPL ...) or an unknown licence fails ``--check``.
+(MPL-2.0 used unmodified, LGPL libraries dynamically linked and replaceable, the GCC runtime
+under its exception) is allowed once reviewed and flagged; strong copyleft (GPL, AGPL, SSPL
+...) or an unknown licence fails ``--check``.
 """
 from __future__ import annotations
 
@@ -48,6 +65,10 @@ FRONTEND = REPO / "frontend"
 OUT = REPO / "THIRD_PARTY_LICENSES.md"
 REQUIREMENTS = [BACKEND / "requirements-postgres.txt", BACKEND / "requirements-monitoring.txt"]
 TRAIN_REQUIREMENTS = BACKEND / "requirements-train.txt"
+DWG2DXF = REPO / "tools" / "dwg2dxf"
+NUGET_LOCK = DWG2DXF / "packages.lock.json"
+#: Build-time only NuGet packages (never inside the converter).
+NUGET_BUILD_ONLY = {"Microsoft.NET.ILLink.Tasks": "the trimming step of `dotnet publish`"}
 PIP_LICENSES = "pip-licenses==5.5.5"
 #: The tool and its own dependencies (installed after the snapshot, never listed).
 TOOL_PACKAGES = {"pip", "setuptools", "wheel", "pip-licenses", "prettytable", "wcwidth", "tomli"}
@@ -262,6 +283,206 @@ def npm_packages() -> list[dict]:
     return sorted(rows.values(), key=lambda r: r["name"].lower())
 
 
+# ------------------------------------------------------------------------------- .NET
+
+def _nuspec_license(pkg_id: str, version: str) -> tuple[str, str]:
+    """(licence expression, project URL) from the package's .nuspec: local cache, else nuget.org."""
+    import urllib.request
+    import xml.etree.ElementTree as ET
+
+    lid, lver = pkg_id.lower(), version.lower()
+    cache = Path(os.environ.get("NUGET_PACKAGES", Path.home() / ".nuget" / "packages")) / lid / lver / f"{lid}.nuspec"
+    if cache.is_file():
+        raw = cache.read_bytes()
+    else:
+        url = f"https://api.nuget.org/v3-flatcontainer/{lid}/{lver}/{lid}.nuspec"
+        with urllib.request.urlopen(url, timeout=60) as r:  # noqa: S310 - fixed https URL
+            raw = r.read()
+    root = ET.fromstring(raw)
+    meta = next((el for el in root if el.tag.endswith("metadata")), root)
+    fields = {el.tag.split("}")[-1]: el for el in meta}
+    lic = fields.get("license")
+    expr = (lic.text or "").strip() if lic is not None and lic.get("type") == "expression" else ""
+    if not expr and fields.get("licenseUrl") is not None:
+        expr = {"https://licenses.nuget.org/MIT": "MIT", "https://github.com/dotnet/corefx/blob/master/LICENSE.TXT": "MIT",
+                "https://dotnet.microsoft.com/en-us/dotnet_library_license.htm": "MS-NET-LIBRARY"}.get(
+            (fields["licenseUrl"].text or "").strip(), "UNKNOWN")
+    url = (fields["projectUrl"].text or "").strip() if fields.get("projectUrl") is not None else ""
+    return normalize_expr(expr or "UNKNOWN"), url or f"https://www.nuget.org/packages/{pkg_id}/{version}"
+
+
+def nuget_packages() -> list[dict]:
+    """Every package in the DWG converter's lock file (all target runtimes)."""
+    if not NUGET_LOCK.is_file():
+        return []
+    lock = json.loads(NUGET_LOCK.read_text(encoding="utf-8"))
+    seen: dict[tuple[str, str], dict] = {}
+    for deps in (lock.get("dependencies") or {}).values():
+        for name, info in deps.items():
+            version = info.get("resolved", "?")
+            if (name, version) in seen:
+                continue
+            lic, url = _nuspec_license(name, version)
+            seen[(name, version)] = {"name": name, "version": version, "license": lic, "url": url,
+                                     "build_only": name in NUGET_BUILD_ONLY}
+    return sorted(seen.values(), key=lambda r: r["name"].lower())
+
+
+# ------------------------------------------------------------------------ Docker image
+
+#: Debian packages whose shared libraries the product loads, with their reviewed licence. A
+#: library from any other package showing up in the product fails ``--check-image``.
+LINKED_DEBIAN: dict[str, str] = {
+    "libc6": "LGPL-2.1-or-later",
+    "libgcc-s1": "GPL-3.0-with-GCC-exception",
+    "libstdc++6": "GPL-3.0-with-GCC-exception",
+    "libssl3t64": "Apache-2.0",
+    "libffi8": "MIT",
+    "libbz2-1.0": "bzip2-1.0.6",
+    "liblzma5": "0BSD",
+    "libuuid1": "BSD-3-Clause",
+    "zlib1g": "Zlib",
+    "libzstd1": "BSD-3-Clause",
+    "libsqlite3-0": "Public-Domain",
+    "libexpat1": "MIT",
+    "libmpdec4": "BSD-2-Clause",
+    "libncursesw6": "X11",
+    "libtinfo6": "X11",
+}
+#: Standard-library modules backed by GPL libraries (GNU readline, GNU dbm): present in the
+#: Python image, never imported by the product (the probe checks it after importing everything).
+NEVER_IMPORTED = ("readline", "_gdbm", "dbm.gnu")
+
+#: Runs inside the image (``python -``, as its user, from /app/backend): imports every ``app``
+#: module, starts the app on a scratch database, runs the OCR and DWG self-checks, then reports
+#: the shared libraries loaded, those the wheels and the DWG converter link against, the Debian
+#: package of each, and every Debian package with the licences its copyright file declares.
+_PROBE = r"""
+import contextlib, glob, importlib, io, json, os, pkgutil, re, subprocess, sys, tempfile
+tmp = tempfile.mkdtemp(prefix="probe-")
+os.environ.update(LLM_DISABLED="1", ANTHROPIC_API_KEY="", DATA_DIR=tmp, DATABASE_URL=f"sqlite:///{tmp}/app.db")
+import app
+failed = []
+for m in pkgutil.walk_packages(app.__path__, "app."):
+    if m.name.rsplit(".", 1)[-1] == "__main__":
+        continue
+    try:
+        importlib.import_module(m.name)
+    except BaseException as exc:
+        failed.append(f"{m.name}: {exc!r}"[:200])
+for mod in ("sqlite3", "ssl", "hashlib", "ctypes", "decimal", "zlib", "bz2", "lzma", "xml.parsers.expat", "uuid",
+            "zoneinfo", "csv", "json", "pickle", "multiprocessing", "concurrent.futures", "asyncio"):
+    importlib.import_module(mod)
+with contextlib.redirect_stdout(io.StringIO()):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    with TestClient(create_app()) as c:
+        c.get("/api/health")
+    import runpy
+    runpy.run_module("app.pipeline.ocr_text", run_name="__main__")
+    from app.pipeline import dwg_convert
+    dwg_convert.self_check()
+loaded = set()
+for line in open("/proc/self/maps"):
+    m = re.search(r"(/\S+\.so[.\d]*)$", line.strip())
+    if m:
+        loaded.add(os.path.realpath(m.group(1)))
+def ldd(path):
+    out = subprocess.run(["ldd", path], capture_output=True, text=True).stdout
+    return {os.path.realpath(m.group(1)) for m in re.finditer(r"=> (/\S+)", out)}
+wheel_deps = set()
+for so in glob.glob("/usr/local/lib/python3.12/site-packages/**/*.so*", recursive=True):
+    wheel_deps |= ldd(so)
+conv = "/usr/local/bin/estimator-dwg2dxf"
+conv_deps = ldd(conv) if os.path.exists(conv) else set()
+def owner(path):
+    r = subprocess.run(["dpkg", "-S", path], capture_output=True, text=True)
+    if r.returncode != 0:  # merged /usr: dpkg knows /lib/... for /usr/lib/...
+        alt = re.sub(r"^/usr/lib/", "/lib/", path)
+        r = subprocess.run(["dpkg", "-S", alt], capture_output=True, text=True)
+    return r.stdout.split(":", 1)[0].strip() if r.returncode == 0 else None
+system = lambda p: not p.startswith(("/usr/local/", "/app/", tmp))
+linked = {}
+for where, paths in (("server", loaded), ("wheels", wheel_deps), ("dwg converter", conv_deps)):
+    for p in sorted(paths):
+        if system(p):
+            linked.setdefault(owner(p) or "?", {}).setdefault(where, []).append(p)
+packages = []
+fmt = "${Package}\t${Version}\n"
+for row in subprocess.run(["dpkg-query", "-W", "-f", fmt], capture_output=True, text=True).stdout.splitlines():
+    name, version = row.split("\t")
+    base = name.split(":")[0]
+    lic = []
+    copyright = f"/usr/share/doc/{base}/copyright"
+    try:
+        text = open(copyright, encoding="utf-8", errors="replace").read()
+        if "copyright-format" in text.splitlines()[0] if text else False:
+            for m in re.finditer(r"^License:\s*(\S.*)$", text, re.M):
+                v = m.group(1).strip()
+                if v not in lic:
+                    lic.append(v)
+    except OSError:
+        pass
+    packages.append({"name": base, "version": version, "licenses": lic})
+print(json.dumps({"failed_imports": failed, "linked": linked, "packages": packages,
+                  "never_imported": {m: m in sys.modules for m in %(never)r}}))
+"""
+
+
+def image_audit(image: str) -> dict:
+    """Run the probe in ``image`` (needs Docker); see :data:`_PROBE`."""
+    code = _PROBE % {"never": NEVER_IMPORTED}
+    res = subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "--entrypoint", "python", image, "-"],
+                         input=code, capture_output=True, text=True, timeout=900)
+    if res.returncode != 0:
+        raise SystemExit(f"image probe failed ({res.returncode}):\n{res.stderr[-3000:]}")
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def image_problems(audit: dict) -> list[str]:
+    bad = [f"importing {f} failed in the image" for f in audit["failed_imports"]]
+    for pkg, where in sorted(audit["linked"].items()):
+        lic = LINKED_DEBIAN.get(pkg)
+        if lic is None:
+            libs = ", ".join(sorted({Path(p).name for paths in where.values() for p in paths}))
+            bad.append(f"Debian package {pkg} ({libs}) is loaded by the {' / '.join(where)} but its licence has "
+                       "not been reviewed (LINKED_DEBIAN)")
+        elif classify(lic) not in ("permissive", "weak-copyleft"):
+            bad.append(f"Debian package {pkg}: {lic} is linked into the product")
+    bad += [f"the product imported {m} (a GPL library)" for m, hit in audit["never_imported"].items() if hit]
+    return bad
+
+
+def render_image(audit: dict, image: str) -> str:
+    linked = audit["linked"]
+    rows = ["| Package | Version | Licences declared in its copyright file | Linked into the product |",
+            "|---|---|---|---|"]
+    for p in sorted(audit["packages"], key=lambda r: r["name"]):
+        lic = "; ".join(p["licenses"][:8]) + (" ..." if len(p["licenses"]) > 8 else "") if p["licenses"] \
+            else "see /usr/share/doc/" + p["name"] + "/copyright"
+        use = ""
+        if p["name"] in linked:
+            use = f"yes ({' / '.join(linked[p['name']])}): {LINKED_DEBIAN.get(p['name'], 'NOT REVIEWED')}"
+        rows.append(f"| {p['name']} | {p['version']} | {lic.replace('|', '/')} | {use} |")
+    return f"""<!-- debian-packages:start -->
+## Debian packages in the Docker image ({len(audit["packages"])})
+
+`scripts/generate_licenses.py --image {image}`: every Debian package in the image (Debian 13, the
+base of python:3.12-slim, plus the packages the Dockerfile adds), with the licences its copyright
+file declares (Debian ships GPL programs too). The last column marks the packages whose shared
+libraries the product actually loads: the server and its readers (every `app` module imported,
+the OCR and DWG self-checks run), the libraries the Python wheels link against and the DWG
+converter. Only those are linked into the product, each with the licence reviewed in
+`LINKED_DEBIAN`; GNU readline and GNU dbm, which Python's standard library can use, are never
+imported. Everything else is a separate program in the operating system image (shell, core
+utilities, package manager, `pg_dump`, `rclone` ...), which the product runs at most as a
+program; their licences do not extend to Estimator's code.
+
+{chr(10).join(rows)}
+<!-- debian-packages:end -->
+"""
+
+
 # ---------------------------------------------------------------------- curated table
 
 CURATED: list[tuple[str, str, str, str]] = [
@@ -294,8 +515,22 @@ CURATED: list[tuple[str, str, str, str]] = [
     ("Inter typeface", "web app (self-hosted from @fontsource-variable/inter, bundled)", "OFL-1.1", "https://github.com/rsms/inter"),
     ("Tailwind CSS preflight and utilities", "web app CSS (generated at build time)", "MIT",
      "https://github.com/tailwindlabs/tailwindcss"),
+    (".NET 10 runtime and libraries (self-contained, trimmed)", "estimator-dwg2dxf (DWG converter, tools/dwg2dxf); "
+     "its notices in /usr/share/doc/estimator-dwg2dxf/", "MIT", "https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT"),
+    ("CSUtilities / CSMath", "compiled into ACadSharp.dll (DWG converter)", "MIT", "https://github.com/DomCR/CSUtilities"),
     ("Python 3.12 runtime", "Docker image (python:3.12-slim)", "PSF-2.0", "https://docs.python.org/3/license.html"),
-    ("Debian 13 base system", "Docker image (python:3.12-slim)", "Various (see /usr/share/doc/*/copyright in the image)",
+    ("GNU C library (glibc: libc, libm, libpthread ...)", "Docker image (Debian libc6), shared library of every process",
+     "LGPL-2.1-or-later", "https://www.gnu.org/software/libc/"),
+    ("GCC runtime libraries (libstdc++, libgcc_s)", "Docker image (Debian libstdc++6, libgcc-s1): the wheels' C++ code "
+     "and the DWG converter", "GPL-3.0-with-GCC-exception", "https://www.gnu.org/licenses/gcc-exception-3.1.html"),
+    ("OpenSSL 3", "Docker image (Debian libssl3t64): Python's ssl and hashlib", "Apache-2.0", "https://openssl-library.org/source/license/"),
+    ("zlib, bzip2, xz (liblzma), zstd, libffi, libuuid, SQLite", "Docker image (Debian packages): Python's standard "
+     "library modules", "Zlib AND bzip2-1.0.6 AND 0BSD AND BSD-3-Clause AND MIT AND Public-Domain",
+     "https://www.debian.org/legal/licenses/"),
+    ("Mozilla CA certificate bundle", "Docker image (Debian ca-certificates; data, used unmodified)", "MPL-2.0",
+     "https://wiki.mozilla.org/CA"),
+    ("Debian 13 base system: shell, core utilities, package manager, Perl ...", "Docker image (python:3.12-slim), "
+     "separate programs; the product does not link them (`--check-image` checks it)", "Separate programs",
      "https://www.debian.org/legal/licenses/"),
     ("PostgreSQL client tools (pg_dump, psql)", "Docker image (Debian package, used by backups)", "PostgreSQL",
      "https://www.postgresql.org/about/licence/"),
@@ -309,6 +544,26 @@ CURATED: list[tuple[str, str, str, str]] = [
      "https://www.postgresql.org/about/licence/"),
 ]
 
+#: Weak-copyleft components, each reviewed: what its licence asks of us and why the product meets
+#: it. ``--check`` fails on a weak-copyleft component that is not here (a new one needs a look).
+WEAK_COPYLEFT_REVIEWED: dict[str, str] = {
+    "certifi": "MPL-2.0: Mozilla's CA bundle as a Python package, used unmodified",
+    "pikepdf": "MPL-2.0: Python package used unmodified (its source is on PyPI and GitHub)",
+    "tqdm": "MPL-2.0 AND MIT: progress bars of a dependency, used unmodified",
+    "psycopg": "LGPL-3.0: optional PostgreSQL driver, an unmodified Python package imported at run time",
+    "psycopg-binary": "LGPL-3.0: the same driver's compiled part, a separate replaceable library",
+    "FFmpeg (libavcodec, libavformat, libavutil, libswscale ...)": "LGPL-2.1+: separate shared libraries inside the "
+                                                                    "OpenCV wheel, unmodified, replaceable",
+    "GEOS": "LGPL-2.1+: separate shared libraries inside the shapely wheel, unmodified, replaceable",
+    "libgfortran, libquadmath, libgcc_s": "GPL-3.0 with the GCC Runtime Library Exception: compiler runtime "
+                                          "libraries; the exception allows use in any program",
+    "GNU C library (glibc: libc, libm, libpthread ...)": "LGPL-2.1+: the system C library, a separate shared "
+                                                        "library, unmodified, replaceable",
+    "GCC runtime libraries (libstdc++, libgcc_s)": "GPL-3.0 with the GCC Runtime Library Exception: compiler "
+                                                  "runtime libraries; the exception allows use in any program",
+    "Mozilla CA certificate bundle": "MPL-2.0: certificate data, used unmodified",
+}
+
 _NOTES = {
     "weak-copyleft": "allowed: used unmodified / dynamically linked and replaceable",
     "strong-copyleft": "NOT ALLOWED",
@@ -317,17 +572,74 @@ _NOTES = {
 
 
 def _curated_class(lic: str) -> str:
-    if lic.startswith("Various"):
-        return "permissive"  # the OS image: separate programs, aggregated (not linked into the app)
+    if lic == "Separate programs":
+        return "permissive"  # the OS image's programs, aggregated (not linked into the app): --check-image
     return classify(lic)
 
 
-def render(py: list[dict], npm: list[dict], train: list[dict] | None = None, platform: str = "") -> str:
+WEAK_COPYLEFT_PLAIN = """## What the weak-copyleft licences ask of us (plain English)
+
+A few components are under "weak copyleft" licences: the Mozilla Public License 2.0 (MPL),
+the GNU Lesser General Public License (LGPL 2.1 / 3) and, for the compiler's runtime libraries,
+the GPL with the GCC Runtime Library Exception. Unlike the GPL, none of them reaches Estimator's
+own code. What they require, and how Estimator meets it:
+
+* **Use them unmodified.** The MPL and LGPL obligations (publish your changes) apply only to
+  changes made to those components' own files. Estimator changes none of them: they are installed
+  as published (pip, Debian, wheels).
+* **Keep their notices.** Each component's licence text ships with it (`*.dist-info/`, the
+  wheels' bundled licence files, `/usr/share/doc/*/copyright` in the image) and this file lists
+  them. Do not strip those files when repackaging.
+* **Keep LGPL libraries replaceable (relinking).** The LGPL lets a user swap in their own build
+  of the library. That is possible here because every LGPL library is a separate shared library
+  loaded at run time (glibc, FFmpeg inside the OpenCV wheel, GEOS inside the shapely wheel,
+  psycopg), never compiled into Estimator's code: replacing the `.so` file or the Python package
+  is enough. Source code is available from each project (links below) and from Debian.
+* **GCC runtime (libstdc++, libgcc_s, libgfortran).** The GCC Runtime Library Exception allows
+  these to be used by any program, closed-source included, with no further conditions.
+
+So the product can be distributed or hosted under the client's own terms; as with any licence
+question, the contract and the client's counsel have the last word.
+
+Separate programs in the Docker image (Debian's shell and utilities, Perl, `pg_dump`, `rclone`)
+are under their own licences, some GPL. They are independent programs that ship with the
+operating system image, not part of Estimator's code (GPL "aggregation"). The client builds the
+image from the Dockerfile, which downloads them from Debian; anyone who passes a built image to
+someone else passes those programs on under their own licences (Debian publishes their source).
+The optional DWG converters an administrator may install instead of the built-in one (ODA File
+Converter, its own licence; LibreDWG, GPL) are separate programs too and are not shipped.
+"""
+
+
+def _review_note(name: str, c: str) -> str:
+    if c == "permissive":
+        return "ok"
+    if c == "weak-copyleft" and name in WEAK_COPYLEFT_REVIEWED:
+        return "allowed: " + WEAK_COPYLEFT_REVIEWED[name].split(":", 1)[-1].strip()
+    return _NOTES[c] if c != "weak-copyleft" else "REVIEW: weak copyleft not reviewed yet"
+
+
+def _existing_debian_section() -> str:
+    try:
+        text = OUT.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    m = re.search(r"<!-- debian-packages:start -->.*?<!-- debian-packages:end -->\n", text, re.S)
+    return m.group(0) if m else ""
+
+
+def render(py: list[dict], npm: list[dict], nuget: list[dict], train: list[dict] | None = None, platform: str = "",
+           debian: str = "") -> str:
     def table(rows: list[dict], *, shipped: bool = True) -> str:
         lines = ["| Package | Version | Licence | Policy | URL |", "|---|---|---|---|---|"]
         for r in rows:
             c = classify(r["license"])
-            note = "ok" if c == "permissive" else _NOTES[c] if shipped else "training only, not shipped: review"
+            if r.get("build_only"):
+                note = f"build tool, not shipped ({NUGET_BUILD_ONLY[r['name']]})"
+            elif not shipped:
+                note = "ok" if c == "permissive" else "training only, not shipped: review"
+            else:
+                note = _review_note(r["name"], c)
             lines.append(f"| {r['name']} | {r['version']} | {r['license']} | {note} | {r['url']} |")
         return "\n".join(lines)
 
@@ -350,40 +662,53 @@ x86-64 also pulls NVIDIA's CUDA runtime packages (NVIDIA licence, training machi
     curated = ["| Component | Shipped in | Licence | Policy | URL |", "|---|---|---|---|---|"]
     for comp, where, lic, url in CURATED:
         c = _curated_class(lic)
-        curated.append(f"| {comp} | {where} | {lic} | {'ok' if c == 'permissive' else _NOTES[c]} | {url} |")
+        note = ("allowed: separate programs, not linked (see the Debian section)" if lic == "Separate programs"
+                else _review_note(comp, c))
+        curated.append(f"| {comp} | {where} | {lic} | {note} | {url} |")
 
-    flagged = [(r["name"], r["license"], classify(r["license"])) for r in py + npm if classify(r["license"]) != "permissive"]
+    shipped_nuget = [r for r in nuget if not r.get("build_only")]
+    flagged = [(r["name"], r["license"], classify(r["license"])) for r in py + npm + shipped_nuget
+               if classify(r["license"]) != "permissive"]
     flagged += [(c[0], c[2], _curated_class(c[2])) for c in CURATED if _curated_class(c[2]) != "permissive"]
-    blocking = [f for f in flagged if f[2] in ("strong-copyleft", "unknown")]
-    summary = "\n".join(f"* **{n}**: {lic} ({_NOTES[c]})" for n, lic, c in flagged) or "* none"
-    verdict = ("**No strong-copyleft (GPL/AGPL) or unrecognised licences.**" if not blocking
+    blocking = [f for f in flagged if f[2] in ("strong-copyleft", "unknown")
+                or (f[2] == "weak-copyleft" and f[0] not in WEAK_COPYLEFT_REVIEWED)]
+    summary = "\n".join(f"* **{n}**: {lic}. {_review_note(n, c)[0].upper()}{_review_note(n, c)[1:]}"
+                        for n, lic, c in flagged) or "* none"
+    verdict = ("**No strong-copyleft (GPL/AGPL) or unrecognised licences in the product; every weak-copyleft "
+               "component is reviewed below.**" if not blocking
                else "**Licences that block closed-source distribution or need review:** " + ", ".join(n for n, _, _ in blocking))
+    debian = debian or _existing_debian_section()
     return f"""# Third-party licences
 
 Every third-party component the Estimator product ships or runs, with its licence. Generated
 by `scripts/generate_licenses.py` on {date.today().isoformat()} (re-run it after changing
-`backend/requirements*.txt` or `frontend/package.json`; CI runs its policy check).
+`backend/requirements*.txt`, `frontend/package.json`, `tools/dwg2dxf` or the Dockerfile's
+packages; CI runs its policy check).
 
 Estimator's own source code is proprietary and is not covered here. Copies of each
 licence text ship inside each package (Python: `*.dist-info/`, npm: `node_modules/*/LICENSE`,
-the Docker image: `/usr/share/doc/*/copyright` and the wheels' bundled licence files).
+the DWG converter: `/usr/share/doc/estimator-dwg2dxf/` in the image, the Docker image:
+`/usr/share/doc/*/copyright` and the bundled licence files of each wheel).
 
 ## Licence policy
 
-The product may be distributed closed-source, so only permissively licensed code is linked
-into it (MIT, BSD, Apache-2.0, ISC, PSF, PostgreSQL, OFL for fonts ...). Weak-copyleft
-components are acceptable when used unmodified (MPL-2.0) or as separate, replaceable shared
-libraries (LGPL); their notices are kept and their source is available upstream. Strong
-copyleft (GPL, AGPL, SSPL) is not allowed in the product (for example PyMuPDF, AGPL, was
-replaced by PDFium; Ultralytics YOLO, AGPL, is not used). Development-only tools (pytest,
-Vite, ESLint, pip-licenses ...) are not distributed and are not listed.
+The product may be distributed closed-source. Every licence must allow that: permissive
+licences (MIT, BSD, Apache-2.0, ISC, PSF, PostgreSQL, Zlib, OFL for fonts ...) and weak-copyleft
+licences used as their terms allow (MPL-2.0 used unmodified, LGPL as separate, replaceable
+shared libraries, the GCC runtime under its exception; each one reviewed, see the next
+section). Strong copyleft (GPL, AGPL, SSPL) is not allowed in the product (for example PyMuPDF,
+AGPL, was replaced by PDFium; Ultralytics YOLO, AGPL, is not used). A dependency is not swapped
+for an MIT one merely to have MIT: any licence that allows this use is fine.
+Development-only tools (pytest, Vite, ESLint, pip-licenses, the .NET SDK ...) are not
+distributed and are not listed.
 
 {verdict}
 
-Flagged for awareness (all allowed under the policy above unless marked otherwise):
+Flagged for awareness (allowed under the policy above unless marked otherwise):
 
 {summary}
 
+{WEAK_COPYLEFT_PLAIN}
 ## Python packages (backend runtime, {len(py)})
 
 Installed from `backend/requirements-postgres.txt` and `backend/requirements-monitoring.txt`
@@ -396,40 +721,85 @@ Installed from `backend/requirements-postgres.txt` and `backend/requirements-mon
 The production dependency tree of `frontend/package.json`, bundled into the built web app.
 
 {table(npm)}
+
+## .NET packages (DWG converter, {len(nuget)})
+
+`tools/dwg2dxf/packages.lock.json`: the packages `estimator-dwg2dxf` is built from (exact
+versions and hashes). ACadSharp includes CSUtilities (same author, MIT) in its own assembly; the
+.NET runtime the converter carries is in the table below.
+
+{table(nuget)}
 {train_section}
 ## Bundled native libraries, models, fonts and system components
 
 {chr(10).join(curated)}
-"""
+
+{debian}"""
 
 
-def check(py: list[dict], npm: list[dict]) -> list[str]:
+def check(py: list[dict], npm: list[dict], nuget: list[dict] | None = None) -> list[str]:
+    nuget = [r for r in (nuget or []) if not r.get("build_only")]
     bad = [f"{r['name']} {r['version']}: {r['license']} ({classify(r['license'])})"
-           for r in py + npm if classify(r["license"]) in ("strong-copyleft", "unknown")]
+           for r in py + npm + nuget if classify(r["license"]) in ("strong-copyleft", "unknown")]
+    bad += [f"{r['name']} {r['version']}: {r['license']} is weak copyleft and not reviewed (WEAK_COPYLEFT_REVIEWED)"
+            for r in py + npm + nuget if classify(r["license"]) == "weak-copyleft" and r["name"] not in WEAK_COPYLEFT_REVIEWED]
     bad += [f"{c[0]}: {c[2]}" for c in CURATED if _curated_class(c[2]) in ("strong-copyleft", "unknown")]
+    bad += [f"{c[0]}: {c[2]} is weak copyleft and not reviewed (WEAK_COPYLEFT_REVIEWED)" for c in CURATED
+            if _curated_class(c[2]) == "weak-copyleft" and c[0] not in WEAK_COPYLEFT_REVIEWED]
     return bad
+
+
+def missing_from_file(py: list[dict], npm: list[dict], nuget: list[dict]) -> list[str]:
+    """Dependencies THIRD_PARTY_LICENSES.md does not list yet (names only: versions of unpinned
+    transitive dependencies move on their own)."""
+    try:
+        text = OUT.read_text(encoding="utf-8")
+    except OSError:
+        return [f"{OUT.name} is missing"]
+    listed = set(re.findall(r"^\| ([^|]+?) \| ", text, re.M))
+    return [f"{r['name']} is not listed in {OUT.name}: run scripts/generate_licenses.py"
+            for r in py + npm + nuget if r["name"] not in listed]
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="policy check only; do not write the file")
+    ap.add_argument("--image", help="also audit this built Docker image's Debian packages (needs Docker)")
+    ap.add_argument("--check-image", metavar="IMAGE", help="only audit IMAGE's Debian packages (policy check)")
     ap.add_argument("--python", help="interpreter for the throw-away venv (default: this one; use 3.12)")
     ap.add_argument("--json", type=Path, help="also write the raw package lists as JSON here")
     ap.add_argument("--venv", type=Path, help="reuse (or create) this virtualenv instead of a throw-away one")
     ap.add_argument("--no-train", action="store_true", help="leave out the training-only section")
     args = ap.parse_args(argv)
+    if args.check_image:
+        audit = image_audit(args.check_image)
+        bad = image_problems(audit)
+        print(f"{len(audit['packages'])} Debian packages, {len(audit['linked'])} linked into the product: "
+              + ", ".join(sorted(audit["linked"])), file=sys.stderr)
+        if bad:
+            print("Image licence problems:\n  " + "\n  ".join(bad), file=sys.stderr)
+            return 1
+        print("image licence policy: ok", file=sys.stderr)
+        return 0
     py, train, platform = python_packages(args.python, args.venv, train=not (args.check or args.no_train))
     npm = npm_packages()
+    nuget = nuget_packages()
+    audit = image_audit(args.image) if args.image else None
     if args.json:
-        args.json.write_text(json.dumps({"python": py, "npm": npm, "training": train}, indent=2), encoding="utf-8")
-    bad = check(py, npm)
-    print(f"{len(py)} Python packages, {len(npm)} npm packages, {len(train)} training-only packages, "
-          f"{len(CURATED)} curated components", file=sys.stderr)
-    if not args.check:
-        OUT.write_text(render(py, npm, train, platform), encoding="utf-8")
+        args.json.write_text(json.dumps({"python": py, "npm": npm, "nuget": nuget, "training": train,
+                                         "image": audit}, indent=2), encoding="utf-8")
+    bad = check(py, npm, nuget) + (image_problems(audit) if audit else [])
+    print(f"{len(py)} Python packages, {len(npm)} npm packages, {len(nuget)} .NET packages, "
+          f"{len(train)} training-only packages, {len(CURATED)} curated components"
+          + (f", {len(audit['packages'])} Debian packages" if audit else ""), file=sys.stderr)
+    if args.check:
+        bad += missing_from_file(py, npm, nuget)
+    else:
+        OUT.write_text(render(py, npm, nuget, train, platform, render_image(audit, args.image) if audit else ""),
+                       encoding="utf-8")
         print(f"wrote {OUT.relative_to(REPO)}", file=sys.stderr)
     if bad:
-        print("Licences that are not allowed or not recognised:\n  " + "\n  ".join(bad), file=sys.stderr)
+        print("Licences that are not allowed, not reviewed or not listed:\n  " + "\n  ".join(bad), file=sys.stderr)
         return 1
     print("licence policy: ok", file=sys.stderr)
     return 0

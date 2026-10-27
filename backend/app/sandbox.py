@@ -11,6 +11,8 @@ reason the estimator can read (:attr:`SandboxError.reason`):
 * :class:`Worker` -- one long-lived child running calls one at a time (a document's page
   extraction). A call that crashes, times out or runs out of memory kills the child and
   raises; the next call starts a fresh child.
+* :func:`run_program` -- an external program (the DWG converter) with the same limits,
+  watched by the parent like a worker call.
 * :class:`WorkerPool` -- several workers fed from one queue (page reading / OCR, shared by
   concurrent jobs); ``submit`` returns a ``concurrent.futures.Future``. A failure is pinned
   to the one task that caused it; the other workers carry on.
@@ -633,6 +635,142 @@ def run_isolated(fn: Callable[..., Any], *args: Any, timeout: float, limits: Lim
         worker.close(timeout=0.5)
 
 
+# ================================================================ external programs
+
+#: Applies the limits (argv[1], JSON) in a tiny launcher, then replaces itself with the
+#: program (argv[2:]). A launcher instead of ``preexec_fn``, which is unsafe in a process
+#: with threads (the server's job threads).
+_LAUNCHER = r"""
+import json, os, sys
+lim = json.loads(sys.argv[1])
+try:
+    import resource
+    def cap(which, value):
+        try:
+            soft, hard = resource.getrlimit(which)
+            if hard != resource.RLIM_INFINITY:
+                value = min(value, hard)
+            resource.setrlimit(which, (value, hard))
+        except (ValueError, OSError):
+            pass
+    cap(resource.RLIMIT_CORE, 0)
+    if lim["file_mb"]:
+        cap(resource.RLIMIT_FSIZE, lim["file_mb"] * 1048576)
+    if lim["cpu_seconds"]:
+        cap(resource.RLIMIT_CPU, lim["cpu_seconds"])
+    if lim["address_space_mb"] and sys.platform.startswith("linux"):
+        cap(resource.RLIMIT_AS, lim["address_space_mb"] * 1048576)
+except ImportError:
+    pass
+if sys.platform.startswith("linux"):
+    try:
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
+    try:  # killed with the server (PR_SET_PDEATHSIG survives the exec below)
+        import ctypes
+        ctypes.CDLL(None).prctl(1, 9)
+    except Exception:
+        pass
+    if os.getppid() != lim["parent"]:
+        sys.exit(70)
+os.execv(sys.argv[2], sys.argv[2:])
+"""
+
+#: Bytes of the program's stderr kept for the log.
+STDERR_TAIL = 4096
+
+
+@dataclass
+class ProgramResult:
+    returncode: int
+    stderr: str  # the last STDERR_TAIL bytes, decoded
+
+
+def run_program(cmd: list[str], *, timeout: float, limits: Limits = Limits(), env: Optional[dict[str, str]] = None,
+                cwd: Optional[str] = None, name: str = "converter") -> ProgramResult:
+    """Run an external program on an untrusted file with the readers' limits.
+
+    The program (``cmd[0]``, an executable path) starts in its own process group with the
+    :class:`Limits` applied before it runs (no core dumps, file size, CPU seconds -- the
+    timeout times the CPUs when not given --, on Linux ``RLIMIT_AS``, the OOM-killer
+    preference and death with the server process). The parent watches it like a :class:`Worker` call: past ``timeout`` seconds
+    (:class:`ChildTimedOut`), above ``limits.memory_mb`` resident (:class:`ChildOutOfMemory`)
+    or when the current job is stopped (:class:`Stopped`) the whole group is killed. A
+    program that exits, with any status, returns a :class:`ProgramResult`; one killed by a
+    signal it did not get from here raises :class:`ChildCrashed` (or :class:`ChildOutOfMemory`
+    for the kernel's SIGKILL, as for readers).
+    """
+    import json
+    import tempfile
+
+    if not limits.cpu_seconds:
+        limits = dataclasses.replace(limits, cpu_seconds=max(1, math.ceil(timeout)) * max(1, os.cpu_count() or 1))
+    spec = json.dumps({"file_mb": limits.file_mb, "cpu_seconds": limits.cpu_seconds,
+                       "address_space_mb": limits.address_space_mb, "parent": os.getpid()})
+    launcher = [sys.executable, "-I", "-S", "-c", _LAUNCHER, spec]
+    token = current_token()
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(launcher + list(cmd), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                env=env, cwd=cwd, start_new_session=True, close_fds=True)
+
+        def kill() -> None:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=5)
+
+        def tail() -> str:
+            err.seek(0, os.SEEK_END)
+            err.seek(max(0, err.tell() - STDERR_TAIL))
+            return err.read().decode("utf-8", "replace")
+
+        t0 = time.monotonic()
+        next_rss = t0 + RSS_CHECK_S
+        try:
+            while True:
+                try:
+                    code = proc.wait(timeout=POLL_S)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if token is not None:
+                    stop = token.stop_reason()
+                    if stop is not None:
+                        kill()
+                        raise stop
+                now = time.monotonic()
+                if now - t0 > timeout:
+                    kill()
+                    raise timed_out(timeout, f"{name}: no result after {timeout:.0f} s")
+                if limits.memory_mb and now >= next_rss:
+                    next_rss = now + RSS_CHECK_S
+                    rss = _rss_mb(proc.pid)
+                    if rss is not None and rss > limits.memory_mb:
+                        kill()
+                        raise out_of_memory(limits.memory_mb, f"{name}: resident memory {rss:.0f} MB")
+        except BaseException:
+            if proc.poll() is None:
+                kill()
+            raise
+        with contextlib.suppress(OSError):  # helpers the program left behind
+            os.killpg(proc.pid, signal.SIGKILL)
+        if code < 0:
+            detail = f"{name}: {_exit_detail(code)}; {tail().strip()[-300:]}"
+            if -code == getattr(signal, "SIGXCPU", None):
+                raise timed_out(limits.cpu_seconds, f"{detail} (processor time limit)")
+            if -code == signal.SIGKILL:
+                exc = ChildOutOfMemory("the server ran out of memory", detail)
+                exc.transient = True
+                raise exc
+            log.warning("%s died (%s)", name, detail)
+            raise ChildCrashed(detail=detail)
+        return ProgramResult(code, tail())
+
+
 # ======================================================================= the pool
 
 
@@ -755,7 +893,7 @@ class WorkerPool:
 
 
 __all__ = [
-    "Limits", "Worker", "WorkerPool", "run_isolated", "SandboxError", "ChildCrashed", "ChildTimedOut",
-    "ChildOutOfMemory", "PoolStopped", "TaskCancelled", "Stopped", "JobCancelled", "JobTimedOut", "StopToken",
-    "stop_scope", "check_stop", "current_token", "duration_text", "main_module_hidden", "container_memory_mb",
+    "Limits", "Worker", "WorkerPool", "run_isolated", "run_program", "ProgramResult", "SandboxError", "ChildCrashed",
+    "ChildTimedOut", "ChildOutOfMemory", "PoolStopped", "TaskCancelled", "Stopped", "JobCancelled", "JobTimedOut",
+    "StopToken", "stop_scope", "check_stop", "current_token", "duration_text", "main_module_hidden", "container_memory_mb",
 ]

@@ -14,6 +14,23 @@ commit.
 
 ## [Unreleased]
 
+### Added
+- DWG uploads work out of the box: Estimator's own converter (`estimator-dwg2dxf`, built on the
+  MIT-licensed ACadSharp) is part of the Docker image and reads DWG R14 to 2018 (the format
+  AutoCAD has saved since 2018); R13 and older are refused at upload with a message. A DWG reads
+  like the DXF of the same drawing. The conversion runs
+  in a separate process with the readers' time and memory limits and the Stop button. The ODA File
+  Converter or LibreDWG can still be used through `DWG_CONVERTER`; the built-in converter takes
+  over when they fail.
+- `scripts/generate_licenses.py` lists the DWG converter's .NET packages and, with `--image` /
+  `--check-image`, every Debian package in the Docker image, and checks that the product loads
+  only reviewed system libraries.
+
+### Changed
+- The licence check also fails on a weak-copyleft component (MPL, LGPL) nobody has reviewed and on
+  a dependency missing from `THIRD_PARTY_LICENSES.md`, which now explains in plain English what
+  the MPL and LGPL ask (use unmodified, keep the notices, keep LGPL libraries replaceable).
+
 ### Security
 - Stronger password rules: new passwords need at least 12 characters (`PASSWORD_MIN_LENGTH`) and
   are checked offline against a bundled list of 30,000 common and leaked passwords, keyboard

@@ -9,7 +9,8 @@ Excel, CSV or a marked-up PDF.
 ## What it does
 
 - **Reads the set.** PDF (CAD exports, "Print to PDF" sets whose text is drawn as outlines —
-  read back with local OCR — and scans), DXF, and DWG with a converter. Sheet number, title,
+  read back with local OCR — and scans), DXF, and DWG (converted on the server by the
+  built-in converter). Sheet number, title,
   discipline and type come from each title block; legends, schedules and abbreviations from
   the set; views and scales from the drawing, checked against dimensions. A sheet printed to
   fit smaller paper is read at its true reduction from its paper outline (half size, flagged,
@@ -190,6 +191,7 @@ backend/detector/       symbol detector training (PyTorch, training only)
 backend/scripts/        evaluate / check_accuracy, eval_*, backup, training-data export, training
 backend/tests/          unit, API and end-to-end tests; synthetic drawing generator
 frontend/               React + TypeScript web app
+tools/dwg2dxf/          DWG to DXF converter (.NET, ACadSharp), built into the Docker image
 deploy/                 production kit (bootstrap.sh, ctl.sh, Caddyfile, backup loop)
 docs/                   guides, references and measured results
 scripts/                generate_licenses.py
@@ -200,7 +202,10 @@ scripts/                generate_licenses.py
 
 Estimator's own code is proprietary. Every runtime dependency is permissively licensed or
 weak-copyleft used unmodified (PDFium via `pypdfium2`, `pikepdf`, `reportlab`, RapidOCR with
-the PP-OCR models, onnxruntime; no GPL / AGPL), so the product can be delivered closed-source.
+the PP-OCR models, onnxruntime, the DWG converter on ACadSharp and .NET; no GPL / AGPL), so the
+product can be delivered closed-source. What the few weak-copyleft components (MPL, LGPL) ask is
+explained in plain English at the top of the licence list.
 PyTorch, ONNX and onnxscript are used only to train the symbol detector and are never shipped.
 The full list is [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), regenerated with
-`python3.12 scripts/generate_licenses.py`; CI checks the policy.
+`python3.12 scripts/generate_licenses.py` (`--image <tag>` adds the Docker image's Debian
+packages); CI checks the policy.
