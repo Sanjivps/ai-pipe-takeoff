@@ -138,7 +138,7 @@ then ignored.
 
 ## Backups and restore
 
-A backup is one `estimator-backup-<UTC time>.tar.gz` holding the database (accounts and
+A backup is one `estimator-backup-<UTC time>.tar.gz` (`.tar.gz.age` when encrypted) holding the database (accounts and
 history included) and every uploaded drawing, sheet image and cache. Taking one is safe while
 people are working.
 
@@ -155,7 +155,15 @@ deploy/ctl.sh backup                                     # one now
 deploy/ctl.sh offsite                                    # the archives in the off-site bucket
 deploy/ctl.sh fetch estimator-backup-20261021-023000.tar.gz   # bring one back from off-site first
 deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
+deploy/ctl.sh restore estimator-backup-20261027-023000.tar.gz.age --identity client-backup-key.txt
 ```
+
+**Encrypted backups.** Once the business has a backup key (`BACKUP_AGE_RECIPIENTS` in
+`deploy/.env`; [OPERATIONS.md](OPERATIONS.md) › Backup encryption), every archive ends in
+`.tar.gz.age` and only the private key opens it: whoever restores needs the key file from the
+business's password manager (`--identity`). Without it an encrypted backup cannot be restored
+by anyone, so keep the key in two places and check it once a quarter
+(`deploy/ctl.sh verify <archive> --identity <key file>`).
 
 Archive names say what they are: `...-pre-upgrade` and `...-pre-restore` are the backups
 `upgrade` and `restore` take first; `...-empty` is the backup of an install with no projects
@@ -311,6 +319,8 @@ PDF. To test, upload a small DWG to a scratch project.
 | `OCR_WORKERS`, `OCR_THREADS` | auto | Processes that read and trace pages in parallel (min(4, cores − 2)) and threads in each. Each worker can take 1–3.5 GB on large sheets: lower it on a small server. |
 | `SCAN_DETECTION` | `1` | Traces scanned sheets automatically (every item goes to review). `0` leaves scans for manual takeoff. |
 | `RENDER_DPI` | `150` | Resolution of the sheet images in the viewer. |
+| `UPLOADS_PER_USER_PER_DAY`, `UPLOAD_MB_PER_USER_PER_DAY` | `200`, `10000` | Most files, and megabytes, one account may upload in any 24 hours (`0` = no limit). Over it the upload is refused with *Upload limit reached: ...*; raise the number if a real job needs more. |
+| `API_READS_PER_MINUTE`, `API_WRITES_PER_MINUTE` | `3000`, `300` | Requests per minute one signed-in account may make (`0` = no limit). Far above what the app sends while someone works; they stop a runaway script or a stolen session. Over it the app shows *Too many requests from your account. Wait N seconds and try again.* |
 
 Oversized files are refused at upload with a plain message. A page with an unreasonable amount
 of linework or text is kept for manual takeoff instead of being analyzed, so one bad file can't

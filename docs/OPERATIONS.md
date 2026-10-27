@@ -165,6 +165,11 @@ delete it casually: re-issuing too often hits Let's Encrypt limits).
 * **No recent backup** but no failure recorded: the backup container is not running
   (`deploy/ctl.sh status`); `deploy/ctl.sh up` starts it.
 * **PostgreSQL:** `pg_dump` in the image is version 17 and dumps servers up to 17.
+* **`not an age public key`** in the backup log: `BACKUP_AGE_RECIPIENTS` holds something else
+  (often the private key, `AGE-SECRET-KEY-1...`, pasted by mistake: treat that key as exposed
+  and make a new pair, section 11). **`age not found`**: an image older than this release;
+  `deploy/ctl.sh upgrade`.
+* **The report says `not encrypted`**: `BACKUP_AGE_RECIPIENTS` is empty (section 11).
 
 ### 4.5 Analysis queue (`jobs` warn)
 
@@ -208,6 +213,9 @@ OCR; normal CAD PDFs do not.
 | Symptom | Cause / fix |
 |---|---|
 | Upload fails "File exceeds the 200 MB upload limit" | Raise `MAX_UPLOAD_MB` and `MAX_REQUEST_BODY` together. |
+| "Upload limit reached: ... in the last 24 hours" | The account passed `UPLOADS_PER_USER_PER_DAY` (200 files) or `UPLOAD_MB_PER_USER_PER_DAY` (10,000 MB). Expected work: raise the limit in `deploy/.env`, `deploy/ctl.sh up`. Unexpected: check the Users page *Activity* and the project histories for who uploaded what. |
+| "Too many requests from your account" (HTTP 429) | More than `API_READS_PER_MINUTE` (3000) or `API_WRITES_PER_MINUTE` (300) requests in a minute from one account: a script, or a session someone else is using. It clears within the minute; if it keeps happening and nobody is running a script, reset that user's password (signs out every session). |
+| "Choose a new password" right after signing in, with no temporary password | The password no longer meets the password rules (12+ characters, not a common password; `DEPLOYMENT.md` › How sign-in works); the person chooses a new one and carries on. |
 | A user is locked out ("Too many failed sign-ins") | Wait `LOGIN_LOCKOUT_MINUTES` (15) or an admin resets the password (Users page); no admin left: `deploy/ctl.sh reset-password <email>`. |
 | "Request blocked: it didn't come from this site" | The site is opened under a host name other than `DOMAIN` (`PUBLIC_ORIGIN` is `https://$DOMAIN`). Use the configured name (or add the other name to `DOMAIN`'s certificate and `ALLOWED_HOSTS`). Another site's page calling the API is refused on purpose: `CORS_ORIGINS` stays empty unless you integrate a trusted internal site. |
 | Blank page or missing styles; the browser console says "Refused to … because it violates the Content Security Policy" | A proxy, CDN or "optimiser" in front of the app injected a script or rewrote the page, or a second `Content-Security-Policy` is added in front. Remove the injection (the app needs nothing from other sites). To confirm, set `CONTENT_SECURITY_POLICY=off` in `deploy/.env`, `deploy/ctl.sh up`, retest, then remove it again. The policy itself: [`DEPLOYMENT.md`](DEPLOYMENT.md) › Browser security headers. |
@@ -291,7 +299,8 @@ any edit to `deploy/.env` recreates the **app** (every value is passed to it), w
 analyses that are running, so `up` first asks (or stops, when not run from a terminal) while
 analyses run; `--force` skips the question. An edit to `deploy/.env.backup` alone recreates
 only the backup service; `deploy/ctl.sh up backup` applies backup settings (`BACKUP_TIME`,
-`BACKUP_KEEP`, `RCLONE_REMOTE`, `OFFSITE_KEEP_DAYS`) to the backup service without restarting
+`BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`, `BACKUP_AGE_RECIPIENTS`, `RCLONE_REMOTE`,
+`OFFSITE_KEEP_DAYS`) to the backup service without restarting
 the app; `BACKUP_MAX_AGE_HOURS` is read by the app's health check, so it needs a full `up`.
 
 | Secret | Rotate how | Effect |
@@ -299,6 +308,7 @@ the app; `BACKUP_MAX_AGE_HOURS` is read by the app's health check, so it needs a
 | `ANTHROPIC_API_KEY` | Create a new key in the Anthropic console, replace it, `deploy/ctl.sh up`, then revoke the old key. | AI assists continue with the new key; cached AI answers stay valid. |
 | `HEALTH_TOKEN` | `openssl rand -hex 24`, replace, `deploy/ctl.sh up`, update the uptime monitor's header. | Old token stops unlocking details immediately. |
 | `RCLONE_CONFIG_OFFSITE_*` (bucket keys, `deploy/.env.backup`) | Create the new key, replace, `deploy/ctl.sh up backup && deploy/ctl.sh backup`, check `offsite: ok`, delete the old key. | — |
+| Backup encryption key (`BACKUP_AGE_RECIPIENTS`; the private key is held by the client) | Section 11 › Rotating the key. | New backups use the new key; keep the old private key until the last backup made with it has expired. |
 | `SENTRY_DSN` | Replace (new client key in the Sentry project), `deploy/ctl.sh up`. | — |
 | `POSTGRES_PASSWORD` + `DATABASE_URL` | `deploy/ctl.sh compose exec db psql -U estimator -c "ALTER USER estimator PASSWORD '<new>'"`, update both values, `deploy/ctl.sh up`. | Brief reconnect. |
 | User passwords | Each user: account menu › Change password. Admin: Users › Reset password (signs that user out everywhere). | — |
@@ -315,7 +325,7 @@ Keep a copy of `deploy/.env` in your password manager: it is needed to rebuild t
 | Daily (automatic) | Backup at 02:30 UTC, verified, copied off-site; health checked by the uptime monitor. |
 | Weekly | Glance at `deploy/ctl.sh status`; `apt` security updates install themselves (`unattended-upgrades`); reboot when `/var/run/reboot-required` exists (containers come back on their own). |
 | Monthly | `deploy/ctl.sh releases`, and `deploy/ctl.sh upgrade` when there is a new release (it removes the app's old untagged images itself); `docker system df` to see what Docker uses. Don't run `docker image prune -a` (it deletes `estimator:previous`, which `rollback` needs; see 4.2). Developers: `scripts/ci_local.sh audit` (also in CI on every pull request) lists known vulnerabilities in the Python and web-app dependencies; anything high or critical in what ships fails the check and gets upgraded before the next release. |
-| Quarterly | Test a restore from the off-site copy on a scratch machine (deploy/README.md). Review user accounts (deactivate leavers). |
+| Quarterly | Test a restore from the off-site copy on a scratch machine (deploy/README.md), with the backup key from the client's password manager; at least `deploy/ctl.sh verify <newest archive> --identity <key file>`, which proves the key still opens the backups. Review user accounts (deactivate leavers). |
 
 ## 8. Upgrades and database migrations
 
@@ -460,3 +470,127 @@ Notes for whoever does this next:
   nothing leaves the machine); `bootstrap.sh` refuses single-label names, so use the manual
   route. Ports 80/443 are fixed in `docker-compose.prod.yml` (a different port needs an
   override file).
+
+## 11. Backup encryption
+
+Backups hold every drawing, every takeoff and every account (password hashes included), so they
+are encrypted for a key the business holds. The backup service encrypts each archive with
+[age](https://age-encryption.org) (BSD-3-Clause, in the Docker image) for the public keys in
+`BACKUP_AGE_RECIPIENTS` before it is kept or copied off-site (`...tar.gz.age`). The server has
+only the public key: it can write backups but cannot read them, and neither can anyone who gets
+into the bucket. The private key (`AGE-SECRET-KEY-1...`) opens them and is needed for every
+restore. Who holds it is the client's decision; the recommendation is the business owner or IT
+lead, in the business's password manager **and** a second place (a sealed printout in the safe,
+or a second person's password manager). Without it no encrypted backup can be restored, by
+anyone.
+
+**Turning it on**
+
+```bash
+# Best on the key holder's own computer (age for Windows / macOS / Linux: age-encryption.org):
+age-keygen -o estimator-backup-key.txt          # prints "Public key: age1..."
+# or on the server, then move the file off it:
+deploy/ctl.sh backup-key new estimator-backup-key.txt
+```
+
+Put the public key in `deploy/.env` (`BACKUP_AGE_RECIPIENTS=age1...`), run
+`deploy/ctl.sh up backup` and `deploy/ctl.sh backup`; `deploy/ctl.sh backups` shows a
+`.tar.gz.age` archive and the health report says *encrypted*. Store the private key in its two
+places, delete it from the server (`shred -u estimator-backup-key.txt`) and check it once:
+`deploy/ctl.sh verify <newest archive> --identity <key file>` (bring the key, run it, delete it
+again). Archives made before encryption was turned on stay unencrypted until `BACKUP_KEEP` and
+`OFFSITE_KEEP_DAYS` remove them; delete them by hand to be rid of them sooner
+(`deploy/ctl.sh offsite` marks them *NOT encrypted*).
+
+**Two keys.** `BACKUP_AGE_RECIPIENTS` takes several public keys (space separated): each archive
+can then be opened by any one of the private keys. Two keys held by two people remove the single
+point of failure of one lost key.
+
+**Checking.** `deploy/ctl.sh backup-key check <key file>` says whether a private key's public
+key is in `BACKUP_AGE_RECIPIENTS` (it opens new backups); `deploy/ctl.sh verify <archive>
+--identity <key file>` decrypts an archive into a private temporary folder, checks it as a
+restore would and deletes the copy. Do the second quarterly (section 7).
+
+**Rotating the key** (a key holder leaves, or yearly):
+
+1. Make a new pair (as above) and store its private key in two places.
+2. Replace the old public key in `BACKUP_AGE_RECIPIENTS` with the new one, `deploy/ctl.sh up
+   backup`, `deploy/ctl.sh backup`, then `deploy/ctl.sh verify <that archive> --identity <new key>`.
+3. Keep the **old** private key until every archive made with it is gone: `BACKUP_KEEP` runs on
+   the server (14 nights by default) and `OFFSITE_KEEP_DAYS` (30) off-site, longer with bucket
+   versioning or object lock. Then destroy it.
+
+**A private key is exposed** (pasted into `deploy/.env`, a chat or a ticket): rotate at once as
+above, then delete the archives made for the old key on the server and off-site once a backup
+with the new key exists: whoever has the old key can read those.
+
+**A private key is lost:** the archives made only for it can no longer be restored. The live
+data is not affected: make a new pair at once and take a backup (`deploy/ctl.sh backup`), so
+there is a restorable backup again.
+
+**What is not covered:** the live data on the server's disk (the `estimator_data` volume) is not
+encrypted by the app; use the host's disk encryption (most cloud providers encrypt volumes by
+default). During each run the plain archive exists next to the encrypted one, readable by the
+backup service's user only, for as long as it takes to write and check it, and is then deleted.
+Archive names, sizes and `last-run.json` are not secret.
+
+## 12. Recovery objectives (RPO and RTO)
+
+**Recovery point (RPO): how much work can be lost.** Backups run nightly at `BACKUP_TIME`, and
+the off-site copy is made straight after each one, so up to **24 hours** of work (everything
+entered or uploaded since the last backup) can be lost, whether the data is damaged or the whole
+server is lost. A failed backup or off-site copy raises an alert (section 4.4), so the window
+does not silently grow.
+
+**More frequent backups.** `BACKUP_INTERVAL_HOURS` (1, 2, 3, 4, 6, 8 or 12) runs the backup that
+often, counted from `BACKUP_TIME` (for example every 4 hours: 02:30, 06:30 ... 22:30), which
+makes the RPO that many hours; set `BACKUP_MAX_AGE_HOURS` to a little over the interval so the
+alert matches. Each run is a full archive (about 0.8 x the data; drawings and sheet images are
+already compressed), so storage grows with the number of runs kept:
+
+| Interval | RPO | Archives per day | Local disk (`BACKUP_KEEP`) | Off-site (`OFFSITE_KEEP_DAYS`) |
+|---|---|---|---|---|
+| 24 h (default) | 24 h | 1 | 14 archives = 14 nights | 30 days = 30 archives |
+| 4 h | 4 h | 6 | e.g. 18 = 3 days | e.g. 14 days = 84 archives |
+| 1 h | 1 h | 24 | e.g. 24 = 1 day | e.g. 7 days = 168 archives |
+
+For an install of 50 projects (about 7.5 GB at ~150 MB per project, section 5, so ~6 GB per
+archive) hourly backups mean ~145 GB a day to the bucket; every 4 hours ~36 GB a day. Hourly
+backups suit a small install; for a large one every 4-6 hours is the practical floor until
+incremental backups exist ([`BACKLOG.md`](BACKLOG.md)). Each run also takes about a minute per GB
+of the backup service's one CPU (below), during which the server is busier.
+
+**Measured times** (27 October 2026, Docker Desktop on an arm64 Mac, the backup container's
+production limits of 1 CPU and 1 GB, synthetic data that is 70 % incompressible like drawings
+and sheet images; other work was running on the machine, so treat them as upper bounds, and
+re-measure on the target host):
+
+| Data | Backup, verified (plain) | Backup, verified and encrypted | Archive | Verify with the key | Restore with the key |
+|---|---:|---:|---:|---:|---:|
+| 1.0 GB | 44 s | 48 s | 0.8 GB | 11 s | 19 s |
+| 3.9 GB | 133-155 s | 226 s | 3.1 GB | 72 s | 174 s |
+| 67 MB (rehearsal, section 10) | 3 s | | | | 16 s for `ctl.sh restore` (site down ~8 s) |
+
+So, per GB of data: about **1 minute to back up** (encryption adds ~5-25 %), up to **20 s to check
+an archive with the key** and up to **45 s to restore**.
+
+**Recovery time (RTO): how long until people work again.**
+
+| What happened | Steps | Time for ~7.5 GB of data |
+|---|---|---|
+| Data damaged or deleted, server fine | `deploy/ctl.sh restore <archive> --identity <key>`: checks the key and archive (~20 s/GB), safety backup of the current data (~1 min/GB), restore (~45 s/GB), app restart | ~15-20 min, the site down for the last ~6 min |
+| Server lost | New server and `deploy/bootstrap.sh` (image built from scratch, ~10 min, not measured on the target host), DNS pointed at it, `deploy/ctl.sh fetch` (~6 GB: ~8 min at 100 Mbit/s), `restore` with the key (~6 min; the safety backup of the empty install takes seconds) | ~30-45 min of machine time, plus provisioning the server and reaching the key holder |
+
+The time people need to notice, decide and reach the server and the key holder usually exceeds
+all of the above. **Proposed objectives for the client to agree** (the agreement itself is the
+client's decision, together with who holds the backup key and who restores out of hours:
+[`REMAINING_WORK.md`](REMAINING_WORK.md) › Needs the client #12):
+
+* **RPO 24 hours** with nightly backups (or 4 hours with `BACKUP_INTERVAL_HOURS=4`, at the
+  storage cost above);
+* **RTO 1 business hour** to restore on a working server, **4 business hours** after losing the
+  server.
+
+Once agreed, write the figures here, set `BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`,
+`OFFSITE_KEEP_DAYS` and `BACKUP_MAX_AGE_HOURS` to match, and repeat the measurements on the
+target host during the quarterly restore test.
