@@ -202,6 +202,9 @@ def test_user_administration_is_recorded_for_admins(client):
         "Changed Erin's role from view-only to estimator",
         "Added Sam (sam@example.com) as an estimator, with a password set by the admin",
         "Added Erin (erin@example.com) as a view-only user, with a temporary password",
+        # the first-run page: the account and its first sign-in
+        "Ari Admin signed in",
+        "Ari Admin created the first admin account (ari@example.com) on the first-run page",
     ]
     assert {e["actor_name"] for e in events} == {"Ari Admin"}
     assert all(e["project_id"] is None and e["entity_type"] == "user" for e in events)
@@ -230,6 +233,63 @@ def test_user_administration_is_recorded_for_admins(client):
     assert all(e["entity_type"] != "user" for e in client.get(f"/api/projects/{pid}/history").json())
 
 
+def _account_events(client, kind: str = "accounts") -> list[str]:
+    r = client.get("/api/users/history", params={"kind": kind})
+    assert r.status_code == 200, r.text
+    return [e["summary"] for e in r.json()]
+
+
+def test_first_admin_and_own_password_changes_are_recorded(client):
+    _signed_in_admin(client)
+    assert _account_events(client) == [
+        "Ari Admin created the first admin account (ari@example.com) on the first-run page"]
+    assert _account_events(client, "sign_ins") == ["Ari Admin signed in"]
+
+    # Change password… (other devices are signed out)
+    r = client.post("/api/auth/password", json={"current_password": ADMIN["password"],
+                                                "new_password": "a brand new passphrase"})
+    assert r.status_code == 204, r.text
+    assert _account_events(client)[0] == "Ari Admin changed their password; other devices signed out"
+
+    # a user on a temporary password chooses their own at the first sign-in
+    temp = client.post("/api/users", json={"email": "erin@example.com", "name": "Erin",
+                                           "role": "estimator"}).json()["temporary_password"]
+    erin = TestClient(client.app)
+    assert erin.post("/api/auth/login", json={"email": "erin@example.com", "password": temp}).status_code == 200
+    r = erin.post("/api/auth/password", json={"current_password": temp, "new_password": "erin chose this one"})
+    assert r.status_code == 204, r.text
+    events = client.get("/api/users/history", params={"kind": "accounts"}).json()
+    assert events[0]["summary"] == "Erin chose a new password" and events[0]["actor_name"] == "Erin"
+    assert temp not in json.dumps(events) and "erin chose this one" not in json.dumps(events)
+
+
+def test_server_side_account_changes_are_recorded(client, monkeypatch, capsys):
+    from app.auth import cli
+
+    monkeypatch.setenv("ADMIN_EMAIL", "ops@example.com")
+    monkeypatch.setenv("ADMIN_PASSWORD", "server set this password")
+    reset_settings()
+    user = service.bootstrap_admin_from_env()
+    assert user is not None
+    monkeypatch.setenv("ADMIN_PASSWORD", "")
+    reset_settings()
+    assert cli.main(["reset-password", "ops@example.com"]) == 0
+    assert cli.main(["create-admin", "second@example.com", "Second Admin", "--password", "another long passphrase"]) == 0
+    with db.new_session() as s:
+        from app.models_audit import AuditEvent
+
+        rows = s.scalars(select(AuditEvent).where(AuditEvent.entity_type == "user").order_by(AuditEvent.id)).all()
+        got = [(e.actor_name, e.summary) for e in rows]
+    assert got == [
+        ("Server (ADMIN_EMAIL)", "Created the first admin account for Administrator (ops@example.com) from "
+                                 "ADMIN_EMAIL / ADMIN_PASSWORD in the server settings"),
+        ("Server command line", "Reset Administrator's password (signed out everywhere; a new password must be "
+                                "chosen at the next sign-in)"),
+        ("Server command line", "Added Second Admin (second@example.com) as an admin, with a password set on the "
+                                "server's command line"),
+    ]
+
+
 def test_old_database_without_nullable_project_skips_account_events(client, caplog):
     """A database made before account events existed keeps working: the admin's change goes
     through and only its history line is skipped (until the database is upgraded)."""
@@ -245,6 +305,7 @@ def test_old_database_without_nullable_project_skips_account_events(client, capl
         )
         conn.execute(text(f"CREATE TABLE audit_events ({ddl})"))
         conn.execute(text("DROP TABLE audit_events_new_schema"))
+    audit._install_wide_ok.clear()  # the first-run page's events read the new schema
     r = client.post("/api/users", json={"email": "old@example.com", "name": "Old", "role": "viewer"})
     assert r.status_code == 201, r.text
     assert any(u["email"] == "old@example.com" for u in client.get("/api/users").json())

@@ -245,19 +245,54 @@ def user_state(user: Any) -> dict[str, Any]:
     return {"name": user.name, "email": user.email, "role": user.role, "active": bool(user.active)}
 
 
+#: Who made an account change done on the server, not in the app.
+SERVER_SETTINGS = audit.Actor(None, "Server (ADMIN_EMAIL)")
+SERVER_COMMAND_LINE = audit.Actor(None, "Server command line")
+
+
 @_safe
-def record_user_create(session: Session, user: Any, *, temporary: bool) -> None:
-    how = "a temporary password" if temporary else "a password set by the admin"
+def record_user_create(session: Session, user: Any, *, temporary: bool, actor: Optional[audit.Actor] = None,
+                       how: Optional[str] = None) -> None:
+    how = how or ("a temporary password" if temporary else "a password set by the admin")
     audit.record(
         session, project_id=None, entity_type="user", entity_id=user.id, action="create",
         summary=f"Added {user.name} ({user.email}) as {ROLE_WORDS.get(user.role, user.role)}, with {how}",
-        after=user_state(user),
+        after=user_state(user), actor=actor,
+    )
+
+
+@_safe
+def record_first_admin(session: Session, user: Any, *, source: str) -> None:
+    """The first admin account: made on the first-run page (``source="setup"``, by the person
+    themselves) or from ``ADMIN_EMAIL`` / ``ADMIN_PASSWORD`` when the server started ("env")."""
+    if source == "setup":
+        summary, actor = f"{user.name} created the first admin account ({user.email}) on the first-run page", _self(user)
+    else:
+        summary = (f"Created the first admin account for {user.name} ({user.email}) from ADMIN_EMAIL / "
+                   "ADMIN_PASSWORD in the server settings")
+        actor = SERVER_SETTINGS
+    audit.record(
+        session, project_id=None, entity_type="user", entity_id=user.id, action="create",
+        summary=summary, after=user_state(user), actor=actor,
+    )
+
+
+@_safe
+def record_password_change(session: Session, user: Any, *, chosen_after_reset: bool) -> None:
+    """A user changed their own password (Change password…, or the new one asked for after a
+    temporary or too-weak password)."""
+    summary = (f"{user.name} chose a new password" if chosen_after_reset
+               else f"{user.name} changed their password; other devices signed out")
+    audit.record(
+        session, project_id=None, entity_type="user", entity_id=user.id, action="update",
+        summary=summary, after={"password_changed": True}, actor=_self(user),
     )
 
 
 @_safe
 def record_user_update(
-    session: Session, user: Any, before: Mapping[str, Any], *, password_reset: bool = False, temporary: bool = False
+    session: Session, user: Any, before: Mapping[str, Any], *, password_reset: bool = False, temporary: bool = False,
+    actor: Optional[audit.Actor] = None,
 ) -> None:
     after = user_state(user)
     old, new = audit.diff(before, after)
@@ -270,7 +305,7 @@ def record_user_update(
         )
         audit.record(
             session, project_id=None, entity_type="user", entity_id=user.id, action=action,
-            summary=summary, before=old, after=new,
+            summary=summary, before=old, after=new, actor=actor,
         )
         return
     parts: list[str] = []
@@ -297,7 +332,7 @@ def record_user_update(
         summary = f"Updated {name}'s account: {', '.join(parts)}"
     audit.record(
         session, project_id=None, entity_type="user", entity_id=user.id, action="update",
-        summary=summary, before=old or None, after=new or None,
+        summary=summary, before=old or None, after=new or None, actor=actor,
     )
 
 

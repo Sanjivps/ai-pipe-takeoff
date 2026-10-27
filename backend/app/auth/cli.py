@@ -17,6 +17,7 @@ import sys
 
 from app import db
 from app.auth import passwords, service
+from app.services import history_admin
 from app.services.errors import ServiceError
 
 
@@ -54,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
                 user = service.create_user(
                     session, email=args.email, name=args.name, role="admin", password=_ask_password(args.password)
                 )
+                history_admin.record_user_create(session, user, temporary=False,
+                                                 actor=history_admin.SERVER_COMMAND_LINE,
+                                                 how="a password set on the server's command line")
                 session.commit()
                 print(f"Created admin {user.email}")
                 return 0
@@ -61,9 +65,12 @@ def main(argv: list[str] | None = None) -> int:
             if user is None:
                 print(f"No account for {args.email}", file=sys.stderr)
                 return 1
+            before = history_admin.user_state(user)
             new = args.password or passwords.temporary_password()
             service.reset_password(session, user, new)
             user.active = True
+            history_admin.record_user_update(session, user, before, password_reset=True,
+                                             temporary=not args.password, actor=history_admin.SERVER_COMMAND_LINE)
             session.commit()
             print(f"Password reset for {user.email}" + ("" if args.password else f". Temporary password: {new}"))
             return 0

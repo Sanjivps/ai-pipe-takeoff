@@ -99,7 +99,10 @@ project's name and what it held) stays in the **Activity** below.
 **Activity** at the bottom of the Users page is the install-wide history, newest first: who did
 what and when. **Show** filters it:
 
-- **Accounts**: accounts added, role or name changed, password reset, deactivated and
+- **Accounts**: the first admin account (made on the first-run page, or from `ADMIN_EMAIL` /
+  `ADMIN_PASSWORD`, shown as *Server (ADMIN_EMAIL)*), accounts added, role or name changed,
+  password reset (also `deploy/ctl.sh reset-password`, shown as *Server command line*), users
+  changing their own password or choosing one after a temporary password, deactivated and
   reactivated.
 - **Sign-ins**: signed in and signed out (with the address and browser), failed sign-ins on an
   existing account (wrong password, or a deactivated account) and lockouts. Failed sign-ins on
