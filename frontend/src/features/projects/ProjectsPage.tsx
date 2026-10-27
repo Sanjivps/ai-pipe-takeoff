@@ -19,7 +19,13 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { useDeleteProject, useProjects } from '@/api/hooks';
 import type { ProjectOut } from '@/api/types';
-import { ErrorPanel, PageContainer, PageHeader, useBreadcrumbs } from '@/components/layout';
+import {
+  ErrorPanel,
+  forgetRecent,
+  PageContainer,
+  PageHeader,
+  useBreadcrumbs,
+} from '@/components/layout';
 import { LogoMark } from '@/components/layout/Logo';
 import { useCanDeleteProjects, useCanEdit } from '@/features/auth';
 import {
@@ -146,6 +152,8 @@ export function ProjectsPage() {
           const neighbor = i < 0 ? undefined : (links[i + 1] ?? links[i - 1]);
           focusAfterDelete.current = neighbor?.dataset.projectLink ?? null;
           await remove.mutateAsync(toDelete.id);
+          // Cmd+K's Recent must not offer the project (or its sheets) any more.
+          forgetRecent((item) => item.projectId === toDelete.id);
           // A failed delete keeps the dialog open; closing it then returns focus as usual.
           deleted.current = true;
           toast.success('Project deleted', toDelete.name);

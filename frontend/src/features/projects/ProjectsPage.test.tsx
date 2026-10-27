@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { recordRecent, useRecentItems } from '@/components/layout';
 import { makeProject } from '@/test/fixtures';
 import { renderRoute } from '@/test/utils';
 
@@ -201,6 +202,20 @@ describe('ProjectsPage', () => {
 
   it('deletes a project after confirmation', async () => {
     let projects = [makeProject({ id: 'a', name: 'Client Elementary' })];
+    recordRecent({
+      kind: 'project',
+      id: 'a',
+      projectId: 'a',
+      label: 'Client Elementary',
+      href: '/projects/a',
+    });
+    recordRecent({
+      kind: 'sheet',
+      id: 's1',
+      projectId: 'a',
+      label: 'P1.0',
+      href: '/projects/a/sheets/s1',
+    });
     const { api } = mockProjectServer(
       {},
       {
@@ -224,6 +239,8 @@ describe('ProjectsPage', () => {
       ),
     );
     expect(await screen.findByText('Project deleted')).toBeInTheDocument();
+    // Cmd+K's Recent forgets the project and its sheets.
+    expect(renderHook(() => useRecentItems()).result.current).toEqual([]);
     const heading = await screen.findByRole('heading', { name: 'Start your first takeoff' });
     // The last one gone: focus lands on the first-run heading, not <body>.
     await waitFor(() => expect(document.activeElement).toBe(heading));
