@@ -417,6 +417,8 @@ export interface SheetCounts {
    * repeated plan, riser diagrams and details): not counted on this sheet.
    */
   reference_pipe_ft?: number;
+  /** Of `fixtures`, those shown for reference and counted on another sheet. */
+  reference_fixtures?: number;
   /** Items the viewer flags for review (same rule as the viewer's Needs review). */
   needs_review?: number;
 }

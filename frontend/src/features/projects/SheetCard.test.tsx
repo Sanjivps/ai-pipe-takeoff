@@ -71,6 +71,27 @@ describe('SheetCard pipe LF', () => {
     expect(screen.getByRole('article').querySelectorAll('[tabindex="0"]')).toHaveLength(0);
   });
 
+  it('counts only the fixtures the takeoff counts and lists reference ones apart', () => {
+    renderCard(
+      makeSheet({
+        sheet_number: 'P1.2',
+        counts: {
+          pipes: 12,
+          fittings: 4,
+          fixtures: 6,
+          pipe_ft: 0,
+          existing_pipe_ft: 0,
+          reference_pipe_ft: 60,
+          reference_fixtures: 6,
+        },
+      }),
+    );
+    const figures = screen.getByText('12').closest('p')!;
+    expect(figures).toHaveTextContent(/12 pipes·0 fixtures$/);
+    expect(screen.getByText('+6 fixtures for reference')).toBeInTheDocument();
+    expect(screen.getByText('+60 LF reference')).toBeInTheDocument();
+  });
+
   it('shows no reference figure when every pipe counts', () => {
     renderCard(
       makeSheet({

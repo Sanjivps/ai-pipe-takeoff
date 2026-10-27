@@ -147,12 +147,16 @@ function Figures({ sheet }: { sheet: SheetOut }) {
             : null;
     return text ? <p className="text-xs text-ink-subtle">{text}</p> : null;
   }
-  const { pipes, fixtures, pipe_ft } = sheet.counts;
+  const { pipes, pipe_ft } = sheet.counts;
   // `|| 0`: a server without the split sends no existing_pipe_ft.
   const existing = sheet.counts.existing_pipe_ft || 0;
   // Pipe drawn for reference (an enlarged-plan area counted on another sheet, riser diagrams):
   // shown on the drawing, left out of this sheet's LF as in the takeoff.
   const reference = sheet.counts.reference_pipe_ft || 0;
+  // Fixtures likewise: the cards add up to the takeoff's fixture count.
+  const referenceFixtures = sheet.counts.reference_fixtures || 0;
+  const fixtures = Math.max(0, sheet.counts.fixtures - referenceFixtures);
+  const extras = existing >= 0.5 || reference >= 0.5 || referenceFixtures > 0;
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <p className="flex flex-wrap items-baseline gap-x-1.5 whitespace-nowrap text-sm text-ink-muted">
@@ -174,7 +178,7 @@ function Figures({ sheet }: { sheet: SheetOut }) {
           {plural(fixtures, 'fixture')}
         </span>
       </p>
-      {existing >= 0.5 || reference >= 0.5 ? (
+      {extras ? (
         <p className="num flex flex-wrap gap-x-1.5 text-xs text-ink-subtle">
           {existing >= 0.5 ? (
             <Tooltip content={EXISTING_HINT}>
@@ -185,6 +189,17 @@ function Figures({ sheet }: { sheet: SheetOut }) {
           {reference >= 0.5 ? (
             <Tooltip content={referenceHint(sheet)}>
               <span>+{formatInteger(reference)} LF reference</span>
+            </Tooltip>
+          ) : null}
+          {referenceFixtures > 0 && (existing >= 0.5 || reference >= 0.5) ? (
+            <span aria-hidden="true">·</span>
+          ) : null}
+          {referenceFixtures > 0 ? (
+            <Tooltip content={referenceHint(sheet)}>
+              <span>
+                +{formatInteger(referenceFixtures)} {plural(referenceFixtures, 'fixture')} for
+                reference
+              </span>
             </Tooltip>
           ) : null}
         </p>
@@ -394,6 +409,11 @@ function cardDescription(
     if ((sheet.counts.reference_pipe_ft || 0) >= 0.5)
       parts.push(
         `+${formatInteger(sheet.counts.reference_pipe_ft || 0)} LF reference: ${referenceHint(sheet).replace(/\.$/, '')}.`,
+      );
+    const refFixtures = sheet.counts.reference_fixtures || 0;
+    if (refFixtures > 0)
+      parts.push(
+        `+${formatInteger(refFixtures)} ${plural(refFixtures, 'fixture')} for reference: ${referenceHint(sheet).replace(/\.$/, '')}.`,
       );
   }
   return parts.join(' ');

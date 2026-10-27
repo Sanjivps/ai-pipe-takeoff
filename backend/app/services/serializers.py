@@ -103,7 +103,14 @@ def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetC
         for row in session.execute(query.where(query.selected_columns[0].in_(ids))):
             if flagged_in_takeoff(kind, row, scopes[row.sheet_id]):
                 counts[row.sheet_id].needs_review += 1
+            if kind == "fixture" and _reference_fixture(row, scopes[row.sheet_id]):
+                counts[row.sheet_id].reference_fixtures += 1
     return counts
+
+
+def _reference_fixture(f: Any, scope: ReviewScope) -> bool:
+    """A fixture shown in a reference-only view and counted on another sheet (the takeoff's rule)."""
+    return scope.in_repeat_view(f.view_id, f.source, fixture=True, tag=f.tag)
 
 
 #: The columns :func:`app.takeoff.compute.flagged_in_takeoff` reads, per kind (sheet id first).
@@ -355,6 +362,7 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
         pipes=len(pipes),
         fittings=len(fittings),
         fixtures=len(fixtures),
+        reference_fixtures=sum(1 for f in fixtures if _reference_fixture(f, scope)),
         needs_review=_needs_review_count(scope, pipes, fittings, fixtures),
     )
     skip = uncounted_views(session, [sheet.id]).get(sheet.id, frozenset())

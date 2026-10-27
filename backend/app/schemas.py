@@ -261,6 +261,8 @@ class SheetCounts(BaseModel):
     existing_pipe_ft: float = 0.0  # counted existing "(E)" pipe
     # new auto pipe in reference-only / riser / detail views: shown, counted elsewhere or not at all
     reference_pipe_ft: float = 0.0
+    # fixtures in reference-only views (shown, counted on another sheet): part of ``fixtures``
+    reference_fixtures: int = 0
     # items the viewer flags for review (app.takeoff.compute.needs_review, the viewer's
     # "Needs review" count): every flagged pipe, fitting and fixture on the sheet
     needs_review: int = 0
