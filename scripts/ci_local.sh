@@ -46,7 +46,7 @@ postgres_job() {
   for _ in $(seq 1 60); do docker exec "$name" pg_isready -U estimator >/dev/null 2>&1 && break; sleep 1; done
   (cd "$ROOT/backend" && TEST_POSTGRES_URL="postgresql+psycopg://estimator:pgtest@127.0.0.1:$port/estimator" \
     "$PY" -m pytest -o addopts="" -q -p no:cacheprovider -p tests.postgres_plugin \
-    tests/test_migrations.py tests/test_auth.py tests/test_history_admin.py) || ok=0
+    tests/test_migrations.py tests/test_auth.py tests/test_history_admin.py tests/test_password_rules.py tests/test_quotas.py) || ok=0
   docker stop "$name" >/dev/null 2>&1
   [ $ok = 1 ]
 }
@@ -95,6 +95,8 @@ docker_job() {
       sleep 2
     done
     docker exec "$name" python -c "import json, urllib.request; r = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health?deep=1', timeout=20)); assert r['checks']['database']['status'] == 'ok' and r['checks']['ocr']['status'] == 'ok', r; print('image healthy')"
+    # Encrypted backups: age is in the image; a key pair, an encrypted backup, a check with the key.
+    docker exec "$name" sh -c 'age-keygen -o /tmp/key.txt 2>/dev/null && BACKUP_AGE_RECIPIENTS="$(age-keygen -y /tmp/key.txt)" python scripts/backup.py backup --out /tmp/e --verify >/dev/null && python scripts/backup.py verify /tmp/e/estimator-backup-*.tar.gz.age --identity /tmp/key.txt'
   )
 }
 

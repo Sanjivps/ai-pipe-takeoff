@@ -185,7 +185,13 @@ def test_backup_age_and_offsite_status(client, monkeypatch, tmp_path):
     (folder / "last-run.json").write_text(json.dumps({"ok": True, "offsite": "empty"}))
     assert check()["status"] == "ok" and "not copied off-site: nothing in the install yet" in check()["detail"]
 
-    monkeypatch.setenv("BACKUP_MAX_AGE_HOURS", "0.1")  # newest is 2 h old: > 3 x max age
+    assert ok["data"]["encrypted"] is False and "not encrypted" in ok["detail"]
+    _archive(folder, "estimator-backup-20261021-030000.tar.gz.age", 1)  # BACKUP_AGE_RECIPIENTS set
+    sealed = check()
+    assert sealed["data"]["count"] == 4 and sealed["data"]["newest"].endswith(".tar.gz.age")
+    assert sealed["data"]["encrypted"] is True and ", encrypted (" in sealed["detail"]
+
+    monkeypatch.setenv("BACKUP_MAX_AGE_HOURS", "0.1")  # newest is 1 h old: > 3 x max age
     r = client.get("/api/health", params={"deep": 1})
     assert r.status_code == 503 and r.json()["checks"]["backups"]["status"] == "fail"
 

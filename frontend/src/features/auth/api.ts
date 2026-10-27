@@ -18,7 +18,14 @@ export interface AuthUser {
   name: string;
   role: Role;
   must_change_password: boolean;
+  /**
+   * Why the password must change: `temporary` (an admin set it) or `policy` (it no longer meets
+   * the install's password rules). Absent from older servers: treated as `temporary`.
+   */
+  password_change_reason?: PasswordChangeReason | null;
 }
+
+export type PasswordChangeReason = 'temporary' | 'policy';
 
 export interface AuthStatus {
   /**
@@ -29,6 +36,8 @@ export interface AuthStatus {
   auth_required: boolean;
   setup_required: boolean;
   user: AuthUser | null;
+  /** Shortest password the server accepts (`PASSWORD_MIN_LENGTH`; absent from older servers). */
+  password_min_length?: number;
 }
 
 export interface LoginBody {
@@ -129,6 +138,7 @@ function useSignedIn() {
       auth_required: previous?.mode === 'accounts' ? previous.auth_required : true,
       setup_required: false,
       user,
+      password_min_length: previous?.password_min_length,
     });
     resetSignInRequired();
     await queryClient.invalidateQueries();
@@ -220,7 +230,10 @@ export function useChangePassword() {
       forgetTemporaryPassword();
       queryClient.setQueryData<AuthStatus>(authKeys.status, (status) =>
         status?.user
-          ? { ...status, user: { ...status.user, must_change_password: false } }
+          ? {
+              ...status,
+              user: { ...status.user, must_change_password: false, password_change_reason: null },
+            }
           : status,
       );
     },

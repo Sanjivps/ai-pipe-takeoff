@@ -84,6 +84,8 @@ class AuthUser:
     name: str
     role: Role
     must_change_password: bool = False
+    #: ``temporary`` (set by an admin) or ``policy`` (no longer meets the password rules).
+    password_change_reason: Optional[str] = None
 
     @property
     def is_admin(self) -> bool:
@@ -94,8 +96,16 @@ class AuthUser:
         return self.role != "viewer"
 
 
+def change_reason(user: User) -> Optional[str]:
+    """Why ``user`` must choose a new password (None when they need not)."""
+    if not user.must_change_password:
+        return None
+    return user.password_change_reason if user.password_change_reason in ("temporary", "policy") else "temporary"
+
+
 def auth_user(user: User) -> AuthUser:
-    return AuthUser(user.id, user.email, user.name, user.role, bool(user.must_change_password))  # type: ignore[arg-type]
+    return AuthUser(user.id, user.email, user.name, user.role,  # type: ignore[arg-type]
+                    bool(user.must_change_password), change_reason(user))
 
 
 def now_utc() -> datetime:
@@ -186,8 +196,17 @@ def check_role(role: str) -> Role:
     return role  # type: ignore[return-value]
 
 
+def password_problem(password: str, *, email: str = "", name: str = "") -> Optional[str]:
+    """Why ``password`` breaks this install's password rules (``PASSWORD_*`` settings), or None."""
+    settings = get_settings()
+    return passwords.password_problem(
+        password or "", email=email, name=name, min_length=settings.PASSWORD_MIN_LENGTH,
+        check_common=settings.PASSWORD_CHECK_COMMON, blocked_words=settings.password_blocked_words,
+    )
+
+
 def check_password(password: str, *, email: str = "", name: str = "") -> None:
-    problem = passwords.password_problem(password or "", email=email, name=name)
+    problem = password_problem(password, email=email, name=name)
     if problem:
         raise InvalidInput(problem)
 
@@ -231,6 +250,7 @@ def create_user(
         password_hash=passwords.hash_password(password),
         active=True,
         must_change_password=must_change_password,
+        password_change_reason="temporary" if must_change_password else None,
         failed_logins=0,
         password_changed_at=now_utc(),
     )
@@ -329,6 +349,7 @@ def reset_password(session: Session, user: User, password: Optional[str] = None)
     user.password_hash = passwords.hash_password(new)
     user.password_changed_at = now_utc()
     user.must_change_password = True
+    user.password_change_reason = "temporary"
     user.failed_logins = 0
     user.locked_until = None
     revoke_user_sessions(session, user.id)
@@ -348,6 +369,7 @@ def change_own_password(session: Session, user: User, current: str, new: str, ke
     user.password_hash = passwords.hash_password(new)
     user.password_changed_at = now_utc()
     user.must_change_password = False
+    user.password_change_reason = None
     revoke_user_sessions(session, user.id, except_id=keep_session_id)
 
 
@@ -411,6 +433,14 @@ def authenticate(session: Session, email: str, password: str, client_ip: str) ->
     user.last_login_at = now
     if passwords.needs_rehash(user.password_hash):
         user.password_hash = passwords.hash_password(password)
+    if not user.must_change_password:
+        # Only now is the password known: one set before the rules got stricter (shorter than
+        # PASSWORD_MIN_LENGTH, or since found on the common list) must be replaced to go on.
+        problem = password_problem(password or "", email=user.email, name=user.name)
+        if problem:
+            user.must_change_password = True
+            user.password_change_reason = "policy"
+            log.info("Password of %s no longer meets the password rules: asked to choose a new one", user.email)
     return user
 
 
@@ -427,7 +457,7 @@ def create_session(session: Session, user: User, *, ip: Optional[str], user_agen
             user_id=user.id,
             created_at=now,
             last_seen_at=now,
-            expires_at=now + timedelta(days=get_settings().SESSION_DAYS),
+            expires_at=now + timedelta(days=get_settings().session_days),
             ip=(ip or "")[:64] or None,
             user_agent=(user_agent or "")[:300] or None,
         )
@@ -441,11 +471,24 @@ class ResolvedSession:
     session_id: str
     #: True when the expiry moved forward: the cookie should be re-sent with a fresh Max-Age.
     refreshed: bool
+    #: Seconds until the session ends (the cookie's Max-Age when it is re-sent).
+    max_age_s: int = 0
+
+
+def session_deadline(row: AuthSession, now: datetime) -> datetime:
+    """When ``row`` ends if used now: ``SESSION_DAYS`` from now (sliding), but never later than
+    ``SESSION_MAX_DAYS`` after it started (absolute)."""
+    settings = get_settings()
+    deadline = now + timedelta(days=settings.SESSION_DAYS)
+    if settings.SESSION_MAX_DAYS:
+        deadline = min(deadline, row.created_at + timedelta(days=settings.SESSION_MAX_DAYS))
+    return deadline
 
 
 def resolve_session(token: str) -> Optional[ResolvedSession]:
-    """The active user behind a session cookie, sliding its expiry forward; None when the
-    token is unknown, expired, or its account is deactivated."""
+    """The active user behind a session cookie, sliding its expiry forward (up to the absolute
+    limit); None when the token is unknown, expired, past ``SESSION_MAX_DAYS``, or its account
+    is deactivated."""
     if not token or len(token) > 200:
         return None
     sid = token_id(token)
@@ -454,7 +497,8 @@ def resolve_session(token: str) -> Optional[ResolvedSession]:
         row = session.get(AuthSession, sid)
         if row is None:
             return None
-        if row.expires_at <= now:
+        deadline = session_deadline(row, now)
+        if row.expires_at <= now or deadline <= now:
             session.delete(row)
             session.commit()
             return None
@@ -466,9 +510,10 @@ def resolve_session(token: str) -> Optional[ResolvedSession]:
         refreshed = now - row.last_seen_at >= SESSION_TOUCH_INTERVAL
         if refreshed:
             row.last_seen_at = now
-            row.expires_at = now + timedelta(days=get_settings().SESSION_DAYS)
+            row.expires_at = deadline
             session.commit()
-        return ResolvedSession(auth_user(user), sid, refreshed)
+        remaining = int((min(row.expires_at, deadline) - now).total_seconds())
+        return ResolvedSession(auth_user(user), sid, refreshed, max(0, remaining))
 
 
 def revoke_session(session: Session, session_id: str) -> None:

@@ -7,7 +7,7 @@ Everything needed to run Estimator for a team on a single Linux server:
 | `docker-compose.prod.yml` | Three containers: **app** (the Estimator image: API, web app, analysis workers; reachable only from Caddy), **caddy** (HTTPS reverse proxy on ports 80/443 with automatic Let's Encrypt certificates, HSTS, compression, upload size limit) and **backup** (nightly backup, verification, retention, optional off-site copy). Optional **db** (PostgreSQL) profile. |
 | `deploy/env.example` | Every setting, commented. Copied to `deploy/.env` (git-ignored, secrets). |
 | `deploy/bootstrap.sh` | One command from a fresh Ubuntu server to a running HTTPS site. |
-| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `offsite`, `fetch`, `restore`, `upgrade`, `releases`, `rollback`, `reset-password`, `down`, `compose` (`deploy/ctl.sh help` lists them with their options). |
+| `deploy/ctl.sh` | Day-to-day: `up`, `status`, `logs`, `backup`, `backups`, `offsite`, `fetch`, `verify`, `restore`, `backup-key`, `upgrade`, `releases`, `rollback`, `reset-password`, `down`, `compose` (`deploy/ctl.sh help` lists them with their options). |
 | `deploy/caddy/Caddyfile` | The proxy configuration. |
 | `deploy/backup/backup-loop.sh` | The backup schedule (runs inside the backup container). |
 
@@ -82,6 +82,21 @@ itself in [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
    `deploy/ctl.sh backup` to test it (`deploy/ctl.sh status`
    then shows "copied off-site"). Use a key that can only write to that bucket; bucket
    versioning or object lock protects against a compromised server deleting backups.
+   **Encrypt the backups** with a key the business keeps (strongly recommended: the archives
+   hold every drawing and account). Make a key pair, keep the private half off the server,
+   put the public half in `deploy/.env`:
+
+   ```bash
+   deploy/ctl.sh backup-key new client-backup-key.txt   # prints "Public key: age1..."
+   # store client-backup-key.txt in the business's password manager or safe (two places),
+   # then remove it from the server: shred -u client-backup-key.txt
+   echo 'BACKUP_AGE_RECIPIENTS=age1...' >> deploy/.env   # the printed public key
+   deploy/ctl.sh up backup && deploy/ctl.sh backup       # the new archive ends in .tar.gz.age
+   ```
+
+   From then on every archive (on the server and off-site) is encrypted; restoring one needs
+   the private key (`--identity`). Details, rotation and a lost key:
+   [`docs/OPERATIONS.md`](../docs/OPERATIONS.md) › Backup encryption.
 6. **Uptime monitor.** Point any external monitor (Uptime Kuma, UptimeRobot, Better Stack,
    Pingdom ...) at `https://takeoff.yourcompany.com/api/health?deep=1`, every 1–5 minutes,
    alerting on any status other than 200 (GET or HEAD both work). Optionally add a heartbeat
@@ -97,7 +112,7 @@ overall: OK  (version 1.0.0, up 0.4 h)
   disk      ok    71.3 GB free (89%) on the data disk
   ocr       ok    OCR engine and 3 models present
   jobs      ok    0 running, 0 queued, 0 failed in the last 24 h
-  backups   ok    Newest backup 0.4 h old (1 kept, copied off-site)
+  backups   ok    Newest backup 0.4 h old, encrypted (1 kept, copied off-site)
   ai        ok    AI assists off (no_key)
   auth      ok    Sign-in with user accounts
 ```
@@ -113,7 +128,7 @@ cp deploy/env.backup.example deploy/.env.backup && chmod 600 deploy/.env.backup 
 ```
 
 The app refuses to start when `ADMIN_EMAIL` / `ADMIN_PASSWORD` is half set or rejected (an
-address without a dot in the domain, a password under 8 characters) and no account exists
+address without a dot in the domain, a password under 12 characters or a common one) and no account exists
 yet: `deploy/ctl.sh up` then shows the logs. Leave both empty to create the admin on the
 first-run setup page instead (`deploy/ctl.sh status` warns until it exists).
 
@@ -138,6 +153,8 @@ the app.
 | `WORKERS` | 2 | Parallel analysis jobs. |
 | `APP_CPUS`, `APP_MEMORY` | 4, 6g | Container limits for the app. |
 | `BACKUP_TIME`, `BACKUP_KEEP`, `OFFSITE_KEEP_DAYS` | 02:30, 14, 30 | Backup schedule (UTC) and retention. |
+| `BACKUP_INTERVAL_HOURS` | 24 | 1, 2, 3, 4, 6, 8 or 12: back up that often from `BACKUP_TIME` (shorter recovery point; full archives, so mind the storage: docs/OPERATIONS.md section 12). |
+| `BACKUP_AGE_RECIPIENTS` | empty | age public keys: encrypt every backup for a key the business holds (step 5 above; docs/OPERATIONS.md section 11). |
 | `HEALTH_TOKEN` | generated | Unlocks the detailed health report for remote monitors. |
 | `SENTRY_DSN` | empty | Error reporting (Sentry or GlitchTip). |
 | `COMPOSE_PROFILES=postgres`, `POSTGRES_PASSWORD`, `DATABASE_URL` | off | PostgreSQL instead of SQLite. |
@@ -195,9 +212,13 @@ when the folder is not a git checkout).
 * **What:** the database (SQLite online snapshot with an integrity check, or `pg_dump`) and
   every file in the data volume (uploaded drawings, sheet images, analysis and AI caches), in
   one `estimator-backup-<UTC time>.tar.gz` with a checksum manifest. Accounts and history are
-  included.
-* **When:** nightly at `BACKUP_TIME`, at start-up when the newest backup is over a day old,
-  before every upgrade and restore, and on demand with `deploy/ctl.sh backup`.
+  included. With `BACKUP_AGE_RECIPIENTS` set it is encrypted with
+  [age](https://age-encryption.org) and named `...tar.gz.age`: the server holds only the
+  public key, so neither the server nor the bucket can read it; the private key the client
+  keeps opens it.
+* **When:** nightly at `BACKUP_TIME` (or every `BACKUP_INTERVAL_HOURS`), at start-up when the
+  newest backup is older than that, before every upgrade and restore, and on demand with
+  `deploy/ctl.sh backup`.
 * **Where:** the `estimator_backups` Docker volume (newest `BACKUP_KEEP` kept), and the
   off-site remote when configured (older than `OFFSITE_KEEP_DAYS` pruned).
 * **Names:** `estimator-backup-<UTC time>.tar.gz`; the backups `upgrade` and `restore` take
@@ -206,15 +227,24 @@ when the folder is not a git checkout).
   install) is backed up as `...-empty.tar.gz` and not copied off-site, except by `deploy/ctl.sh backup`,
   so after a disaster recovery the off-site copies still end with the last real backup
   (a PostgreSQL install's backups are always copied).
-* **Checked:** each archive is re-read and verified after writing; the result (and the
-  off-site copy's) is in `last-run.json`, which the health check reads: a missing or
-  stale backup or a failed off-site copy raises an alert.
+* **Checked:** each archive is re-read and verified after writing (before it is encrypted); the
+  result (and the off-site copy's) is in `last-run.json`, which the health check reads: a
+  missing or stale backup or a failed off-site copy raises an alert, and the report says
+  whether the newest backup is encrypted.
 
 ```bash
 deploy/ctl.sh backups                                    # list archives + last run
 deploy/ctl.sh offsite                                    # list the off-site archives (name, size, date)
-deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
+deploy/ctl.sh verify estimator-backup-20261021-023000.tar.gz.age --identity client-backup-key.txt
+deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz.age --identity client-backup-key.txt
+deploy/ctl.sh restore estimator-backup-20261020-023000.tar.gz   # an unencrypted one needs no key
 ```
+
+`--identity` names the private key file on the server (bring it for the restore, delete it
+afterwards); the key is mounted read-only into the one-off container that needs it and never
+copied into a volume. With a key, `restore` first checks that the key opens the archive and
+that the archive is sound, before anything is stopped: a wrong key changes nothing.
+`verify` does only that check (the quarterly restore test without restoring).
 
 `restore` asks you to type `RESTORE` (and warns first when the archive is an `-empty` one),
 takes a safety backup of the current data (`...-pre-restore`, without pruning,
@@ -235,13 +265,17 @@ deploy/ctl.sh restore estimator-backup-20261021-023000.tar.gz
 **Disaster recovery on a new server:**
 
 1. Install with `bootstrap.sh` as above (same domain, re-point DNS).
-2. Put the old off-site settings back: `RCLONE_REMOTE` in `deploy/.env`, the bucket keys in
-   `deploy/.env.backup` (from your password manager), then `deploy/ctl.sh up backup`.
+2. Put the old off-site settings back: `RCLONE_REMOTE` and `BACKUP_AGE_RECIPIENTS` in
+   `deploy/.env`, the bucket keys in `deploy/.env.backup` (from your password manager), then
+   `deploy/ctl.sh up backup`. Bring the backup private key (from the client's password
+   manager) as a file, e.g. `client-backup-key.txt`, `chmod 600`.
 3. `deploy/ctl.sh offsite` lists the archives, newest first, with sizes and dates. Take the
    newest one from before the loss; skip names ending in `-empty` (a fresh install) and
    be sure you want a `-pre-restore` one (the data a restore replaced).
-4. `deploy/ctl.sh fetch <name>`, then `deploy/ctl.sh restore <name>` (type `RESTORE`). The
-   restored database replaces the bootstrap admin with the old accounts.
+4. `deploy/ctl.sh fetch <name>`, then `deploy/ctl.sh restore <name> --identity
+   client-backup-key.txt` (type `RESTORE`; no `--identity` for an unencrypted `.tar.gz`). The
+   restored database replaces the bootstrap admin with the old accounts. Then delete the key
+   file from the server (`shred -u client-backup-key.txt`).
 
 **Test a restore** every few months: on a scratch machine, run the manual route with a
 throw-away domain, or with a name under `.localhost` (e.g. `DOMAIN=estimator.localhost`:

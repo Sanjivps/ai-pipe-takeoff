@@ -14,6 +14,29 @@ commit.
 
 ## [Unreleased]
 
+### Security
+- Stronger password rules: new passwords need at least 12 characters (`PASSWORD_MIN_LENGTH`) and
+  are checked offline against a bundled list of 30,000 common and leaked passwords, keyboard
+  runs, repeats, the person's own name or email and `PASSWORD_BLOCKED_WORDS`. Someone whose
+  existing password breaks the new rules is asked to choose a new one at their next sign-in
+  (*New password needed* on the Users page); everyone else is left alone.
+- Sessions now also end 30 days after signing in however often they are used
+  (`SESSION_MAX_DAYS`), besides 14 days without use.
+- Per-account quotas: API requests per minute (`API_READS_PER_MINUTE` 3000,
+  `API_WRITES_PER_MINUTE` 3000) and uploads per 24 hours (`UPLOADS_PER_USER_PER_DAY` 200,
+  `UPLOAD_MB_PER_USER_PER_DAY` 10,000 MB). Far above normal use; over them the API answers 429
+  with a plain message and `Retry-After`. The web app waits and retries a change that gets 429,
+  so undoing or redoing a bulk edit of a whole sheet finishes (more slowly) instead of stopping
+  half-way.
+- Encrypted backups: with `BACKUP_AGE_RECIPIENTS` set, every archive (on the server and
+  off-site) is encrypted with age for a key the business holds (`...tar.gz.age`); the server
+  keeps only the public key. `deploy/ctl.sh backup-key new|check` makes and checks keys,
+  `deploy/ctl.sh verify` checks a backup without restoring it, and `restore --identity <key file>`
+  checks the key before anything is stopped. The health report says whether backups are encrypted.
+- Backups can run more often than nightly: `BACKUP_INTERVAL_HOURS` (1, 2, 3, 4, 6, 8 or 12)
+  for a shorter recovery point. The recovery point and recovery time are stated in
+  `docs/OPERATIONS.md` from measured backup and restore times.
+
 ## [1.0.0] - 2026-10-26
 
 The first release handed to the client: the complete takeoff workflow, the

@@ -8,6 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Role = Literal["admin", "estimator", "viewer"]
 Mode = Literal["open", "password", "setup", "accounts"]
+#: ``temporary``: set by an admin (new account or reset). ``policy``: the password no longer
+#: meets the install's password rules (checked when the user signs in).
+ChangeReason = Literal["temporary", "policy"]
 
 
 class AuthUserOut(BaseModel):
@@ -18,6 +21,7 @@ class AuthUserOut(BaseModel):
     name: str
     role: Role
     must_change_password: bool = False
+    password_change_reason: Optional[ChangeReason] = None
 
 
 class AuthStatus(BaseModel):
@@ -29,6 +33,8 @@ class AuthStatus(BaseModel):
     #: No account exists yet: first-run setup (``POST /api/auth/setup``) is available.
     setup_required: bool
     user: Optional[AuthUserOut] = None
+    #: Shortest password the server accepts (``PASSWORD_MIN_LENGTH``), for the forms' hints.
+    password_min_length: int = 12
 
 
 class LoginRequest(BaseModel):
@@ -56,6 +62,7 @@ class UserOut(BaseModel):
     role: Role
     active: bool
     must_change_password: bool
+    password_change_reason: Optional[ChangeReason] = None
     #: Locked by repeated failed sign-ins until this time (an admin reset unlocks it).
     locked_until: Optional[datetime] = None
     created_at: datetime

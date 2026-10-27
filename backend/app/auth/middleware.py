@@ -17,7 +17,10 @@ gets the deep report's details. It also enforces, in this order:
    its own first: until then every API request but the sign-in endpoints (status, me, change
    password, sign out, sign in) gets 403, reads included;
 5. viewers are read-only: any non-GET/HEAD/OPTIONS request from a viewer gets 403, except
-   signing out and changing their own password.
+   signing out and changing their own password;
+6. per-account request rate (``app.auth.quotas``): over ``API_READS_PER_MINUTE`` /
+   ``API_WRITES_PER_MINUTE`` the API answers 429 with ``Retry-After`` (the sign-in endpoints
+   are not counted).
 """
 from __future__ import annotations
 
@@ -32,7 +35,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import cookie_parser
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.auth import service
+from app.auth import quotas, service
 from app.config import get_settings
 
 SESSION_COOKIE = "estimator_session"
@@ -71,7 +74,8 @@ def session_cookie(token: str, *, secure: bool, max_age: int | None) -> str:
 
 
 def session_max_age() -> int:
-    return get_settings().SESSION_DAYS * 24 * 3600
+    """Max-Age of a new session's cookie (``SESSION_DAYS``, capped by ``SESSION_MAX_DAYS``)."""
+    return int(get_settings().session_days * 24 * 3600)
 
 
 def _hostname(netloc: str) -> str:
@@ -166,8 +170,11 @@ class AuthMiddleware:
         mode, resolved = await anyio.to_thread.run_sync(resolve)
         state["auth_mode"] = mode
 
-        async def deny(status: int, detail: str, *, basic: bool = False, clear_cookie: bool = False) -> None:
+        async def deny(status: int, detail: str, *, basic: bool = False, clear_cookie: bool = False,
+                       retry_after: float = 0) -> None:
             response = JSONResponse({"detail": detail}, status_code=status)
+            if retry_after:
+                response.headers["Retry-After"] = str(int(max(1, retry_after)))
             if basic:
                 response.headers["WWW-Authenticate"] = 'Basic realm="Estimator"'
             if clear_cookie:
@@ -213,13 +220,18 @@ class AuthMiddleware:
         if resolved is not None and resolved.user.role == "viewer" and unsafe and path not in VIEWER_WRITABLE_PATHS:
             await deny(403, VIEWER_DETAIL)
             return
+        if resolved is not None and is_api and method != "OPTIONS" and path not in PASSWORD_CHANGE_PATHS:
+            wait = quotas.request_wait(resolved.user.id, write=unsafe)
+            if wait:
+                await deny(429, quotas.RATE_DETAIL.format(wait=quotas.wait_text(wait)), retry_after=wait)
+                return
 
         if not (resolved is not None and resolved.refreshed) and not stale_cookie:
             await self.app(scope, receive, send)
             return
 
         refreshed_cookie = (
-            session_cookie(token, secure=cookie_secure(scope), max_age=session_max_age())
+            session_cookie(token, secure=cookie_secure(scope), max_age=resolved.max_age_s)
             if resolved is not None
             else session_cookie("", secure=cookie_secure(scope), max_age=0)
         )

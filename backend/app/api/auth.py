@@ -24,7 +24,8 @@ def _client_ip(request: Request) -> str:
 
 def _user_out(user: AuthUser) -> AuthUserOut:
     return AuthUserOut(
-        id=user.id, email=user.email, name=user.name, role=user.role, must_change_password=user.must_change_password
+        id=user.id, email=user.email, name=user.name, role=user.role, must_change_password=user.must_change_password,
+        password_change_reason=user.password_change_reason,  # type: ignore[arg-type]
     )
 
 
@@ -58,6 +59,7 @@ def auth_status(request: Request) -> AuthStatus:
         auth_required=service.sign_in_required(mode),
         setup_required=mode != "accounts",
         user=_user_out(user) if user else None,
+        password_min_length=get_settings().PASSWORD_MIN_LENGTH,
     )
 
 

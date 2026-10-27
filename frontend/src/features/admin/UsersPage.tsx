@@ -335,6 +335,21 @@ function UserStatus({ user }: { user: UserOut }) {
       </Tooltip>
     );
   }
+  if (user.must_change_password && user.password_change_reason === 'policy') {
+    return (
+      <Tooltip content="Their password no longer meets the password rules. They choose a new one before going on.">
+        <span className="inline-flex">
+          <Badge tone="info" dot>
+            New password needed
+          </Badge>
+          <span className="sr-only">
+            : their password no longer meets the password rules. They choose a new one before going
+            on.
+          </span>
+        </span>
+      </Tooltip>
+    );
+  }
   if (user.must_change_password) {
     return (
       <Tooltip content="They choose their own password the next time they sign in.">

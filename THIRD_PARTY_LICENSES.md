@@ -230,12 +230,14 @@ x86-64 also pulls NVIDIA's CUDA runtime packages (NVIDIA licence, training machi
 | DejaVu fonts | matplotlib wheel (used to render DXF sheets) | Bitstream-Vera AND Public-Domain | ok | https://dejavu-fonts.github.io/License.html |
 | STIX fonts | matplotlib wheel | OFL-1.1 | ok | https://github.com/stipub/stixfonts |
 | PP-OCRv6 detection / recognition models, PP-OCR mobile orientation classifier | rapidocr wheel (models/*.onnx) | Apache-2.0 | ok | https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE |
+| zxcvbn common-password list (30,000 passwords) | backend/app/auth/data/common_passwords.txt.gz (password rules) | MIT | ok | https://github.com/dropbox/zxcvbn |
 | Inter typeface | web app (self-hosted from @fontsource-variable/inter, bundled) | OFL-1.1 | ok | https://github.com/rsms/inter |
 | Tailwind CSS preflight and utilities | web app CSS (generated at build time) | MIT | ok | https://github.com/tailwindlabs/tailwindcss |
 | Python 3.12 runtime | Docker image (python:3.12-slim) | PSF-2.0 | ok | https://docs.python.org/3/license.html |
 | Debian 13 base system | Docker image (python:3.12-slim) | Various (see /usr/share/doc/*/copyright in the image) | ok | https://www.debian.org/legal/licenses/ |
 | PostgreSQL client tools (pg_dump, psql) | Docker image (Debian package, used by backups) | PostgreSQL | ok | https://www.postgresql.org/about/licence/ |
 | rclone | Docker image (Debian package, optional off-site backup copy) | MIT | ok | https://rclone.org/licence/ |
+| age | Docker image (Debian package, encrypts backups when BACKUP_AGE_RECIPIENTS is set) | BSD-3-Clause AND MIT | ok | https://github.com/FiloSottile/age/blob/main/LICENSE |
 | tzdata (IANA time zone database) | Docker image (Debian package, DISPLAY_TIMEZONE) | Public-Domain | ok | https://www.iana.org/time-zones |
 | Caddy | separate container (reverse proxy, docker-compose.prod.yml) | Apache-2.0 | ok | https://github.com/caddyserver/caddy |
 | PostgreSQL server | optional separate container (docker-compose.prod.yml, profile postgres) | PostgreSQL | ok | https://www.postgresql.org/about/licence/ |

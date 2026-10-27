@@ -3,6 +3,10 @@
 Base path `/api`. JSON unless noted. Models are in `backend/app/schemas.py`
 (mirrored in `frontend/src/api/types.ts`). IDs are UUID4 hex strings.
 Errors: `{"detail": "..."}` with 4xx/5xx; `detail` is a sentence written for the estimator.
+Quotas per signed-in account (`app/auth/quotas.py`): more than `API_READS_PER_MINUTE` (3000)
+reads or `API_WRITES_PER_MINUTE` (3000) changes in a minute get 429 with `Retry-After` (the
+`/auth/*` endpoints and `/health` are not counted). The web app's client waits `Retry-After`
+(at most 60 s) and retries a change that got 429, up to 3 times (`frontend/src/api/client.ts`).
 
 **Access.** Requests whose `Host` is not in `ALLOWED_HOSTS` get 400. Responses over 1 KB are
 gzip-compressed when the client accepts it. `/api/docs` and `/api/openapi.json` exist only
@@ -40,7 +44,7 @@ while `API_DOCS` is on. Sign-in (see *Accounts* below and docs/DEPLOYMENT.md):
 | GET | `/meta` | | `systems.meta_payload()` + `{"llm_available": bool, "llm_reason": "no_key" \| "disabled_by_server" \| "key_rejected" \| null, "max_upload_mb": int, "max_pages": int}` |
 
 ## Accounts
-Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
+Models in `backend/app/auth/schemas.py`. Passwords: at least `PASSWORD_MIN_LENGTH` (12) characters, not common or leaked, not a keyboard run (docs/DEPLOYMENT.md > How sign-in works); `GET /api/auth/status` returns `password_min_length`, and a user's `password_change_reason` (`temporary` or `policy`) says why `must_change_password` is set.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
@@ -80,7 +84,7 @@ Models in `backend/app/auth/schemas.py`. Passwords: at least 8 characters.
 ## Documents & jobs
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/projects/{pid}/documents` | multipart `file` (PDF, DXF or DWG — recognized from the file's first bytes); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`; the message names the earlier upload); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) or over `MAX_PAGES` pages (sheets for a DXF); 415 not a PDF / DXF / DWG, a DWG while no converter is installed ("DWG files need conversion — save as DXF or PDF from AutoCAD/Revit, or ask your administrator to install the ODA File Converter."), or an IFC model ("IFC models are not supported yet; export sheets as PDF or DXF."); 422 damaged, password-protected or empty PDF, unreadable or empty DXF. `DocumentOut.source_format` is `pdf`, `dxf` or `dwg`; a DXF's `page_count` is its sheet count (0 for a DWG, or a DXF over 40 MB, until the analysis has read it) |
+| POST | `/projects/{pid}/documents` | multipart `file` (PDF, DXF or DWG — recognized from the file's first bytes); query `allow_duplicate` (default false) | `UploadResult` (201) — starts `analyze_document` job. 409 when the same bytes are already in the project (unless `allow_duplicate=true`; the message names the earlier upload); 413 over `MAX_UPLOAD_MB` (checked from `Content-Length` and while a chunked body streams) or over `MAX_PAGES` pages (sheets for a DXF); 429 with `Retry-After` when the account has uploaded `UPLOADS_PER_USER_PER_DAY` files or would pass `UPLOAD_MB_PER_USER_PER_DAY` MB in the last 24 hours; 415 not a PDF / DXF / DWG, a DWG while no converter is installed ("DWG files need conversion — save as DXF or PDF from AutoCAD/Revit, or ask your administrator to install the ODA File Converter."), or an IFC model ("IFC models are not supported yet; export sheets as PDF or DXF."); 422 damaged, password-protected or empty PDF, unreadable or empty DXF. `DocumentOut.source_format` is `pdf`, `dxf` or `dwg`; a DXF's `page_count` is its sheet count (0 for a DWG, or a DXF over 40 MB, until the analysis has read it) |
 | GET | `/projects/{pid}/documents` | | `DocumentOut[]` |
 | POST | `/documents/{did}/reanalyze` | | `JobOut` (202) — analyzes a file again from scratch, rebuilding its sheets. Only for a document with status `error` (failed or interrupted by a restart; 409 otherwise, and 409 while a job for it is active); 404 when the uploaded file is gone |
 | DELETE | `/documents/{did}` | | 204 (removes its sheets/items/files) |

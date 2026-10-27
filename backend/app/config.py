@@ -83,6 +83,28 @@ class Settings(BaseSettings):
     AUTH_REQUIRED: bool | None = None
     #: Sessions expire after this many days without use (sliding).
     SESSION_DAYS: int = 14
+    #: ...and at the latest this many days after signing in, however often they are used
+    #: (absolute lifetime; everyone signs in again at least this often). 0 = no absolute limit.
+    SESSION_MAX_DAYS: int = 30
+    #: Shortest password accepted for new passwords (8 at the lowest). Accounts whose password
+    #: is shorter, or on the common-password list, are asked to choose a new one at their next
+    #: sign-in (app/auth/passwords.py).
+    PASSWORD_MIN_LENGTH: int = 12
+    #: Turn down passwords found on the bundled list of common and leaked passwords (offline).
+    PASSWORD_CHECK_COMMON: bool = True
+    #: Extra words a password may not be (alone or with numbers and symbols added), comma
+    #: separated: the company's name, its town, the product's nickname.
+    PASSWORD_BLOCKED_WORDS: str = ""
+    #: Per-account quotas (app/auth/quotas.py; 0 = no limit). API requests per minute per
+    #: signed-in account and server process: reads (GET) and changes. Far above what the web
+    #: app sends; they stop a runaway script or a stolen session.
+    API_READS_PER_MINUTE: int = 3000
+    #: Changes are not set lower than reads: undoing a bulk edit of a whole sheet sends one change
+    #: per item, and the web app slows down and retries on 429 rather than stopping half-way.
+    API_WRITES_PER_MINUTE: int = 3000
+    #: Uploads per account in any 24 hours: files, and megabytes.
+    UPLOADS_PER_USER_PER_DAY: int = 200
+    UPLOAD_MB_PER_USER_PER_DAY: int = 10000
     #: Secure flag on the session cookie. Empty = automatic (set when the request came over https).
     SESSION_COOKIE_SECURE: bool | None = None
     #: Headless bootstrap: creates this admin at start-up when no account exists yet.
@@ -182,6 +204,21 @@ class Settings(BaseSettings):
             raise ValueError("must be >= 1")
         return v
 
+    @field_validator("SESSION_MAX_DAYS", "API_READS_PER_MINUTE", "API_WRITES_PER_MINUTE",
+                     "UPLOADS_PER_USER_PER_DAY", "UPLOAD_MB_PER_USER_PER_DAY")
+    @classmethod
+    def _zero_is_off(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("must be >= 0 (0 = no limit)")
+        return v
+
+    @field_validator("PASSWORD_MIN_LENGTH")
+    @classmethod
+    def _password_min(cls, v: int) -> int:
+        if not 8 <= v <= 128:
+            raise ValueError("PASSWORD_MIN_LENGTH must be between 8 and 128")
+        return v
+
     @field_validator("OCR_DPI")
     @classmethod
     def _ocr_dpi(cls, v: int) -> int:
@@ -238,6 +275,15 @@ class Settings(BaseSettings):
         and the CORS_ORIGINS entries."""
         origins = [self.PUBLIC_ORIGIN, *self.cors_origins]
         return frozenset(o.rstrip("/").lower() for o in origins if o)
+
+    @property
+    def password_blocked_words(self) -> tuple[str, ...]:
+        return tuple(w.strip() for w in self.PASSWORD_BLOCKED_WORDS.split(",") if w.strip())
+
+    @property
+    def session_days(self) -> float:
+        """Longest a session can last from now: the sliding window, capped by the absolute limit."""
+        return float(min(self.SESSION_DAYS, self.SESSION_MAX_DAYS) if self.SESSION_MAX_DAYS else self.SESSION_DAYS)
 
     @property
     def allowed_hosts(self) -> list[str]:

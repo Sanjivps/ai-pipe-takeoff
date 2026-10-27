@@ -96,12 +96,26 @@ be reactivated.
 
 ### How sign-in works
 
-- Passwords are hashed with Argon2id (`argon2-cffi`); the minimum is 8 characters (no
-  composition rules; the account's own email or name and a few obvious passwords are refused).
+- Passwords are hashed with Argon2id (`argon2-cffi`). The rules follow NIST SP 800-63B (length
+  and a block list; no composition rules and no forced expiry): at least `PASSWORD_MIN_LENGTH`
+  (12) characters; not on the bundled list of the 30,000 most common leaked passwords
+  (`backend/app/auth/data/common_passwords.txt.gz`, from the zxcvbn project, MIT licence; checked
+  offline, nothing is sent anywhere), also with numbers or symbols added and the usual letter
+  swaps (`P@ssw0rd2024!`); not a keyboard or alphabet run or a repeated chunk (`qwertyuiopas`,
+  `abcabcabcabc`); not the account's own email or name, the product's name or a word in
+  `PASSWORD_BLOCKED_WORDS`. The rules apply to every new password (first-run setup, a password
+  an admin sets, changing your own).
+- **Existing accounts after the rules get stricter** (upgrading from 1.0.0, where the minimum
+  was 8, or raising `PASSWORD_MIN_LENGTH`): nothing changes until the person signs in. If the
+  password they sign in with breaks the rules, the app asks for a new one before anything else
+  opens (the Users page shows *New password needed*). Accounts with a good password are not
+  asked.
 - Sessions are stored on the server (`auth_sessions` table, only a SHA-256 of the token). The
   browser holds a random token in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS).
-  A session lasts `SESSION_DAYS` (14) days from its last use. Changing your password signs
-  out your other sessions; an admin reset or deactivation signs out all of them.
+  A session lasts `SESSION_DAYS` (14) days from its last use (sliding), and never more than
+  `SESSION_MAX_DAYS` (30) days after signing in, however often it is used (absolute): everyone
+  signs in again at least once a month. Changing your password signs out your other sessions;
+  an admin reset or deactivation signs out all of them.
 - **Cross-site request forgery:** a state-changing request carrying a session must come from
   the app's own origin (`Origin`/`Referer` matching the `Host` the request was sent to,
   `PUBLIC_ORIGIN`, an entry in `CORS_ORIGINS`, or loopback-to-loopback for the Vite dev proxy).
@@ -128,6 +142,12 @@ be reactivated.
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | empty, empty, `Administrator` | Create the first admin at start-up when no account exists. Half the pair, or a pair the account rules reject, stops the server from starting (instead of leaving the first-run setup page open). |
 | `DISPLAY_TIMEZONE` | `America/Chicago` | Time zone of the dates in exports, approval stamps and messages (IANA name, e.g. `America/Denver`, `UTC`). Stored times stay UTC. |
 | `SESSION_DAYS` | `14` | Sessions end after this many days without use. |
+| `SESSION_MAX_DAYS` | `30` | ...and at the latest this many days after signing in (absolute lifetime). `0` = no absolute limit. |
+| `PASSWORD_MIN_LENGTH` | `12` | Shortest new password (8-128). Raising it asks people with a shorter password for a new one at their next sign-in. Generated temporary passwords are 16 characters, or this length when it is higher. |
+| `PASSWORD_CHECK_COMMON` | `true` | Turn down passwords on the bundled common/leaked-password list. |
+| `PASSWORD_BLOCKED_WORDS` | empty | Words a password may not be, alone or with numbers and symbols added (comma-separated): the company's name, its town. |
+| `API_READS_PER_MINUTE`, `API_WRITES_PER_MINUTE` | `3000`, `3000` | Requests per minute per signed-in account and server process (`0` = no limit); 429 with `Retry-After` over it. Keep changes at 1000 or more: undoing a bulk edit sends one change per item (the web app waits and retries on 429, so a lower limit only slows it down). |
+| `UPLOADS_PER_USER_PER_DAY`, `UPLOAD_MB_PER_USER_PER_DAY` | `200`, `10000` | Uploads per account in any 24 hours, counted from the upload history (`0` = no limit). |
 | `SESSION_COOKIE_SECURE` | empty (auto) | Force the cookie's `Secure` flag on/off; auto = on for HTTPS requests. |
 | `LOGIN_MAX_FAILURES`, `LOGIN_LOCKOUT_MINUTES` | `5`, `15` | Account lockout after repeated failed sign-ins. |
 | `PUBLIC_ORIGIN` | empty | The address people open the app at (`https://takeoff.example.com`, no path). Changes are accepted from pages on it, on the request's own host, or on a `CORS_ORIGINS` entry. The deploy kit sets it to `https://$DOMAIN`. |
@@ -188,7 +208,7 @@ TEST_POSTGRES_URL=postgresql+psycopg://estimator:pgtest@127.0.0.1:55432/estimato
     tests/test_auth.py tests/test_orchestrator.py
 ```
 
-CI runs `test_migrations.py`, `test_auth.py` and `test_history_admin.py` this way against
+CI runs `test_migrations.py`, `test_auth.py`, `test_history_admin.py`, `test_password_rules.py` and `test_quotas.py` this way against
 PostgreSQL 17 (pull requests, the nightly run and `make ci`, which starts a throw-away PostgreSQL
 container).
 
@@ -206,12 +226,31 @@ cd backend
 .venv/bin/python scripts/backup.py verify /srv/backups/estimator-backup-20261021-020000.tar.gz
 ```
 
-`--label <word>` adds a word to the archive name (`...-pre-restore.tar.gz`). A SQLite install
+`--label <word>` adds a word to the archive name (`...-pre-restore.tar.gz`); `--verify` checks
+the archive before it takes its final name.
+
+**Encryption.** With `BACKUP_AGE_RECIPIENTS` set (one or more [age](https://age-encryption.org)
+public keys, `age1...`, separated by spaces or commas) the archive is encrypted with `age`
+(BSD-3-Clause; installed in the Docker image) and written as `...tar.gz.age`; only the public
+keys are on the server. `verify` and `restore` of an encrypted archive need the private key:
+`--identity <key file>` (or `BACKUP_AGE_IDENTITY_FILE`). `age-keygen -o key.txt` makes a key
+pair (`age-keygen -y key.txt` prints its public key); any one of the listed keys opens an
+archive. Set `AGE_BIN` if `age` is not on `PATH`. Key handling and rotation:
+[`OPERATIONS.md`](OPERATIONS.md) › Backup encryption.
+
+```bash
+BACKUP_AGE_RECIPIENTS=age1... .venv/bin/python scripts/backup.py backup --out /srv/backups --verify
+.venv/bin/python scripts/backup.py verify  /srv/backups/<name>.tar.gz.age --identity ~/client-backup-key.txt
+.venv/bin/python scripts/backup.py restore /srv/backups/<name>.tar.gz.age --identity ~/client-backup-key.txt
+```
+
+A SQLite install
 with no projects and at most one account is written as `...-empty.tar.gz` (PostgreSQL
 installs never are), so a fresh install's backup is never taken for the latest real one.
 
 The production kit schedules this for you (the `backup` container: nightly at
-`BACKUP_TIME`, verified, `BACKUP_KEEP` kept, copied off-site with rclone when
+`BACKUP_TIME` or every `BACKUP_INTERVAL_HOURS`, verified, encrypted when
+`BACKUP_AGE_RECIPIENTS` is set, `BACKUP_KEEP` kept, copied off-site with rclone when
 `RCLONE_REMOTE` is set, status in `last-run.json` for the health check; see
 [`deploy/README.md`](../deploy/README.md) › Backups and restore). Without it, schedule it
 yourself (cron, systemd timer) and copy the archives to another machine or bucket: a
@@ -243,7 +282,8 @@ cd backend
 .venv/bin/python scripts/backup.py restore <archive> --force
 ```
 
-`restore` verifies the archive first (checksums, integrity) and refuses to overwrite
+`restore` verifies the archive first (checksums, integrity; an encrypted one is decrypted
+inside `DATA_DIR` first, after a free-space check, so a wrong key changes nothing) and refuses to overwrite
 existing data without `--force`. Accounts and passwords are part of the database, so
 everyone signs in as before (existing sessions from after the backup are gone).
 Test a restore into a scratch directory now and then: `DATA_DIR=/tmp/restore-test
@@ -259,7 +299,7 @@ two); details and alert responses in [`OPERATIONS.md`](OPERATIONS.md).
 | `LOG_FORMAT` | `text` | `json`: one JSON object per log line (app, uvicorn, one line per request with `request_id`, `status`, `duration_ms`, `user_id`; job start/done/failed/stopped with timings). Responses carry `X-Request-ID`. |
 | `LOG_LEVEL` | `INFO` | Root log level in JSON mode. |
 | `LOG_REQUESTS` | auto | Request log lines: on in JSON mode, off in text mode; `1`/`0` forces it. |
-| `BACKUP_DIR` | empty | Folder the health check watches for `estimator-backup-*.tar.gz` and `last-run.json`. |
+| `BACKUP_DIR` | empty | Folder the health check watches for `estimator-backup-*.tar.gz` / `*.tar.gz.age` and `last-run.json`; the report says whether the newest is encrypted. |
 | `BACKUP_MAX_AGE_HOURS` | `26` | Warn when the newest backup is older (fail at 3×). |
 | `DISK_WARN_FREE_GB`, `DISK_FAIL_FREE_GB`, `DISK_WARN_FREE_PCT`, `DISK_FAIL_FREE_PCT` | `5`, `1`, `10`, `3` | Data-disk thresholds. |
 | `QUEUE_WAIT_WARN_MINUTES`, `JOB_STUCK_MINUTES` | `15`, `120` | Analysis-queue warnings. |

@@ -6,7 +6,7 @@ import { Button, Field, Input } from '@/components/ui';
 import { useSetupFirstAdmin } from './api';
 import { FormError } from './AuthLayout';
 import { PasswordInput } from './PasswordInput';
-import { emailError, MIN_PASSWORD_LENGTH, passwordError } from './passwordRules';
+import { emailError, passwordError, passwordHint, usePasswordMinLength } from './passwordRules';
 
 export interface SetupFormProps {
   onDone?: () => void;
@@ -23,6 +23,7 @@ export interface SetupFormProps {
 /** Name, email and password of the first admin. Creating it signs you in. */
 export function SetupForm({ onDone, layout = 'card', id, onPendingChange }: SetupFormProps) {
   const setup = useSetupFirstAdmin();
+  const minLength = usePasswordMinLength();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -35,7 +36,7 @@ export function SetupForm({ onDone, layout = 'card', id, onPendingChange }: Setu
   const errors = {
     name: !name.trim() ? 'Enter your name.' : undefined,
     email: emailError(email),
-    password: passwordError(password),
+    password: passwordError(password, minLength),
     confirm: !confirm
       ? 'Enter the password again.'
       : confirm !== password
@@ -82,7 +83,7 @@ export function SetupForm({ onDone, layout = 'card', id, onPendingChange }: Setu
       </Field>
       <Field
         label="Password"
-        hint={`At least ${MIN_PASSWORD_LENGTH} characters. A short phrase works well.`}
+        hint={passwordHint(minLength)}
         error={showErrors ? errors.password : undefined}
       >
         <PasswordInput

@@ -29,6 +29,9 @@ class User(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     #: Set for accounts created or reset by an admin: the app asks for a new password after sign-in.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    #: Why the password must change: ``temporary`` (set by an admin) or ``policy`` (the password
+    #: no longer meets the password rules); None when it need not change.
+    password_change_reason: Mapped[Optional[str]] = mapped_column(String(16), default=None)
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[Optional[datetime]] = mapped_column(default=None)
     password_changed_at: Mapped[Optional[datetime]] = mapped_column(default=None)
