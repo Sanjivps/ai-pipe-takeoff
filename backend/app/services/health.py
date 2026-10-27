@@ -39,7 +39,8 @@ log = logging.getLogger(__name__)
 
 _STARTED = STARTED
 _RANK = {"ok": 0, "warn": 1, "fail": 2}
-BACKUP_GLOB = "estimator-backup-*.tar.gz"
+#: Plain and age-encrypted archives (deploy/backup/backup-loop.sh, scripts/backup.py).
+BACKUP_GLOBS = ("estimator-backup-*.tar.gz", "estimator-backup-*.tar.gz.age")
 BACKUP_STATUS_FILE = "last-run.json"
 _last_alerts: list[str] = []
 
@@ -146,7 +147,7 @@ def check_backups(s: OpsSettings) -> HealthCheck:
     folder = Path(s.BACKUP_DIR).expanduser()
     if not folder.is_dir():
         return HealthCheck(status="fail", detail=f"Backup folder {folder} is missing", data={"monitored": True})
-    archives = sorted(folder.glob(BACKUP_GLOB), key=lambda p: p.stat().st_mtime, reverse=True)
+    archives = sorted((p for g in BACKUP_GLOBS for p in folder.glob(g)), key=lambda p: p.stat().st_mtime, reverse=True)
     status_file = _read_status(folder / BACKUP_STATUS_FILE)
     data: dict[str, Any] = {"monitored": True, "count": len(archives), "max_age_h": s.BACKUP_MAX_AGE_HOURS}
     if status_file:
@@ -157,7 +158,9 @@ def check_backups(s: OpsSettings) -> HealthCheck:
         return HealthCheck(status=status, detail="No backup has been made yet", data=data)
     newest = archives[0]
     age_h = (time.time() - newest.stat().st_mtime) / 3600
-    data.update(newest=newest.name, age_h=round(age_h, 1), size_mb=round(newest.stat().st_size / 1024**2, 1))
+    encrypted = newest.name.endswith(".age")
+    data.update(newest=newest.name, age_h=round(age_h, 1), size_mb=round(newest.stat().st_size / 1024**2, 1),
+                encrypted=encrypted)
     problems: list[tuple[CheckStatus, str]] = []
     if age_h > 3 * s.BACKUP_MAX_AGE_HOURS:
         problems.append(("fail", f"the newest backup is {age_h:.0f} h old"))
@@ -173,7 +176,9 @@ def check_backups(s: OpsSettings) -> HealthCheck:
     offsite = status_file.get("offsite")
     where = {"ok": ", copied off-site", "skipped": ", no off-site copy configured",
              "empty": ", not copied off-site: nothing in the install yet"}.get(str(offsite), "")
-    return HealthCheck(status="ok", detail=f"Newest backup {age_h:.1f} h old ({len(archives)} kept{where})", data=data)
+    sealed = "encrypted" if encrypted else "not encrypted"
+    return HealthCheck(status="ok", detail=f"Newest backup {age_h:.1f} h old, {sealed} ({len(archives)} kept{where})",
+                       data=data)
 
 
 def check_ai(_: OpsSettings) -> HealthCheck:

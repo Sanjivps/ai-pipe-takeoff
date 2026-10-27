@@ -87,6 +87,15 @@ if args[:1] == ["compose"]:
         sys.stdin.read()
         if "once" in rest and Path(root, "..", "FAIL_BACKUP").exists():
             sys.exit(1)
+        if "age-keygen" in rest:
+            pub = "age1" + "q" * 58
+            if "-y" in rest:
+                print(pub)
+            else:
+                print("# created: 2026-10-27T00:00:00Z\n# public key: " + pub + "\nAGE-SECRET-KEY-1" + "X" * 58)
+        if any("backup.py verify" in a for a in rest) and Path(root, "..", "FAIL_VERIFY").exists():
+            print("error: This key cannot open the backup", file=sys.stderr)
+            sys.exit(1)
     save()
     sys.exit(0)
 if args[:1] == ["inspect"]:
@@ -194,6 +203,17 @@ def server(tmp_path):
         @staticmethod
         def fail_backup() -> None:
             (tmp_path / "FAIL_BACKUP").touch()
+
+        @staticmethod
+        def fail_verify() -> None:
+            (tmp_path / "FAIL_VERIFY").touch()
+
+        @staticmethod
+        def key_file() -> Path:
+            key = tmp_path / "backup key.txt"  # a space in the path, on purpose
+            key.write_text("AGE-SECRET-KEY-1" + "X" * 58 + "\n")
+            key.chmod(0o600)
+            return key
 
     return Server
 
@@ -448,3 +468,77 @@ def test_rollback_after_an_upgrade_stopped_mid_build_puts_the_code_back(server):
     assert run.returncode == 0, run.stdout + run.stderr
     assert "nothing to roll back" in run.stdout
     assert server.at() == "v1.1.0"  # the code the running image was built from
+
+
+# ------------------------------------------------------------------------ encrypted backups
+
+ENCRYPTED = "estimator-backup-20261027-023000.tar.gz.age"
+PUB = "age1" + "q" * 58
+
+
+def test_restore_of_an_encrypted_backup_needs_the_key(server):
+    run = server.ctl("restore", ENCRYPTED, input="RESTORE\n")
+    assert run.returncode != 0 and "--identity <key file>" in run.stderr
+    assert not any("backup-loop" in c or "backup.py" in c or " stop " in c for c in server.calls())
+    run = server.ctl("restore", ENCRYPTED, "--identity", str(server.root / "nope.txt"), input="RESTORE\n")
+    assert run.returncode != 0 and "key file" in run.stderr and "not found" in run.stderr
+    assert not any("backup.py" in c for c in server.calls())
+
+
+def test_restore_checks_the_key_first_then_mounts_it_read_only(server):
+    key = server.key_file()
+    run = server.ctl("restore", ENCRYPTED, "--identity", str(key), input="RESTORE\n")
+    assert run.returncode == 0, run.stdout + run.stderr
+    calls = server.calls()
+    mount = f"-v {key}:/run/estimator-backup-key:ro"
+    check = _index(calls, "scripts/backup.py verify")
+    assert mount in calls[check] and "--user root" in calls[check]
+    assert "--identity /run/estimator-backup-key" in calls[check]
+    assert check < _index(calls, "estimator-backup-loop once") < _index(calls, "scripts/backup.py restore")
+    restore = calls[_index(calls, "scripts/backup.py restore")]
+    assert mount in restore and "--identity /run/estimator-backup-key" in restore
+    assert f"Restored {ENCRYPTED}" in run.stdout
+
+
+def test_a_key_that_does_not_open_the_backup_changes_nothing(server):
+    server.fail_verify()
+    run = server.ctl("restore", ENCRYPTED, "--identity", str(server.key_file()), input="RESTORE\n")
+    assert run.returncode != 0 and "nothing was changed" in run.stderr
+    calls = server.calls()
+    assert not any("backup-loop once" in c or "backup.py restore" in c or " stop " in c for c in calls)
+
+
+def test_verify_checks_a_backup_without_restoring(server):
+    run = server.ctl("verify", "estimator-backup-20261021-023000.tar.gz")
+    assert run.returncode == 0, run.stdout + run.stderr
+    (call,) = [c for c in server.calls() if "backup.py verify" in c]
+    assert "--identity" not in call and "--user root" not in call
+    assert server.ctl("verify", ENCRYPTED).returncode != 0
+    run = server.ctl("verify", ENCRYPTED, f"--identity={server.key_file()}")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "--identity /run/estimator-backup-key" in [c for c in server.calls() if "backup.py verify" in c][-1]
+    assert not any("backup.py restore" in c or " stop " in c for c in server.calls())
+
+
+def test_backup_key_new_writes_a_private_file_and_prints_the_public_key(server, tmp_path):
+    out = tmp_path / "client-key.txt"
+    run = server.ctl("backup-key", "new", str(out))
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert out.read_text().splitlines()[-1].startswith("AGE-SECRET-KEY-1")
+    assert (out.stat().st_mode & 0o777) == 0o600
+    assert f"Public key: {PUB}" in run.stdout and "BACKUP_AGE_RECIPIENTS" in run.stdout
+    assert PUB not in run.stderr and "AGE-SECRET-KEY" not in run.stdout  # the secret stays in the file
+    again = server.ctl("backup-key", "new", str(out))
+    assert again.returncode != 0 and "exists" in again.stderr
+
+
+def test_backup_key_check_compares_with_deploy_env(server):
+    key = server.key_file()
+    run = server.ctl("backup-key", "check", str(key))
+    assert run.returncode != 0 and "NOT in BACKUP_AGE_RECIPIENTS" in run.stderr
+    with (server.root / "deploy" / ".env").open("a") as f:
+        f.write(f"BACKUP_AGE_RECIPIENTS=age1{'p' * 58},{PUB}\n")
+    run = server.ctl("backup-key", "check", str(key))
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert f"OK: {PUB}" in run.stdout
+    assert any("-v " + str(key) + ":/run/estimator-backup-key:ro" in c and "age-keygen" in c for c in server.calls())

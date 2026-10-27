@@ -95,6 +95,8 @@ docker_job() {
       sleep 2
     done
     docker exec "$name" python -c "import json, urllib.request; r = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health?deep=1', timeout=20)); assert r['checks']['database']['status'] == 'ok' and r['checks']['ocr']['status'] == 'ok', r; print('image healthy')"
+    # Encrypted backups: age is in the image; a key pair, an encrypted backup, a check with the key.
+    docker exec "$name" sh -c 'age-keygen -o /tmp/key.txt 2>/dev/null && BACKUP_AGE_RECIPIENTS="$(age-keygen -y /tmp/key.txt)" python scripts/backup.py backup --out /tmp/e --verify >/dev/null && python scripts/backup.py verify /tmp/e/estimator-backup-*.tar.gz.age --identity /tmp/key.txt'
   )
 }
 

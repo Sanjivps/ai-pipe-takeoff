@@ -280,5 +280,7 @@ jobs:
           docker exec est python -m app.db check
           docker exec -e BACKUP_DIR=/tmp/b est estimator-backup-loop once
           docker exec est sh -c 'cat /tmp/b/last-run.json && ls /tmp/b/estimator-backup-*.tar.gz'
+          # Encrypted backups: age is in the image; a key pair, an encrypted backup, a check with the key.
+          docker exec est sh -c 'age-keygen -o /tmp/key.txt 2>/dev/null && BACKUP_AGE_RECIPIENTS="$(age-keygen -y /tmp/key.txt)" python scripts/backup.py backup --out /tmp/e --verify && python scripts/backup.py verify /tmp/e/estimator-backup-*.tar.gz.age --identity /tmp/key.txt'
           docker logs est 2>&1 | tail -20
           docker rm -f est

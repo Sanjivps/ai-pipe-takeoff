@@ -300,7 +300,7 @@ CURATED: list[tuple[str, str, str, str]] = [
     ("PostgreSQL client tools (pg_dump, psql)", "Docker image (Debian package, used by backups)", "PostgreSQL",
      "https://www.postgresql.org/about/licence/"),
     ("rclone", "Docker image (Debian package, optional off-site backup copy)", "MIT", "https://rclone.org/licence/"),
-    ("age", "Docker image (Debian package, encrypts backups when BACKUP_AGE_RECIPIENTS is set)", "BSD-3-Clause",
+    ("age", "Docker image (Debian package, encrypts backups when BACKUP_AGE_RECIPIENTS is set)", "BSD-3-Clause AND MIT",
      "https://github.com/FiloSottile/age/blob/main/LICENSE"),
     ("tzdata (IANA time zone database)", "Docker image (Debian package, DISPLAY_TIMEZONE)", "Public-Domain",
      "https://www.iana.org/time-zones"),

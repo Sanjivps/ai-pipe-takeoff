@@ -13,7 +13,17 @@
 #   deploy/ctl.sh backups            list the backups on the server
 #   deploy/ctl.sh offsite            list the archives on the off-site remote (names, sizes, dates)
 #   deploy/ctl.sh fetch <archive>    copy an archive back from the off-site remote
-#   deploy/ctl.sh restore <archive>  replace ALL data with a backup (asks first; backs up first)
+#   deploy/ctl.sh verify <archive> [--identity <key file>]
+#                                    check a backup without restoring it (an encrypted
+#                                    .tar.gz.age needs the private key)
+#   deploy/ctl.sh restore <archive> [--identity <key file>]
+#                                    replace ALL data with a backup (checks it and the key,
+#                                    asks, backs up the current data first)
+#   deploy/ctl.sh backup-key new [<file>]  make a backup encryption key pair: writes the
+#                                    private key to <file> (keep it OFF the server) and prints
+#                                    the public key for BACKUP_AGE_RECIPIENTS
+#   deploy/ctl.sh backup-key check <key file>  is this private key's public key in
+#                                    BACKUP_AGE_RECIPIENTS (deploy/.env)?
 #   deploy/ctl.sh upgrade [<tag>]    backup, check out the latest release tag (or <tag>), rebuild,
 #                                    restart; keeps the old image (--no-checkout: rebuild as is;
 #                                    --force: even while analyses run, or the rolled-back version)
@@ -47,6 +57,39 @@ prev_image() {
 }
 # Untagged leftovers of this app's own builds only (the Dockerfile labels every image), never
 # other projects' images on the same host.
+# An absolute path to an existing key file, for mounting into a one-off container.
+key_path() {
+    [ -f "$1" ] || die "key file $1 not found"
+    echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+}
+# The archive name and --identity of verify / restore: sets archive and key.
+parse_archive_args() {
+    local usage="$1"; shift
+    archive="" key=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --identity) [ $# -ge 2 ] || die "$usage"; key="$(key_path "$2")"; shift ;;
+            --identity=*) key="$(key_path "${1#--identity=}")" ;;
+            -*) die "$usage" ;;
+            *) [ -z "$archive" ] || die "$usage"; archive="$(basename "$1")" ;;
+        esac
+        shift
+    done
+    [ -n "$archive" ] || die "$usage"
+    set_key_opts
+    case "$archive" in
+        *.tar.gz.age)
+            [ -n "$key" ] || die "$archive is encrypted: add --identity <key file> (the private key the client keeps, AGE-SECRET-KEY-1...)" ;;
+    esac
+}
+KEY_IN_CONTAINER=/run/estimator-backup-key
+key=""
+key_opts=()
+# docker compose run options that make the key readable in the container (as root: the key
+# file is normally readable by its owner only), and the matching backup.py option.
+set_key_opts() { key_opts=(); [ -z "$key" ] || key_opts=(--user root -v "$key:$KEY_IN_CONTAINER:ro"); }
+key_arg() { [ -z "$key" ] || printf -- '--identity %s' "$KEY_IN_CONTAINER"; }
+
 prune_old_images() { docker image prune -f --filter "label=org.opencontainers.image.title=Estimator" >/dev/null || true; }
 
 wait_healthy() {
@@ -242,14 +285,61 @@ case "$cmd" in
         [ -n "$remote" ] || die "RCLONE_REMOTE is not set in deploy/.env"
         run_once --entrypoint rclone backup -q copy "$remote/$1" /backups/
         ;;
+    verify)
+        parse_archive_args "usage: ctl.sh verify <archive name in the backups volume> [--identity <key file>]" "$@"
+        run_once ${key_opts[@]+"${key_opts[@]}"} --entrypoint sh backup -c "test -f '/backups/$archive' && python scripts/backup.py verify '/backups/$archive' $(key_arg)" \
+            || die "$archive did not pass the check (message above; 'deploy/ctl.sh backups' lists the archives)"
+        ;;
+    backup-key)
+        sub="${1:-}"; shift || true
+        case "$sub" in
+            new)
+                [ $# -le 1 ] || die "usage: ctl.sh backup-key new [<file>]"
+                out="${1:-estimator-backup-key-$(date -u +%Y%m%d-%H%M%S).txt}"
+                [ ! -e "$out" ] || die "$out exists: choose another file name"
+                (umask 077 && run_once --entrypoint age-keygen backup > "$out") || { rm -f "$out"; die "age-keygen failed"; }
+                public="$(sed -n 's/^# public key: //p' "$out")"
+                [ -n "$public" ] || { rm -f "$out"; die "age-keygen gave no key"; }
+                echo "Private key written to $out (readable by you only)."
+                echo "  1. Store it where the business keeps its secrets (password manager, safe), in TWO places."
+                echo "     Without it no encrypted backup can be restored, by anyone."
+                echo "  2. Delete it from this server once stored:  shred -u $out"
+                echo "  3. Add the public key to BACKUP_AGE_RECIPIENTS in deploy/.env (space separated; keep an"
+                echo "     older key there until its backups have expired), then: deploy/ctl.sh up backup"
+                echo
+                echo "Public key: $public"
+                ;;
+            check)
+                [ $# -eq 1 ] || die "usage: ctl.sh backup-key check <key file>"
+                key="$(key_path "$1")"
+                set_key_opts
+                public="$(run_once "${key_opts[@]}" --entrypoint age-keygen backup -y "$KEY_IN_CONTAINER")" \
+                    || die "$1 is not an age private key (AGE-SECRET-KEY-1...)"
+                configured="$(env_value BACKUP_AGE_RECIPIENTS | tr ', ' '\n\n')"
+                if printf '%s\n' "$configured" | grep -qx -- "$public"; then
+                    echo "OK: $public is in BACKUP_AGE_RECIPIENTS: this key opens the backups made from now on."
+                else
+                    echo "This key's public key ($public) is NOT in BACKUP_AGE_RECIPIENTS (deploy/.env)." >&2
+                    echo "It cannot open backups made now; it may still open older ones." >&2
+                    exit 1
+                fi
+                ;;
+            *) die "usage: ctl.sh backup-key new [<file>] | backup-key check <key file>" ;;
+        esac
+        ;;
     restore)
-        [ $# -eq 1 ] || die "usage: ctl.sh restore <archive name in the backups volume>"
-        archive="$(basename "$1")"
+        parse_archive_args "usage: ctl.sh restore <archive name in the backups volume> [--identity <key file>]" "$@"
         run_once --entrypoint sh backup -c "test -f '/backups/$archive'" \
             || die "/backups/$archive not found (deploy/ctl.sh backups lists them; fetch one from off-site first)"
+        if [ -n "$key" ]; then
+            # A wrong key or a damaged file should cost nothing: check before stopping anything.
+            echo "Checking $archive with the key ..."
+            run_once "${key_opts[@]}" --entrypoint sh backup -c "python scripts/backup.py verify '/backups/$archive' $(key_arg)" \
+                || die "$archive cannot be restored with this key (message above): nothing was changed"
+        fi
         echo "This REPLACES all current data (projects, drawings, accounts) with $archive."
         case "$archive" in
-            *-empty.tar.gz) echo "warning: $archive is the backup of an EMPTY install (no projects, at most one account)." >&2 ;;
+            *-empty.tar.gz|*-empty.tar.gz.age) echo "warning: $archive is the backup of an EMPTY install (no projects, at most one account)." >&2 ;;
         esac
         answer=""
         read -r -p "Type RESTORE to continue: " answer || true
@@ -270,8 +360,8 @@ case "$cmd" in
         # As root: restore stages files inside /data (cheap renames, checks free space first); then
         # hands them back. On failure bring the site back up (the archive is verified before
         # anything is touched, so that is normally the pre-restore data).
-        if ! run_once --user root app \
-            sh -c "python scripts/backup.py restore '/backups/$archive' --force && chown -R estimator:estimator /data"; then
+        if ! run_once --user root ${key_opts[@]+"${key_opts[@]}"} app \
+            sh -c "python scripts/backup.py restore '/backups/$archive' --force $(key_arg) && chown -R estimator:estimator /data"; then
             echo "error: restore failed; restarting the site (safety backup: see 'deploy/ctl.sh backups')" >&2
             compose up -d
             wait_healthy || true
