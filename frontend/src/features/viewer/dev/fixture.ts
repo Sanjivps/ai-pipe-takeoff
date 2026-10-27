@@ -1086,6 +1086,7 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
     fittings: plan.fittings,
     fixtures: plan.fixtures,
     style_stats: styleStatsFor(plan.pipes),
+    diagram_items: [],
   });
   details.set(rasterSheet.id, {
     sheet: rasterSheet,
@@ -1093,6 +1094,7 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
     fittings: [],
     fixtures: [],
     style_stats: [],
+    diagram_items: [],
   });
   details.set(legendSheet.id, {
     sheet: legendSheet,
@@ -1100,6 +1102,7 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
     fittings: [],
     fixtures: [],
     style_stats: [],
+    diagram_items: [],
   });
 
   const symbols = new Map<string, { type: string; bbox: BBox }[]>();
@@ -1137,6 +1140,7 @@ export function buildDevDataset({ stress = false }: { stress?: boolean } = {}): 
       fittings: tiles.flatMap((t) => t.fittings),
       fixtures: tiles.flatMap((t) => t.fixtures),
       style_stats: styleStatsFor(tiles.flatMap((t) => t.pipes)),
+      diagram_items: [],
     });
   }
 

@@ -4,8 +4,12 @@
  * An item needs review until the estimator verifies it, when it is:
  *  - a pipe without a size, or
  *  - a pipe or fitting with an unclassified (UNKNOWN) system, or
+ *  - a fitting without a size (its takeoff line cannot be bought; a riser mark with no size
+ *    gives vertical pipe with no size), or
  *  - any detection with confidence below `LOW_CONFIDENCE`, or
- *  - a detected pipe whose size was inferred rather than read from a label, or
+ *  - a detected pipe whose size was inferred rather than read from a label (from a sibling
+ *    branch, the fixture schedule, the hot / cold partner, the fixture's typical connection or
+ *    the main it branches from), or
  *  - a detected pipe whose drawn size differs from the fixture connection schedule
  *    (backend `schedule_check`; the reason is in its notes) while it is unedited or still
  *    drawn at that size: changing the size resolves it, an edit of only the system does not.
@@ -155,8 +159,14 @@ export const isSuggestion = (item: { source: string; status: string }): boolean 
 
 const isUnknownSystem = (s: string | null | undefined) => !s || s.toUpperCase() === UNKNOWN_SYSTEM;
 
-/** Detection notes such as "size from an identical labeled branch". */
-const INFERRED_SIZE = /\bsize from\b/i;
+/**
+ * Detection notes of an inferred size (backend `pipe_network`, same pattern as `_INFERRED_SIZE`
+ * in `app/takeoff/compute.py`): "size from an identical labeled branch", "size from the fixture
+ * connection schedule (LV)", "size of the matching hot/cold connection at the same fixture",
+ * "typical WC connection size (not labeled)", "size assumed (not labeled): no larger than the
+ * pipe it branches from".
+ */
+const INFERRED_SIZE = /\bsize (?:from|of the matching|assumed)\b|\bconnection size \(not labeled\)/i;
 
 /** The size of a detected pipe was inferred (from a sibling branch, a schedule, ...). */
 export const hasInferredSize = (pipe: Pick<PipeOut, 'source' | 'size_in' | 'notes'>): boolean =>
@@ -212,6 +222,8 @@ export function reviewReasons(entry: AnyItem): ReviewReason[] {
     }
     case 'fitting':
       if (isUnknownSystem(entry.item.system)) reasons.push('unknown-system');
+      // Not blocking: a fitting drawn without a size can be accepted as drawn.
+      if (entry.item.size_in == null && entry.item.size2_in == null) reasons.push('no-size');
       break;
     case 'fixture':
       if (entry.item.type === 'other') reasons.push('unknown-type');

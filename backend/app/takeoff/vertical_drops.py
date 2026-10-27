@@ -43,7 +43,7 @@ from app.schemas_risers import VerticalHeights
 from app.systems import FIXTURE_TYPES, RISER_TYPE, SYSTEMS, size_label
 
 __all__ = ["DEFAULTS", "FITTING_BASIS", "ROUGH_IN", "DropResult", "diagram_vertical", "diagrams_carry_vertical", "drop_lines",
-           "is_drop_line", "single_storey"]
+           "is_drop_line", "review_items", "review_items_by_sheet", "single_storey"]
 
 Resolve = Callable[[str, Optional[float], Optional[str]], tuple[Optional[str], float, Optional[float]]]
 
@@ -460,15 +460,41 @@ def _vtr_lines(ctx: Any, vtrs: dict[tuple, tuple[float, FittingOut]]) -> list[Ta
     return out
 
 
-def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: Sequence[FittingOut],
-                    material: Callable[[str, Optional[float]], Optional[str]] = lambda _s, _z: None,
-                    unit_cost: Callable[[str], Optional[float]] = lambda _t: None,
-                    ) -> tuple[list[TakeoffLine], list[FittingOut]]:
-    """Fittings the pipe network found on the vertical lines read from the riser diagrams, named,
-    given a material and priced like plan fittings (``app.takeoff.compute.flow_fitting_name``: on
-    a stack a drainage tee is a sanitary tee, an elbow a bend; the material of the vertical pipe of
-    their system and size; the project's unit cost of their type)."""
-    from app.takeoff.compute import flow_fitting_name  # compute imports this module
+def review_items(fittings: Sequence[FittingOut], include_existing: bool) -> frozenset[str]:
+    """Ids of the riser-diagram items a single-storey takeoff counts (call it only on such a job,
+    :func:`single_storey`): the drop marks behind its vertical pipe and the riser-only fittings
+    (:func:`drop_lines`), existing ones only when existing work is included. ``fittings``: every
+    fitting of the sheet (or sheets) the diagrams are on.
+
+    Riser diagrams repeat the plans, so the review count leaves their items out; these are the
+    exception, because their quantities are in the takeoff (``app.takeoff.compute.counts_for_review``).
+    """
+    drops = [f for f in fittings if _is_drop(f)]
+    if not drops:
+        return frozenset()
+    marks = {f.id for f in drops if include_existing or not f.existing}
+    return frozenset(marks | set(_pick_riser_fittings(_chains(drops), fittings, include_existing)))
+
+
+def review_items_by_sheet(sheets: Sequence[SheetOut], fittings: Sequence[FittingOut], settings: ProjectSettings,
+                          on_sheets: Any, include_existing: bool) -> dict[str, frozenset[str]]:
+    """:func:`review_items` per sheet of ``on_sheets`` (ids), on a single-storey job only (``sheets``:
+    every sheet of the project, for its floor levels; ``fittings``: the project's fittings)."""
+    by_sheet: dict[str, list[FittingOut]] = defaultdict(list)
+    for f in fittings:
+        if f.sheet_id in on_sheets:
+            by_sheet[f.sheet_id].append(f)
+    with_drops = {sid for sid, fs in by_sheet.items() if any(_is_drop(f) for f in fs)}
+    if not with_drops or not single_storey(sheets, fittings, settings):
+        return {}
+    out = {sid: review_items(by_sheet[sid], include_existing) for sid in with_drops}
+    return {sid: ids for sid, ids in out.items() if ids}
+
+
+def _pick_riser_fittings(chains: dict[tuple, list[FittingOut]], fittings: Sequence[FittingOut],
+                         include_existing: bool) -> dict[str, FittingOut]:
+    """The fittings the pipe network found on the vertical lines read from the riser diagrams
+    that no plan shows (see the module docstring), by id."""
     by_view: dict[tuple, list[FittingOut]] = defaultdict(list)
     for f in fittings:
         if (f.type or "") in _FITTINGS and f.source != "manual" and f.view_id is not None:
@@ -499,11 +525,24 @@ def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: S
                 continue
             if f.type == "cross" and not any(abs(f.y - y) <= tol for y, _a in events):
                 continue  # a pipe crossing the drop, drawn through it
-            if f.existing and not ctx.include_existing:
+            if f.existing and not include_existing:
                 continue
             if any(abs(f.x - o.x) <= tol and abs(f.y - o.y) <= tol for o in picked.values() if o.sheet_id == f.sheet_id):
                 continue  # one fitting per spot
             picked[f.id] = f
+    return picked
+
+
+def _riser_fittings(ctx: Any, chains: dict[tuple, list[FittingOut]], fittings: Sequence[FittingOut],
+                    material: Callable[[str, Optional[float]], Optional[str]] = lambda _s, _z: None,
+                    unit_cost: Callable[[str], Optional[float]] = lambda _t: None,
+                    ) -> tuple[list[TakeoffLine], list[FittingOut]]:
+    """Fittings the pipe network found on the vertical lines read from the riser diagrams, named,
+    given a material and priced like plan fittings (``app.takeoff.compute.flow_fitting_name``: on
+    a stack a drainage tee is a sanitary tee, an elbow a bend; the material of the vertical pipe of
+    their system and size; the project's unit cost of their type)."""
+    from app.takeoff.compute import flow_fitting_name  # compute imports this module
+    picked = _pick_riser_fittings(chains, fittings, ctx.include_existing)
     groups: dict[tuple, list[FittingOut]] = defaultdict(list)
     for f in picked.values():
         groups[(f.type, (f.system or "UNKNOWN").upper(), f.size_in or None, f.size2_in or None, bool(f.existing))].append(f)

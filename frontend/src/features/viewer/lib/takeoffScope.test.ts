@@ -84,6 +84,25 @@ describe('countsInTakeoff', () => {
   });
 });
 
+describe('riser-diagram items the takeoff counts', () => {
+  it('puts the drop marks and riser-only fittings of a single-storey job in the queue', () => {
+    const views = [view(1), view(2, { kind: 'riser' })];
+    const drop = makeFitting({ type: 'riser', view_id: 2, confidence: 0.5 });
+    const riserOnly = makeFitting({ type: 'tee', view_id: 2, system: 'UNKNOWN' });
+    const repeat = makeFitting({ type: 'tee', view_id: 2, system: 'UNKNOWN' }); // shown on a plan
+    const scope = takeoffScope(views, undefined, false, [drop.id, riserOnly.id]);
+    const detail = makeSheetDetail({ fittings: [drop, riserOnly, repeat] });
+    const queue = buildReviewQueue(detail, 1000, (e) => countsInTakeoff(e, scope));
+    expect([...queue].sort()).toEqual([`fitting:${drop.id}`, `fitting:${riserOnly.id}`].sort());
+    expect(notCountedReason({ kind: 'fitting', item: riserOnly }, scope)).toBeNull();
+    expect(notCountedReason({ kind: 'fitting', item: repeat }, scope)).toMatch(/riser diagram/);
+    // without the server's list (an older server) the diagram repeats the plans, as before
+    expect(countsInTakeoff({ kind: 'fitting', item: riserOnly }, takeoffScope(views, undefined, false))).toBe(
+      false,
+    );
+  });
+});
+
 describe('notCountedReason', () => {
   it('says why a non-reference item is left out', () => {
     const scope = takeoffScope([], undefined, false);

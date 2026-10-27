@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from types import SimpleNamespace
 from typing import Any, Optional
 
 from sqlalchemy import func, select
@@ -29,6 +30,7 @@ from app.services import project_settings
 from app.services import risers as riser_store
 from app.services.scales import coerce_scale
 from app.services.stats import PipeFootage, pipe_footage, split_pipe, uncounted_views
+from app.takeoff import vertical_drops
 from app.takeoff.compute import ReviewScope, flagged_in_takeoff, review_scope
 
 
@@ -108,8 +110,9 @@ def sheet_counts(session: Session, sheet_ids: Sequence[str]) -> dict[str, SheetC
 _REVIEW_QUERIES = (
     ("pipe", select(Pipe.sheet_id, Pipe.status, Pipe.source, Pipe.confidence, Pipe.system, Pipe.size_in, Pipe.notes,
                     Pipe.view_id, Pipe.existing, Pipe.length_ft)),
-    ("fitting", select(Fitting.sheet_id, Fitting.status, Fitting.source, Fitting.confidence, Fitting.system,
-                       Fitting.view_id, Fitting.existing, Fitting.type)),
+    ("fitting", select(Fitting.sheet_id, Fitting.id, Fitting.status, Fitting.source, Fitting.confidence,
+                       Fitting.system, Fitting.size_in, Fitting.size2_in, Fitting.view_id, Fitting.existing,
+                       Fitting.type)),
     ("fixture", select(Fixture.sheet_id, Fixture.status, Fixture.source, Fixture.confidence, Fixture.type,
                        Fixture.view_id, Fixture.tag)),
 )
@@ -132,12 +135,48 @@ def review_scopes(session: Session, sheet_ids: Sequence[str]) -> dict[str, Revie
         )
     ):
         numbers[pid].append(number)
-    existing = {p.id: project_settings.load(p).include_existing
-                for p in session.scalars(select(Project).where(Project.id.in_(pids)))}
+    projects = {p.id: p for p in session.scalars(select(Project).where(Project.id.in_(pids)))}
+    existing = {pid: project_settings.load(p).include_existing for pid, p in projects.items()}
+    diagram = diagram_review_items(session, [r.id for r in rows], projects, existing)
     return {
-        r.id: review_scope(r.views or [], r.sheet_number, numbers[r.project_id], existing.get(r.project_id, False))
+        r.id: review_scope(r.views or [], r.sheet_number, numbers[r.project_id], existing.get(r.project_id, False),
+                           diagram.get(r.id, ()))
         for r in rows
     }
+
+
+def diagram_review_items(session: Session, sheet_ids: Sequence[str], projects: dict[str, Project],
+                         include_existing: dict[str, bool]) -> dict[str, frozenset[str]]:
+    """Sheet id -> the riser-diagram items the takeoff counts on it (``ReviewScope.diagram_items``:
+    on a single-storey job the drop marks behind its vertical pipe and the riser-only fittings,
+    :func:`app.takeoff.vertical_drops.review_items`), by the rule the takeoff uses. Only sheets
+    with drop marks have any; the project-wide floor levels decide whether the job is single-storey."""
+    marks = session.execute(
+        select(Fitting.sheet_id, Fitting.meta).where(Fitting.sheet_id.in_(list(sheet_ids)),
+                                                     Fitting.type == systems.RISER_TYPE)
+    ).all()
+    with_drops = {sid for sid, meta in marks
+                  if isinstance(meta, dict) and isinstance(meta.get("riser"), dict) and meta["riser"].get("kind") == "drop"}
+    if not with_drops:
+        return {}
+    sheet_project = dict(session.execute(select(Sheet.id, Sheet.project_id).where(Sheet.id.in_(list(with_drops)))).all())
+    out: dict[str, frozenset[str]] = {}
+    for pid in {sheet_project[sid] for sid in with_drops}:
+        project = projects.get(pid) or session.get(Project, pid)
+        if project is None:
+            continue
+        all_sheets = list(session.scalars(select(Sheet).where(Sheet.project_id == pid)))
+        context = [SimpleNamespace(id=sh.id, levels=riser_store.levels_out(sh)) for sh in all_sheets]
+        risers = [fitting_out(f) for f in session.scalars(
+            select(Fitting).where(Fitting.sheet_id.in_([sh.id for sh in all_sheets]), Fitting.type == systems.RISER_TYPE))]
+        settings = project_settings.load_effective(project)
+        if not vertical_drops.single_storey(context, risers, settings):  # type: ignore[arg-type]
+            continue
+        mine = [sid for sid in with_drops if sheet_project[sid] == pid]
+        fittings = [fitting_out(f) for f in session.scalars(select(Fitting).where(Fitting.sheet_id.in_(mine)))]
+        out.update(vertical_drops.review_items_by_sheet(context, fittings, settings, set(mine),  # type: ignore[arg-type]
+                                                        include_existing.get(pid, False)))
+    return out
 
 
 def _needs_review_count(scope: ReviewScope, pipes: Iterable[Pipe], fittings: Iterable[Fitting],
@@ -295,11 +334,12 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
     fixtures = list(
         session.scalars(select(Fixture).where(Fixture.sheet_id == sheet.id).order_by(Fixture.created_at, Fixture.id))
     )
+    scope = review_scopes(session, [sheet.id])[sheet.id]
     counts = SheetCounts(
         pipes=len(pipes),
         fittings=len(fittings),
         fixtures=len(fixtures),
-        needs_review=_needs_review_count(review_scopes(session, [sheet.id])[sheet.id], pipes, fittings, fixtures),
+        needs_review=_needs_review_count(scope, pipes, fittings, fixtures),
     )
     skip = uncounted_views(session, [sheet.id]).get(sheet.id, frozenset())
     footage = PipeFootage()
@@ -313,6 +353,7 @@ def sheet_detail(session: Session, sheet: Sheet) -> SheetDetail:
         fittings=[fitting_out(f) for f in fittings],
         fixtures=[fixture_out(f) for f in fixtures],
         style_stats=_style_stats_out(sheet.style_stats),
+        diagram_items=sorted(scope.diagram_items),
     )
 
 

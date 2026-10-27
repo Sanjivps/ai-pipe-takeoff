@@ -672,6 +672,13 @@ export interface SheetDetail {
   fittings: FittingOut[];
   fixtures: FixtureOut[];
   style_stats: StyleStatOut[];
+  /**
+   * Ids of items in the sheet's riser diagrams that the takeoff counts although those views
+   * repeat the plans (a single-storey job: the drop marks behind its vertical pipe and the
+   * riser-only fittings). Their review flags are items to review (backend
+   * `ReviewScope.diagram_items`). Empty on older servers.
+   */
+  diagram_items: string[];
 }
 
 export interface ReanalyzeRequest {

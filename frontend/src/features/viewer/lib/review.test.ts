@@ -37,6 +37,42 @@ describe('reviewReasons', () => {
     ]);
   });
 
+  it('flags every size the pipe network inferred, not only "size from" ones', () => {
+    // backend pipe_network's notes (app/takeoff/compute.py _INFERRED_SIZE reads the same)
+    for (const notes of [
+      'size from an identical labeled branch',
+      'size from the fixture connection schedule (LV)',
+      'size of the matching hot/cold connection at the same fixture',
+      'typical WC connection size (not labeled)',
+      'size assumed (not labeled): no larger than the pipe it branches from; system from the pipe it branches from',
+    ]) {
+      const item = makePipe({ size_in: 0.5, notes });
+      expect(reviewReasons({ kind: 'pipe', item })).toEqual(['inferred-size']);
+    }
+    // a label's leader note or the line weight are not an inferred size
+    for (const notes of [
+      "the label's leader points at a junction of several pipes: check which one it names",
+      'existing: drawn in the existing-work line weight',
+      'system from the pipe it branches from',
+    ])
+      expect(reviewReasons({ kind: 'pipe', item: makePipe({ notes }) })).toEqual([]);
+  });
+
+  it('flags a fitting without a size, but lets a verify accept it', () => {
+    const unsized = makeFitting({ type: 'tee', size_in: null, size2_in: null });
+    expect(reviewReasons({ kind: 'fitting', item: unsized })).toEqual(['no-size']);
+    expect(blockingReasons({ kind: 'fitting', item: unsized })).toEqual([]);
+    expect(reviewReasons({ kind: 'fitting', item: { ...unsized, status: 'verified' } })).toEqual(
+      [],
+    );
+    // a reducer read with only its second size has a size
+    const reducer = makeFitting({ type: 'reducer', size_in: null, size2_in: 1 });
+    expect(reviewReasons({ kind: 'fitting', item: reducer })).toEqual([]);
+    // a riser mark with no size gives vertical pipe with no size
+    const riser = makeFitting({ type: 'riser', size_in: null });
+    expect(reviewReasons({ kind: 'fitting', item: riser })).toEqual(['no-size']);
+  });
+
   it('names a fixture-schedule size mismatch as the reason, with the fixture and both sizes', () => {
     const item = makePipe({
       system: 'SAN',
