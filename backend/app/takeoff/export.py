@@ -328,10 +328,12 @@ def _yes(flag: bool) -> Optional[str]:
 # size(s), material and the existing flag. Fittings and fixtures are named in words (Fitting,
 # Fixture); the machine type code (elbow_90) is only on the Items tab ("Item Type").
 #
-# Column order is kept from export to export, so a spreadsheet that reads a tab's columns by
-# position keeps working: a new column goes after the existing ones (Material and Needs Data
-# on Fittings, Sub-category on Fixtures came after Sheets / Basis). Only columns that are left
-# out (cost columns without pricing, an empty Basis or Needs Data) move the ones after them.
+# Column order: the columns of the exports before 1.0 come first, in their order; a new column
+# goes after them, so a spreadsheet that reads a tab's columns by position keeps working. On
+# every tab the columns that are always there come before Basis and Needs Data, which appear
+# only when a line of the tab has one (always last), so the positions of the others do not
+# depend on the project. Without pricing the cost columns are left out, which moves the
+# columns after them (the same in every project).
 _PIPE_COLS: tuple[_Col, ...] = (
     _Col("System", lambda ln: ln.system_name or ln.system, system_fill=True),
     _Col("System Code", lambda ln: ln.system, width=11),
@@ -362,8 +364,8 @@ _FITTING_COLS: tuple[_Col, ...] = (
     _Col("Unit Cost ($)", lambda ln: ln.unit_cost, _FMT_MONEY, width=13),
     _Col("Extended ($)", lambda ln: ln.extended_cost, _FMT_MONEY, width=14, total=True),
     _Col("Sheets", _sheets_text),
-    _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # couplings: sticks + fitting ends per material rule
     _Col("Material", lambda ln: ln.material),
+    _Col("Basis", lambda ln: getattr(ln, "basis", None)),  # couplings: sticks + fitting ends per material rule
     _Col("Needs Data", lambda ln: getattr(ln, "needs_data", None)),
 )
 
