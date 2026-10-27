@@ -151,9 +151,11 @@ PY
 }
 
 build() {
-    local rev
+    local rev release
     rev="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    APP_REVISION="$rev" compose build app
+    # The version the app reports: the release tag (v1.0.1), or how far past one (v1.0.1-3-g...).
+    release="$(git -C "$ROOT" describe --tags --match 'v[0-9]*' 2>/dev/null || true)"
+    APP_REVISION="$rev" APP_RELEASE="$release" compose build app
 }
 
 # --- releases (git tags vMAJOR.MINOR.PATCH on the checkout in $ROOT) -------------------------
