@@ -112,7 +112,7 @@ overall: OK  (version 1.0.0, up 0.4 h)
   disk      ok    71.3 GB free (89%) on the data disk
   ocr       ok    OCR engine and 3 models present
   jobs      ok    0 running, 0 queued, 0 failed in the last 24 h
-  backups   ok    Newest backup 0.4 h old (1 kept, copied off-site)
+  backups   ok    Newest backup 0.4 h old, encrypted (1 kept, copied off-site)
   ai        ok    AI assists off (no_key)
   auth      ok    Sign-in with user accounts
 ```
