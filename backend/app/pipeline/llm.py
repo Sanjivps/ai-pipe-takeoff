@@ -1236,7 +1236,8 @@ _FIXTURE_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("BOTTLE FILL", "drinking_fountain"), ("SHOWER", "shower"), ("BATHTUB", "bathtub"), ("BATH TUB", "bathtub"),
     ("WATER HEATER", "water_heater"), ("EXPANSION TANK", "expansion_tank"), ("HOSE BIBB", "hose_bibb"),
     ("WALL HYDRANT", "hose_bibb"), ("ROOF DRAIN", "roof_drain"), ("OVERFLOW DRAIN", "roof_drain"),
-    ("TRAP PRIMER", "trap_primer"), ("BACKFLOW", "backflow_preventer"), ("DOUBLE CHECK", "backflow_preventer"),
+    ("TRAP PRIMER", "trap_primer"), ("HAMMER ARREST", "arrester"), ("SHOCK ARREST", "arrester"),
+    ("BACKFLOW", "backflow_preventer"), ("DOUBLE CHECK", "backflow_preventer"),
     ("REDUCED PRESSURE", "backflow_preventer"), ("MIXING VALVE", "mixing_valve"), ("RECIRC", "pump"),
     ("PUMP", "pump"), ("CIRCULATOR", "pump"), ("HUMIDIFIER", "humidifier"), ("SINK", "sink"),
 )
@@ -1341,7 +1342,7 @@ Drawing conventions you know:
 - Piping system codes and the label abbreviations that map to them:
 {systems}
   W and S both mean sanitary waste; T / TP (trap primer) is cold water; CWS/CWR are condenser water, never domestic CW.
-- Fixture and equipment tags appear in ovals, circles or hexagons (WC, LV, FD, WCO, EWC, JS, SINK, WH, ET, HU, RP, TS, TMV, DCV); numbered variants such as WC-1 or P-1 refer to schedule rows. WHA (water hammer arrester), TS (time switch) and RTU / AHU / EF (HVAC equipment) tags are not plumbing fixtures: use fixture type "other" for them. RP may be a reduced-pressure backflow preventer or a recirculation pump; let the fixture schedule decide. Fixture type codes:
+- Fixture and equipment tags appear in ovals, circles or hexagons (WC, LV, FD, WCO, EWC, JS, SINK, WH, ET, HU, RP, TS, TMV, DCV); numbered variants such as WC-1 or P-1 refer to schedule rows. WHA (water hammer arrester) is fixture type "arrester"; TS (time switch) and RTU / AHU / EF (HVAC equipment) tags are not plumbing fixtures: use fixture type "other" for them. RP may be a reduced-pressure backflow preventer or a recirculation pump; let the fixture schedule decide. Fixture type codes:
 {fixtures}
 - Vent piping is usually dashed; water and waste piping solid and heavier; architectural background thin and light. Keyed-note numbers in circles or hexagons, revision clouds, delta triangles, grid bubbles and room tags are not pipes or fixtures.
 - Sheets carry plan views with a scale such as 1/4" = 1'-0" and isometric riser diagrams marked SCALE: NONE or NTS.

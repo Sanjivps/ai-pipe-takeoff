@@ -62,6 +62,7 @@ export const FALLBACK_FIXTURE_TYPES: readonly FixtureTypeMeta[] = [
   },
   { code: 'roof_drain', name: 'Roof drain', tags: ['RD', 'OD', 'ORD'], systems: ['STORM'] },
   { code: 'trap_primer', name: 'Trap primer', tags: ['TP', 'TPV'], systems: ['CW'] },
+  { code: 'arrester', name: 'Water hammer arrester', tags: [], systems: ['CW', 'HW'] },
   {
     code: 'backflow_preventer',
     name: 'Backflow preventer',

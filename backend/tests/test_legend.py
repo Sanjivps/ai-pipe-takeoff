@@ -169,7 +169,8 @@ def test_classify_system_text_abbreviation_mode(text, expected):
         ("HUMIDIFIER", "humidifier"),
         ("BALL VALVE", "valve"),
         ("CHECK VALVE", "valve"),
-        ("WATER HAMMER ARRESTER", None),
+        ("WATER HAMMER ARRESTER", "arrester"),
+        ("SHOCK ARRESTOR, PDI SIZE B", "arrester"),
         # fire protection is out of the plumbing takeoff's scope
         ("FIRE PUMP TEST HEADER", None),
         ("FIRE DEPARTMENT CONNECTION", None),
@@ -391,7 +392,7 @@ def test_paragraph_tag_list(schedule_tags):
     assert schedule_tags["DCV"].description == "DOUBLE CHECK VALVE BACKFLOW PREVENTER"
     assert schedule_tags["TP"].fixture_type == "trap_primer"
     assert schedule_tags["TS"].fixture_type == "other"
-    assert schedule_tags["WHA"].fixture_type == "other"
+    assert schedule_tags["WHA"].fixture_type == "arrester"
     # tags already known from a table keep their connections
     assert schedule_tags["WC"].connections == {"CW": 1.25, "SAN": 4.0, "VENT": 3.0}
 
