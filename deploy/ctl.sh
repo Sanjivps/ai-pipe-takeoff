@@ -94,17 +94,44 @@ key_arg() { [ -z "$key" ] || printf -- '--identity %s' "$KEY_IN_CONTAINER"; }
 # other projects' images on the same host.
 prune_old_images() { docker image prune -f --filter "label=org.opencontainers.image.title=Estimator" >/dev/null || true; }
 
+# Seconds to wait for the app to report healthy (ESTIMATOR_HEALTH_WAIT_S; 5 minutes).
+HEALTH_WAIT_S="${ESTIMATOR_HEALTH_WAIT_S:-300}"
 wait_healthy() {
-    local id state
-    for _ in $(seq 1 60); do
+    local id state tries i
+    tries=$(( HEALTH_WAIT_S / 5 )); [ "$tries" -ge 1 ] || tries=1
+    for i in $(seq 1 "$tries"); do
         id="$(compose ps -q app 2>/dev/null || true)"
         state="$( [ -n "$id" ] && docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null || echo starting)"
         [ "$state" = "healthy" ] && { echo "app is healthy"; return 0; }
-        sleep 5
+        [ "$i" -ge "$tries" ] || sleep 5
     done
-    echo "app did not become healthy within 5 minutes; recent logs:" >&2
+    echo "app did not become healthy within $(( tries * 5 )) seconds; recent logs:" >&2
     compose logs --tail 60 app >&2 || true
     return 1
+}
+# 'compose up -d': a failure here (the services that wait for a healthy app give up) must not
+# end the script before wait_healthy prints the app's logs and what to do next.
+start_services() {
+    compose up -d "$@" || echo "warning: 'docker compose up' reported a problem; checking the app ..." >&2
+}
+
+# --- database revisions (rollback across a migration) ----------------------------------------
+# The newest migration image $1 knows (empty when it cannot say).
+image_db_head() {
+    docker run --rm --entrypoint python "$1" -c 'from app import db; print(db.head_revision())' 2>/dev/null \
+        | tail -n 1 || true
+}
+# The database's revision, read with the installed image (empty when it cannot say).
+db_revision() {
+    run_once app python -c 'from app import db; print(db.current_revision() or "")' 2>/dev/null | tail -n 1 || true
+}
+# The newest backup taken before an upgrade (its name in the backups volume), or a placeholder.
+newest_pre_upgrade() {
+    local name
+    name="$(run_once --entrypoint sh backup -c 'ls -t /backups/*-pre-upgrade.tar.gz* 2>/dev/null | head -n 1' 2>/dev/null \
+        | tail -n 1 || true)"
+    name="${name##*/}"
+    echo "${name:-<the newest estimator-backup-...-pre-upgrade archive: deploy/ctl.sh backups>}"
 }
 
 deep_health() {
@@ -260,9 +287,13 @@ case "$cmd" in
             guard_running_jobs "$force" "ctl.sh up"
         fi
         if [ ${#services[@]} -gt 0 ]; then
-            compose up -d --no-build --no-deps "${services[@]}"
+            if [ "$with_app" = 1 ]; then
+                start_services --no-build --no-deps "${services[@]}"
+            else
+                compose up -d --no-build --no-deps "${services[@]}"
+            fi
         else
-            compose up -d --no-build --remove-orphans
+            start_services --no-build --remove-orphans
         fi
         [ "$with_app" = 0 ] || wait_healthy
         ;;
@@ -372,11 +403,11 @@ case "$cmd" in
         if ! run_once --user root ${key_opts[@]+"${key_opts[@]}"} app \
             sh -c "python scripts/backup.py restore '/backups/$archive' --force $(key_arg) && chown -R estimator:estimator /data"; then
             echo "error: restore failed; restarting the site (safety backup: see 'deploy/ctl.sh backups')" >&2
-            compose up -d
+            start_services
             wait_healthy || true
             exit 1
         fi
-        compose up -d
+        start_services
         wait_healthy
         echo "Restored $archive. Everyone signs in again."
         ;;
@@ -454,7 +485,7 @@ case "$cmd" in
             fi
             die "the build failed: the site still runs the previous version, the code is back on $(current_release)"
         fi
-        compose up -d --remove-orphans
+        start_services --remove-orphans
         if wait_healthy; then
             echo "Upgraded to $(current_release)."
             ! is_git || rm -f "$(rolled_back_file)"
@@ -477,18 +508,42 @@ case "$cmd" in
         if [ "$(docker image inspect -f '{{.Id}}' "$prev")" = "$(docker image inspect -f '{{.Id}}' "$(image)" 2>/dev/null || true)" ]; then
             # Already rolled back (run twice, or an upgrade stopped before its build finished): keep the record of what was rolled back from.
             echo "$(image) already is the previous image ($prev): nothing to roll back; making sure it runs."
-            compose up -d --no-build --remove-orphans
+            start_services --no-build --remove-orphans
             wait_healthy
             exit
+        fi
+        # The newer version may have migrated the database: the older one cannot start on it.
+        # Migrate it back with the newer image, which knows both revisions (every migration has a
+        # downgrade, so the data is kept); the pre-upgrade backup is the way out if that fails.
+        restore_cmd=""
+        old_head="$(image_db_head "$prev")"
+        db_rev="$(db_revision)"
+        if [ -n "$old_head" ] && [ -n "$db_rev" ] && [ "$db_rev" != "$old_head" ]; then
+            echo "The database is at revision $db_rev; the previous version knows up to $old_head: migrating it back (data kept) ..."
+            compose stop app || true
+            if ! run_once app python -m app.db downgrade --to "$old_head"; then
+                restore_cmd="echo RESTORE | deploy/ctl.sh restore $(newest_pre_upgrade)"
+                echo "warning: the database could not be migrated back to $old_head (output above)." >&2
+            fi
         fi
         rolled_from="$(image_revision "$(image)")"
         docker tag "$prev" "$(image)"
         if is_git && [ -n "$rolled_from" ]; then
             echo "$rolled_from $(date -u +%Y-%m-%dT%H:%MZ)" > "$(rolled_back_file)"
         fi
-        compose up -d --no-build --remove-orphans
-        wait_healthy
-        echo "Rolled back. If the database was changed by the failed version, restore the pre-upgrade backup (ctl.sh backups)."
+        start_services --no-build --remove-orphans
+        if ! wait_healthy; then
+            [ -n "$restore_cmd" ] || restore_cmd="echo RESTORE | deploy/ctl.sh restore $(newest_pre_upgrade)"
+            echo "error: the previous version is not healthy (logs above). To bring it back with the data from" \
+                 "before the upgrade (what was done since is lost):" >&2
+            echo "  $restore_cmd" >&2
+            exit 1
+        fi
+        if [ -n "$restore_cmd" ]; then
+            echo "warning: the database was not migrated back; if something is wrong, restore the data from before the upgrade:" >&2
+            echo "  $restore_cmd" >&2
+        fi
+        echo "Rolled back."
         echo "'ctl.sh up' keeps this version; 'ctl.sh upgrade' will not install ${rolled_from:-the rolled-back version} again without --force."
         ;;
     reset-password)

@@ -327,6 +327,13 @@ to 10 minutes, then finds the database up to date. If a revision fails, the tran
 rolled back, the app doesn't start, and the log says why (see
 [`OPERATIONS.md`](OPERATIONS.md) › Upgrades and database migrations).
 
+**Going back.** Every revision has a `downgrade()`. `deploy/ctl.sh rollback` asks the previous
+image for its newest revision and migrates the database back to it with the newer image
+before it starts the previous one. A version started on a database newer than it knows stops
+with one message that says so and how to recover (restore the pre-upgrade backup, or roll back
+from the newer version), instead of Alembic's "Can't locate revision". Every new revision must
+keep a working `downgrade()`: `tests/test_migrations.py` migrates down to the baseline and up again.
+
 The same from the command line (with the app's `DATABASE_URL` / `backend/.env`):
 
 ```bash
@@ -334,6 +341,8 @@ cd backend
 .venv/bin/python -m app.db current     # the database's revision and the newest one
 .venv/bin/python -m app.db upgrade     # apply pending revisions (what start-up does)
 .venv/bin/python -m app.db check       # exit 1 unless the database is up to date
+.venv/bin/python -m app.db head        # the newest revision this code knows
+.venv/bin/python -m app.db downgrade --to 0002   # back to an older release's revision (data kept)
 # Docker: docker compose exec estimator python -m app.db current
 # Production kit: deploy/ctl.sh compose exec app python -m app.db current
 ```

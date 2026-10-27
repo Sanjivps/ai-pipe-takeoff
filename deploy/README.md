@@ -198,8 +198,12 @@ healthy:
 deploy/ctl.sh rollback           # back to estimator:previous and the code it was built from
 ```
 
-If the failed version had already changed the database, restore the backup `upgrade` took
-(next section). After a rollback, `deploy/ctl.sh up` keeps the rolled-back version, and
+When the newer version had migrated the database, `rollback` first migrates it back with
+the newer image (every migration has a downgrade, so the data is kept), then starts the
+previous version. If that is not possible it still puts the previous image and code back,
+shows the app's log, and prints the exact command that restores the backup `upgrade` took
+(`echo RESTORE | deploy/ctl.sh restore estimator-backup-...-pre-upgrade.tar.gz`; everything
+done since the upgrade is lost). After a rollback, `deploy/ctl.sh up` keeps the rolled-back version, and
 `upgrade` refuses to install the version you rolled back from again until you add `--force`
 (a different release installs normally). `upgrade` also asks first, or stops when not run
 from a terminal, while analyses are running (the restart fails them); `--force` skips that. Choosing an older tag is allowed and `upgrade` warns about it: the database is
