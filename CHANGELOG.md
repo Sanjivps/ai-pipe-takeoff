@@ -20,9 +20,12 @@ commit.
   admin session or a call from the server itself). See docs/OPERATIONS.md › Metrics.
 
 ### Changed
-- The Excel export keeps the column positions of exports before 1.0: Material, Needs Data and
-  Sub-category now come after the existing columns on the Pipe, Fittings, Fixtures and Hangers
-  tabs (new columns are always added at the end of a tab).
+- Excel export column order: Material (Fittings, Hangers), Needs Data (Pipe, Fittings) and
+  Sub-category (Fixtures), which 1.0.0 had put among the earlier columns, move back behind the
+  columns of the exports before 1.0, so those keep their positions. From now on new columns are
+  added at the end of a tab. Basis and Needs Data appear only when a line of the tab needs them
+  and are always last, so the other columns sit in the same place in every project; without
+  pricing the cost columns are left out, which shifts the columns after them.
 - Gas is drawn in a light mustard (`#A28E42`) instead of a dark amber, clearly apart from
   sanitary and from the amber of the review marks, on the drawing and in the exports.
 - The marked-up PDF export starts at once: its process is started ahead of time
