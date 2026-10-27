@@ -468,8 +468,10 @@ export function ViewerHeader({ nav }: { nav: SheetNav }) {
         <span className="max-sm:hidden">Sheets</span>
       </Link>
       <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
-      {/* The page's heading; the sheet switcher shows the same words. */}
-      <h1 className="sr-only">
+      {/* The page's heading; the sheet switcher shows the same words. RouteAnnouncer focuses it
+          when the viewer opens (not between sheets), so a screen reader starts here and Tab
+          goes on to the sheet switcher. */}
+      <h1 className="sr-only" data-route-heading>
         {sheetLabel(sheet)}
         {sheet.title ? ` ${displayTitle(sheet.title)}` : ''}
       </h1>

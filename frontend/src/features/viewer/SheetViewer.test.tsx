@@ -3,7 +3,7 @@
  * at fetch level. Canvas geometry is covered by the lib/ unit tests; here we check the review
  * workflow, inspector edits, undo, and the empty/raster/error states.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PipeOut, SheetDetail } from '@/api/types';
@@ -160,6 +160,15 @@ function setup(
 }
 
 describe('SheetViewer', () => {
+  it('puts keyboard focus on its heading when it opens from another page', async () => {
+    const { router } = setup(detail(), { 'GET /api/projects': [] }, '/');
+    await screen.findByRole('heading', { level: 1, name: 'Projects' });
+    await act(() => router.navigate(PATH));
+    const heading = await screen.findByRole('heading', { level: 1, name: /P1\.0A/ });
+    // RouteAnnouncer, as on every page: a screen reader starts at the sheet's name.
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+
   it('shows the sheet, the review counter and the items table', async () => {
     setup();
     expect(await screen.findByRole('heading', { name: 'P1.0A' })).toBeInTheDocument();

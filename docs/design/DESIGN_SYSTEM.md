@@ -733,7 +733,7 @@ short.
   page (another page, a project, the viewer, the next sheet with `]` / `[`) the polite live
   region reads the new tab title without " – Estimator", once the page has set it (it waits
   up to 3 s for the data). Focus then moves to the page's `h1` (`main h1` or
-  `[data-route-heading]`), as a page load would, unless focus is still on something on the
+  `[data-route-heading]`: the viewer's sheet heading, outside its drawing `main`), as a page load would, unless focus is still on something on the
   page (a project tab link, the top bar), and never between sheets in the viewer, whose keys
   work from the drawing. A project's tab switches are one page: the focused tab link says
   where you are. Pages set their tab title with `useDocumentTitle` (null while loading),
