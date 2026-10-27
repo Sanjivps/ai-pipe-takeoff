@@ -187,6 +187,51 @@ def test_a_crash_while_reading_drawn_text_keeps_the_sheet(client, monkeypatch):
     _alive(client)
 
 
+@pytest.mark.slow
+def test_a_scan_that_cannot_be_traced_fails_visibly_and_can_be_re_analyzed(data_dir, monkeypatch):
+    """The trace worker dies on every scanned page: the sheets read "Analysis failed" with why
+    (not "Other sheets" left for a manual takeoff), the job says so, and Re-analyze traces one
+    again once the reader works."""
+    src = GENERATED / "set_raster.pdf"
+    if not src.exists():
+        pytest.skip("generated fixtures missing")
+    monkeypatch.setenv("LLM_DISABLED", "1")
+    monkeypatch.setenv("SCAN_DETECTION", "true")
+    reset_settings()
+    with TestClient(create_app()) as client:
+        try:
+            monkeypatch.setattr(sandbox, "CHILD_HOOKS", _fault("app.pipeline.ocr_text", "complete_page", "segfault"))
+            pid = _project(client)
+            r = upload(client, pid, src.read_bytes())
+            job = wait_job(client, r.json()["job"]["id"], timeout=300)
+            assert job["status"] == "done", job
+            sheets = _sheets(client, pid)
+            failed = [s for s in sheets if s["status"] == "error"]
+            assert failed and len(failed) == len(sheets), [s["status"] for s in sheets]
+            assert all(any(w.startswith("This scanned sheet couldn’t be traced (the reader crashed)")
+                           for w in s["warnings"]) for s in failed)
+            assert f"{len(failed)} sheets couldn’t be read (the reader crashed): re-analyze them" in job["message"], job
+            stats = client.get(f"/api/projects/{pid}").json()["stats"]
+            assert stats["sheets_failed"] == len(failed)
+
+            monkeypatch.setattr(sandbox, "CHILD_HOOKS", [])
+            plan = next(s for s in failed if s["page_index"] == 3)  # P1.0B, a plan with 21 pipes
+            again = client.post(f"/api/sheets/{plan['id']}/reanalyze", json={"keep_reviewed": True})
+            assert again.status_code == 202, again.text
+            done = wait_job(client, again.json()["id"], timeout=300)
+            assert done["status"] == "done", done
+            sheet = client.get(f"/api/sheets/{plan['id']}").json()
+            assert sheet["sheet"]["status"] == "ready", sheet["sheet"]
+            assert sheet["sheet"]["has_vector"] and len(sheet["pipes"]) >= 10, "traced this time"
+            assert sheet["sheet"]["sheet_number"] == "P1.0B"  # the title block is read now too
+            assert not any("couldn’t be traced" in w for w in sheet["sheet"]["warnings"])
+            assert client.get(f"/api/projects/{pid}").json()["stats"]["sheets_failed"] == len(failed) - 1
+        finally:
+            jobs.wait_all(60)
+            jobs.shutdown(wait=True)
+            reset_settings()
+
+
 # --------------------------------------------------------------------- stop / time
 
 

@@ -99,6 +99,9 @@ export function sheetGroupKey(
   if (sheet.status === 'skipped' && !sheet.is_raster) return 'other';
   if (GROUP_DISCIPLINES.plumbing.has(sheet.discipline)) return 'plumbing';
   if (GROUP_DISCIPLINES.mechanical.has(sheet.discipline)) return 'mechanical';
+  // A sheet that couldn't be read (its title block neither) is a failure to deal with, not a
+  // sheet without piping: it waits under Plumbing, the first takeoff group, with its badge.
+  if (sheet.status === 'error') return 'plumbing';
   return 'other';
 }
 

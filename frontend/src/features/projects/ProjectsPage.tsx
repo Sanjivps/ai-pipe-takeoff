@@ -64,6 +64,7 @@ import {
   matchesProjectFilter,
   nextSort,
   pipeBreakdown,
+  failedSheetsText,
   listStatus,
   reviewProgress,
   sortProjects,
@@ -459,6 +460,7 @@ function ProjectRow({
   const { stats } = project;
   const progress = reviewProgress(stats);
   const status = listStatus(project);
+  const failedSheets = stats.analyzing ? null : failedSheetsText(stats);
   const breakdown = pipeBreakdown(stats);
   // Plan + vertical pipe, the figure the project header and the Takeoff tab show.
   const pipeFt = measuredPipeFt(stats);
@@ -507,6 +509,9 @@ function ProjectRow({
             </span>
           </div>
         )}
+        {failedSheets ? (
+          <p className="num mt-0.5 whitespace-nowrap text-xs text-danger-fg">{failedSheets}</p>
+        ) : null}
       </TD>
       <TD numeric muted={stats.sheets === 0} className="max-md:hidden">
         {stats.sheets > 0 ? formatInteger(stats.sheets) : EMPTY}

@@ -798,6 +798,37 @@ describe('SheetsTab: sheets', () => {
     expect(screen.queryByText(/trace pipe and count fittings/)).not.toBeInTheDocument();
   });
 
+  it('shows a scan whose reading failed as failed, with why, and offers Re-analyze', async () => {
+    const why =
+      'This scanned sheet couldn’t be traced (it took longer than 1 second). Take it off with the manual tools.';
+    mockProjectServer({
+      documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID, kind: 'raster' })],
+      sheets: [
+        makeSheet({
+          id: 'r1',
+          sheet_number: null,
+          title: null,
+          discipline: 'unknown',
+          sheet_type: 'other',
+          status: 'error',
+          is_raster: true,
+          has_vector: false,
+          warnings: [why],
+          counts: { pipes: 0, fittings: 0, fixtures: 0, pipe_ft: 0, existing_pipe_ft: 0 },
+        }),
+      ],
+    });
+    const { user } = renderRoute(SHEETS_URL);
+    const card = await screen.findByRole('article', { name: 'Sheet 1 (unnumbered)' });
+    expect(card).toHaveTextContent('Analysis failed');
+    expect(card).toHaveTextContent('or re-analyze it');
+    expect(screen.queryByText('Other sheets')).not.toBeInTheDocument();
+    await user.click(
+      within(card).getByRole('button', { name: 'More actions for Sheet 1 (unnumbered)' }),
+    );
+    expect(await screen.findByRole('menuitem', { name: 'Re-analyze sheet…' })).toBeInTheDocument();
+  });
+
   it('edits sheet details, which can move a sheet into a takeoff group', async () => {
     const { api } = mockProjectServer({
       documents: [makeDocument({ id: 'doc', project_id: PROJECT_ID, kind: 'raster' })],

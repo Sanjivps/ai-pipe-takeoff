@@ -10,6 +10,7 @@ import {
   reviewProgress,
   sortProjects,
   stepName,
+  failedSheetsText,
 } from './projectsModel';
 import {
   architecturalScale,
@@ -55,6 +56,18 @@ describe('sheetGroupKey', () => {
     for (const type of ['specs', 'schedule', 'legend', 'cover']) {
       expect(sheetGroupKey(makeSheet({ discipline: 'plumbing', sheet_type: type }))).toBe('other');
     }
+  });
+
+  it('keeps a sheet that could not be read out of other sheets, whatever was read of it', () => {
+    expect(
+      sheetGroupKey(makeSheet({ discipline: 'unknown', status: 'error', is_raster: true })),
+    ).toBe('plumbing');
+    expect(sheetGroupKey(makeSheet({ discipline: 'mechanical', status: 'error' }))).toBe(
+      'mechanical',
+    );
+    expect(failedSheetsText({ sheets_failed: 2 })).toBe('2 sheets couldn’t be read');
+    expect(failedSheetsText({ sheets_failed: 0 })).toBeNull();
+    expect(failedSheetsText({})).toBeNull();
   });
 
   it('sends other trades and unclassified pages to other', () => {

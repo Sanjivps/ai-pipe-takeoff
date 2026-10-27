@@ -105,10 +105,12 @@ working in other tabs and projects. **Stop** at the end of the progress line sto
 that takes too long or was started on the wrong file (*Stop this analysis?*, then **Stop
 analysis**): the work done so far is discarded, and the file (and the project, if it has no
 sheets yet) shows a grey *Analysis stopped* with *<your name> stopped the analysis.* and
-**Analyze again**. A sheet the server cannot read (it
-crashes the reader, takes too long or needs too much memory) is shown blank with a warning that
-says why (*This sheet couldn’t be read (it took longer than 5 minutes) …*), and the other sheets
-are still analyzed.
+**Analyze again**. A sheet the server cannot read or trace (it
+crashes the reader, takes too long or needs too much memory) is shown blank with *Analysis
+failed* and a warning that says why (*This scanned sheet couldn’t be traced (it took longer than
+30 minutes) …*), the other sheets are still analyzed, the analysis message counts it, and the
+project's header and its row on the Projects list say how many sheets couldn't be read. Try
+**Re-analyze sheet…** on the sheet's card (a scan is traced again), or take it off by hand.
 
 **Added the same file twice?** The app notices and holds it back with **Upload anyway**
 (uploading it again would count every sheet twice). **Analysis failed or was interrupted?** The

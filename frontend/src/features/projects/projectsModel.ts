@@ -281,3 +281,9 @@ export function stepName(message: string | null): string | null {
     .trim();
   return name ? name : null;
 }
+
+/** "2 sheets couldn’t be read" while sheets of the project failed to read (re-analyze them). */
+export function failedSheetsText(stats: Pick<ProjectOut['stats'], 'sheets_failed'>): string | null {
+  const n = count(stats.sheets_failed);
+  return n > 0 ? `${n} ${n === 1 ? 'sheet' : 'sheets'} couldn’t be read` : null;
+}

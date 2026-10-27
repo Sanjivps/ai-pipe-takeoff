@@ -456,8 +456,8 @@ function SheetCardImpl({
     !busy && sheet.status === 'ready' && sheet.included
       ? Math.max(0, sheet.counts.needs_review ?? 0)
       : 0;
-  // A scan traced from its image (has_vector) re-analyzes like a vector sheet.
-  const canReanalyze = !busy && (!sheet.is_raster || sheet.has_vector);
+  // A scan is traced again from its image (one whose reading failed, or never ran).
+  const canReanalyze = !busy;
   const typeLabel =
     sheet.sheet_type && sheet.sheet_type !== 'other' ? sheetTypeLabel(sheet.sheet_type) : null;
   const statusBadge =
