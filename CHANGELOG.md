@@ -8,9 +8,9 @@ Upgrade). The running version is shown by `deploy/ctl.sh status`, the health che
 of the account menu.
 
 When you change something users or administrators notice, add a line under **Unreleased** in the
-same change. When you release, rename Unreleased to the new version and date, set `APP_VERSION`
-in `backend/app/config.py` and `version` in `frontend/package.json` to match, and tag the merge
-commit.
+same change. When you release, rename Unreleased to the new version and date, set
+`RELEASE_VERSION` in `backend/app/config.py` and `version` in `frontend/package.json` to match, and
+tag the merge commit (`make ci` fails when a release tag on the commit and `RELEASE_VERSION` differ).
 
 ## [Unreleased]
 
@@ -28,6 +28,19 @@ commit.
 - `GET /api/metrics`: Prometheus metrics (requests, the analysis queue and run times, every
   health check, disk, backups, AI calls), protected like the deep health check (health token,
   admin session or a call from the server itself). See docs/OPERATIONS.md › Metrics.
+
+- Sharp close-ups in the viewer: zoomed in past the sheet image's resolution, the visible part is
+  redrawn from the drawing at up to 1200 dpi a moment after the view settles
+  (`GET /api/sheets/{id}/image/region`, rendered in a reader process). Zoom now stops at 1600%.
+- Line-style changes in the viewer can be undone (Cmd/Ctrl+Z or Undo re-runs the sheet with the
+  old reading); a style you changed stays in the short list, marked *Edited*.
+- `deploy/ctl.sh rollback` across a database migration migrates the database back with the newer
+  image (every migration has a downgrade, so the data is kept) before it starts the previous
+  version; `python -m app.db downgrade --to <rev>` and `python -m app.db head`.
+- Admin Activity records the first admin account (first-run page or `ADMIN_EMAIL`), its first
+  sign-in, users changing or choosing their own password, and `deploy/ctl.sh reset-password` /
+  `create-admin` on the server (*Server command line*).
+- Sheets that couldn't be read are counted on the project header and the Projects list.
 
 ### Changed
 - The licence check also fails on a weak-copyleft component (MPL, LGPL) nobody has reviewed and on
@@ -87,6 +100,36 @@ commit.
   15 minutes instead of one per try.
 - A scale note whose inch marks the text reader reads as `*` (`SCALE: 1/2* = 1'-0*`) is read
   as a scale instead of leaving the view unscaled.
+
+- After a settings change makes an approval stale, the header and tab badges say so at once
+  (no reload), and Activity shows the change at once.
+- Activity names single-storey heights, rough-in heights, floor elevations, the typical floor
+  height and coupling changes made in Settings (with Details), and riser edits by what changed
+  (vertical length set or cleared, levels, direction) instead of "Edited the riser levels".
+- Stopping an analysis reads *Analysis stopped* (neutral badge, information toast, Projects list)
+  instead of *Analysis failed*; an analysis past its time limit still fails.
+- The "uses assumed heights" warning names only the sheets whose vertical pipe used an assumed
+  height, and says riser diagram or keyed note; a keyed-note drop's inspector says it was read
+  from a note on the plan.
+- Sheet cards count only the fixtures the takeoff counts (with *+N fixtures for reference*), so
+  they add up to the project's total.
+- Compare's Pipe and Fittings cards say how much vertical pipe, riser-diagram fittings and
+  calculated couplings were left out because the manual takeoff lists none.
+- The re-analysis message counts the fittings and fixtures the viewer's tabs list, with the
+  takeoff's count beside a figure that differs.
+- A scanned sheet whose reading times out or crashes shows *Analysis failed* with why, stays out
+  of *Other sheets*, can be re-analyzed (the scan is traced again), and the job message says how
+  many sheets couldn't be read.
+- `deploy/ctl.sh upgrade` and `rollback` always print the app's log and what to do next when the
+  app is not healthy (they stopped early before), and a version started on a database a newer
+  one migrated says so in one message.
+- A change made just as the session ended is no longer lost silently: the sign-in page names it
+  and a message after signing in asks to make it again.
+- While the server is down or restarting, a failed save says the server isn't answering, the
+  *Server offline* banner shows at once, and what failed reloads by itself when it is back.
+- Cmd+K *Recent* no longer offers deleted projects or sheets.
+- The running version is the release the image was built from: `deploy/ctl.sh status`, the
+  health check, the metrics and the account menu no longer say 1.0.0 after an upgrade.
 
 ### Security
 - Stronger password rules: new passwords need at least 12 characters (`PASSWORD_MIN_LENGTH`) and
