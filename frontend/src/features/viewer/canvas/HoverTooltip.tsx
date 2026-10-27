@@ -11,14 +11,14 @@ import { itemReference } from '@/lib/referenceViews';
 import { UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { cn } from '@/lib/cn';
 
-import { formatLengthFtIn } from '../lib/measure';
+import { formatLengthFtIn, formatPipeLength, lengthIsProvisional } from '../lib/measure';
 import { displayStatus, displayStatusLabel, reviewReasonLabels } from '../lib/review';
 import { useViewerModel } from '../state/context';
 import { useViewer } from '../state/store';
 
 export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_props, ref) {
   const hovered = useViewer((s) => s.hovered);
-  const { lookup, countsForReview, reference } = useViewerModel();
+  const { lookup, countsForReview, reference, detail } = useViewerModel();
   const vocab = useVocabulary();
   const entry = lookup.get(hovered);
 
@@ -35,7 +35,14 @@ export const HoverTooltip = forwardRef<HTMLDivElement>(function HoverTooltip(_pr
             ? 'Pipe, no system'
             : vocab.systemName(p.system);
         rows.push(['Size', p.size_in != null ? vocab.sizeLabel(p.size_in) : 'Not set']);
-        rows.push(['Length', p.length_ft != null ? formatLengthFtIn(p.length_ft) : 'No scale']);
+        rows.push([
+          'Length',
+          p.length_ft != null
+            ? lengthIsProvisional(detail.sheet, p)
+              ? `${formatPipeLength(p.length_ft, true)} (provisional)`
+              : formatLengthFtIn(p.length_ft)
+            : 'No scale',
+        ]);
         if (p.existing) rows.push(['Existing', 'Yes']);
         break;
       }

@@ -1470,6 +1470,87 @@ describe('SheetViewer', () => {
     ).toBeInTheDocument();
   });
 
+  it('asks for the print size when it is not known and shows lengths as provisional', async () => {
+    const sizes = [
+      { label: 'Full size (11 × 17)', factor: 1 },
+      { label: 'Half size (22 × 34)', factor: 0.5 },
+      { label: '30 × 42 (ARCH E1) fitted to the page', factor: 0.3667 },
+    ];
+    const provisional = {
+      pts_per_ft: 9,
+      text: '1/4" = 1\'-0"',
+      source: 'inferred' as const,
+      nts: false,
+      confidence: 0.3,
+      warning:
+        'Lengths here are provisional: the print size of this 11 × 17 sheet is not known. They use 1/8" = 1\'-0", half the printed 1/4" = 1\'-0", until you calibrate a known dimension, such as a door, or pick the print size.',
+      needs_calibration: true,
+      printed_pts_per_ft: 18,
+      print_sizes: sizes,
+    };
+    const initial = detail({
+      sheet: makeSheet({
+        id: SHEET_ID,
+        width: 1224,
+        height: 792,
+        scale: provisional,
+        views: [
+          {
+            id: 1,
+            bbox: [0, 0, 1224, 792],
+            title: 'PLUMBING PLAN',
+            number: '1',
+            kind: 'plan',
+            scale: provisional,
+          },
+        ],
+      }),
+      pipes: [makePipe({ id: 'p-ok', view_id: 1, length_ft: 20 })],
+    });
+    const { user, api } = setup(initial, {
+      'POST /api/sheets/:id/scale': () => ({
+        ...initial.sheet,
+        scale: {
+          ...provisional,
+          pts_per_ft: 18 * 0.3667,
+          source: 'calibrated',
+          warning: null,
+          needs_calibration: false,
+        },
+        views: [],
+      }),
+    });
+    // The banner says so and offers both ways out.
+    const banner = (await screen.findByText('Print size not known.')).closest('[role="note"]');
+    expect(banner).toHaveTextContent(/Lengths on this sheet are provisional/);
+    expect(within(banner as HTMLElement).getByRole('button', { name: 'Calibrate' })).toBeEnabled();
+    expect(
+      within(banner as HTMLElement).getByRole('button', { name: 'Pick print size' }),
+    ).toBeEnabled();
+    // The scale card leads with calibration and lists the print sizes with their scale.
+    const panel = screen.getByRole('complementary', { name: 'Sheet details' });
+    expect(within(panel).getByText(/Provisional: the print size isn’t known/)).toBeInTheDocument();
+    const calibrate = within(panel).getByRole('button', { name: /calibrate from a dimension/i });
+    expect(calibrate.className).toContain('bg-accent');
+    const sizesGroup = within(panel).getByRole('group', { name: 'Print sizes' });
+    const half = within(sizesGroup).getByRole('button', { name: /Half size \(22 × 34\)/ });
+    expect(half).toHaveTextContent('1/8" = 1\'-0"');
+    expect(half).toHaveAttribute('aria-pressed', 'false');
+    // The items table marks the length as approximate.
+    const table = screen.getByRole('region', { name: 'Items' });
+    expect(within(table).getByText(/^≈ 20'/)).toBeInTheDocument();
+    // Picking a size sends the factor; the server applies it to every view.
+    await user.click(within(sizesGroup).getByRole('button', { name: /ARCH E1/ }));
+    await waitFor(() =>
+      expect(api.calls).toContainEqual(
+        expect.objectContaining({ method: 'POST', body: { print_factor: 0.3667 } }),
+      ),
+    );
+    expect(
+      await screen.findByText('Print size set to 30 × 42 (ARCH E1) fitted to the page'),
+    ).toBeInTheDocument();
+  });
+
   it('keeps the plain scale card on vector sheets', async () => {
     setup();
     const panel = await screen.findByRole('complementary', { name: 'Sheet details' });

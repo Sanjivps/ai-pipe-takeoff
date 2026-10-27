@@ -4,6 +4,7 @@
  */
 import { isSheetBusy } from '@/api/hooks';
 import type { DocumentOut, SheetOut, SheetUpdate, TakeoffLine } from '@/api/types';
+import { scaleIsProvisional } from '@/features/viewer/lib/measure';
 import { sheetLabel } from '@/lib/sheetLabel';
 
 /** `P1.0A`, or `Sheet 3 (unnumbered)` when the title block couldn't be read (`lib/sheetLabel`). */
@@ -318,8 +319,13 @@ export function scaleChip(
     architecturalScale(scale.pts_per_ft) ||
     scale.text?.trim() ||
     (scale.source === 'calibrated' ? 'Calibrated' : 'Custom scale');
-  const label =
-    scale.source === 'measured'
+  // The print size isn't known (sheet or a counted view): the lengths are provisional.
+  const provisional =
+    scaleIsProvisional(scale) ||
+    (sheet.views ?? []).some((v) => !v.reference && scaleIsProvisional(v.scale));
+  const label = provisional
+    ? `${base} (provisional)`
+    : scale.source === 'measured'
       ? `${base} (measured)`
       : scale.source === 'inferred'
         ? `${base} (estimated)`
@@ -327,7 +333,8 @@ export function scaleChip(
   // A view of the sheet can need checking even when the sheet's own scale looks fine
   // (a half-size enlarged plan next to a full-size main plan).
   const viewWarning = viewScaleWarning({ views: sheet.views ?? [] });
-  const risky = Boolean(scale.warning) || scale.source === 'default' || viewWarning !== null;
+  const risky =
+    provisional || Boolean(scale.warning) || scale.source === 'default' || viewWarning !== null;
   return {
     label,
     tone: risky ? 'warning' : 'ok',
@@ -336,13 +343,7 @@ export function scaleChip(
 }
 
 export type StatusKind =
-  | 'queued'
-  | 'analyzing'
-  | 'ready'
-  | 'image-only'
-  | 'not-analyzed'
-  | 'riser-diagram'
-  | 'failed';
+  'queued' | 'analyzing' | 'ready' | 'image-only' | 'not-analyzed' | 'riser-diagram' | 'failed';
 
 export interface StatusInfo {
   kind: StatusKind;

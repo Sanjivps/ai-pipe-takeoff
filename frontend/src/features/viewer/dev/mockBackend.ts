@@ -352,7 +352,33 @@ function bulk(detail: SheetDetail, body: BulkItems): SheetDetail {
 
 // ------------------------------------------------------------------ scale
 
+/** A picked print size: every scale that depends on it takes its printed scale × the factor. */
+function setPrintSize(detail: SheetDetail, factor: number, viewId: number | null): SheetOut {
+  const at = (s: SheetOut['scale']): SheetOut['scale'] =>
+    s.printed_pts_per_ft && !s.nts
+      ? {
+          ...s,
+          pts_per_ft: s.printed_pts_per_ft * factor,
+          text: null,
+          source: 'calibrated',
+          confidence: 1,
+          warning: null,
+          needs_calibration: false,
+        }
+      : s;
+  const sheet = detail.sheet;
+  sheet.views = sheet.views.map((v) =>
+    viewId == null || v.id === viewId ? { ...v, scale: at(v.scale) } : v,
+  );
+  if (viewId == null) sheet.scale = at(sheet.scale);
+  detail.sheet = { ...sheet };
+  recomputeLengths(detail);
+  touch(detail);
+  return detail.sheet;
+}
+
 function setScale(detail: SheetDetail, body: ScaleSet): SheetOut {
+  if (body.print_factor) return setPrintSize(detail, body.print_factor, body.view_id ?? null);
   let ptsPerFt: number | null = null;
   let source: SheetOut['scale']['source'] = 'calibrated';
   if (body.preset) {

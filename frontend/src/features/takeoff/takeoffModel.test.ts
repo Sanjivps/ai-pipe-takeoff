@@ -733,6 +733,14 @@ describe('pipeBreakdown', () => {
 });
 
 describe('groupWarnings', () => {
+  it('puts provisional lengths (print size not known) with the scales to set', () => {
+    const groups = groupWarnings([
+      'P1.0A (PLUMBING PLAN): Lengths here are provisional: the print size of this 11 × 17 sheet is not known.',
+      'P1.1: This 11 × 17 sheet is a 30 × 42 (ARCH E1) drawing printed to fit the page (reduced to 0.367), so lengths use 3/32" = 1\'-0". But the door swings read 3\'-0" only at 0.500 of the printed scale, so lengths are provisional until you calibrate a known dimension or pick the print size.',
+    ]);
+    expect(groups.map((g) => [g.kind, g.warnings.length])).toEqual([['scale', 2]]);
+  });
+
   it('groups by what to do, most important first, with a count in the title', () => {
     const groups = groupWarnings([
       '30 items are still flagged for review (P1.0: 3, P1.1: 27). Open the sheet and check them before you export.',

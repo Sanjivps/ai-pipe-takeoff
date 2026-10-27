@@ -62,13 +62,7 @@ export type JobKind = 'analyze_document' | 'reanalyze_sheet' | 'find_similar';
  * height (a half-size print with nothing to measure); calibrated: set by the estimator.
  */
 export type ScaleSource =
-  | 'text'
-  | 'measured'
-  | 'inferred'
-  | 'calibrated'
-  | 'llm'
-  | 'default'
-  | 'none';
+  'text' | 'measured' | 'inferred' | 'calibrated' | 'llm' | 'default' | 'none';
 export type ViewKind = 'plan' | 'riser' | 'detail' | 'other';
 
 /** Disciplines produced by the sheet classifier (`pipeline/types.py::Discipline`). */
@@ -348,6 +342,14 @@ export interface UploadResult {
 
 // ------------------------------------------------------------------- sheets
 
+/** A print size the estimator can pick for a sheet whose print size is not known. */
+export interface PrintSizeOut {
+  /** "Half size (22 × 34)", "24 × 36 (ARCH D) fitted to the page". */
+  label: string;
+  /** The printed scale × factor = the scale on this page. */
+  factor: number;
+}
+
 export interface ScaleOut {
   pts_per_ft: number | null;
   text: string | null;
@@ -355,6 +357,15 @@ export interface ScaleOut {
   nts: boolean;
   confidence: number;
   warning: string | null;
+  /**
+   * The print size is not known: `pts_per_ft` is a provisional guess, and the lengths measured
+   * with it are provisional until the estimator calibrates or picks the print size.
+   */
+  needs_calibration?: boolean;
+  /** The scale as printed (the note at full size) where the value in use depends on the print size. */
+  printed_pts_per_ft?: number | null;
+  /** Print sizes to pick from, largest factor first (with `printed_pts_per_ft`). */
+  print_sizes?: PrintSizeOut[];
 }
 
 export interface ViewOut {
@@ -461,6 +472,11 @@ export interface ScaleSet {
   /** Real distance between p1 and p2, in feet. */
   distance_ft?: number | null;
   preset?: string | null;
+  /**
+   * The print size as a share of full size (0.5 = half size): every view whose scale depends
+   * on the print size takes its printed scale × this factor.
+   */
+  print_factor?: number | null;
 }
 
 /** One view's scale in a {@link ScaleRestore}. */

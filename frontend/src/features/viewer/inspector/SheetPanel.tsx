@@ -32,11 +32,12 @@ import { useViewer } from '../state/store';
 import { useJobProgress } from '../state/useJobProgress';
 import { InspectorSection } from './InspectorSection';
 import { ScaleCard } from './ScaleCard';
+import { SCALE_SECTION_ID } from '../lib/scaleSection';
 import { NotesSection } from '../notes/NotesSection';
 
 const NOT_PIPE = '__not_pipe';
 /** The Scale section, which the header's scale chip brings into view. */
-export const SCALE_SECTION_ID = 'viewer-sheet-scale';
+export { SCALE_SECTION_ID };
 /** Non-pipe line styles listed before "Show all". */
 const COLLAPSED_OTHER_STYLES = 4;
 

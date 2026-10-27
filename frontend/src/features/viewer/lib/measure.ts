@@ -143,6 +143,86 @@ export function isNotToScaleSheet(sheet: Pick<SheetOut, 'sheet_type' | 'scale'>)
   );
 }
 
+/**
+ * The scale is a provisional guess: the print size is not known (a reduced print with no
+ * paper outline or dimensions), so lengths measured with it are provisional until the
+ * estimator calibrates or picks the print size.
+ */
+export function scaleIsProvisional(s: ScaleOut | null | undefined): boolean {
+  return Boolean(s?.needs_calibration) && s?.source !== 'calibrated' && !s?.nts;
+}
+
+/** The scale a pipe's stored length was measured with: its view's, else the sheet's. */
+export function pipeScale(
+  sheet: Pick<SheetOut, 'scale' | 'views'>,
+  pipe: { view_id?: number | null },
+): ScaleOut {
+  const view = pipe.view_id != null ? sheet.views.find((v) => v.id === pipe.view_id) : undefined;
+  if (view && (view.scale.nts || usable(view.scale) != null)) return view.scale;
+  return sheet.scale;
+}
+
+/** The pipe's length is provisional: measured with a scale whose print size isn't confirmed. */
+export function lengthIsProvisional(
+  sheet: Pick<SheetOut, 'scale' | 'views'>,
+  pipe: { view_id?: number | null; length_ft?: number | null },
+): boolean {
+  return pipe.length_ft != null && scaleIsProvisional(pipeScale(sheet, pipe));
+}
+
+/** A length for display, `≈ 12'-3"` when it is provisional. */
+export function formatPipeLength(feet: number | null | undefined, provisional: boolean): string {
+  const text = formatLengthFtIn(feet);
+  return provisional && feet != null ? `≈ ${text}` : text;
+}
+
+/** Does any scale on the sheet (its own or a counted view's) still wait for the print size? */
+export function sheetHasProvisionalScale(sheet: Pick<SheetOut, 'scale' | 'views'>): boolean {
+  return (
+    scaleIsProvisional(sheet.scale) ||
+    sheet.views.some((v) => !v.reference && scaleIsProvisional(v.scale))
+  );
+}
+
+export interface PrintSizeChoice {
+  label: string;
+  factor: number;
+  /** The scale this print size gives the sheet's main view. */
+  ptsPerFt: number;
+}
+
+/**
+ * The print sizes the estimator can pick for the sheet, with the scale each gives: from the
+ * first scale (sheet, then views) whose value depends on the print size, or [] when none does.
+ * `current` is the factor in use when the estimator already picked one.
+ */
+export function printSizeChoices(sheet: Pick<SheetOut, 'scale' | 'views'>): {
+  choices: PrintSizeChoice[];
+  current: number | null;
+  provisional: boolean;
+} {
+  const scales = [sheet.scale, ...sheet.views.filter((v) => !v.reference).map((v) => v.scale)];
+  const s = scales.find(
+    (x) =>
+      !x.nts &&
+      x.printed_pts_per_ft != null &&
+      x.printed_pts_per_ft > 0 &&
+      (x.print_sizes?.length ?? 0) > 0,
+  );
+  if (!s || s.printed_pts_per_ft == null) return { choices: [], current: null, provisional: false };
+  const printed = s.printed_pts_per_ft;
+  const choices = (s.print_sizes ?? [])
+    .filter((o) => Number.isFinite(o.factor) && o.factor > 0)
+    .map((o) => ({ label: o.label, factor: o.factor, ptsPerFt: printed * o.factor }));
+  const provisional = scaleIsProvisional(s);
+  const used = usable(s);
+  const current =
+    !provisional && used != null
+      ? (choices.find((c) => Math.abs(c.ptsPerFt - used) / used <= 0.005)?.factor ?? null)
+      : null;
+  return { choices, current, provisional };
+}
+
 /** A view's scale has a warning the estimator hasn't settled by calibrating it. */
 export function viewScaleNeedsAttention(view: Pick<ViewOut, 'scale'>): boolean {
   return Boolean(view.scale.warning) && view.scale.source !== 'calibrated' && !view.scale.nts;

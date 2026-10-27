@@ -24,7 +24,7 @@ import { UNKNOWN_SYSTEM, useVocabulary } from '@/lib/systems';
 import { COMPONENT_TYPES, RISER_TYPE } from '@/api/typesRisers';
 
 import { type AnyItem, itemKey } from '../lib/items';
-import { formatLengthFtIn, scaleAt } from '../lib/measure';
+import { formatPipeLength, lengthIsProvisional, scaleAt } from '../lib/measure';
 import {
   awaitingVerification,
   blockingReasons,
@@ -199,12 +199,20 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
   const vocab = useVocabulary();
   const sizeId = useId();
   const scale = scaleAt(detail.sheet, pipe.points[0] ?? [0, 0]);
+  // Measured with a scale whose print size isn't confirmed: shown as approximate until it is.
+  const provisional = lengthIsProvisional(detail.sheet, pipe);
   const length =
     pipe.length_ft != null
-      ? formatLengthFtIn(pipe.length_ft)
+      ? formatPipeLength(pipe.length_ft, provisional)
       : scale.nts
         ? 'Not to scale'
         : 'No scale set';
+  const provisionalNote = provisional ? (
+    <p className="mt-1.5 text-xs leading-5 text-ink-subtle">
+      Provisional: the sheet’s print size isn’t confirmed. Calibrate the scale or pick the print
+      size to settle it.
+    </p>
+  ) : null;
   // What the takeoff orders for this pipe (resolved on the server), with its basis in quiet
   // text. The raw label is under "How it was read", never the material itself.
   const basis = materialBasis(pipe, vocab);
@@ -231,6 +239,7 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
             material,
           ]}
         />
+        {provisionalNote}
         {basisNote}
       </InspectorSection>
     );
@@ -279,6 +288,7 @@ function PipeFields({ pipe }: { pipe: PipeOut }) {
             <Facts
               facts={[{ label: 'Length', value: length, numeric: true, strong: true }, material]}
             />
+            {provisionalNote}
             {basisNote}
           </div>
         </div>
