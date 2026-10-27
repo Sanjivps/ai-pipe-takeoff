@@ -919,6 +919,10 @@ _TAG_HEADER_RE = re.compile(
     r"^(?:(?:FIXTURE|EQUIP(?:MENT|\.)?|PLUMBING)\s+)?(?:TAG|MARK|SYMBOL|SYM\.?|DESIGNATION|DESIG\.?)(?:\s+(?:NO\.?|#))?$"
     r"|^(?:PLUMBING\s+)?FIXTURES?(?:\s+(?:TYPE|TAG|MARK|NO\.?|#))?$"
 )
+#: A tag column headed "ID" ('FIXTURE ID', 'ID NO.'). The bare word is also the indirect-drain
+#: column of a connection schedule, so a bare "ID" heads the tag column only as the table's
+#: leftmost column, with no TAG / MARK / FIXTURE NO. column beside it (:func:`_tag_priority`).
+_ID_HEADER_RE = re.compile(r"^(?:(?:FIXTURE|EQUIP(?:MENT|\.)?|PLUMBING|ITEM)\s+)?ID(?:\s+(?:NO\.?|#))?$")
 _DESC_HEADER_RE = re.compile(r"^(?:FIXTURE\s+|ITEM\s+)?(?:DESCRIPTION|DESC\.?|TYPE|FIXTURE)$")
 _MAKER_HEADER_RE = re.compile(r"\b(?:MANUFACTURER|MFR\.?|MFG\.?|MODEL|MAKE)\b")
 _SCHED_COLUMN_SYSTEMS = {
@@ -1096,7 +1100,7 @@ def _find_tables(ctx: _Ctx) -> list[_Table]:
     rules = _Rules.build(ctx)
     taken: set[int] = set()
     for ai, anchor in enumerate(runs):
-        if ai in taken or not _TAG_HEADER_RE.match(_hdr(anchor.text).rstrip(":. ")):
+        if ai in taken or _tag_priority(_hdr(anchor.text)) is None:
             continue
         try:
             table = _table_at(ctx, ai, rules, taken)
@@ -1116,15 +1120,18 @@ def _find_tables(ctx: _Ctx) -> list[_Table]:
                  if j != ai and j in sys_head and j not in taken and _same_header_line(anchor, runs[j])]
         if not mates or not _size_below(ctx, anchor):
             continue
-        try:
-            trial = set(taken)
-            table = _table_at(ctx, ai, rules, trial, by_system=True)
-        except Exception:
-            logger.debug("schedule table parse failed at %r", anchor.text, exc_info=True)
-            continue
-        if table is not None and _system_table_ok(table):
-            tables.append(table)
-            taken |= trial
+        # a leftmost "ID" column holds the tags, or (when its cells are sizes) the indirect drain
+        for id_tag in (True, False):
+            try:
+                trial = set(taken)
+                table = _table_at(ctx, ai, rules, trial, by_system=True, id_tag=id_tag)
+            except Exception:
+                logger.debug("schedule table parse failed at %r", anchor.text, exc_info=True)
+                break
+            if table is not None and _system_table_ok(table):
+                tables.append(table)
+                taken |= trial
+                break
     return tables
 
 
@@ -1181,27 +1188,47 @@ def _sentence(text: str) -> bool:
     return len(words) >= 6 or (len(words) >= 4 and words[-1].endswith("."))
 
 
-def _walk_header(runs: list[TextRun], cells: list[int], ai: int) -> list[int]:
+def _walk_header(runs: list[TextRun], cells: list[int], ai: int, taken: frozenset[int] = frozenset()) -> list[int]:
     """The header cells of a rule-free table: walk out from the anchor along its line, over
     header-like cells only (a sentence of a paragraph beside the table is not a column), and
-    stop at a gap wider than :data:`HEADER_MAX_GAP_PT` / :data:`HEADER_MAX_GAP_EM`."""
+    stop at a gap wider than :data:`HEADER_MAX_GAP_PT` / :data:`HEADER_MAX_GAP_EM`.
+
+    Two schedules side by side can stand closer than that. The walk also stops at a header
+    cell another table already took (``taken``) and at the next table's tag column: a header
+    of the same kind as the anchor's ('TAG' ... 'TAG', 'FIXTURE' ... 'FIXTURE'). A schedule
+    starts with its tag column, so the cells between such a header on the left and the anchor
+    belong to that table, not to the anchor's."""
     cells = sorted({i for i in cells if i == ai or not _sentence(runs[i].text)}, key=lambda i: runs[i].bbox[0])
     if ai not in cells:
         return []
     pos = cells.index(ai)
+    kind = _tag_priority(_hdr(runs[ai].text))
+
+    def wall(k: int) -> bool:
+        return k in taken or (kind is not None and _tag_priority(_hdr(runs[k].text)) == kind)
+
     reach = max(HEADER_MAX_GAP_PT, HEADER_MAX_GAP_EM * runs[ai].height)
+
+    def near_left(lo: int, hi: int) -> bool:
+        return min(runs[k].bbox[0] for k in cells[lo:hi + 1]) - runs[cells[lo - 1]].bbox[2] <= reach
+
     lo = hi = pos
-    while hi + 1 < len(cells) and runs[cells[hi + 1]].bbox[0] - max(runs[k].bbox[2] for k in cells[lo:hi + 1]) <= reach:
+    while (hi + 1 < len(cells) and not wall(cells[hi + 1])
+           and runs[cells[hi + 1]].bbox[0] - max(runs[k].bbox[2] for k in cells[lo:hi + 1]) <= reach):
         hi += 1
-    while lo > 0 and min(runs[k].bbox[0] for k in cells[lo:hi + 1]) - runs[cells[lo - 1]].bbox[2] <= reach:
+    while lo > 0 and not wall(cells[lo - 1]) and near_left(lo, hi):
         lo -= 1
+    if lo > 0 and cells[lo - 1] not in taken and wall(cells[lo - 1]) and near_left(lo, hi):
+        lo = pos  # another table's tag column on the left: the cells up to the anchor are its columns
     return cells[lo:hi + 1]
 
 
-def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int], by_system: bool = False) -> Optional[_Table]:
+def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int], by_system: bool = False,
+              id_tag: bool = True) -> Optional[_Table]:
     runs = ctx.runs
     anchor = runs[ai]
     h = anchor.height
+    right_wall: Optional[float] = None
     # --- header band: bounded by the nearest rules above / below the anchor when drawn
     below = above = None
     table_x: Optional[tuple[float, float]] = None
@@ -1243,21 +1270,30 @@ def _table_at(ctx: _Ctx, ai: int, rules: _Rules, taken: set[int], by_system: boo
         band_runs = [i for i in band_runs if table_x[0] - 2 <= runs[i].cx <= table_x[1] + 2]
     else:
         line = [i for i in band_runs if i == ai or _same_header_line(anchor, runs[i])]
-        kept = _walk_header(runs, line, ai)
+        kept = _walk_header(runs, line, ai, frozenset(taken))
         if not kept:
             return None
         x0, x1 = min(runs[i].bbox[0] for i in kept), max(runs[i].bbox[2] for i in kept)
+        # the next table's header on the same line, when the walk stopped at it
+        nxt = [runs[i].bbox[0] for i in line if i not in kept and runs[i].bbox[0] > x1
+               and runs[i].bbox[0] - x1 <= max(HEADER_MAX_GAP_PT, HEADER_MAX_GAP_EM * h)]
+        right_wall = min(nxt) if nxt else None
         # stacked lines count where they sit over the kept cells
         band_runs = kept + [i for i in band_runs if i not in line and x0 - 2 <= runs[i].cx <= x1 + 2]
-    columns = _columns_from_header([runs[i] for i in band_runs], anchor, data_tag=by_system)
+    columns = _columns_from_header([runs[i] for i in band_runs], anchor, data_tag=by_system, id_tag=id_tag)
     if len(columns) < 2:
         return None
     roles = {c.role for c in columns}
     if not ({"desc", "conn"} & roles or "maker" in roles):
         return None
+    if _tag_priority(_hdr(anchor.text)) == ID_TAG_PRIORITY and "desc" not in roles and not by_system:
+        return None  # a bare "ID" (an indirect-drain label on a plan) is a tag column only beside a description
     if table_x is None:
         left = columns[0].x0 - (150.0 if by_system and not columns[0].name else 40.0)
-        table_x = (_first_column_left(ctx, columns, band[1], h, left), columns[-1].x1 + 60.0)
+        right = columns[-1].x1 + 60.0
+        if right_wall is not None:  # stop half-way to the next table's first column
+            right = min(right, (columns[-1].x1 + right_wall) / 2.0)
+        table_x = (_first_column_left(ctx, columns, band[1], h, left), right)
     _set_boundaries(columns, table_x)
     taken.update(band_runs)
     # --- title: a SCHEDULE line just above the header
@@ -1364,7 +1400,8 @@ def _header_like(text: str) -> bool:
     return bool(s) and len(s) <= 40 and bool(re.search(r"[A-Z]", s)) and not re.search(r"\d\s*/\s*\d|\d\"", s)
 
 
-def _columns_from_header(cells: list[TextRun], anchor: TextRun, data_tag: bool = False) -> list[_Column]:
+def _columns_from_header(cells: list[TextRun], anchor: TextRun, data_tag: bool = False,
+                         id_tag: bool = True) -> list[_Column]:
     """Columns of a header row with their roles. With ``data_tag`` (a table found from its
     system columns) and no tag header, the leftmost column before the system columns holds
     the tags; when there is none, an unnamed tag column is added on the left (the caller
@@ -1389,8 +1426,11 @@ def _columns_from_header(cells: list[TextRun], anchor: TextRun, data_tag: bool =
         _Column(name=" ".join(_hdr(m.text) for m in sorted(members, key=lambda r: r.cy)), x0=x0, x1=x1)
         for members, x0, x1 in sorted(cols, key=lambda t: t[1])
     ]
-    # the tag column: TAG / MARK / SYMBOL outrank FIXTURE NO., which outranks FIXTURE (TYPE)
-    ranked = [(p, k) for k, c in enumerate(columns) if (p := _tag_priority(c.name)) is not None]
+    # the tag column: TAG / MARK / SYMBOL outrank FIXTURE NO., then ID (a bare "ID" only as the
+    # leftmost column: elsewhere it is the indirect-drain column), then FIXTURE (TYPE)
+    ranked = [(p, k) for k, c in enumerate(columns)
+              if (p := _tag_priority(c.name)) is not None
+              and (c.name.rstrip(":. ") != "ID" or (id_tag and k == 0))]
     if not ranked and data_tag and columns:
         first_conn = next((k for k, c in enumerate(columns) if _column_system(c.name)), None)
         if first_conn is None:
@@ -1414,8 +1454,15 @@ def _columns_from_header(cells: list[TextRun], anchor: TextRun, data_tag: bool =
     return columns
 
 
-def _tag_priority(name: str) -> Optional[int]:
+#: :func:`_tag_priority` of a tag column headed "ID".
+ID_TAG_PRIORITY = 1.5
+
+
+def _tag_priority(name: str) -> Optional[float]:
+    """How surely a header names the tag column (lower is surer), None for other headers."""
     n = name.rstrip(":. ")
+    if _ID_HEADER_RE.match(n):
+        return ID_TAG_PRIORITY
     if re.match(r"^(?:(?:EQUIP(?:MENT|\.)?|PLUMBING|FIXTURE)\s+)?(?:TAG|MARK|SYMBOL|SYM\.?|DESIGNATION|DESIG\.?)"
                 r"(?:\s+(?:NO\.?|#))?$", n):
         return 0
@@ -1590,6 +1637,7 @@ def _parse_schedules(page: PageData, base: Optional[_Ctx] = None) -> dict[str, F
     tables = _find_tables(ctx)
     for t in tables:
         t.sizes_minimum = _sizes_are_minimum(ctx, t)
+    _share_minimum_notes(tables)
     found = [rec for t in tables for rec in _records_from_table(t).items()]
     found += list(_tag_list_records(ctx, tables).items())
     out: dict[str, FixtureTagInfo] = {}
@@ -1621,6 +1669,22 @@ def _sizes_are_minimum(ctx: _Ctx, table: _Table) -> bool:
         if x0 <= r.bbox[0] <= x1 and r.cy > y1 and _MINIMUM_RE.search(_clean(r.text)):
             return True
     return False
+
+
+def _share_minimum_notes(tables: list[_Table]) -> None:
+    """A schedule drawn in parts side by side (the same columns, headers on one line) is one
+    schedule: a minimum-size note under one part holds for every part."""
+    def key(t: _Table) -> tuple[str, ...]:
+        return tuple(c.name for c in t.columns)
+
+    def side_by_side(a: _Table, b: _Table) -> bool:
+        overlap = min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1])
+        return overlap >= 0.5 * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1])
+
+    for t in tables:
+        if not t.sizes_minimum:
+            t.sizes_minimum = any(o is not t and o.sizes_minimum and key(o) == key(t) and side_by_side(o, t)
+                                  for o in tables)
 
 
 def _merge_tag_info(into: FixtureTagInfo, other: FixtureTagInfo) -> None:

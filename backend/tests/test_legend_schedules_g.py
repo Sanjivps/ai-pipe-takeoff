@@ -36,7 +36,15 @@ WANT = {tag: conn for tag, _t, _d, conn in SCHEDULE}
     {"schedule_combined": True, "schedule_header_typo": True},
     {"schedule_style": "rulefree", "schedule_combined": True, "schedule_header_typo": True},
     {"schedule_style": "rulefree", "schedule_combined": True, "schedule_header_typo": True, "schedule_paragraph": True},
-], ids=["ruled", "rulefree", "combined-typo", "rulefree-combined-typo", "all"])
+    # two halves side by side 60 pt apart; a tag column headed "ID" (variants beyond the ones tuned on)
+    {"schedule_style": "rulefree", "schedule_split": True},
+    {"schedule_split": True, "schedule_tag_header": "ID"},
+    {"schedule_style": "rulefree", "schedule_tag_header": "ID"},
+    {"schedule_style": "rulefree", "schedule_split": True, "schedule_tag_header": "ID", "schedule_header_typo": True},
+    {"schedule_style": "rulefree", "schedule_split": True, "schedule_tag_header": "MARK", "schedule_paragraph": True},
+    {"schedule_style": "rulefree", "schedule_split": True, "schedule_combined": True, "schedule_header_typo": True},
+], ids=["ruled", "rulefree", "combined-typo", "rulefree-combined-typo", "all", "rulefree-split", "split-id",
+        "rulefree-id", "rulefree-split-id-typo", "rulefree-split-mark-paragraph", "rulefree-split-combined-typo"])
 def test_connection_schedule_is_read(opts):
     recs = L.parse_schedule_page(_p20(**opts))
     got = {t: r.connections for t, r in recs.items() if t in WANT}
@@ -114,3 +122,41 @@ def test_wide_first_column_under_a_centred_header():
     recs = L.parse_schedule_page(page)
     assert {t: r.connections for t, r in recs.items()} == {
         "WC": {"CW": 1.0, "SAN": 3.0, "VENT": 2.0}, "UR": {"CW": 0.75, "SAN": 2.0}, "HB": {"CW": 0.75}}
+
+
+def test_two_rule_free_schedules_side_by_side_keep_their_own_columns():
+    """Two schedules 40 pt apart (closer than the header walk's reach): each header stops at the
+    other's tag column, so neither takes the other's columns or rows."""
+    base = PageData(0, 1224, 792, 0, True, False, "", 150, "")
+    page = _texts(base, [("TAG", 100, 100, 3.5), ("DESCRIPTION", 130, 100, 3.5), ("CW", 200, 100, 3.5),
+                         ("W", 225, 100, 3.5),
+                         ("TAG", 265, 100, 3.5), ("DESCRIPTION", 295, 100, 3.5), ("HW", 365, 100, 3.5),
+                         ("V", 390, 100, 3.5),
+                         ("WC", 100, 110, 3.5), ("WATER CLOSET", 130, 110, 3.5), ('1"', 200, 110, 3.5),
+                         ('3"', 225, 110, 3.5),
+                         ("LV", 265, 110, 3.5), ("LAVATORY", 295, 110, 3.5), ('1/2"', 365, 110, 3.5),
+                         ('2"', 390, 110, 3.5)])
+    recs = L.parse_schedule_page(page)
+    assert {t: r.connections for t, r in recs.items()} == {"WC": {"CW": 1.0, "SAN": 3.0}, "LV": {"HW": 0.5, "VENT": 2.0}}
+
+
+def test_id_heads_the_tag_column_only_on_the_left():
+    """'ID' is the tag column when it is the table's first column; after the tag column it is
+    the indirect-drain connection; on its own beside a pipe label it is no table at all."""
+    base = PageData(0, 1224, 792, 0, True, False, "", 150, "")
+    first = _texts(base, [("ID", 100, 100, 3.5), ("DESCRIPTION", 130, 100, 3.5), ("CW", 220, 100, 3.5),
+                          ("W", 245, 100, 3.5),
+                          ("P-1", 100, 110, 3.5), ("WATER CLOSET", 130, 110, 3.5), ('1"', 220, 110, 3.5),
+                          ('4"', 245, 110, 3.5)])
+    assert {t: r.connections for t, r in L.parse_schedule_page(first).items()} == {"P-1": {"CW": 1.0, "SAN": 4.0}}
+    last = _texts(base, [("TAG", 100, 100, 3.5), ("DESCRIPTION", 130, 100, 3.5), ("CW", 220, 100, 3.5),
+                         ("ID", 245, 100, 3.5),
+                         ("IM", 100, 110, 3.5), ("ICE MAKER", 130, 110, 3.5), ('1/2"', 220, 110, 3.5),
+                         ('1"', 245, 110, 3.5)])
+    assert {t: r.connections for t, r in L.parse_schedule_page(last).items()} == {"IM": {"CW": 0.5, "ID": 1.0}}
+    # a leftmost "ID" over sizes is the indirect drain of a table whose tags have no header
+    sizes = _texts(base, [("ID", 140, 100, 3.5), ("CW", 170, 100, 3.5),
+                          ("IM", 100, 110, 3.5), ('1"', 140, 110, 3.5), ('1/2"', 170, 110, 3.5),
+                          ("DF", 100, 120, 3.5), ('1"', 140, 120, 3.5), ('1/2"', 170, 120, 3.5)])
+    assert {t: r.connections for t, r in L.parse_schedule_page(sizes).items()} == {
+        "IM": {"ID": 1.0, "CW": 0.5}, "DF": {"ID": 1.0, "CW": 0.5}}

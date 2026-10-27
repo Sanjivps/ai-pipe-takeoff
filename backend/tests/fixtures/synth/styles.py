@@ -167,6 +167,11 @@ class RenderOptions:
     schedule_header_typo: bool = False
     #: a paragraph tag list ('TMV  THERMOSTATIC MIXING VALVE ...') right beside the schedule
     schedule_paragraph: bool = False
+    #: the connection schedule split in two tables side by side (first rows left, the rest
+    #: right), 60 pt apart: rule-free, their header lines read as one line
+    schedule_split: bool = False
+    #: header of the schedule's tag column ('TAG'; 'ID' and 'MARK' are drawn too)
+    schedule_tag_header: str = "TAG"
     #: MP1.0 legend also lists indirect drain (ID), non-potable water (NPW) and steam (LPS)
     legend_extra_systems: bool = False
     #: Sanitary waste drawn in a BELOW FLOOR linetype (long dashes, short breaks: one slab-on-grade
