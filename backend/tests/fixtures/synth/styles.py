@@ -200,6 +200,11 @@ class RenderOptions:
     elbow_down_style: str = "circle"
     #: ball valves drawn with end ticks and a handle flag beside the pipe (set_extended)
     valve_handle_flags: bool = False
+    #: P1.1's enlarged plan gets two trap primers (a CW branch turning down at each) whose
+    #: 1/2" tubing curves to a floor drain in the trap-primer linetype: "dashes" (every dash
+    #: its own little polyline along the arc, as on the client's print) or "path" (one
+    #: polyline with a dash pattern). "" (default): no trap primers.
+    curved_tubing: str = ""
     # Single-storey vertical pipe (Track H, synth/iso_nts.py); off by default.
     #: P1.1's isometric riser diagrams: "scale" (modelled in 3-D, drawn to proportion) or "nts" (every
     #: drop drawn the same length, floor-line ellipses, a VTR note, an AFF note and a DOWN WALL keyed note)

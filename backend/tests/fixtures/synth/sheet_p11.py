@@ -146,6 +146,9 @@ def _enlarged_plan(sc: "SheetContext") -> "ViewContext":
     for f, nm in ((lv1, "hw_lv1"), (lv2, "hw_lv2"), (lv4, "hw_lv4")):
         net.add("HW", 0.5, [(13.55, f["hw"][1]), f["hw"]], name=nm, labels=False)
 
+    if vc.opts.curved_tubing:
+        _trap_primers(vc, fdm, fdw)
+
     def annotate() -> None:
         P = vc.P
         keyed_note(vc, "1", P(SAN_EXIT_LOCAL), prefer=(-30.0, 10.0))
@@ -157,6 +160,55 @@ def _enlarged_plan(sc: "SheetContext") -> "ViewContext":
     vc.after_layout(annotate)
     vc.finish()
     return vc
+
+
+def _arc(a: Pt, b: Pt, bulge: float, step: float) -> list[Pt]:
+    """Points of a circular arc from ``a`` to ``b`` whose middle stands ``bulge`` (a share of
+    the chord; positive: to the left walking a -> b on the sheet, y down) off the chord, about
+    ``step`` apart."""
+    cx, cy = b[0] - a[0], b[1] - a[1]
+    c = math.hypot(cx, cy)
+    s = abs(bulge) * c
+    r = (c * c / 4.0 + s * s) / (2.0 * s)
+    ux, uy = cx / c, cy / c
+    nx, ny = (uy, -ux) if bulge > 0 else (-uy, ux)  # left of a -> b with y pointing down (or right)
+    mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+    ox, oy = mx - nx * (r - s), my - ny * (r - s)  # centre
+    a0 = math.atan2(a[1] - oy, a[0] - ox)
+    a1 = math.atan2(b[1] - oy, b[0] - ox)
+    am = math.atan2(my + ny * s - oy, mx + nx * s - ox)
+    sweep = (a1 - a0) % (2 * math.pi)
+    if (am - a0) % (2 * math.pi) > sweep:  # the middle lies on the other way round
+        sweep -= 2 * math.pi
+    n = max(2, int(math.ceil(abs(sweep) * r / step)))
+    return [(ox + r * math.cos(a0 + sweep * k / n), oy + r * math.sin(a0 + sweep * k / n)) for k in range(n + 1)]
+
+
+#: trap-primer tubing: arc samples about this far apart on the sheet (pt)
+TUBING_STEP_PT = 6.5
+
+
+def _trap_primers(vc: "ViewContext", fdm, fdw) -> None:
+    """``RenderOptions.curved_tubing``: a trap primer on each side of the chase. A 1/2" CW
+    branch leaves the main and turns down at the primer (an elbow down); 1/2" tubing in the
+    trap-primer linetype curves from the primer to a floor drain's rim, labelled '1/2"T' by
+    a leader (T: trap primer, cold water). Tubing has no fittings along it; it starts at the
+    primer, under the elbow-down symbol (touching it), not at the pipe's elbow."""
+    net = vc.net
+    c_style = vc.opts.elbow_down_style == "c_center"
+    start_pt = 0.6 if c_style else 3.4  # the C's middle, or the riser circle's edge (network.RISER_R)
+    k = PPF
+    for y, tp_x, fd, rim_deg, bulge in ((7.2, 10.0, fdm, -60.0, -0.22), (7.8, 16.5, fdw, -120.0, 0.22)):
+        net.add("CW", 0.5, [(13.2, y), (tp_x, y)], riser_end=True, name=f"cw_tp_{len(net.runs)}",
+                labels=Label(pref=0.5))
+        fx, fy = fd["waste"]
+        rim = (fx + 0.42 * math.cos(math.radians(rim_deg)), fy + 0.42 * math.sin(math.radians(rim_deg)))
+        toward = (rim[0] - tp_x, rim[1] - y)
+        L = math.hypot(*toward)
+        a = (tp_x + toward[0] / L * start_pt / k, y + toward[1] / L * start_pt / k)
+        pts = _arc((a[0] * k, a[1] * k), (rim[0] * k, rim[1] * k), bulge, TUBING_STEP_PT)
+        net.add("CW", 0.5, [(px / k, py / k) for px, py in pts], token="T", tubing=True,
+                name=f"tp_tubing_{len(net.runs)}", labels=Label(mode="leader", pref=0.55))
 
 
 # ===================================================================== isometric helpers

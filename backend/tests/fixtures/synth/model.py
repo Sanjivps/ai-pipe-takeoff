@@ -102,6 +102,9 @@ class Run:
     riser_end: bool = False
     name: str = ""
     rank: int = 0  # crossing priority: the lower rank is drawn broken under the other
+    #: flexible tubing drawn along a curve (``pts`` sample the curve): one run with no
+    #: fittings at its vertices, drawn dashed (``RenderOptions.curved_tubing``)
+    tubing: bool = False
 
     def label_text(self) -> str:
         return ("(E)" if self.existing else "") + size_text(self.size_in) + (self.token or "")

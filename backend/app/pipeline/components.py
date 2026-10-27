@@ -64,6 +64,10 @@ CORRIDOR_EM = 3.0
 MAX_PIECE_EM = 4.5
 #: Pieces closer than this along the pipe belong to the same symbol, in text heights.
 CLUSTER_GAP_EM = 0.5
+#: A symbol is at most this long along the pipe, in text heights; a wider cluster is read
+#: again from its pieces within ``ON_LINE_EM`` of the line (symbols chained together).
+MAX_SYMBOL_EM = 4.0
+ON_LINE_EM = 1.0
 #: A symbol is on the pipe when its centre is this close to the line, in text heights.
 ON_PIPE_EM = 0.6
 #: Backflow assemblies by tag: valves drawn within this many text heights of the tag belong to
@@ -247,6 +251,21 @@ def _bowtie(c: _Cluster, em: float) -> Optional[tuple[_Piece, _Piece, _Piece, _P
             if len(hits) >= 2:
                 return a, b, hits[0], hits[1]
     return None
+
+
+def _split_at_bowtie(c: _Cluster, em: float) -> list[_Cluster]:
+    """A bow-tie valve and the symbols touching it (a check valve beside a shutoff valve):
+    the bow-tie's own pieces, and the rest regrouped, so each symbol is read on its own."""
+    bt = _bowtie(c, em)
+    if bt is None:
+        return [c]
+    lo = min(p.smin for p in bt) - 0.1 * em
+    hi = max(p.smax for p in bt) + 0.1 * em
+    inside = [p for p in c.pieces if p.smin >= lo and p.smax <= hi]
+    rest = [p for p in c.pieces if not (p.smin >= lo and p.smax <= hi)]
+    if not rest:
+        return [c]
+    return [_Cluster(inside), *_clusters(rest, em)]
 
 
 def _classify(c: _Cluster, em: float) -> Optional[_Found]:
@@ -503,10 +522,19 @@ def _scan_pipe(pipe: DetectedPipe, geo: _Geometry, em: float, body_ids: set[int]
                                int(geo.path[i]), bool(geo.filled[i])))
         if not keep:
             continue
-        clusters = _clusters(keep, em)
-        for c in clusters:
-            if c.s_hi - c.s_lo > 4.0 * em:
+        clusters: list[_Cluster] = []
+        for c in _clusters(keep, em):
+            if c.s_hi - c.s_lo <= MAX_SYMBOL_EM * em:
+                clusters.append(c)
                 continue
+            # several symbols chained together (valves in a row, a leader or a neighbour pipe's
+            # symbols bridging them): the symbols drawn on this pipe, each on its own
+            near = [p for p in c.pieces if max(abs(p.t1), abs(p.t2)) <= ON_LINE_EM * em]
+            if 0 < len(near) < len(c.pieces):
+                for s in _clusters(near, em):
+                    if s.s_hi - s.s_lo <= MAX_SYMBOL_EM * em:
+                        clusters.extend(_split_at_bowtie(s, em))
+        for c in clusters:
             if not any(min(abs(p.t1), abs(p.t2)) < 0.3 * em or p.t1 * p.t2 < 0 for p in c.pieces):
                 continue  # does not touch the pipe
             try:

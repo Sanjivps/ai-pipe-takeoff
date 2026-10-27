@@ -64,7 +64,7 @@ from scipy.spatial import cKDTree
 from app.systems import SYSTEMS, TAG_TO_FIXTURE, size_label
 
 from .pipe_graph import Gap, PipeGraph, Tolerances, angle_deg, bend_chains, bridge_dash_runs, bridge_gaps, \
-    build_graph, cluster_lines, find_risers, merge_collinear, subgraph
+    DASH_MAX_EM, build_graph, cluster_lines, dash_curve_links, find_risers, merge_collinear, subgraph
 from .pipe_styles import SegmentTable, StyleVerdict, classify_layer, classify_styles, color_lightness, \
     dash_dot_pattern, duct_segments, grid_lines, style_stats
 from .types import (
@@ -904,9 +904,12 @@ class _Detector:
         straight &= ~self.tick_rows
         self.pipe_seg = straight.copy()
         self.pipe_seg[used_rows] = True
-        xy = np.vstack([t.xy[straight], chords]) if len(chords) else t.xy[straight]
-        group = np.r_[t.style[straight], chord_style].astype(np.int64)
-        is_curve = np.r_[np.zeros(int(straight.sum()), bool), np.ones(len(chords), bool)]
+        # the dashes of a dashed line drawn along a curve (flexible tubing), joined gap by gap
+        links, link_style, dash_rows = dash_curve_links(t.xy[straight], t.style[straight], t.path[straight], tol)
+        self.dash_links = links
+        xy = np.vstack([t.xy[straight], chords.reshape(-1, 4), links])
+        group = np.r_[t.style[straight], chord_style, link_style].astype(np.int64)
+        is_curve = np.r_[np.zeros(int(straight.sum()), bool), np.ones(len(chords), bool), np.zeros(len(links), bool)]
         lines = cluster_lines(xy, group, tol)
         k = len(lines)
         seg_w = np.hypot(*(xy[:, 2:] - xy[:, :2]).T) if len(xy) else np.zeros(0)
@@ -916,10 +919,10 @@ class _Detector:
         per_line = np.bincount(lines.seg_line, minlength=k) if k else np.zeros(0, np.int64)
         self.arc_of_line = {int(lines.seg_line[n_straight + j]): arc for j, arc in enumerate(self.chord_arcs)
                             if per_line[lines.seg_line[n_straight + j]] == 1}
-        # PDF path / segment id per clustered segment (arc chords: unique, never "same path")
-        n_chords = len(chords)
-        seg_path = np.r_[t.path[straight], -1 - np.arange(n_chords)].astype(np.int64)
-        seg_id = np.r_[t.seg_id[straight], -1 - np.arange(n_chords)].astype(np.int64)
+        # PDF path / segment id per clustered segment
+        n_extra = len(chords) + len(links)  # arc chords and dash links: unique, never "same path"
+        seg_path = np.r_[t.path[straight], -1 - np.arange(n_extra)].astype(np.int64)
+        seg_id = np.r_[t.seg_id[straight], -1 - np.arange(n_extra)].astype(np.int64)
         pieces0 = bridge_dash_runs(lines, merge_collinear(lines, tol, seg_path, seg_id), tol)
         judge = _GapJudge(self, lines, pieces0)
         max_gap = max(tol.bridge, 2.0 * self.max_half + 4.5 * tol.text)
@@ -936,9 +939,13 @@ class _Detector:
         # inline devices (valves, backflow preventers ...) bridged in a pipe: run-boundary candidates
         self.device_pts = [(lines.points(np.array([pieces.line[p]]), np.array([0.5 * (t0 + t1)]))[0], 0.5 * (t1 - t0))
                            for p in range(len(pieces)) for t0, t1, why in pieces.bridged[p] if why == "symbol"]
-        graph = build_graph(lines, pieces, tol, rank, compat)
+        tubing_segs = np.r_[dash_rows, np.zeros(len(chords), bool), np.ones(len(links), bool)]
+        fixed = np.zeros(len(pieces), dtype=bool)
+        fixed[pieces.seg_piece[tubing_segs]] = True
+        graph = build_graph(lines, pieces, tol, rank, compat, fixed)
         if graph.n_edges == 0:
             self.bends: list[list[int]] = []
+            self.tubing_edge = np.zeros(0, bool)
             return graph
         keep, _b = bend_chains(graph, line_curve[graph.edge_line])
         try:
@@ -949,7 +956,27 @@ class _Detector:
         if not keep.all():
             graph = subgraph(graph, keep)
         _k, self.bends = bend_chains(graph, line_curve[graph.edge_line])
+        # edges of curved dashed tubing (lines carrying a dash link)
+        self.tubing_edge = self._edges_along(graph, xy[tubing_segs])
         return graph
+
+    def _edges_along(self, graph: PipeGraph, segs: np.ndarray) -> np.ndarray:
+        """Per graph edge: does it lie along one of ``segs`` (n, 4) (its middle on the
+        segment, parallel to it)?"""
+        out = np.zeros(graph.n_edges, dtype=bool)
+        if not len(segs) or not graph.n_edges:
+            return out
+        a, b = graph.nodes[graph.edges[:, 0]], graph.nodes[graph.edges[:, 1]]
+        mid = 0.5 * (a + b)
+        tree = shapely.STRtree(shapely.linestrings(segs.reshape(-1, 2, 2)))
+        qi, qj = tree.query(shapely.points(mid), predicate="dwithin", distance=0.1 * self.tol.text)
+        d = b - a
+        L = np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)
+        s = segs[:, 2:] - segs[:, :2]
+        Ls = np.maximum(np.hypot(s[:, 0], s[:, 1]), 1e-9)
+        sin = np.abs(d[qi, 0] * s[qj, 1] - d[qi, 1] * s[qj, 0]) / (L[qi] * Ls[qj])
+        out[qi[sin <= math.sin(math.radians(10.0))]] = True
+        return out
 
     def _joint_ticks(self, straight: np.ndarray) -> np.ndarray:
         """Joint marks: a short stroke (under ``TICK_MAX_EM`` text heights) of a piping pen
@@ -2231,16 +2258,23 @@ class _Detector:
                 if all(r.system for r in ln.runs):
                     continue
                 found = None
+                at_ends: list[str] = []
                 for nd, _e in self._branch_ends(ln):  # a branch takes the system of its main
                     for me, li in self._mains_at(nd, ln.id):
                         if self.lines[li].group != ln.group:
                             continue
                         mr = self._arm_run(me, nd)
                         if mr.system:
-                            found = (mr.system, "main")
+                            at_ends.append(mr.system)
                             break
-                    if found:
-                        break
+                if at_ends:
+                    # in plan, a pipe joining a drain to a vent is vent (waste never runs into a
+                    # vent); a riser diagram's stack below a fixture arm drains, so not there
+                    vent = "VENT" in at_ends and any(s != "VENT" and _FAMILY.get(s) == _FAMILY["VENT"] for s in at_ends)
+                    if vent:
+                        view = self._view_of(self.graph.nodes[ln.nodes[0]])
+                        vent = view is None or view.kind != "riser"
+                    found = ("VENT" if vent else at_ends[0], "main")
                 if found is None:  # a main takes the system of its same-pen branches
                     votes: Counter = Counter()
                     for nd in ln.nodes[1:-1]:
@@ -2817,7 +2851,9 @@ class _Detector:
             near = [nd for nd in kd.query_ball_point(c, 0.5 * r) if adj[nd] and not self.edge_noise[adj[nd][0]]]
             if near:
                 nd = min(near, key=lambda n: float(np.hypot(*(g.nodes[n] - c))))
-                real = [e for e in adj[nd] if not self._is_stub(nd, e)]
+                # curved tubing leaving the symbol starts at the device below it (a trap
+                # primer under an elbow down): not an arm of the fitting
+                real = [e for e in adj[nd] if not self._is_stub(nd, e) and not self._is_tubing_arm(nd, e)]
                 kind = _turn_kind([g.direction(e, nd) for e in real])
                 if kind is not None:
                     nodes[nd] = (kind, c, real)
@@ -2838,6 +2874,36 @@ class _Detector:
                 inner.append(("elbow_90" if (stub0 or stub1) else "tee", e, c))
                 break
         return nodes, inner
+
+    def _is_tubing_arm(self, nd: int, e: int) -> bool:
+        """The arm leaving ``nd`` along ``e`` is curved dashed tubing: a dash link lies on it
+        within the first dash and gap (through plain joints)."""
+        tubing = getattr(self, "tubing_edge", None)
+        if tubing is None or not tubing.any():
+            return False
+        g = self.graph
+        adj = g.adjacency()
+        lim = (DASH_MAX_EM + 1.0) * self.tol.text
+        total, cur, edge, seen = 0.0, nd, e, {nd}
+        while True:
+            if tubing[edge]:
+                return True
+            total += float(self._elen[edge])
+            nxt = g.other(edge, cur)
+            if total >= lim or nxt in seen or self._deg[nxt] != 2:
+                return False
+            seen.add(nxt)
+            edge = next(x for x in adj[nxt] if x != edge)
+            cur = nxt
+
+    def _tubing_ends_at_symbol(self, nd: int) -> bool:
+        """Curved tubing ending on a symbol's strokes (a floor drain's grate bar): one tubing
+        arm, every other arm a dead end within a text height. Tubing has no fitting there."""
+        es = self.graph.adjacency()[nd]
+        if len(es) < 2 or len(es) > 3:
+            return False
+        tub = [e for e in es if self._is_tubing_arm(nd, e)]
+        return len(tub) == 1 and all(self._is_stub(nd, e) for e in es if e != tub[0])
 
     def _is_stub(self, nd: int, e: int) -> bool:
         """The arm leaving ``nd`` along ``e`` dead-ends within ``TURN_STUB_EM`` text heights."""
@@ -2861,6 +2927,7 @@ class _Detector:
     def _emit_fittings(self) -> list[DetectedFitting]:
         g = self.graph
         adj = g.adjacency()
+        self._elen = g.edge_length()
         out: list[DetectedFitting] = []
         in_bend: set[int] = set()
         self.turns, turn_inner = self._turn_symbols()
@@ -2899,6 +2966,8 @@ class _Detector:
                 kind, c, real = self.turns[nd]
                 out.append(self._turn_fitting(kind, c, [(g.direction(e, nd), self._arm_run(e, nd)) for e in real],
                                               view))
+                continue
+            if self._tubing_ends_at_symbol(nd):
                 continue
             es = self._without_symbol_stubs(nd, es)
             if len(es) == 4 and self._two_system_crossing(nd, es):
@@ -3018,7 +3087,8 @@ class _Detector:
         elen = g.edge_length()
         turn: dict[int, float] = {}
         for nd, es in enumerate(adj):
-            if len(es) != 2 or nd in done or nd in getattr(self, "turns", {}) or self.edge_noise[es[0]]:
+            if len(es) != 2 or nd in done or nd in getattr(self, "turns", {}) or self.edge_noise[es[0]] \
+                    or self._tubing_ends_at_symbol(nd):
                 continue
             d0, d1 = g.direction(es[0], nd), g.direction(es[1], nd)
             defl = 180.0 - angle_deg(d0, d1)
@@ -3334,8 +3404,17 @@ class _GapJudge:
                 if abs(self.pu[j, 0] * u[1] - self.pu[j, 1] * u[0]) < math.sin(math.radians(15)):
                     continue
                 pa, pb = self.pxy[j, :2], self.pxy[j, 2:]
-                if _point_seg_dist(a, pa, pb) <= tol.snap or _point_seg_dist(b, pa, pb) <= tol.snap:
-                    return None  # both sides end ON that pipe: they are branches, not one pipe
+                on_a, on_b = _point_seg_dist(a, pa, pb) <= tol.snap, _point_seg_dist(b, pa, pb) <= tol.snap
+                # (plan views only: an isometric riser diagram crosses lines in its own ways)
+                view = self.det._view_of(mid)
+                other_pen = self.lines.group[self.pieces.line[j]] != self.lines.group[gap.line] \
+                    and (view is None or view.kind != "riser")
+                if on_a and on_b and other_pen and self._narrow_break(gap, j):
+                    return "crossing"  # broken tight around a pipe of another pen
+                if on_a != on_b and other_pen and self._label_in_gap(a, u, g):
+                    return "label"  # broken for its label right beside such a crossing
+                if on_a or on_b:
+                    return None  # it ends ON that pipe: branches, not one pipe
                 crossing = True
         # 2. two pieces annotated with different systems are different pipes
         sa, sb = self.piece_sys.get(gap.before), self.piece_sys.get(gap.after)
@@ -3356,6 +3435,23 @@ class _GapJudge:
         if g <= tol.bridge and self._evidence(a, u, g, mid):
             return "symbol"
         return None
+
+    def _narrow_break(self, gap: Gap, j: int) -> bool:
+        """A line broken tight around another pipe ``j`` of another pen (both ends within a
+        snap of it): a crossing, not two branches meeting it, when ``j`` passes through the
+        middle of the gap with a clear space on each side (branches are drawn to the main's
+        centre line). The caller checks the pens: with one pen for every system the two cannot
+        be told apart from the linework alone (a symbol's stroke beside the crossing becomes a
+        branch), so such breaks stay junctions, which the two-system crossing rule types."""
+        pa, pb = self.pxy[j, :2], self.pxy[j, 2:]
+        d = pb - pa
+        L = float(np.hypot(*d))
+        if L < 1e-9:
+            return False
+        n = np.array([-d[1], d[0]]) / L
+        da, db = float((np.array(gap.a) - pa) @ n), float((np.array(gap.b) - pa) @ n)
+        clear = NARROW_BREAK_CLEAR_EM * self.tol.text
+        return da * db < 0 and min(abs(da), abs(db)) >= clear and abs(abs(da) - abs(db)) <= 0.35 * max(abs(da), abs(db))
 
     def _wall_in_gap(self, a: np.ndarray, b: np.ndarray, u: np.ndarray) -> bool:
         """At least two parallel non-pipe straight strokes (stroked or fill outlines) cross
@@ -3549,6 +3645,9 @@ MARK_TOUCH_EM = 0.1
 GENTLE_BEND_DEG = 25.0
 #: Two collinear pieces both shorter than this many text heights are never bridged.
 SCRAP_EM = 1.0
+#: A line broken around a crossing pipe leaves at least this clear space (text heights) on
+#: each side of it; branches drawn to a main's centre line stop closer (see ``_narrow_break``).
+NARROW_BREAK_CLEAR_EM = 0.08
 #: A turn symbol (elbow down / tee down: an open "C", or a circle drawn as two brackets)
 #: surrounds its centre: no angular gap this large; its arcs lie within ``TURN_GROUP_EM``.
 TURN_MAX_GAP_DEG = 180.0
