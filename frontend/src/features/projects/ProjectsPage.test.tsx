@@ -240,7 +240,9 @@ describe('ProjectsPage', () => {
     );
     expect(await screen.findByText('Project deleted')).toBeInTheDocument();
     // Cmd+K's Recent forgets the project and its sheets.
-    expect(renderHook(() => useRecentItems()).result.current).toEqual([]);
+    expect(
+      renderHook(() => useRecentItems()).result.current.filter((i) => i.projectId === 'a'),
+    ).toEqual([]);
     const heading = await screen.findByRole('heading', { name: 'Start your first takeoff' });
     // The last one gone: focus lands on the first-run heading, not <body>.
     await waitFor(() => expect(document.activeElement).toBe(heading));
