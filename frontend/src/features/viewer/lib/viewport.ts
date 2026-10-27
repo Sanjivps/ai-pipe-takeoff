@@ -30,9 +30,12 @@ export interface ScaleLimits {
   max: number;
 }
 
-/** Absolute zoom limits (px per pt). 1 = 100%: one point per CSS pixel. */
+/**
+ * Absolute zoom limits (px per pt). 1 = 100%: one point per CSS pixel. The top, 1600%, is
+ * about where the finest close-up (1200 dpi, `closeUp.ts`) still has a pixel per screen pixel.
+ */
 export const ABS_MIN_SCALE = 0.02;
-export const ABS_MAX_SCALE = 40;
+export const ABS_MAX_SCALE = 16;
 
 /** Multiplicative zoom step for buttons and +/- keys. */
 export const ZOOM_STEP = 1.25;

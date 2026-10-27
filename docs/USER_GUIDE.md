@@ -176,7 +176,8 @@ the sheet in its system's color.
 
 - **Left**: the tools (Select, Pan, Draw pipe, Count fixture, Add fitting, Count by example,
   Calibrate scale, Measure; hover one for its name and key; Undo and Redo below).
-- **Middle**: the drawing (zoom and fit controls at its bottom right), and below it the **items
+- **Middle**: the drawing (zoom and fit controls at its bottom right; zoomed in close, the
+  visible part is redrawn sharp from the drawing a moment after you stop), and below it the **items
   table** (Pipes, Fittings, Fixtures; filter *Needs review* or *Unverified*; click a row to go
   to the item). Press **T** to show or hide it.
 - **Right**: the **inspector**. With nothing selected it shows the sheet: what to check on it,

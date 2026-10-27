@@ -12,7 +12,7 @@ from app.api.deps import DB, get_or_404
 from app.models import Document, Job, Project, Sheet
 from app.pipeline import orchestrator
 from app.schemas import JobOut, ReanalyzeRequest, ScaleRestore, ScaleSet, SheetDetail, SheetOut, SheetUpdate
-from app.services import audit, persistence, history_events, validation
+from app.services import audit, persistence, history_events, sheet_region, validation
 from app.services.errors import Conflict, NotFound
 from app.services.scales import apply_scale, restore_scale
 from app.services.serializers import job_out, sheet_counts, sheet_detail, sheet_out, sheets_out
@@ -98,6 +98,17 @@ def _image_response(request: Request, sheet: Sheet, relative: str) -> Response:
 def sheet_image(sheet_id: str, request: Request, session: DB) -> Response:
     sheet = get_or_404(session, Sheet, sheet_id)
     return _image_response(request, sheet, sheet.image_path)
+
+
+@router.get("/sheets/{sheet_id}/image/region")
+def sheet_image_region(sheet_id: str, session: DB, x: float, y: float, w: float, h: float, dpi: int) -> Response:
+    """A sharp close-up of part of the sheet (sheet points, at ``dpi``), for zoom levels past the
+    sheet image's own resolution (:mod:`app.services.sheet_region`). The image covers the
+    rectangle clipped to the sheet and widened to whole pixels (``floor(x * dpi / 72)`` ..
+    ``ceil((x + w) * dpi / 72)``)."""
+    sheet = get_or_404(session, Sheet, sheet_id)
+    png = sheet_region.region_png(sheet, x, y, w, h, dpi)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": IMAGE_CACHE_CONTROL})
 
 
 @router.get("/sheets/{sheet_id}/thumb")
