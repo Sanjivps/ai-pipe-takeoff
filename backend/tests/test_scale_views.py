@@ -48,6 +48,10 @@ QUARTER = 'SCALE: 1/4" = 1\'-0"'
 @pytest.mark.parametrize("text,pts,canonical", [
     ('SCALE: 1/4" = 1\'-0"', 18.0, '1/4" = 1\'-0"'),
     ('1/4"=1\'-0"', 18.0, '1/4" = 1\'-0"'),
+    # OCR reads the inch marks as '*' on some outlined prints
+    ("SCALE: 1/2* = 1'-0*", 36.0, '1/2" = 1\'-0"'),
+    ('SCALE: 1/2* = 1\'-0"', 36.0, '1/2" = 1\'-0"'),
+    ("SCALE: 3/8\"=1'-0*", 27.0, '3/8" = 1\'-0"'),
     ('1/8" = 1\'-0"', 9.0, '1/8" = 1\'-0"'),
     ('3/16"=1\'-0"', 13.5, '3/16" = 1\'-0"'),
     ('3/32"=1\'-0"', 6.75, '3/32" = 1\'-0"'),
@@ -106,6 +110,7 @@ def test_parse_scale_nts(text):
     '12\'-0"', '24\'-6"', '1/2" CW', '2"V', '(E)4"S', '3/4" HW', '1 1/4"CD', '1/2"', '4" SAN',
     "SLOPE 1:12", "MEETING AT 1:30 PM", "ELEV = 102'-6\"", "SEE SCALE BAR", "GRAPHIC SCALE",
     "ACCOUNTS", "COMPONENTS", "WC = 2", "", "   ", "1/4\" =", "= 1'-0\"", "SCALE:",
+    "1/2*CW", "(E)4*S", "*NOTE 1",
 ])
 def test_parse_scale_rejects(text):
     assert parse_scale_text(text) is None
@@ -894,13 +899,14 @@ def _arc(pb: PageBuilder, cx: float, cy: float, r: float, a0: float = 0.0, sweep
 
 def _fitted_print(sheet_in: tuple[float, float] = (42.0, 30.0), note: str = 'SCALE: 1/4" = 1\'-0"',
                   label_size: float = 3.2, door_ft: float | None = 3.0, outline: bool = True,
-                  page: tuple[float, float] = HALF_11X17, shift: float = 0.0) -> tuple[PageData, float]:
+                  page: tuple[float, float] = HALF_11X17, shift: float = 0.0,
+                  inset: float = 0.0) -> tuple[PageData, float]:
     """A plan drawn on a ``sheet_in`` sheet and printed fit to ``page``, centred (``shift``
-    moves it off centre): the paper outline, a border with a right title strip, a plan with
-    many short labels, door swings of ``door_ft`` and a 1/4" scale note. Returns the page
-    and the reduction factor."""
+    moves it off centre), ``inset`` pt inside the page edges: the paper outline, a border with
+    a right title strip, a plan with many short labels, door swings of ``door_ft`` and a 1/4"
+    scale note. Returns the page and the reduction factor."""
     W, H = page
-    k = min(W / (sheet_in[0] * 72.0), H / (sheet_in[1] * 72.0))
+    k = min((W - 2 * inset) / (sheet_in[0] * 72.0), (H - 2 * inset) / (sheet_in[1] * 72.0))
     fw, fh = sheet_in[0] * 72.0 * k, sheet_in[1] * 72.0 * k
     x0, y0 = (W - fw) / 2.0 + shift, (H - fh) / 2.0
     pb = PageBuilder(W, H)
@@ -1003,7 +1009,8 @@ def test_full_size_sheet_with_a_centred_border_is_not_a_fitted_print(sheet_in, m
 def test_half_size_print_without_an_outline_keeps_the_half_size_rule():
     page, _ = _fitted_print(sheet_in=(34.0, 22.0), label_size=2.9, door_ft=None)  # fills the page: page = sheet
     s = detect_views(page)[0].scale
-    assert s.pts_per_ft == pytest.approx(9.0) and s.warning.startswith("Looks like a half-size print")
+    assert s.pts_per_ft == pytest.approx(9.0) and s.warning.startswith("Lengths here are provisional")
+    assert s.needs_calibration and s.printed_pts_per_ft == pytest.approx(18.0)
 
 
 def test_door_swings_read_at_another_factor_flag_the_scale():
@@ -1012,6 +1019,25 @@ def test_door_swings_read_at_another_factor_flag_the_scale():
     s = detect_views(page)[0].scale
     assert s.pts_per_ft == pytest.approx(18.0 * k, rel=1e-3)
     assert s.confidence <= 0.35 and "door swings read 3'-0\" only at 0.500" in s.warning
+    assert s.needs_calibration and s.printed_pts_per_ft == pytest.approx(18.0)
+    assert any(o["factor"] == 0.5 for o in s.print_sizes)
+
+
+@pytest.mark.parametrize("inset,label_size,door_ft,flagged", [
+    (8.0, 5.4, None, True),    # just inside the edge, lettering 1.6x CAD size, no doors: unconfirmed
+    (8.0, 3.2, None, False),   # ... the lettering agrees
+    (8.0, 5.4, 3.0, False),    # ... the door swings agree
+    (0.0, 5.4, None, False),   # flush with the page edge: printed fit to the page
+])
+def test_an_outline_just_inside_the_edge_needs_a_check(inset, label_size, door_ft, flagged):
+    # a full-size sheet's own border within 0.2" of the page edge looks like a fitted print's
+    # outline: the reduction is kept, but unconfirmed it is provisional
+    page, k = _fitted_print(inset=inset, label_size=label_size, door_ft=door_ft)
+    s = detect_views(page)[0].scale
+    assert s.pts_per_ft == pytest.approx(18.0 * k, rel=1e-3) and "ARCH E1" in (s.warning or "")
+    assert s.needs_calibration is flagged
+    if flagged:
+        assert "sits just inside the page edge" in s.warning and s.printed_pts_per_ft == pytest.approx(18.0)
 
 
 def test_lettering_far_from_the_outline_factor_rules_it_out():
@@ -1084,3 +1110,25 @@ def test_plan_drawn_far_past_its_matchline_has_no_strip():
 
 def test_text_about_matching_is_not_a_matchline():
     assert not any(v.reference for v in detect_views(_matchline_page("PAINT TO MATCH ADJACENT SURFACES")))
+
+
+# =============================================================================
+# Print sizes to pick when the print size is not known
+# =============================================================================
+
+def test_print_size_options_for_an_11x17_page():
+    opts = sv.print_size_options(17 * 72.0, 11 * 72.0)
+    assert [o["label"] for o in opts] == [
+        "Full size (11 × 17)", "Half size (22 × 34)", "24 × 36 (ARCH D) fitted to the page",
+        "30 × 42 (ARCH E1) fitted to the page", "34 × 44 (ANSI E) fitted to the page",
+        "36 × 48 (ARCH E) fitted to the page"]
+    assert [o["factor"] for o in opts] == [1.0, 0.5, 0.4583, 0.3667, 0.3235, 0.3056]
+
+
+def test_print_size_options_leave_out_sizes_that_read_the_same():
+    # ISO A1 on 11 x 17 is within 3 % of ARCH D, ISO A0 of ANSI E: one choice each
+    for w, h in ((17 * 72.0, 11 * 72.0), (11 * 72.0, 17 * 72.0), (18 * 72.0, 12 * 72.0), (36 * 72.0, 24 * 72.0)):
+        f = [o["factor"] for o in sv.print_size_options(w, h)]
+        assert f == sorted(f, reverse=True) and f[0] == 1.0 and 0.5 in f
+        assert all(abs(a / b - 1) > 0.03 for a, b in zip(f, f[1:])), f
+    assert sv.print_size_options(0, 0) == [] and sv.print_size_options("x", 3) == []  # type: ignore[arg-type]

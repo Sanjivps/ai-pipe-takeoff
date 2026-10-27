@@ -149,6 +149,9 @@ class RenderOptions:
     #: Print the sheet "fit to page" on this paper ("11x17"), centred: the scale and offset
     #: follow from the sheet size, and the sheet's paper outline is drawn (a fitted print).
     print_to: str | None = None
+    #: With ``print_to``: the printer's margin (pt) the fitted sheet keeps from the paper edges
+    #: on every side (0: flush, as "fit to page" in a PDF printer; a desk printer keeps ~0.12").
+    print_margin_pt: float = 0.0
     #: Display offset of the sheet on the page (set from ``print_to``; (0, 0) otherwise).
     offset: tuple[float, float] = (0.0, 0.0)
     #: Architectural dimension strings on the plans (off: nothing to measure the scale from,

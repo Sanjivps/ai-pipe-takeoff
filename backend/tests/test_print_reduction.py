@@ -43,6 +43,7 @@ def test_print_variants_are_not_in_the_committed_catalogue():
     ("print_arch_e1", 11 / 30), pytest.param("print_arch_d", 11 / 24, marks=pytest.mark.slow),
     pytest.param("print_arch_e", 11 / 36, marks=pytest.mark.slow), ("print_ansi_d", 0.5), ("print_full_arch_d", 1.0),
     pytest.param("print_arch_e1_dims", 11 / 30, marks=pytest.mark.slow),
+    ("print_arch_e1_margin", (792 - 2 * 8.64) / (30 * 72)),
 ])
 @pytest.mark.parametrize("sheet", ["P1.0A", "P1.1"])
 def test_every_counted_view_gets_the_true_scale(tmp_dir, name, factor, sheet):
@@ -56,6 +57,9 @@ def test_every_counted_view_gets_the_true_scale(tmp_dir, name, factor, sheet):
     if factor < 0.49:  # a fitted print: the warning names the sheet it was printed from
         assert any("printed to fit the page" in (v.scale.warning or "") or v.scale.source == "measured"
                    for v in found)
+    # the print size is read (outline, lettering, doors) or the page is the sheet: nothing to ask;
+    # a 22 x 34 sheet filling the page is the half-size rule, a guess the estimator confirms
+    assert all(v.scale.needs_calibration is (name == "print_ansi_d") for v in found), name
 
 
 def test_fitted_print_reads_door_swings_at_three_feet(tmp_dir):

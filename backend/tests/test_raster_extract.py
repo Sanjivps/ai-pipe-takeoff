@@ -523,6 +523,7 @@ def test_repair_label_text(raw, fixed):
 @pytest.mark.parametrize("raw, fixed", [
     ('SCALE: 1/8" = 1-0°', 'SCALE: 1/8" = 1\'-0"'), ('SCALE: 1/4 = 1-0"', 'SCALE: 1/4" = 1\'-0"'),
     ("SCALE: 1/4° = 1'-0°", 'SCALE: 1/4" = 1\'-0"'), ("SCALE:NONE", "SCALE:NONE"), ("12 = 3-4", "12 = 3-4"),
+    ("SCALE: 1/2* = 1-0*", 'SCALE: 1/2" = 1\'-0"'),
 ])
 def test_repair_scale_text(raw, fixed):
     from app.pipeline.scale_views import parse_scale_text

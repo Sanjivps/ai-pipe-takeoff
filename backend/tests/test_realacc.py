@@ -172,39 +172,50 @@ def test_no_reference_without_a_closed_outline():
 # Reduced prints: scale from lettering height
 # =============================================================================
 
-def test_reduced_print_without_dimensions_halves_the_noted_scale_with_a_warning():
+def test_reduced_print_without_dimensions_needs_calibration():
+    # no paper outline, no dimensions, lettering far below CAD size: the print size is not
+    # known. Lengths stay usable at half the note (provisional), and the estimator is asked.
     v = sv.detect_views(reduced_print_plan())[0]
-    assert v.scale.pts_per_ft == pytest.approx(6.75)  # 3/16" note -> 3/32" = 1'-0"
-    assert v.scale.source == "inferred" and v.scale.confidence <= 0.5
+    assert v.scale.pts_per_ft == pytest.approx(6.75)  # 3/16" note -> 3/32" = 1'-0", provisionally
+    assert v.scale.source == "inferred" and v.scale.confidence <= 0.3
+    assert v.scale.needs_calibration and v.scale.printed_pts_per_ft == pytest.approx(13.5)
+    factors = [o["factor"] for o in v.scale.print_sizes]
+    assert factors[:2] == [1.0, 0.5] and factors == sorted(factors, reverse=True)
     w = v.scale.warning or ""
-    assert w.startswith("Looks like a half-size print (11 × 17), so lengths use 3/32\" = 1'-0\", half the printed 3/16\" = 1'-0\"")
-    assert "Calibrate a known dimension" in w and ".04\"" not in w
-    assert sv.primary_scale([v]).pts_per_ft == pytest.approx(6.75)
+    assert w.startswith("Lengths here are provisional: the print size of this 11 × 17 sheet is not known. They use "
+                        "3/32\" = 1'-0\", half the printed 3/16\" = 1'-0\", until you calibrate")
+    assert "pick the print size" in w and ".04\"" not in w
+    primary = sv.primary_scale([v])
+    assert primary.pts_per_ft == pytest.approx(6.75) and primary.needs_calibration
 
 
 def test_normal_lettering_keeps_the_noted_scale():
     v = sv.detect_views(reduced_print_plan(label_size=8.0))[0]
     assert v.scale.pts_per_ft == pytest.approx(13.5) and v.scale.source == "text"
     assert "half-size" in (v.scale.warning or "")  # the generic 11x17 reminder stays
+    assert not v.scale.needs_calibration  # CAD-size lettering: the printed scale is likely right
 
 
 def test_full_size_sheet_with_small_text_is_not_reduced():
     v = sv.detect_views(reduced_print_plan(page=ARCH_D))[0]
-    assert v.scale.pts_per_ft == pytest.approx(13.5)
+    assert v.scale.pts_per_ft == pytest.approx(13.5) and not v.scale.needs_calibration
 
 
 def test_dimensions_win_over_lettering():
     v = sv.detect_views(reduced_print_plan(dims=True))[0]
     assert v.scale.pts_per_ft == pytest.approx(6.75, rel=0.03)
     assert "dimensions measure" in (v.scale.warning or "")
+    assert not v.scale.needs_calibration  # measured: the measured paths come first
 
 
 def test_reduced_print_helper_bounds():
     s = ScaleInfo(pts_per_ft=18.0, text='1/4" = 1\'-0"', source="text", confidence=0.95)
-    assert sv._reduced_print(s, 6.75, "11x17") is None  # standard 3/32" lettering
-    assert sv._reduced_print(s, None, "11x17") is None
-    r = sv._reduced_print(s, 3.0, "11x17")
+    W, H = 17 * 72.0, 11 * 72.0
+    assert sv._reduced_print(s, 6.75, "11x17", W, H) is None  # standard 3/32" lettering
+    assert sv._reduced_print(s, None, "11x17", W, H) is None
+    r = sv._reduced_print(s, 3.0, "11x17", W, H)
     assert r is not None and r.pts_per_ft == pytest.approx(9.0) and r.text == s.text
+    assert r.needs_calibration and r.printed_pts_per_ft == pytest.approx(18.0)
 
 
 # =============================================================================
