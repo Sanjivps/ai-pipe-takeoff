@@ -71,10 +71,14 @@ _SYSTEM_WORDS: dict[str, list[str]] = {
         "SOIL & WASTE", "GREASE WASTE", "GW", "ACID WASTE", "AW", "BUILDING DRAIN",
         "BUILDING SEWER", "SW",
         # a combination waste and vent system (a drain sized up to vent itself) is waste pipe;
-        # its first word is not the combination wye & 1/8 bend (fitting_in)
+        # its first word is not the combination wye & 1/8 bend (fitting_in). 'WASTE/VENT' is
+        # one word to words() (fitting_in) and 'WASTE / VENT' once the system reading splits
+        # letters around a slash (parse._SLASH_SPLIT_RE), so both spellings are listed.
         "COMBINATION WASTE & VENT", "COMBINATION WASTE AND VENT", "COMBINATION WASTE/VENT",
-        "COMBINED WASTE & VENT", "COMBINED WASTE AND VENT", "COMBO WASTE & VENT", "COMBO WASTE AND VENT",
-        "COMBINATION DRAIN & VENT", "COMBINATION DRAIN AND VENT",
+        "COMBINATION WASTE / VENT", "COMBINED WASTE & VENT", "COMBINED WASTE AND VENT", "COMBINED WASTE/VENT",
+        "COMBINED WASTE / VENT", "COMBO WASTE & VENT", "COMBO WASTE AND VENT", "COMBO WASTE/VENT",
+        "COMBO WASTE / VENT", "COMBINATION DRAIN & VENT", "COMBINATION DRAIN AND VENT",
+        "COMBINATION DRAIN/VENT", "COMBINATION DRAIN / VENT",
     ],
     "VENT": ["VENT", "VENTS", "VTR", "VENT THRU ROOF", "SANITARY VENT", "SV"],
     "STORM": [

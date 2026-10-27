@@ -38,8 +38,8 @@ commit.
 ### Fixed
 - Two fixture schedules drawn side by side without rules are read as two tables (their headers
   no longer merge), and a schedule whose tag column is headed "ID" is read.
-- Compare tab: a manual takeoff line "COMBINATION WASTE & VENT" is sanitary pipe, not a
-  combination wye.
+- Compare tab: a manual takeoff line "COMBINATION WASTE & VENT" (also "AND VENT" or
+  "WASTE/VENT", or COMBO / COMBINED) is sanitary pipe, not a combination wye.
 - Keyboard focus lands on the sheet's heading when the viewer opens.
 - Repeated sign-ins to a deactivated account add one *Failed sign-in* line to the Activity per
   15 minutes instead of one per try.

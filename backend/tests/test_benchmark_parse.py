@@ -187,6 +187,8 @@ def test_reads_the_scope_examples():
         ('4" COMBINATION WASTE & VENT', "LF", "pipe", "SAN", 4.0, None),
         ('3" Combination waste and vent - PVC', "LF", "pipe", "SAN", 3.0, None),
         ('4" COMBO WASTE & VENT', "LF", "pipe", "SAN", 4.0, None),
+        ('4" COMBINATION WASTE/VENT', "LF", "pipe", "SAN", 4.0, None),
+        ('3" COMBO WASTE / VENT', "LF", "pipe", "SAN", 3.0, None),
         ('4" x 2" COMBINATION', "EA", "fitting", None, 4.0, "tee"),  # the fitting alone still reads as one
         ('4" VENT THRU ROOF', "EA", "fitting", None, 4.0, "vtr"),
     ],
