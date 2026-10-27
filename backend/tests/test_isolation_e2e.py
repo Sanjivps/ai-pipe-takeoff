@@ -126,6 +126,20 @@ def test_a_sheet_that_crashes_the_reader_is_blank_and_the_others_are_analyzed(cl
     assert all(not any("reader" in w for w in s["warnings"]) for s in (sheets[0], sheets[2]))
     image = client.get(f"/api/sheets/{crashed['id']}/image")
     assert image.status_code == 200  # a blank placeholder the manual tools can use
+    assert crashed["status"] == "error"  # shown as failed, with why, not as a sheet to skip
+    assert client.get(f"/api/projects/{pid}").json()["stats"]["sheets_failed"] == 1
+
+    # Re-analyze reads it again (on a reader), draws its image and analyzes it (the sheets of
+    # this test set are text and a scene without pipework).
+    monkeypatch.setattr(sandbox, "CHILD_HOOKS", [])
+    job = wait_job(client, client.post(f"/api/sheets/{crashed['id']}/reanalyze", json={}).json()["id"], timeout=180)
+    assert job["status"] == "done", job
+    again = client.get(f"/api/sheets/{crashed['id']}").json()
+    # read this time: its text (the sheet number) like the other sheets of this test set
+    assert again["sheet"]["status"] == "ready" and again["sheet"]["sheet_number"] == "P2.0", again["sheet"]
+    assert not any("reader" in w for w in again["sheet"]["warnings"])
+    redrawn = client.get(f"/api/sheets/{crashed['id']}/image")
+    assert redrawn.status_code == 200 and redrawn.content != image.content
 
 
 def test_a_file_whose_every_sheet_hangs_the_reader_fails_with_a_message(client, monkeypatch, tmp_path):

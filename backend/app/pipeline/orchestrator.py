@@ -60,6 +60,7 @@ from app.pipeline import (
     sheet_meta,
 )
 from app.pipeline import legend as legend_parser
+from app.pipeline import sheet_render
 from app.pipeline.pdf_extract import ReaderLimits
 from app.pipeline.types import (
     Legend,
@@ -1084,8 +1085,8 @@ def _without_read_failures(warnings: Any) -> list[str]:
     return [w for w in (warnings or []) if not str(w).startswith((*_READ_FAILURE_PREFIXES, RASTER_WARNING))]
 
 
-def _retrace_page(project_id: str, document_id: str, page_index: int) -> Optional[str]:
-    """Extract and trace one scanned page again on a reader process (the reader limits) and
+def _retrace_page(project_id: str, document_id: str, page_index: int, is_raster: bool = True) -> Optional[str]:
+    """Extract (and trace or OCR) one page again on a reader process (the reader limits) and
     save it to the page cache. Returns the failure warning, or None when it was read."""
     doc_dir = storage.document_dir(project_id, document_id)
     pdf_path = str(storage.source_pdf_path(project_id, document_id))
@@ -1102,10 +1103,21 @@ def _retrace_page(project_id: str, document_id: str, page_index: int) -> Optiona
                                                           address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)),
                                     name="pdf-reader")
     except sandbox.SandboxError as exc:
-        log.warning("page %d: tracing again failed (%s; %s)", page_index, exc.reason, exc.detail)
-        return ocr_text.WARN_TRACE_STOPPED.format(reason=exc.reason)
+        log.warning("page %d: reading again failed (%s; %s)", page_index, exc.reason, exc.detail)
+        return (ocr_text.WARN_TRACE_STOPPED if is_raster else pdf_extract.WARN_READER_FAILED).format(reason=exc.reason)
     if cached is not None:  # the sheet image and thumbnail were rendered by the first analysis
         page.image, page.thumb, page.image_dpi = cached.image, cached.thumb, cached.image_dpi
+    blank = cached is None or any(str(w).startswith(_READ_FAILURE_PREFIXES[1]) for w in cached.warnings or [])
+    if blank and page.image and page.thumb:  # the first reading left a blank placeholder: draw it now
+        try:
+            page.image_dpi = sandbox.run_isolated(
+                sheet_render.render_sheet_images, pdf_path, page_index, str(doc_dir / page.image),
+                str(doc_dir / page.thumb), int(settings.RENDER_DPI), timeout=float(settings.PAGE_TIMEOUT_S),
+                limits=sandbox.Limits(memory_mb=int(settings.reader_memory_mb),
+                                      address_space_mb=int(settings.READER_ADDRESS_SPACE_MB)),
+                name="pdf-reader")
+        except sandbox.SandboxError as exc:
+            log.warning("page %d: drawing the sheet again failed (%s)", page_index, exc.reason)
     failure = _read_failure(page)
     if failure is None and page.is_raster and not raster_extract.is_traced(page):
         failure = RASTER_WARNING  # nothing could be traced from the image
@@ -1148,6 +1160,8 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
         sheet.status = "analyzing"
         project_id, document_id, page_index = sheet.project_id, sheet.document_id, sheet.page_index
         is_raster, has_vector = sheet.is_raster, sheet.has_vector
+        # the page's reading failed on the reader (timeout, memory, crash): read it again first
+        read_failed = any(str(w).startswith(_READ_FAILURE_PREFIXES) for w in (sheet.warnings or []))
         # An explicit re-analysis always runs detection, whatever the classifier said.
         meta = persistence.stored_meta(sheet)
         if sheet.sheet_number:
@@ -1155,8 +1169,8 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
 
     label = sheet_label(meta, page_index)
     progress(0.05, f"Loading {label}")
-    if is_raster and not has_vector:
-        if not _read_options().scan_enabled:
+    if read_failed or (is_raster and not has_vector):
+        if is_raster and not _read_options().scan_enabled:
             with db.session_scope() as s:
                 sheet = s.get(Sheet, sheet_id)
                 if sheet is not None:
@@ -1164,9 +1178,9 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
                     sheet.warnings = persistence.dedupe([*(sheet.warnings or []), RASTER_WARNING])
             progress(1.0, f"{label} is a scanned sheet. Take it off with the manual tools.")
             return
-        # A scan whose tracing failed (or never ran): read it again, one page on a reader.
-        progress(0.1, f"Tracing {label} from the scan")
-        failure = _retrace_page(project_id, document_id, page_index)
+        # A page whose reading failed, or a scan never traced: read it again, one page on a reader.
+        progress(0.1, f"Tracing {label} from the scan" if is_raster else f"Reading {label} again")
+        failure = _retrace_page(project_id, document_id, page_index, is_raster)
         if failure is not None:
             untraceable = failure == RASTER_WARNING  # read, but no linework in the image
             with db.session_scope() as s:
@@ -1183,6 +1197,8 @@ def reanalyze_sheet(sheet_id: str, overrides: dict, keep_reviewed: bool, progres
             if sheet is None:
                 return
             sheet.has_vector = bool(page.has_vector)
+            if page.image_dpi:
+                sheet.image_dpi = int(page.image_dpi)
             sheet.warnings = _without_read_failures(sheet.warnings)
             if not sheet.sheet_number:  # the title block could not be read the first time
                 found: list[str] = []
