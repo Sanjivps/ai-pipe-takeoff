@@ -174,3 +174,30 @@ def test_deactivated_account_sign_in_is_recorded(admin):
     e = _install_history(admin, "sign_ins")[0]
     assert e["summary"] == "Failed sign-in to Esme Estimator's account (the account is deactivated)"
     assert e["after"]["reason"] == "deactivated"
+
+
+def test_repeated_sign_ins_to_a_deactivated_account_do_not_pad_the_activity(admin):
+    """The right password of a deactivated account never locks it: one line per 15 minutes."""
+    from datetime import timedelta
+
+    _account(admin, EST, "estimator")
+    uid = next(u["id"] for u in admin.get("/api/users").json() if u["email"] == EST["email"])
+    assert admin.delete(f"/api/users/{uid}").status_code == 204
+    anon = TestClient(admin.app)
+
+    def failures() -> list[dict]:
+        return [e for e in _install_history(admin, "sign_ins") if e["action"] == "sign_in_failed"]
+
+    for _ in range(6):
+        assert anon.post("/api/auth/login", json={"email": EST["email"], "password": EST["password"]}).status_code == 401
+    assert len(failures()) == 1
+    # A wrong password is still recorded each time (it counts toward the lockout).
+    assert anon.post("/api/auth/login", json={"email": EST["email"], "password": "wrong!!!"}).status_code == 401
+    assert [e["after"]["reason"] for e in failures()] == ["wrong_password", "deactivated"]
+    # After the quiet period the next try is recorded again.
+    with db.new_session() as s:
+        for ev in s.scalars(select(AuditEvent).where(AuditEvent.action == "sign_in_failed")):
+            ev.created_at = ev.created_at - timedelta(minutes=16)
+        s.commit()
+    assert anon.post("/api/auth/login", json={"email": EST["email"], "password": EST["password"]}).status_code == 401
+    assert [e["after"]["reason"] for e in failures()] == ["deactivated", "wrong_password", "deactivated"]

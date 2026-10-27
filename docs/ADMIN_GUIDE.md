@@ -102,7 +102,8 @@ what and when. **Show** filters it:
 - **Sign-ins**: signed in and signed out (with the address and browser), failed sign-ins on an
   existing account (wrong password, or a deactivated account) and lockouts. Failed sign-ins on
   an email that has no account are not listed, so a password-guessing run cannot flood the
-  page; they are in the server log ([DEPLOYMENT.md](DEPLOYMENT.md)).
+  page; they are in the server log ([DEPLOYMENT.md](DEPLOYMENT.md)). Repeated tries on a
+  deactivated account give one line per 15 minutes.
 - **Deleted projects**: which project, by whom, and what it held (kept after the project and
   its own history are gone).
 
