@@ -1,10 +1,9 @@
 # Estimator — AI Pipe Takeoff
 
-Quantity takeoff for **plumbing and mechanical piping drawings**, built for Client Fire
-Protection. Add a drawing set; Estimator sorts the sheets, traces every pipe, reads its
-size, system and material, counts fittings, valves and fixtures, and gives the estimator a
-drawing-first review screen to confirm or correct anything before exporting the takeoff to
-Excel, CSV or a marked-up PDF.
+Quantity takeoff for **plumbing and mechanical piping drawings**. Add a drawing set;
+Estimator sorts the sheets, traces every pipe, reads its size, system and material, counts
+fittings, valves and fixtures, and gives the estimator a drawing-first review screen to
+confirm or correct anything before exporting the takeoff to Excel, CSV or a marked-up PDF.
 
 ## What it does
 

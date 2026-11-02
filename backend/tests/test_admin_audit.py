@@ -64,7 +64,7 @@ def _install_history(admin: TestClient, kind: str | None = None) -> list[dict]:
 
 
 def _project_with_drawings(client: TestClient, name: str = "Clinic") -> str:
-    pid = client.post("/api/projects", json={"name": name, "client": "Client"}).json()["id"]
+    pid = client.post("/api/projects", json={"name": name, "client": "Redwood"}).json()["id"]
     r = upload(client, pid, make_pdf(2))
     assert wait_job(client, r.json()["job"]["id"])["status"] == "done"
     client.post(f"/api/projects/{pid}/benchmarks", files={"file": ("m.csv", b"Description,Qty,Unit\nWC,1,EA\n")})
@@ -104,10 +104,10 @@ def test_admin_deletion_is_recorded_and_outlives_the_project(admin):
     e = events[0]
     assert e["entity_type"] == "project" and e["action"] == "delete" and e["entity_id"] == pid
     assert e["project_id"] is None and e["actor_name"] == "Ari Admin"
-    assert e["summary"].startswith("Deleted the project “Clinic” (client “Client”) with 1 drawing set, 2 sheets")
+    assert e["summary"].startswith("Deleted the project “Clinic” (client “Redwood”) with 1 drawing set, 2 sheets")
     assert "1 manual takeoff" in e["summary"]
     before = e["before"]
-    assert before["name"] == "Clinic" and before["client"] == "Client" and before["created_at"]
+    assert before["name"] == "Clinic" and before["client"] == "Redwood" and before["created_at"]
     assert before["drawing_sets"] == 1 and before["sheets"] == 2 and before["manual_takeoffs"] == 1
     assert before["pipes"] > 0 and before["history_events"] > 0
     # Listed with everything install-wide, never in a project's activity.

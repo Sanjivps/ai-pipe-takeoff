@@ -70,7 +70,7 @@ def as_user(name: str) -> dict:
     return {"X-Test-User": name}
 
 
-def _project(client, name="Client Clinic", user: Optional[str] = None) -> str:
+def _project(client, name="Redwood Clinic", user: Optional[str] = None) -> str:
     r = client.post("/api/projects", json={"name": name}, headers=as_user(user) if user else None)
     assert r.status_code == 201, r.text
     return r.json()["id"]
@@ -113,7 +113,7 @@ def test_project_upload_and_analysis_are_recorded(client, analyzed):
     # newest first
     assert actions == [("document", "analyze"), ("document", "upload"), ("project", "create")]
     analyzed_ev, upload_ev, create_ev = events
-    assert create_ev["summary"] == 'Created the project "Client Clinic"'
+    assert create_ev["summary"] == 'Created the project "Redwood Clinic"'
     assert upload_ev["summary"] == "Uploaded Plumbing Set.pdf (2 sheets)"
     assert upload_ev["actor_name"] == "Unknown user" and upload_ev["actor_id"] is None
     assert analyzed_ev["actor_name"] == "System"
@@ -131,8 +131,8 @@ def test_actor_comes_from_the_signed_in_user(client):
 
 def test_project_edit_and_settings_are_recorded(client):
     pid = _project(client)
-    client.patch(f"/api/projects/{pid}", json={"name": "Client Clinic Phase 2"})
-    assert latest(client, pid)["summary"] == 'Renamed the project to "Client Clinic Phase 2"'
+    client.patch(f"/api/projects/{pid}", json={"name": "Redwood Clinic Phase 2"})
+    assert latest(client, pid)["summary"] == 'Renamed the project to "Redwood Clinic Phase 2"'
     client.patch(f"/api/projects/{pid}", json={"client": "ACME", "notes": "Bid due Friday"})
     ev = latest(client, pid)
     assert ev["summary"] == 'Updated the project: client → "ACME", notes edited'

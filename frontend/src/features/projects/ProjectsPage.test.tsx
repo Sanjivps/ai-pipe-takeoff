@@ -103,7 +103,7 @@ describe('ProjectsPage', () => {
         'GET /api/projects': () => [
           makeProject({
             id: 'a',
-            name: 'Client Elementary',
+            name: 'Redwood Elementary',
             client: 'Acme Mechanical',
             stats: {
               documents: 1,
@@ -143,13 +143,15 @@ describe('ProjectsPage', () => {
     );
     const { user, router } = renderRoute('/');
 
-    const scan_set = (await screen.findByRole('link', { name: 'Client Elementary' })).closest('tr')!;
-    expect(scan_set).toHaveTextContent('Acme Mechanical');
-    expect(scan_set).toHaveTextContent('18');
-    expect(scan_set).toHaveTextContent('3 of 12 reviewed');
-    expect(scan_set).toHaveTextContent('2,876 LF');
-    expect(scan_set).toHaveTextContent('In review');
-    expect(scan_set).toHaveTextContent('+412 LF existing');
+    const redwood = (await screen.findByRole('link', { name: 'Redwood Elementary' })).closest(
+      'tr',
+    )!;
+    expect(redwood).toHaveTextContent('Acme Mechanical');
+    expect(redwood).toHaveTextContent('18');
+    expect(redwood).toHaveTextContent('3 of 12 reviewed');
+    expect(redwood).toHaveTextContent('2,876 LF');
+    expect(redwood).toHaveTextContent('In review');
+    expect(redwood).toHaveTextContent('+412 LF existing');
     const lakeview = screen.getByRole('link', { name: 'Lakeview Addition' }).closest('tr')!;
     expect(lakeview).toHaveTextContent('No client');
     expect(lakeview).toHaveTextContent('No drawings yet');
@@ -172,7 +174,7 @@ describe('ProjectsPage', () => {
     expect(screen.getByRole('link', { name: 'Lakeview Addition' })).toBeInTheDocument();
 
     // Clicking a row (not the link) opens the project.
-    const row = screen.getByRole('link', { name: 'Client Elementary' }).closest('tr')!;
+    const row = screen.getByRole('link', { name: 'Redwood Elementary' }).closest('tr')!;
     await user.click(within(row).getByText('2,876'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/projects/a/sheets'));
   });
@@ -201,12 +203,12 @@ describe('ProjectsPage', () => {
   });
 
   it('deletes a project after confirmation', async () => {
-    let projects = [makeProject({ id: 'a', name: 'Client Elementary' })];
+    let projects = [makeProject({ id: 'a', name: 'Redwood Elementary' })];
     recordRecent({
       kind: 'project',
       id: 'a',
       projectId: 'a',
-      label: 'Client Elementary',
+      label: 'Redwood Elementary',
       href: '/projects/a',
     });
     recordRecent({
@@ -228,9 +230,9 @@ describe('ProjectsPage', () => {
     );
     const { user } = renderRoute('/');
 
-    await user.click(await screen.findByRole('button', { name: 'Actions for Client Elementary' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Redwood Elementary' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete project…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Delete Client Elementary?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Redwood Elementary?' });
     await user.click(within(dialog).getByRole('button', { name: 'Delete project' }));
 
     await waitFor(() =>

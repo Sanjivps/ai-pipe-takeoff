@@ -15,7 +15,7 @@ function mockServer(health: object = makeHealth()) {
     'GET /api/projects/:pid': ({ params }) =>
       params.pid === 'missing'
         ? { status: 404, body: { detail: 'Project not found' } }
-        : makeProject({ id: params.pid, name: 'Client Elementary' }),
+        : makeProject({ id: params.pid, name: 'Redwood Elementary' }),
   });
 }
 
@@ -32,14 +32,14 @@ describe('app routes', () => {
     const { router } = renderRoute('/projects/p1');
     await waitFor(() => expect(router.state.location.pathname).toBe('/projects/p1/sheets'));
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Client Elementary' }),
+      await screen.findByRole('heading', { level: 1, name: 'Redwood Elementary' }),
     ).toBeInTheDocument();
     // The tab's active state can land a render after the heading when the suite runs in parallel.
     await waitFor(() =>
       expect(screen.getByRole('link', { name: 'Sheets' })).toHaveAttribute('aria-current', 'page'),
     );
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    await waitFor(() => expect(crumbs).toHaveTextContent('Client Elementary'));
+    await waitFor(() => expect(crumbs).toHaveTextContent('Redwood Elementary'));
     expect(crumbs).toHaveTextContent('Projects');
   });
 

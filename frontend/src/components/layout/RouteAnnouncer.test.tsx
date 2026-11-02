@@ -55,7 +55,7 @@ describe('route announcer', () => {
       mockAuthApi(makeAuthStatus(signedIn ? {} : { user: null }), {
         'GET /api/health': makeHealth(),
         'GET /api/meta': makeMeta(),
-        'GET /api/projects': [makeProject({ name: 'Client Clinic' })],
+        'GET /api/projects': [makeProject({ name: 'Redwood Clinic' })],
         'POST /api/auth/login': makeAuthUser({ name: 'Erin Estimator', role: 'estimator' }),
       });
 
@@ -75,7 +75,7 @@ describe('route announcer', () => {
     it('still leaves a page load with a valid session to the browser', async () => {
       server(true);
       renderApp('/');
-      await screen.findByText('Client Clinic');
+      await screen.findByText('Redwood Clinic');
       await waitFor(() => expect(document.title).toMatch(/^Projects/));
       // Give a late announcement the chance to show up.
       await new Promise((resolve) => window.setTimeout(resolve, 50));

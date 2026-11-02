@@ -158,7 +158,7 @@ class TestPricing:
         assert all(len(r) == len(rows[0]) for r in rows)
 
     def test_xlsx_without_pricing_has_no_cost_columns_or_total(self, project):
-        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Client", project.sheets, pricing=False)))
+        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Redwood", project.sheets, pricing=False)))
         for name in ("Pipe", "Fittings", "Fixtures"):
             headers = [c.value for c in wb[name][1]]
             assert not any("Cost" in h or "($)" in h for h in headers if h), (name, headers)
@@ -166,7 +166,7 @@ class TestPricing:
         assert "Total priced cost" not in labels
 
     def test_xlsx_with_pricing_keeps_cost_columns(self, project):
-        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Client", project.sheets, pricing=True)))
+        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Redwood", project.sheets, pricing=True)))
         assert "Unit Cost ($/LF)" in [c.value for c in wb["Pipe"][1]]
         assert "Extended ($)" in [c.value for c in wb["Fittings"][1]]
 
@@ -176,7 +176,7 @@ class TestPricing:
 class TestClassifications:
     def test_every_tab_carries_codes_sizes_material_type_and_existing(self, project):
         t = project.t
-        wb = load_workbook(io.BytesIO(to_xlsx(t, "Client", project.sheets, item_rows=_rows(project))))
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "Redwood", project.sheets, item_rows=_rows(project))))
 
         def table(name):
             ws = wb[name]
@@ -340,9 +340,9 @@ class TestItemRows:
         assert sum(r.quantity for r in rows) == pytest.approx(t.summary.total_pipe_ft) == pytest.approx(78.0)
 
     def test_items_csv(self, project):
-        data = items_csv(_rows(project), ["Client — piping takeoff", "Status: DRAFT — not approved"])
+        data = items_csv(_rows(project), ["Redwood — piping takeoff", "Status: DRAFT — not approved"])
         text = data.decode("utf-8-sig")
-        assert text.startswith("# Client — piping takeoff\r\n# Status: DRAFT")
+        assert text.startswith("# Redwood — piping takeoff\r\n# Status: DRAFT")
         rows = list(csv.DictReader(line for line in io.StringIO(text) if not line.startswith("#")))
         assert list(rows[0].keys()) == [c.header for c in ITEM_COLUMNS]
         lf = sum(float(r["Quantity"]) for r in rows if r["Category"] == "Pipe")
@@ -362,7 +362,7 @@ class TestItemRows:
 class TestItemsTab:
     def test_items_tab_lists_every_item_and_adds_up(self, project):
         t = project.t
-        wb = load_workbook(io.BytesIO(to_xlsx(t, "Client", project.sheets, item_rows=_rows(project))))
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "Redwood", project.sheets, item_rows=_rows(project))))
         assert wb.sheetnames[-1] == "Items"
         ws = wb["Items"]
         head = [c.value for c in ws[1]]
@@ -379,9 +379,9 @@ class TestItemsTab:
         assert fmts == {"#,##0.00", "#,##0"}
 
     def test_no_items_tab_unless_rows_are_given(self, project):
-        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Client", project.sheets)))
+        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Redwood", project.sheets)))
         assert "Items" not in wb.sheetnames
-        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Client", project.sheets, item_rows=[])))
+        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Redwood", project.sheets, item_rows=[])))
         assert wb["Items"]["A2"].value == "No counted drawing items"
 
 
@@ -400,7 +400,7 @@ class TestApprovalInExports:
     )
     def test_summary_tab_banner(self, project, approval, text, fill):
         t = project.t.model_copy(update={"approval": approval})
-        wb = load_workbook(io.BytesIO(to_xlsx(t, "Client", project.sheets)))
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "Redwood", project.sheets)))
         ws = wb["Summary"]
         assert ws["A3"].value == text and ws["A3"].fill.fgColor.rgb.endswith(fill)
         ink = {"F3F4F6": "374151", "DCFCE7": "166534", "FEF3C7": "92400E"}[fill]
@@ -412,16 +412,16 @@ class TestApprovalInExports:
             assert status.font.color.rgb.endswith(ink)
 
     def test_approval_note_and_explicit_argument(self, project):
-        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Client", project.sheets,
+        wb = load_workbook(io.BytesIO(to_xlsx(project.t, "Redwood", project.sheets,
                                               approval=_approval(note="Issued for bid"))))
         values = {r[0]: r[1] for r in wb["Summary"].iter_rows(min_col=1, max_col=2, values_only=True) if r[0]}
         assert values["Approval note"] == "Issued for bid"
 
     def test_csv_comment_lines(self, project):
-        text = to_csv(project.t, comment_lines=["Client — piping takeoff", "Status: APPROVED by Dana"]).decode(
+        text = to_csv(project.t, comment_lines=["Redwood — piping takeoff", "Status: APPROVED by Dana"]).decode(
             "utf-8-sig")
         first, second, header = text.split("\r\n")[:3]
-        assert (first, second) == ("# Client — piping takeoff", "# Status: APPROVED by Dana")
+        assert (first, second) == ("# Redwood — piping takeoff", "# Status: APPROVED by Dana")
         assert header.split(",")[0] == "Category"
 
     @pytest.mark.parametrize(
@@ -431,13 +431,13 @@ class TestApprovalInExports:
     )
     def test_pdf_summary_page_stamp(self, project, approval, text):
         t = without_pricing(project.t).model_copy(update={"approval": approval})
-        pdf = to_marked_pdf([], t, "Client")
+        pdf = to_marked_pdf([], t, "Redwood")
         first = kit.Document(pdf)[0].get_text()
         assert text in first
         assert "Unit $" not in first and "Extended $" not in first  # pricing hidden
 
     def test_pdf_keeps_price_columns_when_priced(self, project):
-        assert "Extended $" in kit.Document(to_marked_pdf([], project.t, "Client"))[0].get_text()
+        assert "Extended $" in kit.Document(to_marked_pdf([], project.t, "Redwood"))[0].get_text()
 
 
 # ================================================================== template: matching
@@ -572,7 +572,7 @@ def _tpl(name: str, **kw) -> tuple[bytes, ExportTemplate]:
 
 
 def _ctx(**kw):
-    base = dict(project_name="Client Clinic", client="Hartwell GC", status="DRAFT — not approved",
+    base = dict(project_name="Redwood Clinic", client="Hartwell GC", status="DRAFT — not approved",
                 when=datetime(2026, 10, 21, 15, 0, tzinfo=timezone.utc))  # 10 AM in Chicago
     base.update(kw)
     return et.FillContext(**base)
@@ -601,7 +601,7 @@ class TestTemplateFill:
         assert len(ws._images) == 1  # the logo
         assert {str(m) for m in ws.merged_cells.ranges} == {"A1:D1", "A2:D2", "B4:D4", "B5:D5"}
         assert ws["A29"].value.startswith("Prepared by") and ws.print_area == "'Material Takeoff'!$A$1:$G$30"
-        assert ws["B4"].value == "Client Clinic" and ws["B5"].value == "Hartwell GC"
+        assert ws["B4"].value == "Redwood Clinic" and ws["B5"].value == "Hartwell GC"
         assert ws["G4"].value.date().isoformat() == "2026-10-21" and ws["G5"].value is None
         assert ws["A7"].value == "Item" and ws["A7"].fill.fgColor.rgb.endswith("1F3864")
         for i, line in enumerate(big.lines):
@@ -642,9 +642,9 @@ class TestTemplateFill:
         assert names == {"TakeoffTotal": f"Takeoff!$H${total}", "TakeoffQty": f"Takeoff!$F$6:$F${last}"}
         cover = wb["Cover"]
         assert cover["B8"].value == f"=Takeoff!H{total}" and cover["B9"].value == f"=Takeoff!$J${total}"
-        assert cover["A3"].value == "Project: Client Clinic" and cover["A4"].value == "Client: Hartwell GC"
+        assert cover["A3"].value == "Project: Redwood Clinic" and cover["A4"].value == "Client: Hartwell GC"
         assert cover["B5"].value.date().isoformat() == "2026-10-21" and cover["B6"].value == "DRAFT — not approved"
-        assert ws["B2"].value == "Client Clinic" and ws["B3"].value == "Hartwell GC"
+        assert ws["B2"].value == "Redwood Clinic" and ws["B3"].value == "Hartwell GC"
         assert wb.calculation.fullCalcOnLoad
 
     def test_short_takeoff_clears_sample_rows_and_keeps_totals(self, project):
@@ -664,7 +664,7 @@ class TestTemplateFill:
         assert dict(ws.tables.items()) == {"BOMTable": f"A5:L{5 + n}"}
         assert ws.cell(6 + n, 7).value == "=SUBTOTAL(109,BOMTable[Quantity])"
         assert {ws.cell(r, 9).value for r in range(6, 6 + n)} == {"New", "Existing"}
-        assert ws["B2"].value == "Client Clinic" and ws["B3"].value == "DRAFT — not approved"
+        assert ws["B2"].value == "Redwood Clinic" and ws["B3"].value == "DRAFT — not approved"
         assert len(ws._images) == 1
 
     def test_categories_extra_tab_and_text_safety(self, project):
@@ -775,7 +775,7 @@ def client(data_dir, monkeypatch, tmp_path):
 
 @pytest.fixture()
 def analyzed(client):
-    r = client.post("/api/projects", json={"name": "Client Clinic", "client": "Hartwell GC"})
+    r = client.post("/api/projects", json={"name": "Redwood Clinic", "client": "Hartwell GC"})
     pid = r.json()["id"]
     r = upload(client, pid, make_pdf(2), filename="Plumbing Set.pdf")
     assert wait_job(client, r.json()["job"]["id"])["status"] == "done"
@@ -838,7 +838,7 @@ class TestSourceReferencesApi:
         pid = analyzed.pid
         r = client.get(f"/api/projects/{pid}/export.csv")
         text = r.content.decode("utf-8-sig")
-        assert text.startswith("# Client Clinic — piping takeoff, generated ")
+        assert text.startswith("# Redwood Clinic — piping takeoff, generated ")
         assert "\r\n# Status: DRAFT — not approved\r\n" in text
         plain = client.get(f"/api/projects/{pid}/export.csv?comments=false").content.decode("utf-8-sig")
         assert plain.startswith("Category,")
@@ -932,7 +932,7 @@ class TestTemplateApi:
         assert approved.properties.subject.startswith("APPROVED, REVIEW OPEN by Unknown user on ")
         assert client.delete(f"/api/projects/{pid}/approve").status_code == 204
         ws = wb["Material Takeoff"]
-        assert ws["B4"].value == "Client Clinic" and ws["B8"].value and ws["E8"].value > 0
+        assert ws["B4"].value == "Redwood Clinic" and ws["B8"].value and ws["E8"].value > 0
         assert len(ws._images) == 1
 
         # remap: quantity with waste into the Qty column, no items tab, pipe only
@@ -1063,12 +1063,12 @@ class TestReviewNotesInExports:
 
     def test_workbook_and_pdf_review_notes_have_no_app_instructions(self, project):
         t = project.t.model_copy(update={"warnings": self.NOTES})
-        ws = load_workbook(io.BytesIO(to_xlsx(t, "Client", project.sheets)))["Summary"]
+        ws = load_workbook(io.BytesIO(to_xlsx(t, "Redwood", project.sheets)))["Summary"]
         cells = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
         notes = [c.removeprefix("•  ") for c in cells if c.startswith("•  ")]
         assert notes == self.FACTS
         assert not any("before you export" in c or "Open the sheet" in c for c in cells)
-        text = " ".join(kit.Document(to_marked_pdf([], t, "Client"))[0].get_text().split())
+        text = " ".join(kit.Document(to_marked_pdf([], t, "Redwood"))[0].get_text().split())
         assert "were not reviewed at export" in text and "1 pipe (7.5 LF) on P1.1 has no size." in text
         assert "before you export" not in text and "Turn off In takeoff" not in text
 

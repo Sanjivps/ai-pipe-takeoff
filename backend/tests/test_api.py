@@ -61,7 +61,7 @@ def client(data_dir, pipeline):
     jobs.shutdown(wait=True)
 
 
-def _project(client, name: str = "Client Clinic") -> str:
+def _project(client, name: str = "Redwood Clinic") -> str:
     r = client.post("/api/projects", json={"name": name, "client": "ACME Mechanical"})
     assert r.status_code == 201, r.text
     return r.json()["id"]

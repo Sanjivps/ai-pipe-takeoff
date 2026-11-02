@@ -285,7 +285,7 @@ describe('ProjectPage analysis progress', () => {
           makeDocument({
             id: 'd1',
             project_id: PROJECT_ID,
-            filename: 'Client_Plans.pdf',
+            filename: 'Redwood_Plans.pdf',
             status: 'processing',
           }),
         ],
@@ -303,22 +303,21 @@ describe('ProjectPage analysis progress', () => {
     );
     const { queryClient } = renderRoute(URL);
 
-    expect(await screen.findByText('Analyzing Client_Plans.pdf')).toBeInTheDocument();
+    expect(await screen.findByText('Analyzing Redwood_Plans.pdf')).toBeInTheDocument();
     expect(screen.getByText('Detecting pipes on P1.0A (7 of 18)')).toBeInTheDocument();
     expect(screen.getByText('42%')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Analyzing Client_Plans.pdf' })).toHaveAttribute(
-      'aria-valuenow',
-      '42',
-    );
+    expect(
+      screen.getByRole('progressbar', { name: 'Analyzing Redwood_Plans.pdf' }),
+    ).toHaveAttribute('aria-valuenow', '42');
 
     state.jobs = [];
     await queryClient.invalidateQueries({ queryKey: queryKeys.activeJobs(PROJECT_ID) });
 
-    expect(await screen.findByText('Client_Plans.pdf analyzed')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood_Plans.pdf analyzed')).toBeInTheDocument();
     expect(
       screen.getByText('12 of 18 sheets analyzed: 412 pipes, 230 fittings, 64 fixtures.'),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Analyzing Client_Plans.pdf')).not.toBeInTheDocument();
+    expect(screen.queryByText('Analyzing Redwood_Plans.pdf')).not.toBeInTheDocument();
   });
 
   it('announces each step once, not every poll’s percentage', async () => {
@@ -337,7 +336,7 @@ describe('ProjectPage analysis progress', () => {
         makeDocument({
           id: 'd1',
           project_id: PROJECT_ID,
-          filename: 'Client_Plans.pdf',
+          filename: 'Redwood_Plans.pdf',
           status: 'processing',
         }),
       ],
@@ -345,11 +344,11 @@ describe('ProjectPage analysis progress', () => {
       jobs: [job],
     });
     const { queryClient } = renderRoute(URL);
-    expect(await screen.findByText('Analyzing Client_Plans.pdf')).toBeInTheDocument();
+    expect(await screen.findByText('Analyzing Redwood_Plans.pdf')).toBeInTheDocument();
     // Mounted before any job, and says the step without its count.
     const live = screen.getByRole('status', { name: '' });
     await waitFor(() =>
-      expect(live).toHaveTextContent('Analyzing Client_Plans.pdf: step 2 of 3, reading the text.'),
+      expect(live).toHaveTextContent('Analyzing Redwood_Plans.pdf: step 2 of 3, reading the text.'),
     );
     // The percentage is the progress bar's, outside the live region.
     expect(live).not.toHaveTextContent('%');
@@ -358,13 +357,13 @@ describe('ProjectPage analysis progress', () => {
     state.jobs = [{ ...job, progress: 0.5, message: 'Reading the text, 5 of 7 sheets done' }];
     await queryClient.invalidateQueries({ queryKey: queryKeys.activeJobs(PROJECT_ID) });
     expect(await screen.findByText('Reading the text, 5 of 7 sheets done')).toBeInTheDocument();
-    expect(live).toHaveTextContent('Analyzing Client_Plans.pdf: step 2 of 3, reading the text.');
+    expect(live).toHaveTextContent('Analyzing Redwood_Plans.pdf: step 2 of 3, reading the text.');
 
     state.jobs = [{ ...job, progress: 0.7, step: 3, message: 'Finding pipe on P1.0A (1 of 7)' }];
     await queryClient.invalidateQueries({ queryKey: queryKeys.activeJobs(PROJECT_ID) });
     await waitFor(() =>
       expect(live).toHaveTextContent(
-        'Analyzing Client_Plans.pdf: step 3 of 3, finding pipe on P1.0A.',
+        'Analyzing Redwood_Plans.pdf: step 3 of 3, finding pipe on P1.0A.',
       ),
     );
 

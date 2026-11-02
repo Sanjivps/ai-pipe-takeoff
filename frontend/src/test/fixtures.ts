@@ -28,7 +28,7 @@ const NOW = '2026-10-21T12:00:00Z';
 export function makeProject(overrides: Partial<ProjectOut> = {}): ProjectOut {
   return {
     id: nextId('proj'),
-    name: 'Client Elementary Renovation',
+    name: 'Redwood Elementary Renovation',
     client: 'Acme Mechanical',
     notes: null,
     created_at: NOW,

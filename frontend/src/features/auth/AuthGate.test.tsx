@@ -16,7 +16,7 @@ afterEach(() => {
   forgetTemporaryPassword();
 });
 
-const PROJECT = makeProject({ name: 'Client Clinic' });
+const PROJECT = makeProject({ name: 'Redwood Clinic' });
 
 /** The app's own endpoints, plus whatever the test needs. */
 function server(
@@ -37,7 +37,7 @@ describe('AuthGate', () => {
       makeAuthStatus({ mode: 'open', auth_required: false, setup_required: true, user: null }),
     );
     renderApp('/');
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     // Sign-in setup is an admin task: it sits in the account menu, not in the bar itself.
     expect(screen.getByRole('button', { name: 'Workspace: sign-in is off' })).toBeInTheDocument();
   });
@@ -45,7 +45,7 @@ describe('AuthGate', () => {
   it('falls back to the app when the server has no sign-in endpoint', async () => {
     server({ status: 404, body: { detail: 'Not Found' } });
     renderApp('/');
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
   });
 
   it('keeps the shared-password screen for APP_PASSWORD installs', async () => {
@@ -78,7 +78,7 @@ describe('AuthGate', () => {
     await user.type(screen.getByLabelText('Confirm password'), 'long enough pw');
     await user.click(screen.getByRole('button', { name: 'Create admin account' }));
 
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === '/api/auth/setup')?.body).toEqual({
       name: 'Pat Admin',
       email: 'pat@example.com',
@@ -108,7 +108,7 @@ describe('AuthGate', () => {
     await user.clear(screen.getByLabelText('Password'));
     await user.type(screen.getByLabelText('Password'), 'right password');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Account: Erin Estimator (Estimator)' }),
     ).toBeInTheDocument();
@@ -130,7 +130,7 @@ describe('AuthGate', () => {
 
   it('sends you to sign in when the session ends and back to the same page afterwards', async () => {
     let sessionValid = true;
-    const project = makeProject({ id: 'p1', name: 'Client Clinic' });
+    const project = makeProject({ id: 'p1', name: 'Redwood Clinic' });
     server(makeAuthStatus(), {
       'GET /api/projects': () =>
         sessionValid ? [project] : { status: 401, body: { detail: 'Sign in required' } },
@@ -145,7 +145,7 @@ describe('AuthGate', () => {
       },
     });
     const { user, router, queryClient } = renderApp('/');
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
 
     sessionValid = false;
     await queryClient.invalidateQueries({ queryKey: ['projects'] });
@@ -156,13 +156,13 @@ describe('AuthGate', () => {
     await user.type(screen.getByLabelText('Email'), 'avery@example.com');
     await user.type(screen.getByLabelText('Password'), 'my password');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/');
   });
 
   it('says a change made as the session ended was not saved, on the sign-in page and after', async () => {
     let sessionValid = true;
-    const project = makeProject({ id: 'p1', name: 'Client Clinic' });
+    const project = makeProject({ id: 'p1', name: 'Redwood Clinic' });
     server(makeAuthStatus(), {
       'GET /api/projects': () =>
         sessionValid ? [project] : { status: 401, body: { detail: 'Sign in required' } },
@@ -174,7 +174,7 @@ describe('AuthGate', () => {
     });
     // The app's own client: its mutation cache is what remembers the refused change.
     const { user, queryClient } = renderApp('/', createQueryClient());
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
 
     sessionValid = false;
     const save = queryClient.getMutationCache().build(queryClient, {
@@ -190,7 +190,7 @@ describe('AuthGate', () => {
     await user.type(screen.getByLabelText('Email'), 'avery@example.com');
     await user.type(screen.getByLabelText('Password'), 'my password');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     expect(await screen.findByText('Your last change wasn’t saved')).toBeInTheDocument();
     expect(screen.getByText(/\(update the project\)\. Make it again\./)).toBeInTheDocument();
   });
@@ -207,7 +207,7 @@ describe('AuthGate', () => {
     await user.type(screen.getByLabelText('New password'), 'my own passphrase');
     await user.type(screen.getByLabelText('Confirm new password'), 'my own passphrase');
     await user.click(screen.getByRole('button', { name: 'Save and continue' }));
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === '/api/auth/password')?.body).toEqual({
       current_password: 'Tmp4567abcdEF',
       new_password: 'my own passphrase',
@@ -257,7 +257,7 @@ describe('AuthGate: password rules', () => {
     await user.type(screen.getByLabelText('New password'), 'my own passphrase');
     await user.type(screen.getByLabelText('Confirm new password'), 'my own passphrase');
     await user.click(screen.getByRole('button', { name: 'Save and continue' }));
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === '/api/auth/password')?.body).toEqual({
       current_password: 'old pw 8',
       new_password: 'my own passphrase',
@@ -296,7 +296,7 @@ describe('AuthGate: first sign-in with a temporary password', () => {
     await user.type(screen.getByLabelText('New password'), 'my own passphrase');
     await user.type(screen.getByLabelText('Confirm new password'), 'my own passphrase');
     await user.click(screen.getByRole('button', { name: 'Save and continue' }));
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === '/api/auth/password')?.body).toEqual({
       current_password: 'Tmp4567abcdEF',
       new_password: 'my own passphrase',

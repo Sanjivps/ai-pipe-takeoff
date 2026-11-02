@@ -279,7 +279,7 @@ describe('projects list', () => {
   const projects = [
     makeProject({
       id: 'a',
-      name: 'Client Elementary',
+      name: 'Redwood Elementary',
       client: 'Acme Mechanical',
       updated_at: '2026-10-20T10:00:00Z',
     }),
@@ -301,8 +301,8 @@ describe('projects list', () => {
     expect(filterProjects(projects, '').map((p) => p.id)).toEqual(['a', 'b', 'c']);
     expect(filterProjects(projects, 'acme').map((p) => p.id)).toEqual(['a']);
     expect(filterProjects(projects, 'cafe').map((p) => p.id)).toEqual(['b']);
-    expect(filterProjects(projects, 'scan_set acme').map((p) => p.id)).toEqual(['a']);
-    expect(filterProjects(projects, 'scan_set north')).toEqual([]);
+    expect(filterProjects(projects, 'redwood acme').map((p) => p.id)).toEqual(['a']);
+    expect(filterProjects(projects, 'redwood north')).toEqual([]);
   });
 
   it('sorts by each column with naive dates read as UTC', () => {
@@ -346,7 +346,7 @@ describe('projects list', () => {
 
   it('never lets reviews on excluded sheets raise progress', () => {
     const stats = makeProject().stats;
-    // Client: 5 plans analyzed, 11 included; cover, legend and scans ticked too.
+    // Redwood: 5 plans analyzed, 11 included; cover, legend and scans ticked too.
     const p = reviewProgress({
       ...stats,
       sheets: 18,

@@ -23,12 +23,12 @@ describe('estimator account', () => {
   it('can edit a project but sees Delete as admins only', async () => {
     const { api } = mockProjectServer(
       {},
-      { 'GET /api/projects': () => [makeProject({ id: 'a', name: 'Client Elementary' })] },
+      { 'GET /api/projects': () => [makeProject({ id: 'a', name: 'Redwood Elementary' })] },
     );
     const { user } = renderRoute('/');
 
     expect(await screen.findByRole('button', { name: 'New project' })).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: 'Actions for Client Elementary' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Redwood Elementary' }));
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByRole('menuitem', { name: 'Edit details…' })).toBeInTheDocument();
     expect(within(menu).queryByRole('menuitem', { name: 'Delete project…' })).toBeNull();

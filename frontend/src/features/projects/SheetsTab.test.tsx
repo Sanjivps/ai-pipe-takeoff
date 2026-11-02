@@ -70,7 +70,7 @@ describe('SheetsTab: upload', () => {
     expect(steps).toHaveTextContent('Review sheets');
     expect(steps).toHaveTextContent('Approve and export');
 
-    const file = new File(['%PDF-1.7'], 'Client_Plans.pdf', { type: 'application/pdf' });
+    const file = new File(['%PDF-1.7'], 'Redwood_Plans.pdf', { type: 'application/pdf' });
     // Chosen from the keyboard: focus on the drop zone, which the sheets list replaces.
     screen.getByRole('button', { name: /Drop the drawing set here/ }).focus();
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -82,19 +82,18 @@ describe('SheetsTab: upload', () => {
       expect(screen.getByRole('heading', { level: 2, name: 'Sheets' })).toHaveFocus(),
     );
     expect(xhr[0]?.url).toBe(`/api/projects/${PROJECT_ID}/documents`);
-    expect((xhr[0]?.body?.get('file') as File).name).toBe('Client_Plans.pdf');
+    expect((xhr[0]?.body?.get('file') as File).name).toBe('Redwood_Plans.pdf');
 
     act(() => xhr[0]?.progress(0.5));
     expect(await screen.findByText('Uploading 50%')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Uploading Client_Plans.pdf' })).toHaveAttribute(
-      'aria-valuenow',
-      '50',
-    );
+    expect(
+      screen.getByRole('progressbar', { name: 'Uploading Redwood_Plans.pdf' }),
+    ).toHaveAttribute('aria-valuenow', '50');
 
     const document = makeDocument({
       id: 'd1',
       project_id: PROJECT_ID,
-      filename: 'Client_Plans.pdf',
+      filename: 'Redwood_Plans.pdf',
       status: 'processing',
       page_count: 18,
     });
@@ -110,14 +109,14 @@ describe('SheetsTab: upload', () => {
     act(() => xhr[0]?.respond(201, { document, job }));
 
     // The upload row gives way to the document, the job strip and placeholder cards.
-    expect(await screen.findByText('Analyzing Client_Plans.pdf')).toBeInTheDocument();
+    expect(await screen.findByText('Analyzing Redwood_Plans.pdf')).toBeInTheDocument();
     expect(screen.getByText('Reading sheet 3 of 18')).toBeInTheDocument();
     expect(screen.queryByText(/Uploading/)).not.toBeInTheDocument();
     // Progress in one place: the strip. The set's row shows the analyzing status, and
     // placeholder cards stand in for its sheets with no extra "Reading…" line.
-    expect(screen.getByRole('region', { name: 'Reading Client_Plans.pdf' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Reading Redwood_Plans.pdf' })).toBeInTheDocument();
     expect(screen.queryByText(/Reading the sheets in/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Delete Client_Plans.pdf' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete Redwood_Plans.pdf' })).toBeInTheDocument();
   });
 
   it('rejects files that are not drawings', async () => {

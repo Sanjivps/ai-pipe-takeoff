@@ -691,7 +691,7 @@ class TestCsv:
 class TestXlsx:
     def test_workbook_structure_and_values(self, sample):
         t = sample["takeoff"]
-        wb = load_workbook(io.BytesIO(to_xlsx(t, "Client TI", sample["sheets"])))
+        wb = load_workbook(io.BytesIO(to_xlsx(t, "Redwood TI", sample["sheets"])))
         assert wb.sheetnames == ["Summary", "Pipe", "Fittings", "Valves & Specialties", "Fixtures", "Hangers", "By Sheet", "Sheets"]
 
         pipe_ws = wb["Pipe"]
@@ -722,7 +722,7 @@ class TestXlsx:
 
         summary = wb["Summary"]
         values = {row[0]: row[1] for row in summary.iter_rows(min_col=1, max_col=2, values_only=True) if row[0]}
-        assert values["Project"] == "Client TI"
+        assert values["Project"] == "Redwood TI"
         assert values["Measured pipe (LF)"] == pytest.approx(t.summary.total_pipe_ft)
         assert values["Fittings (EA)"] == t.summary.fittings
         assert values["Total priced cost"] == pytest.approx(12.5)
@@ -857,13 +857,13 @@ class TestMarkedPdf:
                        [f for f in sample["fittings"] if f.sheet_id == s2.id],
                        [f for f in sample["fixtures"] if f.sheet_id == s2.id]),
         ]
-        out = kit.Document(to_marked_pdf(pages, sample["takeoff"], "Client TI"))
+        out = kit.Document(to_marked_pdf(pages, sample["takeoff"], "Redwood TI"))
         assert out.page_count == 3
         assert [entry[1:] for entry in out.get_toc()] == [
             ["Takeoff summary", 1], ["P1.0 — PLUMBING PLAN", 2], ["P1.1 — WASTE & VENT", 3]
         ]
         summary = out[0].get_text()
-        assert "Piping Quantity Takeoff" in summary and "Client TI" in summary
+        assert "Piping Quantity Takeoff" in summary and "Redwood TI" in summary
         assert '4" PVC DWV Sch 40 — Sanitary / Waste' in summary
         assert '(E) 3/4" Copper Type L (ASTM B88) — Domestic Cold Water' in summary
         assert "P1.1: 1 pipe is in not-to-scale views (risers, details) and has no length." in summary

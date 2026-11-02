@@ -82,7 +82,7 @@ export function NewProjectDialog({ open, onOpenChange }: NewProjectDialogProps) 
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Client Elementary renovation"
+              placeholder="e.g. Redwood Elementary renovation"
               maxLength={200}
               autoFocus
               autoComplete="off"

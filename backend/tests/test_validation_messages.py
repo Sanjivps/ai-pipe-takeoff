@@ -21,7 +21,7 @@ def test_project_fields():
     assert _message(_clean, "   ", "name", required=True) == "Enter a project name."
     assert _message(_clean, "x" * 301, "client") == "Use a shorter client name, up to 300 characters."
     assert _message(_clean, "x" * 20_001, "notes", limit=20_000) == "Use shorter notes, up to 20,000 characters."
-    assert _clean("  ", "client") is None and _clean(" Client ", "name", required=True) == "Client"
+    assert _clean("  ", "client") is None and _clean(" Redwood ", "name", required=True) == "Redwood"
 
 
 def test_scale_messages():

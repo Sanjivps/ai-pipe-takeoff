@@ -36,7 +36,7 @@ def client(data_dir, pipeline):
 
 @pytest.fixture()
 def analyzed(client):
-    pid = client.post("/api/projects", json={"name": "Client Clinic"}).json()["id"]
+    pid = client.post("/api/projects", json={"name": "Redwood Clinic"}).json()["id"]
     r = upload(client, pid, make_pdf(2))
     assert wait_job(client, r.json()["job"]["id"])["status"] == "done"
     sheets = client.get(f"/api/projects/{pid}/sheets").json()

@@ -271,8 +271,8 @@ describe('downloads', () => {
       'takeoff.xlsx',
     );
     expect(
-      filenameFromContentDisposition("attachment; filename*=UTF-8''Client%20takeoff.csv"),
-    ).toBe('Client takeoff.csv');
+      filenameFromContentDisposition("attachment; filename*=UTF-8''Redwood%20takeoff.csv"),
+    ).toBe('Redwood takeoff.csv');
     expect(filenameFromContentDisposition('attachment; filename=plain.pdf')).toBe('plain.pdf');
     expect(filenameFromContentDisposition(null)).toBeNull();
   });
@@ -288,13 +288,13 @@ describe('downloads', () => {
         new Response('a,b\n1,2', {
           status: 200,
           headers: {
-            'content-disposition': 'attachment; filename="Client.csv"',
+            'content-disposition': 'attachment; filename="Redwood.csv"',
             'content-type': 'text/csv',
           },
         }),
       ),
     );
-    await expect(downloadExport('p1', 'csv')).resolves.toBe('Client.csv');
+    await expect(downloadExport('p1', 'csv')).resolves.toBe('Redwood.csv');
     expect(click).toHaveBeenCalled();
     expect(createObjectURL).toHaveBeenCalled();
   });

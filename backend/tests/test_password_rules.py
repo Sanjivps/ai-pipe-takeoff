@@ -90,8 +90,8 @@ def test_ordinary_passphrases_pass(password):
 def test_own_details_and_blocked_words():
     assert passwords.password_problem("pat.jones2024", email="pat.jones@example.com")
     assert passwords.password_problem("PatJones!!123", name="Pat Jones")
-    assert passwords.password_problem("scan_set-fire-1!", blocked_words=("Client Fire",)) is not None
-    assert passwords.password_problem("scan_set fire protection crew", blocked_words=("Client Fire",)) is None
+    assert passwords.password_problem("redwood-fire-1!", blocked_words=("Redwood Fire",)) is not None
+    assert passwords.password_problem("redwood fire protection crew", blocked_words=("Redwood Fire",)) is None
     # The list check can be turned off; patterns and length still apply.
     assert passwords.password_problem("sunshine2024", check_common=False) is None
     assert passwords.password_problem("qwertyuiopas", check_common=False) is not None

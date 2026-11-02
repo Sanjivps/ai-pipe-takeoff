@@ -235,7 +235,7 @@ def test_admin_bootstrap_with_a_weak_password_refuses_to_start(monkeypatch):
 
 
 @pytest.mark.parametrize("email, password, match", [
-    ("admin@scan_set", "AdminPass-12345", "rejected: Enter a valid email address"),  # passes a '*@*' check
+    ("admin@redwood", "AdminPass-12345", "rejected: Enter a valid email address"),  # passes a '*@*' check
     ("ops@example.com", "", "Set both ADMIN_EMAIL and ADMIN_PASSWORD"),
     ("", "AdminPass-12345", "Set both ADMIN_EMAIL and ADMIN_PASSWORD"),
 ])

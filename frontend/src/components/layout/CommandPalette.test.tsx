@@ -268,12 +268,12 @@ const APPROVED: ApprovalInfo = {
   takeoff_hash: 'h',
 };
 
-/** Signed in as `user`, on project p1 (Harbor Point, client the client). */
+/** Signed in as `user`, on project p1 (Harbor Point, client Redwood Fire Protection). */
 function signedInServer(user: Partial<AuthUser>, approval: ApprovalInfo | null = null) {
   const project = makeProject({
     id: PROJECT_ID,
     name: 'Harbor Point Senior Living',
-    client: 'the client',
+    client: 'Redwood Fire Protection',
     approval,
   });
   return mockAuthApi(makeAuthStatus({ user: makeAuthUser(user) }), {

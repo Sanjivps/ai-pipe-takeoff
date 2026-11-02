@@ -57,11 +57,11 @@ describe('server down or restarting', () => {
     const api = mockApi({
       'GET /api/health': () => (up ? makeHealth() : GATEWAY),
       'GET /api/meta': () => (up ? makeMeta() : GATEWAY),
-      'GET /api/projects': () => (up ? [makeProject({ name: 'Client Clinic' })] : GATEWAY),
+      'GET /api/projects': () => (up ? [makeProject({ name: 'Redwood Clinic' })] : GATEWAY),
       'POST /api/projects': GATEWAY,
     });
     const { queryClient } = renderRoute('/');
-    expect(await screen.findByText('Client Clinic')).toBeInTheDocument();
+    expect(await screen.findByText('Redwood Clinic')).toBeInTheDocument();
     const healthChecks = () => api.calls.filter((c) => c.path === '/api/health').length;
     const before = healthChecks();
 
