@@ -1,4 +1,4 @@
-"""Dashed curved tubing (docs/realset/PLAN.md section 6, P5) reproduced in the synthetic generator.
+"""Dashed curved tubing reproduced in the synthetic generator.
 
 ``RenderOptions.curved_tubing`` adds two trap primers to P1.1's enlarged restroom plan: a 1/2"
 CW branch turning down at each primer and 1/2"T tubing curving from the primer to a floor drain,

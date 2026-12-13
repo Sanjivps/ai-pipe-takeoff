@@ -20,8 +20,7 @@ The changes since the handover release: DWG uploads without extra software, scal
 not sure of left for the estimator to settle, a review queue that covers every inferred size and
 riser-diagram item, trap-primer tubing in the takeoff, stronger passwords and quotas, encrypted
 and more frequent backups, metrics, rollback across a database migration, and the fixes from the
-post-release QA pass. Accuracy on the client's set is in [`docs/HANDOFF.md`](docs/HANDOFF.md) and
-[`docs/SCANNED.md`](docs/SCANNED.md); what is left is in [`docs/BACKLOG.md`](docs/BACKLOG.md).
+post-release QA pass. Accuracy on scanned drawings is in [`docs/SCANNED.md`](docs/SCANNED.md).
 
 ### Added
 - DWG uploads work out of the box: Estimator's own converter (`estimator-dwg2dxf`, built on the
@@ -74,8 +73,7 @@ post-release QA pass. Accuracy on the client's set is in [`docs/HANDOFF.md`](doc
   lists the sheet under *Sheets need their scale* until the estimator calibrates or picks the
   print size (**Pick print size**: full size, half size or a larger sheet fitted to the page,
   one click for every view, undoable). Exports print such a scale as *… (provisional)*.
-- The review queue asks about everything an estimator must check
-  ([`docs/realset/REVIEW_CHECK.md`](docs/realset/REVIEW_CHECK.md)): every pipe size the app
+- The review queue asks about everything an estimator must check: every pipe size the app
   inferred (from the hot / cold partner, the fixture's typical connection or the main, not only
   from a sibling branch or the schedule), fittings with no size, and on a one-storey job the
   riser-diagram items the takeoff counts (the drops behind the vertical pipe and the fittings
@@ -162,10 +160,9 @@ post-release QA pass. Accuracy on the client's set is in [`docs/HANDOFF.md`](doc
 
 ## [1.0.0] - 2026-10-26
 
-The first release handed to the client: the complete takeoff workflow, the
-production kit and the documentation. Accuracy as measured on this release is in
-[`docs/ACCURACY.md`](docs/ACCURACY.md), [`docs/SCANNED.md`](docs/SCANNED.md) and
-[`HANDOVER.md`](HANDOVER.md); what is left is in [`docs/BACKLOG.md`](docs/BACKLOG.md).
+The first release: the complete takeoff workflow, the production kit and the documentation.
+Accuracy as measured on this release is in [`docs/ACCURACY.md`](docs/ACCURACY.md) and
+[`docs/SCANNED.md`](docs/SCANNED.md).
 
 ### Added
 

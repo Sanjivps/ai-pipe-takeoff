@@ -1,6 +1,6 @@
 """Cross-sheet label cases: a landlord sheet with NO scope cue, and a demolition plan.
 
-Track A2 of docs/realset/PLAN.md: when the landlord's coordination sheet (``sheet_mep10``)
+When the landlord's coordination sheet (``sheet_mep10``)
 carries neither the FOR REFERENCE ONLY stamp nor the "all work by the landlord" note, the
 evidence left is that the tenant's own plans of the same building draw its runs as existing
 work with the same loads (M1.0 letters ``(E)1-1/4"G`` / ``(306.0 CFH)``, ``(E)1"G`` /

@@ -1,5 +1,5 @@
 """New vs existing from the line weight, and leader conventions seen on real sets
-(``docs/realset/PLAN.md`` Track E), as a one-sheet synthetic plan with exact truth.
+as a one-sheet synthetic plan with exact truth.
 
 Every convention is an option of :class:`ExistingOptions` (all off by default); the committed
 variants (``VARIANTS``) never use this module, so they stay byte-identical. The existing-work pen

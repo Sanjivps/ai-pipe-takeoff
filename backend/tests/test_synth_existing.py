@@ -1,4 +1,4 @@
-"""Track E conventions (docs/realset/PLAN.md) reproduced in the synthetic generator
+"""Existing-work conventions reproduced in the synthetic generator
 (``tests/fixtures/synth/existing.py``) and run through view detection, label reading and pipe
 detection.
 

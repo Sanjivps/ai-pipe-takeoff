@@ -1,4 +1,4 @@
-"""Sheet scope on synthetic sets: reference-only / landlord sheets (docs/realset/PLAN.md, Track A).
+"""Sheet scope on synthetic sets: reference-only / landlord sheets.
 
 The generator's landlord sheet (tests/fixtures/synth/sheet_mep10.py, landlord.py) draws the
 convention: a shell coordination sheet whose services are drawn as new work, stamped FOR

@@ -1,4 +1,4 @@
-"""Fixture and specialty drafting conventions seen on real sets (``docs/realset/PLAN.md`` Track F),
+"""Fixture and specialty drafting conventions seen on real sets,
 as a small synthetic set with exact truth.
 
 Every convention is an option of :class:`ConventionOptions` (all off by default); the committed

@@ -1,8 +1,7 @@
 """Regression tests for the real-drawing fixes (views, references, reduced prints,
 ductwork, legend symbols) on synthetic look-alikes of the client's set.
 
-The real-set checks themselves live in ``test_realset.py`` (they skip without
-``samples/``); these tests reproduce each convention with made-up geometry.
+These tests reproduce each convention with made-up geometry.
 """
 from __future__ import annotations
 
@@ -371,7 +370,7 @@ def test_hvac_equipment_and_air_device_tags_are_not_fixtures():
     tags = [_tag(i, t.text, t.bbox[0], t.bbox[1]) for i, t in enumerate(texts)]
     got = sorted((f.tag, f.type) for f in detect_fixtures(page, tags, legend, []))
     # 'P-1' is a generic plumbing-fixture designation only when nothing better says what it is:
-    # this schedule has no P-n rows, so it is not counted (docs/realset/PLAN.md Track F, fix 1)
+    # this schedule has no P-n rows, so it is not counted
     assert got == [("S", "sink"), ("WC", "water_closet")]
     assert ("P-1", "other") in [(f.tag, f.type) for f in detect_fixtures(page, tags, None, [])]
 

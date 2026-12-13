@@ -1,4 +1,4 @@
-"""What the review queue asks the estimator to look at (docs/realset/REVIEW_CHECK.md).
+"""What the review queue asks the estimator to look at.
 
 The reasons (``app.takeoff.compute.review_reasons``, the viewer's ``reviewReasons``) and which
 flagged items are items to review (``counts_for_review``): every size the pipe network inferred,

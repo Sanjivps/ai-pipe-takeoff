@@ -482,7 +482,7 @@ def test_generated_sets_match_truth(pdf, index, truth):
 
 
 # =============================================================================
-# Sheet scope: reference-only / by-others sheets (docs/realset/PLAN.md, Track A)
+# Sheet scope: reference-only / by-others sheets
 # =============================================================================
 
 def _scope_sheet(title: list[str], *, stamp: str | None = None, stamp_size: float = 30.0, angle: float = 90.0,

@@ -1,7 +1,7 @@
 """Cross-sheet label reconciliation: new-looking work that another sheet draws as existing.
 
-Second line of defence behind the sheet-scope stamp and note (``sheet_meta.reference_scope``,
-docs/realset/PLAN.md Track A2). Tenant sets often carry the landlord's shell sheet: the gas
+Second line of defence behind the sheet-scope stamp and note (``sheet_meta.reference_scope``).
+Tenant sets often carry the landlord's shell sheet: the gas
 main with its CFH loads, the condensate with its tonnages, the utility stubs, all drawn as
 NEW work (no "(E)") because they are new to the landlord. The tenant's own plans of the same
 area draw the same runs as existing: ``(E)2"G (572 CFH)``. When the landlord sheet carries no

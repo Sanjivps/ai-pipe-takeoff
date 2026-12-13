@@ -1,4 +1,4 @@
-"""Track E of docs/realset/PLAN.md on hand-built pages: new vs existing from the line weight
+"""Existing work on hand-built pages: new vs existing from the line weight
 (pen status), the point of connection, and leader resolution (gray leaders, straight landings,
 arrows across terminal symbols, leaders landing on junctions, (E) leaders on the wrong pen)."""
 from __future__ import annotations

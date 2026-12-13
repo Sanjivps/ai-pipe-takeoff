@@ -1,4 +1,4 @@
-"""Non-pipe linework drawn in piping pens (Track C of docs/realset/PLAN.md).
+"""Non-pipe linework drawn in piping pens.
 
 Hand-built pages for each rule of ``pipe_network`` / ``pipe_styles``, each with the
 negative case where the rule must not fire:

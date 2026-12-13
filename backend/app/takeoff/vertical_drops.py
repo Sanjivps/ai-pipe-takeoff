@@ -1,5 +1,5 @@
 """Vertical pipe of a single-storey job, from its isometric riser diagrams (pure; called by
-:func:`app.takeoff.vertical.riser_lines`). Track H of docs/realset/PLAN.md.
+:func:`app.takeoff.vertical.riser_lines`).
 
 :mod:`app.pipeline.iso_risers` stores every vertical piece of an isometric riser diagram as a
 riser mark of kind ``drop`` with what it runs between (``top`` / ``bottom`` anchors: the overhead

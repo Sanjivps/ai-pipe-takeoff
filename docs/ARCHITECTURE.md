@@ -433,9 +433,8 @@ UP / DN / VTR and floor elevations, in-line valves and components, materials in 
 specification sheet, keyed notes, an enlarged-plan callout and one schedule mismatch; it backs
 `test_synth_extended.py`, `scripts/eval_risers.py` and `scripts/eval_specs.py`.
 
-Tests on the client's drawings (`test_realset*.py`) read `samples/*.pdf` and **skip** when the
-folder is absent (it is git-ignored and never committed; the expected numbers are counts in
-`tests/fixtures/realset/`). `test_realacc.py` reproduces each real-set convention (partial
+Tests on real drawing sets read `samples/*.pdf` and **skip** when the folder is absent (it is
+git-ignored and never committed). `test_realacc.py` reproduces each real-set convention (partial
 plans, callouts, untitled isometrics, reduced prints, ductwork) with made-up geometry, so it
 runs everywhere. Backend run: `cd backend && LLM_DISABLED=1 .venv/bin/pytest -o addopts="" -q`.
 `pytest` runs unit tests per module, API tests against fake detectors (`tests/api_helpers.py`)

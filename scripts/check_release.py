@@ -4,7 +4,7 @@ the web app's and with a release tag on the checked-out commit.
 
 * ``RELEASE_VERSION`` in backend/app/config.py == ``version`` in frontend/package.json;
 * when HEAD carries a release tag ``vX.Y.Z`` (or ``vX.Y.Z-rc1``), both equal ``X.Y.Z``
-  (``X.Y.Z-rc1``): tag a release only after setting them (HANDOVER.md > Releasing).
+  (``X.Y.Z-rc1``): tag a release only after setting them.
 
 Exit 1 with what to change; 0 otherwise.
 """

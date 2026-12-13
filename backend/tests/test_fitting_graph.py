@@ -1,4 +1,4 @@
-"""Fitting graph (Track D of docs/realset/PLAN.md): one hand-built page per drafting cause of
+"""Fitting graph: one hand-built page per drafting cause of
 false or mistyped fittings, each with the control where the rule must not fire.
 
 * fitting-end ticks are joint marks, never pipe; a short real stub (an arrester stub, a riser

@@ -1,4 +1,4 @@
-"""Track F conventions (docs/realset/PLAN.md) reproduced in the synthetic generator
+"""Fixture and specialty conventions reproduced in the synthetic generator
 (``tests/fixtures/synth/conventions.py``) and run through the whole pipeline.
 
 ``conv_all`` is the drawing the rules were developed on; ``conv_all_half`` (printed half size)

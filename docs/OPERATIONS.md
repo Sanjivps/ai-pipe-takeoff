@@ -604,7 +604,7 @@ already compressed), so storage grows with the number of runs kept:
 For an install of 50 projects (about 7.5 GB at ~150 MB per project, section 5, so ~6 GB per
 archive) hourly backups mean ~145 GB a day to the bucket; every 4 hours ~36 GB a day. Hourly
 backups suit a small install; for a large one every 4-6 hours is the practical floor until
-incremental backups exist ([`BACKLOG.md`](BACKLOG.md)). Each run also takes about a minute per GB
+incremental backups exist. Each run also takes about a minute per GB
 of the backup service's one CPU (below), during which the server is busier.
 
 **Measured times** (27 October 2026, Docker Desktop on an arm64 Mac, the backup container's
@@ -629,9 +629,8 @@ an archive with the key** and up to **45 s to restore**.
 | Server lost | New server and `deploy/bootstrap.sh` (image built from scratch, ~10 min, not measured on the target host), DNS pointed at it, `deploy/ctl.sh fetch` (~6 GB: ~8 min at 100 Mbit/s), `restore` with the key (~6 min; the safety backup of the empty install takes seconds) | ~30-45 min of machine time, plus provisioning the server and reaching the key holder |
 
 The time people need to notice, decide and reach the server and the key holder usually exceeds
-all of the above. **Proposed objectives for the client to agree** (the agreement itself is the
-client's decision, together with who holds the backup key and who restores out of hours:
-[`REMAINING_WORK.md`](REMAINING_WORK.md) › Needs the client #12):
+all of the above. **Proposed objectives** (to be agreed by the owner of the install, together with who holds
+the backup key and who restores out of hours):
 
 * **RPO 24 hours** with nightly backups (or 4 hours with `BACKUP_INTERVAL_HOURS=4`, at the
   storage cost above);

@@ -1,4 +1,4 @@
-"""Single-storey vertical pipe from isometric riser diagrams (Track H of docs/realset/PLAN.md):
+"""Single-storey vertical pipe from isometric riser diagrams:
 app.pipeline.iso_risers (reading the diagrams and DOWN WALL notes), app.takeoff.vertical_drops
 (heights from data, never from the drawn length) and the plan riser-mark rules it came with.
 

@@ -1,4 +1,4 @@
-"""Cross-sheet label reconciliation (app.pipeline.reconcile; docs/realset/PLAN.md, Track A2).
+"""Cross-sheet label reconciliation (app.pipeline.reconcile).
 
 Unit tests: the label key and its normalisation, floor levels, the same-area test, the matcher
 (whole-sheet and per-run rules) and the demolition exclusion. Then the generator's cases

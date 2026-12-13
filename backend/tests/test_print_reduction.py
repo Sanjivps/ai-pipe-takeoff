@@ -2,7 +2,7 @@
 (tests/fixtures/synth/prints.py) the scale code was not written against: sheets of other
 sizes printed fit to 11 x 17, half-size and full-size controls, and building A split across
 two sheets at a matchline (plus an overall plan with the split marked, where nothing is
-reference). Docs: docs/realset/PLAN.md, Track B."""
+reference)."""
 from __future__ import annotations
 
 from functools import lru_cache

@@ -154,24 +154,21 @@ nightly verified backups, an optional off-site copy, health checks and JSON logs
   estimator confirms the scale against a dimension.
 - **Vertical pipe on one-storey jobs** depends on heights the drawings rarely print; until the
   job's heights are entered in Settings those lines are marked *height assumed*.
-- **Not yet measured against an estimator's manual takeoff** of the client's drawings; that
+- **Not yet measured against an estimator's manual takeoff** of a real drawing set; that
   comparison is the real acceptance test ([docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).
 - Piping only; ductwork is excluded. Text drawn as stroked SHX lines or glyph outlines is read
   with local OCR and flagged on the sheet (check sizes and tags).
-
-Status, open items and what is needed from the client:
-[docs/REMAINING_WORK.md](docs/REMAINING_WORK.md).
 
 ## Documentation
 
 | For | Document |
 |---|---|
 | Estimators | [User guide](docs/USER_GUIDE.md) · [Training session](docs/TRAINING.md) (60–90 min, exercises, checklist) |
-| Taking over the system | [Handover](HANDOVER.md) (what is delivered, how to run and develop it, what is open, the transfer checklist) · [Changelog](CHANGELOG.md) |
+| History | [Changelog](CHANGELOG.md) |
 | Administrators | [Admin guide](docs/ADMIN_GUIDE.md) · [Production install](deploy/README.md) · [Deployment](docs/DEPLOYMENT.md) · [Operations runbook](docs/OPERATIONS.md) |
 | Developers | [Architecture](docs/ARCHITECTURE.md) (pipeline, module map, settings, CI) · [HTTP API](docs/API.md) · [Frontend](frontend/README.md) · [AI assists and cost](docs/LLM.md) · [Symbol detector](docs/DETECTOR.md) |
-| Results | [Accuracy](docs/ACCURACY.md) · [Scanned drawings](docs/SCANNED.md) · [Acceptance checklist](docs/ACCEPTANCE.md) · [Status and remaining work](docs/REMAINING_WORK.md) |
-| Legal | [Third-party licences](THIRD_PARTY_LICENSES.md) |
+| Results | [Accuracy](docs/ACCURACY.md) · [Scanned drawings](docs/SCANNED.md) · [Acceptance checklist](docs/ACCEPTANCE.md) |
+| Legal | [Licence](LICENSE) · [Third-party licences](THIRD_PARTY_LICENSES.md) |
 
 The REST API lives under `/api`; interactive docs at `http://localhost:8000/api/docs` while
 `API_DOCS=1`.
@@ -199,7 +196,8 @@ scripts/                generate_licenses.py
 
 ## Licensing
 
-Estimator's own code is proprietary. Every runtime dependency is permissively licensed or
+Copyright (c) 2026 Sanjiv Saravanan. All rights reserved: the source is published to be read,
+not licensed for use ([LICENSE](LICENSE)). Every runtime dependency is permissively licensed or
 weak-copyleft used unmodified (PDFium via `pypdfium2`, `pikepdf`, `reportlab`, RapidOCR with
 the PP-OCR models, onnxruntime, the DWG converter on ACadSharp and .NET; no GPL / AGPL), so the
 product can be delivered closed-source. What the few weak-copyleft components (MPL, LGPL) ask is

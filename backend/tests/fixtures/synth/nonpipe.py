@@ -1,4 +1,4 @@
-"""Non-pipe linework drawn in a piping pen (Track C of docs/realset/PLAN.md).
+"""Non-pipe linework drawn in a piping pen.
 
 Real sets printed through a PDF driver draw much that is not pipe with the pens the
 piping uses, and draw every linetype as loose solid segments. Each convention below is a

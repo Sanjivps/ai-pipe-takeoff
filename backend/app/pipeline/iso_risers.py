@@ -1,4 +1,4 @@
-"""Vertical pipe drawn in single-storey isometric riser diagrams (Track H of docs/realset/PLAN.md).
+"""Vertical pipe drawn in single-storey isometric riser diagrams.
 
 On a one-storey job the vertical pipe (drops from the overhead mains to the fixtures, waste and
 vent stacks from below the slab to the vent header, the vent through the roof) is drawn only in
