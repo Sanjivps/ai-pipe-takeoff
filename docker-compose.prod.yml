@@ -79,7 +79,7 @@ services:
     logging: *logging
 
   caddy:
-    image: caddy:2.11.7-alpine
+    image: caddy:2.11.9-alpine
     depends_on:
       app:
         condition: service_healthy
@@ -148,7 +148,7 @@ services:
   #   COMPOSE_PROFILES=postgres in deploy/.env, and
   #   DATABASE_URL=postgresql+psycopg://estimator:${POSTGRES_PASSWORD}@db:5432/estimator
   db:
-    image: postgres:17.10-alpine
+    image: postgres:17.11-alpine
     profiles: ["postgres"]
     environment:
       POSTGRES_USER: estimator
