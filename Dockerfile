@@ -23,7 +23,7 @@ RUN npm run build
 # estimator-dwg2dxf (tools/dwg2dxf: ACadSharp, MIT, on .NET, MIT): DWG uploads work out of the
 # box. Built on the build machine's own platform for the image's platform (no emulation), as
 # one self-contained file: the runtime image needs no .NET install.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.403 AS dwg2dxf
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.405 AS dwg2dxf
 ARG TARGETARCH
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 WORKDIR /src
@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages \
     && cp /usr/share/dotnet/ThirdPartyNotices.txt /out/doc/dotnet-ThirdPartyNotices.txt
 
 # ---------------------------------------------------------------- 3. runtime
-FROM python:3.12-slim AS runtime
+FROM python:3.13-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
