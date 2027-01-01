@@ -1,4 +1,4 @@
 # Optional: error reporting to Sentry or a Sentry-compatible service (GlitchTip, self-hosted
 # Sentry) when SENTRY_DSN is set (app/observability.py). MIT licence. Installed in the Docker
 # image; without it, SENTRY_DSN only logs a warning.
-sentry-sdk==2.72.0
+sentry-sdk==2.78.0
